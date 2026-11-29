@@ -398,6 +398,7 @@ export default {
   "No saved reading yet. Use {prefix} build with a connected model.": "Ainda não há leitura salva. Use {prefix} build com um modelo conectado.",
   "Your saved listening profile · v{version}": "Seu perfil de escuta salvo · v{version}",
   "Evidence, choices or analysis changed. Use {prefix} build to update this reading.": "A evidência, suas escolhas ou a análise mudaram. Use {prefix} build para atualizar esta leitura.",
+  "The last update, on {date}, did not finish: {reason}": "A última atualização, em {date}, não terminou: {reason}",
   "The final check still flagged:": "A verificação final ainda apontou:",
   "Use {prefix} explain <number> for a finding's evidence.": "Use {prefix} explain <número> para ver a evidência de uma descoberta.",
   "All {count} findings: {prefix} saved 0": "Todas as {count} descobertas: {prefix} saved 0",

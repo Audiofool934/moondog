@@ -398,6 +398,7 @@ export default {
   "No saved reading yet. Use {prefix} build with a connected model.": "还没有保存的解读。连接模型后使用 {prefix} build。",
   "Your saved listening profile · v{version}": "你保存的聆听资料 · v{version}",
   "Evidence, choices or analysis changed. Use {prefix} build to update this reading.": "证据、选择或分析有变化。使用 {prefix} build 更新这份解读。",
+  "The last update, on {date}, did not finish: {reason}": "上次更新（{date}）没有完成：{reason}",
   "The final check still flagged:": "最终检查仍然指出：",
   "Use {prefix} explain <number> for a finding's evidence.": "使用 {prefix} explain <编号> 查看某条发现的证据。",
   "All {count} findings: {prefix} saved 0": "全部 {count} 条发现：{prefix} saved 0",

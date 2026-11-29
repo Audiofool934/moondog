@@ -175,6 +175,53 @@ test("an interrupted build resumes from its saved draft and keeps the previous r
   assert.equal(final.revision.parent_revision_id, first.revision.revision_id);
 });
 
+test("a cut reply runs its stage again, and a failed build says why until a reading is saved", async t => {
+  const state = await fixture(t, bundle(3));
+  const cut = () => Object.assign(new Error("moondog: Stream ended without finish_reason"), { code: "profile_model_reply_cut" });
+  let cuts = 0;
+  const built = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime(async session => {
+    if (session.phase === "synthesis" && cuts++ === 0) throw cut();
+    return session.phase === "check" ? verdict(session) : write(session);
+  }) });
+  assert.equal(built.state, "ready");
+  assert.equal(cuts, 2, "the cut session ran again");
+  assert.equal((await state.application.getListenerProfile()).last_build_failure, undefined);
+
+  state.store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Dominant artist", stance: "like" });
+  await assert.rejects(state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime(async () => { throw cut(); }) }),
+    /Stream ended without finish_reason/u);
+  const failed = await state.application.getListenerProfile();
+  assert.equal(failed.state, "stale");
+  assert.equal(failed.last_build_failure.code, "profile_model_reply_cut");
+  assert.match(failed.last_build_failure.message, /Stream ended/u);
+  assert.equal(failed.last_build_failure.model.provider, "faux");
+  let output = "";
+  await runListenerProfileCommand({ application: state.application, args: ["saved"], output: { write: text => { output += text; } } });
+  assert.match(output, /The last update, on \d{4}-\d{2}-\d{2}, did not finish: moondog: Stream ended without finish_reason/u);
+
+  // A build the listener stops is not a failure to report.
+  const controller = new AbortController();
+  await assert.rejects(state.application.buildListenerProfile({ signal: controller.signal, runtimeFactory: scriptedRuntime(async () => controller.abort()) }),
+    { name: "AbortError" });
+  assert.match((await state.application.getListenerProfile()).last_build_failure.message, /Stream ended/u);
+
+  const fixed = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  assert.equal(fixed.revision.last_build_failure, undefined);
+  assert.equal((await state.application.getListenerProfile()).last_build_failure, undefined);
+});
+
+test("a build left running by a process that ended is released a day later", async t => {
+  const state = await fixture(t, bundle(3));
+  const { input, store } = state.application.getProfileBuildContext();
+  const abandoned = store.begin(input, { provider: "faux", model: "old", worker_version: "x" });
+  const old = new Date(Date.now() - 25 * 3_600_000).toISOString();
+  store.database.prepare("UPDATE listener_profile_builds SET record_json = json_set(record_json, '$.attempted_at', ?) WHERE build_id = ?")
+    .run(old, abandoned.build_id);
+  await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  const row = store.database.prepare("SELECT state FROM listener_profile_builds WHERE build_id = ?").get(abandoned.build_id);
+  assert.equal(row.state, "interrupted");
+});
+
 test("a stalled session, a changed input or an invalid finding cannot publish a profile", async t => {
   const state = await fixture(t, bundle(3));
   const first = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });

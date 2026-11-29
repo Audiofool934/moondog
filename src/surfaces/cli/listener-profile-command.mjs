@@ -24,6 +24,8 @@ function formatSaved(value, prefix, allFindings = false, tr) {
   const lines = [
     `# ${tr("Your saved listening profile · v{version}", { version: value.sequence })}`,
     value.state === "stale" ? tr("Evidence, choices or analysis changed. Use {prefix} build to update this reading.", { prefix }) : builtLine(value, tr),
+    ...(value.last_build_failure ? [tr("The last update, on {date}, did not finish: {reason}",
+      { date: value.last_build_failure.at.slice(0, 10), reason: sanitizeTerminalText(value.last_build_failure.message) })] : []),
     "", value.summary, "",
   ];
   // The TUI renders this text as Markdown, which renumbers an ordered list from its

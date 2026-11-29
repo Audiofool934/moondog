@@ -3,8 +3,11 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { createConfiguredRuntime } from "./configured-runtime.mjs";
 import { createModelConnectionError, createModelFetch, isModelConnectionFailure, safeProviderErrorMessage } from "./model-transport.mjs";
+import { backgroundRequestHeaders } from "./moondog-model.mjs";
 
 export const PROFILE_BUILD_WORKER_VERSION = "profile-investigation/2";
+// A reply that stopped before its end: the worker can run the same stage again.
+const REPLY_CUT = /Stream ended without finish_reason|terminated|premature close/iu;
 const reference = Type.String({ minLength: 1, maxLength: 80 });
 const references = (minimum = 0, maximum = 8) => Type.Array(reference, { minItems: minimum, maxItems: maximum, uniqueItems: true });
 const insight = Type.Object({
@@ -110,6 +113,7 @@ export class ProfileBuildRuntime {
       streamFn: (model, context, options) => this.models.streamSimple(model, context, {
         ...options,
         maxRetries: 0,
+        headers: backgroundRequestHeaders(this.provider, options?.headers),
         // Reuse the normal conversation transport's bounded HTTP retries.
         // Replaying the agent loop could repeat checkpoint tools.
         fetch: ["google-generative-ai", "google-vertex"].includes(model.api) ? undefined : createModelFetch({
@@ -143,7 +147,7 @@ export class ProfileBuildRuntime {
         const message = safeProviderErrorMessage(agent.state.errorMessage, this.provider);
         const error = connectionFailure || isModelConnectionFailure(message)
           ? createModelConnectionError({ provider: this.provider, cause: connectionFailure ?? new Error(message) })
-          : Object.assign(new Error(message), { code: "profile_model_request_failed" });
+          : Object.assign(new Error(message), { code: REPLY_CUT.test(message) ? "profile_model_reply_cut" : "profile_model_request_failed" });
         error.message += "\n\nYour previous reading and any saved draft are kept. Use /profile build to continue.";
         throw error;
       }

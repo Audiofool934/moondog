@@ -11,6 +11,8 @@ import { createConfiguredProfileBuildRuntime } from "../runtime/pi/profile-build
 // a model that hits its turn limit continue the same stage.
 const MAX_REVISIONS = 1;
 const MAX_SESSIONS = 8;
+const MAX_CUT_REPLIES = 2;
+const RETRIED_FAILURES = new Set(["profile_model_reply_cut", "model_connection_failed"]);
 
 const HOUR_MS = 3_600_000;
 // A reading that only new plays have overtaken is rebuilt after a week or 300 plays.
@@ -147,6 +149,7 @@ export async function runListenerProfileBuild({
     signal?.throwIfAborted();
     onProgress(progress());
     let sessions = 0;
+    let cutReplies = 0;
     while (phase() !== "complete") {
       signal?.throwIfAborted();
       session.phase = phase();
@@ -155,7 +158,14 @@ export async function runListenerProfileBuild({
         throw new Error("The profile build reached its session limit. Your previous reading and the saved draft are kept. Use /profile build to continue.");
       }
       const inspectedBefore = inspected.size;
-      await runtime.investigate(session);
+      try {
+        await runtime.investigate(session);
+      } catch (error) {
+        // A reply cut off on its way, or a dropped connection, loses only that session; the saved
+        // draft and checks stay, and the same stage runs again.
+        if (!RETRIED_FAILURES.has(error?.code) || ++cutReplies > MAX_CUT_REPLIES || signal?.aborted) throw error;
+        continue;
+      }
       signal?.throwIfAborted();
       assertCurrentInput();
       if (!stageFinished && inspected.size === inspectedBefore) {
@@ -170,7 +180,7 @@ export async function runListenerProfileBuild({
     } }, assertCurrentInput);
     return { state: "ready", revision: await application.getListenerProfile(), ...progress() };
   } catch (error) {
-    store.interrupt(build);
+    store.interrupt(build, error);
     throw error;
   } finally {
     signal?.removeEventListener("abort", abort);

@@ -398,6 +398,7 @@ export default {
   "No saved reading yet. Use {prefix} build with a connected model.": "保存した読み取りはまだありません。モデルを接続して {prefix} build を使ってください。",
   "Your saved listening profile · v{version}": "保存したリスニングプロフィール · v{version}",
   "Evidence, choices or analysis changed. Use {prefix} build to update this reading.": "根拠、選択、または分析が変わりました。{prefix} build でこの読み取りを更新してください。",
+  "The last update, on {date}, did not finish: {reason}": "前回の更新（{date}）は完了しませんでした: {reason}",
   "The final check still flagged:": "最終確認でまだ指摘があります:",
   "Use {prefix} explain <number> for a finding's evidence.": "発見の根拠は {prefix} explain <番号> で見られます。",
   "All {count} findings: {prefix} saved 0": "発見 {count} 件すべて: {prefix} saved 0",

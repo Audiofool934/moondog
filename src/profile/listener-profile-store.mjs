@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { profileDigest } from "./listener-profile-build.mjs";
 
+const isAbort = (error) => error?.name === "AbortError" || error?.code === "ABORT_ERR";
+
 // listener_profile_partitions holds page findings from builds before
 // listener-synthesis/4. New builds no longer write it; it stays so existing
 // databases open unchanged.
@@ -56,6 +58,7 @@ export class ListenerProfileStore {
     const modelKey = profileDigest(model);
     this.database.exec("BEGIN IMMEDIATE");
     try {
+      this.#releaseAbandoned();
       const parent = this.current()?.revision_id ?? null;
       const existing = force ? null : this.database.prepare(`SELECT record_json FROM listener_profile_builds
         WHERE subject_id = ? AND input_digest = ? AND model_key = ? AND state <> 'complete'
@@ -100,10 +103,39 @@ export class ListenerProfileStore {
     } catch (error) { this.database.exec("ROLLBACK"); throw error; }
   }
 
-  interrupt(build) {
-    this.database.prepare(`UPDATE listener_profile_builds SET state = 'interrupted'
+  // The reason stays with the build, so the taste page and /taste can say why a reading stopped updating.
+  interrupt(build, error = null) {
+    const failure = error && !isAbort(error) ? {
+      at: new Date().toISOString(),
+      code: typeof error.code === "string" ? error.code.slice(0, 64) : null,
+      // The first paragraph names the cause; the rest is the terminal's advice to retry.
+      message: String(error.message ?? error).split("\n\n")[0].slice(0, 300),
+    } : null;
+    this.database.prepare(`UPDATE listener_profile_builds SET state = 'interrupted',
+      record_json = CASE WHEN ? IS NULL THEN record_json ELSE json_set(record_json, '$.failure', json(?)) END
       WHERE subject_id = ? AND build_id = ? AND lease_token = ? AND state = 'building'`)
-      .run(this.subjectId, build.build_id, build.lease_token);
+      .run(failure && JSON.stringify(failure), failure && JSON.stringify(failure), this.subjectId, build.build_id, build.lease_token);
+  }
+
+  /** The latest build that failed after the current reading was saved, or null. */
+  lastFailure() {
+    const builtAt = this.current()?.built_at ?? "";
+    const row = this.database.prepare(`SELECT json_extract(record_json, '$.failure') AS failure,
+      json_extract(record_json, '$.model') AS model
+      FROM listener_profile_builds WHERE subject_id = ? AND state = 'interrupted'
+        AND json_extract(record_json, '$.failure.at') > ?
+      ORDER BY json_extract(record_json, '$.failure.at') DESC LIMIT 1`).get(this.subjectId, builtAt);
+    return row?.failure ? { ...JSON.parse(row.failure), model: row.model ? JSON.parse(row.model) : null } : null;
+  }
+
+  // A build whose process ended without a word (a quit, a crash) keeps its lease forever; a day later
+  // nothing holds it, so it reads as interrupted.
+  #releaseAbandoned() {
+    const before = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    this.database.prepare(`UPDATE listener_profile_builds SET state = 'interrupted'
+      WHERE subject_id = ? AND state = 'building'
+        AND COALESCE(json_extract(record_json, '$.attempted_at'), json_extract(record_json, '$.started_at')) < ?`)
+      .run(this.subjectId, before);
   }
 
   complete(build, profile, assertCurrentInput = () => {}) {

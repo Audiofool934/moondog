@@ -2,6 +2,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 
 import { createConfiguredRuntime } from "./configured-runtime.mjs";
+import { backgroundRequestHeaders } from "./moondog-model.mjs";
 
 export const MAX_REFLECTION_EPISODES = 24;
 export const MEMORY_AGENT_WORKER_VERSION = "memory-reflection/1";
@@ -291,6 +292,7 @@ export class MemoryAgentRuntime {
       streamFn: (model, context, options) =>
         this.models.streamSimple(model, context, {
           ...options,
+          headers: backgroundRequestHeaders(this.provider, options?.headers),
           toolChoice: toolChoiceForApi(model.api),
         }),
       toolExecution: "sequential",
