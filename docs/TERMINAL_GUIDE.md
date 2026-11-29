@@ -1490,9 +1490,13 @@ Rewind waits for active work to stop. If a provider ignores cancellation for mor
 
 A separate conversation journal records agent-turn input, rendered replies and completion/cancellation/interruption outcomes, including receipts for Spotify actions issued by the agent. It persists in the same private SQLite store, and works in process when persistent storage is unavailable. Drafts and branch relationships survive restart. Local slash-command output (including direct `/spotify` command receipts) and offline placeholders are not part of this journal or restored model context; inspect their visible output before repeating an action. Previously unrecorded turns from older versions cannot be recovered. A turn interrupted by process failure is shown as unfinished with a warning that external actions may have occurred. Raw tool traces, credentials and reusable action plans are not journaled. An already-rendered song title or receipt remains historical untrusted context; current state and references must be read again after restoring a conversation.
 
-Live Spotify reads and follow-up paraphrases are excluded from generic transcript storage, automatic recall and reflection. They can be shown again only through the explicitly selected conversation history. Explicit user preferences still persist after the host verifies an exact quote; model paraphrases and unverified staged claims are discarded. Forgetting a memory remains available. Public search-only conversation can still contribute generic dialogue episodes. Branches exclude their original/sibling conversation's episodes and generic transcript from automatic history recall, while explicit durable preferences remain available.
+In a conversation that read Spotify, memory keeps the listener's own words and a host line in place of each reply.
+The host line says only that the reply used Spotify data and counts what Moondog sent to Spotify, such as `playback.queue.add accepted x3`.
+The replies, Spotify reads and follow-up paraphrases stay out of generic transcript storage, automatic recall and reflection.
+They can be shown again only through the explicitly selected conversation history.
+Explicit user preferences still persist after the host verifies an exact quote; model paraphrases and unverified staged claims are discarded. Forgetting a memory remains available. Branches exclude their original/sibling conversation's episodes and generic transcript from automatic history recall, while explicit durable preferences remain available.
 
-Completed non-transient exchanges also become typed short-term dialogue episodes. Cancelled or interrupted turns remain only in conversation history and do not commit staged memory mutations.
+Completed exchanges also become typed short-term dialogue episodes, from the listener's words. Cancelled or interrupted turns remain only in conversation history and do not commit staged memory mutations.
 
 `/memory` shows recent episodes, dialogue context, and active durable claims.
 
@@ -1512,9 +1516,14 @@ A Like or Avoid you state in chat goes there too, after the exact-quote check, n
 
 This A2-thin slice takes the resumable-session and durable-memory experience spine from OpenClaw while Pi continues to provide the agent runtime, model integration, and TUI.
 
-### One-shot memory agent
+### Memory agent
 
-Run the implemented reflection worker manually with:
+While the room is open, in the terminal or the desktop app, the listening upkeep runs the reflection worker on its own.
+A backlog drains one batch each upkeep, about every half hour.
+After that, the worker waits six hours between runs, and a failed run waits as long before the next try.
+These runs are recorded with the trigger `schedule`.
+
+Run the same reflection worker by hand with:
 
 ```bash
 moondog memory reflect
@@ -1542,7 +1551,7 @@ Transient material is ignored rather than turned into durable memory.
 
 `moondog memory` and `/memory` expose pending episode count, candidate count, the latest reflection run, and a health state of `running`, `stale`, `degraded`, or `ready`.
 
-No launchd job is installed yet.
+No launchd job is installed, so nothing reflects while the room is closed.
 
 Manual behavior should be evaluated first, and a future scheduler should invoke this same one-shot command rather than introduce a second worker path.
 

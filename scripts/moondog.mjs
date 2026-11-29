@@ -13,7 +13,7 @@ import {
 } from "../src/core/apple-projection-domain-services.mjs";
 import { readAppleMusicSourceStatus } from "../src/core/apple-library-source-status.mjs";
 import { createListeningProfileDomainServices } from "../src/core/listening-profile-domain-services.mjs";
-import { runMemoryReflection } from "../src/memory/reflection-worker.mjs";
+import { runMemoryReflection, runMemoryReflectionIfDue } from "../src/memory/reflection-worker.mjs";
 import { createConfiguredRuntime } from "../src/runtime/pi/configured-runtime.mjs";
 import { createModelSettings } from "../src/runtime/pi/model-settings.mjs";
 import { createToolTrace } from "../src/runtime/pi/tool-trace.mjs";
@@ -1129,6 +1129,9 @@ async function main() {
             spotifyTopArtists.artists = top.items.flatMap((artist) => typeof artist.name === "string" ? [artist.name.slice(0, 256)] : []);
           }
         }
+        signal.throwIfAborted();
+        // Completed conversations become durable memory a batch at a time, before the longer rebuild.
+        await runMemoryReflectionIfDue({ application }).catch(() => null);
         signal.throwIfAborted();
         await application.refreshListenerProfile({ signal });
       },

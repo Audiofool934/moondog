@@ -225,6 +225,21 @@ function exactArtistReleaseHint(searchResult, artistName) {
 // How long the model may take to name a conversation before its first message stays the name.
 export const CONVERSATION_NAME_TIMEOUT_MS = 20_000;
 
+// What memory keeps in place of a reply that used Spotify's data: counts, never names.
+export function spotifyTurnReceipt(receipts = [], queued = 0) {
+  const counts = new Map();
+  for (const receipt of Array.isArray(receipts) ? receipts : []) {
+    const action = typeof receipt?.action === "string" ? receipt.action.replace(/[^a-z._]/gu, "").slice(0, 40) : "";
+    const state = typeof receipt?.state === "string" ? receipt.state.replace(/[^a-z_]/gu, "").slice(0, 20) : "";
+    if (!action) continue;
+    const key = state ? `${action} ${state}` : action;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const sent = [...counts].map(([key, count]) => `${key} x${count}`);
+  if (Number.isSafeInteger(queued) && queued > 0) sent.push(`queue plan queued x${queued}`);
+  return `[Moondog's reply used Spotify data, so memory keeps only this line.${sent.length ? ` Sent to Spotify: ${sent.join(", ")}.` : ""}]`;
+}
+
 export class MoondogApplication {
   // Model calls naming conversations, stopped when the application closes.
   #naming = new Set();
@@ -1206,8 +1221,8 @@ export class MoondogApplication {
     return { compiled, receipt: {
       shaped_by: compiled.descriptors, left_out: compiled.dropped,
       ...(compiled.bpm ? { bpm: compiled.bpm, bpm_source: compiled.bpm_source } : {}),
-      // A conversation that read Spotify stays out of memory, and its words out of the receipt too.
-      ...(typeof request === "string" && !transient && !this.transientSpotifyContext ? { request: Array.from(request).slice(0, 300).join("") } : {}),
+      // The listener's own words, also in a conversation that read Spotify: they are theirs, not Spotify's.
+      ...(typeof request === "string" && !transient ? { request: Array.from(request).slice(0, 300).join("") } : {}),
       avoids_in_force: context.avoids.length,
     } };
   }
@@ -1742,7 +1757,7 @@ export class MoondogApplication {
         active_memories: status.active_memories,
         reflection,
         policy:
-          "Completed dialogue becomes short-term episodes. The background Memory Agent may promote high-confidence explicit general assertions into durable claims. Inferred claims and music taste remain reviewable candidates for the long-term memory and Profile pipelines.",
+          "Completed dialogue becomes short-term episodes. While the room is open, a background Memory Agent reviews them a batch at a time, at most every few hours once caught up, and promotes high-confidence explicit general assertions into durable claims. Inferred claims and music taste stay reviewable candidates; the listener's Like and Avoid choices are the profile's own channel. In a conversation that read Spotify, memory keeps the listener's words and a host line with counts, never the reply.",
       };
     }
     return {
@@ -1880,8 +1895,8 @@ export class MoondogApplication {
     if (standalone) this.beginConversationEntry(user);
     let status = 'failed';
     try {
-      // Live Spotify dialogue is saved only in the conversation journal, never
-      // in generic memory, automatic recall or reflection.
+      // A conversation that read Spotify keeps the listener's words in memory, never the reply
+      // that carried Spotify's data.
       const result = this.transientSpotifyContext ? this.commitTransientPrompt(memoryMutations, user)
         : this.memoryStore ? this.memoryStore.commitCompletedPrompt(this.ensureMemorySession().session_id,
           { user, assistant, memoryMutations, turnId: this.conversationEntry.entryId }) : { recorded: false, memory_results: [] };
@@ -1896,17 +1911,27 @@ export class MoondogApplication {
     return this.commitCompletedPrompt(user, assistant);
   }
 
-  commitTransientPrompt(memoryMutations = [], user = "") {
-    // Keep explicit user claims and retractions without recording live dialogue
-    // or feeding it to reflection. Store the verified quote, never its model
-    // paraphrase: that could smuggle provider content into an otherwise valid quote.
+  // A turn in a conversation that read Spotify. Spotify's developer policy keeps its content,
+  // metadata included, out of AI models, so the reply, which can carry Spotify's names, stays in
+  // the conversation journal only. Memory, recall and reflection keep the listener's own words and
+  // a host line with counts of what Moondog sent to Spotify. Explicit claims keep the verified
+  // quote, never the model's paraphrase, which could carry provider content into a valid quote.
+  commitTransientPrompt(memoryMutations = [], user = "", { spotifyReceipts = [], queued = 0 } = {}) {
     const eligible = memoryMutations.filter((mutation) => mutation.type === "forget" ||
       (mutation.type === "remember" && typeof mutation.sourceUserText === "string" &&
         mutation.sourceUserText.length > 0 && user.includes(mutation.sourceUserText) &&
         normalizeMemoryContent(mutation.sourceUserText) === mutation.content));
+    const discarded = memoryMutations.length - eligible.length;
+    if (this.memoryStore && typeof user === "string" && user.trim()) {
+      const committed = this.memoryStore.commitCompletedPrompt(this.ensureMemorySession().session_id, {
+        user, assistant: spotifyTurnReceipt(spotifyReceipts, queued), memoryMutations: eligible,
+        ...(this.conversationEntry ? { turnId: this.conversationEntry.entryId } : {}),
+      });
+      return { recorded: false, listener_words_recorded: true, memory_results: committed.memory_results, discarded_memories: discarded };
+    }
     return { recorded: false,
       memory_results: this.memoryStore?.commitMemoryMutations(eligible) ?? [],
-      discarded_memories: memoryMutations.length - eligible.length };
+      discarded_memories: discarded };
   }
 
   #clearConversationState() {
