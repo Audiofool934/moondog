@@ -680,6 +680,8 @@ img { -webkit-user-drag: none; }
 .pick { height: 28px; min-width: 28px; max-width: 180px; padding: 0; border-radius: var(--r-2); display: inline-flex; align-items: center; justify-content: center; flex: 0 1 auto;
   font-size: var(--t-small); color: var(--text-3); white-space: nowrap; transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .pick:hover { background: var(--hover); color: var(--text); transition: none; }
+/* The send record is 2px taller than the picks beside it; a 1px lift puts their marks on its center line. */
+.pick:is([data-service], [data-model]) { margin-bottom: 1px; }
 .pick .icon { width: 23px; height: 23px; }
 /* Service and model logos are quiet marks in the words' grey, smaller than the send record beside
    them, so the record is the one solid thing at the end of the field; they come up to ink under the pointer. */
