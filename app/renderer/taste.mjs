@@ -69,6 +69,7 @@ export function createTaste({ root, state, send, t, onClose }) {
     const built = { version: value.version ?? "", date: value.builtAt ?? "" };
     node.append(make("p", "taste-note", value.state === "stale" ? say("tasteReadingStale", built)
       : value.state === "current_through" ? say("tasteReadingThrough", built) : say("tasteReadingBuilt", built)));
+    if (value.failedOn && value.state !== "current") node.append(make("p", "taste-note", say("tasteReadingFailed", { date: value.failedOn })));
     return node;
   }
 

@@ -12,6 +12,11 @@ The gateway holds the upstream provider's key, picks the upstream model, and cou
 - `POST /v1/chat/completions` takes an OpenAI Chat Completions request, with the invite code as the bearer key.
   It sends the request to the upstream model and names the model `moondog` in every reply.
   A request with an image goes to `UPSTREAM_VISION_MODEL` when it is set, and to the same model otherwise, so the upstream model must see images.
+  A streamed request with the header `x-moondog-delivery: whole` gets the upstream's answer in one piece.
+  The gateway asks the upstream without streaming, sends a comment line every 10 seconds while it waits, and then sends the answer as a few stream events.
+  The app sends this header for work that nobody watches, such as rebuilding the reading and memory reflection.
+  Apps from before the header get the same treatment when the request carries the tools of that work.
+  A reasoning model streams one event per token, and relaying thousands of events can use up the Worker's CPU limit and cut the reply.
 - `POST /v1/web/search` takes `{ query, count }` and answers `{ results: [{ title, url, snippet, published_at }] }`.
 - `POST /v1/web/read` takes `{ url }` and answers `{ status: "found", title, content }`, or `{ status: "unavailable" }` for a page it can't read.
   These two are the app's web search role. Each search or read counts as 20,000 tokens against the code's day and the day's total.

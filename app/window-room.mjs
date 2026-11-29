@@ -1154,6 +1154,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       .map((claim) => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
       version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
+      failedOn: String(value.last_build_failure?.at ?? "").slice(0, 10) || null,
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };
   }
   // A Like, an Avoid or its undoing, saved as /profile correct saves it, so the agent, the Avoid check and the

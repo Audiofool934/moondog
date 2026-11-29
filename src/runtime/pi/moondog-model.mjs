@@ -38,6 +38,12 @@ function inviteError(code, message, cause) {
 
 export const isMoondogProvider = (providerId) => providerId === MOONDOG_PROVIDER;
 
+// Work that runs out of sight, such as rebuilding the reading or reflecting on memory, asks Moondog's
+// gateway for the whole reply at once. A long reasoning answer relayed token by token can use up the
+// gateway's CPU and end without its last event; nobody watches these replies arrive anyway.
+export const backgroundRequestHeaders = (providerId, headers) =>
+  isMoondogProvider(providerId) ? { ...headers, "x-moondog-delivery": "whole" } : headers;
+
 // The gateway's address. MOONDOG_MODEL_URL points a development build at another gateway.
 export function moondogModelUrl(environment = process.env) {
   const configured = environment.MOONDOG_MODEL_URL?.trim();

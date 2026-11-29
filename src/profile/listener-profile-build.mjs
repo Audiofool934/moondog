@@ -386,9 +386,12 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
   const current = store.current();
   const revision = revisionId ? store.revision(revisionId) : current;
   if (revisionId && !revision) throw new Error("That saved profile version is unavailable");
+  // A background update that failed since this reading was saved, so a surface can say so.
+  const failure = revisionId ? null : store.lastFailure?.() ?? null;
   if (!revision) {
     const choices = getChoices?.();
-    return { state: "missing", total_claims: 0, claims: [], next_offset: null, ...(choices ? { listener_choices: choices } : {}) };
+    return { state: "missing", total_claims: 0, claims: [], next_offset: null, ...(choices ? { listener_choices: choices } : {}),
+      ...(failure ? { last_build_failure: failure } : {}) };
   }
   // Most new listeners have no saved reading. Do not scan their source archive
   // merely to tell an ordinary conversation that the reading is missing.
@@ -406,6 +409,7 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
     parent_revision_id: revision.parent_revision_id, built_at: revision.built_at, model: revision.model,
     synthesis_version: revision.synthesis_version,
     verification: revision.verification,
+    ...(failure && state !== "current" ? { last_build_failure: failure } : {}),
     summary: revision.summary, coverage: revision.coverage,
     total_claims: revision.claims.length,
     claims: revision.claims.slice(offset, offset + limit), offset,

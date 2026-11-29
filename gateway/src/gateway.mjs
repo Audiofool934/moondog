@@ -61,6 +61,13 @@ const estimateTokens = (characters) => Math.ceil(characters / 3);
  * the token counts from the last one. `settle` runs once, when the stream ends or the listener
  * hangs up, with the counts the upstream reported or null when it reported none.
  */
+// A model that reasons streams one event per token, thousands in a long answer. The Worker has
+// little CPU for each request, so events are rewritten as text, a block of lines at a time, and
+// only an event that carries usage is parsed. In JSON text an unescaped quote only ever delimits
+// a key or a string, so this pattern cannot match inside the content of a message.
+const MODEL_FIELD = /"model"\s*:\s*"(?:[^"\\]|\\.)*"/gu;
+const USAGE_FIELD = /"usage"\s*:\s*\{/u;
+
 export function relayEventStream(body, settle) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -74,18 +81,14 @@ export function relayEventStream(body, settle) {
     settled = true;
     settle(usage, characters);
   };
-  const rewrite = (line) => {
-    if (!line.startsWith("data:")) return line;
-    const payload = line.slice(5).trim();
-    if (!payload || payload === "[DONE]") return line;
-    try {
-      const event = JSON.parse(payload);
-      if (event.usage) usage = event.usage;
-      if (typeof event.model === "string") event.model = MODEL_ID;
-      return `data: ${JSON.stringify(event)}`;
-    } catch {
-      return line;
+  const rewrite = (block) => {
+    if (USAGE_FIELD.test(block)) {
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:") || !USAGE_FIELD.test(line)) continue;
+        try { usage = JSON.parse(line.slice(5)).usage ?? usage; } catch { /* Not an event; pass it on as it is. */ }
+      }
     }
+    return block.replace(MODEL_FIELD, `"model":"${MODEL_ID}"`);
   };
   return new ReadableStream({
     async pull(controller) {
@@ -102,10 +105,11 @@ export function relayEventStream(body, settle) {
           const text = decoder.decode(value, { stream: true });
           characters += text.length;
           pending += text;
-          const lines = pending.split("\n");
-          pending = lines.pop();
-          if (lines.length > 0) {
-            controller.enqueue(encoder.encode(`${lines.map(rewrite).join("\n")}\n`));
+          const end = pending.lastIndexOf("\n");
+          if (end >= 0) {
+            const block = pending.slice(0, end + 1);
+            pending = pending.slice(end + 1);
+            controller.enqueue(encoder.encode(rewrite(block)));
             return;
           }
         }
@@ -118,6 +122,67 @@ export function relayEventStream(body, settle) {
       finish();
       await reader.cancel(reason).catch(() => {});
     },
+  });
+}
+
+// Work that runs out of sight, such as rebuilding a listener's reading, asks for the whole reply:
+// the upstream answers once, and the gateway sends that answer as a few events of the stream the
+// app expects. Relaying a long answer token by token can use up the Worker's CPU and cut the
+// stream; this way the Worker only waits. A comment line every few seconds keeps the connection
+// open while the upstream thinks.
+export const WHOLE_REPLY_HEADER = "x-moondog-delivery";
+const KEEP_ALIVE_MS = 10_000;
+// Apps before the header send the same work; its tools name it.
+const BACKGROUND_TOOLS = new Set(["moondog_submit_listener_profile", "moondog_record_profile_check", "moondog_submit_memory_reflection"]);
+const backgroundWork = (body) => Array.isArray(body.tools) &&
+  body.tools.some((tool) => BACKGROUND_TOOLS.has(tool?.function?.name ?? tool?.name));
+
+/** The events of a stream that carries one finished Chat Completions answer. */
+export function completionEvents(completion) {
+  const base = { id: completion?.id ?? "moondog", object: "chat.completion.chunk", created: completion?.created ?? 0, model: MODEL_ID };
+  const choice = completion?.choices?.[0] ?? {};
+  const { content, tool_calls: calls, role: _role, ...rest } = choice.message ?? {};
+  const delta = (value) => ({ ...base, choices: [{ index: 0, delta: value }] });
+  const events = [];
+  const reasoning = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== null && value !== undefined && value !== ""));
+  events.push(delta({ role: "assistant", ...reasoning }));
+  if (typeof content === "string" && content) events.push(delta({ content }));
+  if (Array.isArray(calls) && calls.length) {
+    events.push(delta({ tool_calls: calls.map((call, index) => ({ index, id: call.id, type: "function",
+      function: { name: call.function?.name ?? "", arguments: call.function?.arguments ?? "" } })) }));
+  }
+  events.push({ ...base, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason ?? "stop" }] });
+  if (completion?.usage) events.push({ ...base, choices: [], usage: completion.usage });
+  return events;
+}
+
+function wholeReplyStream(answer, record) {
+  const encoder = new TextEncoder();
+  let timer = null;
+  return new ReadableStream({
+    async start(controller) {
+      const send = (text) => controller.enqueue(encoder.encode(text));
+      timer = setInterval(() => send(": thinking\n\n"), KEEP_ALIVE_MS);
+      send(": thinking\n\n");
+      let events;
+      try {
+        const reply = await answer();
+        const text = reply.ok ? await reply.text() : (await reply.body?.cancel().catch(() => {}), null);
+        let completion = null;
+        try { completion = text === null ? null : JSON.parse(text); } catch { completion = null; }
+        record(completion?.usage, text?.length ?? 0);
+        events = completion?.choices?.length ? completionEvents(completion)
+          : [{ error: { message: "The Moondog model couldn't answer this request. Try again in a moment.", type: "moondog_gateway_error",
+            code: reply.status === 429 ? "upstream_busy" : "upstream_error" } }];
+      } catch {
+        events = [{ error: { message: "The Moondog model didn't answer. Try again in a moment.", type: "moondog_gateway_error", code: "upstream_unreachable" } }];
+      } finally {
+        clearInterval(timer);
+      }
+      send(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`);
+      controller.close();
+    },
+    cancel() { clearInterval(timer); },
   });
 }
 
@@ -198,9 +263,29 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     const streaming = body.stream === true;
     // A request with an image goes to the vision model when the owner set one apart.
     const model = upstream.visionModel && hasImage(body.messages) ? upstream.visionModel : upstream.model;
-    const forwarded = { ...body, ...upstream.extraBody, model };
-    if (streaming) forwarded.stream_options = { ...body.stream_options, include_usage: true };
+    const whole = streaming && (request.headers.get(WHOLE_REPLY_HEADER) === "whole" || backgroundWork(body));
+    const forwarded = { ...body, ...upstream.extraBody, model, ...(whole ? { stream: false } : {}) };
+    if (streaming && !whole) forwarded.stream_options = { ...body.stream_options, include_usage: true };
     else delete forwarded.stream_options;
+
+    const record = (usage, characters) => {
+      const input = count(usage?.prompt_tokens) || estimateTokens(raw.length);
+      const output = count(usage?.completion_tokens) || estimateTokens(characters);
+      context?.waitUntil?.(store.addUsage(invite.id, day, { input, output }).catch(() => {}));
+    };
+
+    if (whole) {
+      const answer = () => fetch(`${upstream.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
+        body: JSON.stringify(forwarded),
+        signal: request.signal,
+      });
+      return new Response(wholeReplyStream(answer, record), {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
 
     let reply;
     try {
@@ -213,12 +298,6 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     } catch {
       return refusal(502, "upstream_unreachable", "The Moondog model didn't answer. Try again in a moment.");
     }
-
-    const record = (usage, characters) => {
-      const input = count(usage?.prompt_tokens) || estimateTokens(raw.length);
-      const output = count(usage?.completion_tokens) || estimateTokens(characters);
-      context?.waitUntil?.(store.addUsage(invite.id, day, { input, output }).catch(() => {}));
-    };
 
     if (!reply.ok) {
       // The upstream's own words can name the upstream; the status alone tells the app what to do.
