@@ -7987,8 +7987,6 @@ export class PiAgentRuntime {
           attempt: state.generationAttempts,
           moment: now instanceof Date && Number.isFinite(now.getTime()) ? listenerClock(now) : null,
           request: state.promptText,
-          // A conversation that read Spotify keeps the listener's words out of the receipt, as out of memory.
-          transient: this.transientSpotifyContext || this.application.transientSpotifyContext === true,
           // A stream names each track after its first with this conversation's model, at the hour that track is made.
           nameRecord: (context, { signal } = {}) => {
             const at = this.clock?.();
@@ -8566,7 +8564,8 @@ export class PiAgentRuntime {
               : this.application.recordCompletedTurn?.(text, finalResultText);
           memoryRecorded = committed?.recorded === true;
         } else if (resultText) {
-          const committed = this.application.commitTransientPrompt?.(promptState.stagedMemoryMutations, text);
+          const committed = this.application.commitTransientPrompt?.(promptState.stagedMemoryMutations, text, {
+            spotifyReceipts: promptState.spotifyWriteReceipts, queued: promptState.spotifyQueuePlan?.queued?.length ?? 0 });
           if (committed?.discarded_memories > 0) {
             const note = t("memory.spotifyExcluded");
             finalResultText += note;

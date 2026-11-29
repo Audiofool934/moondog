@@ -85,3 +85,21 @@ export async function runMemoryReflection({
     throw error;
   }
 }
+
+// The room reflects without being asked, on its listening upkeep. A backlog drains one batch at
+// a time, one each upkeep; after that, reflection waits a few hours between runs, and a failed run
+// waits as long before the next try.
+export const REFLECTION_CADENCE = Object.freeze({ backlogGapMs: 25 * 60_000, gapMs: 6 * 3_600_000 });
+
+/** Reflect on completed conversations when enough time has passed since the last run. */
+export async function runMemoryReflectionIfDue({ application, now = Date.now(), ...options } = {}) {
+  if (!application?.memoryStore) return { state: "unavailable" };
+  const status = application.memoryReflectionStatus();
+  if (status.state === "running") return { state: "busy" };
+  if (!status.pending_episodes) return { state: "no_work" };
+  const last = status.last_run;
+  const backlog = status.pending_episodes >= MAX_REFLECTION_EPISODES && last?.status !== "failed";
+  const since = now - Date.parse(last?.started_at ?? "");
+  if (since < (backlog ? REFLECTION_CADENCE.backlogGapMs : REFLECTION_CADENCE.gapMs)) return { state: "waiting" };
+  return runMemoryReflection({ ...options, application, trigger: "schedule" });
+}
