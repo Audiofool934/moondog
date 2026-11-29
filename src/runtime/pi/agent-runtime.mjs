@@ -3184,9 +3184,12 @@ function projectSpotifySearch(value) {
 // How often Moondog suggested a candidate in earlier sessions, from the host's ledger.
 function projectSuggestedBefore(value) {
   if (!isPlainObject(value?.suggested_before)) return {};
-  const { times, last_suggested_at: last, adopted } = value.suggested_before;
+  const { times, last_suggested_at: last, adopted, outcomes } = value.suggested_before;
   if (!Number.isSafeInteger(times) || times < 1 || typeof last !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(last)) return {};
-  return { suggested_before: { times, last_suggested_at: last, adopted: adopted === true } };
+  const count = (key) => Number.isSafeInteger(outcomes?.[key]) && outcomes[key] > 0 ? outcomes[key] : 0;
+  const heard = { played_through: count("completed"), skipped: count("skipped"), left_partway: count("partial") };
+  return { suggested_before: { times, last_suggested_at: last, adopted: adopted === true,
+    ...(heard.played_through + heard.skipped + heard.left_partway ? { when_moondog_played_it: heard } : {}) } };
 }
 
 // The host's declared mix of a set: how many songs sit where in the listener's own plays.
@@ -7191,7 +7194,7 @@ Current music catalog rules:
 - For open-world discovery, use the profile when personalization matters, then combine music knowledge, available web research and bounded Spotify verification. Apple catalog search and artist adjacency are optional additional evidence; an empty result from either is not the end of discovery while Spotify search remains available.
 - External search is lexical catalog retrieval, not audio analysis. Use known musical context as qualified curatorial judgment; never present a query phrase or bare title as measured sound evidence.
 - Known or previously heard tracks remain eligible unless the listener explicitly requests unfamiliar music. Honor active Avoid. A bounded knownness check never proves lifetime novelty; report that limit when relevant.
-- A candidate's suggested_before means Moondog already played or queued it in an earlier session. Prefer music not suggested in recent sessions unless the listener asks for it again or it was adopted (the listener played it again on their own).
+- A candidate's suggested_before means Moondog already played or queued it in an earlier session. Prefer music not suggested in recent sessions unless the listener asks for it again or it was adopted (the listener played it again on their own). Its when_moondog_played_it counts how those plays went: played through, skipped within 30 seconds, or left partway. A skip is an outcome, never a dislike; after repeated skips, pick something else unless the listener asks for it.
 - For open-ended external discovery, diversify the final plan across releases and artists. The local planner allows one selected track per release and at most two per artist unless the user's intent explicitly names that release or artist.
 - If catalog candidates are sparse or low quality, say so and refine the bounded queries instead of presenting weak matches as confident recommendations.
 - For optional artist-adjacency planning, selected_profile_track can provide a retained seed. Use moondog_music_artist_similarity when that evidence is helpful. A named song/artist or style request can instead start from musical hypotheses, available public web research and Spotify verification; a private-library seed is never required. Queue requests continue with Spotify-verified references and queue_batch, without a playlist plan.

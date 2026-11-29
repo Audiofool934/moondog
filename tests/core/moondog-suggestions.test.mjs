@@ -534,3 +534,44 @@ test("an Apple Music set returns its mix, one song none, and a named album stays
   application.endPrompt();
   assert.equal(recorded.length, 3);
 });
+
+test("a song Moondog started keeps how it went, the listener's own play keeps nothing, and the history shows it", async () => {
+  const { createPlayFollower } = await import("../../src/core/play-follower.mjs");
+  const store = await openEphemeralListeningHistoryStore();
+  try {
+    store.recordMoondogSuggestions({ entries: [
+      queued("Paper Comet", "The Lanterns", "mdq1", "2026-08-10T10:00:00.000Z"),
+      queued("Night Ferry", "Mira Vale", "mdq2", "2026-08-10T10:00:00.000Z"),
+    ] });
+    const application = new MoondogApplication({ domainServices: { recordSuggestionOutcome: (outcome) => store.recordSuggestionOutcome(outcome) } });
+    const results = [];
+    // The window's Spotify reads, a few seconds apart: one song played through, one skipped, one of the listener's own.
+    const follower = createPlayFollower({ record: (play) => results.push(application.noteSuggestionOutcome({ service: "spotify", ...play,
+      providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists })) });
+    const at = (minute, second) => Date.parse(`2026-08-10T10:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}.000Z`);
+    const read = (id, title, artist, position, state = "playing") => ({ state, position_ms: position,
+      song: { id: `spotify:track:${id}`, title, artists: [artist], album: "Fictional Record", duration_ms: 60_000 } });
+    follower.observe(read("mdq1", "Paper Comet", "The Lanterns", 0), at(1, 0));
+    follower.observe(read("mdq1", "Paper Comet", "The Lanterns", 25_000), at(1, 25));
+    follower.observe(read("mdq1", "Paper Comet", "The Lanterns", 55_000), at(1, 55));
+    follower.observe(read("mdq2", "Night Ferry", "Mira Vale", 1_000), at(2, 0));
+    follower.observe(read("mdq2", "Night Ferry", "Mira Vale", 9_000), at(2, 8));
+    follower.observe(read("own1", "Glass Harbor", "The Lanterns", 0), at(2, 10));
+    follower.observe(read("own1", "Glass Harbor", "The Lanterns", 20_000), at(2, 30));
+    follower.observe({ state: "stopped" }, at(2, 40));
+    assert.deepEqual(results.map((result) => result?.recorded), [true, true, false]);
+
+    const history = store.moondogSuggestionHistory({ subjectId, tracks: [
+      { providerTrackId: "spotify:track:mdq1", title: "Paper Comet", artists: ["The Lanterns"] },
+      { title: "Night Ferry", artists: ["Mira Vale"] },
+      { title: "Glass Harbor", artists: ["The Lanterns"] },
+    ] });
+    assert.deepEqual(history.map((entry) => entry?.outcomes ?? null), [
+      { completed: 1, skipped: 0, partial: 0 }, { completed: 0, skipped: 1, partial: 0 }, null]);
+    // Six hours on, a play of the same song is the listener's again and keeps no outcome.
+    assert.equal(store.recordSuggestionOutcome({ service: "spotify", providerTrackId: "spotify:track:mdq1", title: "Paper Comet",
+      artists: ["The Lanterns"], outcome: "skipped", heardMs: 5_000, at: "2026-08-10T17:00:00.000Z" }).recorded, false);
+  } finally {
+    store.close();
+  }
+});

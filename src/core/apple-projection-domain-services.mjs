@@ -1305,6 +1305,10 @@ export class AppleProjectionDomainServices {
     return this.#listeningHistoryStore?.recordMoondogSuggestions?.({ entries }) ?? null;
   }
 
+  recordSuggestionOutcome(outcome) {
+    return this.#listeningHistoryStore?.recordSuggestionOutcome?.(outcome) ?? null;
+  }
+
   moondogSuggestionHistory(tracks) {
     return this.#listeningHistoryStore?.moondogSuggestionHistory?.({ subjectId: this.#subjectId, tracks }) ?? null;
   }

@@ -9,6 +9,7 @@ import { formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { buildTasteProfileModel } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
+import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
 
@@ -329,12 +330,19 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
 
   // Player
   // NetEase plays through ncm-cli on this Mac; the core keeps the songs it queued there.
+  // How each song Moondog started on Spotify or NetEase went, from the reads the window makes
+  // anyway. The core keeps an outcome only for a song Moondog started; the listener's own plays keep none.
+  const picksOn = (service) => createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service, ...play,
+    providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists, ended_at: play.ended_at }) });
+  const spotifyPicks = picksOn("spotify");
+  const neteasePicks = picksOn("netease");
   async function readNetease() {
     const spotify = base.spotifyReady?.() === true ? "ready" : "unavailable";
     if (base.neteaseReady?.() !== true) return { type: "player", spotify, now: null, next: [] };
     const startedAt = Date.now();
     const now = await base.neteasePlayer.nowPlaying();
     heard("netease", now.state === "playing", startedAt);
+    neteasePicks.observe({ ...now, song: now.song && { ...now.song, id: now.song.id ? `netease:${now.song.id}` : null } }, Date.now());
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image, durationMs: song.duration_ms });
     return { type: "player", spotify,
       now: now.song ? { ...track(now.song), service: "netease", playing: now.state === "playing", progressMs: now.position_ms,
@@ -377,6 +385,9 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     }
     const queue = item ? queueRead.queue : null;
     notePlayer(player, item);
+    spotifyPicks.observe(item ? { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms ?? 0,
+      song: { id: item.uri ?? null, title: item.name ?? "", artists: item.artists ?? [], album: item.album ?? null, duration_ms: item.duration_ms } }
+      : { state: "stopped" }, Date.now());
     return { type: "player", spotify: "ready",
       now: item ? { ...trackOf(item), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
         device: player.device?.name ?? null, deviceType: player.device?.type ?? null, repeat: player.repeat_state ?? "off", shuffle: player.shuffle_state === true,

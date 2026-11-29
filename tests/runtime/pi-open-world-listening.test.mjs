@@ -278,11 +278,13 @@ test("a queue batch skips a remaster of a song it already queued, writes the led
   Object.assign(f.application.domainServices, {
     recordMoondogSuggestions: entries => recorded.push(...entries),
     listeningMix: tracks => tracks.map(item => item.title === "Glass Harbor" ? "familiar" : "new"),
-    moondogSuggestionHistory: tracks => tracks.map(item => item.title === "Paper Comet" ? { times: 2, last_suggested_at: "2026-10-01", adopted: false } : null),
+    moondogSuggestionHistory: tracks => tracks.map(item => item.title === "Paper Comet"
+      ? { times: 2, last_suggested_at: "2026-10-01", adopted: false, outcomes: { completed: 0, skipped: 2, partial: 0 } } : null),
   });
   const result = await f.prompt("queue some songs by The Lanterns", [call("moondog_spotify_discover", { queries: ["first"] }), context => {
     const found = latest(context, "moondog_spotify_discover");
-    assert.deepEqual(found.items.find(item => item.name === "Paper Comet").suggested_before, { times: 2, last_suggested_at: "2026-10-01", adopted: false });
+    assert.deepEqual(found.items.find(item => item.name === "Paper Comet").suggested_before, { times: 2, last_suggested_at: "2026-10-01", adopted: false,
+      when_moondog_played_it: { played_through: 0, skipped: 2, left_partway: 0 } });
     assert.equal(found.items.find(item => item.name === "Glass Harbor").suggested_before, undefined);
     assert.doesNotMatch(JSON.stringify(found), /spotify:track/u);
     return call("moondog_spotify_queue_batch", { item_refs: found.items.map(item => item.item_ref_id) });

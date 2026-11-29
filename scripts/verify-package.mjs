@@ -54,7 +54,8 @@ const maximumUnpackedBytes = 5_230_000;
 // Writing a track as a score adds five entries and about 1.2 MB, nearly all of it the bundled DAWN SDK
 // renderer (src/integrations/score/vendor) with its MIT license copy (2026-11-21).
 // Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
-const maximumEntries = 184;
+// The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
+const maximumEntries = 185;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
