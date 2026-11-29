@@ -676,6 +676,7 @@ const COVERAGE_SOURCE_LABELS = {
   "spotify.extended_history.play": "Spotify Extended Streaming History file",
   "spotify.account_data.play_history": "Spotify Account Data file",
   "listenbrainz.listen": "ListenBrainz export file",
+  "apple_music.music_app_play": "Music app plays on this Mac, kept while Moondog runs",
 };
 
 const SCROBBLE_SOURCE_KEY = "lastfm.music_import";

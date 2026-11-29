@@ -172,7 +172,7 @@ function nowPlayingOf(answer) {
   };
 }
 
-export function createMusicAppPlayer({ platform = process.platform, environment = process.env, run = osascript, now = Date.now } = {}) {
+export function createMusicAppPlayer({ platform = process.platform, environment = process.env, run = osascript, now = Date.now, onRead } = {}) {
   // Disposable desktop checks can opt out of the listener's system Music app as well as local data.
   const available = platform === "darwin" && environment.MOONDOG_SYSTEM_MUSIC !== "off";
   let refusedAt = null;
@@ -191,12 +191,16 @@ export function createMusicAppPlayer({ platform = process.platform, environment 
     }
   }
   const read = async (action, argument) => {
+    let answer;
     try {
-      return available ? nowPlayingOf(await ask(action, argument)) : { state: "unavailable" };
+      answer = available ? nowPlayingOf(await ask(action, argument)) : { state: "unavailable" };
     } catch (error) {
       if (error?.code === "music_app_not_allowed") return { state: "not_allowed", reason: error.message };
       throw error;
     }
+    // Whoever reads, the window or the room, the listening history sees how far the song got.
+    try { onRead?.(answer); } catch { /* A watcher's trouble never fails a read. */ }
+    return answer;
   };
 
   return {

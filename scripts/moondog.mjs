@@ -46,6 +46,7 @@ import {
 import { runSpotifyCommand } from "../src/surfaces/cli/spotify-command.mjs";
 import { runListenBrainzCommand } from "../src/surfaces/cli/listenbrainz-command.mjs";
 import { openListeningHistoryStore } from "../src/profile/listening-history-store.mjs";
+import { createMusicAppListening, projectMusicAppPlays } from "../src/integrations/apple-music/music-app-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../src/profile/music-import-bundle.mjs";
 import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../src/profile/history-import.mjs";
 import { persistAppleLibraryImport, refreshAppleLibraryImport } from "../src/profile/apple-library-import.mjs";
@@ -320,6 +321,20 @@ async function syncRecentSpotifyListening({ signal } = {}) {
     });
   } finally {
     recentActivityStore.close();
+  }
+}
+
+// Stores finished Music app plays in an existing history. Like Spotify's recent plays, they never
+// start one: a listener who has imported nothing yet still chooses when to begin.
+async function recordMusicAppPlays(plays) {
+  const store = await openListeningHistoryStore();
+  try {
+    const appleSubjectId = await optionalAppleMusicSubjectId();
+    const subjectId = store.localSubjectId(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {});
+    if (!subjectId) return null;
+    return store.ingest(projectMusicAppPlays({ subjectId, plays }));
+  } finally {
+    store.close();
   }
 }
 
@@ -948,13 +963,24 @@ async function main() {
   // One-shot commands get none: they would exit in the middle of the first song.
   // In the desktop app, the window's own player plays them instead.
   const previewPlayer = options.command ? null : host ? host.musicPreviewPlayer : await createTerminalPreviewPlayer();
-  // What the listener plays in the Music app on this Mac, read but never opened.
-  const musicApp = createMusicAppPlayer();
+  // What the listener plays in the Music app on this Mac, read but never opened. While the room is
+  // open, what it plays goes into the listening history, as Spotify's recent plays do.
+  let musicAppListening = null;
+  const musicApp = createMusicAppPlayer({ onRead: (answer) => musicAppListening?.observe(answer) });
   // NetEase Cloud Music plays through ncm-cli in the terminal and the window alike. Its tools
   // appear once ncm-cli says it is signed in; only listeners who chose it wait for that check.
   const neteasePlayer = createNeteasePlayer();
   const playbackService = await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
+  let musicAppWrites = Promise.resolve();
+  if (!options.command && musicApp.available) {
+    musicAppListening = createMusicAppListening({
+      read: () => musicApp.nowPlaying(),
+      record: (play) => { musicAppWrites = musicAppWrites.then(() => recordMusicAppPlays([play])).catch(() => null); },
+      // A listener who chose Apple Music has the room read the Music app from the start.
+      allowed: playbackService === "apple_music",
+    });
+  }
   // Moondog makes music on this Mac with Stable Audio 3 once the listener turns it on, in a room
   // that can play what it makes: Moondog's own install, downloaded when they ask, or their folder.
   // The terminal and the window each keep one generator, so each makes one track at a time; a
@@ -1111,6 +1137,7 @@ async function main() {
       );
     }
     lyrics = await createLyricService().catch(() => null);
+    musicAppListening?.watch();
     // Each step stands alone, so a Spotify outage does not hold back a due rebuild.
     listeningUpkeep = startListeningUpkeep({
       run: async ({ signal }) => {
@@ -1346,6 +1373,8 @@ async function main() {
     unwatchStreamMusicApp?.();
     atmosphereStream?.stop("closed");
     listeningUpkeep?.stop();
+    musicAppListening?.stop();
+    await musicAppWrites;
     lyrics?.close();
     // Conversations close first: their domain services are forks of the main application's.
     for (const conversation of conversations) conversation.close();

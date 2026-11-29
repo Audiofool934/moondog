@@ -785,17 +785,19 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     }
     const skipped =
       event?.event_type === "play_skipped" ||
-      event?.extensions?.["spotify.skipped"] === true;
+      event?.extensions?.["spotify.skipped"] === true ||
+      event?.extensions?.["apple_music.skipped"] === true;
     eligible.push({
       event,
       track: row.track,
       playedMs,
       timed: hasPlayedDuration,
       skipped,
-      // Only Spotify's extended history says whether a play was skipped, and
-      // not for every play.
+      // Spotify's extended history says whether a play was skipped, not for every play, and
+      // the Music app plays Moondog kept say it for each.
       skipKnown:
-        skipped || typeof event?.extensions?.["spotify.skipped"] === "boolean",
+        skipped || typeof event?.extensions?.["spotify.skipped"] === "boolean" ||
+        typeof event?.extensions?.["apple_music.skipped"] === "boolean",
     });
   }
   const earliest = eligible.reduce(
@@ -2640,6 +2642,7 @@ export function projectListeningProfile({
           if (system.startsWith("listenbrainz")) return "listenbrainz";
           if (system === "youtube_music") return "youtube_music";
           if (system === "lastfm") return "lastfm";
+          if (system === "apple_music") return "apple_music";
           return "other";
         })
         .filter(Boolean),
