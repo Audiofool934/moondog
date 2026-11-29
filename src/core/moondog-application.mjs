@@ -2964,6 +2964,20 @@ export class MoondogApplication {
     } catch { /* The music still plays; only its origin goes unrecorded. */ }
   }
 
+  /**
+   * How a song went that a player saw end: { service, providerTrackId, title, artists or
+   * artistCredit, played_ms, skipped, completed, ended_at }. It is kept only for a song Moondog
+   * started, as that suggestion's outcome; the listener's own plays keep none.
+   */
+  noteSuggestionOutcome({ service, providerTrackId = null, title, artists, artistCredit, played_ms: heardMs, skipped, completed, ended_at: endedAt } = {}) {
+    if (typeof this.domainServices?.recordSuggestionOutcome !== "function" || typeof title !== "string" || !title.trim()) return null;
+    try {
+      return this.domainServices.recordSuggestionOutcome({ service, providerTrackId, title, artists, artistCredit,
+        outcome: completed ? "completed" : skipped ? "skipped" : "partial", heardMs: Math.max(0, Math.round(heardMs ?? 0)),
+        at: new Date(endedAt ?? Date.now()).toISOString() });
+    } catch { return null; }
+  }
+
   // An album row goes with the song it started at: named song or named album, it is the listener's.
   #withoutListenerNamed(tracks) {
     const named = (track) => this.#listenerNamed(track.title ?? track.release, creditedArtists(track));

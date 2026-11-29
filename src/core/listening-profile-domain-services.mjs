@@ -515,6 +515,10 @@ export class ListeningProfileDomainServices {
     return this.#store.recordMoondogSuggestions?.({ entries }) ?? null;
   }
 
+  recordSuggestionOutcome(outcome) {
+    return this.#store?.recordSuggestionOutcome?.(outcome) ?? null;
+  }
+
   moondogSuggestionHistory(tracks) {
     return this.#store.moondogSuggestionHistory?.({ subjectId: this.#subjectId, tracks }) ?? null;
   }

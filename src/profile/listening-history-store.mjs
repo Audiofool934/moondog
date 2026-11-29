@@ -220,6 +220,16 @@ const schema = `
   CREATE INDEX IF NOT EXISTS moondog_suggestions_time
     ON moondog_suggestions(requested_at);
 
+  -- How each song Moondog started went: played through, skipped within 30 seconds, or left
+  -- partway. An outcome of a suggestion, never a dislike. Older Moondogs leave this table alone.
+  CREATE TABLE IF NOT EXISTS moondog_suggestion_outcomes (
+    suggestion_id TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('completed', 'skipped', 'partial')),
+    heard_ms INTEGER NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (suggestion_id, observed_at)
+  ) STRICT;
+
   ${listenerProfileSchema}
 `;
 
@@ -1882,8 +1892,34 @@ export class ListeningHistoryStore {
   }
 
   /**
+   * How a song Moondog started went. It belongs to the latest suggestion of that song requested
+   * up to six hours before the play ended; a song Moondog did not start keeps no outcome.
+   */
+  recordSuggestionOutcome({ service, providerTrackId = null, title, artists, artistCredit, outcome, heardMs, at } = {}) {
+    if (this.#closed) throw new Error("Listening history store is closed");
+    if (!["completed", "skipped", "partial"].includes(outcome) || !Number.isSafeInteger(heardMs) || heardMs < 0) {
+      throw new TypeError("Suggestion outcome is invalid");
+    }
+    const observedMs = Date.parse(at);
+    if (!Number.isFinite(observedMs)) throw new TypeError("Suggestion outcome time is invalid");
+    const entry = suggestionEntry({ service, action: "lookup", providerTrackId, title, artists, artistCredit, requestedAt: at });
+    if (!entry) return { recorded: false };
+    const identities = new Set(suggestionIdentities(entry).filter((identity) => !identity.startsWith("release:")));
+    const from = new Date(observedMs - SUGGESTION_WINDOW.afterMs).toISOString();
+    const to = new Date(observedMs + SUGGESTION_WINDOW.beforeMs).toISOString();
+    const candidates = this.#database.prepare(`SELECT suggestion_id, provider_track_id, isrc, track_key, release_key, title, artist_credit,
+      requested_at FROM moondog_suggestions WHERE requested_at BETWEEN ? AND ? ORDER BY requested_at DESC, suggestion_id`).all(from, to);
+    const match = candidates.find((suggestion) => suggestionIdentities(suggestion).some((identity) => identities.has(identity)));
+    if (!match) return { recorded: false };
+    const inserted = this.#database.prepare(`INSERT OR IGNORE INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)
+      VALUES (?, ?, ?, ?)`).run(match.suggestion_id, outcome, heardMs, new Date(observedMs).toISOString());
+    return { recorded: inserted.changes === 1, suggestion_id: match.suggestion_id };
+  }
+
+  /**
    * Moondog's earlier suggestions of each track, matched as stored plays are: the same provider
-   * track, ISRC or song. Adopted means the listener later played it again on their own.
+   * track, ISRC or song. Adopted means the listener later played it again on their own; outcomes
+   * count how the plays Moondog started went.
    */
   moondogSuggestionHistory({ subjectId, tracks } = {}) {
     if (!Array.isArray(tracks)) throw new TypeError("Suggestion history tracks are invalid");
@@ -1896,13 +1932,20 @@ export class ListeningHistoryStore {
         byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), suggestion]);
       }
     }
+    const outcomes = new Map();
+    for (const row of this.#database.prepare("SELECT suggestion_id, outcome FROM moondog_suggestion_outcomes").all()) {
+      outcomes.set(row.suggestion_id, [...(outcomes.get(row.suggestion_id) ?? []), row.outcome]);
+    }
     return tracks.map((track) => {
       const entry = suggestionEntry({ service: "spotify", action: "lookup", ...track });
       const matches = new Set(entry ? suggestionIdentities(entry).flatMap((identity) => byIdentity.get(identity) ?? []) : []);
       if (!matches.size) return null;
       const last = [...matches].reduce((latest, item) => item.requested_at > latest ? item.requested_at : latest, "");
+      const heard = { completed: 0, skipped: 0, partial: 0 };
+      for (const item of matches) for (const row of outcomes.get(item.suggestion_id) ?? []) heard[row] += 1;
       return { times: matches.size, last_suggested_at: last.slice(0, 10),
-        adopted: [...matches].some((item) => adopted.has(item.suggestion_id)) };
+        adopted: [...matches].some((item) => adopted.has(item.suggestion_id)),
+        ...(heard.completed + heard.skipped + heard.partial ? { outcomes: heard } : {}) };
     });
   }
 

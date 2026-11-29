@@ -5,29 +5,20 @@
 // shorter one is a skip. Each is stored when the next song starts or the music stops.
 import { createHash } from "node:crypto";
 
+import { createPlayFollower } from "../../core/play-follower.mjs";
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 
+export { COUNTED_PLAY_MS } from "../../core/play-follower.mjs";
 export const MUSIC_APP_LISTENING_SOURCE = "apple_music.music_app";
 const TRACK_NAMESPACE = "5c4f693a-f35c-40e6-a9f6-653067b014c7";
 const EVENT_NAMESPACE = "4943e59e-6f5f-4e47-a055-d233a687eae8";
 
-// A stream, as streaming services count one.
-export const COUNTED_PLAY_MS = 30_000;
-// Less than this was not really heard: a song seen only paused, or gone at once.
-const HEARD_MS = 2_000;
-// The last seconds of a song count as its end; reads come a few seconds apart.
-const END_SLACK_MS = 10_000;
-// A position that moves back this far, near the start, is the same song again.
-const RESTART_MS = 5_000;
-// Between reads a position can move a little more than the clock, never much more.
-const READ_SLACK_MS = 2_000;
 // The room reads the Music app itself this often when nothing else has.
 export const MUSIC_APP_WATCH_MS = 20_000;
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const clip = (value, maximum) => Array.from(String(value).replace(/\s+/gu, " ").trim()).slice(0, maximum).join("");
 
-const songKey = (song) => song.id ? `id:${song.id}` : `song:${song.title}\n${song.artists.join(", ")}\n${song.album ?? ""}`;
 
 /** The listening-history bundle for finished Music app plays (at most 50). */
 export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date().toISOString() }) {
@@ -81,22 +72,10 @@ export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date()
  */
 export function createMusicAppListening({ read, record, now = Date.now, watchMs = MUSIC_APP_WATCH_MS, allowed: alreadyAllowed = false,
   setTimer = setInterval, clearTimer = clearInterval }) {
-  let current = null;
   let allowed = alreadyAllowed;
   let lastRead = 0;
   let timer = null;
-
-  function finish({ ended = false } = {}) {
-    const play = current;
-    current = null;
-    if (!play || play.playedMs < HEARD_MS) return;
-    const duration = play.song.duration_ms;
-    const completed = ended || (Number.isSafeInteger(duration) && duration > 0 && play.furthestMs >= duration - END_SLACK_MS);
-    const skipped = !completed && play.playedMs < COUNTED_PLAY_MS;
-    try {
-      record({ song: play.song, playlist: play.playlist, ended_at: play.lastAt, played_ms: Math.round(play.playedMs), skipped, completed });
-    } catch { /* A play that can't be stored is let go; the next one tries again. */ }
-  }
+  const follower = createPlayFollower({ record });
 
   function observe(answer, at = now()) {
     lastRead = at;
@@ -104,31 +83,7 @@ export function createMusicAppListening({ read, record, now = Date.now, watchMs 
     // A closed Music app answers without asking the listener anything; a running one answers only
     // once they let Moondog see it.
     if (answer.state !== "not_running") allowed = true;
-    const song = answer.song;
-    if (answer.state === "not_running" || answer.state === "stopped" || !song?.title || !song.artists?.length) {
-      finish();
-      return;
-    }
-    const position = Number.isFinite(answer.position_ms) ? answer.position_ms : 0;
-    const playing = answer.state === "playing";
-    const key = songKey(song);
-    if (current?.key === key) {
-      // A position back near the start after the song had played on is the same song again, as on repeat.
-      const again = position < RESTART_MS && current.lastPositionMs > position + RESTART_MS;
-      if (!again) {
-        // Music that was playing at the last read played until about now, even if it is paused now.
-        if (current.playing) {
-          const moved = position - current.lastPositionMs;
-          if (moved > 0) current.playedMs += Math.min(moved, at - current.lastAt + READ_SLACK_MS);
-        }
-        Object.assign(current, { lastAt: at, lastPositionMs: position, playing, furthestMs: Math.max(current.furthestMs, position) });
-        return;
-      }
-      finish({ ended: current.furthestMs >= (song.duration_ms ?? Infinity) - END_SLACK_MS });
-    } else {
-      finish();
-    }
-    current = { key, song, playlist: answer.playlist?.name ?? null, lastAt: at, lastPositionMs: position, furthestMs: position, playing, playedMs: 0 };
+    follower.observe(answer, at);
   }
 
   return {
@@ -146,8 +101,7 @@ export function createMusicAppListening({ read, record, now = Date.now, watchMs 
     stop() {
       if (timer) clearTimer(timer);
       timer = null;
-      finish();
+      follower.finish();
     },
-    get playing() { return current ? { song: current.song, played_ms: Math.round(current.playedMs) } : null; },
   };
 }

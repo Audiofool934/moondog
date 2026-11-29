@@ -154,11 +154,11 @@ One fictional listener and one model is not proof of stable quality.
 ## Next slices
 
 These are the next steps in order of leverage.
-None of them is started.
+Only the third is started.
 
 1. **The moment, as a card.** A host-owned card for the current conversation: the request, the situation, session-only likes and avoids, and what is queued. It expires after a few silent hours and never becomes taste. The memory store already has an expiring situational episode kind with no writer.
 2. **Service rule packs.** About half of the system prompt is Spotify-specific and loads in Apple Music and NetEase sessions too, followed by an instruction to ignore it. Split the prompt into a service-neutral core and a pack per service on the existing session section, and move each one-off incident rule into a playback eval scenario before deleting it.
-3. **Outcome signals.** A song that Moondog started and that changed within 30 seconds is a skip proxy; a song played to its end is a completion. The window player and the Music app poll already see these transitions. Keep them as outcomes of suggestions, never as dislikes. Moondog's own player already records them for the tracks it makes ([music decentralization](MUSIC_DECENTRALIZATION.md)).
+3. **Outcome signals.** Partly built on 2026-11-29. A song that Moondog started and that changed within 30 seconds is a skip; a song played to its end is a completion. The desktop window's Spotify and NetEase reads now record these as outcomes of Moondog's suggestions, never as dislikes, and a candidate's `suggested_before` carries them. The listener's own Music app plays record their skips in the listening history. Moondog's own player records them for the tracks it makes ([music decentralization](MUSIC_DECENTRALIZATION.md)). Still open: Apple Music songs in Moondog's own player, which reports no end or skip for catalog songs, and the terminal, which does not read the Spotify player.
 4. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
 5. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.
 
