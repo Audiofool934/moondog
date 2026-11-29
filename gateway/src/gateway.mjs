@@ -132,6 +132,10 @@ export function relayEventStream(body, settle) {
 // open while the upstream thinks.
 export const WHOLE_REPLY_HEADER = "x-moondog-delivery";
 const KEEP_ALIVE_MS = 10_000;
+// Apps before the header send the same work; its tools name it.
+const BACKGROUND_TOOLS = new Set(["moondog_submit_listener_profile", "moondog_record_profile_check", "moondog_submit_memory_reflection"]);
+const backgroundWork = (body) => Array.isArray(body.tools) &&
+  body.tools.some((tool) => BACKGROUND_TOOLS.has(tool?.function?.name ?? tool?.name));
 
 /** The events of a stream that carries one finished Chat Completions answer. */
 export function completionEvents(completion) {
@@ -259,7 +263,7 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     const streaming = body.stream === true;
     // A request with an image goes to the vision model when the owner set one apart.
     const model = upstream.visionModel && hasImage(body.messages) ? upstream.visionModel : upstream.model;
-    const whole = streaming && request.headers.get(WHOLE_REPLY_HEADER) === "whole";
+    const whole = streaming && (request.headers.get(WHOLE_REPLY_HEADER) === "whole" || backgroundWork(body));
     const forwarded = { ...body, ...upstream.extraBody, model, ...(whole ? { stream: false } : {}) };
     if (streaming && !whole) forwarded.stream_options = { ...body.stream_options, include_usage: true };
     else delete forwarded.stream_options;

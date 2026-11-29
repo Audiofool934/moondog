@@ -15,6 +15,7 @@ The gateway holds the upstream provider's key, picks the upstream model, and cou
   A streamed request with the header `x-moondog-delivery: whole` gets the upstream's answer in one piece.
   The gateway asks the upstream without streaming, sends a comment line every 10 seconds while it waits, and then sends the answer as a few stream events.
   The app sends this header for work that nobody watches, such as rebuilding the reading and memory reflection.
+  Apps from before the header get the same treatment when the request carries the tools of that work.
   A reasoning model streams one event per token, and relaying thousands of events can use up the Worker's CPU limit and cut the reply.
 - `POST /v1/web/search` takes `{ query, count }` and answers `{ results: [{ title, url, snippet, published_at }] }`.
 - `POST /v1/web/read` takes `{ url }` and answers `{ status: "found", title, content }`, or `{ status: "unavailable" }` for a page it can't read.

@@ -122,6 +122,17 @@ test("a whole reply asks the upstream once and sends its answer as a few events"
   assert.deepEqual(store.usage.get(`1 ${day}`), { input: 900, output: 40, requests: 1 });
 });
 
+test("an older app's background work gets a whole reply by its tools, and a conversation still streams", async () => {
+  const { call, calls, code } = await setup({
+    upstreamReply: () => Response.json({ choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }] }),
+  });
+  const tools = (name) => [{ type: "function", function: { name, parameters: { type: "object" } } }];
+  await (await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true, tools: tools("moondog_record_profile_check") }) })).text();
+  assert.equal(calls[0].body.stream, false);
+  await (await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true, tools: tools("moondog_play") }) })).text();
+  assert.equal(calls[1].body.stream, true);
+});
+
 test("a whole reply that the upstream refuses ends with an error event", async () => {
   const { call, code } = await setup({ upstreamReply: () => new Response("busy", { status: 503 }) });
   const text = await (await call("/v1/chat/completions", { method: "POST", key: code, headers: { [WHOLE_REPLY_HEADER]: "whole" },
