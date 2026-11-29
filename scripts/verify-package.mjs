@@ -38,7 +38,7 @@ const maximumPackedBytes = 2_600_000;
 // four entries and about 33 KB. The desktop window's model settings and
 // playback preference add two entries and about 27 KB. The terminal's first
 // run page adds one entry and about 7 KB.
-const maximumUnpackedBytes = 5_210_000;
+const maximumUnpackedBytes = 5_230_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -53,7 +53,8 @@ const maximumUnpackedBytes = 5_210_000;
 // Moondog's own web search adds one entry and about 4 KB (2026-11-21).
 // Writing a track as a score adds five entries and about 1.2 MB, nearly all of it the bundled DAWN SDK
 // renderer (src/integrations/score/vendor) with its MIT license copy (2026-11-21).
-const maximumEntries = 183;
+// Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
+const maximumEntries = 184;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
