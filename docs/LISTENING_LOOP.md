@@ -117,6 +117,7 @@ The dark side of the moon applies to every layer.
 
 - The reading and the movement see stored plays, saves, and choices; they cannot see why a person listened or what the music meant.
 - Recent attention covers only the sources that were imported or connected; a gap in the records is unknown, not silence.
+- Music app plays are kept only while the room is open on this Mac; Apple Music on a phone, or a Mac while Moondog is closed, leaves no record.
 - Spotify's own four-week ranking of top artists includes plays Moondog started; the ledger cannot take them out, so only the stored plays count Moondog's plays apart.
 - Movement labels describe yearly plays as of the latest stored listening, which can be long before today; the movement note carries that date, and recent attention says what is happening now.
 - Moondog's suggestions are matched by track identity and time; a song that the listener chose themselves outside Moondog, inside the window, can be counted as Moondog's, and the code records how each match was made.

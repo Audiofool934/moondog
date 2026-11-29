@@ -496,6 +496,13 @@ The rebuild infers one trusted subject only when all verified local Apple import
 Spotify-only and ListenBrainz-only users can skip Apple import.
 An Apple Music library is a catalog snapshot, not complete listening history.
 
+While the room is open, in the terminal or the desktop app, Moondog also keeps what you play in the Music app on this Mac as dated plays.
+A play that reaches 30 seconds, or the song's end, is a play; a shorter one is a skip, and the play time is kept.
+Each play is stored when the next song starts or the music stops.
+The room reads the Music app every 20 seconds only after you let Moondog see it, or from the start when Apple Music is your chosen service; it never opens Music.
+Like Spotify's recent plays, these plays join an existing listening history and never start one.
+Plays on other devices, and plays while Moondog is closed, are not seen.
+
 ### One-off previews and saved reports
 
 Import one Spotify archive and write a private recap card:
