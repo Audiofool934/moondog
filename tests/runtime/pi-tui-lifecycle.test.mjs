@@ -14,6 +14,7 @@ import { SPOTIFY_DEFAULT_SCOPES } from "../../src/integrations/spotify/authentic
 import { runProfileCommand } from "../../src/surfaces/cli/profile-command.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { fictionalSpotifyHistoryEntries } from "../../src/demo/fictional-spotify-history.mjs";
@@ -209,6 +210,51 @@ async function createSavedConversationFixture(context, histories = [], { configu
     },
   };
 }
+
+test("the terminal sends the selected album or playlist ID, and leaving the sleeve clears it", async (context) => {
+  const fixture = await createSavedConversationFixture(context);
+  const { application, runtime } = fixture;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  const folder = library.saveFolder({ name: "Late room" });
+  library.savePlaylist({ name: "Staples", entries: [{ title: "Tin Roof", artist: "The Echo Index", album: "Passages" }] });
+  const { id } = library.savePlaylist({ name: "Staples", folderId: folder.id, entries: [{ title: "Midnight Lines", artist: "Mara Vale", album: "Passages" }] });
+  runtime.prompt = async (text, { libraryRef, onTextDelta }) => {
+    application.beginConversationEntry(text, libraryRef);
+    application.finishConversationEntry({ status: "completed", text: "Fixture response." });
+    onTextDelta("Fixture response.");
+    return { status: "completed", text: "Fixture response." };
+  };
+  await fixture.launch();
+  const session = application.ensureMemorySession().session_id;
+  await fixture.submit("/library albums Passages", "Browse albums");
+  await fixture.submit("Mara Vale", "Ask about this music");
+  await fixture.submit("What connects these?", "Fixture response.");
+  let [entry] = application.conversationEntries();
+  assert.equal(entry.library_ref, "album:passages|mara vale");
+  assert.equal(entry.user_text, "@Passages · Mara Vale\nWhat connects these?");
+  const note = application.libraryMentionNote(application.currentConversationTurns().filter((turn) => turn.role === "user"));
+  assert.match(note, /Midnight Lines/u);
+  assert.doesNotMatch(note, /Tin Roof/u);
+
+  await fixture.submit("/library playlists Staples", "Browse playlists");
+  await fixture.submit("Late room", "Ask about this music");
+  await fixture.submit("One more?", "Fixture response.");
+  entry = application.conversationEntries().at(-1);
+  assert.equal(entry.library_ref, id);
+  assert.equal(entry.user_text, "@Staples\nOne more?");
+  assert.equal(application.ensureMemorySession().session_id, session);
+  await fixture.submit("/rewind latest", "Earlier message restored");
+  await fixture.submit(" Again.", "Fixture response.");
+  entry = application.conversationEntries().at(-1);
+  assert.equal(entry.library_ref, id);
+  assert.equal(entry.user_text, "@Staples\nOne more? Again.");
+  await fixture.submit("/library close", "Ready.");
+  await fixture.submit("A different subject", "Fixture response.");
+  entry = application.conversationEntries().at(-1);
+  assert.ok(!entry.library_ref);
+  assert.equal(entry.user_text, "A different subject");
+});
 
 test("each TUI launch starts an empty conversation while retaining completed SQLite history", async (context) => {
   const fixture = await createSavedConversationFixture(context, [

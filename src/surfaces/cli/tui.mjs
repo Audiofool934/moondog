@@ -40,6 +40,7 @@ import { LOGO_MOTION_INTERVAL_MS } from "./terminal-art.mjs";
 import { buildTasteProfileModel } from "./taste-profile-model.mjs";
 import { TasteProfileView } from "./taste-profile-view.mjs";
 import { lyricTrackKey } from "../../core/lyric-profile.mjs";
+import { matchLibraryNames } from "../../core/library-names.mjs";
 import { HistoryImportView } from "./history-import-view.mjs";
 import { FirstRunView, neteaseSetupCommand, playbackServiceChoices, playbackServiceName } from "./first-run-view.mjs";
 import { IMPORT_GUIDE_URLS } from "./import-guides.mjs";
@@ -320,6 +321,7 @@ export async function runMoondogTui({
   let profileSnapshot = null;
   let profileNeedsRefresh = false;
   let profileDiscoveryDraft = null;
+  let libraryLocation = null;
   let homeFocused = false;
   let homeSelected = 0;
   let busy = false;
@@ -379,7 +381,7 @@ export async function runMoondogTui({
   let cleanedUp = false;
   let resolveStopped;
   const stoppedPromise = new Promise((resolve) => { resolveStopped = resolve; });
-  const editor = new ListeningEditor(tui, editorTheme, getTheme, () => ({ busy, homeVisible, homeFocused }));
+  const editor = new ListeningEditor(tui, editorTheme, getTheme, () => ({ busy, homeVisible, homeFocused, libraryLabel: libraryLocation?.label }));
   const recallBySession = new Map();
   const sessionId = () => application.ensureMemorySession?.()?.session_id ?? null;
   const storeRecall = () => {
@@ -607,6 +609,7 @@ export async function runMoondogTui({
           : profileView
           ? busy ? tr("One moment...")
             : width >= 76 ? tr("type filter · ↑↓ select · enter actions · tab views · esc back") : tr("↑↓ select · enter actions · tab views · esc back")
+          : tui.hasOverlay() ? tr("Enter chooses · Esc back")
           : busy ? cancellationRequested
             ? messageQueue.length ? tr("stopping · the queue waits") : tr("stopping")
             : messageQueue.length
@@ -1074,6 +1077,47 @@ export async function runMoondogTui({
     generationFooter(status);
   };
 
+  const browseLibrary = async (group, query) => {
+    const title = group === "albums" ? tr("Browse albums") : group === "artists" ? tr("Browse artists") : tr("Browse playlists");
+    const songCount = (count) => tr.n(count, "{count} song", "{count} songs");
+    let playlists;
+    if (group === "playlists") {
+      const tree = application.libraryView();
+      const folders = new Map(tree.folders.map((folder) => [folder.id, folder]));
+      const matches = matchLibraryNames(query);
+      playlists = tree.playlists.map((playlist) => {
+        const path = [];
+        for (let folder = folders.get(playlist.folderId); folder; folder = folders.get(folder.parentId)) path.unshift(folder.name);
+        return { ...playlist, name: playlist.saved ? tr("Saved") : playlist.name, folder: path.join(" / ") };
+      }).filter((playlist) => matches(playlist.name, playlist.folder));
+    }
+    let offset = 0;
+    for (;;) {
+      const page = playlists ? { playlists: playlists.slice(offset, offset + 20), total: playlists.length }
+        : application.findLibraryShelves(group, query, offset);
+      const items = page[group].map((item) => ({
+        value: item.id, label: item.name, description: [item.artist, item.folder, songCount(item.count)].filter(Boolean).join(" · "),
+      }));
+      if (!items.length) { setFooter(tr("No matching library items. Save songs or try a different search.")); return; }
+      const end = offset + items.length;
+      if (end < page.total) items.push({ value: "next-page", label: tr("Next page"), offset: end });
+      if (offset) items.push({ value: "previous-page", label: tr("Previous page"), offset: Math.max(0, offset - 20) });
+      const selected = await choose(items, undefined, page.total > 20 ? `${title} · ${offset + 1}–${end}/${page.total}` : title);
+      if (!selected || cleanedUp) { setFooter(tr("Ready.")); return; }
+      if (selected.offset !== undefined) { offset = selected.offset; continue; }
+      const open = await application.libraryPlaylist(selected.value);
+      if (!open) { setFooter(tr("Nothing matches that.")); return; }
+      const label = open.saved ? tr("Saved") : [open.name, open.artist].filter(Boolean).join(" · ");
+      libraryLocation = { ref: open.id, label, session: sessionId() };
+      const shown = open.entries.slice(0, 20);
+      const lines = shown.map((entry) => `- ${safeInlineText(entry.title)} · ${entry.kind === "made" ? tr("Made by Moondog") : safeInlineText(entry.artist_credit)}`);
+      const count = shown.length < open.entries.length ? `${shown.length}/${songCount(open.entries.length)}` : songCount(open.entries.length);
+      addMoondogMessage([`**${safeInlineText(label)}** · ${count}`, ...lines].join("\n"));
+      setFooter(tr("Ask about this music · /library close to leave."));
+      return;
+    }
+  };
+
   // /library lists Saved and the listener's folders and playlists, plays one by name, or keeps the song
   // playing now, in Saved or in a playlist by name (made when there is none). The window shares this library.
   const manageLibrary = async (args) => {
@@ -1081,6 +1125,12 @@ export async function runMoondogTui({
     const [action, ...rest] = args;
     const words = rest.join(" ").trim();
     const nameOf = (playlist) => (playlist.saved ? tr("Saved") : playlist.name);
+    if (["albums", "artists", "playlists"].includes(action)) return browseLibrary(action, words);
+    if (action === "close" && !words) {
+      libraryLocation = null;
+      setFooter(tr("Ready."));
+      return;
+    }
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");
@@ -1098,6 +1148,7 @@ export async function runMoondogTui({
         }
       };
       walk(null, 0);
+      lines.push("", "`/library albums` · `/library artists` · `/library playlists`");
       addMoondogMessage(`${lines.join("\n")}\n\n${tr("Play one with `/library play <name>`, or keep the song playing now with `/library save`.")}`);
       return;
     }
@@ -1166,7 +1217,7 @@ export async function runMoondogTui({
       setFooter(text, success);
       return;
     }
-    throw new Error(tr("Use /library, /library play <name>, /library save [playlist], /library import <link>, or /library export <name>."));
+    throw new Error(tr("Use /library to see the available commands."));
   };
 
   const removeLifecycleListeners = () => {
@@ -1348,6 +1399,7 @@ export async function runMoondogTui({
         ? draft.replace(profileDiscoveryDraft.context, () => context)
         : `${draft || tr("Find me 3 songs to go to from here, and tell me why each one.")}\n\n${context}`;
       profileDiscoveryDraft = { context, target: { ...target } };
+      libraryLocation = null;
       editor.setText(text);
       profileReturnHome = false;
       closeProfile();
@@ -2396,6 +2448,9 @@ export async function runMoondogTui({
       : application.rewindConversation(selected.value);
     if (typeof activeRuntime.rewindTo !== 'function') activeRuntime.restoreSession?.();
     profileDiscoveryDraft = null;
+    const earlier = entries.find((entry) => entry.entry_id === selected.value);
+    libraryLocation = earlier?.library_ref && earlier.user_text.startsWith("@")
+      ? { ref: earlier.library_ref, label: earlier.user_text.split("\n", 1)[0].slice(1), session: rewound.session_id } : null;
     conversationTitle = '';
     transcript.clear();
     homeVisible = false;
@@ -2407,6 +2462,9 @@ export async function runMoondogTui({
     }
     installRecall(rewound.session_id, recallFromTurns());
     restorePendingConversation();
+    if (libraryLocation && editor.getText().split("\n", 1)[0] === `@${libraryLocation.label}`) {
+      editor.setText(editor.getText().slice(libraryLocation.label.length + 1).trimStart());
+    }
     // The watcher draws only what others add, so it must not take the removed messages for another's edit.
     markDrawn();
     addMoondogMessage(tr("Rewound to before this message. Edit it below, then send. Spotify actions and saved preferences from the replaced messages have not been undone."));
@@ -2549,6 +2607,7 @@ export async function runMoondogTui({
     }
     if (command === "home") {
       if (args.length) throw new Error(tr("/home doesn't take anything after it."));
+      libraryLocation = null;
       homeVisible = true;
       homeFocused = false;
       sleeve.invalidate();
@@ -2760,6 +2819,7 @@ export async function runMoondogTui({
       installRecall(sessionId(), []);
       activeRuntime.reset();
       profileDiscoveryDraft = null;
+      libraryLocation = null;
       conversationTitle = "";
       transcript.clear();
       homeVisible = true;
@@ -2873,8 +2933,10 @@ export async function runMoondogTui({
     }
     // Retain the binding for history recall, only while its exact metadata is visible.
     if (!profileSeed) profileDiscoveryDraft = null;
+    const location = libraryLocation && !profileSeed && libraryLocation.session === sessionId() ? libraryLocation : null;
+    const said = location && value.split("\n", 1)[0] !== `@${location.label}` ? `@${location.label}\n${value}` : value;
     editor.addToHistory(value);
-    addUserMessage(value);
+    addUserMessage(said);
     enterConversation();
     if (runtimeStatus.state !== "configured") {
       addMoondogMessage(offlineReply(runtimeStatus, tr));
@@ -2922,7 +2984,8 @@ export async function runMoondogTui({
       // An image path in the message goes with it, as Hermes Agent's terminal does; the words stay.
       const images = await imagesFromText(value);
       if (images.length) setFooter(tr("Looking at the attached images... Ctrl+C cancels."));
-      const result = await activeRuntime.prompt(value, {
+      const result = await activeRuntime.prompt(said, {
+        ...(location ? { libraryRef: location.ref } : {}),
         ...(profileSeed ? { profileSeed } : {}),
         ...(images.length ? { images } : {}),
         onTextDelta: (delta) => {
@@ -3067,6 +3130,7 @@ export async function runMoondogTui({
   };
   // Draws the saved conversation. A reply still running elsewhere is left to the watcher, which draws it live.
   const drawSavedConversation = () => {
+    if (libraryLocation && libraryLocation.session !== sessionId()) libraryLocation = null;
     const reply = application.replyElsewhere?.() ?? null;
     const turns = application.currentConversationTurns?.({ limit: 40 }) ?? application.currentSessionTurns({ limit: 40 });
     const last = reply ? turns.findLastIndex((turn) => turn.role === "user") : -1;

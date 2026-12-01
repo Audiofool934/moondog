@@ -214,7 +214,7 @@ export class ListeningEditor extends FreshCompletionEditor {
   // The sleeve measures this during the same frame. The signature is taken again
   // after painting because the editor can adjust its own scroll while rendering.
   renderSignature() {
-    const { busy, homeVisible, homeFocused } = this.getState();
+    const { busy, homeVisible, homeFocused, libraryLabel } = this.getState();
     const list = this.autocompleteState ? this.autocompleteList : null;
     const items = list?.filteredItems ?? [];
     return [
@@ -223,6 +223,7 @@ export class ListeningEditor extends FreshCompletionEditor {
       busy ? 1 : 0,
       homeVisible ? 1 : 0,
       homeFocused ? 1 : 0,
+      libraryLabel ?? "",
       this.state.cursorLine,
       this.state.cursorCol,
       this.scrollOffset,
@@ -239,11 +240,13 @@ export class ListeningEditor extends FreshCompletionEditor {
       return this.renderCache.lines;
     }
     const lines = super.render(width).map((line) => this.focused ? line : line.replace(/\x1b\[7m([\s\S]*?)\x1b\[0m/g, "$1"));
-    const { busy, homeVisible, homeFocused } = this.getState();
+    const { busy, homeVisible, homeFocused, libraryLabel } = this.getState();
     if (!/[↑↓]/u.test(lines[0])) {
-      const label = ` ${busy ? tr("NEXT") : homeFocused ? tr("TAB TO TYPE") : tr("YOU")} `;
-      lines[0] = width >= label.length + 4
-        ? theme.faint("─ ") + theme.muted(label) + theme.faint("─".repeat(width - label.length - 2))
+      const who = busy ? tr("NEXT") : homeFocused ? tr("TAB TO TYPE") : tr("YOU");
+      const label = libraryLabel ? truncateToWidth(` ${who} · @${libraryLabel} `, Math.max(1, width - 4), "…") : ` ${who} `;
+      const cells = visibleWidth(label);
+      lines[0] = width >= cells + 4
+        ? theme.faint("─ ") + theme.muted(label) + theme.faint("─".repeat(width - cells - 2))
         : theme.faint("─".repeat(width));
     }
     if (!busy && !this.getText() && lines.length === 3 && width >= 28) {

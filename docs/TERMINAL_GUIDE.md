@@ -208,6 +208,13 @@ A stream keeps the audio of its newest three tracks; the others keep their recei
 A track you keep in your library keeps its audio.
 
 `/library` lists your library: Saved, then your folders and playlists.
+Use `/library albums`, `/library artists`, or `/library playlists` to browse the same music you see in the desktop library.
+Add a search after the command to narrow the whole collection, for example `/library albums blue`.
+Use the arrow keys and Enter to open a result.
+The album artist or playlist folder helps distinguish names that occur more than once.
+The room lists the first 20 songs and shows the selected name above the input.
+Ask "What connects these songs?" to send that collection with your question in the current conversation.
+Use `/library close` to return to ordinary conversation, or open a different collection to switch.
 Songs by artists and the tracks Moondog made sit in it side by side, and each says which it is.
 `/library save` keeps the song or track playing now in Saved, and `/library save Night drive` keeps it in that playlist, which it makes if there is none.
 `/library play Night drive` plays a playlist on the music service you chose.
