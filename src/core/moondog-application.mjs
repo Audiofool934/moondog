@@ -210,6 +210,11 @@ function sameCreditedArtist(wanted, artists) {
   return artists.some((artist) => names(artist).some((name) => wantedNames.has(name)));
 }
 
+// A Library selection can require the exact title. The recording always needs a matching credited artist.
+function matchesLibrarySong(entry, title, artists, exactTitle = true) {
+  return (!exactTitle || foldedWords(title) === foldedWords(entry.title)) && sameCreditedArtist(entry.artist_credit, artists);
+}
+
 function normalizedArtistName(value) {
   return typeof value === "string"
     ? value.normalize("NFKC").toLocaleLowerCase("und").trim()
@@ -1066,8 +1071,9 @@ export class MoondogApplication {
       const player = await service.currentPlayer();
       if (!selected() || !player?.item || !player.device?.id || player.device.is_active === false || player.device.is_restricted) return { state: "not_playing" };
       const stored = this.requireLibrary().playlist(playlistId)?.entries.find((row) => row.id === entryId);
-      if (!stored) return { state: "not_found" };
-      if (!this.avoidAllows({ title: stored.refs.spotify_title ?? stored.title, artist_credit: stored.refs.spotify_credit })) return { state: "avoided" };
+      const refs = stored?.refs;
+      if (refs?.spotify_uri !== uris[0] || !matchesLibrarySong(stored, refs.spotify_title, [refs.spotify_credit])) return { state: "not_found" };
+      if (!this.avoidAllows({ title: refs.spotify_title, artist_credit: refs.spotify_credit })) return { state: "avoided" };
       await service.addToQueue({ uri: uris[0], deviceId: player.device.id });
       return { state: "queued" };
     }
@@ -1082,7 +1088,7 @@ export class MoondogApplication {
     if (!song) return { state: "not_found" };
     const recording = song.track ?? { title: song.title, artists: song.artists, artist_credit: song.artists.join(", ") };
     if (!this.avoidAllows(recording)) return { state: "avoided" };
-    if (foldedWords(song.title) !== foldedWords(entry.title) || !sameCreditedArtist(entry.artist_credit, song.artists)) return { state: "not_found" };
+    if (!matchesLibrarySong(entry, song.title, song.artists)) return { state: "not_found" };
     if (!selected()) return { state: "not_playing" };
     if (where === "moondog") return { state: this.musicPreviewPlayer.enqueue(song.track) ? "queued" : "not_playing" };
     const result = await this.requireNetease().play({ items: [{ id: song.id }], mode: "queue", startIfIdle: false,
@@ -1100,11 +1106,10 @@ export class MoondogApplication {
     // A recording's own title and credit can name more than the entry does (a feature); an Avoid holds against it.
     const allowed = (title, credit) => this.avoidAllows({ title, artist_credit: credit });
     const uris = await mapLimited(list, 4, async (entry) => {
-      // A cached recording needs no search, once its own credit passes today's Avoids.
-      if (entry.refs?.spotify_uri && entry.refs.spotify_credit) {
-        const title = entry.refs.spotify_title ?? entry.title;
-        if (exactTitle && foldedWords(title) !== foldedWords(entry.title)) return null;
-        if (allowed(title, entry.refs.spotify_credit)) return entry.refs.spotify_uri;
+      // A stale credit belongs to another recording. Look up the selected song again.
+      const cached = entry.refs;
+      if (cached?.spotify_uri && cached.spotify_credit && matchesLibrarySong(entry, cached.spotify_title, [cached.spotify_credit], exactTitle)) {
+        if (allowed(cached.spotify_title ?? entry.title, cached.spotify_credit)) return cached.spotify_uri;
         avoidedFound.push(entry.id);
         return null;
       }
@@ -1115,10 +1120,11 @@ export class MoondogApplication {
       const known = ref ? this.spotifyHostReadItems().find((item) => item.item_ref_id === ref) : null;
       const uri = typeof known?.uri === "string" ? known.uri : typeof matched[0]?.uri === "string" ? matched[0].uri : null;
       if (!uri) return null;
-      const title = known?.name ?? matched[0]?.name ?? entry.title;
-      const credit = (known?.artists ?? matched[0]?.artists ?? []).join(", ") || entry.artist_credit;
+      const title = known?.name ?? matched[0]?.name;
+      const artists = known?.artists ?? matched[0]?.artists ?? [];
+      if (!title || !matchesLibrarySong(entry, title, artists, exactTitle)) return null;
+      const credit = artists.join(", ");
       refs.push({ entryId: entry.id, refs: { spotify_uri: uri, spotify_title: title, spotify_credit: credit } });
-      if (exactTitle && foldedWords(title) !== foldedWords(entry.title)) return null;
       if (!allowed(title, credit)) { avoidedFound.push(entry.id); return null; }
       return uri;
     });

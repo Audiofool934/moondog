@@ -114,6 +114,43 @@ test("Spotify Library appends target the current device and use the exact saved 
   assert.deepEqual([current.item.name, current.is_playing, current.progress_ms], ["Still playing", false, 43_000]);
 });
 
+test("Spotify repairs a stale Library recording by its title and credited artist and reuses matching joint credits", async (t) => {
+  const { createSpotifyWebApiClient } = await import("../../src/integrations/spotify/web-api-client.mjs");
+  const { createSpotifyService } = await import("../../src/integrations/spotify/service.mjs");
+  const uri = (id) => `spotify:track:${String(id).padStart(22, "0")}`;
+  const title = "Night signal";
+  const track = (id, name, artist) => ({ id: String(id).padStart(22, "0"), uri: uri(id), type: "track", name, artists: [{ name: artist }] });
+  const searches = [];
+  const writes = [];
+  const client = createSpotifyWebApiClient({ tokenProvider: async () => "fictional", refreshAccessToken: async () => "fictional", fetchImpl: async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname === "/v1/search") {
+      const query = url.searchParams.get("q");
+      searches.push(query);
+      return Response.json({ tracks: { items: [track(98, title, "North Tribute Band"), ...(query.includes(title) ? [track(42, title, "North")] : [])] } });
+    }
+    if (url.pathname === "/v1/me/player") return Response.json({ is_playing: false, item: track(1, "Paused song", "Band"),
+      device: { id: "desk", name: "Desk", type: "Computer", is_active: true } });
+    if (url.pathname === "/v1/me/player/queue" && init.method === "POST") { writes.push(url.searchParams.get("uri")); return new Response(null, { status: 204 }); }
+    throw new Error(`Unexpected Spotify request ${init.method} ${url.pathname}`);
+  } });
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, spotifyConnection: { ready: () => true, missingScopes: () => [], service: createSpotifyService({ client }) } });
+  t.after(() => app.close());
+  const entry = (title, artist, id, credit) => ({ title, artist, refs: { spotify_uri: uri(id), spotify_title: title, spotify_credit: credit } });
+  const { id } = libraryStore.savePlaylist({ name: "Evening", entries: [entry(title, "North", 98, "North Tribute Band"),
+    entry("Absent", "North", 99, "South"), entry("Moon", "North & South", 37, "South, North")] });
+  const rows = libraryStore.playlist(id).entries;
+  const queue = (index) => app.queueLibraryEntry({ playlistId: id, entryId: rows[index].id, where: "spotify" });
+  assert.equal((await queue(0)).state, "queued");
+  assert.equal((await queue(0)).state, "queued");
+  assert.equal((await queue(1)).state, "not_found");
+  assert.equal((await queue(2)).state, "queued");
+  assert.deepEqual(libraryStore.playlist(id).entries[0].refs, { spotify_uri: uri(42), spotify_title: title, spotify_credit: "North" });
+  assert.deepEqual(searches, ["Night signal North", "Absent North"]);
+  assert.deepEqual(writes, [uri(42), uri(42), uri(37)]);
+});
+
 test("the library keeps what plays now and plays songs and made tracks as one queue", async () => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const player = ownPlayer();
