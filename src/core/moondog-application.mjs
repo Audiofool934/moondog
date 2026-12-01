@@ -1113,7 +1113,7 @@ export class MoondogApplication {
       const file = await this.localGenerator?.trackFile?.(entry.made_id);
       if (!file) return { state: "not_found" };
       if (!this.avoidAllows(entry)) return { state: "avoided" };
-      const added = selected() && this.musicPreviewPlayer.enqueue({ generated: true, id: entry.made_id, title: entry.title });
+      const added = selected() && await this.musicPreviewPlayer.enqueue({ generated: true, id: entry.made_id, title: entry.title }, { confirm: true });
       return { state: added ? "queued" : "not_playing" };
     }
     const song = await this.#findUpNext(where, { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs });

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { MessageChannel } from "node:worker_threads";
 import { runWindowRoom } from "../../app/window-room.mjs";
+import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
+import { createPreviews } from "../../app/renderer/previews.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
 import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt } from "../../app/renderer/library-parts.mjs";
 import { windowStrings } from "../../app/strings.mjs";
@@ -40,6 +44,109 @@ function application(libraryStore) {
   };
 }
 const runtime = { publicStatus: () => ({ state: "configured", provider: "p", model: "m", effort: null, effort_levels: [] }), reset() {}, restoreSession() {} };
+
+test("the desktop Library confirms a retained made track only while the local queue still accepts it", { timeout: 15_000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-made-row-"));
+  const made = { id: "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Pocket Rain" };
+  const current = { id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Glass House" };
+  const folder = path.join(directory, "generated", made.id);
+  await mkdir(folder, { recursive: true });
+  // Two silent samples in a PCM wave, at the generator's normal retained-file location.
+  await writeFile(path.join(folder, "track.wav"), Buffer.from("524946462600000057415645666d74201000000001000100401f0000401f00000100080064617461020000008080", "hex"));
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.addEntries("saved", [{ kind: "made", ...made }]);
+  const events = new EventEmitter();
+  const wire = new EventEmitter();
+  const { port1, port2 } = new MessageChannel();
+  const port = { on: (type, fn) => port1.addEventListener(type, fn), removeListener: (type, fn) => port1.removeEventListener(type, fn),
+    postMessage: message => port1.postMessage(message), start: () => port1.start() };
+  let audio, delayStop = false, stopped, delayAck = false, ack, beforeChoice = () => {};
+  const originalAudio = globalThis.Audio;
+  const originalWindow = globalThis.window;
+  globalThis.Audio = class extends EventTarget {
+    constructor() { super(); this.paused = true; audio = this; }
+    async play() { this.paused = false; this.dispatchEvent(new Event("playing")); }
+    pause() { this.paused = true; this.dispatchEvent(new Event("pause")); }
+    load() {}
+    removeAttribute() {}
+  };
+  globalThis.window = {};
+  const host = createWindowPreviewPlayer(port);
+  const view = createPreviews({ onChange() {}, send(message) {
+    if (delayStop && message.event?.type === "stopped") stopped = message;
+    else if (delayAck && message.type === "preview-appended") ack = message;
+    else port2.postMessage(message);
+  } });
+  port2.on("message", message => { view.receive(message); wire.emit(message.type, message); });
+  const app = new MoondogApplication({ libraryStore, playbackService: "apple_music", musicPreviewPlayer: host,
+    importsRoot: path.join(directory, "no-imports"), musicApp: { nowPlaying: async () => ({ state: "stopped" }) },
+    localGenerator: { trackFile: id => retainedTrackFile(id, { MOONDOG_STATE_HOME: directory }) } });
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } } }, {
+    port, send: message => events.emit(message.type, message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => {
+    quit.abort(); await room; await app.close();
+    port1.close(); port2.close();
+    globalThis.Audio = originalAudio; globalThis.window = originalWindow;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const row = (await app.libraryPlaylist("saved")).entries[0];
+  assert.equal(row.audio_kept, true);
+  const actions = libraryActions({ state: { library: libraryStore.view() }, t: () => windowStrings("en"),
+    send: data => port2.postMessage(data), menu: items => {
+      const choice = items.find(item => item.id === "queue");
+      assert.equal(choice.label, "Add to Up next");
+      assert.equal(choice.enabled, true);
+      beforeChoice();
+      return choice.id;
+    } });
+  async function addRow() {
+    const result = once(events, "library-queued");
+    await actions.entryMenu(row, null, { from: "saved", saved: true, now: { ...view.state(), local: true } });
+    return (await result)[0].state;
+  }
+  let loading = once(wire, "preview");
+  host.playGenerated(current);
+  await loading;
+  delayStop = true;
+  beforeChoice = () => {
+    audio.dispatchEvent(new Event("ended"));
+    assert.equal(view.active(), false);
+    assert.ok(host.nowPlaying(), "the stop is still in transit");
+  };
+  assert.equal(await addRow(), "not_playing");
+  assert.equal(host.nowPlaying(), null);
+  assert.equal(view.active(), false);
+  port2.postMessage(stopped);
+  beforeChoice = () => {};
+  delayStop = false;
+
+  // The stream can still start an idle player immediately.
+  loading = once(wire, "preview");
+  host.enqueueGenerated(current);
+  await loading;
+  view.seek(3500);
+  view.toggle();
+  delayAck = true;
+  const arrived = once(wire, "preview-enqueue");
+  const result = addRow();
+  const [request] = await arrived;
+  assert.deepEqual(view.state().next.map(track => track.title), [made.title]);
+  assert.equal(host.nowPlaying().next.length, 0, "the host waits for the renderer's acknowledgement");
+  assert.deepEqual(request.tracks, [{ title: made.title, artist_credit: "", generated: true, media_url: `moondog-media://generated/${made.id}` }]);
+  assert.equal(JSON.stringify(request).includes(directory), false);
+  port2.postMessage(ack);
+  assert.equal(await result, "queued");
+  assert.deepEqual([view.state().title, view.state().playing, view.state().progressMs], [current.title, false, 3500]);
+  assert.equal(host.nowPlaying().next[0].id, made.id);
+  assert.equal(host.holdsCatalogSongs(), false);
+  const streamed = once(wire, "preview-enqueue");
+  host.enqueueGenerated({ ...made, title: "Following stream track" });
+  const [next] = await streamed;
+  assert.equal(next.request, undefined, "the stream's active enqueue remains immediate");
+  assert.deepEqual(view.state().next.map(track => track.title), [made.title, "Following stream track"]);
+});
 
 test("the window appends the selected Library row and reads the changed queue immediately", async (t) => {
   const store = await openLibraryStore({ databasePath: ":memory:" });

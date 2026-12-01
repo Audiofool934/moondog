@@ -3,6 +3,7 @@
 import { createPlayerNow } from "../src/core/listening-now.mjs";
 
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const windowTrack = ({ id: _id, ...track }) => track;
 
 export function createWindowPreviewPlayer(port) {
   const listeners = new Set();
@@ -97,8 +98,7 @@ export function createWindowPreviewPlayer(port) {
 
   // The final song can end while the window's stopped event is still in transit.
   // Let the window confirm the batch before reporting an append or starting an idle player.
-  async function appendPreviews(tracks, expectedQueue) {
-    const items = tracks.map(source => ({ source, song: playable(source) })).filter(item => item.song && !item.song.generated);
+  async function appendTracks(items, expectedQueue) {
     if (!items.length) return [];
     const request = ++nextAppend;
     const pending = Promise.withResolvers();
@@ -106,8 +106,8 @@ export function createWindowPreviewPlayer(port) {
       if (answer.result === "queued" && Array.isArray(answer.added) && Number.isSafeInteger(answer.position) && answer.position > 0) {
         const accepted = items.filter((_, index) => answer.added.includes(index));
         if (queueId === expectedQueue && active && accepted.length) {
-          catalog = true;
           accepted.forEach((item, index) => {
+            if (!item.song.generated) catalog = true;
             now.appended(item.song, answer.position + index);
             rememberOutcome(item.source, answer.position + index);
           });
@@ -125,7 +125,7 @@ export function createWindowPreviewPlayer(port) {
     const timer = setTimeout(() => pending.reject(Object.assign(new Error("The player did not confirm the addition. Check the queue before trying again."),
       { code: "apple_music_queue_unconfirmed" })), 5000);
     try {
-      port.postMessage({ type: "preview-enqueue", request, id: expectedQueue, tracks: items.map(item => item.song) });
+      port.postMessage({ type: "preview-enqueue", request, id: expectedQueue, tracks: items.map(item => windowTrack(item.song)) });
       return await pending.promise;
     } finally {
       clearTimeout(timer);
@@ -165,7 +165,7 @@ export function createWindowPreviewPlayer(port) {
       const accepted = items.map(item => item.song);
       catalog = accepted.some((track) => !track.generated);
       now.queued(accepted);
-      port.postMessage({ type: "preview", id: queueId, tracks: accepted.map(({ id: _id, ...track }) => track), album: null });
+      port.postMessage({ type: "preview", id: queueId, tracks: accepted.map(windowTrack), album: null });
     },
     // A track Moondog made on this Mac. The window asks main for it by id through moondog-media:,
     // so its path never reaches the page.
@@ -188,25 +188,28 @@ export function createWindowPreviewPlayer(port) {
       this.enqueue({ generated: true, id, title, seconds });
     },
     // Append without starting or replacing playback, even if the current track is paused.
-    enqueue(track) {
+    enqueue(track, { confirm = false } = {}) {
       if (closed || !active || queueId === null) return false;
       const song = playable(track);
       if (!song) return false;
+      // The Library reports a result to the listener. Wait for the window to accept this exact row.
+      if (confirm) return appendTracks([{ source: track, song }], queueId).then(accepted => Boolean(accepted?.length));
       if (!song.generated && typeof track.onFullSongOutcome === "function") {
         // The window supplies the real position, including appends whose replies are still in flight.
-        void appendPreviews([track], queueId).catch(() => {});
+        void appendTracks([{ source: track, song }], queueId).catch(() => {});
         return true;
       }
       if (!song.generated) catalog = true;
       now.appended(song);
-      const { id: _id, ...wire } = song;
-      port.postMessage({ type: "preview-enqueue", id: queueId, track: wire });
+      port.postMessage({ type: "preview-enqueue", id: queueId, track: windowTrack(song) });
       return true;
     },
     // null means there is no queue to append to. Otherwise return the songs that joined it.
     enqueuePreviews(tracks) {
       if (closed) return [];
-      return active && queueId !== null ? appendPreviews(tracks, queueId) : null;
+      if (!active || queueId === null) return null;
+      const items = tracks.map(source => ({ source, song: playable(source) })).filter(item => item.song && !item.song.generated);
+      return appendTracks(items, queueId);
     },
     skip() {
       if (!active || closed) return false;
