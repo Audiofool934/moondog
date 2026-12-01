@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import test from "node:test";
+import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
+import { createPreviews } from "../../app/renderer/previews.mjs";
+
+const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide Glass" };
+const song = (id, onFullSongOutcome) => ({
+  title: "Paper Moons", artist_credit: "The Rivers",
+  preview_url: "https://audio-ssl.itunes.apple.com/fixture.m4a",
+  catalog_url: `https://music.apple.com/us/album/fixture/1?i=${id}`, onFullSongOutcome,
+});
+
+async function desktop(t) {
+  const port = new EventEmitter();
+  const loads = [];
+  let audio, fromNative, failedPlay = false, canPlay = true;
+  let clock = Date.parse("2026-10-03T12:00:00Z");
+  t.mock.method(Date, "now", () => clock);
+  const originalAudio = globalThis.Audio;
+  const originalWindow = globalThis.window;
+  globalThis.Audio = class extends EventTarget {
+    constructor() { super(); audio = this; }
+    async play() {}
+    pause() {}
+    load() {}
+    removeAttribute() {}
+  };
+  globalThis.window = { moondogApp: {
+    onAppleMusic: cb => { fromNative = cb; },
+    appleMusic: async cmd => {
+      if (cmd.type === "play") { loads.push(cmd); if (failedPlay) return { error: "unavailable" }; }
+      return { canPlay };
+    },
+  } };
+  const host = createWindowPreviewPlayer(port);
+  const view = createPreviews({ onChange() {}, send: data => port.emit("message", { data: structuredClone(data) }) });
+  // A host callback crossing the renderer boundary would fail here as it does on Electron's MessagePort.
+  port.postMessage = message => view.receive(structuredClone(message));
+  t.after(() => { host.close(); globalThis.Audio = originalAudio; globalThis.window = originalWindow; });
+  await view.check();
+  function native(index, positionMs, status = "playing", { duration = 60_000, elapsed = 0, run = loads.at(-1), id = run.ids[index] } = {}) {
+    clock += elapsed;
+    fromNative({ type: "state", token: run.token, status, index, positionMs,
+      ...(id ? { song: { id, title: "Paper Moons", artist: "The Rivers", durationMs: duration } } : {}) });
+  }
+  return { host, view, loads, native, media: type => audio.dispatchEvent(new Event(type)),
+    iso: () => new Date(clock).toISOString(), exited: () => fromNative({ type: "exited" }),
+    previewsOnly: async () => { canPlay = false; await view.check(); }, failPlay: () => { failedPlay = true; } };
+}
+
+test("the desktop attributes full-song progress across matching titles, repeated IDs, and mixed appends", async t => {
+  const { host, view, loads, native, media, iso } = await desktop(t);
+  const outcomes = [];
+  const pick = (id, label) => song(id, result => outcomes.push([label, result]));
+  host.play([pick("11", "first"), pick("12", "second")]);
+  host.enqueueGenerated(made);
+  const appended = [pick("11", "third"), pick("11", "fourth")];
+  assert.deepEqual(await host.enqueuePreviews(appended), appended);
+  assert.deepEqual(loads.map(load => load.ids), [["11", "12"]]);
+  native(0, 0, "playing", { duration: 20_000 });
+  native(0, 5000, "playing", { duration: 20_000, elapsed: 5000 });
+  native(0, 6000, "paused", { duration: 20_000, elapsed: 1000 });
+  native(0, 6000, "playing", { duration: 20_000, elapsed: 80_000 });
+  native(0, 11_000, "playing", { duration: 20_000, elapsed: 5000 });
+  native(0, 16_000, "playing", { duration: 20_000, elapsed: 5000 });
+  native(1, 0, "playing", { elapsed: 4000 });
+  assert.deepEqual(outcomes, [["first", { outcome: "completed", heardMs: 20_000, at: iso() }]]);
+  native(1, 5000, "playing", { elapsed: 5000 });
+  view.next();
+  assert.deepEqual(outcomes.at(-1), ["second", { outcome: "skipped", heardMs: 5000, at: iso() }]);
+  assert.equal(view.state().title, made.title);
+  media("ended");
+  assert.deepEqual(loads.at(-1).ids, ["11"]);
+  const firstTwin = loads.at(-1);
+  native(0, 0);
+  for (let ms = 5000; ms <= 35_000; ms += 5000) native(0, ms, "playing", { elapsed: 5000 });
+  view.next();
+  assert.deepEqual(outcomes.at(-1), ["third", { outcome: "partial", heardMs: 35_000, at: iso() }]);
+  const secondTwin = loads.at(-1);
+  assert.notEqual(secondTwin.token, firstTwin.token);
+  native(0, 60_000, "ended", { run: firstTwin });
+  native(0, 0, "playing", { duration: 10_000 });
+  native(0, 5000, "playing", { elapsed: 5000, duration: 10_000 });
+  native(0, 10_000, "ended", { elapsed: 5000, duration: 10_000 });
+  native(0, 10_000, "ended", { run: secondTwin, duration: 10_000 });
+  assert.deepEqual(outcomes.at(-1), ["fourth", { outcome: "completed", heardMs: 10_000, at: iso() }]);
+  assert.equal(outcomes.length, 4);
+  assert.equal(host.supportsFullSongOutcomes, true);
+});
+
+test("seeking counts only audible progress and a restarted occurrence cannot acquire a second outcome", async t => {
+  const { host, view, native, iso } = await desktop(t);
+  const outcomes = [];
+  const pick = song("17", result => outcomes.push(result));
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  view.seek(55_000);
+  native(0, 55_000);
+  native(0, 58_000, "playing", { elapsed: 3000 });
+  view.next();
+  assert.deepEqual(outcomes, [{ outcome: "skipped", heardMs: 8000, at: iso() }]);
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  view.previous();
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  view.next();
+  assert.equal(outcomes.length, 1);
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  // A position changed by an external seek does not prove the intervening song was heard.
+  native(0, 58_000, "playing", { elapsed: 200 });
+  native(0, 60_000, "ended", { elapsed: 2000 });
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  native(0, 0, "playing", { elapsed: 300 });
+  native(0, 5000, "playing", { elapsed: 5000 });
+  view.next();
+  assert.equal(outcomes.length, 1);
+});
+
+test("the append acknowledgement binds the callback before the next player report and a native wrap closes the last song", async t => {
+  const { host, view, native, iso } = await desktop(t);
+  const results = [];
+  const pick = song("31", result => results.push(result));
+  host.play([song("30")]);
+  const pending = host.enqueuePreviews([song("30"), pick]);
+  view.jump(1);
+  native(1, 0, "playing", { duration: 12_000 });
+  native(1, 5000, "playing", { elapsed: 5000, duration: 12_000 });
+  native(1, 10_000, "playing", { elapsed: 5000, duration: 12_000 });
+  native(0, 0, "ended", { elapsed: 2000 });
+  assert.deepEqual(results, [{ outcome: "completed", heardMs: 12_000, at: iso() }]);
+  assert.equal((await pending).length, 2);
+});
+
+test("preview audio, failed or replaced playback, removed songs, and paused-only reports leave no outcome", async t => {
+  const { host, view, loads, native, media, exited, previewsOnly, failPlay } = await desktop(t);
+  const outcomes = [];
+  const pick = song("21", result => outcomes.push(result));
+  const another = song("22", result => outcomes.push(result));
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  const replaced = loads.at(-1);
+  host.play([pick, another]);
+  native(0, 60_000, "ended", { run: replaced, elapsed: 55_000 });
+  native(0, 0, "paused");
+  native(0, 16_000, "paused", { elapsed: 16_000 });
+  view.remove(1);
+  native(1, 0);
+  native(1, 20_000, "ended", { duration: 20_000, elapsed: 20_000 });
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  exited();
+  host.play([pick]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  native(0, 5000, "stopped");
+  host.play([pick]);
+  native(0, 0, "playing", { id: "99" });
+  native(0, 5000, "playing", { id: "99", elapsed: 5000 });
+  view.next();
+  failPlay();
+  host.play([pick]);
+  await Promise.resolve();
+  media("error");
+  await previewsOnly();
+  host.play([pick]);
+  media("playing");
+  media("ended");
+  assert.deepEqual(outcomes, []);
+});

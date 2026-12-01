@@ -42,7 +42,8 @@ const maximumPackedBytes = 2_600_000;
 // Linked playlist refresh also includes the source readers and the terminal's translated previews.
 // Portable playlist files add the offline writer and terminal export instructions.
 // The conversation moment includes scoped listener quotes and count-only playback actions.
-const maximumUnpackedBytes = 5_320_000;
+// The shared player binds full-song observations to accepted Apple Music queue entries.
+const maximumUnpackedBytes = 5_325_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

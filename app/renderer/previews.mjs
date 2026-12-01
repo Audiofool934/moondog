@@ -3,6 +3,8 @@
 // change goes back to the core, which reports it as the terminal's player would. When the Apple Music
 // helper can play the catalog (native/music.swift, through MusicKit), the same queue plays whole
 // songs; until it can, or if it fails, the window plays 30-second previews as before.
+import { COUNTED_PLAY_MS } from "../../src/core/play-follower.mjs";
+
 const allowed = (value, host) => {
   try {
     const url = new URL(value);
@@ -33,7 +35,8 @@ function readTrack(track, albumArt) {
   }
   const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
   return preview ? { title, artist_credit: String(track.artist_credit ?? ""), preview_url: preview,
-    catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt) } : null;
+    catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt),
+    observeOutcome: track.observeOutcome === true } : null;
 }
 
 // A catalog song's id is the i parameter of its music.apple.com link.
@@ -41,6 +44,23 @@ const catalogId = (url) => { try { return new URL(url).searchParams.get("i") || 
 
 // How long a press of play or pause outranks the helper's reports that were already on their way.
 const HOLD_MS = 1500;
+// The MusicKit helper samples every five seconds and itself allows seven seconds to recognize the end.
+const END_WINDOW_MS = 7000;
+
+// Count only position changes that the elapsed clock can explain. A seek starts a new baseline.
+function sampleHearing(play, message, at) {
+  const position = message.positionMs;
+  const last = play.sample;
+  if (!Number.isFinite(position) || position < 0) { play.sample = null; return; }
+  if (last) {
+    const moved = position - last.position;
+    const elapsed = Math.max(0, at - last.at);
+    if (moved < -1000 || moved > elapsed + 1000 || (!last.playing && moved > 1000)) play.continuous = false;
+    else if (last.playing && moved > 0) play.heardMs += Math.min(moved, elapsed);
+  }
+  if (Number.isFinite(message.song?.durationMs) && message.song.durationMs > 0) play.duration = message.song.durationMs;
+  play.sample = { at, position, playing: message.status === "playing" };
+}
 
 export function createPreviews({ send, onChange }) {
   const audio = new Audio();
@@ -54,11 +74,74 @@ export function createPreviews({ send, onChange }) {
   let mode = "preview";
   const bridge = window.moondogApp?.appleMusic ?? null;
   const full = { status: null, state: null, observedAt: 0, started: false, reported: "", token: null };
+  let nativeRun = 0;
+  let hearing = null;
   // The songs the helper plays now, as positions in the queue: a playlist from the listener's library mixes
   // catalog songs with tracks Moondog made, so the helper plays each run of songs and the window each made track.
   let run = { start: 0, end: 0 };
 
   const current = () => queue[index] ?? null;
+  function finishHearing(reason, at = Date.now(), nextPositionMs = 0) {
+    const play = hearing;
+    hearing = null;
+    if (!play || play.heardMs < 2000) return;
+    let heardMs = play.heardMs;
+    let completed = false;
+    if (reason !== "skip" && !play.skipRequested && play.continuous && play.sample && play.duration) {
+      const last = play.sample;
+      const left = Math.max(0, play.duration - last.position);
+      const elapsed = Math.max(0, at - last.at - nextPositionMs);
+      // Between the final tick and the next song (or the helper's ended report) only the remaining
+      // tail can have played. A pause, a jump near the end, or a short sample cannot fill it in.
+      if (left <= END_WINDOW_MS && (left === 0 || (last.playing && elapsed <= END_WINDOW_MS && left <= elapsed + 250))) {
+        const total = heardMs + Math.min(left, elapsed);
+        if (total >= play.duration - Math.min(END_WINDOW_MS, play.duration * 0.1)) {
+          completed = true;
+          heardMs = Math.min(total, play.duration);
+        }
+      }
+    }
+    // A bare end notification can follow a failed or unavailable item. Only measured listening can establish its end.
+    if (!completed && reason === "end" && !play.skipRequested) return;
+    const outcome = completed ? "completed" : heardMs < COUNTED_PLAY_MS ? "skipped" : "partial";
+    send({ type: "preview-event", id, event: { type: "full-song-outcome", position: play.index + 1,
+      outcome, heardMs: Math.round(heardMs), at: new Date(at).toISOString() } });
+  }
+  function hearNative(message) {
+    const at = Date.now();
+    const position = run.start + message.index;
+    const track = Number.isInteger(message.index) && position >= run.start && position < run.end ? queue[position] : null;
+    const matches = track && !track.removed && message.song?.id === catalogId(track.catalog_url);
+    if (message.status === "ended") {
+      // MusicKit can report the last item, an empty queue, or the first item wrapped back to zero.
+      if (message.song && (!matches || (hearing && position !== hearing.index && (position > hearing.index || message.positionMs >= 1000)))) {
+        hearing = null;
+        return;
+      }
+      if (hearing && matches && position === hearing.index && message.positionMs >= hearing.sample?.position) {
+        sampleHearing(hearing, message, at);
+      }
+      finishHearing("end", at);
+      return;
+    }
+    if (!matches || !["playing", "paused"].includes(message.status)) {
+      if (hearing && matches && ["seekingForward", "seekingBackward"].includes(message.status)) {
+        hearing.sample = null;
+        hearing.continuous = false;
+      } else hearing = null;
+      return;
+    }
+    if (hearing && hearing.index !== position) finishHearing("change", at, message.positionMs);
+    if (!hearing && track.observeOutcome) {
+      // Retire this position on its first visit. Going back to it is a replay.
+      track.observeOutcome = false;
+      hearing = { index: position, heardMs: 0, continuous: true, sample: null };
+    }
+    if (!hearing) return;
+    // A native restart or repeat may arrive without an in-window Previous command.
+    if (message.positionMs < 1000 && hearing.sample?.position > message.positionMs + 3000) { hearing = null; return; }
+    sampleHearing(hearing, message, at);
+  }
   // A song taken out of Up next keeps its place in the queue, so the helper's and the core's positions still
   // match; playing passes over it. The song after a position, or the one before it, that still plays.
   const following = (from) => { let at = from + 1; while (at < queue.length && queue[at].removed) at += 1; return at; };
@@ -80,6 +163,7 @@ export function createPreviews({ send, onChange }) {
   };
   const load = (position) => {
     index = Math.max(0, Math.min(queue.length - 1, position));
+    current().observeOutcome = false;
     audio.src = current().preview_url;
     report("loading");
     void audio.play().catch(() => {});
@@ -87,13 +171,22 @@ export function createPreviews({ send, onChange }) {
   };
   // The end of the run of catalog songs that starts at a position.
   const runEnd = (position) => {
+    const ids = new Set();
     let end = position;
-    while (end < queue.length && !queue[end].generated && !queue[end].removed && catalogId(queue[end].catalog_url)) end += 1;
+    // The helper returns the first position matching its current catalog ID.
+    // Start another run at a repeated ID so each occurrence has an unambiguous position.
+    while (end < queue.length && !queue[end].removed) {
+      const songId = catalogId(queue[end].catalog_url);
+      if (!songId || ids.has(songId)) break;
+      ids.add(songId);
+      end += 1;
+    }
     return end;
   };
   // Plays the queue from a position: a catalog song through the helper while it plays whole songs, with the
   // songs after it up to the next made track; anything else in this window.
   const playAt = (position) => {
+    hearing = null;
     index = Math.max(0, Math.min(queue.length - 1, position));
     if (queue[index].removed) index = following(index) < queue.length ? following(index) : preceding(index);
     const track = current();
@@ -101,13 +194,14 @@ export function createPreviews({ send, onChange }) {
       audio.pause();
       run = { start: index, end: runEnd(index) };
       mode = "full";
-      const token = `${id}:${index}`;
-      Object.assign(full, { state: null, started: false, reported: "", token });
+      const token = `${id}:${++nativeRun}`;
+      Object.assign(full, { state: null, started: false, reported: "", hold: null, token });
       report("loading");
       // A helper that can't play this run stops whatever it began and hands the run to the previews.
       void bridge({ type: "play", ids: queue.slice(run.start, run.end).map((each) => catalogId(each.catalog_url)), start: 0, token }).then((answer) => {
         if (!answer?.error || full.token !== token) return;
         void bridge({ type: "stop" });
+        hearing = null;
         mode = "preview";
         full.token = null;
         load(index);
@@ -125,6 +219,7 @@ export function createPreviews({ send, onChange }) {
   const afterRun = () => (following(run.end - 1) < queue.length ? playAt(following(run.end - 1)) : stop());
   const stop = (notify = true) => {
     if (!queue.length) return;
+    hearing = null;
     if (notify) report("stopped");
     queue = [];
     id = null;
@@ -160,10 +255,11 @@ export function createPreviews({ send, onChange }) {
     if (mode !== "full" || !queue.length) return;
     if (message?.type === "exited") { stop(); return; }
     if (message?.type !== "state" || message.token !== full.token) return;
-    if (message.status === "ended") { afterRun(); return; }
     // A report the helper sent before a pause or resume took hold still has the old status, so for a
     // moment after the listener's own press the window keeps what they chose.
     const held = full.hold && Date.now() < full.hold.until && ["playing", "paused"].includes(message.status) && message.status !== full.hold.status;
+    if (!held) hearNative(message);
+    if (message.status === "ended") { afterRun(); return; }
     if (held) message = { ...message, status: full.hold.status, positionMs: full.state?.positionMs ?? message.positionMs };
     full.state = message;
     full.observedAt = Date.now();
@@ -268,9 +364,13 @@ export function createPreviews({ send, onChange }) {
         if (!full.state) return;
         // Past the run's last song the queue goes on with the made track after it, or ends, as it does for previews;
         // a song taken out after the run was loaded is passed over.
-        if (index + 1 >= run.end) return afterRun();
-        if (queue[index + 1].removed) return following(index) < queue.length ? playAt(following(index)) : stop();
-        return void bridge({ type: "next" });
+        if (index + 1 >= run.end || queue[index + 1].removed) {
+          finishHearing("skip");
+          return following(index) < queue.length ? playAt(following(index)) : stop();
+        }
+        const play = hearing;
+        if (play) play.skipRequested = true;
+        return void bridge({ type: "next" }).then(answer => { if (answer?.error && play) play.skipRequested = false; });
       }
       if (following(index) < queue.length) return playAt(following(index));
       // A made track skipped past the end of its queue: Moondog's stream moves on once its next track is made.
@@ -282,6 +382,8 @@ export function createPreviews({ send, onChange }) {
       if (!queue.length || !Number.isFinite(ms)) return;
       if (mode === "full") {
         if (!full.state) return;
+        if (ms < 1000 && hearing?.sample?.position > 3000) hearing = null;
+        if (hearing) { hearing.sample = null; hearing.continuous = false; }
         void bridge({ type: "seek", ms: Math.max(0, ms) });
         if (full.state) { full.state = { ...full.state, positionMs: Math.max(0, ms) }; full.observedAt = Date.now(); }
       } else audio.currentTime = Math.max(0, ms / 1000);
@@ -291,6 +393,7 @@ export function createPreviews({ send, onChange }) {
       if (!queue.length) return;
       if (mode === "full") {
         if (!full.state) return;
+        hearing = null;
         // At the run's first song, early on, back goes to the made track before it.
         if (index === run.start && index > 0 && (api.state()?.progressMs ?? 0) < 3000) return playAt(preceding(index));
         return void bridge({ type: "previous" });
@@ -300,6 +403,7 @@ export function createPreviews({ send, onChange }) {
     // A song in Up next, by its place in the queue: it plays now, past the ones before it.
     jump(position) {
       if (!queue.length || !Number.isInteger(position) || position <= index || position >= queue.length || queue[position].removed) return;
+      finishHearing("skip");
       playAt(position);
     },
     // A song taken out of Up next. The one playing stays.

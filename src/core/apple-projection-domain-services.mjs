@@ -1301,8 +1301,8 @@ export class AppleProjectionDomainServices {
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
-  recordMoondogSuggestions(entries) {
-    return this.#listeningHistoryStore?.recordMoondogSuggestions?.({ entries }) ?? null;
+  recordMoondogSuggestions(entries, options = {}) {
+    return this.#listeningHistoryStore?.recordMoondogSuggestions?.({ ...options, entries }) ?? null;
   }
 
   recordSuggestionOutcome(outcome) {

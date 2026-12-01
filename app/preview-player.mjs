@@ -7,6 +7,7 @@ const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3
 export function createWindowPreviewPlayer(port) {
   const listeners = new Set();
   const pendingAppends = new Map();
+  const outcomeAt = new Map();
   let nextAppend = 0;
   let sequence = 0;
   let queueId = null;
@@ -33,26 +34,49 @@ export function createWindowPreviewPlayer(port) {
     }
     const preview_url = https(track.preview_url, "audio-ssl.itunes.apple.com");
     const catalog_url = https(track.catalog_url, "music.apple.com");
-    return preview_url && catalog_url ? { title, artist_credit: String(track.artist_credit ?? "").trim(), preview_url, catalog_url, artwork_url: track.artwork_url } : null;
+    return preview_url && catalog_url ? { title, artist_credit: String(track.artist_credit ?? "").trim(), preview_url, catalog_url, artwork_url: track.artwork_url,
+      ...(typeof track.onFullSongOutcome === "function" ? { observeOutcome: true } : {}) } : null;
   };
   const emit = (event) => {
     for (const listener of listeners) listener(event);
+  };
+  const rememberOutcome = (source, position) => {
+    if (!source.generated && typeof source.onFullSongOutcome === "function") outcomeAt.set(position, source.onFullSongOutcome);
+  };
+  const beginQueue = () => {
+    outcomeAt.clear();
+    queueId = ++sequence;
+    active = true;
   };
   // Whether the window plays whole songs through MusicKit, as its last check found; until then, previews.
   let wholeSongs = false;
   const receive = ({ data }) => {
     if (data?.type === "preview-appended") {
       const pending = pendingAppends.get(data.request);
-      if (pending && pending.queueId === data.id) pending.resolve(data);
+      if (pending && pending.queueId === data.id) {
+        pendingAppends.delete(data.request);
+        pending.resolve(data);
+      }
       return;
     }
     if (data?.type === "whole-songs") { wholeSongs = data.canPlay === true; return; }
     if (closed || queueId === null || data?.type !== "preview-event" || data.id !== queueId) return;
     const event = data.event;
+    if (event?.type === "full-song-outcome") {
+      const callback = outcomeAt.get(event.position);
+      if (!callback || !["completed", "partial", "skipped"].includes(event.outcome)
+        || !Number.isSafeInteger(event.heardMs) || event.heardMs <= 0
+        || typeof event.at !== "string" || !Number.isFinite(Date.parse(event.at))) return;
+      outcomeAt.delete(event.position);
+      try { Promise.resolve(callback({ outcome: event.outcome, heardMs: event.heardMs, at: new Date(event.at).toISOString() })).catch(() => {}); }
+      catch { /* Recording an outcome must not interrupt the next song. */ }
+      return;
+    }
+    if (event?.type === "removed" || event?.type === "failed") outcomeAt.delete(event.position);
     // A song taken out of Up next changes only what the room reads as queued; the stream hears nothing of it.
     if (event?.type === "removed") { now.observe(event); return; }
     if (!["queue", "loading", "playing", "paused", "finished", "skipped", "failed", "stopped"].includes(event?.type)) return;
-    if (event.type === "stopped") active = false;
+    if (event.type === "stopped") { active = false; outcomeAt.clear(); }
     else if (event.type !== "failed") active = true;
     now.observe(event);
     emit(event);
@@ -65,6 +89,7 @@ export function createWindowPreviewPlayer(port) {
     // Ignore events already in transit from the queue that was just stopped.
     queueId = null;
     active = false;
+    outcomeAt.clear();
     now.clear();
     emit({ type: "stopped" });
     return true;
@@ -77,26 +102,31 @@ export function createWindowPreviewPlayer(port) {
     if (!items.length) return [];
     const request = ++nextAppend;
     const pending = Promise.withResolvers();
-    pendingAppends.set(request, { ...pending, queueId: expectedQueue });
+    pendingAppends.set(request, { queueId: expectedQueue, resolve(answer) {
+      if (answer.result === "queued" && Array.isArray(answer.added) && Number.isSafeInteger(answer.position) && answer.position > 0) {
+        const accepted = items.filter((_, index) => answer.added.includes(index));
+        if (queueId === expectedQueue && active && accepted.length) {
+          catalog = true;
+          accepted.forEach((item, index) => {
+            now.appended(item.song, answer.position + index);
+            rememberOutcome(item.source, answer.position + index);
+          });
+        }
+        return pending.resolve(accepted.map(item => item.source));
+      }
+      if (answer.result === "idle" && queueId === expectedQueue) {
+        active = false;
+        outcomeAt.clear();
+        now.clear();
+        return pending.resolve(null);
+      }
+      pending.reject(Object.assign(new Error("The Apple Music queue changed before the songs could be added."), { code: "apple_music_queue_changed" }));
+    } });
     const timer = setTimeout(() => pending.reject(Object.assign(new Error("The player did not confirm the addition. Check the queue before trying again."),
       { code: "apple_music_queue_unconfirmed" })), 5000);
     try {
       port.postMessage({ type: "preview-enqueue", request, id: expectedQueue, tracks: items.map(item => item.song) });
-      const answer = await pending.promise;
-      if (answer.result === "queued" && Array.isArray(answer.added) && Number.isSafeInteger(answer.position) && answer.position > 0) {
-        const accepted = items.filter((_, index) => answer.added.includes(index));
-        if (queueId === expectedQueue && accepted.length) {
-          catalog = true;
-          accepted.forEach((item, index) => now.appended(item.song, answer.position + index));
-        }
-        return accepted.map(item => item.source);
-      }
-      if (answer.result === "idle" && queueId === expectedQueue) {
-        active = false;
-        now.clear();
-        return null;
-      }
-      throw Object.assign(new Error("The Apple Music queue changed before the songs could be added."), { code: "apple_music_queue_changed" });
+      return await pending.promise;
     } finally {
       clearTimeout(timer);
       pendingAppends.delete(request);
@@ -104,14 +134,15 @@ export function createWindowPreviewPlayer(port) {
   }
 
   return {
+    supportsFullSongOutcomes: true,
     play(tracks, { album } = {}) {
       if (closed) return [];
       const accepted = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) }))
         .filter(item => item.song && !item.song.generated).slice(0, 30);
       if (!accepted.length) return [];
       const previews = accepted.map(item => item.song);
-      queueId = ++sequence;
-      active = true;
+      beginQueue();
+      accepted.forEach((item, index) => rememberOutcome(item.source, index + 1));
       catalog = true;
       now.queued(previews);
       port.postMessage({
@@ -127,10 +158,11 @@ export function createWindowPreviewPlayer(port) {
     // window plays whole songs through MusicKit and the made tracks itself, one after another.
     playList(tracks) {
       if (closed) return;
-      const accepted = (Array.isArray(tracks) ? tracks : []).map(playable).filter(Boolean).slice(0, 50);
-      if (!accepted.length) return;
-      queueId = ++sequence;
-      active = true;
+      const items = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) })).filter(item => item.song).slice(0, 50);
+      if (!items.length) return;
+      beginQueue();
+      items.forEach((item, index) => rememberOutcome(item.source, index + 1));
+      const accepted = items.map(item => item.song);
       catalog = accepted.some((track) => !track.generated);
       now.queued(accepted);
       port.postMessage({ type: "preview", id: queueId, tracks: accepted.map(({ id: _id, ...track }) => track), album: null });
@@ -140,8 +172,7 @@ export function createWindowPreviewPlayer(port) {
     playGenerated({ id, title, seconds } = {}) {
       const name = String(title ?? "").trim();
       if (closed || !name || !generatedTrackId.test(String(id ?? ""))) return;
-      queueId = ++sequence;
-      active = true;
+      beginQueue();
       catalog = false;
       now.queued([{ title: name, generated: true, id }]);
       port.postMessage({
@@ -161,6 +192,11 @@ export function createWindowPreviewPlayer(port) {
       if (closed || !active || queueId === null) return false;
       const song = playable(track);
       if (!song) return false;
+      if (!song.generated && typeof track.onFullSongOutcome === "function") {
+        // The window supplies the real position, including appends whose replies are still in flight.
+        void appendPreviews([track], queueId).catch(() => {});
+        return true;
+      }
       if (!song.generated) catalog = true;
       now.appended(song);
       const { id: _id, ...wire } = song;

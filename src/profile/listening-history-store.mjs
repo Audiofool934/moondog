@@ -1910,20 +1910,23 @@ export class ListeningHistoryStore {
   }
 
   /** Records songs Moondog saved in a playlist, queued or played, from accepted host writes. */
-  recordMoondogSuggestions({ entries } = {}) {
+  recordMoondogSuggestions({ entries, includeIds = false } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!Array.isArray(entries) || entries.length > 50) throw new TypeError("Moondog suggestions are invalid");
     const insert = this.#database.prepare(`INSERT INTO moondog_suggestions
       (suggestion_id, service, action, provider_track_id, isrc, track_key, release_key, title, artist_credit, requested_at, mix_slot)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     let recorded = 0;
+    const suggestionIds = includeIds === true ? Array(entries.length).fill(null) : null;
     this.#database.exec("BEGIN IMMEDIATE");
     try {
-      for (const value of entries) {
-        const entry = suggestionEntry(value);
+      for (const [index, value] of entries.entries()) {
+        const entry = suggestionEntry(value ?? {});
         if (!entry || !/^[a-z][a-z0-9_.]{1,63}$/u.test(entry.action ?? "") || !Number.isFinite(Date.parse(entry.requested_at))) continue;
-        insert.run(randomUUID(), entry.service, entry.action, entry.provider_track_id, entry.isrc, entry.track_key, entry.release_key,
+        const id = randomUUID();
+        insert.run(id, entry.service, entry.action, entry.provider_track_id, entry.isrc, entry.track_key, entry.release_key,
           entry.title, entry.artist_credit, new Date(entry.requested_at).toISOString(), entry.mix_slot);
+        if (suggestionIds) suggestionIds[index] = id;
         recorded += 1;
       }
       this.#database.exec("COMMIT");
@@ -1932,28 +1935,43 @@ export class ListeningHistoryStore {
       throw error;
     }
     this.#ledgerChanges += recorded;
-    return { recorded };
+    return suggestionIds ? { recorded, suggestionIds } : { recorded };
   }
 
   /**
-   * How a song Moondog started went. It belongs to the latest suggestion of that song requested
-   * up to six hours before the play ended; a song Moondog did not start keeps no outcome.
+   * The local Apple player can identify its exact queue entry. A remote player reports the
+   * song, so its outcome belongs to the latest matching suggestion on that service.
    */
-  recordSuggestionOutcome({ service, providerTrackId = null, title, artists, artistCredit, outcome, heardMs, at } = {}) {
+  recordSuggestionOutcome({ service, suggestionId, providerTrackId = null, title, artists, artistCredit, outcome, heardMs, at } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!["completed", "skipped", "partial"].includes(outcome) || !Number.isSafeInteger(heardMs) || heardMs < 0) {
       throw new TypeError("Suggestion outcome is invalid");
     }
     const observedMs = Date.parse(at);
     if (!Number.isFinite(observedMs)) throw new TypeError("Suggestion outcome time is invalid");
+    if (service === "apple_music") {
+      if (!isUuid(suggestionId) || typeof providerTrackId !== "string" || !/^apple_music:\d{1,20}$/u.test(providerTrackId)) return { recorded: false };
+      const observedAt = new Date(observedMs).toISOString();
+      // Two windows can report different stop times for one occurrence. The first observation
+      // wins in one SQLite write, including after reopening the history or waiting in a queue.
+      const inserted = this.#database.prepare(`INSERT INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)
+        SELECT s.suggestion_id, ?, ?, ? FROM moondog_suggestions s
+        WHERE s.suggestion_id = ? AND s.service = 'apple_music' AND s.provider_track_id = ?
+          AND s.action IN ('apple_music.play', 'apple_music.queue.up_next', 'apple_music.queue')
+          AND s.track_key IS NOT NULL AND s.requested_at <= ?
+          AND NOT EXISTS (SELECT 1 FROM moondog_suggestion_outcomes WHERE suggestion_id = s.suggestion_id)`)
+        .run(outcome, heardMs, observedAt, suggestionId.toLowerCase(), providerTrackId, observedAt);
+      return { recorded: inserted.changes === 1 };
+    }
+    if (suggestionId != null) return { recorded: false };
     const entry = suggestionEntry({ service, action: "lookup", providerTrackId, title, artists, artistCredit, requestedAt: at });
     if (!entry) return { recorded: false };
     const identities = new Set(suggestionIdentities(entry).filter((identity) => !identity.startsWith("release:")));
     const from = new Date(observedMs - SUGGESTION_WINDOW.afterMs).toISOString();
     const to = new Date(observedMs + SUGGESTION_WINDOW.beforeMs).toISOString();
     const candidates = this.#database.prepare(`SELECT suggestion_id, provider_track_id, isrc, track_key, release_key, title, artist_credit,
-      requested_at FROM moondog_suggestions WHERE requested_at BETWEEN ? AND ? AND action <> ?
-      ORDER BY requested_at DESC, suggestion_id`).all(from, to, PLAYLIST_SAVE_ACTION);
+      requested_at FROM moondog_suggestions WHERE requested_at BETWEEN ? AND ? AND service = ? AND action <> ?
+      ORDER BY requested_at DESC, suggestion_id`).all(from, to, service, PLAYLIST_SAVE_ACTION);
     const match = candidates.find((suggestion) => suggestionIdentities(suggestion).some((identity) => identities.has(identity)));
     if (!match) return { recorded: false };
     const inserted = this.#database.prepare(`INSERT OR IGNORE INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)

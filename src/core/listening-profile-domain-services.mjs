@@ -511,8 +511,8 @@ export class ListeningProfileDomainServices {
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
-  recordMoondogSuggestions(entries) {
-    return this.#store.recordMoondogSuggestions?.({ entries }) ?? null;
+  recordMoondogSuggestions(entries, options = {}) {
+    return this.#store.recordMoondogSuggestions?.({ ...options, entries }) ?? null;
   }
 
   recordSuggestionOutcome(outcome) {
