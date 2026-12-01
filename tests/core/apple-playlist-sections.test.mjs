@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { readApplePlaylist } from "../../src/integrations/playlist-links.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
@@ -8,6 +14,57 @@ import { body, id, list, nextPage, playlist, song, url } from "../fixtures/apple
 
 const other = "pl.u-other456";
 const read = (html) => readApplePlaylist({ id, url }, { fetchImpl: async () => new Response(html) });
+
+test("the Mac catalog reader preserves ordered occurrences and rejects incomplete continuations", {
+  skip: process.platform !== "darwin",
+}, async t => {
+  const run = promisify(execFile);
+  try { await run("xcrun", ["--find", "swiftc"]); }
+  catch { return t.skip("The Apple developer tools are unavailable"); }
+  const dir = await mkdtemp(path.join(tmpdir(), "moondog-catalog-pages-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const executable = path.join(dir, "catalog-pages");
+  const source = fileURLToPath(new URL("../../app/native/catalog-playlist.swift", import.meta.url));
+  const fixture = fileURLToPath(new URL("../fixtures/apple-catalog-pages.swift", import.meta.url));
+  await run("xcrun", ["--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5",
+    "-module-cache-path", path.join(dir, "cache"), source, fixture, "-o", executable]);
+  await run(executable);
+});
+
+test("the catalog fills an incomplete Apple Music playlist in source order", async () => {
+  const source = { id, url, storefront: "us" };
+  const html = body([list([song("11"), song("12")])], { count: 2, nextIntent: nextPage(2) });
+  const tracks = ["11", "12", "12", "13"].map(id => ({ id, title: `Song ${id}`, artist: "The Fixtures" }));
+  const fetchImpl = async () => new Response(html);
+  const result = await readApplePlaylist(source, { fetchImpl, readCatalog: async request => {
+    assert.deepEqual(request, { id, storefront: "us" });
+    return { ...request, tracks, complete: true, total: 4 };
+  } });
+  assert.deepEqual([result.name, result.complete, result.total], ["Fixture", true, 4]);
+  assert.deepEqual(result.tracks.map(t => t.id), ["11", "12", "12", "13"]);
+  const partial = await readApplePlaylist(source, { fetchImpl, readCatalog: async () =>
+    ({ ...source, tracks: tracks.slice(0, 3), complete: false, total: null }) });
+  assert.deepEqual([partial.complete, partial.tracks.length, partial.total], [false, 3, null]);
+  const shorter = await readApplePlaylist(source, { fetchImpl, readCatalog: async () =>
+    ({ ...source, tracks: tracks.slice(0, 1), complete: true, total: 1 }) });
+  assert.deepEqual([shorter.complete, shorter.tracks.length], [false, 2]);
+});
+
+test("a complete public page needs no catalog and a failed read preserves its preview", async () => {
+  const source = { id, url, storefront: "us" };
+  const rows = [song("11"), song("12")];
+  let calls = 0;
+  const unavailable = async () => { calls++; throw new Error("Catalog unavailable"); };
+  for (const continued of [false, true]) {
+    const fetchImpl = async () => new Response(body([list(rows)], { count: 2, nextIntent: continued ? nextPage(2) : null }));
+    const result = await readApplePlaylist(source, { fetchImpl, readCatalog: unavailable });
+    assert.deepEqual([result.complete, result.tracks.length, calls], [!continued, 2, Number(continued)]);
+  }
+  const controller = new AbortController();
+  const fetchImpl = async () => new Response(body([list(rows)], { count: 2, nextIntent: nextPage(2) }));
+  await assert.rejects(readApplePlaylist(source, { signal: controller.signal, fetchImpl,
+    readCatalog: async () => { controller.abort(); return null; } }), { name: "AbortError" });
+});
 
 test("Apple Music uses only the linked playlist's ordered rows and keeps repeated songs once per occurrence", async () => {
   const intended = list([song("11"), song("11"), song("12")]);

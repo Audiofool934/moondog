@@ -14,7 +14,7 @@ import { retainedTrackFile } from "../../src/integrations/stable-audio/local-gen
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
 import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt } from "../../app/renderer/library-parts.mjs";
 import { windowStrings } from "../../app/strings.mjs";
-import { countedPlaylistPage, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
+import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 
 const tick = async () => {
   for (let step = 0; step < 6; step += 1) await new Promise((resolve) => { setImmediate(resolve); });
@@ -269,6 +269,73 @@ test("the first playlist import shows its available songs in the desktop questio
     const [imported] = await completed;
     assert.equal(playlistImportReceipt(imported, t), receipt);
   }
+});
+
+test("the desktop confirms a partial Apple catalog refresh and keeps the open copy when a later read fails", async (context) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-apple-refresh-"));
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const tracks = longCatalogTracks();
+  const entry = track => ({ title: track.title, artist: track.artist, refs: { apple_music_id: track.id } });
+  const { id } = libraryStore.savePlaylist({ name: "Fixture", origin: "apple_music",
+    source: { provider: "apple_music", id: applePlaylistId, url: applePlaylistUrl },
+    entries: [entry(tracks[1]), { title: "Only in this copy", artist: "The Fixtures" }, entry(tracks[0])] });
+  const original = libraryStore.playlist(id).entries;
+  let failed = false;
+  const calls = [];
+  const app = new MoondogApplication({ libraryStore, importsRoot: path.join(directory, "no-imports"),
+    async appleCatalogPlaylistReader({ id, storefront }) {
+      calls.push([id, storefront]);
+      if (failed) throw new Error("Fictional catalog unavailable");
+      return { id, storefront, tracks, complete: false, total: 330 };
+    },
+  });
+  context.mock.method(globalThis, "fetch", async (link) => {
+    assert.equal(link, applePlaylistUrl);
+    return new Response(countedPlaylistPage(300, 300, true));
+  });
+  const events = new EventEmitter();
+  const next = type => once(events, type, { signal: AbortSignal.timeout(3000) }).then(([event]) => event);
+  const quit = new AbortController();
+  let receive;
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } } }, {
+    port: { on(_type, fn) { receive = fn; }, start() {} }, send: event => events.emit(event.type, event), quit: quit.signal, focus: new EventTarget(),
+  });
+  context.after(async () => { quit.abort(); await room; await app.close(); await rm(directory, { recursive: true, force: true }); });
+  const send = data => receive({ data });
+  const firstRead = next("library-import-preview");
+  send({ type: "library-import-preview", link: applePlaylistUrl });
+  assert.match(playlistImportQuestion(await firstRead, windowStrings("en")).detail, /316 of 330 songs · Apple Music/u);
+  const open = next("library-playlist");
+  send({ type: "library-open", id });
+  assert.equal((await open).id, id);
+  const previewed = next("library-refresh-preview");
+  send({ type: "library-refresh-preview", playlistId: id });
+  const preview = await previewed;
+  assert.deepEqual([preview.partial, preview.read, preview.total, preview.added, preview.removed, preview.reordered], [true, 316, 330, 314, 0, false]);
+  assert.deepEqual(libraryStore.playlist(id).entries, original);
+  let apply;
+  await confirmPlaylistRefresh(preview, { t: windowStrings("en"), notice() {}, send: data => { apply = data; }, confirm(question) {
+    assert.match(question.detail, /316 of 330 songs/u);
+    assert.match(question.detail, /Add 314 · Remove 0/u);
+    assert.match(question.detail, /Your existing songs, their order, and tracks made in Moondog stay/u);
+    return true;
+  } });
+  assert.deepEqual(apply, { type: "library-refresh", token: preview.token });
+  const result = Promise.all([next("library-refreshed"), next("library-playlist")]);
+  send(apply);
+  const [refreshed, sleeve] = await result;
+  assert.equal(refreshed.playlist.id, id);
+  const { entries } = sleeve.playlist;
+  assert.deepEqual(entries.slice(0, 3).map(row => row.id), original.map(row => row.id));
+  assert.deepEqual(entries.slice(3).map(row => row.refs.apple_music_id), tracks.slice(2).map(track => track.id));
+  assert.equal(new Set(entries.filter(row => row.refs.apple_music_id === "300").map(row => row.id)).size, 2);
+  failed = true;
+  const fallback = next("library-refresh-preview");
+  send({ type: "library-refresh-preview", playlistId: id });
+  const available = await fallback;
+  assert.deepEqual([available.partial, available.read, available.removed, available.changed], [true, 300, 0, false]);
+  assert.deepEqual(libraryStore.playlist(id).entries.map(row => row.id), entries.map(row => row.id));
+  assert.deepEqual(calls, [[applePlaylistId, "us"], [applePlaylistId, "us"], [applePlaylistId, "us"]]);
 });
 
 test("linked menus in the tree and open sleeve offer a refresh preview", async () => {

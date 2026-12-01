@@ -18,7 +18,7 @@ import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { fictionalSpotifyHistoryEntries } from "../../src/demo/fictional-spotify-history.mjs";
-import { countedPlaylistPage, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
+import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 
 // Any of the host lines the footer shows while the model thinks, with its trailing dots.
@@ -129,7 +129,7 @@ async function waitFor(predicate) {
   }
 }
 
-async function createSavedConversationFixture(context, histories = [], { configured = true } = {}) {
+async function createSavedConversationFixture(context, histories = [], { configured = true, appleCatalogPlaylistReader } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-tui-sessions-"));
   const databasePath = path.join(root, "memory.sqlite");
   const terminal = new FakeTerminal();
@@ -145,7 +145,7 @@ async function createSavedConversationFixture(context, histories = [], { configu
   });
   const openApplication = async () => {
     memoryStore = await openLocalMemoryStore({ databasePath });
-    application = new MoondogApplication({ memoryStore, importsRoot: path.join(root, "no-imports") });
+    application = new MoondogApplication({ memoryStore, importsRoot: path.join(root, "no-imports"), appleCatalogPlaylistReader });
   };
   await openApplication();
   const saved = histories.map(({ user, assistant }) => {
@@ -2994,6 +2994,54 @@ test("the first playlist import tells the terminal listener when only the availa
     html = countedPlaylistPage(read, total, continued);
     await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, receipt);
   }
+  assert.deepEqual(fixture.runtime.prompts, []);
+});
+
+test("a terminal listener confirms the complete Apple playlist before replacing the local song order", async (context) => {
+  const tracks = longCatalogTracks();
+  const calls = [];
+  const fixture = await createSavedConversationFixture(context, [], { configured: false,
+    async appleCatalogPlaylistReader({ id, storefront }, { signal }) {
+      calls.push([id, storefront, signal instanceof AbortSignal]);
+      return { id, storefront, tracks, total: tracks.length, complete: true };
+    },
+  });
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  fixture.application.libraryStore = library;
+  let html = countedPlaylistPage(2, 2, false);
+  context.mock.method(globalThis, "fetch", async (link) => {
+    assert.equal(link, applePlaylistUrl);
+    return new Response(html);
+  });
+  await fixture.launch();
+  await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, "2 songs came in.");
+  assert.deepEqual(calls, []);
+  const { id } = library.view().playlists.find(item => item.name === "Fixture");
+  const [one, two] = library.playlist(id).entries;
+  library.moveEntries(id, [two.id], one.id);
+  library.addEntries(id, [{ title: "Only in this copy", artist: "The Fixtures" }]);
+  const original = library.playlist(id).entries;
+  html = countedPlaylistPage(300, 300, true);
+  await fixture.submit("/library refresh Fixture", "Review playlist changes");
+  await fixture.outputIncludes("316 of 316 songs");
+  await fixture.outputIncludes("Add 314 · remove 1");
+  await fixture.outputIncludes("Existing songs will change order.");
+  assert.deepEqual(library.playlist(id).entries, original);
+  fixture.terminal.send("\x1b");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(library.playlist(id).entries, original);
+  await fixture.submit("/library refresh Fixture", "Review playlist changes");
+  fixture.terminal.send("\x1b[B");
+  fixture.terminal.send("\r");
+  await fixture.outputIncludes("Refreshed Fixture.");
+  assert.deepEqual(calls, [[applePlaylistId, "us", true], [applePlaylistId, "us", true]]);
+  const entries = library.playlist(id).entries;
+  assert.deepEqual(entries.map(entry => entry.refs.apple_music_id), tracks.map(track => track.id));
+  assert.deepEqual(entries.slice(0, 2).map(entry => entry.id), [one.id, two.id]);
+  assert.notEqual(entries[299].id, entries[300].id);
+  await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, "316 songs came in.");
+  const copy = library.view().playlists.find(item => item.name === "Fixture" && item.id !== id);
+  assert.deepEqual(library.playlist(copy.id).entries.map(row => row.refs.apple_music_id), tracks.map(track => track.id));
   assert.deepEqual(fixture.runtime.prompts, []);
 });
 

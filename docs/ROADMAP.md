@@ -97,8 +97,10 @@ The product should feel useful before a model or music-service connection is req
   The center stays the listener's: entries keep what names a song, not one platform's id, so a playlist outlives any one service.
 - [x] Import a playlist link (Spotify, Apple Music, NetEase Music, QQ Music) into the library as a copy that keeps its link, and let it shape the listener's taste: a playlist they made does by default, any other one only when they say so.
   Playlists are the most direct way for a listener to tell Moondog their taste without exporting their listening data, so this stays a focus.
-- [ ] Read a long Apple Music playlist past the songs its public page lists, through MusicKit in the window, and the same in the terminal.
-  When Apple offers another page, the public preview reports a partial read and refresh keeps existing songs.
+- [x] Read past the public page of a long Apple Music playlist in the macOS window and terminal.
+  The signed Mac helper reads the public catalog in the link's storefront.
+  A terminal without a compatible desktop installation uses the public page.
+  A partial refresh keeps existing songs and their order.
 - [x] Export a library playlist to Spotify as a copy, and let a later export bring that same copy up to date.
   Spotify can show the copy as a public playlist, and its Web API cannot make one private; Moondog says so and never calls the copy private.
   A playlist is made and arranged in the library; a music service reads one in, plays it, or takes a copy of it, and is never where it lives.

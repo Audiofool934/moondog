@@ -266,6 +266,7 @@ export class MoondogApplication {
     memoryRouteKey = "local:main",
     spotifyConnection = null,
     musicCatalog = null,
+    appleCatalogPlaylistReader = null,
     musicSimilarity = null,
     musicPreviewPlayer = null,
     languageSelection = null,
@@ -321,6 +322,7 @@ export class MoondogApplication {
     // Hosts that can play audio pass { play(tracks, { album }) }: the website, and the
     // terminal when the system has a player.
     this.musicPreviewPlayer = musicPreviewPlayer;
+    this.appleCatalogPlaylistReader = appleCatalogPlaylistReader;
     // Shared with every surface and conversation of this core, so a language chosen in words is saved and shown everywhere.
     this.languageSelection = languageSelection;
     // The listener's model menu, and the way a model asked for in words reaches the surface that runs this agent.
@@ -876,7 +878,7 @@ export class MoondogApplication {
           ...(track.album ? { album: track.album } : {}), ...(track.isrc ? { isrc: track.isrc } : {}),
           refs: { spotify_uri: track.uri, spotify_title: track.name, spotify_credit: credit, ...(track.image ? { artwork_url: track.image } : {}) } }; }) };
     } else if (parsed.provider === "apple_music") {
-      const playlist = await readApplePlaylist(parsed, { signal });
+      const playlist = await readApplePlaylist(parsed, { signal, readCatalog: this.appleCatalogPlaylistReader });
       // A playlist a listener shared has a pl.u- id; the others are Apple's own.
       found = { ...playlist, owned: parsed.id.startsWith("pl.u-") ? null : false,
         tracks: playlist.tracks.map((track) => ({ id: track.id, title: track.title, artist: track.artist, refs: { apple_music_id: track.id, ...(track.artwork ? { artwork_url: track.artwork } : {}) } })) };

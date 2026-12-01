@@ -30,6 +30,7 @@ const INFO = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>MoondogPublicPlaylistReader</key><true/>
   <key>NSAppleMusicUsageDescription</key><string>${MUSIC_USAGE}</string>
 </dict></plist>
 `;
@@ -46,7 +47,7 @@ export async function buildMusicHelper({ bundle: withBundle = true, required = f
   try {
     await run("xcrun", ["swiftc", "-O", "-parse-as-library", "-swift-version", "5", "-target", "arm64-apple-macos14.0",
       "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", info,
-      path.join(here, "music.swift"), "-o", executable], { maxBuffer: 8 * 1024 * 1024 });
+      path.join(here, "music.swift"), path.join(here, "catalog-playlist.swift"), "-o", executable], { maxBuffer: 8 * 1024 * 1024 });
   } catch (error) {
     if (required) throw new Error(`The release requires its Apple Music helper.\n${error.stderr || error.message}`);
     console.warn(`The Apple Music helper was not built, so the app plays previews: ${String(error.stderr || error.message).trim().split("\n")[0]}`);

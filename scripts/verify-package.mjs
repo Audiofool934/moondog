@@ -44,7 +44,8 @@ const maximumPackedBytes = 2_600_000;
 // The conversation moment includes scoped listener quotes and count-only playback actions.
 // The shared player binds full-song observations to accepted Apple Music queue entries.
 // Fitting the profile dossier to a reported small context adds about 7 KB.
-const maximumUnpackedBytes = 5_330_000;
+// A marked macOS helper can complete a public Apple Music playlist import.
+const maximumUnpackedBytes = 5_340_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -64,7 +65,7 @@ const maximumUnpackedBytes = 5_330_000;
 // The terminal host and the desktop share one Library name matcher.
 // Three shared core modules track and validate the listening moment.
 // The runtime selects playback instructions from one service rule module.
-const maximumEntries = 191;
+const maximumEntries = 192;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

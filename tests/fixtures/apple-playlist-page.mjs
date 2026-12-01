@@ -17,3 +17,12 @@ export function countedPlaylistPage(read, total, continued) {
   const rows = Array.from({ length: read }, (_, index) => song(String(index + 1)));
   return body([list(rows)], { count: total, nextIntent: continued ? nextPage(read) : null });
 }
+
+export function longCatalogTracks() {
+  const tracks = Array.from({ length: 315 }, (_, index) => ({
+    id: String(index + 1), title: `Song ${index + 1}`, artist: "The Fixtures",
+  }));
+  // The source repeats its last public song at the start of the next page.
+  tracks.splice(300, 0, { ...tracks[299] });
+  return tracks;
+}

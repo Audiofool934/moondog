@@ -42,7 +42,8 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
       type: "distribution",
       entitlements: "build-resources/entitlements.mac.plist",
       entitlementsInherit: "build-resources/entitlements.mac.plist",
-      extendInfo: { NSAppleMusicUsageDescription: musicUsage, NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from." },
+      extendInfo: { ...(music ? { MoondogPublicPlaylistReader: true } : {}), NSAppleMusicUsageDescription: musicUsage,
+        NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from." },
       identity,
       // pack.mjs notarizes the app and the DMG itself, so an interrupted submission can resume.
       notarize: false,

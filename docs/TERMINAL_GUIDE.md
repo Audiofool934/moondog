@@ -222,6 +222,8 @@ Songs by artists and the tracks Moondog made sit in it side by side, and each sa
 A playlist you made on Spotify also shapes your taste by default.
 Add `taste` after another playlist's link to include it, or `no-taste` to keep an import out of your profile.
 Connect Spotify to open a Spotify link. The other services read public links without sign-in.
+On a Mac with a compatible Moondog desktop app, the terminal can read past the first page of a public Apple Music playlist.
+The desktop uses the same reader. If the Mac helper is unavailable or a later page fails, the preview shows the songs it could verify.
 
 Use `/library refresh` to choose a linked copy, or `/library refresh Night drive` to find it by name.
 If you already opened a linked playlist in this conversation, `/library refresh` previews that copy directly.

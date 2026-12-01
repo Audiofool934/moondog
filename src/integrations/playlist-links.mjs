@@ -66,7 +66,7 @@ const text = (value, maximum = 200) => (typeof value === "string" ? Array.from(v
  * wide share card). A long playlist's page may list only its first songs;
  * read and total say how many.
  */
-export async function readApplePlaylist({ id, url }, { fetchImpl = fetch, signal } = {}) {
+export async function readApplePlaylist({ id, url, storefront }, { fetchImpl = fetch, signal, readCatalog } = {}) {
   const html = await applePage(url, id, fetchImpl, signal);
   const block = (pattern) => { const match = pattern.exec(html); try { return match ? JSON.parse(match[1]) : null; } catch { return null; } };
   const schemaBlock = block(/<script[^>]*id=["']?schema:music-playlist["']?[^>]*>([\s\S]*?)<\/script>/u) ?? block(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/u);
@@ -137,7 +137,29 @@ export async function readApplePlaylist({ id, url }, { fetchImpl = fetch, signal
   const complete = Boolean(!hasMoreTracks && first && first.length === tracks.length && verifiedCount === tracks.length && counts.every((count) => count === total) &&
     lists.every(({ items }) => items.length === first.length && items.every((row, i) => recordingId(row) === tracks[i].id)));
   const cover = own ? artworkAt(own, 600) : null;
-  return { provider: "apple_music", id, url, name, ...(cover ? { cover } : {}), complete, total: total !== null && total >= tracks.length ? total : null, tracks };
+  const preview = { provider: "apple_music", id, url, name, ...(cover ? { cover } : {}), complete,
+    total: total !== null && total >= tracks.length ? total : null, tracks };
+  if (complete || !readCatalog || !storefront) return preview;
+
+  let catalog;
+  try { catalog = await readCatalog({ id, storefront }, { signal }); }
+  catch { signal?.throwIfAborted(); return preview; }
+  signal?.throwIfAborted();
+  if (catalog?.id !== id || catalog.storefront !== storefront || !Array.isArray(catalog.tracks)) return preview;
+  const count = Number.isSafeInteger(catalog.total) && catalog.total >= catalog.tracks.length ? catalog.total : null;
+  const catalogComplete = catalog.complete === true && count === catalog.tracks.length;
+  // If Apple has just edited a playlist, its page and its catalog can disagree on its size.
+  // A shorter response cannot authorize removing songs the same read still sees on the page.
+  if (catalog.tracks.length < tracks.length || (!catalogComplete && catalog.tracks.length === tracks.length)) {
+    return count !== null && count >= tracks.length && preview.total === null ? { ...preview, total: count } : preview;
+  }
+  // The catalog gives playlist order, including repeated songs. Keep covers from the public page by recording ID.
+  const artwork = new Map(tracks.filter(track => track.artwork).map(track => [track.id, track.artwork]));
+  const consistent = count === null || preview.total === null || count >= preview.total;
+  const knownTotal = count ?? preview.total;
+  return { ...preview, complete: catalogComplete && consistent,
+    total: consistent && knownTotal >= catalog.tracks.length ? knownTotal : null,
+    tracks: catalog.tracks.map(track => artwork.has(track.id) ? { ...track, artwork: artwork.get(track.id) } : track) };
 }
 
 /** A NetEase Music or QQ Music playlist through its public share link, as library songs. */
