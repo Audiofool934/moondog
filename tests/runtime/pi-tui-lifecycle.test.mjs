@@ -2931,6 +2931,8 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
     entries: [{ title: "Midnight Lines", artist: "Mara Vale", album: "Passages" }] });
   const destination = path.resolve("Fictional  O'Brien");
   const written = path.join(destination, "Moondog - Sleeve [1]");
+  // Keep the receipt path on one terminal row regardless of the checkout location.
+  terminal.columns = Math.max(terminal.columns, written.length + 12);
   const calls = [];
   application.exportLibraryFiles = async (request, { signal }) => {
     assert.ok(signal instanceof AbortSignal);
@@ -2948,7 +2950,7 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
   await fixture.submit("/library playlists Staples", "Browse playlists");
   await fixture.submit("Late room", "Ask about this music");
   await fixture.submit(`/library export-files "Fictional  O'Brien"`, "Exported Staples.");
-  await fixture.outputIncludes("Moondog - Sleeve [1]");
+  await fixture.outputIncludes(written);
   await fixture.outputIncludes("Entries 4 · songs with links 1 · made tracks with audio 1");
   await fixture.outputIncludes("Missing audio 1 · songs without links 1");
   assert.deepEqual(calls, [{ playlistId: copy.id, directory: destination, savedName: "Saved" }]);
