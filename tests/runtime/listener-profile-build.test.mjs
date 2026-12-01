@@ -513,6 +513,42 @@ test("an 8K profile keeps its leader, finds an omitted track and leaves room to 
   }
 });
 
+test("a profile above 8K selects evidence using the full Pi request, including its tools", async t => {
+  const state = await fixture(t);
+  const full = listenerProfileDossier(state.application.getProfileBuildContext().input);
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const prompt = context => JSON.parse(context.messages.find(message => message.role === "user").content[0].text);
+  const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+  let fullWriter;
+  for (const contextWindow of [65536, 12288]) {
+    const model = { ...faux.getModel(), contextWindow, maxTokens: 8192 };
+    const runtime = new ProfileBuildRuntime({ models, model, provider: model.provider, modelId: model.id });
+    faux.setResponses([context => {
+      const { dossier } = prompt(context);
+      if (contextWindow === 65536) {
+        fullWriter = context.messages;
+        assert.deepEqual(dossier, JSON.parse(JSON.stringify(full)));
+      } else {
+        const room = messages => clampMaxTokensToContext(model, messages, model.maxTokens);
+        assert.ok(room(fullWriter.filter(message => message.role === "user")) >= 1536);
+        assert.ok(room(fullWriter) < 1536);
+        assert.ok(room(context.messages) >= 1536);
+        assert.ok(dossier.lifetime_tracks.length < full.lifetime_tracks.length);
+      }
+      assert.equal(dossier.lifetime_artists[0].ref, full.lifetime_artists[0].ref);
+      return call("moondog_submit_listener_profile", { summary: "One artist recurs throughout the imported history.",
+        insights: [insight(dossier.lifetime_artists[0].ref, "Dominant artist leads your listening.")] });
+    }, context => {
+      assert.ok(clampMaxTokensToContext(model, context, model.maxTokens) >= 512);
+      return call("moondog_record_profile_check", { candidate_id: prompt(context).candidate.candidate_id, verdict: "pass", issues: [] });
+    }]);
+    const result = await state.application.buildListenerProfile({ force: true, runtimeFactory: async () => runtime });
+    assert.equal(result.revision.verification.state, "passed");
+  }
+});
+
 test("the reading is written in the listener's language, and checking stays language-neutral", async t => {
   const userInput = context => {
     const content = context.messages.find(message => message.role === "user").content;

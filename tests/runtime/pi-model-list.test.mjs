@@ -139,7 +139,9 @@ test("a discovered local serving window follows only its model and address", asy
   const models = addEndpoints(createPiModels(), [stored]);
   assert.equal(models.getModel(endpoint.id, "deepseek-flash").contextWindow, 8192);
   assert.equal(models.getModel(endpoint.id, "local-a").contextWindow, 8000);
+  assert.equal(models.getModel(endpoint.id, "local-a").contextWindowKnown, true);
   assert.equal(models.getModel(endpoint.id, "local-b").contextWindow, 128000);
+  assert.equal(models.getModel(endpoint.id, "local-b").contextWindowKnown, false);
   const retained = await saveEndpoint({ id: endpoint.id, name: "Renamed", baseUrl, models: ["local-a", "typed-only"] }, environment);
   assert.deepEqual(retained.endpoint.contextWindows, { "local-a": 8000 });
   const moved = await saveEndpoint({ id: endpoint.id, name: "Moved", baseUrl: "http://localhost:4321/v1", models: ["local-a"] }, environment);

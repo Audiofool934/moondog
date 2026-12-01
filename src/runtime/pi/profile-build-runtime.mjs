@@ -85,7 +85,9 @@ export class ProfileBuildRuntime {
     if (this.activeAgent) throw new Error("A profile investigation is already running");
     const check = session.phase === "check";
     const revision = session.phase === "revision";
-    const smallWindow = this.model?.contextWindow > 0 && this.model.contextWindow <= 8192;
+    const knownWindow = this.model?.contextWindow > 0 && this.model.contextWindowKnown !== false;
+    const wanted = Math.min(this.model?.maxTokens, check ? 512 : 1536);
+    let compact = false;
     let finished = false;
     let outputLimitReached = false;
     let replyLimitedByContext = false;
@@ -104,7 +106,7 @@ export class ProfileBuildRuntime {
       tool("moondog_search_profile_evidence", "Search the complete evidence catalog by section and text, including rows the dossier omits. Follow next_offset for more matches.",
         Type.Object({ section: Type.Optional(Type.String({ maxLength: 80 })), query: Type.Optional(Type.String({ maxLength: 200 })),
           offset: Type.Optional(Type.Integer({ minimum: 0 })) }, { additionalProperties: false }),
-        args => session.search(args, smallWindow ? 2 : undefined)),
+        args => session.search(args, compact ? 2 : undefined)),
       ...(!check ? [tool("moondog_submit_listener_profile", "Save the complete profile: a summary and five to ten evidence-linked insights. A separate check reads it next.",
         Type.Object({ summary: Type.String({ minLength: 1, maxLength: 1600 }),
           insights: Type.Array(insight, { minItems: 1, maxItems: 12 }) }, { additionalProperties: false }),
@@ -123,10 +125,9 @@ export class ProfileBuildRuntime {
         ].join("\n"),
       },
       streamFn: (model, context, options) => {
-        // Include Pi's real system message, tool schemas and any lookup results in the check.
-        if (smallWindow) {
+        if (knownWindow) {
           const room = clampMaxTokensToContext(model, context, model.maxTokens);
-          replyLimitedByContext = room < model.maxTokens;
+          replyLimitedByContext = room < model.maxTokens && (compact || room < wanted);
           if (replyLimitedByContext && room === 1) {
             contextFailure = profileContextError("This model's context window leaves no room for a profile reply.");
             throw contextFailure;
@@ -167,13 +168,13 @@ export class ProfileBuildRuntime {
           : revision ? "Revise the candidate to fix every listed issue, then submit the complete profile."
           : "Write the listening profile from the dossier, investigate where useful, then submit it.",
       };
-      if (smallWindow) {
-        // A writer submits several insights at once. The checker usually sends a shorter verdict.
-        const wanted = Math.min(this.model.maxTokens, check ? 512 : 1536);
+      if (knownWindow) {
+        // Include Pi's actual system and tool declarations.
         const room = () => clampMaxTokensToContext(this.model, [
           ...agent.state.messages, { role: "user", content: JSON.stringify(request) },
         ], this.model.maxTokens);
         if (room() < wanted) {
+          compact = true;
           request.dossier = smallContextProfileDossier(session.dossier);
           request.instruction += " These are samples. Search recent_artists before treating an omitted artist as absent from recent listening.";
           if (candidate && room() < wanted) {

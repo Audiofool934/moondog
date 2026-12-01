@@ -224,12 +224,14 @@ function endpointModel(endpoint, id) {
   const same = matches.find((model) => model.api === api);
   const match = same ?? matches[0];
   const reportedWindow = endpoint.contextWindows?.[id];
+  const contextWindow = validWindow(reportedWindow) ? reportedWindow : match?.contextWindow;
   return {
     id, name: match?.name ?? id, provider: endpoint.id, api, baseUrl: endpoint.baseUrl,
     reasoning: same?.reasoning === true,
     input: match?.input ? [...match.input] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: validWindow(reportedWindow) ? reportedWindow : match?.contextWindow ?? 128_000,
+    contextWindow: contextWindow ?? 128_000,
+    contextWindowKnown: Boolean(contextWindow),
     maxTokens: match?.maxTokens ?? 8192,
     ...(same?.thinkingLevelMap ? { thinkingLevelMap: structuredClone(same.thinkingLevelMap) } : {}),
     ...(same?.compat ? { compat: structuredClone(same.compat) } : {}),
