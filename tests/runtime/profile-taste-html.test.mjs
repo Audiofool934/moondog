@@ -10,8 +10,27 @@ import {
   renderTasteprintHtml,
 } from "../../src/surfaces/html/tasteprint.mjs";
 import { writeTasteprintArtifact } from "../../src/surfaces/html/tasteprint-artifact.mjs";
+import { projectListeningProfile } from "../../src/profile/listening-profile-projection.mjs";
 
 const privateEvidenceId = "11111111-2222-4333-8444-555555555555";
+
+test("the monthly pulse counts untimed plays and labels recorded minutes when duration coverage is partial", () => {
+  const plays = (month, durations) => durations.map((duration, i) => ({
+    event: { occurred_at: new Date(Date.UTC(2026, month - 1, i + 1)).toISOString(), event_type: "play_observed",
+      ...(duration === null ? {} : { played_ms: duration }) },
+    track: { track_ref_id: privateEvidenceId, title: "Fictional track", artist_credits: [{ name: "Fictional artist" }] },
+  }));
+  const render = eventRows => renderTasteprintHtml(projectListeningProfile({ subjectId: privateEvidenceId, eventRows }).summary);
+  const mixed = render([...plays(1, [null, null, null]), ...plays(2, [120_000, null])]);
+  assert.match(mixed, /level-4" role="gridcell" title="January 2026: 3 plays, 1 track\."/u);
+  assert.match(mixed, /February 2026: 2 plays, 2 recorded minutes, 1 track\./u);
+  assert.match(mixed, /Darker means more plays/u);
+
+  const timed = render([...plays(1, [0]), ...plays(2, [60_000])]);
+  assert.match(timed, /level-1" role="gridcell" title="January 2026: 1 play, 0 minutes, 1 track\."/u);
+  assert.match(timed, /February 2026: 1 play, 1 minute, 1 track\./u);
+  assert.match(timed, /Darker means more minutes/u);
+});
 
 function sampleProfile() {
   return {

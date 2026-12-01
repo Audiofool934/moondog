@@ -117,7 +117,7 @@ function monthlyActivityCellSignal(item) {
   };
 }
 
-function monthlyActivitySignal(item) {
+function monthlyActivitySignal(item, coverage) {
   if (!isPlainObject(item) || item.timezone !== "UTC") return null;
   const firstMonth = cleanText(item.first_month, 7);
   const lastMonth = cleanText(item.last_month, 7);
@@ -177,6 +177,8 @@ function monthlyActivitySignal(item) {
     active_month_count: activeMonthCount,
     omitted_earlier_month_count: omittedEarlierMonthCount,
     peak_listening_minutes: peakListeningMinutes,
+    all_plays_timed: Number.isSafeInteger(coverage.events_with_played_duration) && coverage.events_with_played_duration > 0 &&
+      coverage.events_with_played_duration === coverage.effective_listening_events,
     months,
   };
 }
@@ -983,7 +985,7 @@ export function createTasteprintView(
       history_arc: list(behavior.history_arc, 20, historyArcSignal).sort(
         (left, right) => left.year - right.year,
       ),
-      monthly_activity: monthlyActivitySignal(behavior.monthly_activity),
+      monthly_activity: monthlyActivitySignal(behavior.monthly_activity, coverage),
       listening_seasons: listeningSeasonsSignal(behavior.listening_seasons),
       artist_relationships: list(
         behavior.artist_relationships,
@@ -1686,16 +1688,13 @@ const pulseMonthLabels = Object.freeze([
   ["D", "December"],
 ]);
 
-function listeningPulseLevel(listeningMinutes, peakListeningMinutes) {
-  if (listeningMinutes <= 0 || peakListeningMinutes <= 0) return 0;
-  return Math.max(
-    1,
-    Math.min(4, Math.ceil(Math.sqrt(listeningMinutes / peakListeningMinutes) * 4)),
-  );
-}
-
 function monthlyActivityGrid(activity) {
   if (!activity) return "";
+  // The monthly projection sums recorded time. Only complete duration coverage
+  // lets those sums compare months, or a zero describe a measured duration.
+  const byTime = activity.all_plays_timed;
+  const peak = byTime ? activity.peak_listening_minutes : Math.max(...activity.months.map(month => month.event_count));
+  const unit = byTime ? "minutes" : "plays";
   const byMonth = new Map(activity.months.map((month) => [month.month, month]));
   const firstYear = Number(activity.first_month.slice(0, 4));
   const lastYear = Number(activity.last_month.slice(0, 4));
@@ -1712,12 +1711,16 @@ function monthlyActivityGrid(activity) {
       if (!month) {
         return '<span class="pulse-cell is-outside" aria-hidden="true"></span>';
       }
-      const level = listeningPulseLevel(
-        month.listening_minutes,
-        activity.peak_listening_minutes,
-      );
+      const value = byTime ? month.listening_minutes : month.event_count;
+      const level = month.event_count === 0 ? 0 : Math.max(1, Math.ceil(4 * Math.sqrt(value / Math.max(1, peak))));
+      const details = [`${number(month.event_count)} ${month.event_count === 1 ? "play" : "plays"}`];
+      if (byTime || month.listening_minutes > 0) {
+        const minutes = month.listening_minutes === 1 ? "minute" : "minutes";
+        details.push(`${number(month.listening_minutes)} ${byTime ? minutes : `recorded ${minutes}`}`);
+      }
+      details.push(`${number(month.distinct_tracks)} ${month.distinct_tracks === 1 ? "track" : "tracks"}`);
       const description = month.event_count > 0
-        ? `${long} ${year}: ${number(month.event_count)} ${month.event_count === 1 ? "play" : "plays"}, ${number(month.listening_minutes)} minutes, ${number(month.distinct_tracks)} ${month.distinct_tracks === 1 ? "track" : "tracks"}.`
+        ? `${long} ${year}: ${details.join(", ")}.`
         : `${long} ${year}: nothing in your history.`;
       return `<span class="pulse-cell level-${level}" role="gridcell" title="${escapeHtml(description)}" aria-label="${escapeHtml(description)}"></span>`;
     }).join("");
@@ -1733,8 +1736,8 @@ function monthlyActivityGrid(activity) {
     <div class="listening-pulse-grid" role="grid" aria-label="Listening by month, in UTC">
       <span class="pulse-corner" aria-hidden="true">UTC</span>${monthHeaders}${rows.join("")}
     </div>
-    <div class="pulse-legend" aria-label="Listening-minute intensity scale"><span>Less</span><i class="pulse-cell level-1"></i><i class="pulse-cell level-2"></i><i class="pulse-cell level-3"></i><i class="pulse-cell level-4"></i><span>More</span></div>
-    <p class="pulse-boundary">${escapeHtml(`${boundedCopy} Darker means more minutes, compared with your own busiest month. A blank cell means no history was kept for that month, not that you stopped listening.`)}</p>
+    <div class="pulse-legend" aria-label="Monthly listening intensity in ${unit}"><span>Less</span><i class="pulse-cell level-1"></i><i class="pulse-cell level-2"></i><i class="pulse-cell level-3"></i><i class="pulse-cell level-4"></i><span>More</span></div>
+    <p class="pulse-boundary">${escapeHtml(`${boundedCopy} Darker means more ${unit}, compared with your own busiest month. A blank cell means no history was kept for that month, not that you stopped listening.`)}</p>
   </div>`;
 }
 
