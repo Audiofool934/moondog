@@ -277,6 +277,41 @@ export function listenerProfileDossier(input) {
   };
 }
 
+// Keep a few citable examples of each available kind for a small model. The section totals
+// describe the full catalog, including rows the model can still search and read by ref.
+export function smallContextProfileDossier(dossier) {
+  const ranked = ({ ref, name, label, artist_credit, play_count, listening_minutes, distinct_tracks, trajectory, lifetime_rank,
+    explicit_skips, plays_with_skip_data, recorded_skips }) =>
+    ({ ref, name, label, artist_credit, play_count, listening_minutes, distinct_tracks, trajectory, lifetime_rank,
+      explicit_skips, plays_with_skip_data, recorded_skips });
+  const select = (rows, limit) => rows.slice(0, limit).map(ranked);
+  const sections = Object.fromEntries(Object.entries(dossier.sections).filter(([, item]) => item.total)
+    .map(([key, item]) => [key, item.total]));
+  const ordering = Object.fromEntries(["history_artists", "recent_artists", "history_years", "apple_artists", "apple_tracks"]
+    .filter(key => sections[key]).map(key => [key, dossier.sections[key].ordering]));
+  const movement = Object.fromEntries(Object.entries(dossier.movement)
+    .filter(([, rows]) => Array.isArray(rows) && rows.length).map(([kind, rows]) => [kind, rows.slice(0, 1)]));
+  if (Object.keys(movement).length) movement.note = dossier.movement.note;
+  const lifetime = select(dossier.lifetime_artists, 5);
+  if (lifetime.length) lifetime[0].yearly_plays = dossier.lifetime_artists[0].yearly_plays;
+  const years = dossier.years.length > 4 ? [dossier.years[0], ...dossier.years.slice(-3)] : dossier.years;
+  return {
+    coverage: dossier.coverage, sources: dossier.sources, context: dossier.context, sections, ordering,
+    lifetime_artists: lifetime, recent_artists: select(dossier.recent_artists, 3),
+    movement, years: years.map(({ ref, year, event_count, top_artist, top_artist_ranked_by }) =>
+      ({ ref, year, event_count, top_artist, top_artist_ranked_by })),
+    lifetime_tracks: select(dossier.lifetime_tracks, 2), recent_tracks: select(dossier.recent_tracks, 1),
+    ...Object.fromEntries(["releases_in_depth", "curated_beyond_listening", "saved_albums", "saved_tracks", "playlist_tracks",
+      "followed_artists", "apple_artists", "apple_genres", "apple_tracks", "provider_genres", "provider_signals"]
+      .filter(key => dossier[key].length).map(key => [key, dossier[key].slice(0, 1)])),
+    ...(dossier.spotify_top.artists.length || dossier.spotify_top.tracks.length ? { spotify_top: { note: dossier.spotify_top.note,
+      artists: dossier.spotify_top.artists.slice(0, 3), tracks: dossier.spotify_top.tracks.slice(0, 1) } } : {}),
+    explicit_choices: dossier.explicit_choices,
+    ...(dossier.played_from_moondog ? { played_from_moondog: { ...dossier.played_from_moondog,
+      examples: dossier.played_from_moondog.examples.slice(0, 1) } } : {}),
+  };
+}
+
 function validateClaim(input, raw) {
   if (!["observation", "hypothesis"].includes(raw?.kind)) {
     throw new TypeError("Only the listener can establish a direct preference");

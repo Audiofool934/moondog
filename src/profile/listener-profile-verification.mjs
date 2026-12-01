@@ -53,7 +53,7 @@ export function validateListenerProfileCheck(candidate, value) {
   };
 }
 
-export function searchListenerProfileEvidence(input, { section, query, offset = 0 } = {}) {
+export function searchListenerProfileEvidence(input, { section, query, offset = 0 } = {}, pageSize = 12) {
   if (section !== undefined && !input.manifest.sections.some(item => item.section === section)) {
     throw new TypeError("Unknown evidence section");
   }
@@ -63,6 +63,6 @@ export function searchListenerProfileEvidence(input, { section, query, offset = 
   const matches = [...input.evidence.values()].filter(entry => !section || entry.section === section)
     .filter(entry => !needle || JSON.stringify(modelEvidence(entry, 0, Number.MAX_SAFE_INTEGER).data)
       .normalize("NFKC").toLocaleLowerCase().includes(needle));
-  return { total: matches.length, offset, items: matches.slice(offset, offset + 12).map(entry => modelEvidence(entry)),
-    next_offset: offset + 12 < matches.length ? offset + 12 : null };
+  return { total: matches.length, offset, items: matches.slice(offset, offset + pageSize).map(entry => modelEvidence(entry)),
+    next_offset: offset + pageSize < matches.length ? offset + pageSize : null };
 }

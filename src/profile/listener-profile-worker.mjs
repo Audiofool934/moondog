@@ -98,9 +98,9 @@ export async function runListenerProfileBuild({
     language: application.locale ?? "en",
     get candidate() { return candidate; },
     get check() { return latestCheck(); },
-    search: args => {
+    search: (args, pageSize) => {
       signal?.throwIfAborted();
-      const result = searchListenerProfileEvidence(input, args);
+      const result = searchListenerProfileEvidence(input, args, pageSize);
       for (const item of result.items) inspected.add(item.reference_id);
       return result;
     },

@@ -7,13 +7,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
-import { compactListenerProfile } from "../../src/profile/listener-profile-build.mjs";
+import { compactListenerProfile, listenerProfileDossier, smallContextProfileDossier } from "../../src/profile/listener-profile-build.mjs";
 import { ProfileBuildRuntime } from "../../src/runtime/pi/profile-build-runtime.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
@@ -134,6 +135,13 @@ test("a first build keeps mixed-source play counts, observed skips and saved-onl
   assert.equal(leader.listening_minutes, undefined);
   assert.deepEqual([dossier.recent_artists[0].name, dossier.recent_artists[0].play_count], ["Recent Lamp", 10]);
   assert.equal(dossier.recent_artists[0].engaged_play_count, undefined);
+  const small = smallContextProfileDossier(dossier);
+  assert.equal(small.lifetime_artists[0].ref, leader.ref);
+  assert.equal(small.lifetime_artists[0].listening_minutes, undefined);
+  assert.equal(small.lifetime_artists[0].recorded_skips, 1);
+  assert.match(small.ordering.history_artists, /Ranked by plays/u);
+  assert.equal(small.curated_beyond_listening[0].artist, "Collection Choir");
+  assert.equal(small.recent_artists[0].lifetime_rank, dossier.recent_artists[0].lifetime_rank);
   const group = dossier.curated_beyond_listening[0];
   assert.deepEqual([group.artist, group.saved_tracks, group.refs.length], ["Collection Choir", 7, 4]);
   assert.ok(dossier.saved_tracks.every(track => track.artist_credit !== group.artist));
@@ -415,6 +423,8 @@ test("the Pi runtime writes with the dossier and checks in a fresh session throu
   faux.setResponses([context => {
     const value = initial(context);
     assert.equal(value.phase, "synthesis");
+    const full = listenerProfileDossier(state.application.getProfileBuildContext().input);
+    assert.deepEqual(value.dossier, JSON.parse(JSON.stringify(full)));
     assert.equal(value.candidate, undefined);
     const tools = JSON.stringify(context.tools ?? context.messages[0]);
     assert.match(tools, /moondog_submit_listener_profile/u);
@@ -440,6 +450,67 @@ test("the Pi runtime writes with the dossier and checks in a fresh session throu
   assert.equal(result.revision.verification.state, "passed");
   assert.match(output, /Saved your new listening profile/u);
   assert.equal(runtime.activeAgent, null);
+});
+
+test("an 8K profile keeps its leader, finds an omitted track and leaves room to write and check", async t => {
+  const state = await fixture(t);
+  const { input } = state.application.getProfileBuildContext();
+  const full = listenerProfileDossier(input);
+  const leader = full.lifetime_artists[0];
+  const faux = fauxProvider({ models: [{ id: "fictional-8k", contextWindow: 8192, maxTokens: 8192 }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const model = faux.getModel();
+  const available = context => clampMaxTokensToContext(model, context, model.maxTokens);
+  const user = context => JSON.parse(context.messages.find(message => message.role === "user").content[0].text);
+  const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+  let tail;
+  faux.setResponses([context => {
+    const value = user(context);
+    assert.equal(value.dossier.sections.history_tracks, 141);
+    assert.equal(value.dossier.lifetime_artists[0].ref, leader.ref);
+    assert.deepEqual(value.dossier.lifetime_artists[0].yearly_plays, leader.yearly_plays);
+    assert.equal(value.dossier.recent_artists[0].lifetime_rank, 1);
+    assert.doesNotMatch(JSON.stringify(value.dossier), /Quiet interest/u);
+    assert.ok(available(context) > 600);
+    return call("moondog_search_profile_evidence", { section: "history_tracks" });
+  }, context => {
+    const page = JSON.parse(context.messages.at(-1).content[0].text);
+    assert.deepEqual([page.total, page.items.length, page.next_offset], [141, 2, 2]);
+    return call("moondog_search_profile_evidence", { section: "history_tracks", query: "Quiet interest" });
+  }, context => {
+    const result = JSON.parse(context.messages.at(-1).content[0].text);
+    tail = result.items[0].reference_id;
+    assert.equal(result.items[0].data.label, "Quiet interest");
+    assert.ok(available(context) > 600);
+    return call("moondog_submit_listener_profile", {
+      summary: "Your listening centers on Dominant artist and includes a smaller interest.",
+      insights: [insight(leader.ref, "Dominant artist leads the imported history."),
+        insight(tail, "Quiet interest also appears in the history.")],
+    });
+  }, context => {
+    const { candidate } = user(context);
+    assert.ok(available(context) >= 512);
+    assert.equal(candidate.insights[1].supporting_refs[0], tail);
+    return call("moondog_record_profile_check", { candidate_id: candidate.candidate_id, verdict: "pass", issues: [] });
+  }]);
+  const runtime = new ProfileBuildRuntime({ models, model, provider: "faux", modelId: model.id });
+  const result = await runListenerProfileCommand({ application: state.application, args: ["build"],
+    runtimeFactory: async () => runtime, output: { write() {} } });
+  assert.equal(result.revision.verification.state, "passed");
+  assert.equal(faux.getPendingResponseCount(), 0);
+
+  const tooSmall = new ProfileBuildRuntime({ models, model: { ...model, contextWindow: 4096 }, provider: "faux", modelId: model.id });
+  const calls = faux.state.callCount;
+  await assert.rejects(state.application.buildListenerProfile({ force: true, runtimeFactory: async () => tooSmall }),
+    { code: "profile_model_context_limit", message: /context window.*\/model.*\/profile build/iu });
+  assert.equal(faux.state.callCount, calls);
+  assert.equal((await state.application.getListenerProfile()).revision_id, result.revision.revision_id);
+  for (const [maxTokens, code] of [[8192, "profile_model_context_limit"], [128, "profile_model_output_limit"]]) {
+    const limited = new ProfileBuildRuntime({ models, model: { ...model, maxTokens }, provider: "faux", modelId: model.id });
+    faux.setResponses([fauxAssistantMessage([fauxText("An unfinished reply")], { stopReason: "length" })]);
+    await assert.rejects(state.application.buildListenerProfile({ force: true, runtimeFactory: async () => limited }), { code });
+  }
 });
 
 test("the reading is written in the listener's language, and checking stays language-neutral", async t => {

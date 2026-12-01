@@ -1,6 +1,8 @@
 import { LOCALES } from "../../i18n/index.mjs";
 import { Agent } from "@earendil-works/pi-agent-core";
+import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { Type } from "typebox";
+import { smallContextProfileDossier } from "../../profile/listener-profile-build.mjs";
 import { createConfiguredRuntime } from "./configured-runtime.mjs";
 import { createModelConnectionError, createModelFetch, isModelConnectionFailure, safeProviderErrorMessage } from "./model-transport.mjs";
 import { backgroundRequestHeaders } from "./moondog-model.mjs";
@@ -52,6 +54,12 @@ const CHECKER = [
   "Return pass with no issues when nothing material is wrong. Otherwise return revise with at most six issues. Each names its target (summary or a claim_id), the problem and the correction.",
 ];
 
+function profileContextError(message) {
+  const error = new Error(message + " Your previous reading and any saved draft are kept. " +
+    "Increase the model's context window or choose a larger-context model in /model, then run /profile build.");
+  return Object.assign(error, { code: "profile_model_context_limit" });
+}
+
 function tool(name, description, parameters, action) {
   return {
     name, label: description, description, parameters, executionMode: "sequential",
@@ -77,10 +85,13 @@ export class ProfileBuildRuntime {
     if (this.activeAgent) throw new Error("A profile investigation is already running");
     const check = session.phase === "check";
     const revision = session.phase === "revision";
+    const smallWindow = this.model?.contextWindow > 0 && this.model.contextWindow <= 8192;
     let finished = false;
     let outputLimitReached = false;
+    let replyLimitedByContext = false;
     let turns = 0;
     let connectionFailure = null;
+    let contextFailure = null;
     let retrying = false;
     const candidate = session.candidate && {
       candidate_id: session.candidate.candidate_id, summary: session.candidate.summary,
@@ -93,7 +104,7 @@ export class ProfileBuildRuntime {
       tool("moondog_search_profile_evidence", "Search the complete evidence catalog by section and text, including rows the dossier omits. Follow next_offset for more matches.",
         Type.Object({ section: Type.Optional(Type.String({ maxLength: 80 })), query: Type.Optional(Type.String({ maxLength: 200 })),
           offset: Type.Optional(Type.Integer({ minimum: 0 })) }, { additionalProperties: false }),
-        args => session.search(args)),
+        args => session.search(args, smallWindow ? 2 : undefined)),
       ...(!check ? [tool("moondog_submit_listener_profile", "Save the complete profile: a summary and five to ten evidence-linked insights. A separate check reads it next.",
         Type.Object({ summary: Type.String({ minLength: 1, maxLength: 1600 }),
           insights: Type.Array(insight, { minItems: 1, maxItems: 12 }) }, { additionalProperties: false }),
@@ -111,22 +122,33 @@ export class ProfileBuildRuntime {
           ...(!check && session.language && session.language !== "en" ? [`Write the summary and insights in ${LOCALES[session.language]?.name ?? "English"}. Keep artist, album, song and playlist names exactly as they are.`] : []),
         ].join("\n"),
       },
-      streamFn: (model, context, options) => this.models.streamSimple(model, context, {
-        ...options,
-        maxRetries: 0,
-        headers: backgroundRequestHeaders(this.provider, options?.headers),
-        // Reuse the normal conversation transport's bounded HTTP retries.
-        // Replaying the agent loop could repeat checkpoint tools.
-        fetch: ["google-generative-ai", "google-vertex"].includes(model.api) ? undefined : createModelFetch({
-          provider: this.provider, fetchImpl: this.modelFetch ?? options?.fetch, wait: this.modelRetryDelay,
-          onRetry: retry => { retrying = true; session.modelRetry?.(retry); },
-          onFailure: error => { connectionFailure = error; },
-        }),
-        onResponse: (response, selectedModel) => {
-          if (retrying) { retrying = false; session.modelRetry?.(null); }
-          return options?.onResponse?.(response, selectedModel);
-        },
-      }),
+      streamFn: (model, context, options) => {
+        // Include Pi's real system message, tool schemas and any lookup results in the check.
+        if (smallWindow) {
+          const room = clampMaxTokensToContext(model, context, model.maxTokens);
+          replyLimitedByContext = room < model.maxTokens;
+          if (replyLimitedByContext && room === 1) {
+            contextFailure = profileContextError("This model's context window leaves no room for a profile reply.");
+            throw contextFailure;
+          }
+        }
+        return this.models.streamSimple(model, context, {
+          ...options,
+          maxRetries: 0,
+          headers: backgroundRequestHeaders(this.provider, options?.headers),
+          // Reuse the normal conversation transport's bounded HTTP retries.
+          // Replaying the agent loop could repeat checkpoint tools.
+          fetch: ["google-generative-ai", "google-vertex"].includes(model.api) ? undefined : createModelFetch({
+            provider: this.provider, fetchImpl: this.modelFetch ?? options?.fetch, wait: this.modelRetryDelay,
+            onRetry: retry => { retrying = true; session.modelRetry?.(retry); },
+            onFailure: error => { connectionFailure = error; },
+          }),
+          onResponse: (response, selectedModel) => {
+            if (retrying) { retrying = false; session.modelRetry?.(null); }
+            return options?.onResponse?.(response, selectedModel);
+          },
+        });
+      },
       toolExecution: "sequential",
       finishTurn: ({ message }) => {
         turns++;
@@ -137,15 +159,36 @@ export class ProfileBuildRuntime {
     });
     this.activeAgent = agent;
     try {
-      await agent.prompt(JSON.stringify({
+      const request = {
         phase: session.phase, dossier: session.dossier,
         ...(candidate ? { candidate } : {}),
         ...(revision ? { check: { issues: session.check.issues } } : {}),
         instruction: check ? "Check the whole candidate against the dossier and evidence, then record one verdict."
           : revision ? "Revise the candidate to fix every listed issue, then submit the complete profile."
           : "Write the listening profile from the dossier, investigate where useful, then submit it.",
-      }));
+      };
+      if (smallWindow) {
+        // A writer submits several insights at once. The checker usually sends a shorter verdict.
+        const wanted = Math.min(this.model.maxTokens, check ? 512 : 1536);
+        const room = () => clampMaxTokensToContext(this.model, [
+          ...agent.state.messages, { role: "user", content: JSON.stringify(request) },
+        ], this.model.maxTokens);
+        if (room() < wanted) {
+          request.dossier = smallContextProfileDossier(session.dossier);
+          request.instruction += " These are samples. Search recent_artists before treating an omitted artist as absent from recent listening.";
+          if (candidate && room() < wanted) {
+            // Keep the whole candidate, its refs and any issues. Extra cited rows that
+            // would crowd out the reply can still be read by exact ref.
+            candidate.cited_evidence = [...candidate.cited_evidence];
+            request.instruction += " Read any omitted cited evidence by its exact ref.";
+            while (candidate.cited_evidence.length && room() < wanted) candidate.cited_evidence.pop();
+          }
+        }
+      }
+      await agent.prompt(JSON.stringify(request));
+      if (contextFailure) throw contextFailure;
       if (outputLimitReached) {
+        if (replyLimitedByContext) throw profileContextError("The profile reply was cut short with limited room in this model's context window.");
         const error = new Error("The profile model reached its output limit before finishing this stage. " +
           "Your previous reading and any saved draft are kept. Choose a model with a larger output limit in /model, then run /profile build.");
         throw Object.assign(error, { code: "profile_model_output_limit" });
