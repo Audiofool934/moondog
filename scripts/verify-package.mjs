@@ -41,7 +41,8 @@ const maximumPackedBytes = 2_600_000;
 // Library references, terminal shelf browsing and queuing a selected recording add about 17 KB.
 // Linked playlist refresh also includes the source readers and the terminal's translated previews.
 // Portable playlist files add the offline writer and terminal export instructions.
-const maximumUnpackedBytes = 5_295_000;
+// The conversation moment includes scoped listener quotes and count-only playback actions.
+const maximumUnpackedBytes = 5_320_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -59,7 +60,8 @@ const maximumUnpackedBytes = 5_295_000;
 // Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
 // The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
 // The terminal host and the desktop share one Library name matcher.
-const maximumEntries = 187;
+// Three shared core modules track and validate the listening moment.
+const maximumEntries = 190;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

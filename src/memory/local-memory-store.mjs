@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 export const MOONDOG_MEMORY_SCHEMA_VERSION = 3;
+export const LISTENING_MOMENT_TTL_MS = 3 * 60 * 60 * 1_000;
 export function resolveMoondogMemoryPath(environment = process.env) {
   const configuredState = environment.MOONDOG_STATE_HOME?.trim();
   if (configuredState) {
@@ -121,6 +122,13 @@ const schema = `
   ) STRICT;
 
   -- Additive tables keep the schema version, so older cores still open this database.
+  CREATE TABLE IF NOT EXISTS conversation_listening_moments (
+    entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS conversation_listening_moments_expiry ON conversation_listening_moments(expires_at);
+
   CREATE TABLE IF NOT EXISTS conversation_folders (
     folder_id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
@@ -279,6 +287,25 @@ function cleanSessionId(value) {
     throw new TypeError("Session ID is invalid");
   }
   return value;
+}
+
+function listeningMomentJson(moment) {
+  if (moment == null) return null;
+  const { situation = null, likes = [], avoids = [], queue_action: queue = null } = moment;
+  const quotes = (items) => Array.isArray(items) && items.every((text) => typeof text === "string" && text.trim());
+  if (typeof moment !== "object" || Array.isArray(moment) || (situation !== null && typeof situation !== "string") || !quotes(likes) || !quotes(avoids)) {
+    throw new TypeError("Listening moment is invalid");
+  }
+  let action = null;
+  if (queue !== null) {
+    const { service, action: verb, count } = queue;
+    if (!["spotify", "apple_music", "netease", "moondog"].includes(service) || !["queued", "started"].includes(verb) || !Number.isSafeInteger(count) || count < 1) {
+      throw new TypeError("Listening moment queue action is invalid");
+    }
+    action = { service, action: verb, count };
+  }
+  const context = situation?.trim() ? situation : null;
+  return context || likes.length || avoids.length || action ? JSON.stringify({ situation: context, likes, avoids, queue_action: action }) : null;
 }
 
 // A partial patch: a missing key keeps its value, and a null or empty title clears it.
@@ -1437,15 +1464,41 @@ export class LocalMemoryStore {
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
-  finishConversationEntry(sessionId, entryId, { text = '', status = 'failed', transient = false } = {}) {
+  finishConversationEntry(sessionId, entryId, { text = '', status = 'failed', transient = false, listeningMoment } = {}) {
     this.#assertOpen();
     if (!['completed', 'aborted', 'interrupted', 'failed'].includes(status) || typeof text !== 'string' || text.length > 40_000) {
       throw new TypeError("Conversation outcome is invalid");
     }
-    this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entryId);
-    const changed = this.#database.prepare(`UPDATE conversation_entries SET assistant_text = ?, outcome = ?, transient = ?
-      WHERE session_id = ? AND entry_id = ? AND outcome = 'running'`).run(text, status, transient ? 1 : 0, sessionId, entryId);
-    if (changed.changes !== 1) throw new Error("Conversation turn is no longer active");
+    const snapshot = status === "completed" ? listeningMomentJson(listeningMoment) : null;
+    const now = isoTimestamp(this.#clock);
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const entry = this.#database.prepare(`UPDATE conversation_entries SET assistant_text = ?, outcome = ?, transient = ?
+        WHERE session_id = ? AND entry_id = ? AND outcome = 'running' RETURNING created_at`).get(text, status, transient ? 1 : 0, sessionId, entryId);
+      if (!entry) throw new Error("Conversation turn is no longer active");
+      this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entryId);
+      this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(now);
+      if (snapshot) {
+        const expires = new Date(Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS).toISOString();
+        if (expires > now) this.#database.prepare("INSERT INTO conversation_listening_moments(entry_id, expires_at, snapshot_json) VALUES (?, ?, ?)").run(entryId, expires, snapshot);
+      }
+      this.#database.exec("COMMIT");
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  readListeningMoment(sessionId, now = this.#clock()) {
+    this.#assertOpen();
+    const at = cleanTimestamp(now, "Listening moment time");
+    if (!at) return null;
+    // Start from the latest completed entry. A clear or a completion from an older core has no snapshot.
+    const row = this.#database.prepare(`SELECT expires_at, snapshot_json FROM conversation_listening_moments
+      WHERE entry_id = (SELECT entry_id FROM conversation_entries WHERE session_id = ? AND outcome = 'completed'
+        ORDER BY position DESC LIMIT 1)`).get(cleanSessionId(sessionId));
+    if (!row) return null;
+    if (row.expires_at > at) return JSON.parse(row.snapshot_json);
+    // A caller may check another time. Prune only what has expired on the store's own clock.
+    this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(isoTimestamp(this.#clock));
+    return null;
   }
 
   // The reply so far, so another Moondog window or terminal can show it while it grows.

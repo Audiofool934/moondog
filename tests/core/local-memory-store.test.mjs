@@ -27,6 +27,95 @@ async function withMemoryStore(callback, options = {}) {
   }
 }
 
+test("listening moments stay with their completed entries through clear, rewind, branching and deletion", async () => {
+  const clock = () => new Date("2026-01-01T12:00:00.000Z");
+  await withMemoryStore(async ({ store, reopen, databasePath }) => {
+    const a = store.startSession().session_id;
+    const first = { situation: "for the rehearsal", likes: ["more quiet strings"], avoids: ["no drums today"], queue_action: null };
+    const finish = (id, moment) => store.finishConversationEntry(a, id, { text: "Done.", status: "completed", listeningMoment: moment });
+    const start = () => store.beginConversationEntry(a, "Fictional listener turn.");
+    const one = start();
+    finish(one, first);
+    store = await reopen();
+    assert.deepEqual(store.readListeningMoment(a), first);
+    const branch = store.branchConversation(a, one);
+    assert.equal(store.readListeningMoment(branch.session_id), null);
+    assert.deepEqual(store.context({ currentSessionId: branch.session_id }).recent_episodes, []);
+    assert.deepEqual(store.pendingReflectionEpisodes(), []);
+    const second = { situation: null, likes: [], avoids: ["no brass tonight"], queue_action: { service: "spotify", action: "queued", count: 2 } };
+    const two = start();
+    assert.deepEqual(store.readListeningMoment(a), first);
+    finish(two, second);
+    const failed = start();
+    store.finishConversationEntry(a, failed, { status: "failed", listeningMoment: first });
+    assert.deepEqual(store.readListeningMoment(a), second);
+    const clear = start();
+    finish(clear, { situation: null, likes: [], avoids: [], queue_action: null });
+    assert.equal(store.readListeningMoment(a), null);
+    store.rewindConversation(a, clear);
+    assert.deepEqual(store.readListeningMoment(a), second);
+    store.rewindConversation(a, two);
+    assert.deepEqual(store.readListeningMoment(a), first);
+    finish(start(), undefined);
+    assert.equal(store.readListeningMoment(a), null);
+    store.deleteConversation(a);
+    assert.equal(store.readListeningMoment(a), null);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try { assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversation_listening_moments").get().n, 0); }
+    finally { db.close(); }
+  }, { clock });
+});
+
+test("a listening moment expires three hours after the listener spoke, including a slow or cancelled turn", async () => {
+  let now = new Date("2026-01-01T12:00:00.000Z");
+  await withMemoryStore(async ({ store, databasePath }) => {
+    const id = store.startSession().session_id;
+    const state = { situation: "while reading", likes: [], avoids: [], queue_action: null };
+    const entry = store.beginConversationEntry(id, "Play something.");
+    now = new Date("2026-01-01T13:00:00.000Z");
+    store.finishConversationEntry(id, entry, { status: "completed", listeningMoment: state });
+    assert.deepEqual(store.readListeningMoment(id, "2026-01-01T14:59:59.999Z"), state);
+    const cancelled = store.beginConversationEntry(id, "Another request.");
+    store.finishConversationEntry(id, cancelled, { status: "aborted", listeningMoment: state });
+    assert.equal(store.readListeningMoment(id, "2026-01-01T15:00:00.000Z"), null);
+    assert.deepEqual(store.readListeningMoment(id), state);
+    now = new Date("2026-01-01T15:00:00.000Z");
+    assert.equal(store.readListeningMoment(id), null);
+    const slow = store.beginConversationEntry(id, "One more.");
+    now = new Date("2026-01-01T19:00:00.000Z");
+    store.finishConversationEntry(id, slow, { status: "completed", listeningMoment: state });
+    assert.equal(store.readListeningMoment(id, now), null);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try { assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversation_listening_moments").get().n, 0); }
+    finally { db.close(); }
+  }, { clock: () => now });
+});
+
+test("a listening moment and its completed turn commit together and expose only the queue acknowledgement", async () => {
+  await withMemoryStore(async ({ store, databasePath }) => {
+    const { session_id: id } = store.startSession();
+    const entry = store.beginConversationEntry(id, "Some music for the walk.");
+    const state = { situation: "for the walk", likes: [], avoids: [], queue_action: { service: "spotify", action: "queued", count: 2 } };
+    const finish = () => store.finishConversationEntry(id, entry, { status: "completed", text: "Queued.",
+      listeningMoment: { ...state, queue_action: { ...state.queue_action, titles: ["Provider-only title"] } } });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(databasePath);
+    try {
+      db.exec("CREATE TRIGGER fail_moment BEFORE INSERT ON conversation_listening_moments BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+      assert.throws(finish, /fixture failure/u);
+      assert.equal(store.readConversationEntries(id)[0].outcome, "running");
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversation_writers WHERE entry_id = ?").get(entry).n, 1);
+      assert.equal(store.readListeningMoment(id), null);
+      db.exec("DROP TRIGGER fail_moment");
+      finish();
+      assert.deepEqual(store.readListeningMoment(id), state);
+      assert.deepEqual(store.recentEpisodes(), []);
+    } finally { db.close(); }
+  });
+});
+
 test("a conversation keeps the exact Library reference on reopen and when branching", async () => {
   await withMemoryStore(async ({ store, reopen }) => {
     const session = store.resumeOrStartSession();

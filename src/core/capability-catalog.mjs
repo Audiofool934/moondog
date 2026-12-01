@@ -310,6 +310,11 @@ const catalog = [
     },
   },
   {
+    id: "listening.moment", version: "1", state: "enabled", effect: "write_local",
+    description: "Keep the listener's current situation and temporary directions in this conversation.",
+    agent_tool: { name: "moondog_listening_moment", label: N_("Update this listening session") },
+  },
+  {
     id: "memory.inspect",
     version: "1",
     state: "enabled",

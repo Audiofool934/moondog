@@ -19,7 +19,7 @@ It complements the [listener profile harness research](LISTENER_PROFILE_HARNESS_
 | Movement | How each artist's place in the listening changed across the years | Code, from play timestamps | Recomputed with the evidence | As an observation of plays, never as liking or dislike |
 | Recent attention | What the listener played in the last four weeks | Imports, the recent-play sync, Spotify's short-term top artists | Rolling | As the present, when it disagrees with the reading |
 | Choices | Like and Avoid for artists and tracks | Only the listener, in the profile or in their own words in chat | Until the listener changes it | Always visible to the model; Avoid is enforced by code on every play path |
-| The moment | The current request, and the listener's local day and hour | The listener's message and the host's clock | One conversation | To shape an open request, never as a preference |
+| The moment | The current request, situation, temporary likes and avoids, local time and playback context | Listener quotes, the host clock, playback receipts and the local player | One conversation, with a three-hour idle limit on saved directions | To carry a listening direction into a follow-up |
 | Moondog's suggestions | What Moondog itself chose and queued or played, and which of those the listener later chose again | The host, from accepted receipts only, leaving out songs the listener named | Kept with the listening history | As outcome evidence; never counted as the listener's own attention |
 
 The line between layers is the point of the design.
@@ -102,10 +102,16 @@ The model still chooses the songs; the host makes the blend visible and true.
 
 ### The moment shapes a request without becoming taste
 
-Requests carry a situation: late at night, a weekday morning, "for work".
-The host now gives the agent the listener's local day, hour, and part of the day.
-The clock can shape an open request.
-It is not a preference, and the listener's words always win.
+A listener can ask for quiet music for work and follow up with “another” in the terminal or the desktop app.
+Both clients read the current conversation's listening directions, in the listener's own words.
+The local day and hour can shape an open request.
+A completed turn keeps the directions for three hours from when the listener spoke.
+Opening a new conversation or branch starts a fresh moment, and rewinding restores the earlier turn's unexpired directions.
+The listener can still read the original exchange in the conversation history.
+
+The host reports the last confirmed playback action as a service, an action and a track count.
+The local player also supplies its current selection and the next ten songs.
+A question about a remote queue needs a fresh read from that service.
 
 ### The context is engineered for attention and cost
 
@@ -157,13 +163,11 @@ One fictional listener and one model is not proof of stable quality.
 ## Next slices
 
 These are the next steps in order of leverage.
-Only the third is started.
 
-1. **The moment, as a card.** A host-owned card for the current conversation: the request, the situation, session-only likes and avoids, and what is queued. It expires after a few silent hours and never becomes taste. The memory store already has an expiring situational episode kind with no writer.
-2. **Service rule packs.** About half of the system prompt is Spotify-specific and loads in Apple Music and NetEase sessions too, followed by an instruction to ignore it. Split the prompt into a service-neutral core and a pack per service on the existing session section, and move each one-off incident rule into a playback eval scenario before deleting it.
-3. **Outcome signals.** Partly built on 2026-11-29. A song that Moondog started and that changed within 30 seconds is a skip; a song played to its end is a completion. The desktop window's Spotify and NetEase reads now record these as outcomes of Moondog's suggestions, never as dislikes, and a candidate's `suggested_before` carries them. The listener's own Music app plays record their skips in the listening history. Moondog's own player records them for the tracks it makes ([music decentralization](MUSIC_DECENTRALIZATION.md)). Still open: Apple Music songs in Moondog's own player, which reports no end or skip for catalog songs, and the terminal, which does not read the Spotify player.
-4. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
-5. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.
+1. **Service rule packs.** About half of the system prompt is Spotify-specific and loads in Apple Music and NetEase sessions too, followed by an instruction to ignore it. Split the prompt into a service-neutral core and a pack per service on the existing session section, and move each one-off incident rule into a playback eval scenario before deleting it.
+2. **Outcome signals.** Partly built on 2026-11-29. A song that Moondog started and that changed within 30 seconds is a skip; a song played to its end is a completion. The desktop window's Spotify and NetEase reads now record these as outcomes of Moondog's suggestions, never as dislikes, and a candidate's `suggested_before` carries them. The listener's own Music app plays record their skips in the listening history. Moondog's own player records them for the tracks it makes ([music decentralization](MUSIC_DECENTRALIZATION.md)). Still open: Apple Music songs in Moondog's own player, which reports no end or skip for catalog songs, and the terminal, which does not read the Spotify player.
+3. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
+4. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.
 
 ## Owner decisions
 

@@ -1,3 +1,4 @@
+import { listeningAction } from "../../core/listening-action.mjs";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createInitialSystemMessage, getCurrentSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -9,6 +10,7 @@ import { BPM_RANGE, DESCRIPTOR_FACETS, DESCRIPTOR_LIMITS, DESCRIPTOR_SOURCES } f
 import { SCORE_DRUM_VOICES, SCORE_LIMITS, SCORE_ROLES, SCORE_SOUNDS, SCORE_STYLES } from "../../integrations/score/sheet.mjs";
 import { GENERATION_SECONDS } from "../../integrations/stable-audio/local-generator.mjs";
 import { avoidKey } from "../../core/listener-avoids.mjs";
+import { isSessionOnlyQuote } from "../../core/listening-scope.mjs";
 import { foldedWords, isCjkText, textNames, textNamesArtist } from "../../core/track-title.mjs";
 
 import { projectWebResearchResult } from "../../integrations/web/web-result.mjs";
@@ -5072,6 +5074,22 @@ function createToolFactories(
       }),
     ],
     [
+      "listening.moment",
+      (descriptor) => {
+        const quote = Type.String({ minLength: 1, maxLength: 240 });
+        return {
+          name: descriptor.tool_name, label: descriptor.label,
+          description: "Keep or change listening directions for this conversation. Use it when the listener names a situation or wants a sound or artist for now. Quote their current message in source_text. New values must be exact quotes. Omitted fields stay as they are. An updated list replaces the old one and can include earlier saved quotes. Clear a situation with null or a list with []. Never use this tool for lasting choices or playback receipts.",
+          parameters: Type.Object({
+            source_text: quote, situation: Type.Optional(Type.Union([quote, Type.Null()])),
+            likes: Type.Optional(Type.Array(quote, { maxItems: 5 })), avoids: Type.Optional(Type.Array(quote, { maxItems: 5 })),
+          }, { additionalProperties: false }),
+          executionMode: "sequential",
+          execute: executeDomain(async (_id, patch) => application.changeListeningMoment(patch), value => value),
+        };
+      },
+    ],
+    [
       "memory.inspect",
       (descriptor) => ({
         name: descriptor.tool_name,
@@ -7128,6 +7146,7 @@ Grounding and evidence rules:
 - When personalization matters, call moondog_profile_summary instead of assuming a profile.
 - Before saying how often, when, or whether the listener played something, check the listening coverage. Plays inside a gap, outside every source's span, or after recent_plays_checked_at are unknown, not zero. When a gap could hold the plays in question, lead with that boundary, for example "I have no records from August 30 to October 21", and do not conclude that the listener rarely plays it or only just found it.
 - The saved reading is enduring taste up to its listening date. Recent attention is the present: stored plays from the last four weeks, and Spotify's four-week top artists, which count listening on every device, including plays Moondog never stored and songs Moondog itself played or queued; stored plays count those apart as moondog_started_plays. When they disagree about what the listener plays lately, trust recent attention, and say which one you read.
+- product.listening_moment holds this conversation's current request, situation and temporary likes and avoids, quoted from the listener. Use moondog_listening_moment when the listener sets, changes or clears one. Apply its directions to follow-ups such as "another". Earlier conversation history can include expired or replaced directions. Only the current moment carries them forward. Keep these directions out of memory and lasting Likes and Avoids. last_playback_action counts an accepted addition or the tracks in a started sequence; local_player is this device's current selection and up to ten following songs. Read listening.now when asked for a service's live queue.
 - product.listener_clock is the listener's local time, or null when it is unknown. When a request leaves the choice open, the hour and day can shape a suggestion, for example late at night or on a weekday morning. It is not a preference, and the listener's words always win.
 - For requests to revisit, rediscover, or build from older listening, call moondog_rediscovery_candidates. Its private_history tracks had meaningful historical attention, no appearance in the stated quiet window, and no active avoid signal. Treat them as listen-again prompts, not proof of liking or intentional abandonment.
 - Use the rediscovery tool's candidate_set_id directly with moondog_playlist_plan. If the rediscovery tool is unavailable, profile summary candidates may be discussed with their limits but cannot be planned unless another active trusted candidate set contains them.
@@ -7779,6 +7798,7 @@ function productContext(application, query, now, { runtime, source }) {
     spotify_playback_context: application.spotifyPlaybackContextStatus?.() ?? null,
     // A host that cannot know the listener's time zone passes no clock, and the time stays unknown.
     listener_clock: now ? listenerClock(now) : null,
+    listening_moment: application.currentListeningMoment?.() ?? null,
     // The tracks Moondog made lately and how each landed, once it can make them, and its stream while one runs.
     ...(application.madeTracks?.() ? { made_tracks: application.madeTracks() } : {}),
     ...(application.streamStatus?.() ? { stream: application.streamStatus() } : {}),
@@ -7961,6 +7981,7 @@ export class PiAgentRuntime {
         }
       },
       onMusicPlayback: (value) => {
+        this.application.recordListeningAction?.(listeningAction("music", value));
         if (this.activePromptState) {
           this.activePromptState.musicPlaybackResult = value;
           if (value.playing_in_order?.length) this.activePromptState.previewsPlaying = true;
@@ -7968,9 +7989,11 @@ export class PiAgentRuntime {
       },
       // A track Moondog made, played again: a Like said while it plays is about Moondog's own record.
       onMadeTrackPlayed: (value) => {
+        this.application.recordListeningAction?.(listeningAction("replay", value));
         if (typeof value?.track?.title === "string") this.generatedTitles.add(avoidKey(value.track.title));
       },
       onGeneratedTrack: (value) => {
+        this.application.recordListeningAction?.(listeningAction("generated", value));
         if (!["playing", "streaming"].includes(value?.state)) return;
         this.generatedTitles.add(avoidKey(value.track.title));
         this.activePromptState?.generatedTracks.push(structuredClone(value));
@@ -8037,11 +8060,13 @@ export class PiAgentRuntime {
         }
       },
       onSpotifyQueuePlan: (receipt) => {
+        this.application.recordListeningAction?.(listeningAction("spotify_plan", receipt));
         if (this.activePromptState) {
           this.activePromptState.spotifyQueuePlan = receipt;
         }
       },
       onSpotifyPlayback: (receipt) => {
+        this.application.recordListeningAction?.(listeningAction("spotify_playback", receipt));
         if (this.activePromptState) {
           this.activePromptState.spotifyPlayback.push(receipt);
         }
@@ -8053,6 +8078,7 @@ export class PiAgentRuntime {
         this.activePromptState?.spotifyLookupFailures.push(failure);
       },
       onSpotifyWriteReceipt: (receipt) => {
+        this.application.recordListeningAction?.(listeningAction("spotify_write", receipt));
         this.activePromptState?.spotifyWriteReceipts.push(receipt);
       },
       onMemoryRemember: (parameters) => {
@@ -8060,7 +8086,12 @@ export class PiAgentRuntime {
           throw new Error("Memory mutation requires an active prompt");
         }
         const sourceText = (parameters.source_text ?? parameters.text).trim();
-        const quotedByUser = sourceText.length > 0 && this.activePromptState.promptText.includes(sourceText);
+        const prompt = this.activePromptState.listenerText;
+        const quotedByUser = sourceText.length > 0 && prompt.includes(sourceText);
+        const scopeQuote = quotedByUser ? sourceText : prompt;
+        if (isSessionOnlyQuote(prompt, scopeQuote) || application.isListeningMomentQuote?.(scopeQuote)) {
+          throw Object.assign(new Error("Use this direction for the current listening session. To save a separate lasting fact, quote only that fact."), { code: "memory_session_only" });
+        }
         if ((!quotedByUser && parameters.source_text !== undefined) ||
             (!quotedByUser && (this.transientSpotifyContext || application.transientSpotifyContext))) {
           throw new Error("Supply source_text as an exact quote of the current user's durable preference. Spotify results and inferred preferences cannot be saved to generic memory.");
@@ -8077,7 +8108,7 @@ export class PiAgentRuntime {
         const refuse = (code, message) => { throw Object.assign(new Error(message), { code }); };
         if (!this.activePromptState) refuse("taste_choice_no_prompt", "A choice can be saved only while answering the listener.");
         const quote = parameters.source_text?.trim() ?? "";
-        if (!quote || !this.activePromptState.promptText.includes(quote)) {
+        if (!quote || !this.activePromptState.listenerText.includes(quote)) {
           refuse("taste_choice_quote_required", "Nothing was saved. Pass source_text as an exact quote of the listener's own words in this message; inferred choices are never saved.");
         }
         if (this.activePromptState.tasteChoices.length >= TASTE_CHOICES_PER_TURN) {
@@ -8096,6 +8127,10 @@ export class PiAgentRuntime {
         if (madeHere(parameters.artist) || (moondog && (track ? madeHere(parameters.title) : quoteIsDeictic(quote) && madeTitles.size > 0))) {
           refuse("taste_choice_generated_track", "Nothing was saved. This is a track Moondog made, and choices about Moondog's own tracks are not saved yet. Say so, and offer to make another one like it.");
         }
+        const bound = textNamesArtist(quote, parameters.artist) || (track && textNames(quote, parameters.title)) || quoteIsDeictic(quote);
+        if (bound && (isSessionOnlyQuote(this.activePromptState.listenerText, quote) || application.isListeningMomentQuote?.(quote))) {
+          refuse("taste_choice_session_only", "Use this direction for the current listening session. To save a lasting Like or Avoid, quote a separate lasting choice.");
+        }
         if (!quoteLongEnough(quote)) {
           refuse("taste_choice_quote_too_short", "Nothing was saved. source_text must quote the listener's whole statement of the choice, not one word.");
         }
@@ -8106,7 +8141,7 @@ export class PiAgentRuntime {
           refuse("taste_choice_statement_required", "Nothing was saved. source_text must quote the listener's words stating the choice, not only the name.");
         }
         // The quote names what the choice is about, or points at what is playing or was just named.
-        if (!textNamesArtist(quote, parameters.artist) && !(track && textNames(quote, parameters.title)) && !quoteIsDeictic(quote)) {
+        if (!bound) {
           refuse("taste_choice_quote_unbound", "Nothing was saved. source_text must name the artist or song the choice is about, or say this song or this artist for what is playing.");
         }
         const value = application.recordTasteChoice({
@@ -8305,6 +8340,7 @@ export class PiAgentRuntime {
   }
 
   async prompt(text, callbacks = {}) {
+    const listenerText = text;
     if (this.promptInFlight || this.rewindInFlight) {
       throw new Error("A Moondog prompt is already in progress.");
     }
@@ -8373,6 +8409,7 @@ export class PiAgentRuntime {
     const t = replyTranslator(text, this.application);
     if (this.application) this.application.conversationLocale = t.locale;
     const promptState = {
+      listenerText,
       promptText: text,
       t,
       validatedPlaylistPlan: null,
@@ -8624,7 +8661,7 @@ export class PiAgentRuntime {
     let ownEntryId = null;
     let ownSessionId = null;
     try {
-      ownEntryId = this.application.beginConversationEntry?.(text, callbacks.libraryRef) ?? null;
+      ownEntryId = this.application.beginConversationEntry?.(text, callbacks.libraryRef, listenerText) ?? null;
       if (ownEntryId && this.nameConversations) {
         try { ownSessionId = this.application.ensureMemorySession?.()?.session_id ?? null; } catch { /* The conversation keeps its first message as its name. */ }
       }

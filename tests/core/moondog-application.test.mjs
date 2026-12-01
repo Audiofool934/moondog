@@ -318,12 +318,12 @@ test("ready domain services expose four descriptor-driven A1 capabilities", () =
     tools.find((capability) => capability.id === "playlist.plan").effect,
     "derive_local",
   );
-  // The settings tool saves only the reply language the listener asks for; every other tool here only reads.
+  // These two local writes keep the requested reply language and the current listening direction.
   assert.ok(
     descriptors.every((descriptor) =>
       new Set(["read_local", "read_runtime", "derive_local"]).has(
         descriptor.effect,
-      ) || descriptor.capability_id === "settings",
+      ) || ["settings", "listening.moment"].includes(descriptor.capability_id),
     ),
   );
 

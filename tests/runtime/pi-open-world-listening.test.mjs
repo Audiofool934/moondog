@@ -186,16 +186,23 @@ test("a single add after an uncertain batch item sends and records no new queue 
   assert.equal(batch.spotify_queue_plan.state, "partial");
   assert.equal(batch.spotify_queue_plan.queued_count, 2);
   assert.equal(batch.spotify_queue_plan.outcome_unknown, true);
+  assert.equal(batch.spotify_queue_plan.verification.confirmed_count, 2);
   assert.equal(f.writes.at(-1).uri, catalogue[2].uri);
   assert.match(f.application.currentSessionTurns().at(-1).text, /queue plan queued x2/u);
+  const session = f.application.ensureMemorySession().session_id;
+  const started = { service: "spotify", action: "started", count: 2 };
+  assert.deepEqual(memoryStore.readListeningMoment(session).queue_action, started);
 
   f.state.failAt = Infinity;
   let acknowledgement;
+  let retryAction;
   const retry = await f.prompt(`Add ${catalogue[2].uri} next.`, [
     call("moondog_spotify_queue_add", { uri: catalogue[2].uri }),
     context => {
       const tool = context.messages.findLast(message => message.role === "toolResult" && message.toolName === "moondog_spotify_queue_add");
       acknowledgement = tool.content[0].text;
+      const product = context.messages.find(message => message.content?.[0]?.text?.startsWith("[Trusted Moondog product context]"));
+      retryAction = JSON.parse(product.content[0].text.split("\n")[1]).listening_moment.last_playback_action;
       return say(tool.isError ? "The earlier addition is unconfirmed. I sent nothing this time." : "I added the song to Spotify.");
     },
   ]);
@@ -206,6 +213,8 @@ test("a single add after an uncertain batch item sends and records no new queue 
   assert.equal(retry.spotify_playback_failures[0].not_sent, true);
   assert.equal(retry.spotify_playback_failures[0].outcome_unknown, false);
   assert.deepEqual(retry.spotify_write_receipts ?? [], []);
+  assert.deepEqual(retryAction, started);
+  assert.deepEqual(memoryStore.readListeningMoment(session).queue_action, started);
   assert.equal(f.application.currentSessionTurns().at(-1).text, "[Moondog's reply used Spotify data, so memory keeps only this line.]");
 });
 

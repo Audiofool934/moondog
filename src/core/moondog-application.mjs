@@ -23,7 +23,9 @@ import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store
 import { matchLibraryNames } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
-import { normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
+import { emptyListeningMoment, localPlayerSelection, momentQuotes, updateListeningMoment } from "./listening-moment.mjs";
+import { listenerWordsForMemory } from "./listening-scope.mjs";
+import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
 import { DEFAULT_LOCALE, LOCALES, messageLocale, normalizeLocale } from "../i18n/index.mjs";
 
@@ -250,6 +252,7 @@ export function spotifyTurnReceipt(receipts = [], queued = 0) {
 export class MoondogApplication {
   // Model calls naming conversations, stopped when the application closes.
   #naming = new Set();
+  #localListeningMoments = new WeakMap();
   // Up next's picks the window offers now, by reference (upNextProposals).
   #proposals = new Map();
   // Keep the listener's click order even when recordings take different times to resolve.
@@ -2029,11 +2032,21 @@ export class MoondogApplication {
     if (standalone) this.beginConversationEntry(user);
     let status = 'failed';
     try {
-      // A conversation that read Spotify keeps the listener's words in memory, never the reply
-      // that carried Spotify's data.
-      const result = this.transientSpotifyContext ? this.commitTransientPrompt(memoryMutations, user)
-        : this.memoryStore ? this.memoryStore.commitCompletedPrompt(this.ensureMemorySession().session_id,
-          { user, assistant, memoryMutations, turnId: this.conversationEntry.entryId }) : { recorded: false, memory_results: [] };
+      const turn = this.conversationEntry;
+      const words = listenerWordsForMemory(turn.request, [...turn.marked]);
+      const scoped = words !== turn.request || turn.marked.size > 0 || momentQuotes(turn.moment).length > 0;
+      const eligible = memoryMutations.filter(mutation => {
+        if (mutation.type !== "remember") return true;
+        const quote = mutation.sourceUserText;
+        if (this.isListeningMomentQuote(quote)) return false;
+        return words === turn.request || (typeof quote === "string" && quote.length > 0 && words.includes(quote));
+      });
+      let result = { recorded: false, memory_results: [] };
+      if (this.transientSpotifyContext) result = this.commitTransientPrompt(memoryMutations, user);
+      else if (this.memoryStore && words.trim()) {
+        result = this.memoryStore.commitCompletedPrompt(turn.sessionId, { user: words,
+          assistant: scoped ? "Moondog answered in this conversation." : assistant, memoryMutations: eligible, turnId: turn.entryId });
+      } else if (this.memoryStore) result.memory_results = this.memoryStore.commitMemoryMutations(eligible);
       status = 'completed';
       return result;
     } finally {
@@ -2051,6 +2064,8 @@ export class MoondogApplication {
   // a host line with counts of what Moondog sent to Spotify. Explicit claims keep the verified
   // quote, never the model's paraphrase, which could carry provider content into a valid quote.
   commitTransientPrompt(memoryMutations = [], user = "", { spotifyReceipts = [], queued = 0 } = {}) {
+    const turn = this.conversationEntry;
+    user = listenerWordsForMemory(turn?.request ?? user, [...(turn?.marked ?? [])]);
     const eligible = memoryMutations.filter((mutation) => mutation.type === "forget" ||
       (mutation.type === "remember" && typeof mutation.sourceUserText === "string" &&
         mutation.sourceUserText.length > 0 && user.includes(mutation.sourceUserText) &&
@@ -2302,18 +2317,58 @@ export class MoondogApplication {
     if (!this.memoryStore.sessionExists(this.memorySession.session_id)) this.startNewSession("session_deleted");
   }
 
-  beginConversationEntry(text, libraryRef = null) {
+  currentListeningMoment() {
+    const turn = this.conversationEntry;
+    if (!turn) return null;
+    const { situation, likes, avoids, queue_action } = turn.moment;
+    return { request: turn.request.length > 500 ? turn.request.slice(0, 499) + "…" : turn.request, situation, likes: [...likes], avoids: [...avoids],
+      last_playback_action: queue_action ? { ...queue_action } : null, local_player: localPlayerSelection(this.musicPreviewPlayer) };
+  }
+
+  changeListeningMoment(patch) {
+    const turn = this.conversationEntry;
+    if (!turn) throw new Error("A listening direction needs an active conversation turn.");
+    const { next, marked } = updateListeningMoment(turn.moment, turn.request, patch);
+    turn.moment = next;
+    for (const quote of marked) turn.marked.add(quote);
+    return { situation: next.situation, likes: [...next.likes], avoids: [...next.avoids] };
+  }
+
+  isListeningMomentQuote(text) {
+    const turn = this.conversationEntry;
+    if (typeof text !== "string" || !text.trim() || !turn?.marked.size) return false;
+    const marks = [...turn.marked];
+    return marks.some(quote => quote.includes(text) || text.includes(quote)) &&
+      !listenerWordsForMemory(turn.request, marks).includes(text);
+  }
+
+  recordListeningAction(action) {
+    if (action && this.conversationEntry) this.conversationEntry.moment.queue_action = action;
+  }
+
+  beginConversationEntry(text, libraryRef = null, listenerText = text) {
     if (this.conversationEntry) throw new Error("A conversation turn is already active");
     if (typeof text !== 'string' || !text.trim() || text.length > 8_000) throw new TypeError("Conversation input is invalid");
     this.#leaveDeletedSession();
     const sessionId = this.ensureMemorySession().session_id;
     const entryId = this.memoryStore ? this.memoryStore.beginConversationEntry(sessionId, text, libraryRef) : randomUUID();
-    if (!this.memoryStore) {
+    let moment;
+    if (this.memoryStore) {
+      try { moment = this.memoryStore.readListeningMoment(sessionId); }
+      catch (error) {
+        this.memoryStore.finishConversationEntry(sessionId, entryId, { status: "failed" });
+        throw error;
+      }
+    } else {
       const row = this.localConversations.get(sessionId);
-      row.entries.push({ entry_id: entryId, user_text: text, ...(libraryRef ? { library_ref: libraryRef } : {}), assistant_text: '', outcome: 'running', transient: false, created_at: new Date().toISOString() });
+      const last = row.entries.findLast(entry => entry.outcome === "completed");
+      if (last && Date.parse(last.created_at) + LISTENING_MOMENT_TTL_MS > this.spotifyContextClock()) {
+        moment = this.#localListeningMoments.get(last);
+      }
+      row.entries.push({ entry_id: entryId, user_text: text, ...(libraryRef ? { library_ref: libraryRef } : {}), assistant_text: '', outcome: 'running', transient: false, created_at: new Date(this.spotifyContextClock()).toISOString() });
       row.pending.draft = '';
     }
-    this.conversationEntry = { sessionId, entryId };
+    this.conversationEntry = { sessionId, entryId, request: listenerText, moment: moment ?? emptyListeningMoment(), marked: new Set() };
     return entryId;
   }
 
@@ -2322,10 +2377,19 @@ export class MoondogApplication {
     if (!active) return;
     clearTimeout(active.progress);
     try {
-      const result = { ...outcome, transient: this.transientSpotifyContext || outcome.transient === true };
+      // A short, wholly temporary first request can carry into "another" even when the
+      // model answered directly. A tool's explicit update or clear always takes precedence.
+      if (outcome.status === "completed" && !active.marked.size && !momentQuotes(active.moment).length &&
+          active.request.length <= 240 && !listenerWordsForMemory(active.request)) {
+        active.moment.situation = active.request;
+      }
+      const result = { ...outcome, listeningMoment: active.moment, transient: this.transientSpotifyContext || outcome.transient === true };
       if (this.memoryStore) this.memoryStore.finishConversationEntry(active.sessionId, active.entryId, result);
-      else Object.assign(this.localConversations.get(active.sessionId).entries.find(row => row.entry_id === active.entryId),
-        { assistant_text: result.text ?? '', outcome: result.status ?? 'failed', transient: result.transient });
+      else {
+        const entry = this.localConversations.get(active.sessionId).entries.find(row => row.entry_id === active.entryId);
+        Object.assign(entry, { assistant_text: result.text ?? '', outcome: result.status ?? 'failed', transient: result.transient });
+        if (result.status === "completed") this.#localListeningMoments.set(entry, active.moment);
+      }
     } finally { this.conversationEntry = null; }
   }
 
@@ -2748,7 +2812,7 @@ export class MoondogApplication {
         if (attempt) attempt.parameters.deviceId = deviceId;
       },
     }).then(receipt => {
-      const result = { ...receipt, ...(targets.length ? { targets } : {}) };
+      const result = { ...receipt, ...(songs?.length ? { track_count: songs.length } : {}), ...(targets.length ? { targets } : {}) };
       if (receipt.state === "accepted") this.#noteSuggestions("spotify", played.map(track => ({ action: "play", ...track })));
       if (key && transaction && receipt.state === "accepted") {
         transaction.lastAcceptedPlaybackSelection = key;
