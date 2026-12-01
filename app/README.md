@@ -152,7 +152,10 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The menu's list is `models.json`, each conversation's own model is `conversation-models.json`, and endpoints are `endpoints.json` (mode 600, with their keys), beside `settings.json`, so older Moondogs that read `settings.json` by a fixed shape keep working.
   OpenAI keeps a ChatGPT sign-in or an API key in `auth.json`; Moondog 0.2.0-beta.7 and older can't read a ChatGPT sign-in there.
   A model or a sign-in saved in an open terminal reaches the window within a few seconds, and the other way round; a reply that is running keeps its model until it ends.
-- Import: choose a Spotify, Apple Music, YouTube Music, ListenBrainz or Last.fm export, read recent Spotify listening, read a Last.fm account (the window asks for your own API key only if Last.fm refuses Moondog's), or drop a file anywhere on the window.
+- Choose a music export in Settings or drop it anywhere on the window.
+  Moondog reads Spotify history ZIPs, Apple Music library XML, YouTube Music Takeout files (ZIP, CSV or JSON) and saved ListenBrainz JSON.
+  You can also read recent Spotify listening or enter your Last.fm username.
+  The window asks for your own Last.fm API key only if Last.fm refuses Moondog's.
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` turns the room from one to the other, and the window opens on the face you left; with reduced motion the room fades instead of turning.

@@ -47,7 +47,14 @@ const SITE = "https://moondog.audiofool.ai";
 // The core's error codes the listener can act on. Anything else reads as a plain failure; the raw
 // message goes to the console only.
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const IMPORT_ERRORS = { import_while_answering: "waitForReply" };
+const IMPORT_ERRORS = {
+  import_while_answering: "waitForReply",
+  youtube_music_library_csv_columns: "importCsvColumns",
+  history_import_zip_unsupported: "importZipUnknown",
+  history_import_zip_ambiguous: "importZipMixed",
+  history_import_zip_unreadable: "importZipUnreadable",
+  history_import_json_unsupported: "importJsonUnsupported",
+};
 const LASTFM_ACCESS = new Set(["lastfm_key_missing", "lastfm_key_invalid"]);
 // Notices about a settings action, shown in the sheet when the renderer passes them on: where they
 // show, what they say, and which shown-at-once choice they take back.

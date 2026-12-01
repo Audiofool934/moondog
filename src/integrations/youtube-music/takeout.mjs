@@ -8,6 +8,7 @@ const maximumBytes = 256 * 1024 * 1024;
 const memberBytes = 64 * 1024 * 1024;
 const maximumRecords = 100_000;
 const videoId = /^[A-Za-z0-9_-]{11}$/u;
+export const isYouTubeMusicMember = name => /(?:^|\/)(?:watch-history\.json|music[- ]library[- ]songs\.csv|library[- ]songs\.csv)$/iu.test(name);
 
 // Quoted commas, escaped quotes, UTF-8 BOMs and embedded line breaks occur in song names.
 export function parseMusicCsv(text) {
@@ -45,7 +46,8 @@ function readRows(text, name, capturedAt) {
     const [header = [], ...records] = parseMusicCsv(text);
     const field = (row, key) => row[header.indexOf(key)]?.trim();
     if (!["Video ID", "Song Title", "Artist Name"].every((key) => header.includes(key))) {
-      throw new Error("This CSV is not supported. Choose music-library-songs.csv with Video ID, Song Title and Artist Name columns. General YouTube playlist CSVs are not music library exports.");
+      throw Object.assign(new Error("This CSV is not supported. Choose music-library-songs.csv with Video ID, Song Title and Artist Name columns. General YouTube playlist CSVs are not music library exports."),
+        { code: "youtube_music_library_csv_columns" });
     }
     for (const row of records) {
       const id = field(row, "Video ID");
@@ -95,8 +97,8 @@ async function boundedFile(filePath) {
   } finally { await file.close(); }
 }
 
-export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt }) {
-  const bytes = await boundedFile(filePath);
+export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt }, jsonSource) {
+  const bytes = jsonSource?.bytes ?? await boundedFile(filePath);
   const sources = [];
   if (/\.zip$/iu.test(filePath)) {
     // Read from one private snapshot: manifest digest and preview describe exactly the same bytes.
@@ -107,7 +109,7 @@ export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt 
       throw new Error("Could not read this Takeout ZIP. Finish the download and use an unencrypted ZIP, or extract music-library-songs.csv and watch-history.json and import each file.");
     }
     try {
-      const selected = zip.names.filter((name) => /(?:^|\/)(?:watch-history\.json|music[- ]library[- ]songs\.csv|library[- ]songs\.csv)$/iu.test(name));
+      const selected = zip.names.filter(isYouTubeMusicMember);
       if (!selected.length) throw new Error("No supported YouTube Music files in this ZIP. Include music library songs and history in Google Takeout; set history format to JSON, not HTML.");
       if (selected.length > 100 || new Set(selected).size !== selected.length) throw new Error("Takeout contains too many or duplicate music files.");
       let total = 0;
@@ -121,12 +123,12 @@ export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt 
     } finally { zip.close(); }
   } else {
     if (bytes.length > memberBytes) throw new Error("Choose a music CSV or history JSON smaller than 64 MB.");
-    sources.push({ name: path.basename(filePath), content: bytes });
+    sources.push({ name: path.basename(filePath), content: bytes, text: jsonSource?.text });
   }
   let skipped = 0;
   const rows = [];
   for (const source of sources) {
-    const parsed = readRows(new TextDecoder("utf-8", { fatal: true }).decode(source.content), source.name, capturedAt);
+    const parsed = readRows(source.text ?? new TextDecoder("utf-8", { fatal: true }).decode(source.content), source.name, capturedAt);
     rows.push(...parsed.rows); skipped += parsed.skipped;
     if (rows.length > maximumRecords) throw new Error("Import up to 100,000 music records at a time. Import the extracted files separately.");
   }

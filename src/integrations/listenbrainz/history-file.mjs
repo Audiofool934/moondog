@@ -495,24 +495,21 @@ export function projectListenBrainzHistory({
   };
 }
 
-export async function readListenBrainzHistoryFile({
-  filePath,
-  subjectId,
-  capturedAt = new Date().toISOString(),
-} = {}) {
+/** Use one file snapshot for format detection, validation and the saved digest. */
+export async function readHistoryJsonSource(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
-    fail("A ListenBrainz history JSON path is required.");
+    fail("A history JSON path is required.");
   }
   const resolvedPath = path.resolve(filePath);
   if (path.extname(resolvedPath).toLowerCase() !== ".json") {
-    fail("ListenBrainz history must be supplied as a JSON file.");
+    fail("Listening history must be supplied as a JSON file.");
   }
   let handle;
   try {
     handle = await open(resolvedPath, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch {
     fail(
-      "The ListenBrainz history JSON could not be opened safely.",
+      "The history JSON could not be opened safely.",
       "listenbrainz_history_unreadable",
     );
   }
@@ -524,28 +521,37 @@ export async function readListenBrainzHistoryFile({
       file.size < 1 ||
       file.size > LISTENBRAINZ_HISTORY_LIMITS.maximumFileBytes
     ) {
-      fail("The ListenBrainz history JSON is not a supported regular file.");
+      fail("Choose a regular history JSON file no larger than 256 MB.");
     }
-    bytes = await handle.readFile();
-    if (
-      bytes.length < 1 ||
-      bytes.length > LISTENBRAINZ_HISTORY_LIMITS.maximumFileBytes
-    ) {
-      fail("The ListenBrainz history JSON is not a supported regular file.");
+    const buffer = Buffer.alloc(file.size + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
+      if (!bytesRead) break;
+      size += bytesRead;
     }
+    if (size !== file.size) fail("The history JSON changed while it was being read. Finish the download and try again.");
+    bytes = buffer.subarray(0, size);
   } finally {
     await handle.close();
   }
 
-  let jsonText;
   try {
-    jsonText = utf8Decoder.decode(bytes).replace(/^\uFEFF/u, "");
+    return { bytes, text: utf8Decoder.decode(bytes).replace(/^\uFEFF/u, "") };
   } catch {
-    fail("The ListenBrainz history file is not valid UTF-8 JSON.");
+    fail("The history file is not valid UTF-8 JSON.");
   }
+}
+
+export async function readListenBrainzHistoryFile({
+  filePath,
+  subjectId,
+  capturedAt = new Date().toISOString(),
+} = {}, source) {
+  const { bytes, text } = source ?? await readHistoryJsonSource(filePath);
   let document;
   try {
-    document = JSON.parse(jsonText);
+    document = JSON.parse(text);
   } catch {
     fail("The ListenBrainz history file is invalid JSON.");
   }
@@ -554,7 +560,7 @@ export async function readListenBrainzHistoryFile({
     document,
     fileSha256: createHash("sha256").update(bytes).digest("hex"),
     fileSizeBytes: bytes.length,
-    memberName: path.basename(resolvedPath),
+    memberName: path.basename(filePath),
     capturedAt,
   });
 }

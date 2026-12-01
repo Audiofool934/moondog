@@ -38,10 +38,11 @@ test("Takeout ZIP previews music only, validates contracts, and imports a cumula
     { ...watched, titleUrl: "https://attacker.example/watch?v=Abcdefgh_12" },
   ]));
   await writeFile(path.join(folder, "comments.json"), '{"private":"ignored"}');
-  const archive = path.join(root, "takeout-test.zip");
+  const archive = path.join(root, "My music history.zip");
   await exec("zip", ["-qr", archive, "Takeout"], { cwd: root });
   const prepared = await prepare(archive);
   assert.equal(prepared.provider, "youtube_music");
+  assert.equal(prepared.preview.fileName, "My music history.zip");
   assert.equal(prepared.preview.listeningEvents, 2);
   assert.equal(prepared.preview.profileEvidence, 1);
   assert.equal(prepared.preview.skippedRecords, 4);
@@ -80,7 +81,7 @@ test("library alone is useful without fabricated listening; wrong formats fail w
   assert.equal(store.ingestImport(prepared.bundle).inserted_events, 0);
   assert.equal(store.profileSummary({ subjectId }).coverage.collection_tracks, 1);
   await writeFile(file, "Video ID,Playlist Video Creation Timestamp\nAbcdefgh_12,2026-01-01");
-  await assert.rejects(prepare(file), /General YouTube playlist/u);
+  await assert.rejects(prepare(file), { code: "youtube_music_library_csv_columns", message: /General YouTube playlist/u });
   assert.throws(() => parseMusicCsv('a,b\n"unclosed'), /Incomplete/u);
   assert.throws(() => parseMusicCsv('a,b\n"closed"junk,x'), /Malformed/u);
   const history = path.join(root, "watch-history.json");
@@ -90,11 +91,15 @@ test("library alone is useful without fabricated listening; wrong formats fail w
 
 test("history without a library keeps video titles but never ranks a channel or unknown placeholder as an artist", async (t) => {
   const { root, store, prepare } = await fixture(t);
-  const file = path.join(root, "watch-history.json");
-  await writeFile(file, JSON.stringify([watched, { ...watched, title: "Visited Moon" }]));
+  const file = path.join(root, "my music history.json");
+  await writeFile(file, "\uFEFF \n" + JSON.stringify([watched, { ...watched, header: "YouTube" }, { ...watched, title: "Visited Moon" }]));
   const prepared = await prepare(file);
+  assert.equal(prepared.provider, "youtube_music");
+  assert.equal(prepared.preview.fileName, "my music history.json");
   assert.equal(prepared.preview.listeningEvents, 1);
-  assert.equal(prepared.preview.skippedRecords, 1);
+  assert.equal(prepared.preview.skippedRecords, 2);
+  assert.deepEqual((await prepare(file, { provider: "youtube_music" })).bundle, prepared.bundle);
+  await assert.rejects(prepare(file, { provider: "other" }), { code: "listenbrainz_history_invalid" });
   assert.equal(prepared.bundle.track_refs[0].artist_credits, undefined);
   store.ingestImport(prepared.bundle);
   const profile = store.profileSummary({ subjectId });

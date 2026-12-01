@@ -26,6 +26,36 @@ async function fixture(t) {
 }
 const prepare = (filePath) => prepareHistoryImport({ filePath, subjectId, capturedAt });
 
+test("a Spotify download named takeout.zip previews Spotify and a cross-service ZIP needs separate exports", async t => {
+  const { root, zip } = await fixture(t);
+  const renamed = path.join(root, "takeout.zip");
+  await writeFile(renamed, await readFile(zip));
+  const original = await prepare(zip);
+  for (const provider of [undefined, "spotify"]) {
+    const { provider: found, preview } = await prepareHistoryImport({ filePath: renamed, subjectId, capturedAt, provider });
+    assert.deepEqual([found, preview.source, preview.listeningEvents], ["spotify", original.preview.source, original.preview.listeningEvents]);
+    assert.equal(preview.fileName, "takeout.zip");
+  }
+  await writeFile(path.join(root, "watch-history.json"), "[]");
+  await exec("/usr/bin/zip", ["-q", renamed, "watch-history.json"], { cwd: root });
+  await assert.rejects(prepare(renamed), { code: "history_import_zip_ambiguous" });
+  const unknown = path.join(root, "other.zip");
+  await writeFile(path.join(root, "notes.txt"), "Fictional notes");
+  await exec("/usr/bin/zip", ["-q", unknown, "notes.txt"], { cwd: root });
+  await assert.rejects(prepare(unknown), { code: "history_import_zip_unsupported" });
+});
+
+test("Apple XML named takeout.xml previews the same library from a dropped file and the Apple guide", async t => {
+  const { root } = await fixture(t);
+  const filePath = path.join(root, "takeout.xml");
+  await writeFile(filePath, await readFile(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url)));
+  for (const provider of [undefined, "apple"]) {
+    const result = await prepareHistoryImport({ filePath, provider, subjectId, capturedAt });
+    assert.deepEqual([result.provider, result.preview.kind, result.preview.tracks, result.preview.listeningEvents],
+      ["apple-music-library", "library", 3, undefined]);
+  }
+});
+
 test("Apple XML preview retains the exact snapshot, merges with existing history and reimports idempotently", async (t) => {
   const { root, zip } = await fixture(t);
   const environment = {
@@ -137,7 +167,7 @@ test("dollar signs, backticks and substitution-looking filenames remain literal"
 
 test("ListenBrainz preview preserves unknown actual durations and rejects raw Spotify JSON", async (t) => {
   const { root } = await fixture(t);
-  const file = path.join(root, "listens.json");
+  const file = path.join(root, "takeout.json");
   await writeFile(file, JSON.stringify({ listen_type: "import", payload: [
     { listened_at: 1704103200, track_metadata: { artist_name: "Example Artist", track_name: "Unknown duration", additional_info: { duration_ms: 200000 } } },
     { listened_at: 1735725600, track_metadata: { artist_name: "Example Artist", track_name: "Measured", additional_info: { duration_played: 120 } } },
@@ -147,8 +177,19 @@ test("ListenBrainz preview preserves unknown actual durations and rejects raw Sp
   assert.equal(result.preview.listeningEvents, 2);
   assert.equal(result.preview.eventsWithPlayedMs, 1);
   assert.equal(result.preview.tracks, 2);
+  const preparedFromGuide = await prepareHistoryImport({ filePath: file, provider: "other", subjectId, capturedAt });
+  assert.deepEqual(preparedFromGuide.bundle, result.bundle);
+  await assert.rejects(prepareHistoryImport({ filePath: file, provider: "youtube_music", subjectId, capturedAt }), /watch-history\.json array/u);
   await writeFile(file, JSON.stringify([{ endTime: "2026-01-01 12:00", artistName: "Example", trackName: "Song", msPlayed: 1000 }]));
-  await assert.rejects(prepare(file), /ListenBrainz.*Spotify.*original ZIP/iu);
+  await assert.rejects(prepare(file), { code: "history_import_json_unsupported", message: /Spotify.*original ZIP/iu });
+  await assert.rejects(prepareHistoryImport({ filePath: file, provider: "spotify", subjectId, capturedAt }),
+    { code: "history_import_json_unsupported", message: /Spotify.*original ZIP/iu });
+  await writeFile(file, JSON.stringify({ unrelated: true }));
+  await assert.rejects(prepare(file), { code: "listenbrainz_history_invalid" });
+  await writeFile(file, JSON.stringify([1, null, { unrelated: true }]));
+  await assert.rejects(prepare(file), { code: "history_import_json_unsupported" });
+  await writeFile(file, JSON.stringify(Array(100_001).fill(null)));
+  await assert.rejects(prepare(file), { code: "history_import_json_unsupported", message: /100,000.*Spotify.*original ZIP/iu });
   await writeFile(file, "{");
   await assert.rejects(prepare(file), /invalid JSON/iu);
 });

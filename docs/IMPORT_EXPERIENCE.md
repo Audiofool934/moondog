@@ -119,6 +119,8 @@ Opening either website does not submit a request, download a file, or import dat
 If browser opening fails, the guide keeps its place and displays the exact URL for manual use.
 
 The file step accepts Spotify ZIP, Apple Music library XML, YouTube Music Takeout ZIP/CSV/JSON and ListenBrainz JSON formats.
+For a ZIP or JSON file chosen in the desktop or dropped into the terminal, the contents identify the source even if the listener has renamed the file.
+A ZIP containing both Spotify and YouTube Music history prompts the listener to import the original exports separately.
 QQ Music and NetEase use the same preview/confirmation journey with a share-link input.
 It uses Pi's editor and path completion, accepts pasted or dragged local paths, and retains the input when a file cannot be read.
 Extracted Spotify folders or individual Spotify JSON files receive guidance to use the original ZIP.

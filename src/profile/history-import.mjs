@@ -3,12 +3,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { readSpotifyHistoryArchive } from "../integrations/spotify/history-archive.mjs";
-import { readListenBrainzHistoryFile } from "../integrations/listenbrainz/history-file.mjs";
+import { listZipMembers } from "../importers/zip-reader.mjs";
+import { isSpotifyHistoryMember, readSpotifyHistoryArchive } from "../integrations/spotify/history-archive.mjs";
+import { readHistoryJsonSource, readListenBrainzHistoryFile } from "../integrations/listenbrainz/history-file.mjs";
 import { projectSpotifyRecentActivity } from "../integrations/spotify/recent-activity.mjs";
 import { projectSpotifyLibrarySnapshot } from "../integrations/spotify/library-snapshot.mjs";
 import { buildAppleMusicLibraryImport } from "../importers/apple-music-library/index.mjs";
-import { readYouTubeMusicTakeout } from "../integrations/youtube-music/takeout.mjs";
+import { isYouTubeMusicMember, readYouTubeMusicTakeout } from "../integrations/youtube-music/takeout.mjs";
 import { readPublicPlaylist } from "../integrations/public-playlists.mjs";
 import { readLastfmHistory } from "../integrations/lastfm/history.mjs";
 
@@ -141,9 +142,20 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
   }
   if (!file.isFile()) fail("history_import_file_invalid", "Choose a regular music export file.");
   const extension = path.extname(resolvedPath).toLowerCase();
-  if (selectedProvider === "youtube_music" || extension === ".csv" || /^(?:watch-history|takeout)[-.]/iu.test(path.basename(resolvedPath))) {
-    if (![".csv", ".json", ".zip"].includes(extension)) fail("history_import_format_unsupported", "Choose your Takeout ZIP, music-library-songs.csv or watch-history.json. For history, select JSON in Takeout instead of HTML.");
-    return readYouTubeMusicTakeout({ filePath: resolvedPath, subjectId, capturedAt });
+  const options = { filePath: resolvedPath, subjectId, capturedAt };
+  let zipMembers;
+  if (extension === ".zip") {
+    try { zipMembers = await listZipMembers(resolvedPath); }
+    catch { fail("history_import_zip_unreadable", "This ZIP could not be read safely. Choose the original downloaded ZIP."); }
+    const spotify = zipMembers.some(isSpotifyHistoryMember);
+    const youtube = zipMembers.some(isYouTubeMusicMember);
+    if (spotify && youtube) fail("history_import_zip_ambiguous", "This ZIP contains both Spotify and YouTube Music files. Choose each original export separately.");
+    if (!spotify && !youtube) fail("history_import_zip_unsupported", "This ZIP contains no supported Spotify history or YouTube Music Takeout files. Choose the original music export.");
+    if (youtube) return readYouTubeMusicTakeout(options);
+  } else if (selectedProvider === "youtube_music" || extension === ".csv" ||
+    (![".xml", ".json"].includes(extension) && /^(?:watch-history|takeout)[-.]/iu.test(path.basename(resolvedPath)))) {
+    if (![".csv", ".json"].includes(extension)) fail("history_import_format_unsupported", "Choose your Takeout ZIP, music-library-songs.csv or watch-history.json. For history, select JSON in Takeout instead of HTML.");
+    return readYouTubeMusicTakeout(options);
   }
   if (extension === ".xml") {
     const bundle = await buildAppleMusicLibraryImport(resolvedPath, { subjectId });
@@ -165,11 +177,26 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
     fail("history_import_format_unsupported", "This format is not supported. Choose a Spotify history ZIP, Apple Music library XML, YouTube Music Takeout ZIP/CSV/JSON or saved ListenBrainz JSON.");
   }
   const provider = extension === ".zip" ? "spotify" : "listenbrainz";
+  let jsonSource;
+  if (extension === ".json") {
+    if (selectedProvider === "spotify") fail("history_import_json_unsupported", "For Spotify, choose the original ZIP instead of an extracted JSON file.");
+    if (selectedProvider === "apple") fail("history_import_format_unsupported", "Choose your exported Apple Music library XML file.");
+    if (!selectedProvider) {
+      // Takeout uses an array and ListenBrainz uses an object. Each reader validates the contents.
+      jsonSource = await readHistoryJsonSource(resolvedPath);
+      if (jsonSource.text.trimStart().startsWith("[")) {
+        try { return await readYouTubeMusicTakeout(options, jsonSource); }
+        catch (error) {
+          fail("history_import_json_unsupported", `${error.message} If this is a Spotify export, choose the original ZIP instead of an extracted JSON file.`);
+        }
+      }
+    }
+  }
   let bundle;
   try {
     bundle = provider === "spotify"
-      ? await readSpotifyHistoryArchive({ archivePath: resolvedPath, subjectId, capturedAt })
-      : await readListenBrainzHistoryFile({ filePath: resolvedPath, subjectId, capturedAt });
+      ? await readSpotifyHistoryArchive({ archivePath: resolvedPath, subjectId, capturedAt }, zipMembers)
+      : await readListenBrainzHistoryFile(options, jsonSource);
   } catch (error) {
     if (provider === "listenbrainz" && error.code === "listenbrainz_history_invalid") {
       error.message += " If this is a Spotify export, choose the original ZIP instead of an extracted JSON file.";
