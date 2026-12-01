@@ -72,6 +72,16 @@ const schema = `
 
 const libraryError = (code, message) => Object.assign(new Error(message), { code });
 
+// The collections the room's library face opens beside the playlists; none is stored, each is read from the entries.
+export const MADE_COLLECTION_ID = "made";
+const SEARCH_LIMIT = 200;
+export const isCollectionId = (id) => {
+  const text = String(id ?? "");
+  return text === MADE_COLLECTION_ID || /^(album|artist|search):/u.test(text);
+};
+// An album and an artist go by the first name a song credits; a duet stays under its first singer.
+const leadArtist = (credit) => String(credit ?? "").split(/\s*(?:,|;|、|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+)\s*/iu)[0].trim();
+
 function cleanText(value, maximum, label, { optional = false } = {}) {
   if (optional && (value === undefined || value === null || (typeof value === "string" && !value.trim()))) return null;
   if (typeof value !== "string") throw libraryError("library_invalid", `${label} must be text.`);
@@ -277,10 +287,11 @@ export class LibraryStore {
     return { folders, playlists };
   }
 
-  /** One playlist with its entries in order, or null. */
+  /** One playlist with its entries in order, or null. An album, artist, made or search id reads a collection. */
   playlist(id) {
     this.#open();
-    const row = this.#database.prepare("SELECT * FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
+    if (isCollectionId(id)) return this.#gathered(String(id));
+    const row =this.#database.prepare("SELECT * FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
     if (!row) return null;
     const entries = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? ORDER BY position, added_at").all(row.playlist_id).map(entryOf);
     const exports = this.#database.prepare("SELECT provider, remote_id, url, count, signature, exported_at FROM library_exports WHERE playlist_id = ? ORDER BY provider")
@@ -289,6 +300,93 @@ export class LibraryStore {
     return { id: row.playlist_id, folderId: row.folder_id ?? null, name: row.name, origin: row.origin,
       ...(row.source_json ? { source: JSON.parse(row.source_json) } : {}), createdAt: row.created_at, updatedAt: row.updated_at,
       ...(row.playlist_id === SAVED_PLAYLIST_ID ? { saved: true } : {}), ...(exports.length ? { exports } : {}), entries };
+  }
+
+  // Every song and made track in the library once, read across all its playlists: Saved first, then the playlists in
+  // their order, so a song kept in several places is the one Saved holds. Each entry keeps the playlist it came from.
+  #everything() {
+    this.#open();
+    const rows = this.#database.prepare(`SELECT e.*, p.position AS playlist_position FROM library_entries e
+      JOIN library_playlists p ON p.playlist_id = e.playlist_id ORDER BY p.position, p.playlist_id, e.position, e.added_at`).all();
+    const seen = new Set();
+    const entries = [];
+    for (const row of rows) {
+      const entry = { ...entryOf(row), playlist_id: row.playlist_id };
+      const identity = entryIdentity(entry);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      entries.push(entry);
+    }
+    return entries;
+  }
+
+  /**
+   * The library by what it holds rather than how it is filed: the albums and artists its songs come from, and the
+   * tracks Moondog made, for the room's library face. Each opens as a playlist of its own (`playlist(id)`), read only.
+   */
+  collection() {
+    const entries = this.#everything();
+    const albums = new Map();
+    const artists = new Map();
+    const made = entries.filter((entry) => entry.kind === "made");
+    const coverOf = (entry) => (entry.refs?.artwork_url ? { artwork_url: entry.refs.artwork_url } : null);
+    for (const entry of entries) {
+      if (entry.kind !== "song") continue;
+      const artist = leadArtist(entry.artist_credit);
+      if (artist) {
+        const key = `artist:${fold(artist)}`;
+        const known = artists.get(key) ?? { id: key, name: artist, count: 0, cover: null };
+        known.count += 1;
+        known.cover ??= coverOf(entry);
+        artists.set(key, known);
+      }
+      if (entry.album) {
+        const key = `album:${fold(entry.album)}|${fold(artist)}`;
+        const known = albums.get(key) ?? { id: key, name: entry.album, artist, count: 0, cover: null };
+        known.count += 1;
+        known.cover ??= coverOf(entry);
+        albums.set(key, known);
+      }
+    }
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    return {
+      songs: entries.length - made.length,
+      albums: [...albums.values()].sort(byName),
+      artists: [...artists.values()].sort(byName),
+      made: { id: MADE_COLLECTION_ID, count: made.length, cover: made.length ? { made_id: made.at(-1).made_id } : null },
+    };
+  }
+
+  // A collection the face opens: an album, an artist, the made tracks, or a search, shaped as a playlist without a
+  // place of its own. Its entries keep their real ids, so playing, keeping and copying them work as from a playlist.
+  #gathered(id) {
+    const entries = this.#everything();
+    const songs = (wanted) => entries.filter((entry) => entry.kind === "song" && wanted(entry));
+    if (id === MADE_COLLECTION_ID) {
+      return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
+    }
+    if (id.startsWith("album:")) {
+      const found = songs((entry) => entry.album && `album:${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}` === id);
+      if (!found.length) return null;
+      return { id, name: found[0].album, artist: leadArtist(found[0].artist_credit), collection: "album", entries: found };
+    }
+    if (id.startsWith("artist:")) {
+      const found = songs((entry) => `artist:${fold(leadArtist(entry.artist_credit))}` === id);
+      if (!found.length) return null;
+      // Album by album, then the loose songs, each in the order it was kept.
+      const ordered = [...found].sort((a, b) => (a.album ? 0 : 1) - (b.album ? 0 : 1) || String(a.album ?? "").localeCompare(String(b.album ?? "")));
+      return { id, name: leadArtist(found[0].artist_credit), collection: "artist", entries: ordered };
+    }
+    if (id.startsWith("search:")) {
+      const words = fold(id.slice(7)).split(" ").filter(Boolean);
+      if (!words.length) return null;
+      const found = entries.filter((entry) => {
+        const text = fold(`${entry.title} ${entry.artist_credit} ${entry.album ?? ""}`);
+        return words.every((word) => text.includes(word));
+      }).slice(0, SEARCH_LIMIT);
+      return { id, name: id.slice(7), collection: "search", entries: found };
+    }
+    return null;
   }
 
   /** Playlists whose names hold the words, best first, for the agent and the terminal. */
