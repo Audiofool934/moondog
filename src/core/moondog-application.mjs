@@ -3236,6 +3236,9 @@ export class MoondogApplication {
     // One entry takes the same path as a batch: one device decision, start
     // playback when nothing is playing, and a check of Spotify's real queue.
     const receipt = await this.#queueSpotifyTracks([track], new Map([["single", uri]]), { signal, deviceId: input.deviceId, rethrow: true, ...fillRules });
+    if (receipt.skipped_uncertain_count) {
+      throw spotifyResolutionError("spotify_queue_previous_unconfirmed", "Spotify did not confirm the earlier addition of this song. Nothing was sent this time. Check the Spotify queue before trying again.");
+    }
     if (fillsBatch && !receipt.queued.length) {
       throw spotifyResolutionError("spotify_queue_fill_skipped", receipt.skipped_known_count
         ? "That song is one the listener already knows, and they asked for unheard songs only. Nothing was queued."

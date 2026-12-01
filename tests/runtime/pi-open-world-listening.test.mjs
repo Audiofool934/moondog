@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-api-client.mjs";
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
+import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { createSyntheticDomainServices } from "../../src/core/synthetic-domain-services.mjs";
 
@@ -17,7 +21,7 @@ const track = (id, name, artist = `Fictional Artist ${id}`) => ({ id, uri: `spot
 const versions = [track("mix1", "精卫（关中王）DJ版", "DJ罐头鱼"), track("mix2", "精卫", "30年前50年后"), track("mix3", "精卫（万物终归向海）DJ铁柱版", "DJ铁柱、银翼杀手")];
 const catalogue = Array.from({ length: 24 }, (_, index) => track(`song${index}`, `Fictional 国风 DJ ${index}`));
 
-function fixture(t, { web = false, similarity = false, locale, thisComputerName = null } = {}) {
+function fixture(t, { web = false, similarity = false, locale, thisComputerName = null, memoryStore } = {}) {
   const writes = [], reads = [], webCalls = [], avoids = new Set(), known = new Set();
   const state = { status: 204, failAt: Infinity, versions: [...versions, versions[0]], catalogue, queue: [], current: null, onWrite: null, similarityCalls: 0 };
   const client = createSpotifyWebApiClient({ tokenProvider: async () => "FICTIONAL_TOKEN", fetchImpl: async (url, init) => {
@@ -55,7 +59,7 @@ function fixture(t, { web = false, similarity = false, locale, thisComputerName 
   // in for the independently tested persistent profile projection.
   const domainServices = { filterDiscoveryTracks: tracks => tracks.filter(track => !avoids.has(track.artist_credit)),
     isKnownDiscoveryTrack: track => known.has(track.title) };
-  const application = new MoondogApplication({ importsRoot: "/tmp/moondog-fictional-open-world", locale, domainServices: similarity ? createSyntheticDomainServices({ subjectScope: { subjectId: "fictional-discovery" } }) : domainServices,
+  const application = new MoondogApplication({ importsRoot: "/tmp/moondog-fictional-open-world", locale, memoryStore, domainServices: similarity ? createSyntheticDomainServices({ subjectScope: { subjectId: "fictional-discovery" } }) : domainServices,
     ...(similarity ? { musicSimilarity: { discoverSimilarTracks: async () => { state.similarityCalls++; return { state: "not_found", tracks: [] }; } } } : {}),
     spotifyConnection: { ready: () => true, missingScopes: () => [], publicStatus: () => ({ provider: "spotify", state: "ready" }), service: createSpotifyService({ client, thisComputerName }) },
     ...(web ? { webResearch: { publicStatus: () => ({ state: "configured" }), search: async input => {
@@ -168,6 +172,41 @@ test("uncertain queue item is not automatically retried by a fresh batch after r
   assert.equal(next.spotify_queue_plan.queued_count, 12);
   assert.equal(next.spotify_queue_plan.skipped_uncertain_count, 1);
   assert.ok(f.writes.slice(3).every(write => !catalogue.slice(0, 3).some(item => item.uri === write.uri)));
+});
+
+test("a single add after an uncertain batch item sends and records no new queue action", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-uncertain-queue-"));
+  const memoryStore = await openLocalMemoryStore({ databasePath: path.join(root, "memory.sqlite") });
+  const f = fixture(t, { locale: "en", memoryStore });
+  t.after(async () => { memoryStore.close(); await rm(root, { recursive: true, force: true }); });
+  f.state.idle = true;
+  f.state.failAt = 3;
+  f.state.status = 503;
+  const batch = await f.prompt("Queue three songs", queueResponses());
+  assert.equal(batch.spotify_queue_plan.state, "partial");
+  assert.equal(batch.spotify_queue_plan.queued_count, 2);
+  assert.equal(batch.spotify_queue_plan.outcome_unknown, true);
+  assert.equal(f.writes.at(-1).uri, catalogue[2].uri);
+  assert.match(f.application.currentSessionTurns().at(-1).text, /queue plan queued x2/u);
+
+  f.state.failAt = Infinity;
+  let acknowledgement;
+  const retry = await f.prompt(`Add ${catalogue[2].uri} next.`, [
+    call("moondog_spotify_queue_add", { uri: catalogue[2].uri }),
+    context => {
+      const tool = context.messages.findLast(message => message.role === "toolResult" && message.toolName === "moondog_spotify_queue_add");
+      acknowledgement = tool.content[0].text;
+      return say(tool.isError ? "The earlier addition is unconfirmed. I sent nothing this time." : "I added the song to Spotify.");
+    },
+  ]);
+  assert.equal(f.writes.length, 3);
+  assert.equal(retry.text, "The earlier addition is unconfirmed. I sent nothing this time.");
+  assert.match(acknowledgement, /did not confirm the earlier addition/u);
+  assert.equal(retry.spotify_playback_failures[0].code, "spotify_queue_previous_unconfirmed");
+  assert.equal(retry.spotify_playback_failures[0].not_sent, true);
+  assert.equal(retry.spotify_playback_failures[0].outcome_unknown, false);
+  assert.deepEqual(retry.spotify_write_receipts ?? [], []);
+  assert.equal(f.application.currentSessionTurns().at(-1).text, "[Moondog's reply used Spotify data, so memory keeps only this line.]");
 });
 
 test("queue Spotify query budget is shared by normal search and discovery; web work is bounded", async t => {
