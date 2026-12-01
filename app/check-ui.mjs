@@ -304,30 +304,32 @@ assert(!tip.hidden, "The next tooltip should open after its own delay");
 over(document.body);
 assert(tip.hidden, "Leaving a button must dismiss its tooltip immediately");
 
-// Watch the real fold animation frame by frame, not just its settled endpoints.
+// Watch the real fold animation frame by frame, not just its settled endpoints: the record rises into the
+// middle of the bar, fading all the way, and nothing of it is left there.
 const rect = (node) => node.getBoundingClientRect();
 const record = $("record-button");
-const mark = $("bar-record");
 record.click();
 const start = performance.now();
-let handoffs = 0;
+let folding = { top: Infinity, opacity: 2 };
+let frames = 0;
 while (performance.now() - start < 550) {
   await new Promise(requestAnimationFrame);
-  if (+getComputedStyle(record).opacity > 0.01 && +getComputedStyle(mark).opacity > 0.01) {
-    handoffs += 1;
-    const a = rect(record);
-    const b = rect(mark.firstChild);
-    assert(["x", "y", "width", "height"].every((key) => Math.abs(a[key] - b[key]) < 0.5), "The large record must reach the small mark before they crossfade");
-  }
+  const now = { top: rect(record).top, opacity: +getComputedStyle(record).opacity };
+  assert(now.top <= folding.top + 0.5 && now.opacity <= folding.opacity + 0.001, "A folding record only rises and fades");
+  if (now.opacity < folding.opacity) frames += 1;
+  folding = now;
 }
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) assert(handoffs > 0, "The animated fold should exercise the handoff");
-mark.click();
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) assert(frames > 2, "The animated fold should fade over several frames");
+assert(folding.opacity < 0.01 && getComputedStyle($("record-frame")).visibility === "hidden", "A folded record leaves nothing in the bar");
+assert(!document.querySelector("[data-bar-record]"), "The bar keeps no small copy of the logo");
+// The switch's conversation half, while the conversation shows, brings it back.
+document.querySelector('[data-face-button="conversation"]').click();
 await wait(650);
 const entry = rect($("expand"));
 const disc = rect(record);
 assert(Math.abs(entry.right - disc.right) < 0.5 && Math.abs(entry.bottom - disc.bottom) < 0.5, "The expand button belongs at the record square's bottom-right, not on the disc");
 assert($("expand").tabIndex === 0, "The expand button should be reachable by keyboard while the record is open");
-for (const name of ["record-button", "bar-record", "expand", "pin", "immersive"]) {
+for (const name of ["record-button", "expand", "pin", "immersive"]) {
   assert($(name).getAttribute("aria-label"), `${name} should keep its accessible name`);
   over($(name));
   await wait(700);

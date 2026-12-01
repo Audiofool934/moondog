@@ -131,7 +131,7 @@ The sidebar, the record, now playing and Up next stay where they are on both fac
 This is not a wall-first or collection-first app like Roon: the flip raises the library to the conversation's level, and no higher.
 
 - [x] Add the flip: a two-icon switch centered in the title bar over the room, and ⌥⌘L, turn the room between the conversation and the library and back.
-  The folded record docks just before the switch (owner's choice, 2026-11-30).
+  A folded record fades out into the bar and leaves no mark there; the switch holds the middle alone (owner's choice, 2026-11-30).
   The sidebar's tabs keep switching only the sidebar.
   The window opens on the face the listener left.
   With reduced motion the room fades instead of turning.

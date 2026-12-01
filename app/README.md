@@ -57,7 +57,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A glide (the round button, a request mark) takes it straight from its size where the glide starts to its size where the glide ends.
   The room above the first words is what the record takes at the top of the conversation, so it changes when the conversation does, never while you scroll, and the words never move under your hand.
   Its dots are drawn at the size the window shows, on the screen's pixels, so a smaller record never shimmers with moiré.
-  A click on the record, or `⌥⌘R`, folds it into a small mark in the middle of the title bar and keeps it there; a click on the mark opens it and returns home under it.
+  A click on the record, or `⌥⌘R`, folds it up into the title bar, where it fades away; nothing of it stays there.
+  `⌥⌘R` again, or the conversation half of the switch while the conversation shows, opens it and returns home under it.
   Where the bar has no room between its controls, the title gives way first, then the mark.
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
   The full-window view can shrink to a small square; the pin turns upright and solid when it keeps the window on top.
