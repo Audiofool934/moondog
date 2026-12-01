@@ -120,6 +120,11 @@ If it changes between steps, a provider's prompt cache cannot reuse the history 
 A millisecond timestamp in that context changed it on every step.
 The context is now byte-stable within a turn unless the state really changed, the clock changes at most once an hour, and recalled conversation turns are clipped instead of carrying replies of up to 20,000 characters.
 
+The runtime also builds the playback instructions from the tools available for this request.
+When the listener switches services during a reply, the next model request gets the new tools and their instructions together.
+A connected Spotify account still offers its library and playlist tools when another service plays the music.
+An Apple Music or NetEase session with no Spotify connection omits the Spotify instructions.
+
 ## What the layers cannot know
 
 The dark side of the moon applies to every layer.
@@ -164,7 +169,7 @@ One fictional listener and one model is not proof of stable quality.
 
 These are the next steps in order of leverage.
 
-1. **Service rule packs.** About half of the system prompt is Spotify-specific and loads in Apple Music and NetEase sessions too, followed by an instruction to ignore it. Split the prompt into a service-neutral core and a pack per service on the existing session section, and move each one-off incident rule into a playback eval scenario before deleting it.
+1. **Playback evaluations.** Cover each service-specific incident with a playback scenario before simplifying its remaining instructions.
 2. **Outcome signals.** Partly built on 2026-11-29. A song that Moondog started and that changed within 30 seconds is a skip; a song played to its end is a completion. The desktop window's Spotify and NetEase reads now record these as outcomes of Moondog's suggestions, never as dislikes, and a candidate's `suggested_before` carries them. The listener's own Music app plays record their skips in the listening history. Moondog's own player records them for the tracks it makes ([music decentralization](MUSIC_DECENTRALIZATION.md)). Still open: Apple Music songs in Moondog's own player, which reports no end or skip for catalog songs, and the terminal, which does not read the Spotify player.
 3. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
 4. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.

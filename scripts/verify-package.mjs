@@ -61,7 +61,8 @@ const maximumUnpackedBytes = 5_320_000;
 // The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
 // The terminal host and the desktop share one Library name matcher.
 // Three shared core modules track and validate the listening moment.
-const maximumEntries = 190;
+// The runtime selects playback instructions from one service rule module.
+const maximumEntries = 191;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

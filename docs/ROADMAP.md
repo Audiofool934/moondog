@@ -165,7 +165,7 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
 ## Next
 
 - [ ] Judge a build on the owner's real archive, and fresh fictional builds with more than one model, with the per-artist trajectory now in the profile dossier.
-- [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: service rule packs, outcome signals, an open descriptor layer, and a taste eval.
+- [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: playback evaluations, outcome signals, an open descriptor layer, and a taste eval.
 - [ ] Add a type boundary at the profile edge, for listening measures, evidence rows, and tool results that reach the agent runtime, without a repository-wide TypeScript migration.
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
 - [ ] Show what each import changed: the dates it covers, when it arrived, and which plays were new, duplicate, or richer replacements.
