@@ -50,16 +50,16 @@ async function until(fn, label) {
   }
   throw new Error(`Timed out waiting for ${label}.\n${log}`);
 }
-function cdp(method, params = {}) {
+function cdp(method, params = {}, timeoutMs = 10_000) {
   const id = ++sequence;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, 10_000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     socket.send(JSON.stringify({ id, method, params }));
   });
 }
-async function evaluate(expression) {
-  const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+async function evaluate(expression, timeoutMs) {
+  const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result?.value;
 }
@@ -104,7 +104,9 @@ try {
   });
   await cdp("Runtime.enable");
   // The sheet is opened only after the real utility process has returned first-run state.
-  await until(() => evaluate('Boolean(document.querySelector(".sheet:not([hidden]) .sheet-card.asking"))'), "the core's first-run screen");
+  // A cold AppImage can expose its debugger before the renderer answers its first DOM read.
+  await until(() => evaluate('Boolean(document.querySelector(".sheet:not([hidden]) .sheet-card.asking"))',
+    Math.max(1, deadline - Date.now())), "the core's first-run screen");
   assert.equal(await evaluate("typeof window.moondogApp.version"), "function", "The sandboxed preload must load");
   const { data: firstRun } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-first-run.png`), Buffer.from(firstRun, "base64"));
