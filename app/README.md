@@ -90,7 +90,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
   The name stays in your words, and Moondog reads what it holds as it stands now, for each reply in that conversation, and can rename a playlist, take songs out or reorder it when you ask.
   In a sent message, a playlist's name opens it.
-- Writing from an open playlist starts a new conversation about it.
+- Writing from the Library continues the conversation you already have open.
+  The first line of the message names what you were looking at.
+  Click it to return to that playlist, album, artist, folder, search or Library overview.
 - A message sent while Moondog answers waits above the composer and goes when the reply ends, the first one first, as in the terminal's queue; up to 30 wait in a conversation.
   The reply goes on: Enter never stops it. Stopping a reply lets the next waiting message go; after a reply that failed, the rest wait until the next reply that ends.
   Up in an empty composer takes the last waiting message back to be changed, a click on one takes that one back, and the mark at its right, shown under the pointer, drops it.
@@ -162,7 +164,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A playlist, an album or an artist opens one level down, as wide as the face, with a back arrow and Escape to go up; the face comes back where you left it.
   Its rows show each song's album when there is room, a play mark on the number under the pointer, and moving bars on the song that plays; an album names its artist, and the name opens that artist.
   Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
-  Sending a message from the library turns the room to the conversation.
+  A short action confirmation appears above the composer while you browse.
+  Click the confirmation to open the exchange.
+  A longer reply or a question answered in words opens the conversation as it arrives.
 - The library is also the sidebar's second view: Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
   Its `+` makes a playlist or a folder, or imports a playlist from a Spotify, Apple Music, NetEase Music or QQ Music link; the window shows what it read and asks before it keeps the copy, and whether it should shape your taste.
   The sidebar's tabs switch only the sidebar; a click on a playlist turns the room to the library and opens it there, and its `⋯` button or a right-click opens its menu.

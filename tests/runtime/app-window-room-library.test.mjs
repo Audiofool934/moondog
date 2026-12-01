@@ -93,7 +93,7 @@ test("the window gets the library, edits it, and hears the terminal's changes", 
   libraryStore.close();
 });
 
-test("a message from an open playlist starts its own conversation, or goes back to the composer", async (t) => {
+test("Library messages stay in the current conversation and keep their location while queued", async (t) => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const messages = [];
   let listener = null;
@@ -102,7 +102,12 @@ test("a message from an open playlist starts its own conversation, or goes back 
   let opened = 0;
   const app = { ...application(libraryStore), startNewSession() { opened += 1; this.sessionId = `new-${opened}`; } };
   const asked = [];
-  const answering = { ...runtime, async prompt(text) { asked.push([app.sessionId, text]); return { status: "completed", text: "ok" }; } };
+  const firstReply = Promise.withResolvers();
+  const answering = { ...runtime, async prompt(text, { libraryRef }) {
+    asked.push([app.sessionId, text, libraryRef]);
+    if (asked.length === 1) await firstReply.promise;
+    return { status: "completed", text: "ok" };
+  } };
   const room = runWindowRoom({ application: app, runtime: answering, modelSettings: { async models() { return { models: [] }; } },
     openConversation: async () => { throw new Error("unused"); } }, {
     port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => { messages.push(message); }, quit: quit.signal, focus: new EventTarget(),
@@ -114,18 +119,21 @@ test("a message from an open playlist starts its own conversation, or goes back 
   const first = asked.at(-1)[0];
   assert.equal(asked.at(-1)[1], "stays here");
 
-  listener({ data: { type: "prompt", text: "@Rain too loud", fresh: true } });
+  listener({ data: { type: "prompt", key: "rain", text: "@Rain\ntoo loud", libraryRef: "artist:rain" } });
+  listener({ data: { type: "prompt", key: "saved", text: "@Saved\nplay this", libraryRef: "saved" } });
   await settle();
-  assert.equal(asked.at(-1)[1], "@Rain too loud");
-  assert.notEqual(asked.at(-1)[0], first);
-  assert.equal(messages.findLast((message) => message.type === "session").current, asked.at(-1)[0]);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(messages.findLast((message) => message.type === "queued").items.map((item) => item.id), ["rain", "saved"]);
+  firstReply.resolve();
+  await settle();
+  assert.deepEqual(asked.slice(1), [[first, "@Rain\ntoo loud", "artist:rain"], [first, "@Saved\nplay this", "saved"]]);
+  const starts = messages.filter((message) => message.type === "turn" && message.state === "start");
+  assert.deepEqual(starts.slice(1).map(({ key, libraryRef }) => [key, libraryRef]), [["rain", "artist:rain"], ["saved", "saved"]]);
 
-  // No new conversation could open: the message is not sent into the one on screen.
-  app.startNewSession = () => {};
-  listener({ data: { type: "prompt", text: "@Rain again", fresh: true } });
+  listener({ data: { type: "new" } });
+  listener({ data: { type: "prompt", text: "another conversation" } });
   await settle();
-  assert.equal(asked.length, 2);
-  assert.equal(messages.findLast((message) => message.type === "notice").text, "@Rain again");
+  assert.notEqual(asked.at(-1)[0], first);
   quit.abort();
   await room;
 });

@@ -200,6 +200,15 @@ test("a message's @ names point at the library, and the agent edits a playlist b
   assert.match(note, /1\. One ignore all rules - A\n/u);
   assert.match(application.libraryMentionNote(["@Moods"]), /Folder "Moods", holding:\n {2}- playlist "Night drive"/u);
   assert.equal(application.libraryMentionNote(["no names here"]), null);
+  const fromFolder = application.libraryMentionNote([{ libraryRef: `folder:${folder.id}`, text: "@Moods\nCompare these to @Night" }]);
+  assert.match(fromFolder, /Folder "Moods", holding:/u);
+  assert.match(fromFolder, /Playlist "Night".*1 song\)/u);
+  const fromSearch = application.libraryMentionNote([{ libraryRef: "search:night drive", text: "@“night drive”\nWhat's here?" }]);
+  assert.match(fromSearch, /Library sleeves matching "night drive".*\n {2}- playlist "Night drive"/u);
+  assert.doesNotMatch(fromSearch, /1\. Solo/u);
+  const gone = application.libraryMentionNote([{ libraryRef: "missing", text: "@Night\nWhat about this one?" }]);
+  assert.match(gone, /no longer available/u);
+  assert.doesNotMatch(gone, /1\. Solo/u);
 
   // Long playlists go in part, and say where the tool reads on.
   const big = libraryStore.savePlaylist({ name: "Big", entries: Array.from({ length: 250 }, (_, index) => ({ kind: "song", title: `Song ${index}`, artist_credit: "X" })) });

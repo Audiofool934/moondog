@@ -190,7 +190,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         .map((turn) => ({ ...turn, entry: entry.entry_id }))).slice(-80)
       : application.currentConversationTurns?.({ limit: 80 }) ?? [];
     const turns = saved.filter((entry) => entry.role === "user" || entry.role === "assistant")
-      .map((entry) => ({ role: entry.role, text: entry.text, ...(entry.entry ? { entry: entry.entry } : {}) }));
+      .map((entry) => ({ role: entry.role, text: entry.text, ...(entry.libraryRef ? { libraryRef: entry.libraryRef } : {}), ...(entry.entry ? { entry: entry.entry } : {}) }));
     const live = liveOf(slot);
     if (live) {
       const last = turns.findLastIndex((entry) => entry.role === "user");
@@ -669,7 +669,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // A message joins its conversation's queue. Past the limit the window gets it back for its composer.
   function enqueue(session, item, { first = false } = {}) {
     const waiting = queuedOf(session);
-    if (!first && waiting.length >= QUEUE_LIMIT) return send({ type: "notice", code: "message_busy", text: item.text, session });
+    if (!first && waiting.length >= QUEUE_LIMIT) return send({ type: "notice", code: "message_busy", text: item.text, session, ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
     setQueued(session, first ? [item, ...waiting] : [...waiting, item]);
     sendQueued(session);
   }
@@ -681,15 +681,16 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     if (!next) return;
     setQueued(session, rest);
     sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true });
+    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef });
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
   // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false } = {}) {
+  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
-    const item = { id: key ?? randomUUID(), text, images };
+    const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
+    const item = { id: key ?? randomUUID(), text, images, ...location };
     // One reply at a time in a conversation. A message sent while it answers, here or in the terminal,
     // or while an earlier message waits to start, waits its turn in the queue.
     if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) return enqueue(session, item);
@@ -703,7 +704,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         slot.waiting = false;
         // A message that already waited in the queue goes back to its front; the window no longer holds it.
         if (!closed && waited) enqueue(session, item, { first: true });
-        else if (!closed) send({ type: "notice", code: "message_busy", text, session });
+        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(item.libraryRef ? { key: item.id, ...location } : {}) });
         return;
       }
     }
@@ -712,8 +713,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     const settled = Promise.withResolvers();
     let failed = false;
     slot.turn = { id, settled: settled.promise };
-    slot.live = { id, user: text, text: "", activity: [] };
-    send({ type: "turn", session, id, state: "start", text, ...(waited ? { queued: item.id } : {}) });
+    slot.live = { id, user: text, text: "", activity: [], ...location };
+    send({ type: "turn", session, id, state: "start", text, ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
     sendSessions();
     const unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
       if (event.type === "tool_execution_start") {
@@ -731,6 +732,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     }) ?? (() => {});
     try {
       const result = await slot.runtime.prompt(text, {
+        ...location,
         ...(images.length ? { images } : {}),
         // The conversation keeps the words with each image's stand-in or description, so the saved
         // turn matches this live one by that text.
@@ -1095,7 +1097,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   }
   // Edit, from the window: as /rewind in the terminal, the message and everything after it leave this
   // conversation, and the changed words go in its place as a new message. The window already shows them.
-  async function edit(entryId, text) {
+  async function edit(entryId, text, libraryRef) {
     const slot = current;
     if (!entryId || !text.trim()) return;
     if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
@@ -1109,7 +1111,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       send({ type: "notice", code: "rewind_failed", message: errorText(error) });
       return sendSession(slot);
     }
-    await prompt(text);
+    await prompt(text, [], { libraryRef });
   }
   // Branch, from a reply: a new conversation goes on from it with everything up to it, and the original
   // stays among the conversations. The terminal follows, as it does a conversation opened here.
@@ -1328,13 +1330,9 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     ...libraryHandlers,
     prompt: async (data) => {
       const text = String(data.text ?? "");
-      // A message from an open playlist starts its own conversation. If none can open, it goes back to the composer.
-      if (data.fresh === true) {
-        const left = sessionOf(current);
-        await openSession(null);
-        if (sessionOf(current) === left) { send({ type: "notice", code: "message_busy", text }); return sendSession(current); }
-      }
-      return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], { key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null });
+      return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {
+        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef,
+      });
     },
     // A waiting message leaves the queue: dropped, or taken back into the composer. One that started
     // meanwhile stays sent, and the window draws the queue as it is.
@@ -1344,12 +1342,12 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       const taken = waiting.find((item) => item.id === String(data.id ?? ""));
       if (taken) setQueued(session, waiting.filter((item) => item !== taken));
       sendQueued(session);
-      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text });
+      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text, ...(taken.libraryRef ? { libraryRef: taken.libraryRef } : {}) });
     },
     cancel: () => { if (current.turn) current.runtime.abort?.(); },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
-    edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? "")),
+    edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
     branch: (data) => branch(String(data.entry ?? "")),
     control: (data) => control(String(data.action ?? ""), data.via, data.positionMs, data.ahead),
     "up-next-proposals": (data) => proposeUpNext(data),

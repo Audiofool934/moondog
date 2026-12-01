@@ -134,7 +134,7 @@ img { -webkit-user-drag: none; }
 /* With the player folded away, the song and its two most used controls stay in reach at the end
    of the bar; the song itself opens the player. */
 .mini { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-end: 10px; animation: rise var(--enter) var(--out) both; }
-.mini-song { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(260px, 26vw); height: 28px; padding: 0 10px 0 4px; border-radius: var(--r-2);
+.mini-song { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(260px, 26vw, var(--mini-song-space, 260px)); height: 28px; padding: 0 10px 0 4px; border-radius: var(--r-2);
   color: var(--text-2); font-size: var(--t-small); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .mini-song:hover { background: var(--hover); color: var(--text); transition: none; }
 .mini-song img { width: 20px; height: 20px; border-radius: 3px; object-fit: cover; flex: none; box-shadow: var(--edge); }
@@ -730,6 +730,10 @@ img { -webkit-user-drag: none; }
 
 /* ── The composer ─────────────────────────────────────────────────────────────────────────── */
 .composer { position: relative; flex: none; padding: 4px 44px 18px; }
+.library-reply { display: block; width: 100%; max-width: var(--column); margin: 0 auto 6px; padding: 3px 16px;
+  text-align: start; font-size: var(--t-small); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-reply[hidden] { display: none; }
+.library-reply:hover { color: var(--text); }
 /* Images waiting for the next message sit just above the field, their left edge where its words begin.
    Each takes off with a mark just outside its top right corner, shown while the pointer is on it. */
 .attachments { max-width: var(--column); margin: 0 auto 8px; padding: 8px 16px 0; display: flex; flex-wrap: wrap; gap: 14px; }

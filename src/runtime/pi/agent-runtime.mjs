@@ -6675,11 +6675,12 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Find playlists in the listener's own library on this Mac by words of their name, or list the newest ones without words. Saved is the built-in playlist of single songs and made tracks they kept. Each playlist says how many entries it holds and how many of them Moondog made. With playlist_id, it reads that playlist's entries in order, 200 at a time; offset reads on.",
+          "Browse the listener's own library. By default find playlists by name, or list the newest. Saved holds the individual tracks they kept. Set group to albums or artists for those shelves, 20 at a time. With playlist_id from a shelf or a Library message, read its songs in order, 200 at a time. Use offset to read the next page.",
         parameters: Type.Object(
           {
             query: Type.Optional(Type.String({ maxLength: 120 })),
-            playlist_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+            group: Type.Optional(Type.Union([Type.Literal("playlists"), Type.Literal("albums"), Type.Literal("artists")])),
+            playlist_id: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
             offset: Type.Optional(Type.Integer({ minimum: 0 })),
           },
           { additionalProperties: false },
@@ -6692,6 +6693,9 @@ function createToolFactories(
               return { playlist: { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name, origin: playlist.origin,
                 entries: playlist.entries.slice(parameters.offset ?? 0, (parameters.offset ?? 0) + 200).map((entry) => ({ title: entry.title, artist: entry.artist_credit, ...(entry.kind === "made" ? { made_by_moondog: true } : {}) })),
                 offset: parameters.offset ?? 0, total: playlist.entries.length } };
+            }
+            if (parameters.group === "albums" || parameters.group === "artists") {
+              return application.findLibraryShelves(parameters.group, parameters.query, parameters.offset);
             }
             return { playlists: application.findLibraryPlaylists(parameters.query ?? "") };
           },
@@ -6799,7 +6803,7 @@ function createToolFactories(
           "Play a playlist from the listener's own library, by its id from moondog_collection_list, on the music service they chose. It is the listener's own music, so say its name and let it play; don't describe it as Moondog's pick. With Apple Music, songs and Moondog's tracks play in one queue in Moondog's player. With Spotify or NetEase its songs play there, and left_out_made says how many of Moondog's tracks in it could not play there. not_found counts songs no service found.",
         parameters: Type.Object(
           {
-            playlist_id: Type.String({ minLength: 1, maxLength: 128 }),
+            playlist_id: Type.String({ minLength: 1, maxLength: 2048 }),
             shuffle: Type.Optional(Type.Boolean()),
           },
           { additionalProperties: false },
@@ -8354,8 +8358,12 @@ export class PiAgentRuntime {
     this.#refreshSurface();
     this.loopSurfaceVersion = this.surfaceVersion;
     this.onAirTurn = isOnAirRequest(text);
-    // What this conversation's messages name with @, read fresh for this reply.
-    this.libraryNote = this.application?.libraryMentionNote?.([...this.agent.state.messages.filter((message) => message.role === "user").map(extractMessageText), text]) ?? null;
+    // Read exact library locations from the local journal. The visible words still travel with the conversation.
+    this.libraryNote = null;
+    if (this.application?.libraryReady?.() && (text.includes("@") || this.agent.state.messages.some((message) => message.role === "user" && extractMessageText(message).includes("@")))) {
+      const history = this.application.currentConversationTurns({ limit: 80 }).filter((message) => message.role === "user");
+      this.libraryNote = this.application.libraryMentionNote([...history, { text, libraryRef: callbacks.libraryRef }]);
+    }
     const sessionUpdate = this.#sessionUpdate(this.agent.state.messages);
     if (sessionUpdate.length) this.agent.state.messages = [...this.agent.state.messages, ...sessionUpdate];
     const historyStartIndex = this.agent.state.messages.length;
@@ -8614,7 +8622,7 @@ export class PiAgentRuntime {
     let ownEntryId = null;
     let ownSessionId = null;
     try {
-      ownEntryId = this.application.beginConversationEntry?.(text) ?? null;
+      ownEntryId = this.application.beginConversationEntry?.(text, callbacks.libraryRef) ?? null;
       if (ownEntryId && this.nameConversations) {
         try { ownSessionId = this.application.ensureMemorySession?.()?.session_id ?? null; } catch { /* The conversation keeps its first message as its name. */ }
       }

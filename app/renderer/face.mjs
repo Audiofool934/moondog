@@ -5,12 +5,13 @@
 // without typing and without the sidebar: every sleeve opens, plays from its own button, is renamed, moved and
 // deleted from its menu, the + makes a playlist or a folder or reads a link, and the arrow keys walk the grid.
 import { primaryModifier } from "./platform.mjs";
+import { matchLibraryNames } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 
 const SEARCH_WAIT_MS = 140;
 
-export function createFace({ root, state, send, t, menuPoint, open, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -19,6 +20,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
   const finder = make("label", "face-find");
   const search = make("input", "face-search");
   search.type = "search";
+  search.maxLength = 200;
   search.spellcheck = false;
   finder.append(icon("search", "icon face-search-mark"), search);
   const add = make("button", "tool face-add");
@@ -40,6 +42,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
   let field = null;
   search.addEventListener("input", () => {
     query = search.value.replace(/\s+/gu, " ").trim();
+    onLocationChange();
     clearTimeout(searchTimer);
     if (!query) { found = { query: "", entries: [] }; render(); return; }
     render();
@@ -59,21 +62,24 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
   scroller.addEventListener("scroll", () => { if (shown) scrolled = scroller.scrollTop; }, { passive: true });
 
   const collection = () => state.collection ?? { songs: 0, albums: [], artists: [], made: { count: 0 } };
-  const folded = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
-  const matches = (...texts) => { const wanted = folded(query); return !wanted || texts.some((text) => folded(text).includes(wanted)); };
   const first = () => sections.querySelector(".tile-open, .shelf-open");
   const songsLine = (count) => (count === 1 ? t()("oneEntry") : t()("entries", { count }));
 
   function startNew(kind, parentId) {
     if (query) { search.value = ""; query = ""; found = { query: "", entries: [] }; }
     folderId = parentId;
+    onLocationChange();
     draft = { kind, parentId };
     field = null;
     render();
     scroller.scrollTop = 0;
   }
   function stepInto(id) {
+    clearTimeout(searchTimer);
+    query = search.value = "";
+    found = { query: "", entries: [] };
     folderId = id;
+    onLocationChange();
     draft = null;
     field = null;
     render();
@@ -218,7 +224,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
   const gatheredTile = (props) => tile({ plays: true, onOpen: () => open(props.key), onPlay: () => actions.play(props.key),
     onMenu: (event) => actions.playlistMenu({ id: props.key }, event, { gathered: true }), ...props });
 
-  function playlistTiles() {
+  function playlistTiles(matches) {
     const { playlists } = library();
     // A search looks through every folder; folders themselves don't show.
     if (query) return playlists.filter((playlist) => matches(playlist.saved ? t()("saved") : playlist.name)).map(playlistTile);
@@ -289,11 +295,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
     const folder = folderId ? actions.folderOf(folderId) : null;
     if (folderId && !folder) folderId = null;
     const { albums, artists } = collection();
+    const matches = matchLibraryNames(query);
     const wanted = [];
     if (folder && !query) {
       // A folder shows only what it holds.
       const node = make("section", "face-section");
-      const held = playlistTiles();
+      const held = playlistTiles(matches);
       const list = make("div", "tiles");
       reconcile(list, held);
       node.append(folderHead(folder), held.length ? list : make("p", "face-note", t()("playlistEmpty")));
@@ -302,7 +309,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
       const songs = songRows();
       wanted.push(
         query ? section(t()("faceSongs"), songs, "shelf-tracks face-songs") : null,
-        section(t()("facePlaylists"), playlistTiles()),
+        section(t()("facePlaylists"), playlistTiles(matches)),
         section(t()("faceAlbums"), albums.filter((album) => matches(album.name, album.artist))
           .map((album) => gatheredTile({ key: album.id, cover: coverUrl(album.cover), glyph: "record", title: album.name, sub: album.artist }))),
         section(t()("faceArtists"), artists.filter((artist) => matches(artist.name))
@@ -322,6 +329,15 @@ export function createFace({ root, state, send, t, menuPoint, open, onExport = (
 
   return {
     render,
+    get location() {
+      if (query) return { ref: `search:${query}`, label: `“${query}”` };
+      const folder = folderId && actions.folderOf(folderId);
+      return folder ? { ref: `folder:${folder.id}`, label: folder.name } : { ref: "library", label: t()("library") };
+    },
+    showLocation(ref) {
+      stepInto(ref.startsWith("folder:") ? ref.slice(7) : null);
+      if (ref.startsWith("search:")) { search.value = ref.slice(7); search.dispatchEvent(new Event("input")); }
+    },
     // Something new, named on a tile at the top level or in the folder that shows.
     startNew(kind) { startNew(kind, kind === "playlist" ? null : folderId); },
     found(data) { if (data.query === query) { found = { query: data.query, entries: data.entries ?? [] }; render(); } },

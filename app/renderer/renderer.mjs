@@ -78,6 +78,7 @@ const library = createLibrary({ root: $("library"), state, send, t: tr, open: (i
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
+  onLocationChange: () => renderPlaceholder(),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste() });
@@ -211,12 +212,13 @@ let flipping = null;
 // The room turns about its upright axis, the face going away and the other coming round; with reduced motion it fades.
 async function flip(to, { focus = true } = {}) {
   if (to === "library" && !libraryFace()) return;
+  if (to === "conversation") clearLibraryReply();
+  const mine = flipping = {};
   if (state.taste) closeTaste({ quiet: true });
   if (state.face === to) { renderShelf(); if (focus) focusFace(); return; }
   const turn = !reduced.matches;
   const nodes = () => [...room.querySelectorAll(":scope > .frame, :scope > .face, :scope > .shelf")].filter((node) => !node.hidden && node.offsetParent);
   const going = nodes();
-  const mine = flipping = {};
   if (going.length) {
     await Promise.all(going.map((node) => node.animate(turn
       ? [{ transform: "perspective(1800px) rotateY(0deg)", opacity: 1 }, { transform: "perspective(1800px) rotateY(-90deg)", opacity: 0.2 }]
@@ -274,16 +276,29 @@ function closePlaylist({ focus = true } = {}) {
   renderShelf();
   if (focus) focusFace();
 }
-// The name a message from the open playlist goes by, as the sidebar shows it. Only a playlist of the listener's own
-// has one; an album, artist or search is not in the library by a name.
-function shelfName() {
-  if (!state.shelf || state.face !== "library" || /^(album|artist|search):|^made$/u.test(state.shelf.id)) return null;
-  const open = state.shelf.playlist ?? state.library.playlists.find((each) => each.id === state.shelf.id);
-  return open ? (open.saved ? t("saved") : open.name) : null;
+// Capture the location when the listener sends. The name is visible in the message, the id remains
+// exact if two items share a name or the listener browses elsewhere while this message waits.
+function libraryLocation() {
+  if (state.face !== "library" || state.taste) return null;
+  if (!state.shelf) return face.location;
+  const { id, playlist } = state.shelf;
+  if (id === "made") return { ref: id, label: t("madeByMoondog") };
+  if (id.startsWith("search:")) return { ref: id, label: `“${id.slice(7)}”` };
+  const open = playlist ?? state.library.playlists.find((each) => each.id === id)
+    ?? state.collection?.albums?.find((each) => each.id === id) ?? state.collection?.artists?.find((each) => each.id === id);
+  if (!open) return null;
+  const label = open.saved ? t("saved") : [open.name, open.artist].filter(Boolean).join(" · ");
+  return { ref: id, label };
+}
+function openLibraryRef(ref) {
+  if (ref !== "library" && !ref.startsWith("folder:") && !ref.startsWith("search:")) return openPlaylist(ref);
+  closePlaylist({ focus: false });
+  face.showLocation(ref);
+  void flip("library");
 }
 function renderPlaceholder() {
-  const about = shelfName();
-  input.placeholder = about ? t("askAbout", { name: about }) : t("placeholder");
+  const where = libraryLocation();
+  input.placeholder = where ? t("askAbout", { name: where.label }) : t("placeholder");
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
@@ -298,6 +313,7 @@ function renderShelf() {
 // The taste page opens in the room as a playlist does, and asks the core for the profile each time it opens.
 // Opened from anywhere but its own view, it turns the sidebar to the taste view first, so the two show together.
 function openTaste({ fromView = false } = {}) {
+  clearLibraryReply();
   if (!fromView && state.libraryReady === true && !views.showing("taste")) { views.show("taste"); if (state.taste) return; }
   if (!state.taste) { state.taste = {}; taste.reset(); }
   send({ type: "taste" });
@@ -371,7 +387,7 @@ const KINDS = [
   [/^moondog_netease_now_playing$/u, "status"],
   [/^moondog_listening_now$/u, "status"],
   [/^moondog_collection_play$/u, "play"],
-  [/^moondog_collection_(?:save|edit)$/u, "keep"],
+  [/^moondog_collection_(?:save|edit|import|export)$/u, "keep"],
   [/^moondog_collection_list$/u, "shelf"],
   [/^moondog_music_app_control$/u, (args) => ({ pause: "pause", next: "skip", previous: "skip" })[args?.action] ?? "play"],
   [/^moondog_(?:memory_|taste_choice$)/u, "memory"],
@@ -410,6 +426,35 @@ function playedLine(turn) {
   line.append(make("strong", "", target.title));
   if (target.artist_credit) line.append(make("span", "", target.artist_credit));
   return line;
+}
+
+// Only a reply requested on this face can turn the room. Leaving it hands that choice back
+// to the listener, including for requests still waiting in the conversation's queue.
+const libraryRequests = new Set();
+let libraryTurn = null;
+const replyLine = $("library-reply");
+function clearLibraryReply() {
+  libraryRequests.clear();
+  libraryTurn = null;
+  replyLine.hidden = true;
+}
+replyLine.addEventListener("click", () => void flip("conversation"));
+const actionSteps = new Set(["play", "pause", "skip", "queue", "keep", "make", "previews", "move"]);
+function renderLibraryReply() {
+  if (!libraryTurn || state.face !== "library" || state.taste) return;
+  const index = state.turns.findIndex((each) => each.id === libraryTurn);
+  const turn = state.turns[index];
+  if (!turn) { replyLine.hidden = true; return; }
+  const answer = nodes[index]?.node.parts?.text;
+  const words = answer?.textContent.trim() || stepOf(turn) || playedTarget(turn)?.title || "";
+  if (replyLine.textContent !== words) replyLine.textContent = words;
+  replyLine.hidden = !words;
+  const acted = playedTarget(turn) || turn.activity?.some((call) => call.state === "done" && actionSteps.has(kindOf(call.tool, call.args)));
+  // A paragraph can sit above the field. An explanation, list, table or answer too wide for
+  // this window needs the conversation. Use the actual reply and the space the listener has.
+  const needsRoom = turn.text && (answer?.children.length > 1 || answer?.querySelector("ul, ol, table, pre, blockquote, h1, h2, h3, a")
+    || replyLine.scrollWidth > replyLine.clientWidth + 1);
+  if (needsRoom || (!turn.streaming && (!acted || turn.failed || !words))) void flip("conversation", { focus: false });
 }
 
 // Streaming words redraw block by block: finished paragraphs stay as they are, only the growing one is redrawn.
@@ -586,10 +631,11 @@ function editMessage(node) {
     close();
     if (index < 0) return;
     // The new words show at once in the old one's place; the core's start of the turn adopts them.
-    state.turns.splice(index, state.turns.length - index, { role: "user", text, pending: true });
+    const libraryRef = headerOf(text) === headerOf(turn.text) ? turn.libraryRef : null;
+    state.turns.splice(index, state.turns.length - index, { role: "user", text, pending: true, libraryRef });
     rest();
     renderConversation();
-    send({ type: "edit", entry: turn.entry, text });
+    send({ type: "edit", entry: turn.entry, text, libraryRef });
     input.focus();
   };
   cancel.addEventListener("click", () => { close(); input.focus(); });
@@ -604,10 +650,10 @@ const previousUser = (index) => state.turns.slice(0, index).findLast((entry) => 
 function retry(index) {
   const text = previousUser(index);
   if (!text || state.streaming) return;
-  state.turns.splice(index - 1, 2);
+  const [asked] = state.turns.splice(index - 1, 2);
   rest();
   renderConversation();
-  submitText(text);
+  submitText(text, [], asked?.libraryRef);
 }
 
 const scroller = $("scroll");
@@ -724,12 +770,20 @@ function placeTitle() {
   const name = $("title");
   const start = $("new").getBoundingClientRect().right;
   const first = [...$("mini").parentElement.children].find((node) => !node.hidden);
-  const end = (first ? first.getBoundingClientRect().left : host.right) - 12;
   const middle = host.left + host.width / 2;
-  // With the library beside the conversation, the switch between the two faces holds the middle; the title stops
-  // short of it, and where the middle has no room the switch steps aside.
+  // The song title can give up some text to keep the switch within reach. Measure from the
+  // song button's right edge, which stays put as its label grows or shrinks.
   const switcher = $("flip");
   const across = switcher.hidden ? 0 : switcher.offsetWidth / 2;
+  if (first === $("mini")) {
+    const song = $("mini-open");
+    const space = Math.max(34, Math.floor(song.getBoundingClientRect().right - middle - across - 12));
+    song.style.setProperty("--mini-song-space", across ? `${space}px` : "260px");
+    const label = $("mini-song");
+    if (label.scrollWidth > label.clientWidth) song.dataset.tip = label.textContent;
+    else delete song.dataset.tip;
+  }
+  const end = (first ? first.getBoundingClientRect().left : host.right) - 12;
   const squeezed = Boolean(across) && (middle - across < start + 12 || middle + across > end);
   const stop = across && !squeezed ? middle - across - 16 : end;
   const room = Math.round(stop - start - 8);
@@ -1169,7 +1223,7 @@ function renderConversation({ redraw = false } = {}) {
   if (opened) { column.replaceChildren(); nodes = []; drawnAsks = null; chosen = null; rest(); }
   renderEmpty(!state.turns.length);
   state.turns.forEach((turn, index) => {
-    const key = turn.role === "user" ? `u|${turn.text}|${turn.images?.length ?? 0}` : `a|${turn.id ?? index}|${turn.local ? "l" : ""}`;
+    const key = turn.role === "user" ? `u|${turn.text}|${turn.libraryRef ?? ""}|${turn.images?.length ?? 0}` : `a|${turn.id ?? index}|${turn.local ? "l" : ""}`;
     let entry = nodes[index];
     if (!entry || entry.key !== key) {
       const node = turn.role === "user" ? make("div", "you") : make("div", "turn reply");
@@ -1179,7 +1233,7 @@ function renderConversation({ redraw = false } = {}) {
         for (const image of turn.images) pictures.append(imageButton(image, "you-image"));
         node.append(pictures);
       }
-      if (turn.role === "user" && turn.text) node.append(wordsOf(turn.text));
+      if (turn.role === "user" && turn.text) node.append(wordsOf(turn.text, turn.libraryRef));
       // Only what just arrived moves; a conversation opened or redrawn stays still.
       if (!opened) node.classList.add("arrive");
       if (entry) entry.node.replaceWith(node); else column.append(node);
@@ -1192,6 +1246,7 @@ function renderConversation({ redraw = false } = {}) {
   renderTurns();
   renderTitle();
   renderComposer();
+  renderLibraryReply();
 }
 const renderSoon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderConversation(); }); };
 
@@ -1359,8 +1414,17 @@ $("library-add").addEventListener("click", async (event) => {
   if (chosen?.startsWith("@")) mentions.insert(chosen.slice(1));
 });
 // A message's words, with what it names from the library in the words: a playlist opens from there.
-function wordsOf(text) {
+function headerOf(text) { return text.split("\n", 1)[0]; }
+function wordsOf(text, libraryRef) {
   const words = make("p");
+  if (libraryRef && text.startsWith("@")) {
+    const header = headerOf(text);
+    const open = make("button", "mention", header);
+    open.type = "button";
+    open.addEventListener("click", () => openLibraryRef(libraryRef));
+    words.append(open);
+    text = text.slice(header.length);
+  }
   const items = text.includes("@") ? libraryItems().sort((a, b) => b.name.length - a.name.length) : [];
   let rest = text;
   while (rest) {
@@ -1497,35 +1561,32 @@ function clearComposer() {
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = (images) => (images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })),
   attachments: images } : {});
-function submitText(text, images = [], { about = null } = {}) {
+function submitText(text, images = [], libraryRef = null) {
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
   if (!state.ready) {
     if (state.waiting || images.length) return false;
-    state.waiting = text;
-    state.turns.push({ role: "user", text, waiting: true });
+    state.waiting = { text, libraryRef };
+    state.turns.push({ role: "user", text, libraryRef, waiting: true });
     renderConversation();
     return true;
   }
-  if (state.model?.state !== "configured") {
-    state.turns.push({ role: "user", text, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
-    renderConversation();
-    return true;
-  }
-  // Written from an open playlist, it asks about that playlist in a conversation of its own; a conversation with
-  // nothing in it yet is already one.
-  const fresh = Boolean(about && state.turns.length);
-  if (fresh) state.turns = [];
-  // A message sent from the library or the taste page turns the room to the conversation to show the reply.
+  const fromLibrary = Boolean(libraryRef && state.face === "library" && !state.taste && state.model?.state === "configured");
   if (state.taste) closeTaste({ quiet: true });
-  if (state.face !== "conversation") void flip("conversation", { focus: false });
+  if (!fromLibrary && state.face !== "conversation") void flip("conversation", { focus: false });
+  if (state.model?.state !== "configured") {
+    state.turns.push({ role: "user", text, libraryRef, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
+    renderConversation();
+    return true;
+  }
   // The core names the message by this key if it has to wait in the queue.
   const key = crypto.randomUUID();
+  if (fromLibrary) libraryRequests.add(key);
   // While this conversation answers, the message waits above the composer; the core says so.
-  if (state.streaming && !fresh) { if (images.length) queuedImages.set(key, images); }
+  if (state.streaming) { if (images.length) queuedImages.set(key, images); }
   // Otherwise the words show at once; the core's start of the turn adopts them.
-  else { state.turns.push({ role: "user", text, pending: true, key, ...(fresh ? { fresh } : {}), ...imagesFor(images) }); renderConversation(); }
-  send({ type: "prompt", text, key, ...(fresh ? { fresh } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
+  else { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
+  send({ type: "prompt", text, key, ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
 // ── Messages waiting their turn ──
@@ -1535,6 +1596,7 @@ function submitText(text, images = [], { about = null } = {}) {
 const QUEUED_LIMIT = 30;
 // The pictures of each waiting message, by its key: its bubble shows them, and they go back with it.
 const queuedImages = new Map();
+let returnedLocation = null;
 const composerEmpty = () => !input.value.trim() && !attachments.length;
 function takeBack(id) {
   input.focus();
@@ -1553,7 +1615,7 @@ function renderQueued() {
     remove.type = "button";
     remove.append(icon("close"));
     name(remove, t("remove"));
-    remove.addEventListener("click", () => { queuedImages.delete(item.id); send({ type: "unqueue", id: item.id }); input.focus(); });
+    remove.addEventListener("click", () => { queuedImages.delete(item.id); libraryRequests.delete(item.id); send({ type: "unqueue", id: item.id }); input.focus(); });
     row.append(words, remove);
     return row;
   }));
@@ -1571,9 +1633,15 @@ function submit({ stop = true } = {}) {
   const command = text.match(/^\/([A-Za-z]+)$/u)?.[1];
   if (command && !COMMANDS.some((entry) => entry.name === command.toLowerCase())) { notice(t("unknownCommand", { name: command })); return; }
   rest();
-  const about = shelfName();
-  const said = about && !text.includes(`@${about}`) ? `@${about} ${text}`.trim() : text;
-  if (submitText(said, attachments, { about })) clearComposer();
+  const where = returnedLocation && headerOf(text) === `@${returnedLocation.label}` ? returnedLocation : libraryLocation();
+  let said = text;
+  if (where) {
+    const header = `@${where.label}`;
+    const tail = text.slice(header.length);
+    const body = text.startsWith(header) && (!tail || /^\s/u.test(tail)) ? tail.trimStart() : text;
+    said = body ? `${header}\n${body}` : header;
+  }
+  if (submitText(said, attachments, where?.ref)) { returnedLocation = null; clearComposer(); }
   renderComposer();
 }
 $("form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
@@ -2251,8 +2319,6 @@ function renderInspector() {
     cover.onerror = () => cover.removeAttribute("src");
     set($("mini-song"), "textContent", [now.title, now.generated ? t("madeByMoondog") : now.artists[0]].filter(Boolean).join(" · "));
     // The song reads as itself and opens the player; a tooltip gives the whole line only when it is cut off.
-    const song = $("mini-song");
-    if (song.scrollWidth > song.clientWidth) $("mini-open").dataset.tip = song.textContent; else delete $("mini-open").dataset.tip;
     set($("mini-toggle"), "hidden", Boolean(now.making));
     set($("mini-next"), "hidden", Boolean(now.making));
     if (!now.making) drawControls(now, $("mini-toggle"), $("mini-next"));
@@ -2718,16 +2784,28 @@ function receive({ data }) {
   if ((state.taste || views.showing("taste")) && ((data.type === "import" && data.stage === "done") || (data.type === "turn" && data.state !== "start"))) send({ type: "taste" });
   if (data.type === "notice") {
     // The core did not take this message. Put it back so the listener can send it again.
-    const pending = state.turns.findLastIndex((turn) => turn.pending && (!data.text || turn.text === data.text));
+    if (data.key) libraryRequests.delete(data.key);
+    const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key ? turn.key === data.key : !data.text || turn.text === data.text));
     if ((data.code === "message_busy" || data.code === "prompt") && pending >= 0) {
       const [turn] = state.turns.splice(pending, 1);
       renderConversation();
-      if (!input.value.trim()) { input.value = turn.text; renderComposer(); }
+      if (!input.value.trim()) {
+        input.value = turn.text;
+        returnedLocation = turn.libraryRef ? { ref: turn.libraryRef, label: headerOf(turn.text).slice(1) } : null;
+        renderComposer();
+      }
       // Its images go back above the composer too.
       if (turn.attachments?.length && !attachments.length) { attachments = turn.attachments; renderAttachments(); renderComposer(); }
     }
     // A message the full queue did not take had no bubble; its words go back as well.
-    else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) { input.value = data.text; renderComposer(); }
+    else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
+      input.value = data.text;
+      returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
+      const images = queuedImages.get(data.key);
+      if (images?.length && !attachments.length) { attachments = images; renderAttachments(); }
+      queuedImages.delete(data.key);
+      renderComposer();
+    }
     if (data.message) console.warn(`[moondog] ${data.code}: ${data.message}`);
     // A refused switch leaves the open conversation marked as open.
     if (data.code === "too_many_running") renderSessions();
@@ -2756,16 +2834,16 @@ function receive({ data }) {
     renderComposer();
   }
   if (data.type === "ready" || data.type === "session") {
+    if (data.current !== state.current) clearLibraryReply();
     // A message waiting for the core stays on screen until the core takes it.
-    // So does a message starting its own conversation, until that conversation's turn starts.
-    const waiting = state.turns.filter((turn) => (data.type === "ready" && turn.waiting) || (data.type === "session" && turn.pending && turn.fresh));
+    const waiting = data.type === "ready" ? state.turns.filter((turn) => turn.waiting) : [];
     state.current = data.current ?? null;
     state.turns = [...(data.transcript ?? []).map((turn) => ({ ...turn })), ...waiting];
     state.queued = data.queued ?? [];
     renderQueued();
     state.streaming = null;
     if (data.live) {
-      state.turns.push({ role: "user", text: data.live.user },
+      state.turns.push({ role: "user", text: data.live.user, libraryRef: data.live.libraryRef },
         { role: "assistant", id: data.live.id, text: data.live.text, activity: data.live.activity ?? [], streaming: true });
       state.streaming = data.live.id;
     }
@@ -2785,7 +2863,7 @@ function receive({ data }) {
     if (waiting) {
       state.turns = state.turns.filter((turn) => !turn.waiting);
       renderConversation({ redraw: true });
-      submitText(waiting);
+      submitText(waiting.text, [], waiting.libraryRef);
     }
   }
   // Branch moved the window to a new conversation that looks like the old one up to that reply.
@@ -2809,6 +2887,8 @@ function receive({ data }) {
   }
   // A waiting message taken back: its words and pictures are the composer's again.
   if (data.type === "unqueued" && onScreen(data)) {
+    libraryRequests.delete(data.id);
+    returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
     const images = queuedImages.get(data.id) ?? [];
     queuedImages.delete(data.id);
     input.value = [data.text, input.value].filter(Boolean).join("\n");
@@ -2819,16 +2899,18 @@ function receive({ data }) {
   }
   if (data.type === "turn" && onScreen(data)) {
     if (data.state === "start") {
+      libraryTurn = libraryRequests.delete(data.key ?? data.queued) ? data.id : null;
+      if (!libraryTurn) replyLine.hidden = true;
       state.streaming = data.id;
       // The reply to the arm's or On Air's request has begun, so its end can lift the arm and the mark.
       if (cue) cue.seen = true;
       if (onAirAsk) onAirAsk.seen = true;
-      const pending = state.turns.findLastIndex((turn) => turn.pending && turn.text === data.text);
+      const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key && turn.key ? turn.key === data.key : turn.text === data.text));
       // The bubble keeps the images the listener attached, also on a message that waited in the queue.
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
       const waited = queuedImages.get(data.queued);
       queuedImages.delete(data.queued);
-      state.turns.push({ role: "user", text: data.text, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
+      state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
         { role: "assistant", id: data.id, text: "", activity: [], streaming: true });
     } else {
       const turn = streamingTurn(data.id);

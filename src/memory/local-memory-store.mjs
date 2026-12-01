@@ -115,6 +115,11 @@ const schema = `
     queued_json TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS conversation_library_refs (
+    entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
+    ref TEXT NOT NULL
+  ) STRICT;
+
   -- Additive tables keep the schema version, so older cores still open this database.
   CREATE TABLE IF NOT EXISTS conversation_folders (
     folder_id TEXT PRIMARY KEY NOT NULL,
@@ -1410,7 +1415,7 @@ export class LocalMemoryStore {
     }
   }
 
-  beginConversationEntry(sessionId, user) {
+  beginConversationEntry(sessionId, user, libraryRef = null) {
     this.#assertOpen();
     if (typeof user !== 'string' || !user.trim() || user.length > 8_000) throw new TypeError("Conversation input is invalid");
     const text = user;
@@ -1424,6 +1429,7 @@ export class LocalMemoryStore {
       const entryId = randomUUID();
       this.#database.prepare(`INSERT INTO conversation_entries(entry_id, session_id, position, user_text, outcome, created_at)
         VALUES (?, ?, ?, ?, 'running', ?)`).run(entryId, sessionId, position, text, isoTimestamp(this.#clock));
+      if (libraryRef) this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)").run(entryId, libraryRef);
       this.#database.prepare("INSERT INTO conversation_writers(entry_id, session_id, pid) VALUES (?, ?, ?)").run(entryId, sessionId, this.#processId);
       this.#database.prepare("UPDATE conversation_branches SET draft = '' WHERE session_id = ?").run(sessionId);
       this.#database.exec("COMMIT");
@@ -1456,9 +1462,10 @@ export class LocalMemoryStore {
     try { this.#ensureConversation(sessionId); this.#database.exec("COMMIT"); }
     catch (error) { this.#database.exec("ROLLBACK"); throw error; }
     const bounded = Math.max(1, Math.min(Math.trunc(Number(limit)) || 200, 500));
-    return this.#database.prepare(`SELECT entry_id, user_text, assistant_text, outcome, transient, created_at
-      FROM conversation_entries WHERE session_id = ? ORDER BY position DESC LIMIT ?`).all(sessionId, bounded).reverse()
-      .map(row => ({ ...row, transient: row.transient === 1 }));
+    return this.#database.prepare(`SELECT entry_id, user_text, assistant_text, outcome, transient, created_at, ref
+      FROM conversation_entries LEFT JOIN conversation_library_refs USING (entry_id)
+      WHERE session_id = ? ORDER BY position DESC LIMIT ?`).all(sessionId, bounded).reverse()
+      .map(({ ref, ...row }) => ({ ...row, ...(ref ? { library_ref: ref } : {}), transient: row.transient === 1 }));
   }
 
   conversationPending(sessionId, pending) {
@@ -1534,10 +1541,16 @@ export class LocalMemoryStore {
       this.#database.prepare("INSERT INTO sessions(session_id, route_key, started_at, status) VALUES (?, ?, ?, 'active')").run(nextId, route, createdAt);
       this.#database.prepare(`INSERT INTO conversation_branches(session_id, root_session_id, parent_session_id, source_entry_id)
         VALUES (?, ?, ?, ?)`).run(nextId, root, sessionId, entryId);
-      const prefix = this.#database.prepare("SELECT * FROM conversation_entries WHERE session_id = ? AND position <= ? ORDER BY position").all(sessionId, selected.position);
+      const prefix = this.#database.prepare(`SELECT e.*, r.ref FROM conversation_entries e LEFT JOIN conversation_library_refs r USING (entry_id)
+        WHERE session_id = ? AND position <= ? ORDER BY position`).all(sessionId, selected.position);
       const insert = this.#database.prepare(`INSERT INTO conversation_entries
         (entry_id, session_id, position, user_text, assistant_text, outcome, transient, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-      for (const row of prefix) insert.run(randomUUID(), nextId, row.position, row.user_text, row.assistant_text, row.outcome, row.transient, row.created_at);
+      const keepRef = this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)");
+      for (const row of prefix) {
+        const id = randomUUID();
+        insert.run(id, nextId, row.position, row.user_text, row.assistant_text, row.outcome, row.transient, row.created_at);
+        if (row.ref) keepRef.run(id, row.ref);
+      }
       this.#database.exec("COMMIT");
       return { session_id: nextId, route_key: route, started_at: createdAt, parent_session_id: sessionId };
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }

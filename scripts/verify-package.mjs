@@ -38,7 +38,8 @@ const maximumPackedBytes = 2_600_000;
 // four entries and about 33 KB. The desktop window's model settings and
 // playback preference add two entries and about 27 KB. The terminal's first
 // run page adds one entry and about 7 KB.
-const maximumUnpackedBytes = 5_230_000;
+// Library references, their conversation journal entries and shared shelf search add about 5 KB.
+const maximumUnpackedBytes = 5_235_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -55,7 +56,8 @@ const maximumUnpackedBytes = 5_230_000;
 // renderer (src/integrations/score/vendor) with its MIT license copy (2026-11-21).
 // Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
 // The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
-const maximumEntries = 185;
+// The terminal host and the desktop share one Library name matcher.
+const maximumEntries = 186;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
@@ -79,6 +81,7 @@ const requiredPackagePaths = new Set([
   "src/integrations/cross-catalog-artist-identity.mjs",
   "src/integrations/lyrics/lrclib.mjs",
   "src/core/lyric-library.mjs",
+  "src/core/library-names.mjs",
   "src/core/lyric-profile.mjs",
   "src/core/lyric-service.mjs",
   "src/core/spotify-listening-intent.mjs",

@@ -665,6 +665,7 @@ const STATES = {
   "library-face-folder"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="f:lf1"] .tile-open')?.click(), 400)); },
   "library-face-album"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="album:"] .tile-open')?.click(), 400)); },
   "library-face-artist"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="artist:"] .tile-open')?.click(), 400)); },
+  "library-face-made"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="made"] .tile-open')?.click(), 400)); },
   "library-face-search"() {
     STATES["library-face"](() => setTimeout(() => {
       const field = document.querySelector("[data-face] .face-search");
@@ -1064,6 +1065,7 @@ function relabel(data) {
 core.onmessage = ({ data }) => {
   if (!data?.type) return;
   window.__harness?.sent.push(data);
+  if (data.type === "prompt" && window.__harness.onPrompt) return window.__harness.onPrompt(data);
   // The request On Air sends, while a state waits for it: a reply that starts the stream and is still
   // making its first track.
   if (data.type === "prompt" && onAirNext) {
@@ -1214,26 +1216,25 @@ core.onmessage = ({ data }) => {
     send({ type: "session", current: "s1-branch", transcript: shown });
     send({ type: "branched", session: "s1-branch" });
   }
-  if (data.type === "prompt" && data.fresh) send({ type: "session", current: "s-fresh", transcript: [] });
   // A waiting message leaves the queue, dropped or taken back into the composer.
   if (data.type === "unqueue") {
     const taken = queued.find((item) => item.id === data.id);
     queued = queued.filter((item) => item !== taken);
     sendQueued();
-    if (taken && data.back) send({ type: "unqueued", id: taken.id, text: taken.text, session: null });
+    if (taken && data.back) send({ type: "unqueued", id: taken.id, text: taken.text, libraryRef: taken.libraryRef, session: null });
   }
   // A message sent while a reply runs waits its turn.
-  if (data.type === "prompt" && answering && !data.fresh) {
-    queued.push({ id: data.key, text: data.text });
+  if (data.type === "prompt" && answering) {
+    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef });
     sendQueued();
-  } else if (data.type === "prompt" || data.type === "edit") reply(data.text);
+  } else if (data.type === "prompt" || data.type === "edit") reply(data);
 };
 // A reply arriving word by word, so streaming can be watched rather than posed. The next waiting
 // message goes when it ends.
-function reply(text, waited = null) {
+function reply({ text, key, libraryRef }, waited = null) {
   const id = `live-${Math.random().toString(36).slice(2)}`;
   answering = true;
-  send({ type: "turn", state: "start", id, text, session: null, ...(waited ? { queued: waited } : {}) });
+  send({ type: "turn", state: "start", id, key: key ?? waited, text, libraryRef, session: null, ...(waited ? { queued: waited } : {}) });
   send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "running", session: null });
   const words = REPLY.split(" ");
   let sent = 0;
@@ -1246,7 +1247,7 @@ function reply(text, waited = null) {
       send({ type: "turn", state: "end", id, text: REPLY, status: "complete", receipts: played(1), session: null });
       answering = false;
       const next = queued.shift();
-      if (next) { sendQueued(); reply(next.text, next.id); }
+      if (next) { sendQueued(); reply(next, next.id); }
     }
   }, 60);
 }

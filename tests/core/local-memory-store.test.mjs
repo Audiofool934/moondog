@@ -27,6 +27,20 @@ async function withMemoryStore(callback, options = {}) {
   }
 }
 
+test("a conversation keeps the exact Library reference on reopen and when branching", async () => {
+  await withMemoryStore(async ({ store, reopen }) => {
+    const session = store.resumeOrStartSession();
+    const entry = store.beginConversationEntry(session.session_id, "@Evening\nPlay it", "album:evening|mara");
+    store.finishConversationEntry(session.session_id, entry, { status: "completed", text: "Playing." });
+    const reopened = await reopen();
+    assert.equal(reopened.readConversationEntries(session.session_id)[0].library_ref, "album:evening|mara");
+    const branch = reopened.branchConversation(session.session_id, entry);
+    assert.equal(reopened.readConversationEntries(branch.session_id)[0].library_ref, "album:evening|mara");
+    reopened.rewindConversation(branch.session_id, reopened.readConversationEntries(branch.session_id)[0].entry_id);
+    assert.equal(reopened.readConversationEntries(branch.session_id).length, 0);
+  });
+});
+
 test("explicit mutations without a transcript commit together and roll back together", async () => {
   await withMemoryStore(async ({ store }) => {
     const session = store.startSession();

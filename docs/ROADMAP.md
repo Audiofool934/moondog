@@ -107,7 +107,7 @@ The product should feel useful before a model or music-service connection is req
 - [ ] Bring an imported playlist up to date from its link.
 - [ ] Export a playlist to the Music app, or as an open file (M3U and JSON with the made tracks' audio).
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
-- [ ] Let a conversation opened from a playlist know which playlist it is about.
+- [x] Ground a message from an open playlist in that playlist and keep it in the listener's current conversation.
 
 ### Window layout
 
@@ -139,14 +139,14 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The playlist view the room shows today becomes one level inside it.
   Done except queue: the top level, albums, artists, search, play and keep work; adding a song to Up next from the library is still to come.
   The sidebar's library tab stays for now, and a playlist clicked there flips the room and opens it.
-- [ ] Let the listener write from the library face into the current conversation, the one the conversation face shows.
-  Each message names what the listener was looking at, as `@name` does.
-  This replaces starting a new conversation when the listener writes from an open playlist; New Conversation still starts one.
-- [ ] Keep the listener on the library when a turn only acts (play, queue, sort, make or edit a playlist), with a short host line above the composer.
-  Flip to the conversation when the reply grows into a real answer.
-  The reply decides, not a guess at send time.
+- [x] Write from the library face into the current conversation.
+  The message names the open playlist, folder, album, artist, search, made tracks or Library overview.
+  Its reference still opens the same place after a restart.
+- [x] Keep a short action confirmation above the Library composer.
+  An explanation opens the conversation as it grows, and the listener can open a confirmation to see the full exchange.
 - [ ] Give the terminal the same core: library queries by album and artist, and the context of what the listener is looking at, so `/library` can grow to match.
   The terminal needs no flip of its own.
+  The shared host can now browse album and artist shelves and resolve references saved from the desktop.
 
 Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis and a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
 

@@ -163,8 +163,18 @@ export function libraryMentions({ folders = [], playlists = [] } = {}, texts = [
     ...folders.map((folder) => ({ kind: "folder", id: folder.id, name: folder.name })),
   ].sort((a, b) => b.name.length - a.name.length);
   const found = new Map();
-  for (const text of [...texts].reverse()) {
-    let rest = String(text ?? "").toLowerCase();
+  for (const message of [...texts].reverse()) {
+    let rest = String(message?.text ?? message ?? "").toLowerCase();
+    // A message sent from the library has its displayed @name on the first line and the exact
+    // location beside it in the journal. Two playlists or albums can have the same name.
+    const ref = message?.libraryRef;
+    if (typeof ref === "string" && ref && rest.startsWith("@")) {
+      const kind = ref === "library" ? "library" : ref.startsWith("folder:") ? "folder" : "playlist";
+      const id = kind === "folder" ? ref.slice(7) : ref;
+      found.set(`${kind}:${id}`, { kind, id });
+      const newline = rest.indexOf("\n");
+      rest = newline < 0 ? "" : rest.slice(newline + 1);
+    }
     if (!rest.includes("@")) continue;
     for (const { kind, id, name } of names) {
       const wanted = `@${name.toLowerCase()}`;
