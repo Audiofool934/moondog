@@ -38,8 +38,8 @@ const maximumPackedBytes = 2_600_000;
 // four entries and about 33 KB. The desktop window's model settings and
 // playback preference add two entries and about 27 KB. The terminal's first
 // run page adds one entry and about 7 KB.
-// Library references, their conversation journal entries and shared shelf search add about 5 KB.
-const maximumUnpackedBytes = 5_235_000;
+// Library references, terminal shelf browsing and queuing a selected recording add about 17 KB.
+const maximumUnpackedBytes = 5_250_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

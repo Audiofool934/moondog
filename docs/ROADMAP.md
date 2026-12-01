@@ -80,6 +80,8 @@ The product should feel useful before a model or music-service connection is req
   The remaining known gap was a fading older interest; the dossier now gives each artist its yearly plays and a trajectory label such as fading or returning.
   On 2026-10-25, a fresh DeepSeek Flash build on one fictional ten-year listener named the faded former favourite, the returning and rising artists, and the one-year burst, with no invented preferences.
   One fictional listener and one model is not proof of stable quality.
+  The first build now uses the duration coverage of each listening window when it ranks artists.
+  A mixed-source fixture checks that scrobbles with unknown skip status stay unknown and that an artist represented by several saves still appears as collection evidence.
 
 ### Daily use
 
@@ -135,24 +137,24 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The sidebar's tabs keep switching only the sidebar.
   The window opens on the face the listener left.
   With reduced motion the room fades instead of turning.
-- [ ] Make the library face work without typing: a top level of Saved, folders, playlists and made tracks; albums and artists from what the library holds; search, play, queue and keep.
-  The playlist view the room shows today becomes one level inside it.
-  Done except queue: the top level, albums, artists, search, play and keep work; adding a song to Up next from the library is still to come.
+- [x] Browse Saved, folders, playlists, made tracks, albums and artists from the Library.
+  The search field finds sleeves and songs, and each song's menu offers playback and Library actions.
+  The song menu adds one row to the supported player's queue after the songs already waiting.
   The sidebar's library tab stays for now, and a playlist clicked there flips the room and opens it.
 - [x] Write from the library face into the current conversation.
   The message names the open playlist, folder, album, artist, search, made tracks or Library overview.
   Its reference still opens the same place after a restart.
 - [x] Keep a short action confirmation above the Library composer.
   An explanation opens the conversation as it grows, and the listener can open a confirmation to see the full exchange.
-- [ ] Give the terminal the same core: library queries by album and artist, and the context of what the listener is looking at, so `/library` can grow to match.
-  The terminal needs no flip of its own.
-  The shared host can now browse album and artist shelves and resolve references saved from the desktop.
+- [x] Browse albums, artists and playlists in the terminal with the same Library queries and conversation references as the desktop.
+  The selected name appears above the input.
+  `/library close` leaves that selection.
 
 Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis and a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
 
 ### First-run journey
 
-- [ ] Write a short newcomer journey for the terminal room: install, open, import fictional history, read the profile, make one correction.
+- [x] Follow the [newcomer journey](TERMINAL_GUIDE.md#your-first-listening-session) to install the terminal, import a fictional history, read the profile and make one correction.
 - [ ] Run at least three clean-install sessions with people who did not build Moondog, and record the first hesitation, the first success, and every misleading privacy or capability assumption.
 - [ ] Turn every repeated failure from those sessions into a product fix or a documented boundary.
 

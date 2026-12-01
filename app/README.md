@@ -163,6 +163,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The search field finds playlists, albums, artists and songs at once; a click on a song's sleeve, a double-click or Enter plays it from the results.
   A playlist, an album or an artist opens one level down, as wide as the face, with a back arrow and Escape to go up; the face comes back where you left it.
   Its rows show each song's album when there is room, a play mark on the number under the pointer, and moving bars on the song that plays; an album names its artist, and the name opens that artist.
+  Open a song's menu and choose **Add to Up next** to put it after the songs already queued.
+  This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
+  The current song keeps its position, including when paused.
   Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
   A short action confirmation appears above the composer while you browse.
   Click the confirmation to open the exchange.

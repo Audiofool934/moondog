@@ -202,7 +202,11 @@ test("real CLI persists ListenBrainz history idempotently and enables a provider
   assert.equal(taste.coverage.effective_listening_events, 2);
   assert.equal(taste.coverage.events_with_played_duration, 1);
   assert.deepEqual(taste.listening_source.providers, ["listenbrainz"]);
-  assert.equal(taste.listening_behavior.repeat_tracks[0].label, "Roads");
+  assert.deepEqual(
+    taste.listening_behavior.repeat_tracks.map(({ label, play_count }) => [label, play_count]),
+    [["Jóga", 1], ["Roads", 1]],
+    "one track has no duration, so the two single plays tie and sort by title",
+  );
   assert.equal(
     JSON.stringify({ first, second, taste }).includes(
       "PRIVATE_REAL_CLI_USER_SENTINEL",
