@@ -155,8 +155,13 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` turns the room from one to the other, and the window opens on the face you left; with reduced motion the room fades instead of turning.
   The library face shows Saved, what Moondog made, your folders and playlists, then the albums and artists your library holds, all as sleeves you open with a click or the arrow keys and Enter.
-  A right-click or the menu key on a sleeve plays or shuffles it, and the search field above finds playlists, albums, artists and songs at once; a double-click or Enter plays a song from the results.
-  A playlist, an album or an artist opens one level down, with a back arrow and Escape to go up; albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
+  A folder is a stack of sleeves with the covers it holds on top; it steps in and shows only what it holds, with a back arrow to where it sits.
+  A sleeve under the pointer shows a play button; a right-click or the menu key plays or shuffles it, and renames, moves, exports or deletes a playlist or a folder of your own, the name typed on the sleeve.
+  The `+` beside the search field makes a playlist or a folder there, or reads a playlist link; `/playlist` names a new playlist on the face.
+  The search field finds playlists, albums, artists and songs at once; a click on a song's sleeve, a double-click or Enter plays it from the results.
+  A playlist, an album or an artist opens one level down, as wide as the face, with a back arrow and Escape to go up; the face comes back where you left it.
+  Its rows show each song's album when there is room, a play mark on the number under the pointer, and moving bars on the song that plays; an album names its artist, and the name opens that artist.
+  Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
   Sending a message from the library turns the room to the conversation.
 - The library is also the sidebar's second view: Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
   Its `+` makes a playlist or a folder, or imports a playlist from a Spotify, Apple Music, NetEase Music or QQ Music link; the window shows what it read and asks before it keeps the copy, and whether it should shape your taste.
@@ -219,7 +224,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Every read counts against the listener's Spotify app quota; when Spotify answers that the quota is used up, the window reads nothing until the time Spotify gave and says so.
   Each conversation that answers beside the first gets its own application and agent from `openConversation`, on the same memory and Spotify.
   Settings go through the services the terminal uses: `modelSettings` for providers, sign-in, the menu's list and endpoints, `rebuildRuntime`, `saveRuntimeSelection` for the default, `saveLanguage`, `savePlaybackService` and the import services.
-- `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs` and `shelf.mjs` (the library and a playlist in the room), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
+- `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs`, `face.mjs` and `shelf.mjs` (the library in the sidebar, the room's library face and a playlist open on it) with `library-parts.mjs` (the covers, song row and menus they share), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
   Every colour, size, corner and duration is a token in `tokens.css`; `style.css` and `sheet.css` use only the tokens.
   Replies render from Markdown into DOM text nodes (`markdown.mjs`), so a reply can't inject markup.
 - Menus for a conversation and the model, device and service pickers are native menus, built in `main.mjs` from plain items the page sends.
