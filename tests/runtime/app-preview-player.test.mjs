@@ -47,6 +47,24 @@ test("desktop previews share controls and playback events with the room", (conte
   assert.equal(sent.length, 3, "a closed player sends nothing");
 });
 
+test("Library enqueues catalog and made tracks after existing songs without playing or resuming the current song", (t) => {
+  const { player, sent, receive } = fixture(t);
+  const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide glass", seconds: 12 };
+  assert.equal(player.enqueue(made), false);
+  player.playList([...tracks, { ...tracks[0], title: "Already next" }]);
+  const id = sent[0].id;
+  receive(id, { type: "paused", position: 1 });
+  assert.equal(player.enqueue(made), true);
+  assert.equal(player.enqueue({ ...tracks[0], title: "Last" }), true);
+  assert.equal(player.enqueue({ ...made, id: "missing" }), false);
+  assert.deepEqual(sent.map((event) => [event.type, event.id]), [["preview", id], ["preview-enqueue", id], ["preview-enqueue", id]]);
+  assert.equal(sent[1].track.media_url, `moondog-media://generated/${made.id}`);
+  const now = player.nowPlaying();
+  assert.deepEqual([now.state, now.song.title, ...now.next.map((track) => track.title)], ["paused", "Midnight Lines", "Already next", "Tide glass", "Last"]);
+  player.stop();
+  assert.equal(player.enqueue(made), false);
+});
+
 test("replacing a queue ignores old events and preserves the current queue on invalid input", (context) => {
   const { player, sent, receive, events } = fixture(context);
   player.play(tracks);

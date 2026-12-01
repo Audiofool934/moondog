@@ -32,6 +32,33 @@ function application(libraryStore) {
 }
 const runtime = { publicStatus: () => ({ state: "configured", provider: "p", model: "m", effort: null, effort_levels: [] }), reset() {}, restoreSession() {} };
 
+test("the window appends the selected Library row and reads the changed queue immediately", async (t) => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const calls = [];
+  const messages = [];
+  const next = [];
+  const item = { uri: "spotify:track:current", name: "Current", artists: ["Band"] };
+  const service = { currentPlayer: async () => ({ state: "available", item, device: { id: "desk" }, is_playing: false, progress_ms: 32000 }),
+    queue: async () => ({ queue: next.slice() }) };
+  const app = { ...application(store), spotifyReady: () => true, spotifyConnection: { service },
+    async queueLibraryEntry(request) { calls.push(request); next.push({ uri: "spotify:track:selected", name: "Selected", artists: ["Band"] }); return { state: "queued" }; } };
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; store.close(); });
+  await settle();
+  const request = { playlistId: "search:evening", entryId: "second", where: "spotify" };
+  listener({ data: { type: "library-queue", ...request } });
+  await settle();
+  assert.deepEqual(calls, [request]);
+  assert.equal(messages.findLast((message) => message.type === "library-queued").state, "queued");
+  const player = messages.findLast((message) => message.type === "player");
+  assert.deepEqual([player.now.title, player.now.playing, player.now.progressMs, ...player.next.map((track) => track.title)], ["Current", false, 32000, "Selected"]);
+});
+
 test("the window gets the library, edits it, and hears the terminal's changes", async () => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const messages = [];

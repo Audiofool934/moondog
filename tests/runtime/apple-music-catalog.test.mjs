@@ -66,6 +66,23 @@ function trackResult({
   };
 }
 
+test("a saved Apple Music recording is resolved by catalog ID without substituting another take", async () => {
+  const requests = [];
+  const raw = (id) => ({ ...trackResult({ trackId: id, trackName: "Moon", artistName: "Moon Band", collectionName: "Night" }),
+    previewUrl: "https://audio-ssl.itunes.apple.com/fixture.m4a" });
+  const client = createAppleMusicCatalogClient({ fetchImpl: async (input) => {
+    const url = new URL(input);
+    requests.push([url.pathname, url.searchParams.get("id")]);
+    return jsonResponse({ results: [raw(999), raw(321)] });
+  } });
+  const catalog = createAppleMusicCatalog({ client });
+  const wanted = { title: "Moon", artist: "Moon Band" };
+  const resolved = await catalog.findPreview({ ...wanted, catalogId: "321" });
+  assert.equal(resolved.track.catalog_url, "https://music.apple.com/us/album/321");
+  assert.equal((await catalog.findPreview({ ...wanted, catalogId: "777" })).state, "not_found");
+  assert.deepEqual(requests, [["/lookup", "321"], ["/lookup", "777"]]);
+});
+
 function liuSenFixture() {
   const calls = [];
   const fetchImpl = async (input) => {

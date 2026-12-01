@@ -345,7 +345,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     neteasePicks.observe({ ...now, song: now.song && { ...now.song, id: now.song.id ? `netease:${now.song.id}` : null } }, Date.now());
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image, durationMs: song.duration_ms });
     return { type: "player", spotify,
-      now: now.song ? { ...track(now.song), service: "netease", playing: now.state === "playing", progressMs: now.position_ms,
+      now: now.song ? { ...track(now.song), service: "netease", canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
         device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() } : null,
       next: now.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })) };
   }
@@ -390,6 +390,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       : { state: "stopped" }, Date.now());
     return { type: "player", spotify: "ready",
       now: item ? { ...trackOf(item), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
+        canQueue: Boolean(player.device?.id && player.device.is_active !== false && !player.device.is_restricted),
         device: player.device?.name ?? null, deviceType: player.device?.type ?? null, repeat: player.repeat_state ?? "off", shuffle: player.shuffle_state === true,
         // What Spotify won't do right now, such as skip on a free account, so the window can say so before a press fails.
         disallows: player.disallowed_actions ?? [], observedAt: Date.now() } : null,
@@ -1307,6 +1308,11 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         const sent = await base.exportLibraryPlaylist({ playlistId: String(data.playlistId ?? ""), service: "spotify", replace: data.replace === true });
         send({ type: "library-exported", ...sent, playlist: { ...sent.playlist, ...(sent.playlist?.id === "saved" ? { saved: true } : {}) } });
       } catch (error) { libraryNotice(error); }
+    },
+    "library-queue": async (data) => {
+      const result = await base.queueLibraryEntry({ playlistId: String(data.playlistId ?? ""), entryId: String(data.entryId ?? ""), where: data.where });
+      send({ type: "library-queued", ...result });
+      if (result.state === "queued") await refreshPlayer({ queue: true });
     },
     "library-play": async (data) => {
       try {

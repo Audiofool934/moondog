@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 
 const record = (id, name, artist, visible, seconds = 198) => ({
   id, originalId: Number.parseInt(id.slice(0, 6), 16), name, artists: [{ name: artist }], album: { name: `${name} album` },
@@ -94,6 +96,35 @@ test("a queue request adds after the song playing, and plays when nothing is loa
   assert.deepEqual(plays(calls), [songs[0].id]);
   assert.deepEqual((await player.nowPlaying()).next.map((song) => song.title), ["稻香(治愈版)"]);
   await player.stop();
+});
+
+test("a Library append leaves an idle or externally replaced NetEase player alone and preserves a paused queue", async (t) => {
+  const { run, calls, player: live } = fakeCli();
+  const player = createNeteasePlayer({ run, wait: async () => {} });
+  t.after(() => player.stop());
+  const songs = await player.search({ query: "稻香" });
+  const append = (song) => player.play({ items: [{ id: song.id }], mode: "queue", startIfIdle: false });
+  const byOriginal = await player.find({ title: songs[2].title, artist: songs[2].artists[0], recordingId: songs[2].original_id });
+  assert.equal(byOriginal.id, songs[2].id);
+  assert.equal(await player.find({ title: songs[2].title, artist: songs[2].artists[0], recordingId: "other" }), null);
+  assert.equal((await append(songs[2])).mode, "not_playing");
+  assert.deepEqual(plays(calls), []);
+  await player.play({ items: [{ id: songs[0].id }, { id: songs[2].id }] });
+  await player.pause();
+  live.position = 27;
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, neteasePlayer: player, playbackService: "netease" });
+  app.neteaseReady = () => true;
+  t.after(() => app.close());
+  const { id } = libraryStore.savePlaylist({ name: "Night", entries: [{ title: songs[0].title, artist: songs[0].artists[0], refs: { netease_id: songs[0].original_id } }] });
+  const request = { playlistId: id, entryId: libraryStore.playlist(id).entries[0].id, where: "netease" };
+  assert.equal((await app.queueLibraryEntry(request)).state, "queued");
+  const now = await player.nowPlaying();
+  assert.deepEqual([now.song.id, now.state, now.position_ms, ...now.next.map((track) => track.id)],
+    [songs[0].id, "paused", 27000, songs[2].id, songs[0].id]);
+  live.song = { ...SONGS[0], artists: [{ name: "Another artist" }] };
+  assert.equal((await append(songs[2])).mode, "not_playing");
+  assert.deepEqual(plays(calls), [songs[0].id]);
 });
 
 test("when a song ends, the next queued one starts", async () => {

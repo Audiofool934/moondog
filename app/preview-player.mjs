@@ -20,6 +20,19 @@ export function createWindowPreviewPlayer(port) {
       return url.protocol === "https:" && url.hostname === host ? url.href : null;
     } catch { return null; }
   };
+  // The same recordings can start a Library playlist or be appended to an existing queue.
+  const playable = (track) => {
+    const title = String(track?.title ?? "").trim();
+    if (!title) return null;
+    if (track.generated === true) {
+      const id = String(track.id ?? "");
+      return generatedTrackId.test(id) ? { title, artist_credit: "", generated: true, id, media_url: `moondog-media://generated/${id}`,
+        ...(Number.isFinite(track.seconds) && track.seconds > 0 ? { duration_seconds: track.seconds } : {}) } : null;
+    }
+    const preview_url = https(track.preview_url, "audio-ssl.itunes.apple.com");
+    const catalog_url = https(track.catalog_url, "music.apple.com");
+    return preview_url && catalog_url ? { title, artist_credit: String(track.artist_credit ?? "").trim(), preview_url, catalog_url, artwork_url: track.artwork_url } : null;
+  };
   const emit = (event) => {
     for (const listener of listeners) listener(event);
   };
@@ -77,17 +90,7 @@ export function createWindowPreviewPlayer(port) {
     // window plays whole songs through MusicKit and the made tracks itself, one after another.
     playList(tracks) {
       if (closed) return;
-      const accepted = (Array.isArray(tracks) ? tracks : []).map((track) => {
-        if (track?.generated === true) {
-          const id = String(track.id ?? "");
-          const name = String(track.title ?? "").trim();
-          return generatedTrackId.test(id) && name ? { title: name, artist_credit: "", generated: true, id, media_url: `moondog-media://generated/${id}`,
-            ...(Number.isFinite(track.seconds) && track.seconds > 0 ? { duration_seconds: track.seconds } : {}) } : null;
-        }
-        const song = { title: String(track?.title ?? "").trim(), artist_credit: String(track?.artist_credit ?? "").trim(),
-          preview_url: https(track?.preview_url, "audio-ssl.itunes.apple.com"), catalog_url: https(track?.catalog_url, "music.apple.com"), artwork_url: track?.artwork_url };
-        return song.title && song.preview_url && song.catalog_url ? song : null;
-      }).filter(Boolean).slice(0, 50);
+      const accepted = (Array.isArray(tracks) ? tracks : []).map(playable).filter(Boolean).slice(0, 50);
       if (!accepted.length) return;
       queueId = ++sequence;
       active = true;
@@ -113,25 +116,18 @@ export function createWindowPreviewPlayer(port) {
     },
     // A made track queued behind the one playing, as Moondog's stream does; with nothing playing, it plays now.
     enqueueGenerated({ id, title, seconds } = {}) {
-      const name = String(title ?? "").trim();
-      if (closed || !name || !generatedTrackId.test(String(id ?? ""))) return;
       if (!active || queueId === null) return this.playGenerated({ id, title, seconds });
-      now.appended({ title: name, generated: true, id });
-      port.postMessage({
-        type: "preview-enqueue", id: queueId,
-        track: { title: name, artist_credit: "", generated: true, media_url: `moondog-media://generated/${id}`,
-          ...(Number.isFinite(seconds) && seconds > 0 ? { duration_seconds: seconds } : {}) },
-      });
+      this.enqueue({ generated: true, id, title, seconds });
     },
-    // An Apple Music song added at the end of what plays here, such as one the listener took from Up next's picks.
+    // Append without starting or replacing playback, even if the current track is paused.
     enqueue(track) {
       if (closed || !active || queueId === null) return false;
-      const song = { title: String(track?.title ?? "").trim(), artist_credit: String(track?.artist_credit ?? "").trim(),
-        preview_url: https(track?.preview_url, "audio-ssl.itunes.apple.com"), catalog_url: https(track?.catalog_url, "music.apple.com"), artwork_url: track?.artwork_url };
-      if (!song.title || !song.preview_url || !song.catalog_url) return false;
-      catalog = true;
+      const song = playable(track);
+      if (!song) return false;
+      if (!song.generated) catalog = true;
       now.appended(song);
-      port.postMessage({ type: "preview-enqueue", id: queueId, track: song });
+      const { id: _id, ...wire } = song;
+      port.postMessage({ type: "preview-enqueue", id: queueId, track: wire });
       return true;
     },
     skip() {

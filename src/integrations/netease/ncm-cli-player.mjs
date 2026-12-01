@@ -188,7 +188,15 @@ export function createNeteasePlayer({
     while (known.size > KNOWN_SONGS) known.delete(known.keys().next().value);
   };
   const titleOf = (now) => (typeof now?.title === "string" && now.title.trim() ? now.title.trim() : null);
-  const isSong = (now, song) => Boolean(song && titleOf(now)?.startsWith(song.title));
+  const isSong = (now, song) => {
+    const title = titleOf(now);
+    if (!title || !song) return false;
+    if (title === song.title) return true;
+    const prefix = `${song.title} - `;
+    if (!title.startsWith(prefix)) return false;
+    const credit = fold(title.slice(prefix.length));
+    return [song.artists.join(", "), ...song.artists].some((artist) => fold(artist) === credit);
+  };
 
   async function state() {
     const result = checked(await run(["state"]), "read what is playing");
@@ -272,7 +280,7 @@ export function createNeteasePlayer({
      * allow gets the title and artist asked for, as { title, artist_credit }. beforePlay runs just
      * before a song starts, which a queue with nothing loaded does too.
      */
-    async play({ items = [], mode = "play", intent, allow = () => true, beforePlay } = {}) {
+    async play({ items = [], mode = "play", intent, allow = () => true, beforePlay, startIfIdle = true } = {}) {
       const found = [];
       const unplayable = [];
       const notFound = [];
@@ -297,11 +305,19 @@ export function createNeteasePlayer({
       const songs = found.map((entry) => entry.song);
       let outcome = "none";
       if (songs.length) {
-        // A paused song still has its title; with nothing loaded, a queue request plays.
-        const loaded = mode === "queue" && index >= 0 && titleOf(await state()) !== null;
+        // A Library row appends only to the queue we still own. A paused song keeps that queue.
+        const current = mode === "queue" && index >= 0 ? await state() : null;
+        const loaded = startIfIdle ? titleOf(current) !== null : isSong(current, queue[index]);
         if (loaded) {
-          queue = [...queue, ...songs];
-          outcome = "queued";
+          // An Avoid or the chosen player can change while the daemon reports its current song.
+          const append = startIfIdle ? songs : songs.filter(allow);
+          avoided += songs.length - append.length;
+          if (append.length) {
+            queue = [...queue, ...append];
+            outcome = "queued";
+          }
+        } else if (mode === "queue" && !startIfIdle) {
+          outcome = "not_playing";
         } else {
           await beforePlay?.();
           queue = songs;
@@ -330,10 +346,12 @@ export function createNeteasePlayer({
       await playAt(index + 1);
     },
     /** One playable song for a title and artist, matched as play() matches, or null. play() takes it back by id. */
-    async find({ title, artist, intent } = {}) {
+    async find({ title, artist, intent, recordingId } = {}) {
       const wanted = { title: String(title ?? ""), artist: String(artist ?? "") };
       if (!wanted.title.trim()) return null;
-      const result = pick(await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent }), wanted);
+      const songs = await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent });
+      if (recordingId) return songs.find((song) => song.playable && (song.original_id === recordingId || song.id === recordingId)) ?? null;
+      const result = pick(songs, wanted);
       return result.song && !result.other_artist ? result.song : null;
     },
     // A song in Up next, counted from the one after this (1 is the next): it plays now, past the ones before it.

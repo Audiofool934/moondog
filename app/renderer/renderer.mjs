@@ -2770,6 +2770,10 @@ function receive({ data }) {
     renderInspector();
   }
   if (data.type === "library-exported") void exported(data);
+  if (data.type === "library-queued") {
+    const key = { queued: "libraryQueued", avoided: "libraryQueueAvoided", not_found: "libraryQueueNotFound" }[data.state];
+    notice(t(key ?? "noticeAddToUpNextFailed"));
+  }
   if (data.type === "library-played") {
     if (data.state === "not_found" || data.state === "empty") notice(t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound"));
     else if (data.left_out_made) notice(t("madeLeftOut"));

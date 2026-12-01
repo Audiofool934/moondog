@@ -3,6 +3,7 @@ import test from "node:test";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createPlayerNow } from "../../src/core/listening-now.mjs";
+import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
 
 const MADE = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
 
@@ -33,6 +34,85 @@ const catalog = {
     preview_url: "https://audio-ssl.itunes.apple.com/a.m4a", catalog_url: `https://music.apple.com/us/song/${encodeURIComponent(title)}?i=1`,
     artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } }),
 };
+
+test("Library row requests append in click order across catalog lookups, preserve Avoids and leave the listener's own picks out of the ledger", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = createPlayerNow();
+  player.queued([{ title: "Playing" }, { title: "Already next" }]);
+  player.observe({ type: "paused", position: 1 });
+  const ledger = [];
+  const avoids = createAvoidGate([{ entity_type: "artist", label: "Guest" }]);
+  const slow = Promise.withResolvers();
+  const lookupStarted = Promise.withResolvers();
+  const searches = [];
+  const app = new MoondogApplication({ libraryStore, localGenerator: generator, playbackService: "apple_music",
+    musicPreviewPlayer: { enqueue(track) { if (!player.read()) return false; player.appended(track); return true; } },
+    domainServices: { filterDiscoveryTracks: (songs) => songs.filter((song) => !avoids.avoidsTrack(song)), recordMoondogSuggestions: (songs) => ledger.push(...songs) },
+    musicCatalog: { async findPreview({ title, artist }) {
+      searches.push(title);
+      if (title === "First") { lookupStarted.resolve(); await slow.promise; }
+      const track = { title, artist_credit: artist };
+      if (title === "Guest spot") track.artist_credit += " & Guest";
+      if (title === "Lookalike") track.title += " Again";
+      if (title === "Tribute") track.artist_credit += " Tribute Band";
+      return { state: "resolved", track };
+    } } });
+  t.after(() => app.close());
+  const { id } = libraryStore.savePlaylist({ name: "Evening",
+    entries: ["Left behind", "Second", "First", "Guest spot", "Lookalike", "Tribute"].map((title) => ({ title, artist: "Moon Band", album: "Evening" }))
+      .concat([{ kind: "made", id: MADE, title: "Tide glass" }]) });
+  const rows = libraryStore.playlist(id).entries;
+  const add = (title, playlistId = id, where = "moondog") => app.queueLibraryEntry({ playlistId, where, entryId: rows.find((row) => row.title === title)?.id });
+  const first = add("First", "search:first");
+  await lookupStarted.promise;
+  const second = add("Second", libraryStore.collection().albums[0].id);
+  const made = add("Tide glass");
+  slow.resolve();
+  assert.deepEqual((await Promise.all([first, second, made])).map((r) => r.state), ["queued", "queued", "queued"]);
+  assert.deepEqual(searches, ["First", "Second"]);
+  assert.deepEqual(player.read().next.map((track) => track.title), ["Already next", "First", "Second", "Tide glass"]);
+  assert.equal(player.read().next.at(-1).id, MADE);
+  assert.deepEqual([player.read().song.title, player.read().state, player.read().position], ["Playing", "paused", 1]);
+  for (const [title, expected] of [["Guest spot", "avoided"], ["Lookalike", "not_found"], ["Tribute", "not_found"], ["Gone", "not_found"]]) {
+    assert.equal((await add(title)).state, expected);
+  }
+  app.streamStatus = () => ({ phase: "playing" });
+  assert.equal((await add("First")).state, "not_playing");
+  app.streamStatus = () => null;
+  assert.equal((await add("First", id, "spotify")).state, "not_playing");
+  player.clear();
+  assert.equal((await add("Tide glass")).state, "not_playing");
+  assert.equal(player.read(), null);
+  assert.deepEqual(ledger, []);
+});
+
+test("Spotify Library appends target the current device and use the exact saved URI even for a paused track", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const writes = [];
+  const current = { state: "available", item: { name: "Still playing" }, device: { id: "desk" }, is_playing: false, progress_ms: 43_000 };
+  let player = current;
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  app.spotifyPlaybackReady = () => true;
+  app.requireSpotifyService = () => ({ currentPlayer: async () => player, addToQueue: async (data) => writes.push(data) });
+  const { id } = libraryStore.savePlaylist({ name: "Saved elsewhere", entries: [
+    { title: "Night", artist: "Band", refs: { spotify_uri: "spotify:track:exact", spotify_title: "Night", spotify_credit: "Band" } },
+    { title: "Quiet", artist: "Band", refs: { spotify_uri: "spotify:track:quiet", spotify_title: "Quiet", spotify_credit: "Band & Guest" } },
+    { title: "Live", artist: "Band", refs: { spotify_uri: "spotify:track:other", spotify_title: "Live (Acoustic)", spotify_credit: "Band" } },
+    { kind: "made", id: MADE, title: "Tide glass" },
+  ] });
+  const rows = libraryStore.playlist(id).entries;
+  const add = (index) => app.queueLibraryEntry({ playlistId: id, entryId: rows[index].id, where: "spotify" });
+  app.avoidAllows = (song) => !song.artist_credit?.includes("Guest");
+  assert.equal((await add(0)).state, "queued");
+  assert.equal((await add(1)).state, "avoided");
+  assert.equal((await add(2)).state, "not_found");
+  assert.equal((await add(3)).state, "not_playing");
+  player = { state: "inactive" };
+  assert.equal((await add(0)).state, "not_playing");
+  assert.deepEqual(writes, [{ uri: "spotify:track:exact", deviceId: "desk" }]);
+  assert.deepEqual([current.item.name, current.is_playing, current.progress_ms], ["Still playing", false, 43_000]);
+});
 
 test("the library keeps what plays now and plays songs and made tracks as one queue", async () => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });

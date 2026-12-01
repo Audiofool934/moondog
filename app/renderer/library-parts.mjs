@@ -211,11 +211,19 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
   /** The menu for making something new; answers "playlist", "folder" or "import". */
   const newMenu = (event, { folders = true } = {}) => menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder"), enabled: folders },
     { type: "separator" }, { id: "import", label: t()("importPlaylist") }], event);
-  /** A song's menu: play from it, keep it, add it to a playlist, and take it out where it can be. */
-  async function entryMenu(entry, event, { from, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
+  // A row can append only to the player the listener sees. Music.app exposes no editable queue.
+  function queuePlayer(entry, now) {
+    if (!now || now.making || now.canQueue === false || state.onAir) return null;
+    if (now.local) return (entry.kind === "made" ? entry.audio_kept : state.playbackService === "apple_music") ? "moondog" : null;
+    const service = now.service ?? "spotify";
+    return entry.kind === "song" && service === state.playbackService && ["spotify", "netease"].includes(service) ? service : null;
+  }
+  async function entryMenu(entry, event, { from, now, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
+    const where = queuePlayer(entry, now);
     const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
     const chosen = await menu([
-      ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) }, { type: "separator" }] : []),
+      ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) },
+        { id: "queue", label: t()("addToUpNext"), enabled: Boolean(where) }, { type: "separator" }] : []),
       ...(saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
       { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
       ...(removable ? [{ type: "separator" },
@@ -223,6 +231,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
     ], event);
     if (!chosen) return null;
     if (chosen === "play") play(from, { entryId: entry.id });
+    if (chosen === "queue" && where) send({ type: "library-queue", playlistId: from, entryId: entry.id, where });
     if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: "saved" });
     if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: chosen.slice(3) });
     if (chosen === "remove") onRemove(ids);

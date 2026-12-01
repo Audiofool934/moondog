@@ -483,6 +483,16 @@ export function createAppleMusicCatalogClient({
       });
     },
 
+    // A recording imported from an Apple Music playlist already has its catalog identity.
+    async trackById(catalogId) {
+      if (typeof catalogId !== "string" || !/^\d{1,20}$/u.test(catalogId)) return null;
+      const key = `track-id|${storefront()}|${catalogId}`;
+      return cachedRequest(cache, key, cacheTtlMs, now, async () => {
+        const results = await request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song" });
+        return normalizeTrack(results.find((track) => safeCatalogId(track?.trackId) === catalogId));
+      });
+    },
+
     async searchAlbums(query) {
       const cleaned = cleanInputText(query, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "album query");
       const key = `albums|${storefront()}|${normalizeForMatch(cleaned)}`;
@@ -642,7 +652,11 @@ export function createAppleMusicCatalog({
     },
 
     // One named recording with a playable preview: the exact title first, then a version of it.
-    async findPreview({ title, artist } = {}) {
+    async findPreview({ title, artist, catalogId } = {}) {
+      if (catalogId) {
+        const track = await client.trackById?.(catalogId);
+        return { state: track?.preview_url ? "resolved" : "not_found", source: sourceMetadata(now, storefront), ...(track?.preview_url ? { track } : {}) };
+      }
       const cleanedTitle = cleanInputText(title, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "track title");
       const cleanedArtist = cleanInputText(artist, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "artist");
       const wantedTitle = normalizeForMatch(cleanedTitle);

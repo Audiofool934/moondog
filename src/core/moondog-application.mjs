@@ -203,6 +203,13 @@ function versionAtLeast(actual, minimum) {
   return true;
 }
 
+// A whole credited artist can match a joint credit; a name inside a different act's name cannot.
+function sameCreditedArtist(wanted, artists) {
+  const names = (credit) => [credit, ...String(credit).split(ARTIST_CREDIT_SEPARATORS)].map(foldedWords).filter(Boolean);
+  const wantedNames = new Set(names(wanted));
+  return artists.some((artist) => names(artist).some((name) => wantedNames.has(name)));
+}
+
 function normalizedArtistName(value) {
   return typeof value === "string"
     ? value.normalize("NFKC").toLocaleLowerCase("und").trim()
@@ -246,6 +253,8 @@ export class MoondogApplication {
   #naming = new Set();
   // Up next's picks the window offers now, by reference (upNextProposals).
   #proposals = new Map();
+  // Keep the listener's click order even when recordings take different times to resolve.
+  #libraryAppends = Promise.resolve();
 
   constructor({
     importsRoot = resolveAppleMusicImportsRoot(),
@@ -1033,10 +1042,59 @@ export class MoondogApplication {
     throw Object.assign(new Error("No player here can play this playlist."), { code: "library_no_player" });
   }
 
+  /** Add the selected row to the player that already holds the queue. This is the listener's own pick. */
+  queueLibraryEntry(request) {
+    const result = this.#libraryAppends.then(() => this.#appendLibraryEntry(request));
+    this.#libraryAppends = result.catch(() => {});
+    return result;
+  }
+
+  async #appendLibraryEntry({ playlistId, entryId, where } = {}) {
+    const entry = this.requireLibrary().playlist(playlistId)?.entries.find((song) => song.id === entryId);
+    if (!entry) return { state: "not_found" };
+    const selected = () => !this.closed && !this.streamStatus() && (where === "moondog"
+      ? typeof this.musicPreviewPlayer?.enqueue === "function" && (entry.kind === "made" || this.playbackService === "apple_music")
+      : entry.kind === "song" && (where === "spotify" ? this.spotifyPlaybackReady() : where === "netease" && this.neteaseReady()));
+    if (!selected()) return { state: "not_playing" };
+    if (!this.avoidAllows(entry)) return { state: "avoided" };
+
+    if (where === "spotify") {
+      // Pin the write to the current device. Spotify's normal queue command may pick a sole idle device.
+      const service = this.requireSpotifyService();
+      const { uris, avoidedFound } = await this.#spotifyUrisOf([entry], { exactTitle: true });
+      if (!uris[0]) return { state: avoidedFound.length ? "avoided" : "not_found" };
+      const player = await service.currentPlayer();
+      if (!selected() || !player?.item || !player.device?.id || player.device.is_active === false || player.device.is_restricted) return { state: "not_playing" };
+      const stored = this.requireLibrary().playlist(playlistId)?.entries.find((row) => row.id === entryId);
+      if (!stored) return { state: "not_found" };
+      if (!this.avoidAllows({ title: stored.refs.spotify_title ?? stored.title, artist_credit: stored.refs.spotify_credit })) return { state: "avoided" };
+      await service.addToQueue({ uri: uris[0], deviceId: player.device.id });
+      return { state: "queued" };
+    }
+    if (entry.kind === "made") {
+      const file = await this.localGenerator?.trackFile?.(entry.made_id);
+      if (!file) return { state: "not_found" };
+      if (!this.avoidAllows(entry)) return { state: "avoided" };
+      const added = selected() && this.musicPreviewPlayer.enqueue({ generated: true, id: entry.made_id, title: entry.title });
+      return { state: added ? "queued" : "not_playing" };
+    }
+    const song = await this.#findUpNext(where, { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs });
+    if (!song) return { state: "not_found" };
+    const recording = song.track ?? { title: song.title, artists: song.artists, artist_credit: song.artists.join(", ") };
+    if (!this.avoidAllows(recording)) return { state: "avoided" };
+    if (foldedWords(song.title) !== foldedWords(entry.title) || !sameCreditedArtist(entry.artist_credit, song.artists)) return { state: "not_found" };
+    if (!selected()) return { state: "not_playing" };
+    if (where === "moondog") return { state: this.musicPreviewPlayer.enqueue(song.track) ? "queued" : "not_playing" };
+    const result = await this.requireNetease().play({ items: [{ id: song.id }], mode: "queue", startIfIdle: false,
+      allow: () => selected() && this.avoidAllows(recording) });
+    if (result.skipped_avoided_count) return { state: selected() ? "avoided" : "not_playing" };
+    return { state: result.mode === "queued" ? "queued" : "not_playing" };
+  }
+
   // The Spotify recording of each library song, in the songs' order: the one a play or an export found before, or a
   // search by title and artist, kept on the entry for next time. null stands for a song Spotify doesn't have or an
   // Avoid holds back; avoidedFound names the second kind.
-  async #spotifyUrisOf(list, { signal } = {}) {
+  async #spotifyUrisOf(list, { signal, exactTitle = false } = {}) {
     const refs = [];
     const avoidedFound = [];
     // A recording's own title and credit can name more than the entry does (a feature); an Avoid holds against it.
@@ -1044,7 +1102,9 @@ export class MoondogApplication {
     const uris = await mapLimited(list, 4, async (entry) => {
       // A cached recording needs no search, once its own credit passes today's Avoids.
       if (entry.refs?.spotify_uri && entry.refs.spotify_credit) {
-        if (allowed(entry.refs.spotify_title ?? entry.title, entry.refs.spotify_credit)) return entry.refs.spotify_uri;
+        const title = entry.refs.spotify_title ?? entry.title;
+        if (exactTitle && foldedWords(title) !== foldedWords(entry.title)) return null;
+        if (allowed(title, entry.refs.spotify_credit)) return entry.refs.spotify_uri;
         avoidedFound.push(entry.id);
         return null;
       }
@@ -1058,6 +1118,7 @@ export class MoondogApplication {
       const title = known?.name ?? matched[0]?.name ?? entry.title;
       const credit = (known?.artists ?? matched[0]?.artists ?? []).join(", ") || entry.artist_credit;
       refs.push({ entryId: entry.id, refs: { spotify_uri: uri, spotify_title: title, spotify_credit: credit } });
+      if (exactTitle && foldedWords(title) !== foldedWords(entry.title)) return null;
       if (!allowed(title, credit)) { avoidedFound.push(entry.id); return null; }
       return uri;
     });
@@ -1142,9 +1203,9 @@ export class MoondogApplication {
     return found;
   }
 
-  async #findUpNext(where, { title, artist }, { signal } = {}) {
+  async #findUpNext(where, { title, artist }, { signal, refs } = {}) {
     if (where === "moondog") {
-      const result = await this.musicCatalog.findPreview({ title, artist });
+      const result = await this.musicCatalog?.findPreview?.({ title, artist, ...(refs?.apple_music_id ? { catalogId: refs.apple_music_id } : {}) });
       if (result?.state !== "resolved") return null;
       const track = result.track;
       return { title: track.title, artists: [track.artist_credit].filter(Boolean), image: track.artwork_url ?? null, track };
@@ -1157,7 +1218,8 @@ export class MoondogApplication {
       if (!uri) return null;
       return { title: known?.name ?? matched[0].name ?? title, artists: known?.artists ?? matched[0].artists ?? [artist], image: known?.image ?? null, uri };
     }
-    const song = await this.requireNetease().find({ title, artist, intent: "为听者挑接下来的歌" });
+    const song = await this.requireNetease().find({ title, artist, ...(refs?.netease_id ? { recordingId: refs.netease_id } : {}),
+      intent: refs ? "把资料库里选的歌加入接下来" : "为听者挑接下来的歌" });
     return song ? { title: song.title, artists: song.artists, image: song.image ?? null, id: song.id } : null;
   }
 
@@ -2776,9 +2838,7 @@ export class MoondogApplication {
       const wantedCore = fold(song.title);
       // The same artist: equal names, or one credited artist of a joint credit ("伍佰" in
       // "伍佰 & China Blue"). A name inside another act's name ("Adele Tribute Band") is another act.
-      const credited = (name) => [name, ...String(name).split(ARTIST_CREDIT_SEPARATORS)].map(foldedWords).filter(Boolean);
-      const wantedArtists = new Set(credited(song.artist));
-      const byArtist = tracks.filter((item) => item.artists.some((artist) => credited(artist).some((name) => wantedArtists.has(name))));
+      const byArtist = tracks.filter((item) => sameCreditedArtist(song.artist, item.artists));
       // The exact title first. A version the listener named (a live take, a duet) must match as
       // named; otherwise the same song in another version (a remaster) is the song asked for.
       // Nothing looser is guessed: a shared prefix ("One", "One Tree Hill") is another song.

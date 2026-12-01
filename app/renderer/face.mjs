@@ -268,10 +268,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     return found.entries.map((entry) => {
       let row = rows.get(entry.id);
       if (!row) {
-        row = songRow({ t, onPlay: (each) => actions.play(from(), { entryId: each.id }), onMenu: (each, event) => actions.entryMenu(each, event, { from: from() }) });
+        row = songRow({ t, onPlay: (each) => actions.play(from(), { entryId: each.id }), onMenu: (each, event) => actions.entryMenu(each, event, { from: from(), now: playingNow }) });
         const mine = row;
         row.button.addEventListener("keydown", (event) => walk(event, mine.button));
-        row.item.addEventListener("contextmenu", (event) => { event.preventDefault(); void actions.entryMenu(mine.entry, event, { from: from() }); });
+        row.item.addEventListener("contextmenu", (event) => { event.preventDefault(); void actions.entryMenu(mine.entry, event, { from: from(), now: playingNow }); });
         rows.set(entry.id, row);
       }
       row.update(entry, null);

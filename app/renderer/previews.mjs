@@ -22,6 +22,20 @@ const generatedMedia = (value) => /^moondog-media:\/\/generated\/[0-9a-f]{8}-[0-
 // Its cover, which main draws from the track's receipt in characters (src/integrations/stable-audio/cover.mjs).
 const coverOf = (media) => (media ? `${media}/cover.svg` : null);
 
+// Decode a track the same way whether it starts a playlist or joins one already playing.
+function readTrack(track, albumArt) {
+  const title = String(track?.title ?? "");
+  if (!title) return null;
+  if (track.generated === true) {
+    const media = generatedMedia(track.media_url);
+    return media ? { title, artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media), generated: true,
+      generated_id: media.split("/").at(-1), duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
+  }
+  const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
+  return preview ? { title, artist_credit: String(track.artist_credit ?? ""), preview_url: preview,
+    catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt) } : null;
+}
+
 // A catalog song's id is the i parameter of its music.apple.com link.
 const catalogId = (url) => { try { return new URL(url).searchParams.get("i") || null; } catch { return null; } };
 
@@ -183,15 +197,7 @@ export function createPreviews({ send, onChange }) {
   const api = {
     receive(message) {
       if (message.type === "preview") {
-        const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map((track) => track.generated === true ? {
-          title: String(track.title ?? ""), artist_credit: "", preview_url: generatedMedia(track.media_url), catalog_url: null, image: coverOf(generatedMedia(track.media_url)),
-          generated: true, generated_id: generatedMedia(track.media_url)?.split("/").at(-1) ?? null,
-          duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null,
-        } : {
-          title: String(track.title ?? ""), artist_credit: String(track.artist_credit ?? ""),
-          preview_url: allowed(track.preview_url, "audio-ssl.itunes.apple.com"), catalog_url: allowed(track.catalog_url, "music.apple.com"),
-          image: artwork(track.artwork_url ?? message.album?.artwork_url),
-        }).filter((track) => track.title && track.preview_url);
+        const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map((track) => readTrack(track, message.album?.artwork_url)).filter(Boolean);
         // The core believes a queue plays once it sends one, so a queue this window cannot play says so.
         if (!tracks.length) { send({ type: "preview-event", id: message.id, event: { type: "stopped" } }); return; }
         if (queue.length) stop();
@@ -203,23 +209,9 @@ export function createPreviews({ send, onChange }) {
         // A check that failed for a passing reason (the helper was slow, or went away) is asked again for the next queue.
         if (mode === "preview" && full.status?.error && full.status.error !== "unavailable") void api.check();
       }
-      // An Apple Music song added at the end, as a pick from Up next is; the queue plays it once it gets there.
-      if (message.type === "preview-enqueue" && message.id === id && message.track && message.track.generated !== true) {
-        const song = { title: String(message.track.title ?? ""), artist_credit: String(message.track.artist_credit ?? ""),
-          preview_url: allowed(message.track.preview_url, "audio-ssl.itunes.apple.com"), catalog_url: allowed(message.track.catalog_url, "music.apple.com"),
-          image: artwork(message.track.artwork_url) };
-        if (!song.title || !song.preview_url) return;
-        queue.push(song);
-        onChange();
-      }
-      // A made track queued behind this queue's last one, as Moondog's stream does.
-      if (message.type === "preview-enqueue" && message.id === id && message.track?.generated === true) {
-        const media = generatedMedia(message.track.media_url);
-        if (!media || queue.some((track) => !track.generated)) return;
-        queue.push({ title: String(message.track.title ?? ""), artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media),
-          generated: true, generated_id: media.split("/").at(-1),
-          duration_seconds: Number.isFinite(message.track.duration_seconds) ? message.track.duration_seconds : null });
-        onChange();
+      if (message.type === "preview-enqueue" && id !== null && message.id === id) {
+        const track = readTrack(message.track);
+        if (track) { queue.push(track); onChange(); }
       }
       if (message.type === "preview-control" && message.id === id) {
         if (message.action === "skip") api.next();
