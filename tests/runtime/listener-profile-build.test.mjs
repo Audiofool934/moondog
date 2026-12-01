@@ -473,6 +473,65 @@ test("the reading is written in the listener's language, and checking stays lang
   assert.doesNotMatch(prompts[1], /in Spanish/u);
 });
 
+test("a profile output limit preserves the last reading and draft without retrying a truncated turn", async t => {
+  const state = await fixture(t, bundle(2));
+  const previous = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  state.store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Dominant artist", stance: "like" });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new ProfileBuildRuntime({ models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const build = () => state.application.buildListenerProfile({ runtimeFactory: async () => runtime });
+  const prompt = context => {
+    const content = context.messages.find(message => message.role === "user").content;
+    return JSON.parse(typeof content === "string" ? content : content[0].text);
+  };
+  const unused = fauxAssistantMessage([fauxText("Unexpected retry.")]);
+  const failure = { code: "profile_model_output_limit", message: /output limit.*\/model.*\/profile build/iu };
+  faux.setResponses([fauxAssistantMessage([fauxText("An unfinished draft")], { stopReason: "length" }), unused]);
+  await assert.rejects(build(), failure);
+  assert.equal(faux.getPendingResponseCount(), 1);
+  const ref = state.application.getProfileBuildContext().input.evidence.keys().next().value;
+  const summary = "The draft written before the check was cut short.";
+  let draftId;
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_submit_listener_profile", { summary,
+      insights: [insight(ref, "This artist recurs in the imported listening.")] })], { stopReason: "toolUse" }),
+    context => {
+      draftId = prompt(context).candidate.candidate_id;
+      return fauxAssistantMessage([fauxToolCall("moondog_read_profile_evidence", { reference_id: ref })], { stopReason: "toolUse" });
+    },
+    context => {
+      const read = context.messages.find(message => message.role === "toolResult");
+      assert.equal(read.toolName, "moondog_read_profile_evidence");
+      assert.equal(read.isError, false);
+      return fauxAssistantMessage([fauxToolCall("moondog_record_profile_check", { candidate_id: draftId })], { stopReason: "length" });
+    },
+    unused,
+  ]);
+  await assert.rejects(build(), failure);
+  assert.equal(faux.getPendingResponseCount(), 1);
+  await state.application.close();
+  await state.open();
+  const reading = await state.application.getListenerProfile();
+  assert.equal(reading.revision_id, previous.revision.revision_id);
+  assert.equal(reading.last_build_failure.code, failure.code);
+  assert.match(reading.last_build_failure.message, failure.message);
+  faux.setResponses([context => {
+    assert.equal(context.messages.some(message => message.role === "toolResult"), false);
+    const { phase, candidate } = prompt(context);
+    assert.equal(phase, "check");
+    assert.equal(candidate.candidate_id, draftId);
+    return fauxAssistantMessage([fauxToolCall("moondog_record_profile_check", {
+      candidate_id: draftId, verdict: "pass", issues: [],
+    })], { stopReason: "toolUse" });
+  }]);
+  const resumed = await build();
+  assert.equal(faux.getPendingResponseCount(), 0);
+  assert.equal(resumed.revision.summary, summary);
+  assert.equal(resumed.revision.parent_revision_id, previous.revision.revision_id);
+});
+
 test("profile failures keep the provider diagnosis and the saved draft", async t => {
   const state = await fixture(t, bundle(2));
   const faux = fauxProvider();

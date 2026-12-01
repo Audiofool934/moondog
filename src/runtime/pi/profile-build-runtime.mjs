@@ -78,6 +78,7 @@ export class ProfileBuildRuntime {
     const check = session.phase === "check";
     const revision = session.phase === "revision";
     let finished = false;
+    let outputLimitReached = false;
     let turns = 0;
     let connectionFailure = null;
     let retrying = false;
@@ -127,10 +128,11 @@ export class ProfileBuildRuntime {
         },
       }),
       toolExecution: "sequential",
-      finishTurn: () => {
+      finishTurn: ({ message }) => {
         turns++;
+        outputLimitReached = !finished && message.stopReason === "length";
         // The worker opens another session when the stage is unfinished but progressing.
-        if (finished || turns >= this.maxTurns) return { action: "end" };
+        if (finished || outputLimitReached || turns >= this.maxTurns) return { action: "end" };
       },
     });
     this.activeAgent = agent;
@@ -143,6 +145,11 @@ export class ProfileBuildRuntime {
           : revision ? "Revise the candidate to fix every listed issue, then submit the complete profile."
           : "Write the listening profile from the dossier, investigate where useful, then submit it.",
       }));
+      if (outputLimitReached) {
+        const error = new Error("The profile model reached its output limit before finishing this stage. " +
+          "Your previous reading and any saved draft are kept. Choose a model with a larger output limit in /model, then run /profile build.");
+        throw Object.assign(error, { code: "profile_model_output_limit" });
+      }
       if (agent.state?.errorMessage && agent.state.messages?.at(-1)?.stopReason !== "aborted") {
         const message = safeProviderErrorMessage(agent.state.errorMessage, this.provider);
         const error = connectionFailure || isModelConnectionFailure(message)
