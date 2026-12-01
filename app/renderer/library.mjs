@@ -4,27 +4,11 @@
 // like conversation rows: a click opens the playlist in the room, the ⋯ button or a right-click opens its menu,
 // and dragging moves it, or drops songs dragged from a playlist into it.
 import { primaryModifier } from "./platform.mjs";
+import { drawCover, coverUrl, libraryActions, menuKey, nameField as typedName, reconcile } from "./library-parts.mjs";
 import { icon, make } from "./ui.mjs";
 
 export const NODE_DRAG = "application/x-moondog-library-node";
 export const ENTRY_DRAG = "application/x-moondog-library-entries";
-const MAX_DEPTH = 4;
-// moveBefore keeps focus and hover; older engines fall back to insertBefore.
-const put = (parent, node, before) => (node.isConnected && node.parentNode === parent && parent.moveBefore ? parent.moveBefore(node, before) : parent.insertBefore(node, before));
-function reconcile(parent, wanted) {
-  let cursor = parent.firstChild;
-  for (const node of wanted) {
-    if (node === cursor) cursor = cursor.nextSibling;
-    else put(parent, node, cursor);
-  }
-  while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
-}
-
-// A playlist's cover: its own or the first song's artwork, or the first made track's drawn cover.
-export function coverUrl(cover) {
-  if (cover?.made_id) return `moondog-media://generated/${cover.made_id}/cover.svg`;
-  return cover?.artwork_url ?? null;
-}
 
 export function createLibrary({ root, state, send, t, open, store, menuPoint, onBusy = () => {}, onExport = () => {} }) {
   const collapsed = new Set(JSON.parse(store.get("moondog.library.collapsed") ?? "[]"));
@@ -34,79 +18,23 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
   let naming = null;
   let field = null;
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
-  const library = () => state.library ?? { folders: [], playlists: [] };
-  const folderOf = (id) => library().folders.find((folder) => folder.id === id) ?? null;
-  const depthOf = (folderId) => { let depth = 0; for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) depth += 1; return depth; };
-  const inside = (folderId, ancestorId) => { for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) if (at.id === ancestorId) return true; return false; };
-  const children = (parentId) => [
-    ...library().folders.filter((folder) => folder.parentId === parentId).map((folder) => ({ kind: "folder", node: folder })),
-    ...library().playlists.filter((playlist) => !playlist.saved && playlist.folderId === parentId).map((playlist) => ({ kind: "playlist", node: playlist })),
-  ].sort((a, b) => a.node.position - b.node.position || a.node.name.localeCompare(b.node.name));
+  const actions = libraryActions({ state, send, t, menu, onExport });
+  const { library, children, fits } = actions;
   const playlistName = (playlist) => (playlist.saved ? t()("saved") : playlist.name);
 
   // ── Menus ────────────────────────────────────────────────────────────────────────────────
-  // Every folder, indented by depth, as places to move to; a folder never offers itself or what is inside it.
-  function placesFor(moving) {
-    const items = [];
-    const walk = (parentId, depth) => {
-      for (const { kind, node } of children(parentId)) {
-        if (kind !== "folder") continue;
-        if (moving.kind === "folder" && (node.id === moving.id || inside(node.id, moving.id))) continue;
-        items.push({ id: `into:${node.id}`, label: `${" ".repeat(depth)}${node.name}`, enabled: node.id !== moving.parentId });
-        walk(node.id, depth + 1);
-      }
-    };
-    walk(null, 0);
-    return [{ id: "into:", label: t()("topLevel"), enabled: moving.parentId !== null }, ...(items.length ? [{ type: "separator" }, ...items] : [])];
-  }
+  // The shared menus (library-parts.mjs); a name is typed here in the row's own place.
   async function playlistMenu(playlist, event) {
-    const items = [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }];
-    if (!playlist.saved) {
-      items.push({ type: "separator" }, { id: "rename", label: t()("renamePlaylist") },
-        { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "playlist", id: playlist.id, parentId: playlist.folderId }) });
-    }
-    // A service that takes a playlist is offered once it is connected: the playlist stays here, the service gets a copy.
-    if (state.spotify === "ready") items.push({ type: "separator" }, { id: "export", label: t()("exportToSpotify") });
-    if (!playlist.saved) items.push({ type: "separator" }, { id: "delete", label: t()("deletePlaylist") });
-    const chosen = await menu(items, event);
-    if (!chosen) return;
-    if (chosen === "export") onExport(playlist);
-    if (chosen === "play" || chosen === "shuffle") send({ type: "library-play", playlistId: playlist.id, shuffle: chosen === "shuffle" });
-    if (chosen === "rename") { naming = { kind: "playlist", id: playlist.id }; render(); }
-    if (chosen.startsWith("into:")) send({ type: "library-playlist-save", id: playlist.id, folderId: chosen.slice(5) || null });
-    if (chosen === "delete") await confirmDelete(playlist);
-  }
-  async function confirmDelete(playlist) {
-    const confirmed = await window.moondogApp?.confirm?.({ message: t()("deletePlaylistQuestion", { name: playlist.name }), detail: t()("deletePlaylistDetail"),
-      confirm: t()("delete"), cancel: t()("cancel") });
-    if (confirmed) send({ type: "library-playlist-delete", id: playlist.id });
+    if (await actions.playlistMenu(playlist, event) === "rename") { naming = { kind: "playlist", id: playlist.id }; render(); }
   }
   async function folderMenu(folder, event) {
-    const deep = depthOf(folder.id) >= MAX_DEPTH;
-    const chosen = await menu([
-      { id: "new-playlist", label: t()("newPlaylist") },
-      { id: "new-folder", label: t()("newFolder"), enabled: !deep },
-      { id: "new-import", label: t()("importPlaylist") },
-      { type: "separator" },
-      { id: "rename", label: t()("renameFolder") },
-      { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "folder", id: folder.id, parentId: folder.parentId }) },
-      { type: "separator" },
-      { id: "delete", label: t()("deleteFolder") },
-    ], event);
-    if (!chosen) return;
-    if (chosen?.startsWith("new-")) startNew({ "new-folder": "folder", "new-import": "import" }[chosen] ?? "playlist", folder.id);
+    const chosen = await actions.folderMenu(folder, event);
+    if (chosen?.startsWith("new-")) startNew(chosen.slice(4), folder.id);
     if (chosen === "rename") { naming = { kind: "folder", id: folder.id }; render(); }
-    if (chosen.startsWith("into:")) send({ type: "library-folder-save", id: folder.id, parentId: chosen.slice(5) || null });
-    if (chosen === "delete") {
-      const confirmed = await window.moondogApp?.confirm?.({ message: t()("deleteFolderQuestion", { name: folder.name }), detail: t()("libraryFolderDetail"),
-        confirm: t()("delete"), cancel: t()("cancel") });
-      if (confirmed) send({ type: "library-folder-delete", id: folder.id });
-    }
   }
   // The menu for making something new: from the bar's button, or a right-click on the list's empty space.
   async function newMenu(event) {
-    const chosen = await menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder") },
-      { type: "separator" }, { id: "import", label: t()("importPlaylist") }], event);
+    const chosen = await actions.newMenu(event);
     if (chosen) startNew(chosen, null);
   }
   function startNew(kind, parentId) {
@@ -120,24 +48,8 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
   // ── Naming ───────────────────────────────────────────────────────────────────────────────
   // An inline field: Enter keeps the name, Esc or an empty name leaves things as they were.
   function nameField(value, done, label, depth) {
-    const input = make("input", "rename");
-    input.value = value ?? "";
-    input.placeholder = label;
-    input.setAttribute("aria-label", label);
-    input.spellcheck = false;
+    const input = typedName("rename", value, label, done);
     input.style.setProperty("--depth", String(depth));
-    let finished = false;
-    const finish = (keep) => {
-      if (finished) return;
-      finished = true;
-      done(keep ? input.value.trim() : null);
-    };
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); finish(true); }
-      if (event.key === "Escape") { event.preventDefault(); finish(false); }
-    });
-    input.addEventListener("blur", () => { if (input.isConnected) finish(true); });
-    requestAnimationFrame(() => { input.focus(); input.select(); });
     return input;
   }
   function newField(parentId, depth) {
@@ -147,10 +59,10 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
       naming = null;
       field = null;
       // A link is read first; the window asks before the playlist is kept (renderer.mjs, library-import-preview).
-      if (value && kind === "import") { setImporting(true); send({ type: "library-import-preview", link: value, folderId: parentId }); }
-      else if (value) send(kind === "folder" ? { type: "library-folder-save", name: value, parentId } : { type: "library-playlist-save", name: value, folderId: parentId });
+      if (value && kind === "import") setImporting(true);
+      actions.create(kind, value, parentId);
       render();
-    }, { folder: t()("newFolder"), import: t()("pastePlaylistLink") }[kind] ?? t()("newPlaylist"), depth);
+    }, actions.newLabel(kind), depth);
     return field;
   }
 
@@ -188,13 +100,6 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
   const moveNode = (data, parentId, beforeId = null) => send(data.kind === "folder"
     ? { type: "library-folder-save", id: data.id, parentId, beforeId }
     : { type: "library-playlist-save", id: data.id, folderId: parentId, beforeId });
-  // Folders may not go inside themselves, nor deeper than the library allows.
-  const fits = (data, parentId) => {
-    if (data?.kind !== "folder") return true;
-    if (data.id === parentId || inside(parentId, data.id)) return false;
-    const height = (id) => 1 + Math.max(0, ...library().folders.filter((folder) => folder.parentId === id).map((folder) => height(folder.id)));
-    return (parentId ? depthOf(parentId) : 0) + height(data.id) <= MAX_DEPTH;
-  };
   function draggable(node, data) {
     node.draggable = true;
     node.addEventListener("dragstart", (event) => {
@@ -211,14 +116,8 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
     if (entry.thumbUrl === url && entry.thumbSaved === Boolean(playlist.saved)) return;
     entry.thumbUrl = url;
     entry.thumbSaved = Boolean(playlist.saved);
-    if (url) {
-      const image = make("img");
-      image.alt = "";
-      image.loading = "lazy";
-      image.src = url;
-      image.addEventListener("error", () => entry.thumb.replaceChildren(icon("playlist")));
-      entry.thumb.replaceChildren(image);
-    } else entry.thumb.replaceChildren(icon(playlist.saved ? "saved" : "playlist"));
+    drawCover(entry.thumb, url, playlist.saved ? "saved" : "playlist");
+    entry.thumb.classList.remove("blank-art");
   }
   function rowFor(playlist, depth) {
     let entry = rows.get(playlist.id);
@@ -238,11 +137,11 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
       entry = { item, button, thumb, label, more, playlist };
       button.addEventListener("click", () => open(entry.playlist.id));
       button.addEventListener("keydown", (event) => {
-        if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); void playlistMenu(entry.playlist, event); }
+        if (menuKey(event)) { event.preventDefault(); void playlistMenu(entry.playlist, event); }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); step(button, event.key === "ArrowDown" ? 1 : -1); }
         if (!entry.playlist.saved && ((event.key === "Backspace" && primaryModifier(event)) || event.key === "Delete")) {
           event.preventDefault();
-          void confirmDelete(entry.playlist);
+          void actions.deletePlaylist(entry.playlist);
         }
       });
       more.addEventListener("click", (event) => { event.stopPropagation(); void playlistMenu(entry.playlist, event); });
@@ -301,7 +200,7 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
         render();
       });
       toggle.addEventListener("keydown", (event) => {
-        if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); void folderMenu(entry.folder, event); }
+        if (menuKey(event)) { event.preventDefault(); void folderMenu(entry.folder, event); }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); step(toggle, event.key === "ArrowDown" ? 1 : -1); }
         if (event.key === "ArrowRight" && collapsed.has(entry.folder.id)) toggle.click();
         if (event.key === "ArrowLeft" && !collapsed.has(entry.folder.id)) toggle.click();
@@ -394,5 +293,5 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
     void newMenu(event);
   });
 
-  return { render: refresh, newMenu, startNew, importDone() { if (importing) setImporting(false); }, get importing() { return importing; } };
+  return { render: refresh, newMenu, startNew, readLink(link, folderId = null) { setImporting(true); actions.create("import", link, folderId); }, importDone() { if (importing) setImporting(false); }, get importing() { return importing; } };
 }

@@ -11,7 +11,8 @@ import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
-import { coverUrl, createLibrary } from "./library.mjs";
+import { createLibrary } from "./library.mjs";
+import { coverUrl } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -72,11 +73,12 @@ const settings = createSettings({ state, send, t: tr,
 const firstRun = createFirstRun({ settings, send, read: () => ({ run: state.firstRun, modelReady: state.model?.state === "configured" }) });
 const sidebar = createSidebar({ root: $("sessions"), state, send, t: tr, open: (id) => openSession(id), store, menuPoint: (event) => menuPoint(event) });
 const library = createLibrary({ root: $("library"), state, send, t: tr, open: (id) => openPlaylist(id), store, menuPoint: (event) => menuPoint(event),
-  onBusy: (value) => views.setBusy("library", value),
+  onBusy: (value) => { views.setBusy("library", value); face.setBusy(value); },
   onExport: (playlist) => exportPlaylist(playlist) });
-const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(),
+const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
+  onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste() });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
@@ -1620,11 +1622,12 @@ const COMMANDS = [
     if (views.showing("library") && views.layout.active === "library") library.startNew("folder", null); else sidebar.startNewFolder();
   } },
   { name: "library", label: "library", run: () => toggleLibrary() },
-  // A new playlist is named in the sidebar's library view, which shows first.
-  { name: "playlist", label: "newPlaylist", run: () => {
-    if (!shown("sidebar")) togglePanel("sidebar");
-    if (!views.showing("library")) views.toggleLibrary();
-    library.startNew("playlist", null);
+  // A new playlist is named on the library face, at its top level, which the room turns to first.
+  { name: "playlist", label: "newPlaylist", run: async () => {
+    if (!libraryFace()) return;
+    if (state.shelf) closePlaylist({ focus: false });
+    await flip("library", { focus: false });
+    face.startNew("playlist");
   } },
   { name: "settings", label: "settings", run: () => settings.show() },
   { name: "help", label: "shortcuts", run: () => settings.show("about") },
@@ -2157,6 +2160,7 @@ function renderInspector() {
   const now = nowPlaying();
   renderOnAir();
   shelf.syncPlaying(now);
+  face.syncPlaying(now);
   const art = $("art");
   showCover(art, now?.image ?? null, "cover");
   showCover($("ambient"), now?.image ?? null, "glow");
@@ -2552,6 +2556,7 @@ const keepArtwork = () => { const image = nowPlaying()?.image; return typeof ima
 scrollbar($("sessions"), { left: true });
 scrollbar($("library"), { left: true });
 scrollbar($("shelf").querySelector(".shelf-scroll"));
+scrollbar($("face").querySelector(".face-scroll"));
 scrollbar($("inspector-scroll"));
 // Long conversation names and long song lines roll into view under the pointer. A conversation's
 // name keeps clear of the ⋯ button that floats over its end; a branch's number already steps aside.

@@ -1,0 +1,262 @@
+// What the library's three places share: the sidebar's list (library.mjs), the room's library face (face.mjs)
+// and a playlist open on it (shelf.mjs). Covers, one song row, and what a playlist or folder can be asked to do,
+// so a row and a menu read the same wherever the listener meets them.
+import { icon, make } from "./ui.mjs";
+
+export const MAX_DEPTH = 4;
+
+// moveBefore keeps focus and hover; older engines fall back to insertBefore.
+const put = (parent, node, before) => (node.isConnected && node.parentNode === parent && parent.moveBefore ? parent.moveBefore(node, before) : parent.insertBefore(node, before));
+/** Makes a parent hold exactly these nodes in this order, moving only what is out of place. */
+export function reconcile(parent, wanted) {
+  let cursor = parent.firstChild;
+  for (const node of wanted) {
+    if (node === cursor) cursor = cursor.nextSibling;
+    else put(parent, node, cursor);
+  }
+  while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
+}
+
+// ── Covers ─────────────────────────────────────────────────────────────────────────────────
+const madeCover = (id) => `moondog-media://generated/${id}/cover.svg`;
+// A playlist's cover: its own or the first song's artwork, or the first made track's drawn cover.
+export function coverUrl(cover) {
+  if (cover?.made_id) return madeCover(cover.made_id);
+  return cover?.artwork_url ?? null;
+}
+export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) : entry.refs?.artwork_url ?? null);
+
+/** Draws a cover into its holder, lazily; one that is missing or fails leaves the glyph, or nothing. */
+export function drawCover(holder, url, glyph = null) {
+  const blank = () => { holder.replaceChildren(...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
+  if (!url) { blank(); return; }
+  const image = make("img");
+  image.alt = "";
+  image.loading = "lazy";
+  image.addEventListener("error", blank);
+  image.src = url;
+  holder.classList.remove("blank-art");
+  holder.replaceChildren(image);
+}
+
+// ── One song ───────────────────────────────────────────────────────────────────────────────
+const menuKey = (event) => event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+export { menuKey };
+
+/**
+ * A song's row: its place or its sound, its sleeve, its name over who made it, and the album at the row's end
+ * when there is room. The number turns into a play mark under the pointer, and into moving bars while the song
+ * plays. `update` redraws it for an entry; the caller adds what is its own (selection, dragging).
+ */
+export function songRow({ t, onPlay, onMenu }) {
+  const item = make("li", "shelf-row");
+  const button = make("button", "shelf-open");
+  button.type = "button";
+  const lead = make("span", "shelf-index");
+  const number = make("span", "shelf-number");
+  const bars = make("span", "shelf-bars");
+  bars.append(make("i"), make("i"), make("i"));
+  lead.append(number, icon("play", "icon shelf-go"), bars);
+  const thumb = make("span", "sleeve");
+  const words = make("span", "shelf-words");
+  const song = make("strong");
+  const by = make("span");
+  words.append(song, by);
+  const album = make("span", "shelf-album");
+  button.append(lead, thumb, words, album);
+  const more = make("button", "more");
+  more.type = "button";
+  more.tabIndex = -1;
+  more.append(icon("more"));
+  item.append(button, more);
+  const row = { item, button, more, entry: null, cover: undefined };
+  const playable = () => row.entry && (row.entry.kind !== "made" || row.entry.audio_kept);
+  const play = () => { if (playable()) onPlay(row.entry); };
+  // A click on the number plays; anywhere else on the row it is the caller's click.
+  lead.addEventListener("click", (event) => { event.stopPropagation(); play(); });
+  button.addEventListener("dblclick", play);
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); play(); }
+    if (menuKey(event)) { event.preventDefault(); void onMenu(row.entry, event); }
+  });
+  more.addEventListener("click", (event) => { event.stopPropagation(); void onMenu(row.entry, event); });
+  row.update = (entry, index) => {
+    row.entry = entry;
+    item.dataset.id = entry.id;
+    number.textContent = index === null ? "" : String(index + 1);
+    if (song.textContent !== entry.title) song.textContent = entry.title;
+    const credit = entry.kind === "made" ? t()("madeByMoondog") : entry.artist_credit;
+    if (by.textContent !== credit) by.textContent = credit;
+    const from = entry.kind === "made" ? "" : entry.album ?? "";
+    if (album.textContent !== from) album.textContent = from;
+    const gone = entry.kind === "made" && !entry.audio_kept;
+    item.classList.toggle("gone", gone);
+    item.classList.toggle("made", entry.kind === "made");
+    if (gone) item.dataset.tip = t()("receiptOnly"); else delete item.dataset.tip;
+    const cover = entryCover(entry);
+    if (row.cover !== cover) { row.cover = cover; drawCover(thumb, cover); }
+    more.setAttribute("aria-label", t()("entryActions"));
+  };
+  // The song the player holds: its bars show, and move while it sounds.
+  row.setPlaying = (now) => {
+    const mine = Boolean(now && row.entry && sameSong(row.entry, now));
+    item.classList.toggle("current", mine);
+    item.classList.toggle("sounding", mine && Boolean(now.playing));
+  };
+  return row;
+}
+const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
+/** Whether the player's song is this entry: the same name, and one of its artists when the player names any. */
+export function sameSong(entry, now) {
+  if (!now?.title || told(now.title) !== told(entry.title)) return false;
+  if (entry.kind === "made") return Boolean(now.generated);
+  const artists = (now.artists ?? []).map(told).filter(Boolean);
+  return !artists.length || artists.some((artist) => told(entry.artist_credit).includes(artist));
+}
+
+// ── What a playlist or a folder can be asked to do ─────────────────────────────────────────
+/**
+ * The menus the sidebar, the face and the open playlist share. Each place adds only what is its own: where a
+ * name is typed (`rename`), and what making something new means there.
+ */
+export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
+  const library = () => state.library ?? { folders: [], playlists: [] };
+  const folderOf = (id) => library().folders.find((folder) => folder.id === id) ?? null;
+  const depthOf = (folderId) => { let depth = 0; for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) depth += 1; return depth; };
+  const inside = (folderId, ancestorId) => { for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) if (at.id === ancestorId) return true; return false; };
+  // What a folder holds, folders and playlists together in the order the listener gave them.
+  const children = (parentId) => [
+    ...library().folders.filter((folder) => folder.parentId === parentId).map((folder) => ({ kind: "folder", node: folder })),
+    ...library().playlists.filter((playlist) => !playlist.saved && playlist.folderId === parentId).map((playlist) => ({ kind: "playlist", node: playlist })),
+  ].sort((a, b) => a.node.position - b.node.position || a.node.name.localeCompare(b.node.name));
+  // Folders may not go inside themselves, nor deeper than the library allows.
+  const fits = (data, parentId) => {
+    if (data?.kind !== "folder") return true;
+    if (data.id === parentId || inside(parentId, data.id)) return false;
+    const height = (id) => 1 + Math.max(0, ...library().folders.filter((folder) => folder.parentId === id).map((folder) => height(folder.id)));
+    return (parentId ? depthOf(parentId) : 0) + height(data.id) <= MAX_DEPTH;
+  };
+  // Every folder, indented by depth, as places to move to; a folder never offers itself or what is inside it.
+  function placesFor(moving) {
+    const items = [];
+    const walk = (parentId, depth) => {
+      for (const { kind, node } of children(parentId)) {
+        if (kind !== "folder") continue;
+        if (moving.kind === "folder" && (node.id === moving.id || inside(node.id, moving.id))) continue;
+        items.push({ id: `into:${node.id}`, label: `${" ".repeat(depth)}${node.name}`, enabled: node.id !== moving.parentId });
+        walk(node.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return [{ id: "into:", label: t()("topLevel"), enabled: moving.parentId !== null }, ...(items.length ? [{ type: "separator" }, ...items] : [])];
+  }
+  const play = (id, { shuffle = false, entryId = null } = {}) => send({ type: "library-play", playlistId: id, ...(shuffle ? { shuffle: true } : {}), ...(entryId ? { entryId } : {}) });
+  /** Asks, then deletes; answers whether the playlist went. */
+  async function deletePlaylist(playlist) {
+    const confirmed = await window.moondogApp?.confirm?.({ message: t()("deletePlaylistQuestion", { name: playlist.name }), detail: t()("deletePlaylistDetail"),
+      confirm: t()("delete"), cancel: t()("cancel") });
+    if (confirmed) send({ type: "library-playlist-delete", id: playlist.id });
+    return Boolean(confirmed);
+  }
+  async function deleteFolder(folder) {
+    const confirmed = await window.moondogApp?.confirm?.({ message: t()("deleteFolderQuestion", { name: folder.name }), detail: t()("libraryFolderDetail"),
+      confirm: t()("delete"), cancel: t()("cancel") });
+    if (confirmed) send({ type: "library-folder-delete", id: folder.id });
+    return Boolean(confirmed);
+  }
+  /**
+   * A playlist's menu. `playlist` is one of the listener's own, Saved, or a gathered one (an album, an artist,
+   * the made tracks), which only plays. `plays: false` leaves play out where a button beside the menu has it.
+   * Answers what was chosen, after doing all but `rename`, which is the caller's.
+   */
+  async function playlistMenu(playlist, event, { plays = true, gathered = false, onDeleted = () => {} } = {}) {
+    const own = !playlist.saved && !gathered;
+    const groups = [
+      plays ? [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }] : [],
+      own ? [{ id: "rename", label: t()("renamePlaylist") },
+        { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "playlist", id: playlist.id, parentId: playlist.folderId ?? null }) }] : [],
+      // A service that takes a playlist is offered once it is connected: the playlist stays here, the service gets a copy.
+      state.spotify === "ready" && !gathered ? [{ id: "export", label: t()("exportToSpotify") }] : [],
+      own ? [{ id: "delete", label: t()("deletePlaylist") }] : [],
+    ].filter((group) => group.length);
+    if (!groups.length) return null;
+    const chosen = await menu(groups.flatMap((group, at) => (at ? [{ type: "separator" }, ...group] : group)), event);
+    if (!chosen) return null;
+    if (chosen === "play" || chosen === "shuffle") play(playlist.id, { shuffle: chosen === "shuffle" });
+    if (chosen === "export") onExport(playlist);
+    if (chosen.startsWith("into:")) send({ type: "library-playlist-save", id: playlist.id, folderId: chosen.slice(5) || null });
+    if (chosen === "delete" && await deletePlaylist(playlist)) onDeleted();
+    return chosen;
+  }
+  /** Whether a playlist's menu would hold anything besides play. */
+  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => (!playlist.saved && !gathered) || (state.spotify === "ready" && !gathered);
+  /** A folder's menu; `rename` and the `new-…` items are the caller's, as each place makes and names its own way. */
+  async function folderMenu(folder, event) {
+    const deep = depthOf(folder.id) >= MAX_DEPTH;
+    const chosen = await menu([
+      { id: "new-playlist", label: t()("newPlaylist") },
+      { id: "new-folder", label: t()("newFolder"), enabled: !deep },
+      { id: "new-import", label: t()("importPlaylist") },
+      { type: "separator" },
+      { id: "rename", label: t()("renameFolder") },
+      { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "folder", id: folder.id, parentId: folder.parentId }) },
+      { type: "separator" },
+      { id: "delete", label: t()("deleteFolder") },
+    ], event);
+    if (!chosen) return null;
+    if (chosen.startsWith("into:")) send({ type: "library-folder-save", id: folder.id, parentId: chosen.slice(5) || null });
+    if (chosen === "delete") await deleteFolder(folder);
+    return chosen;
+  }
+  /** The menu for making something new; answers "playlist", "folder" or "import". */
+  const newMenu = (event, { folders = true } = {}) => menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder"), enabled: folders },
+    { type: "separator" }, { id: "import", label: t()("importPlaylist") }], event);
+  /** A song's menu: play from it, keep it, add it to a playlist, and take it out where it can be. */
+  async function entryMenu(entry, event, { from, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
+    const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
+    const chosen = await menu([
+      ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) }, { type: "separator" }] : []),
+      ...(saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
+      { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
+      ...(removable ? [{ type: "separator" },
+        { id: "remove", label: ids.length > 1 ? t()("removeEntries", { count: ids.length }) : saved ? t()("removeFromSaved") : t()("removeFromPlaylist") }] : []),
+    ], event);
+    if (!chosen) return null;
+    if (chosen === "play") play(from, { entryId: entry.id });
+    if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: "saved" });
+    if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: chosen.slice(3) });
+    if (chosen === "remove") onRemove(ids);
+    return chosen;
+  }
+  /** Keeps what a typed name asked for: a playlist, a folder, or a playlist link to read first. */
+  function make_(kind, value, parentId) {
+    if (!value) return;
+    if (kind === "import") send({ type: "library-import-preview", link: value, folderId: parentId });
+    else send(kind === "folder" ? { type: "library-folder-save", name: value, parentId } : { type: "library-playlist-save", name: value, folderId: parentId });
+  }
+  const newLabel = (kind) => ({ folder: t()("newFolder"), import: t()("pastePlaylistLink") }[kind] ?? t()("newPlaylist"));
+  return { library, folderOf, depthOf, inside, children, fits, play, playlistMenu, hasPlaylistMenu, folderMenu, newMenu, entryMenu, deletePlaylist, create: make_, newLabel };
+}
+
+/** An inline name: Enter or leaving keeps it, Esc or an empty name leaves things as they were. `done` gets the name or null. */
+export function nameField(className, value, label, done) {
+  const input = make("input", className);
+  input.value = value ?? "";
+  input.placeholder = label;
+  input.setAttribute("aria-label", label);
+  input.spellcheck = false;
+  let finished = false;
+  const finish = (keep) => {
+    if (finished) return;
+    finished = true;
+    done(keep ? input.value.trim() || null : null);
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); finish(true); }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(false); }
+  });
+  input.addEventListener("click", (event) => event.stopPropagation());
+  input.addEventListener("blur", () => { if (input.isConnected) finish(true); });
+  requestAnimationFrame(() => { input.focus(); input.select(); });
+  return input;
+}

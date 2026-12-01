@@ -3,16 +3,15 @@
 // double-click or Enter plays from that entry. Entries drag to a new place in the list, or onto a playlist in the
 // sidebar to copy them there. An album, an artist or Moondog's made tracks open the same way, read only: what
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
-import { coverUrl, ENTRY_DRAG } from "./library.mjs";
+import { ENTRY_DRAG } from "./library.mjs";
+import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
 import { icon, make, name } from "./ui.mjs";
 
-const madeCover = (id) => `moondog-media://generated/${id}/cover.svg`;
-const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) : entry.refs?.artwork_url ?? null);
-
-export function createShelf({ root, state, send, t, menuPoint, onClose, onExport = () => {} }) {
+export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
+  const actions = libraryActions({ state, send, t, menu, onExport });
   const scroller = make("div", "shelf-scroll");
   const back = make("button", "tool shelf-back");
   back.type = "button";
@@ -22,8 +21,13 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   const art = make("div", "shelf-art");
   const meta = make("div", "shelf-meta");
   const title = make("h1", "shelf-name");
+  // An album names who made it, and the name opens that artist.
+  const by = make("button", "shelf-by");
+  by.type = "button";
   const count = make("p", "shelf-count");
-  const actions = make("div", "shelf-actions");
+  const counted = make("span");
+  count.append(by, counted);
+  const buttons = make("div", "shelf-actions");
   const play = make("button", "shelf-play");
   play.type = "button";
   // A record button (disc.mjs): its glints turn while this playlist plays.
@@ -31,8 +35,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   let playingNow = null;
   const turnIfPlaying = () => {
     const current = playlist();
-    const title = String(playingNow?.title ?? "");
-    playDisc.setTurning(Boolean(playingNow?.playing && current && title && current.entries.some((entry) => entry.title === title)));
+    playDisc.setTurning(Boolean(playingNow?.playing && current?.entries.some((entry) => sameSong(entry, playingNow))));
+    for (const row of rows.values()) row.setPlaying(playingNow);
   };
   const shuffle = make("button", "tool");
   shuffle.type = "button";
@@ -40,8 +44,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   const more = make("button", "tool");
   more.type = "button";
   more.append(icon("more"));
-  actions.append(play, shuffle, more);
-  meta.append(title, count, actions);
+  buttons.append(play, shuffle, more);
+  meta.append(title, count, buttons);
   head.append(art, meta);
   const list = make("ol", "shelf-tracks");
   const empty = make("p", "shelf-empty");
@@ -57,34 +61,23 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   const gathered = () => Boolean(playlist()?.collection);
   const shownName = (value) => (value.saved ? t()("saved") : value.collection === "made" ? t()("madeByMoondog") : value.name);
 
-  play.addEventListener("click", () => playlist() && send({ type: "library-play", playlistId: playlist().id }));
-  shuffle.addEventListener("click", () => playlist() && send({ type: "library-play", playlistId: playlist().id, shuffle: true }));
+  play.addEventListener("click", () => playlist() && actions.play(playlist().id));
+  shuffle.addEventListener("click", () => playlist() && actions.play(playlist().id, { shuffle: true }));
+  by.addEventListener("click", () => { const artist = artistOf(playlist()); if (artist) open(artist.id); });
+  const artistOf = (current) => (current?.collection === "album" && current.artist
+    ? (state.collection?.artists ?? []).find((each) => each.name.toLocaleLowerCase() === current.artist.toLocaleLowerCase()) ?? null : null);
   more.addEventListener("click", (event) => void playlistMenu(event));
   title.addEventListener("dblclick", () => { if (playlist() && !playlist().saved && !gathered()) rename(); });
   root.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !renaming && !event.defaultPrevented) { event.preventDefault(); onClose(); }
   });
 
+  // Play and shuffle stand beside the menu, so it holds only the rest; a gathered playlist has no rest.
   async function playlistMenu(event) {
     const current = playlist();
     if (!current) return;
-    // The same export the sidebar's menu offers, once Spotify is connected.
-    const own = !current.saved && !gathered();
-    const exporting = state.spotify === "ready" && !gathered() ? [{ id: "export", label: t()("exportToSpotify") }, { type: "separator" }] : [];
-    const chosen = await menu([
-      ...(own ? [{ id: "rename", label: t()("renamePlaylist") }, { type: "separator" }] : []),
-      ...exporting,
-      ...(own ? [{ id: "delete", label: t()("deletePlaylist") }, { type: "separator" }] : []),
-      { id: "close", label: t()("backToLibrary") },
-    ], event);
+    const chosen = await actions.playlistMenu(current, event, { plays: false, gathered: gathered(), onDeleted: onClose });
     if (chosen === "rename") rename();
-    if (chosen === "export") onExport(current);
-    if (chosen === "close") onClose();
-    if (chosen === "delete") {
-      const confirmed = await window.moondogApp?.confirm?.({ message: t()("deletePlaylistQuestion", { name: current.name }), detail: t()("deletePlaylistDetail"),
-        confirm: t()("delete"), cancel: t()("cancel") });
-      if (confirmed) { send({ type: "library-playlist-delete", id: current.id }); onClose(); }
-    }
   }
   function rename() {
     const current = playlist();
@@ -113,24 +106,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
 
   // The entries a menu, a drag or the delete key acts on: the selection when the row is in it, else the row.
   const chosenWith = (id) => (selected.has(id) && selected.size > 1 ? [...list.children].map((row) => row.dataset.id).filter((each) => selected.has(each)) : [id]);
-  async function entryMenu(entry, event) {
-    const ids = chosenWith(entry.id);
-    const current = playlist();
-    const others = (state.library?.playlists ?? []).filter((each) => each.id !== current.id && !each.saved)
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const chosen = await menu([
-      ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || entry.audio_kept }, { type: "separator" }] : []),
-      ...(current.saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
-      { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
-      ...(gathered() ? [] : [{ type: "separator" },
-        { id: "remove", label: ids.length > 1 ? t()("removeEntries", { count: ids.length }) : current.saved ? t()("removeFromSaved") : t()("removeFromPlaylist") }]),
-    ], event);
-    if (!chosen) return;
-    if (chosen === "play") send({ type: "library-play", playlistId: current.id, entryId: entry.id });
-    if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: current.id, ids, playlistId: "saved" });
-    if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: current.id, ids, playlistId: chosen.slice(3) });
-    if (chosen === "remove") remove(ids);
-  }
+  const entryMenu = (entry, event) => actions.entryMenu(entry, event,
+    { from: playlist().id, ids: chosenWith(entry.id), saved: Boolean(playlist().saved), removable: !gathered(), onRemove: remove });
   const remove = (ids) => {
     if (gathered()) return;
     for (const id of ids) selected.delete(id);
@@ -142,24 +119,9 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   function rowFor(entry, index) {
     let row = rows.get(entry.id);
     if (!row) {
-      const item = make("li", "shelf-row");
-      item.dataset.id = entry.id;
+      row = songRow({ t, onPlay: (each) => actions.play(playlist().id, { entryId: each.id }), onMenu: (each, event) => entryMenu(each, event) });
+      const { item, button } = row;
       item.tabIndex = -1;
-      const button = make("button", "shelf-open");
-      button.type = "button";
-      const number = make("span", "shelf-index");
-      const thumb = make("span", "sleeve");
-      const words = make("span", "shelf-words");
-      const song = make("strong");
-      const by = make("span");
-      words.append(song, by);
-      button.append(number, thumb, words);
-      const rowMore = make("button", "more");
-      rowMore.type = "button";
-      rowMore.tabIndex = -1;
-      rowMore.append(icon("more"));
-      item.append(button, rowMore);
-      row = { item, button, number, thumb, song, by, more: rowMore, entry, cover: undefined };
       const self = row;
       button.addEventListener("click", (event) => {
         if (primaryModifier(event)) { if (selected.has(self.entry.id)) selected.delete(self.entry.id); else selected.add(self.entry.id); }
@@ -171,12 +133,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
         } else { selected.clear(); selected.add(self.entry.id); }
         paint();
       });
-      button.addEventListener("dblclick", () => {
-        if (self.entry.kind === "made" && !self.entry.audio_kept) return;
-        send({ type: "library-play", playlistId: playlist().id, entryId: self.entry.id });
-      });
       button.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") { event.preventDefault(); button.dispatchEvent(new MouseEvent("dblclick")); }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           const next = event.key === "ArrowDown" ? item.nextElementSibling : item.previousElementSibling;
@@ -184,9 +141,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
           if (next) { selected.clear(); selected.add(next.dataset.id); paint(); }
         }
         if ((event.key === "Backspace" && primaryModifier(event)) || event.key === "Delete") { event.preventDefault(); remove(chosenWith(self.entry.id)); }
-        if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); void entryMenu(self.entry, event); }
       });
-      rowMore.addEventListener("click", (event) => { event.stopPropagation(); void entryMenu(self.entry, event); });
       item.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         if (!selected.has(self.entry.id)) { selected.clear(); selected.add(self.entry.id); paint(); }
@@ -215,28 +170,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
       });
       rows.set(entry.id, row);
     }
-    row.entry = entry;
-    row.number.textContent = String(index + 1);
-    if (row.song.textContent !== entry.title) row.song.textContent = entry.title;
-    const credit = entry.kind === "made" ? t()("madeByMoondog") : entry.artist_credit;
-    if (row.by.textContent !== credit) row.by.textContent = credit;
-    const gone = entry.kind === "made" && !entry.audio_kept;
-    row.item.classList.toggle("gone", gone);
-    row.item.classList.toggle("made", entry.kind === "made");
-    if (gone) row.item.dataset.tip = t()("receiptOnly"); else delete row.item.dataset.tip;
-    const cover = entryCover(entry);
-    if (row.cover !== cover) {
-      row.cover = cover;
-      if (cover) {
-        const image = make("img");
-        image.alt = "";
-        image.loading = "lazy";
-        image.src = cover;
-        image.addEventListener("error", () => image.remove());
-        row.thumb.replaceChildren(image);
-      } else row.thumb.replaceChildren();
-    }
-    row.more.setAttribute("aria-label", t()("entryActions"));
+    row.update(entry, index);
     return row.item;
   }
   // Dropping below the last entry moves the dragged ones to the end.
@@ -256,6 +190,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     root.hidden = !state.shelf?.id || state.face !== "library" || Boolean(state.taste);
     name(back, t()("backToLibrary"));
     if (!current) {
+      rows.clear();
       list.replaceChildren();
       turnIfPlaying();
       return;
@@ -263,7 +198,11 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     if (!renaming && title.textContent !== shownName(current)) title.textContent = shownName(current);
     const songs = current.entries.length;
     const made = current.entries.filter((entry) => entry.kind === "made").length;
-    count.textContent = [current.artist ?? "", songs === 1 ? t()("oneEntry") : t()("entries", { count: songs }),
+    const artist = current.collection === "album" ? current.artist ?? "" : "";
+    if (by.textContent !== artist) by.textContent = artist;
+    by.hidden = !artist;
+    by.disabled = !artistOf(current);
+    counted.textContent = [songs === 1 ? t()("oneEntry") : t()("entries", { count: songs }),
       made && current.collection !== "made" ? t()("madeCount", { count: made }) : ""].filter(Boolean).join(" · ");
     set(count, "hidden", !songs);
     play.disabled = !songs;
@@ -271,32 +210,21 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     name(play, t()("play"));
     name(shuffle, t()("shufflePlaylist"));
     name(more, t()("playlistActions"));
+    more.hidden = !actions.hasPlaylistMenu(current, { gathered: gathered() });
     // The sleeve is its own cover from where it was imported, or the first cover in it, as in the sidebar; a playlist
     // with none shows the blank record.
     art.classList.toggle("round", current.collection === "artist");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
     if (first !== shownArt) {
       shownArt = first;
-      if (first) {
-        const image = make("img");
-        image.alt = "";
-        image.src = first;
-        art.replaceChildren(image);
-        art.classList.remove("blank-art");
-      } else {
-        art.replaceChildren(icon(current.saved ? "saved" : "record"));
-        art.classList.add("blank-art");
-      }
+      drawCover(art, first, current.saved ? "saved" : "record");
     }
+    // An album's rows would each repeat its name, so they leave it out.
+    list.classList.toggle("one-album", current.collection === "album");
     const items = current.entries.map(rowFor);
     const ids = new Set(current.entries.map((entry) => entry.id));
     for (const id of [...rows.keys()]) if (!ids.has(id)) { rows.delete(id); selected.delete(id); }
-    let cursor = list.firstChild;
-    for (const node of items) {
-      if (node === cursor) cursor = cursor.nextSibling;
-      else list.insertBefore(node, cursor);
-    }
-    while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
+    reconcile(list, items);
     empty.textContent = songs ? "" : current.saved ? t()("savedEmpty") : t()("playlistEmpty");
     empty.hidden = Boolean(songs);
     paint();

@@ -662,9 +662,9 @@ const STATES = {
     const turn = () => { const button = document.querySelector('[data-face-button="library"]'); if (button && !button.closest("[hidden]")) { button.click(); then?.(); } else setTimeout(turn, 30); };
     setTimeout(turn, 60);
   },
-  "library-face-folder"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="f:lf1"]')?.click(), 400)); },
-  "library-face-album"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="album:"]')?.click(), 400)); },
-  "library-face-artist"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="artist:"]')?.click(), 400)); },
+  "library-face-folder"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="f:lf1"] .tile-open')?.click(), 400)); },
+  "library-face-album"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="album:"] .tile-open')?.click(), 400)); },
+  "library-face-artist"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="artist:"] .tile-open')?.click(), 400)); },
   "library-face-search"() {
     STATES["library-face"](() => setTimeout(() => {
       const field = document.querySelector("[data-face] .face-search");
@@ -672,6 +672,13 @@ const STATES = {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     }, 400));
   },
+  // A new playlist being named on its tile, and a sleeve under the pointer with its play button.
+  "library-face-new"() {
+    STATES.reply();
+    setTimeout(() => { const input = document.querySelector("[data-input]"); input.focus(); input.value = "/playlist"; input.dispatchEvent(new Event("input", { bubbles: true }));
+      setTimeout(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), 150); }, 200);
+  },
+  "library-face-hover"() { STATES["library-face"](); return { hover: '[data-face] .tile[data-key^="album:"] .tile-art', hoverAfter: 900 }; },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {
