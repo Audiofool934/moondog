@@ -80,8 +80,14 @@ export async function readApplePlaylist({ id, url }, { fetchImpl = fetch, signal
   const pages = Array.isArray(data?.data) ? data.data.filter((page) => !page?.intent?.contentDescriptor || belongs(page.intent.contentDescriptor)) : null;
   const sections = (pages ?? []).flatMap((page) => Array.isArray(page?.data?.sections) ? page.data.sections : []);
   const listId = `track-list - ${id}`;
-  const lists = sections.filter((section) => section?.id === listId && section.itemKind === "trackLockup" &&
-    belongs(section.containerContentDescriptor) && Array.isArray(section.items));
+  const isPlaylistTrackList = (section) => section?.id === listId && section.itemKind === "trackLockup" &&
+    belongs(section.containerContentDescriptor) && Array.isArray(section.items);
+  const lists = sections.filter(isPlaylistTrackList);
+  const hasMoreTracks = pages?.some((page) => {
+    const { nextIntent, sections } = page?.data ?? {};
+    return nextIntent?.$kind === "PlaylistPaginationIntent" && nextIntent.id === id &&
+      (belongs(page?.intent?.contentDescriptor) || (Array.isArray(sections) && sections.some(isPlaylistTrackList)));
+  });
   const artworkAt = (node, size) => {
     const url = node.artwork?.dictionary?.url;
     return typeof url === "string" && url.startsWith("https://") ? url.replace("{w}x{h}", `${size}x${size}`).replace("{c}", "").replace("{f}", "jpg") : null;
@@ -122,11 +128,13 @@ export async function readApplePlaylist({ id, url }, { fetchImpl = fetch, signal
   const countOf = (value) => /^\d+$/u.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
   const schemaCount = schema?.url && !schemaForPlaylist ? null : schema?.numTracks;
   const counts = [own?.trackCount, schemaCount].filter((value) => value != null).map(countOf);
-  const total = counts.find((value) => value !== null) ?? null;
+  // Apple can put the current page's row count in both fields even when another page follows.
+  const visibleRows = first?.length ?? tracks.length;
+  const total = counts.find((value) => value !== null && (!hasMoreTracks || value > visibleRows)) ?? null;
   if (!tracks.length && !(total === 0 && (own || schema))) fail("playlist_unavailable", "Apple Music didn't list the songs of this playlist. Check that it is shared publicly.");
   // A repeated rendering of this list is harmless only when it names the same occurrences in order.
   const verifiedCount = countOf(own?.trackCount) ?? (schemaForPlaylist ? countOf(schemaCount) : null);
-  const complete = Boolean(first && first.length === tracks.length && verifiedCount === tracks.length && counts.every((count) => count === total) &&
+  const complete = Boolean(!hasMoreTracks && first && first.length === tracks.length && verifiedCount === tracks.length && counts.every((count) => count === total) &&
     lists.every(({ items }) => items.length === first.length && items.every((row, i) => recordingId(row) === tracks[i].id)));
   const cover = own ? artworkAt(own, 600) : null;
   return { provider: "apple_music", id, url, name, ...(cover ? { cover } : {}), complete, total: total !== null && total >= tracks.length ? total : null, tracks };

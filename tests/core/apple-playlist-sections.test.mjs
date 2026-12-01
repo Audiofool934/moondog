@@ -10,10 +10,10 @@ const other = "pl.u-other456";
 const playlist = (id) => ({ kind: "playlist", identifiers: { storeAdamID: id } });
 const song = (id) => ({ title: `Song ${id}`, artistName: "The Fixtures", contentDescriptor: { kind: "song", identifiers: { storeAdamID: id } } });
 const list = (items, owner = id) => ({ id: `track-list - ${owner}`, itemKind: "trackLockup", containerContentDescriptor: playlist(owner), items });
-const body = (sections, { count, schemaCount = count, schemaUrl = url, pageId = id, more = [] } = {}) => {
+const body = (sections, { count, schemaCount = count, schemaUrl = url, pageId = id, nextIntent, more = [] } = {}) => {
   const header = { id: `playlist-detail-header-section - ${pageId}`, itemKind: "containerDetailHeaderLockup",
     items: [{ title: "Fixture", contentDescriptor: playlist(pageId), trackCount: count }] };
-  const pages = [{ intent: { $kind: "PlaylistDetailPageIntent", contentDescriptor: playlist(pageId) }, data: { sections: [header, ...sections] } }, ...more];
+  const pages = [{ intent: { $kind: "PlaylistDetailPageIntent", contentDescriptor: playlist(pageId) }, data: { sections: [header, ...sections], nextIntent } }, ...more];
   return `<script id="schema:music-playlist" type="application/ld+json">${JSON.stringify({ "@type": "MusicPlaylist", url: schemaUrl, numTracks: schemaCount })}</script>
     <script id="serialized-server-data" type="application/json">${JSON.stringify({ data: pages })}</script>`;
 };
@@ -54,4 +54,29 @@ test("a readable legacy Apple Music page with an equal total keeps existing loca
   assert.deepEqual([preview.read, preview.total, preview.partial, preview.added, preview.removed], [2, 2, true, 1, 0]);
   app.refreshPlaylistLink({ token: preview.token });
   assert.deepEqual(libraryStore.playlist(playlistId).entries.map((row) => row.title), ["Song 11", "Local addition", "Song 12"]);
+});
+
+test("Apple Music's playlist continuation makes a 300-row preview partial and keeps local songs during refresh", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const rows = Array.from({ length: 300 }, (_, index) => song(String(index + 1)));
+  const nextIntent = { $kind: "PlaylistPaginationIntent", id, url: `/v1/catalog/us/playlists/${id}/tracks?l=en-US&offset=300`, isChart: false };
+  const html = body([list(rows)], { count: 300, nextIntent });
+  t.mock.method(globalThis, "fetch", async () => new Response(html));
+  const imported = await app.importPlaylistFromLink({ link: url, taste: false });
+  assert.deepEqual([imported.added, imported.read, imported.total], [300, 300, null]);
+  libraryStore.addEntries(imported.playlist.id, [{ title: "Local addition", artist: "The Fixtures" }]);
+  const preview = await app.previewPlaylistRefresh({ playlistId: imported.playlist.id });
+  assert.deepEqual([preview.read, preview.total, preview.partial, preview.removed], [300, null, true, 0]);
+  app.refreshPlaylistLink({ token: preview.token });
+  assert.equal(libraryStore.playlist(imported.playlist.id).entries.at(-1).title, "Local addition");
+
+  const moreKnown = await read(body([list(rows)], { count: 520, nextIntent }));
+  assert.deepEqual([moreKnown.total, moreKnown.complete], [520, false]);
+  const unrelatedPage = { data: { sections: [list(rows, other)], nextIntent } };
+  for (const ignored of [null, { ...nextIntent, id: other }, { ...nextIntent, $kind: "MusicVideoPaginationIntent" }]) {
+    const full = await read(body([list(rows)], { count: 300, nextIntent: ignored, more: [unrelatedPage] }));
+    assert.deepEqual([full.total, full.complete], [300, true]);
+  }
 });
