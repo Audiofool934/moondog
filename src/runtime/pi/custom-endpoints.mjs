@@ -61,14 +61,22 @@ export function parseModelIds(value) {
   return kept;
 }
 
+const validWindow = value => Number.isSafeInteger(value) && value > 0 && value <= 100_000_000;
+
+function modelWindows(models, windows) {
+  const entries = models.filter(id => validWindow(windows?.[id])).map(id => [id, windows[id]]);
+  return entries.length ? { contextWindows: Object.fromEntries(entries) } : {};
+}
+
 function validEndpoint(value) {
   if (!value || typeof value !== "object" || !isEndpointProvider(value.id) || !plainId(value.id, 60) ||
       !printable(value.name, 60) || !ENDPOINT_FORMATS.includes(value.format) || typeof value.baseUrl !== "string" ||
       (value.key !== undefined && !plainId(value.key, 8192)) || !Array.isArray(value.models)) {
     throw endpointError("endpoint_store_invalid", "Moondog's endpoint file has an entry it can't read. Remove it in Settings, or delete endpoints.json.");
   }
+  const models = parseModelIds(value.models);
   return { id: value.id, name: value.name, format: value.format, baseUrl: normalizeBaseUrl(value.baseUrl, value.format),
-    ...(value.key ? { key: value.key } : {}), models: parseModelIds(value.models) };
+    ...(value.key ? { key: value.key } : {}), models, ...modelWindows(models, value.contextWindows) };
 }
 
 export function resolveEndpointsFile(environment = process.env) {
@@ -129,8 +137,11 @@ export async function saveEndpoint(input, environment = process.env, { discover 
     const previous = input?.id ? endpoints.find((endpoint) => endpoint.id === input.id) : undefined;
     if (input?.id && !previous) throw endpointError("endpoint_unknown", "That endpoint is no longer saved.");
     if (!previous && endpoints.length >= MAX_ENDPOINTS) throw endpointError("endpoint_limit", `Moondog keeps at most ${MAX_ENDPOINTS} endpoints.`);
-    const key = typedKey || (previous && previous.baseUrl === baseUrl && previous.format === format ? previous.key : undefined);
-    const models = typedModels.length ? typedModels : await discover({ format, baseUrl, key });
+    const sameAddress = previous?.baseUrl === baseUrl && previous.format === format;
+    const key = typedKey || (sameAddress ? previous.key : undefined);
+    let windows = typedModels.length && sameAddress ? previous.contextWindows : undefined;
+    const models = typedModels.length ? typedModels : await discover({ format, baseUrl, key },
+      { onContextWindows: found => { windows = found; } });
     if (!models.length) throw endpointError("endpoint_models_missing", "The endpoint listed no models. Enter their IDs.");
     let id = previous?.id;
     if (!id) {
@@ -138,7 +149,7 @@ export async function saveEndpoint(input, environment = process.env, { discover 
       id = base;
       for (let count = 2; endpoints.some((endpoint) => endpoint.id === id); count++) id = `${base}-${count}`;
     }
-    const saved = { id, name, format, baseUrl, ...(key ? { key } : {}), models };
+    const saved = { id, name, format, baseUrl, ...(key ? { key } : {}), models, ...modelWindows(models, windows) };
     const next = previous ? endpoints.map((endpoint) => (endpoint.id === id ? saved : endpoint)) : [...endpoints, saved];
     await writeEndpoints(file, next);
     return { endpoint: publicEndpoint(saved), typedModels: typedModels.length > 0 };
@@ -163,7 +174,7 @@ export async function removeEndpoint(id, environment = process.env) {
 
 // The model list an endpoint publishes, in its order: OpenAI's /models or Anthropic's /v1/models.
 // Its body and errors never reach the window; only whether it worked.
-export async function discoverModels({ format, baseUrl, key }, { fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
+export async function discoverModels({ format, baseUrl, key }, { fetchImpl = globalThis.fetch, timeoutMs = 8000, onContextWindows } = {}) {
   const url = format === "anthropic" ? `${baseUrl}/v1/models?limit=1000` : `${baseUrl}/models`;
   const headers = format === "anthropic"
     ? { Accept: "application/json", "anthropic-version": "2023-06-01", ...(key ? { "x-api-key": key } : {}) }
@@ -175,8 +186,16 @@ export async function discoverModels({ format, baseUrl, key }, { fetchImpl = glo
     const text = await response.text();
     if (text.length > MAX_LISTING_BYTES) throw new Error("oversized");
     const document = JSON.parse(text);
-    ids = (Array.isArray(document?.data) ? document.data : Array.isArray(document?.models) ? document.models : [])
-      .map((entry) => (typeof entry === "string" ? entry : entry?.id)).filter((id) => typeof id === "string");
+    const entries = Array.isArray(document?.data) ? document.data : Array.isArray(document?.models) ? document.models : [];
+    ids = entries.map((entry) => (typeof entry === "string" ? entry : entry?.id)).filter((id) => typeof id === "string");
+    if (onContextWindows && LOOPBACK.has(new URL(baseUrl).hostname)) {
+      // Some local OpenAI-compatible listings give the serving window. Training context, an
+      // output cap and a number in a model ID cannot establish the configured window.
+      onContextWindows(Object.fromEntries(entries.filter(entry => typeof entry?.id === "string").flatMap(entry => {
+        const limits = [entry.context_length, entry.max_model_len].filter(validWindow);
+        return limits.length ? [[entry.id, Math.min(...limits)]] : [];
+      })));
+    }
   } catch (error) {
     throw endpointError("endpoint_models_unavailable", "The endpoint didn't list its models. Check the address and key, or enter the model IDs.", error);
   }
@@ -204,12 +223,13 @@ function endpointModel(endpoint, id) {
   const matches = knownModels().get(id) ?? [];
   const same = matches.find((model) => model.api === api);
   const match = same ?? matches[0];
+  const reportedWindow = endpoint.contextWindows?.[id];
   return {
     id, name: match?.name ?? id, provider: endpoint.id, api, baseUrl: endpoint.baseUrl,
     reasoning: same?.reasoning === true,
     input: match?.input ? [...match.input] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: match?.contextWindow ?? 128_000,
+    contextWindow: validWindow(reportedWindow) ? reportedWindow : match?.contextWindow ?? 128_000,
     maxTokens: match?.maxTokens ?? 8192,
     ...(same?.thinkingLevelMap ? { thinkingLevelMap: structuredClone(same.thinkingLevelMap) } : {}),
     ...(same?.compat ? { compat: structuredClone(same.compat) } : {}),
