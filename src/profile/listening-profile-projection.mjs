@@ -1,7 +1,7 @@
 import { createAvoidGate } from "../core/listener-avoids.mjs";
 import { uuidV5 } from "../core/uuid-v5.mjs";
 import { musicProviderLabel } from "./music-providers.mjs";
-import { recordedMeasures } from "./recorded-measures.mjs";
+import { rankingTimeCoverage, recordedMeasures } from "./recorded-measures.mjs";
 
 export const LISTENING_PROFILE_SCHEMA_VERSION = "listening-profile/1";
 export const LISTENING_PROFILE_EVIDENCE_NAMESPACE =
@@ -145,6 +145,12 @@ function fullyTimed(aggregate) {
   return recordedMeasures(aggregate).time === "all";
 }
 
+function compareAttention(left, right, byTime) {
+  return byTime
+    ? right.playedMs - left.playedMs || right.engagedPlayCount - left.engagedPlayCount
+    : right.playCount - left.playCount;
+}
+
 // A row states minutes only when every play recorded its length, because a
 // partial total undercounts and can't compare rows. It states skips, and plays
 // not skipped, only when some play recorded whether it was skipped.
@@ -156,11 +162,14 @@ function recordedSkips(aggregate, key = "explicit_skips") {
   return recordedMeasures(aggregate).skips === "none" ? {} : { [key]: aggregate.skippedCount };
 }
 
-// Summary rows use this. Listen-again and back-to-back picks always state
-// engaged_play_count: their play floors count a play without skip data as
-// engaged, and the agent's candidate checks read it.
-function recordedEngagedPlays(aggregate, key = "engaged_play_count") {
-  return recordedMeasures(aggregate).skips === "none" ? {} : { [key]: aggregate.engagedPlayCount };
+// Older summary readers interpret engaged plays and explicit skips as counts for
+// every play. A partial observation gets a separate count with its own denominator.
+function summarySkipCounts(aggregate, { includeSkipped = false } = {}) {
+  const { skips } = recordedMeasures(aggregate);
+  if (skips === "none") return {};
+  if (skips === "some") return { plays_with_skip_data: aggregate.skipKnownCount,
+    recorded_skips: aggregate.playCount - aggregate.engagedPlayCount };
+  return { engaged_play_count: aggregate.engagedPlayCount, ...(includeSkipped ? { explicit_skips: aggregate.skippedCount } : {}) };
 }
 
 function aggregateEvidenceId(subjectId, kind, key) {
@@ -258,6 +267,7 @@ function aggregateHistoryArc(rows) {
 
     const artistKey = normalizedText(metadata.artist);
     const artist = aggregate.artists.get(artistKey) ?? {
+      key: artistKey,
       name: metadata.artist,
       playCount: 0,
       playedMs: 0,
@@ -270,14 +280,18 @@ function aggregateHistoryArc(rows) {
     years.set(year, aggregate);
   }
 
-  return [...years.entries()]
+  const rankedYears = [];
+  const historyArc = [...years.entries()]
     .sort(([left], [right]) => left - right)
     .map(([year, aggregate]) => {
-      const topArtist = [...aggregate.artists.values()].sort((left, right) => {
-        if (right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
+      const byTime = rankingTimeCoverage(aggregate.playCount, aggregate.timedPlayCount) === "all";
+      const artists = [...aggregate.artists.values()].sort((left, right) => {
+        if (byTime && right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
         if (right.playCount !== left.playCount) return right.playCount - left.playCount;
         return lexicalCompare(left.name, right.name);
-      })[0];
+      }).slice(0, continuityArtistLimit);
+      const topArtist = artists[0];
+      if (topArtist) rankedYears.push({ year, artists });
       const firstObservedTracks = [...aggregate.trackRefs].filter(
         (trackRefId) => firstObservedYearByTrack.get(trackRefId) === year,
       ).length;
@@ -293,12 +307,14 @@ function aggregateHistoryArc(rows) {
               top_artist: {
                 name: topArtist.name,
                 play_count: topArtist.playCount,
-                ...recordedMinutes(topArtist),
+                ...(byTime ? recordedMinutes(topArtist) : {}),
               },
+              ...(!byTime ? { top_artist_ranked_by: "plays" } : {}),
             }
           : {}),
       };
     });
+  return { historyArc, rankedYears };
 }
 
 // Years with plays, oldest first. Years before the most recent twelve roll
@@ -553,37 +569,13 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
     const firstObservedTracks = [...trackRefs].filter(
       (trackRef) => firstObservedSeasonByTrack.get(trackRef) === index,
     ).length;
+    const byTime = aggregate && rankingTimeCoverage(aggregate.playCount, aggregate.timedPlayCount) === "all";
     const leadingArtist = [...(aggregate?.artists.values() ?? [])].sort(
-      (left, right) => {
-        if (right.playedMs !== left.playedMs) {
-          return right.playedMs - left.playedMs;
-        }
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        if (right.playCount !== left.playCount) {
-          return right.playCount - left.playCount;
-        }
-        return lexicalCompare(left.name, right.name);
-      },
+      (left, right) => compareAttention(left, right, byTime) || right.playCount - left.playCount || lexicalCompare(left.name, right.name),
     )[0];
     const signatureTrack = [...(aggregate?.tracks.values() ?? [])].sort(
-      (left, right) => {
-        if (right.playedMs !== left.playedMs) {
-          return right.playedMs - left.playedMs;
-        }
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        if (right.playCount !== left.playCount) {
-          return right.playCount - left.playCount;
-        }
-        const titleOrder = lexicalCompare(left.title, right.title);
-        if (titleOrder !== 0) return titleOrder;
-        const artistOrder = lexicalCompare(left.artist, right.artist);
-        if (artistOrder !== 0) return artistOrder;
-        return lexicalCompare(left.trackKey, right.trackKey);
-      },
+      (left, right) => compareAttention(left, right, byTime) || right.playCount - left.playCount ||
+        lexicalCompare(left.title, right.title) || lexicalCompare(left.artist, right.artist) || lexicalCompare(left.trackKey, right.trackKey),
     )[0];
 
     seasons.push({
@@ -595,7 +587,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
       event_count: aggregate?.playCount ?? 0,
       // A season with no plays has a true zero for each measure the history records.
       ...(aggregate
-        ? { ...recordedEngagedPlays(aggregate), ...recordedMinutes(aggregate) }
+        ? { ...summarySkipCounts(aggregate), ...recordedMinutes(aggregate) }
         : {
             ...(eventAnalysis.recorded.skips === "none" ? {} : { engaged_play_count: 0 }),
             ...(eventAnalysis.recorded.time === "none" ? {} : { listening_minutes: 0 }),
@@ -608,7 +600,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
             leading_artist: {
               name: leadingArtist.name,
               event_count: leadingArtist.playCount,
-              ...recordedEngagedPlays(leadingArtist),
+              ...summarySkipCounts(leadingArtist),
               ...recordedMinutes(leadingArtist),
               distinct_tracks: leadingArtist.trackRefs.size,
             },
@@ -624,9 +616,8 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
                 ? { release: signatureTrack.release }
                 : {}),
               play_count: signatureTrack.playCount,
-              ...recordedEngagedPlays(signatureTrack),
+              ...summarySkipCounts(signatureTrack, { includeSkipped: true }),
               ...recordedMinutes(signatureTrack),
-              ...recordedSkips(signatureTrack),
             },
           }
         : {}),
@@ -830,7 +821,9 @@ function aggregateEvents(subjectId, eventRows, explanations) {
   function aggregate(rows, windowKind) {
     const artists = new Map();
     const tracks = new Map();
+    let timed = 0;
     for (const row of rows) {
+      if (row.timed) timed += 1;
       const metadata = trackFields(row.track);
       const trackKey = metadata.trackRefId;
       const artistKey = normalizedText(metadata.artist);
@@ -918,14 +911,9 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       if (metadata.artistKnown) artists.set(artistKey, artist);
     }
 
+    const byTime = rankingTimeCoverage(rows.length, timed) === "all";
     const rankedArtists = [...artists.entries()]
-      .sort(([, left], [, right]) => {
-        if (right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        return lexicalCompare(left.name, right.name);
-      })
+      .sort(([, left], [, right]) => compareAttention(left, right, byTime) || lexicalCompare(left.name, right.name))
       .map(([key, item]) => {
         const evidenceId = aggregateEvidenceId(
           subjectId,
@@ -948,10 +936,9 @@ function aggregateEvents(subjectId, eventRows, explanations) {
         return {
           name: item.name,
           play_count: item.playCount,
-          ...recordedEngagedPlays(item),
+          ...summarySkipCounts(item, { includeSkipped: true }),
           ...recordedMinutes(item),
           distinct_tracks: item.trackRefs.size,
-          ...recordedSkips(item),
           ...(windowKind === "lifetime"
             ? {
                 first_played_at: item.firstPlayedAt,
@@ -966,14 +953,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       });
 
     const rankedTracks = [...tracks.values()]
-      .sort((left, right) => {
-        if (right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        const titleOrder = lexicalCompare(left.title, right.title);
-        return titleOrder || lexicalCompare(left.artist, right.artist);
-      })
+      .sort((left, right) => compareAttention(left, right, byTime) || lexicalCompare(left.title, right.title) || lexicalCompare(left.artist, right.artist))
       .map((item) => {
         const evidenceId = aggregateEvidenceId(
           subjectId,
@@ -1000,14 +980,13 @@ function aggregateEvents(subjectId, eventRows, explanations) {
           ...(item.release ? { release: item.release } : {}),
           identity_status: item.identityStatus,
           play_count: item.playCount,
-          ...recordedEngagedPlays(item),
+          ...summarySkipCounts(item, { includeSkipped: true }),
           ...recordedMinutes(item),
-          ...recordedSkips(item),
           last_played_at: item.lastPlayedAt,
           evidence_id: evidenceId,
         };
       });
-    return { artists, tracks, rankedArtists, rankedTracks };
+    return { artists, tracks, rankedArtists, rankedTracks, measurement: { plays: rows.length, timed } };
   }
 
   const lifetime = aggregate(eligible, "lifetime");
@@ -1017,7 +996,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       : [],
     "recent",
   );
-  const historyArc = aggregateHistoryArc(eligible);
+  const { historyArc, rankedYears } = aggregateHistoryArc(eligible);
   const rowsWithStartReason = eligible
     .map((row) => ({
       row,
@@ -1087,6 +1066,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     lifetime,
     recent,
     historyArc,
+    rankedYears,
     context,
   };
 }
@@ -1163,44 +1143,7 @@ function artistRelationships(subjectId, eventAnalysis, explanations) {
 }
 
 function yearlyArtistTransitions(subjectId, eventAnalysis, explanations) {
-  const years = new Map();
-  for (const row of eventAnalysis.eligible) {
-    const year = Number(row.event?.occurred_at?.slice(0, 4));
-    if (!Number.isInteger(year)) continue;
-    const metadata = trackFields(row.track);
-    if (!metadata.artistKnown) continue;
-    const artistName = metadata.artist;
-    const artistKey = normalizedText(artistName);
-    const artists = years.get(year) ?? new Map();
-    const artist = artists.get(artistKey) ?? {
-      key: artistKey,
-      name: artistName,
-      playCount: 0,
-      playedMs: 0,
-    };
-    artist.playCount += 1;
-    artist.playedMs += row.playedMs;
-    artists.set(artistKey, artist);
-    years.set(year, artists);
-  }
-
-  const rankedYears = [...years.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([year, artists]) => ({
-      year,
-      artists: [...artists.values()]
-        .sort((left, right) => {
-          if (right.playedMs !== left.playedMs) {
-            return right.playedMs - left.playedMs;
-          }
-          if (right.playCount !== left.playCount) {
-            return right.playCount - left.playCount;
-          }
-          return lexicalCompare(left.name, right.name);
-        })
-        .slice(0, continuityArtistLimit),
-    }));
-
+  const { rankedYears } = eventAnalysis;
   return rankedYears.slice(1).map((current, index) => {
     const previous = rankedYears[index];
     const previousKeys = new Set(previous.artists.map((artist) => artist.key));
@@ -1322,7 +1265,7 @@ function releaseDepth(subjectId, eventAnalysis, explanations) {
         artist_credit: release.artist,
         distinct_tracks: release.trackRefs.size,
         play_count: release.playCount,
-        ...recordedEngagedPlays(release),
+        ...summarySkipCounts(release),
         ...recordedMinutes(release),
         ...(Number.isInteger(firstYear) ? { first_year: firstYear } : {}),
         ...(Number.isInteger(lastYear) ? { last_year: lastYear } : {}),
@@ -2857,6 +2800,8 @@ export function projectListeningProfile({
       ],
     },
     explanations,
+    // The builder ranks only the listener's eligible plays in each window.
+    rankingWindows: { lifetime: events.lifetime.measurement, recent: events.recent.measurement },
     // Host-only complete evidence catalogs. Bound pages after selecting a section.
     catalog: {
       history_artists: events.lifetime.rankedArtists,

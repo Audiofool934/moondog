@@ -10,6 +10,7 @@ import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCal
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { compactListenerProfile } from "../../src/profile/listener-profile-build.mjs";
@@ -74,6 +75,73 @@ function verdict(session, issues = []) {
 function scriptedRuntime(investigate = async session => (session.phase === "check" ? verdict(session) : write(session))) {
   return async () => ({ publicStatus: () => modelStatus, investigate, abort() {} });
 }
+
+test("a first build keeps mixed-source play counts, observed skips and saved-only interests distinct", async t => {
+  const capturedAt = "2026-11-30T00:00:00.000Z";
+  const timed = projectSpotifyExtendedStreamingHistory({
+    subjectId, capturedAt, archiveSha256: "a".repeat(64), archiveSizeBytes: 2048,
+    memberNames: ["Streaming_History_Audio_2026.json"],
+    records: ["Timed Cameo", "Long Thread"].map((artist, index) => ({
+      ts: new Date(Date.UTC(2026, 10, 19 + index)).toISOString(), ms_played: index === 0 ? 180_000 : 500,
+      master_metadata_track_name: `Timed piece ${index}`, master_metadata_album_artist_name: artist,
+      master_metadata_album_album_name: "Fictional album", spotify_track_uri: `spotify:track:${String(index).padStart(22, "0")}`,
+      incognito_mode: false, skipped: index === 1, shuffle: false, offline: false,
+    })),
+  });
+  const state = await fixture(t, timed);
+  const listens = (artist, year, month, count) => Array.from({ length: count }, (_, i) => ({
+    listened_at: Date.UTC(year, month, i + 1) / 1000,
+    track_metadata: { artist_name: artist, track_name: `Piece by ${artist}` },
+  }));
+  const filePath = path.join(state.root, "listens.json");
+  await writeFile(filePath, JSON.stringify({ listen_type: "import", payload: [
+    ...listens("Long Thread", 2025, 0, 15), ...listens("Long Thread", 2026, 0, 20), ...listens("Recent Lamp", 2026, 10, 10),
+  ] }));
+  state.store.ingestImport((await prepareHistoryImport({ subjectId, capturedAt, filePath })).bundle);
+  const librarySnapshot = {
+    saved_tracks: Array.from({ length: 28 }, (_, i) => ({
+      id: String(500 + i).padStart(22, "0"), name: `${i < 21 ? "A" : "Z"} piece ${i}`,
+      artists: [i < 21 ? `Guest ${i}` : "Collection Choir"], album: "Fictional collection", added_at: capturedAt,
+    })),
+    saved_albums: [], followed_artists: [], playlists: [], top_artists: {}, top_tracks: {},
+  };
+  commitSpotifyQuickImport(state.store, prepareSpotifyQuickImport({
+    subjectId, capturedAt, page: { provider: "spotify", items: [] }, librarySnapshot,
+  }));
+
+  const summary = await state.application.getProfileSummary();
+  assert.equal(summary.listening_behavior.enduring_artists[0].name, "Long Thread");
+  assert.equal(summary.listening_behavior.recent_artists[0].name, "Recent Lamp");
+  const season = summary.listening_behavior.listening_seasons.seasons.at(-1);
+  assert.deepEqual([season.leading_artist.name, season.signature_track.artist_credit], ["Recent Lamp", "Recent Lamp"]);
+  let dossier;
+  const runtimeFactory = scriptedRuntime(async session => {
+    if (session.phase === "check") return verdict(session);
+    dossier = session.dossier;
+    const group = dossier.curated_beyond_listening[0];
+    return session.submit({ summary: "A saved collection sits alongside the listening history.",
+      insights: [insight(group.refs[0], `The collection includes a saved track by ${group.artist}.`)] });
+  });
+  const built = await state.application.buildListenerProfile({ runtimeFactory });
+  assert.equal(built.state, "ready");
+  assert.equal(built.revision.verification.state, "passed");
+  assert.deepEqual(dossier.years.map(row => [row.year, row.top_artist.name, row.top_artist.play_count, row.top_artist_ranked_by]),
+    [[2025, "Long Thread", 15, "plays"], [2026, "Long Thread", 21, "plays"]]);
+  const leader = dossier.lifetime_artists[0];
+  assert.deepEqual([leader.name, leader.play_count, leader.plays_with_skip_data, leader.recorded_skips], ["Long Thread", 36, 1, 1]);
+  assert.equal(leader.engaged_play_count, undefined);
+  assert.equal(leader.explicit_skips, undefined);
+  assert.equal(leader.listening_minutes, undefined);
+  assert.deepEqual([dossier.recent_artists[0].name, dossier.recent_artists[0].play_count], ["Recent Lamp", 10]);
+  assert.equal(dossier.recent_artists[0].engaged_play_count, undefined);
+  const group = dossier.curated_beyond_listening[0];
+  assert.deepEqual([group.artist, group.saved_tracks, group.refs.length], ["Collection Choir", 7, 4]);
+  assert.ok(dossier.saved_tracks.every(track => track.artist_credit !== group.artist));
+  assert.ok(dossier.lifetime_artists.every(artist => artist.name !== group.artist));
+  assert.deepEqual(built.revision.listener_assertions, []);
+  const detail = await state.application.getListenerProfile({ claimId: built.revision.highlights[0].claim_id });
+  assert.deepEqual(detail.supporting_evidence.map(row => [row.section, row.data.artist_credit]), [["saved_tracks", "Collection Choir"]]);
+});
 
 test("a build writes, checks and saves a reading with a smaller interest, survives restart, and updates after a choice", async t => {
   const state = await fixture(t);

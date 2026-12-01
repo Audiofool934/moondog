@@ -95,6 +95,29 @@ test("the model receives collection ordering before it can infer chronology from
   assert.match(description.limitations ?? "", /not.*(save|add|chronolog)/iu);
 });
 
+test("a fully timed recent window keeps its own ranking when most history has no duration", () => {
+  const artists = [{ name: "Long form", play_count: 1, listening_minutes: 30 },
+    { name: "Short excerpts", play_count: 3, listening_minutes: 2 }];
+  const input = createListenerProfileInput({ subjectId, evidenceRevision: "fictional", listening: {
+    rankingWindows: { lifetime: { plays: 104, timed: 4 }, recent: { plays: 4, timed: 4 } },
+    sections: { history_artists: [...artists, { name: "Older records", play_count: 100 }], recent_artists: artists },
+  } });
+  const dossier = listenerProfileDossier(input);
+  assert.deepEqual(dossier.lifetime_artists.map(row => row.name), ["Older records", "Short excerpts", "Long form"]);
+  assert.deepEqual(dossier.recent_artists.map(row => [row.name, row.listening_minutes]), [["Long form", 30], ["Short excerpts", 2]]);
+  assert.match(dossier.sections.recent_artists.ordering, /duration/u);
+});
+
+test("an artist's playlist tracks beyond the first catalog page count toward the collection sample", () => {
+  const tracks = Array.from({ length: 307 }, (_, i) => ({
+    label: `Fictional piece ${i}`, artist_credit: i < 300 ? `Guest ${i}` : "Late listing",
+  }));
+  const input = createListenerProfileInput({ subjectId, evidenceRevision: "fictional", listening: { sections: { playlist_tracks: tracks } } });
+  const [group] = listenerProfileDossier(input).curated_beyond_listening;
+  assert.deepEqual([group.artist, group.playlist_tracks, group.refs.length], ["Late listing", 7, 4]);
+  assert.ok(group.refs.every(ref => input.evidence.get(ref).data.artist_credit === group.artist));
+});
+
 test("a measure the sources never recorded reaches the model as unknown, not zero", () => {
   // Listening rows come from the projection, which leaves out what no play recorded.
   const history = (timed, { artists, year }) => createListenerProfileInput({ subjectId, evidenceRevision: "fictional", listening: {

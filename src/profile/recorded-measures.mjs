@@ -11,6 +11,11 @@ export function recordedShare(total, recorded, atLeast = 1) {
   return recorded === 0 ? "none" : "some";
 }
 
+// Below 95% duration coverage, rank a listening period by plays.
+export function rankingTimeCoverage(plays, timed) {
+  return recordedShare(plays, timed, 0.95);
+}
+
 /**
  * What a set of plays recorded: its listening time and its skips, each "all",
  * "some" or "none". `timedPlayCount` counts plays with a recorded length, and

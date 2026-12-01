@@ -2054,6 +2054,7 @@ export class ListeningHistoryStore {
         stored_listening_events: stored,
         superseded_listening_events: stored - projected.summary.coverage.effective_listening_events },
       sources: imports,
+      rankingWindows: projected.rankingWindows,
       context: {
         reference_date: projected.summary.listening_behavior.context.reference_date,
         recent_window_days: projected.summary.listening_behavior.context.recent_window_days,
