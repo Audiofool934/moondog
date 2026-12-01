@@ -225,6 +225,34 @@ test("a message typed while an import saves is not sent in the conversation open
   }
 });
 
+test("the desktop shows what a matching import changed even if its profile cannot refresh", async (t) => {
+  for (const refreshFails of [false, true]) {
+    await t.test(refreshFails ? "refresh fails" : "profile follows the receipt", async () => {
+      const base = application("A");
+      base.profileServicesReady = () => true;
+      base.runLocalCommand = async () => ({});
+      const harness = await openRoom({ application: base, services: {
+        prepareImport: async () => ({
+          preview: { listeningEvents: 1, tracks: 1 },
+          commit: async () => ({ inserted_events: 1, mirrored_events: 1, effective_event_delta: 0 }),
+        }),
+        refreshImportedData: async () => { if (refreshFails) throw new Error("fixture refresh failed"); },
+      } });
+      try {
+        await harness.post({ type: "import-file", path: "/tmp/history.json" });
+        await harness.post({ type: "import-commit" });
+        const result = harness.messages.find((message) => message.type === "local" && message.session === "A");
+        assert.equal(result?.source, "import");
+        const markdown = result.markdown;
+        assert.match(markdown, /The profile's play count is unchanged\./u);
+        assert.match(markdown, /1 play was already here from another service, so it counts once\./u);
+        if (refreshFails) assert.ok(harness.messages.some((message) => message.stage === "refresh-failed"));
+        else assert.ok(markdown.indexOf("Your listening, so far") > markdown.indexOf("unchanged"));
+      } finally { await harness.stop(); }
+    });
+  }
+});
+
 test("messages sent while a reply runs wait in order, and each goes when the reply before it ends or is stopped", async () => {
   const held = gatedRuntime();
   const harness = await openRoom({ runtime: held });

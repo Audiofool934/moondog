@@ -19,6 +19,7 @@ export default {
   "Existing songs will keep their order.": "Las canciones actuales conservarán su orden.",
   "{service} returned {read} of {songs}.": "{service} devolvió {read} de {songs}.",
   "{service} returned {songs} without a total.": "{service} devolvió {songs} sin indicar el total.",
+  "Partial playlist · {songs} available.": "Lista parcial · {songs}.",
   "The source is incomplete. Only new songs will be added. Your current songs, their order, and tracks Moondog made stay.": "La lista de origen está incompleta. Solo se añadirán canciones nuevas. Se conservan tus canciones, su orden y las pistas creadas por Moondog.",
   "The source replaces the songs in this copy. Songs you added only here will be removed. Tracks Moondog made stay.": "Las canciones de origen sustituyen a las de esta copia. Las que añadiste solo aquí se eliminarán. Las pistas creadas por Moondog se conservan.",
   "No changes to apply.": "No hay cambios que aplicar.",

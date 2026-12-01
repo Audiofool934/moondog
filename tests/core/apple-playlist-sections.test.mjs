@@ -4,19 +4,9 @@ import { readApplePlaylist } from "../../src/integrations/playlist-links.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 
-const id = "pl.u-room1234";
-const url = `https://music.apple.com/us/playlist/${id}`;
+import { body, id, list, nextPage, playlist, song, url } from "../fixtures/apple-playlist-page.mjs";
+
 const other = "pl.u-other456";
-const playlist = (id) => ({ kind: "playlist", identifiers: { storeAdamID: id } });
-const song = (id) => ({ title: `Song ${id}`, artistName: "The Fixtures", contentDescriptor: { kind: "song", identifiers: { storeAdamID: id } } });
-const list = (items, owner = id) => ({ id: `track-list - ${owner}`, itemKind: "trackLockup", containerContentDescriptor: playlist(owner), items });
-const body = (sections, { count, schemaCount = count, schemaUrl = url, pageId = id, nextIntent, more = [] } = {}) => {
-  const header = { id: `playlist-detail-header-section - ${pageId}`, itemKind: "containerDetailHeaderLockup",
-    items: [{ title: "Fixture", contentDescriptor: playlist(pageId), trackCount: count }] };
-  const pages = [{ intent: { $kind: "PlaylistDetailPageIntent", contentDescriptor: playlist(pageId) }, data: { sections: [header, ...sections], nextIntent } }, ...more];
-  return `<script id="schema:music-playlist" type="application/ld+json">${JSON.stringify({ "@type": "MusicPlaylist", url: schemaUrl, numTracks: schemaCount })}</script>
-    <script id="serialized-server-data" type="application/json">${JSON.stringify({ data: pages })}</script>`;
-};
 const read = (html) => readApplePlaylist({ id, url }, { fetchImpl: async () => new Response(html) });
 
 test("Apple Music uses only the linked playlist's ordered rows and keeps repeated songs once per occurrence", async () => {
@@ -61,11 +51,13 @@ test("Apple Music's playlist continuation makes a 300-row preview partial and ke
   const app = new MoondogApplication({ libraryStore });
   t.after(() => app.close());
   const rows = Array.from({ length: 300 }, (_, index) => song(String(index + 1)));
-  const nextIntent = { $kind: "PlaylistPaginationIntent", id, url: `/v1/catalog/us/playlists/${id}/tracks?l=en-US&offset=300`, isChart: false };
+  const nextIntent = nextPage(rows.length);
   const html = body([list(rows)], { count: 300, nextIntent });
   t.mock.method(globalThis, "fetch", async () => new Response(html));
-  const imported = await app.importPlaylistFromLink({ link: url, taste: false });
-  assert.deepEqual([imported.added, imported.read, imported.total], [300, 300, null]);
+  const firstPreview = await app.previewPlaylistLink({ link: url });
+  assert.deepEqual([firstPreview.read, firstPreview.total, firstPreview.partial], [300, null, true]);
+  const imported = await app.importPlaylistLink({ token: firstPreview.token, taste: false });
+  assert.deepEqual([imported.provider, imported.added, imported.read, imported.total, imported.partial], ["apple_music", 300, 300, null, true]);
   libraryStore.addEntries(imported.playlist.id, [{ title: "Local addition", artist: "The Fixtures" }]);
   const preview = await app.previewPlaylistRefresh({ playlistId: imported.playlist.id });
   assert.deepEqual([preview.read, preview.total, preview.partial, preview.removed], [300, null, true, 0]);

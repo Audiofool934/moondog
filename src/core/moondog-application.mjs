@@ -901,7 +901,7 @@ export class MoondogApplication {
     const found = await this.#readPlaylistLink(link, signal);
     if (!found.tracks.length) throw Object.assign(new Error("No songs could be read from this playlist."), { code: "playlist_empty" });
     const token = this.#holdPlaylistPreview({ found });
-    return { token, provider: found.provider, name: found.name, read: found.tracks.length, total: found.total ?? null, owned: found.owned,
+    return { token, provider: found.provider, name: found.name, read: found.tracks.length, total: found.total, partial: !found.complete, owned: found.owned,
       sample: found.tracks.slice(0, 3).map((track) => `${track.title} - ${track.artist}`) };
   }
 
@@ -922,8 +922,8 @@ export class MoondogApplication {
       if (typeof this.playlistTaste !== "function") tasteState = "unavailable";
       else tasteState = await this.playlistTaste(found).then(() => "added", () => "failed");
     }
-    return { playlist: { id: made.id, name: library.playlist(made.id).name }, added: made.added, read: found.tracks.length,
-      total: found.total ?? null, owned: found.owned, taste: tasteState };
+    return { playlist: { id: made.id, name: library.playlist(made.id).name }, provider: found.provider, added: made.added, read: found.tracks.length,
+      total: found.total, partial: !found.complete, owned: found.owned, taste: tasteState };
   }
 
   /** Compares the retained link with the existing local copy. Nothing changes until the listener accepts. */
@@ -973,7 +973,7 @@ export class MoondogApplication {
   /** Reads and imports a playlist link in one step, as the agent and the terminal do. */
   async importPlaylistFromLink({ link, taste, name, folderId } = {}, { signal } = {}) {
     const preview = await this.previewPlaylistLink({ link }, { signal });
-    return { ...(await this.importPlaylistLink({ token: preview.token, taste, name, folderId })), provider: preview.provider };
+    return this.importPlaylistLink({ token: preview.token, taste, name, folderId });
   }
 
   /** Playlists by name for the agent, or the newest ones when no words are given. */

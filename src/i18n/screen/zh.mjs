@@ -19,6 +19,7 @@ export default {
   "Existing songs will keep their order.": "现有歌曲会保留原有顺序。",
   "{service} returned {read} of {songs}.": "{service} 共 {songs}，读到了 {read} 首。",
   "{service} returned {songs} without a total.": "从 {service} 读到了 {songs}，来源未提供总数。",
+  "Partial playlist · {songs} available.": "只读到了部分歌单（{songs}）。",
   "The source is incomplete. Only new songs will be added. Your current songs, their order, and tracks Moondog made stay.": "来源列表不完整，只会添加新歌。现有歌曲及其顺序和 Moondog 创作的曲目都会保留。",
   "The source replaces the songs in this copy. Songs you added only here will be removed. Tracks Moondog made stay.": "来源歌单会替换此副本中的歌曲。只添加到这个副本的歌曲会被移除。Moondog 创作的曲目会保留。",
   "No changes to apply.": "没有需要应用的更改。",

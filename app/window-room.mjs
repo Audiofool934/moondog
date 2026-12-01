@@ -5,7 +5,7 @@
 // devices and imports go through the same services the terminal uses.
 import { randomUUID } from "node:crypto";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
-import { formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
+import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { buildTasteProfileModel } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
@@ -1053,20 +1053,22 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const saved = Promise.withResolvers();
     saving = saved.promise;
     try {
+      const preview = importing.prepared.preview ?? {};
       const receipt = await importing.prepared.commit();
       closeImport();
+      const tr = screenTranslator(base.locale);
+      const summary = formatImportReceipt(preview, receipt, tr);
       let report = null;
       try {
         await refreshImportedData?.(receipt);
         await rebuildAll();
-        const tr = screenTranslator(base.locale);
         if (base.profileServicesReady?.()) report = formatLocalResult("taste", await base.runLocalCommand("taste", current.runtime.publicStatus?.()), tr);
       } catch (error) {
         send({ type: "import", stage: "refresh-failed", message: errorText(error) });
       }
       send({ type: "import", stage: "done", receipt: { plays: receipt.inserted_events ?? null, duplicates: receipt.duplicate_events ?? null,
         tracks: receipt.library_tracks ?? null, evidence: receipt.inserted_profile_evidence ?? null, already: receipt.already_imported === true } });
-      if (report) send({ type: "local", session: sessionOf(current), markdown: report });
+      send({ type: "local", source: "import", session: sessionOf(current), markdown: [summary, report].filter(Boolean).join("\n\n") });
     } catch (error) {
       if (importing) importing.working = false;
       send({ type: "import", stage: "error", code: error?.code ?? null, message: errorText(error) });

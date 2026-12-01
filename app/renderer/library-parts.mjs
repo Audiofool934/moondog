@@ -115,6 +115,25 @@ export function sameSong(entry, now) {
 }
 
 // ── What a playlist or a folder can be asked to do ─────────────────────────────────────────
+function playlistImportCount({ read, total, partial }, t) {
+  if (Number.isInteger(total) && total > read) return t("importReadOf", { read, total });
+  return partial ? t("importPartial", { read }) : t("entries", { count: read });
+}
+
+const PLAYLIST_SERVICES = { spotify: "Spotify", apple_music: "Apple Music", netease: "netease", qq_music: "qqMusic" };
+export function playlistImportQuestion(preview, t) {
+  const service = PLAYLIST_SERVICES[preview.provider] ?? "";
+  const from = service === "netease" || service === "qqMusic" ? t(service) : service;
+  return { message: t("importQuestion", { name: preview.name }), detail: `${playlistImportCount(preview, t)} · ${from}\n${preview.sample.join("\n")}`,
+    confirm: t("importConfirm"), cancel: t("cancel"), checkbox: t("importShapesTaste"), checked: preview.owned === true };
+}
+
+export function playlistImportReceipt(data, t) {
+  const receipt = data.taste === "added" ? t("importedWithTaste", { name: data.playlist?.name ?? "" }) : data.taste === "failed" ? t("importedTasteFailed")
+    : t("importedPlaylist", { name: data.playlist?.name ?? "" });
+  return data.partial ? `${receipt} ${playlistImportCount(data, t)}` : receipt;
+}
+
 export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice }) {
   if (!preview.changed) {
     notice(t(preview.partial ? "refreshNothingNew" : "refreshUpToDate", { name: preview.playlist.name }));

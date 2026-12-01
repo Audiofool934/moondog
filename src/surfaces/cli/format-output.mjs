@@ -12,6 +12,46 @@ function words(value) {
   return String(value ?? "unknown").replaceAll("_", " ");
 }
 
+/** The result of one confirmed import, in the listener's language. The caller supplies its own heading. */
+export function formatImportReceipt(preview, receipt, tr = screenTranslator("en")) {
+  if (preview.kind === "library") {
+    if (receipt.already_imported) return tr("You've imported this library before, so nothing changed.");
+    return tr.n(receipt.library_tracks ?? preview.tracks,
+      "Saved {count} song from your library. A library shows what you keep, not when you played it, so no plays were added.",
+      "Saved {count} songs from your library. A library shows what you keep, not when you played it, so no plays were added.");
+  }
+  const inserted = receipt.inserted_events ?? 0;
+  const superseded = receipt.superseded_events ?? 0;
+  const mirrored = receipt.mirrored_events ?? 0;
+  const evidence = receipt.inserted_profile_evidence ?? 0;
+  if (!inserted && !superseded && !mirrored && !evidence) return tr("Already up to date. There was nothing new in this one.");
+
+  const counts = [];
+  if (superseded || mirrored) {
+    const delta = receipt.effective_event_delta ?? inserted - superseded - mirrored;
+    counts.push(tr.n(inserted, "Saved {count} new listening record.", "Saved {count} new listening records."));
+    counts.push(delta === 0 ? tr("The profile's play count is unchanged.")
+      : delta > 0 ? tr.n(delta, "The profile has {count} more play.", "The profile has {count} more plays.")
+      : tr.n(-delta, "The profile has {count} fewer play after reconciling overlaps.", "The profile has {count} fewer plays after reconciling overlaps."));
+  } else if (inserted) {
+    counts.push(receipt.duplicate_events
+      ? tr("{plays}, {duplicates} I already had.", { plays: tr.n(inserted, "{count} new play", "{count} new plays"), duplicates: tr.number(receipt.duplicate_events) })
+      : tr.n(inserted, "{count} new play.", "{count} new plays."));
+  }
+  if (evidence) {
+    const items = preview.library
+      ? tr.n(evidence, "{count} saved song, album, follow, playlist entry, or Spotify top pick.", "{count} saved songs, albums, follows, playlist entries, and Spotify top picks.")
+      : tr.n(evidence, "{count} saved song, follow, or playlist entry.", "{count} saved songs, follows, or playlist entries.");
+    counts.push(counts.length ? tr("Also {items}", { items }) : items);
+  }
+  const paragraphs = [counts.join(" ")];
+  if (superseded) paragraphs.push(tr.n(superseded, "Reconciled {count} overlapping record, keeping the more detailed listening evidence.",
+    "Reconciled {count} overlapping records, keeping the more detailed listening evidence."));
+  if (mirrored) paragraphs.push(tr.n(mirrored, "{count} play was already here from another service, so it counts once.",
+    "{count} plays were already here from another service, so they count once."));
+  return paragraphs.join("\n\n");
+}
+
 function formatSource(source, tr) {
   if (!source.latest) return `- ${tr("Apple Music library: not imported")}`;
   return [

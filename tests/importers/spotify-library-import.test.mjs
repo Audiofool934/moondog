@@ -8,6 +8,7 @@ import { createListeningProfileDomainServices } from "../../src/core/listening-p
 import { readSpotifyLibrarySnapshot } from "../../src/integrations/spotify/library-snapshot.mjs";
 import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-api-client.mjs";
 import { commitSpotifyQuickImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
+import { musicHash, prepareMusicBundle } from "../../src/profile/music-import-bundle.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { runSpotifyCommand } from "../../src/surfaces/cli/spotify-command.mjs";
 
@@ -96,6 +97,24 @@ test("quick import saves library and recent plays together, an identical re-sync
   profile = await summary(store);
   assert.equal(profile.coverage.spotify_saved_tracks, 2);
   assert.equal(profile.coverage.spotify_followed_artists, 1);
+});
+
+test("a quick import counts a recent Spotify record already scrobbled on Last.fm once", async (t) => {
+  const store = await storeFixture(t);
+  const capturedAt = "2026-09-01T01:00:00.000Z";
+  const track = { id: id("trk", 1), name: "Paper Ferry", artists: ["Fictional Choir"], album: "Fictional Tide", duration_ms: 180_000 };
+  const scrobble = { id: "lastfm-fixture", title: track.name, artist: track.artists[0], occurredAt: "2026-09-01T00:00:00.000Z", member: "scrobbles" };
+  store.ingestImport(prepareMusicBundle({ provider: "lastfm", subjectId, capturedAt, rows: [scrobble],
+    digest: musicHash("fixture-scrobble"), size: 128, members: ["scrobbles"] }).bundle);
+  const prepared = prepareSpotifyQuickImport({ subjectId, capturedAt, page: { provider: "spotify", items: [
+    { played_at: "2026-09-01T00:03:00.000Z", track, context_type: "album" },
+  ] } });
+  const before = store.status().effective_listening_events;
+  const receipt = commitSpotifyQuickImport(store, prepared);
+  assert.deepEqual([receipt.inserted_events, receipt.mirrored_events, receipt.effective_event_delta], [1, 1, 0]);
+  assert.equal(store.status().effective_listening_events, before);
+  const repeat = commitSpotifyQuickImport(store, prepared);
+  assert.deepEqual([repeat.inserted_events, repeat.duplicate_events, repeat.effective_event_delta], [0, 1, 0]);
 });
 
 test("sync-library stores the snapshot from the command line and reports what came in", async (t) => {

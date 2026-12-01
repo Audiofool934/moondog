@@ -18,6 +18,7 @@ import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { fictionalSpotifyHistoryEntries } from "../../src/demo/fictional-spotify-history.mjs";
+import { countedPlaylistPage, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 
 // Any of the host lines the footer shows while the model thinks, with its trailing dots.
@@ -1216,6 +1217,7 @@ for (const refreshError of [false, true]) {
 for (const [label, receipt, expected] of [
   ["richer replacements", { inserted_events: 2, superseded_events: 2, effective_event_delta: 0 }, "The profile's play count is unchanged."],
   ["new records alongside replacements", { inserted_events: 3, superseded_events: 2, effective_event_delta: 1 }, "The profile has 1 more play."],
+  ["a play already counted through another service", { inserted_events: 1, mirrored_events: 1 }, "The profile's play count is unchanged."],
   ["deferred overlap reconciliation", { inserted_events: 0, superseded_events: 1, effective_event_delta: -1, already_imported: true }, "The profile has 1 fewer play after reconciling overlaps."],
   ["new collection evidence from a known history archive", { inserted_events: 0, inserted_profile_evidence: 3, already_imported: true }, "3 saved songs, follows, or playlist entries."],
   ["an unchanged repeat", { inserted_events: 0, duplicate_events: 2, already_imported: true }, "Already up to date. There was nothing new in this one."],
@@ -1234,6 +1236,7 @@ for (const [label, receipt, expected] of [
       assert.doesNotMatch(transcript, /\d+ new plays|Already up to date/u);
       assert.match(transcript, /overlapping records?/u);
     }
+    if (receipt.mirrored_events) assert.match(transcript, /already here from another service/u);
     assert.equal(fixture.calls.commits, 1);
     assert.equal(fixture.calls.profiles, 1);
     assert.deepEqual(fixture.prompts, []);
@@ -2971,6 +2974,26 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
   terminal.send("\x03");
   await fixture.outputIncludes("Cancelled.");
   assert.equal(aborted, true);
+  assert.deepEqual(fixture.runtime.prompts, []);
+});
+
+test("the first playlist import tells the terminal listener when only the available songs came in", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [], { configured: false });
+  fixture.application.libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  let html;
+  context.mock.method(globalThis, "fetch", async (link) => {
+    assert.equal(link, applePlaylistUrl);
+    return new Response(html);
+  });
+  await fixture.launch();
+  for (const [read, total, continued, receipt] of [
+    [300, 300, true, "Partial playlist · 300 songs available."],
+    [2, 5, true, "2 of 5 songs came in."],
+    [2, 2, false, "2 songs came in."],
+  ]) {
+    html = countedPlaylistPage(read, total, continued);
+    await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, receipt);
+  }
   assert.deepEqual(fixture.runtime.prompts, []);
 });
 

@@ -12,7 +12,7 @@ import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -677,11 +677,18 @@ const gap = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHe
 const end = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 const selecting = () => { const selection = getSelection(); return selection && !selection.isCollapsed && column.contains(selection.anchorNode); };
 const HOLD_GAP = 14;
+// An import starts a local exchange with its receipt, followed by the listening profile.
+function exchangeStart() {
+  return nodes.findLast((entry, index) => {
+    const turn = state.turns[index];
+    return turn?.role === "user" || turn?.source === "import";
+  })?.node;
+}
 // Home, measured from layout rather than the screen, so a message still easing in counts where it settles.
 function home() {
-  const asked = nodes.findLast((entry, index) => state.turns[index]?.role === "user")?.node;
-  if (!asked?.isConnected) return end();
-  return Math.min(end(), Math.max(0, asked.offsetTop - homeVeil() - HOLD_GAP));
+  const start = exchangeStart();
+  if (!start?.isConnected) return end();
+  return Math.min(end(), Math.max(0, start.offsetTop - homeVeil() - HOLD_GAP));
 }
 const anchorTop = () => (anchor === "end" ? end() : home());
 function anchorTo(place) {
@@ -826,10 +833,10 @@ function homeVeil(where = measure()) {
 // It changes as the conversation does, never with the scroll, so the words never move under the hand.
 function leadFor(size, dock, where) {
   const reach = (shrink) => { const box = recordBox({ shrink, dock }, size, where); return Math.max(0, box.y + box.size - BAR); };
-  const asked = nodes.findLast((entry, index) => state.turns[index]?.role === "user")?.node;
+  const start = exchangeStart();
   // Home and the end without any room above the words.
   const below = scroller.scrollHeight - leadHeight - scroller.clientHeight;
-  const after = asked?.isConnected ? asked.offsetTop - leadHeight - homeVeil(where) - HOLD_GAP : Infinity;
+  const after = start?.isConnected ? start.offsetTop - leadHeight - homeVeil(where) - HOLD_GAP : Infinity;
   const homeWith = (room) => Math.max(0, room + Math.min(after, below));
   let [low, high] = [reach(1), reach(0)];
   for (let step = 0; step < 16; step += 1) {
@@ -2195,13 +2202,8 @@ function drawControls(now, toggle, next) {
   set(toggle, "disabled", !can(now, now.playing ? "pausing" : "resuming"));
   set(next, "disabled", !can(now, "skipping_next"));
 }
-const SERVICE_OF_PLAYLIST = { spotify: "Spotify", apple_music: "Apple Music", netease: "netease", qq_music: "qqMusic" };
 async function askImport(preview) {
-  const service = SERVICE_OF_PLAYLIST[preview.provider] ?? "";
-  const from = service === "netease" || service === "qqMusic" ? t(service) : service;
-  const count = preview.total && preview.total > preview.read ? t("importReadOf", { read: preview.read, total: preview.total }) : t("entries", { count: preview.read });
-  const answer = await window.moondogApp?.ask?.({ message: t("importQuestion", { name: preview.name }), detail: `${count} · ${from}\n${preview.sample.join("\n")}`,
-    confirm: t("importConfirm"), cancel: t("cancel"), checkbox: t("importShapesTaste"), checked: preview.owned === true });
+  const answer = await window.moondogApp?.ask?.(playlistImportQuestion(preview, t));
   if (!answer?.confirmed) { library.importDone(); return; }
   send({ type: "library-import", token: preview.token, taste: answer.checked === true, folderId: preview.folderId ?? null });
 }
@@ -2762,8 +2764,7 @@ function receive({ data }) {
   if (data.type === "library-imported") {
     library.importDone();
     if (data.playlist?.id) openPlaylist(data.playlist.id);
-    notice(data.taste === "added" ? t("importedWithTaste", { name: data.playlist?.name ?? "" }) : data.taste === "failed" ? t("importedTasteFailed")
-      : t("importedPlaylist", { name: data.playlist?.name ?? "" }));
+    notice(playlistImportReceipt(data, t));
   }
   if (data.type === "notice") library.importDone();
   if (data.type === "library-saved") {
@@ -2880,8 +2881,10 @@ function receive({ data }) {
     notice(t("branched"));
   }
   if (data.type === "local" && onScreen(data)) {
-    state.turns.push({ role: "assistant", text: data.markdown, local: true });
+    state.turns.push({ role: "assistant", text: data.markdown, local: true, source: data.source });
+    if (data.source === "import") rest();
     renderConversation();
+    if (data.source === "import" && !conversationShown()) void flip("conversation", { focus: false }).then(keep);
   }
   if (data.type === "queued" && onScreen(data)) {
     state.queued = data.items ?? [];

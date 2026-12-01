@@ -8,8 +8,9 @@ import { runWindowRoom } from "../../app/window-room.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { confirmPlaylistRefresh, libraryActions } from "../../app/renderer/library-parts.mjs";
+import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt } from "../../app/renderer/library-parts.mjs";
 import { windowStrings } from "../../app/strings.mjs";
+import { countedPlaylistPage, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 
 const tick = async () => {
   for (let step = 0; step < 6; step += 1) await new Promise((resolve) => { setImmediate(resolve); });
@@ -128,6 +129,39 @@ test("only a native folder choice exports files and returns the actual directory
   assert.equal(dialog.message, "Playlist files exported");
   assert.ok(dialog.detail.includes(result.directory));
   assert.match(dialog.detail, /Missing audio · 0\nSongs without a link · 1/u);
+});
+
+test("the first playlist import shows its available songs in the desktop question and receipt", async (context) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-playlist-receipt-"));
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, importsRoot: path.join(directory, "no-imports") });
+  const events = new EventEmitter();
+  const quit = new AbortController();
+  let fromWindow, html;
+  context.mock.method(globalThis, "fetch", async (link) => {
+    assert.equal(link, applePlaylistUrl);
+    return new Response(html);
+  });
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } } }, {
+    port: { on(_type, fn) { fromWindow = fn; }, start() {} }, send: event => events.emit(event.type, event), quit: quit.signal, focus: new EventTarget(),
+  });
+  context.after(async () => { quit.abort(); await room; await app.close(); await rm(directory, { recursive: true, force: true }); });
+  const t = windowStrings("en");
+  for (const [read, total, continued, count, receipt] of [
+    [300, 300, true, "Partial playlist · 300 available", "Imported Fixture. Partial playlist · 300 available"],
+    [2, 5, true, "2 of 5 songs", "Imported Fixture. 2 of 5 songs"],
+    [2, 2, false, "2 songs", "Imported Fixture."],
+  ]) {
+    html = countedPlaylistPage(read, total, continued);
+    const previewed = once(events, "library-import-preview", { signal: AbortSignal.timeout(3000) });
+    await fromWindow({ data: { type: "library-import-preview", link: applePlaylistUrl } });
+    const [preview] = await previewed;
+    assert.equal(playlistImportQuestion(preview, t).detail.split("\n")[0], `${count} · Apple Music`);
+    const completed = once(events, "library-imported", { signal: AbortSignal.timeout(3000) });
+    await fromWindow({ data: { type: "library-import", token: preview.token, taste: false } });
+    const [imported] = await completed;
+    assert.equal(playlistImportReceipt(imported, t), receipt);
+  }
 });
 
 test("linked menus in the tree and open sleeve offer a refresh preview", async () => {

@@ -19,6 +19,7 @@ export default {
   "Existing songs will keep their order.": "今ある曲の順番はそのままです。",
   "{service} returned {read} of {songs}.": "{service} から全 {songs} のうち {read} 曲を読み込みました。",
   "{service} returned {songs} without a total.": "{service} から {songs} を読み込みました。総曲数は不明です。",
+  "Partial playlist · {songs} available.": "プレイリストの一部のみ読み込めました（{songs}）。",
   "The source is incomplete. Only new songs will be added. Your current songs, their order, and tracks Moondog made stay.": "リンク元の一覧は不完全です。新しい曲だけを追加します。今ある曲とその順番、Moondog が作った曲はそのままです。",
   "The source replaces the songs in this copy. Songs you added only here will be removed. Tracks Moondog made stay.": "このコピーの曲をリンク元の曲で置き換えます。ここだけに追加した曲は削除されます。Moondog が作った曲は残ります。",
   "No changes to apply.": "適用する変更はありません。",

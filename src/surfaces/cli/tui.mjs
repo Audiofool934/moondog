@@ -29,6 +29,7 @@ import { MODEL_ROLE_WORDS } from "./model-roles-command.mjs";
 import { followChatModel } from "../../runtime/pi/model-roles.mjs";
 import { imagesFromText } from "../../runtime/pi/image-input.mjs";
 import {
+  formatImportReceipt,
   formatLocalResult,
   helpText,
   safeInlineText,
@@ -1285,9 +1286,12 @@ export async function runMoondogTui({
       if (!link) throw new Error(tr("Paste a playlist link after /library import."));
       setFooter(tr("Reading the playlist…"));
       const imported = await application.importPlaylistFromLink({ link, ...(choice ? { taste: choice === "taste" } : {}) });
-      const counted = imported.total && imported.total > imported.added
-        ? tr("{added} of {total} songs came in.", { added: imported.added, total: imported.total })
-        : tr.n(imported.added, "{count} song came in.", "{count} songs came in.");
+      let counted;
+      if (imported.partial && (imported.total === null || imported.total === imported.read)) {
+        counted = tr("Partial playlist · {songs} available.", { songs: tr.n(imported.read, "{count} song", "{count} songs") });
+      } else if (imported.total > imported.added) {
+        counted = tr("{added} of {total} songs came in.", { added: imported.added, total: imported.total });
+      } else counted = tr.n(imported.added, "{count} song came in.", "{count} songs came in.");
       const taste = imported.taste === "added" ? tr("It now shapes your taste.")
         : imported.taste === "failed" ? tr("It couldn't shape your taste this time.")
           : tr("It doesn't shape your taste; add taste after the link if it should.");
@@ -2214,38 +2218,12 @@ export async function runMoondogTui({
       importNeedsRefresh = receipt;
       discardPreparedImport();
       if (cleanedUp) return;
-      const insertedEvents = receipt.inserted_events ?? 0;
-      const supersededEvents = receipt.superseded_events ?? 0;
-      // Scrobbles that repeat another service's plays are kept but count once.
-      const mirroredEvents = receipt.mirrored_events ?? 0;
-      const playDelta = receipt.effective_event_delta ?? insertedEvents - supersededEvents;
-      const playCountChange = playDelta === 0 ? tr("The profile's play count is unchanged.")
-        : playDelta > 0 ? tr.n(playDelta, "The profile has {count} more play.", "The profile has {count} more plays.")
-        : tr.n(-playDelta, "The profile has {count} fewer play after reconciling overlaps.", "The profile has {count} fewer plays after reconciling overlaps.");
-      const evidence = receipt.inserted_profile_evidence ? preview.library
-        ? tr.n(receipt.inserted_profile_evidence, "{count} saved song, album, follow, playlist entry, or Spotify top pick.", "{count} saved songs, albums, follows, playlist entries, and Spotify top picks.")
-        : tr.n(receipt.inserted_profile_evidence, "{count} saved song, follow, or playlist entry.", "{count} saved songs, follows, or playlist entries.") : null;
-      const counts = preview.kind === "library"
-        ? receipt.already_imported ? tr("You've imported this library before, so nothing changed.")
-          : tr.n(receipt.library_tracks ?? preview.tracks, "Saved {count} song from your library. A library shows what you keep, not when you played it, so no plays were added.", "Saved {count} songs from your library. A library shows what you keep, not when you played it, so no plays were added.")
-        : insertedEvents === 0 && !receipt.inserted_profile_evidence && !supersededEvents && !mirroredEvents
-        ? tr("Already up to date. There was nothing new in this one.")
-        : [
-          ...(insertedEvents || supersededEvents || mirroredEvents || !evidence ? [supersededEvents || mirroredEvents
-            ? `${tr.n(insertedEvents, "Saved {count} new listening record.", "Saved {count} new listening records.")} ${playCountChange}`
-            : receipt.duplicate_events
-              ? tr("{plays}, {duplicates} I already had.", { plays: tr.n(insertedEvents, "{count} new play", "{count} new plays"), duplicates: tr.number(receipt.duplicate_events) })
-              : tr.n(insertedEvents, "{count} new play.", "{count} new plays.")] : []),
-          ...(evidence ? [insertedEvents || supersededEvents ? tr("Also {items}", { items: evidence }) : evidence] : []),
-        ].join(" ");
       // Keep the durable result visible even if refreshing the runtime later fails.
       addMoondogMessage([
         preview.kind === "library" ? tr("## Your Apple Music library is in") : preview.kind === "collection" ? tr("## Your collection is in")
           : preview.library ? tr("## Your Spotify is in") : tr("## Your history is in"),
         [view?.previewSource(preview)[0] ?? preview.sourceLabel, preview.fileName].filter(Boolean).join(" · "),
-        counts,
-        ...(supersededEvents ? [tr.n(supersededEvents, "Reconciled {count} overlapping record, keeping the more detailed listening evidence.", "Reconciled {count} overlapping records, keeping the more detailed listening evidence.")] : []),
-        ...(mirroredEvents ? [tr.n(mirroredEvents, "{count} play was already here from another service, so it counts once.", "{count} plays were already here from another service, so they count once.")] : []),
+        formatImportReceipt(preview, receipt, tr),
         tr("Everything from before is still here, including your choices. `/import` adds another source any time."),
       ].join("\n\n"));
       setImportPage("working", { message: tr("Saved. Reading it...") });

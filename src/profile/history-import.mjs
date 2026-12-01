@@ -49,9 +49,10 @@ export function prepareSpotifyQuickImport({ page, librarySnapshot = null, librar
 export function commitSpotifyQuickImport(store, prepared) {
   const library = prepared.libraryBundle ? store.ingestImport(prepared.libraryBundle) : null;
   const recent = store.ingest(prepared.bundle);
-  if (!library) return { ...recent, provider: "spotify-quick" };
+  const plays = { ...recent, provider: "spotify-quick", effective_event_delta: recent.inserted_events - (recent.mirrored_events ?? 0) };
+  if (!library) return plays;
   return {
-    ...recent, provider: "spotify-quick",
+    ...plays,
     inserted_track_refs: (recent.inserted_track_refs ?? 0) + (library.inserted_track_refs ?? 0),
     inserted_profile_evidence: library.inserted_profile_evidence ?? 0,
     library_already_imported: library.already_imported === true,
