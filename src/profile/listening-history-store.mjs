@@ -139,6 +139,10 @@ const schema = `
       REFERENCES listening_events(listening_event_id)
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS listening_history_repairs (
+    repair_key TEXT PRIMARY KEY NOT NULL
+  ) STRICT;
+
   CREATE TABLE IF NOT EXISTS profile_import_batches (
     profile_import_id TEXT PRIMARY KEY NOT NULL,
     subject_id TEXT NOT NULL,
@@ -680,18 +684,19 @@ function insertBundleRecords(bundle, statements) {
   return { insertedTracks, insertedEvents };
 }
 
+const MUSIC_APP_PLAY = "apple_music.music_app_play";
+
 // Where stored plays came from, in words the agent can repeat. Others keep their kind.
 const COVERAGE_SOURCE_LABELS = {
   "spotify.play_history": "Spotify recent plays, read while Moondog runs",
   "spotify.extended_history.play": "Spotify Extended Streaming History file",
   "spotify.account_data.play_history": "Spotify Account Data file",
   "listenbrainz.listen": "ListenBrainz export file",
-  "apple_music.music_app_play": "Music app plays on this Mac, kept while Moondog runs",
+  [MUSIC_APP_PLAY]: "Music app plays on this Mac, kept while Moondog runs",
 };
 
 const SCROBBLE_SOURCE_KEY = "lastfm.music_import";
-// Scrobbles record when a song started. Spotify records when a play ended, so its start is
-// the end minus the listening time; Account Data times are rounded to the minute.
+// Scrobbles record when a song started. Spotify Account Data times are rounded to the minute.
 const MIRROR_TOLERANCE_MS = 150_000;
 const DAY_MS = 86_400_000;
 
@@ -706,11 +711,11 @@ const foldLabel = (value) => String(value ?? "").normalize("NFKC").toLocaleLower
 const lexicalCompare = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 /**
- * Many Last.fm scrobbles repeat plays that Spotify or ListenBrainz recorded too. Each scrobble
+ * Many Last.fm scrobbles repeat plays that another service recorded too. Each scrobble
  * that matches another service's play (same artist and title, starting within a few minutes)
  * is linked to it once, whichever was imported first, so the play counts once.
  */
-function reconcileScrobbleMirrors(database, subjectId, earliest, latest, createdAt) {
+function reconcileScrobbleMirrors(database, subjectId, earliest, latest, createdAt, { musicAppOnly = false } = {}) {
   if (!subjectId || !earliest || !latest) return 0;
   const scrobbled = database.prepare(
     "SELECT 1 FROM import_batches WHERE subject_id = ? AND source_key = ? LIMIT 1",
@@ -747,17 +752,25 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
     if (!artist || !title) continue;
     const key = `${artist}\u0000${title}`;
     const at = Date.parse(row.at);
-    const system = String(event.provenance?.external_ref?.system ?? "");
+    const source = event.provenance?.external_ref;
+    const system = String(source?.system ?? "");
     if (system === "lastfm") {
       if (!scrobbles.has(key)) scrobbles.set(key, []);
       scrobbles.get(key).push({ id: row.id, start: at });
       continue;
     }
-    const length = Number.isSafeInteger(event.played_ms) ? event.played_ms
-      : Number.isSafeInteger(track.duration_ms) ? track.duration_ms : null;
-    // A Spotify play of unknown length can't be placed precisely enough to match.
-    if (system.startsWith("spotify") && length === null) continue;
-    plays.push({ id: row.id, key, start: system.startsWith("spotify") ? at - length : at });
+    const musicApp = event.provenance?.source_kind === "tool" && system === "apple_music" && source.entity_type === MUSIC_APP_PLAY;
+    if (musicAppOnly && !musicApp) continue;
+    let start = at;
+    if (musicApp || system.startsWith("spotify")) {
+      // The Music app watcher records the end and how long it actually heard the song.
+      // A catalog duration cannot recover the beginning of a partial or skipped play.
+      let duration = event.played_ms;
+      if (!musicApp && !Number.isSafeInteger(duration)) duration = track.duration_ms;
+      if (!Number.isSafeInteger(duration) || duration < 0) continue;
+      start -= duration;
+    }
+    plays.push({ id: row.id, key, start });
   }
   const pairs = [];
   for (const list of scrobbles.values()) list.sort((left, right) => left.start - right.start);
@@ -792,6 +805,37 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
     linked += insert.run(pair.scrobble, pair.play, createdAt).changes;
   }
   return linked;
+}
+
+function repairEarlierMusicAppMirrors(database) {
+  const key = "music_app_scrobble_starts";
+  if (database.prepare("SELECT 1 FROM listening_history_repairs WHERE repair_key = ?").get(key)) return;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    if (database.prepare("INSERT OR IGNORE INTO listening_history_repairs (repair_key) VALUES (?)").run(key).changes) {
+      const watched = `json_extract(record_json, '$.provenance.source_kind') = 'tool'
+        AND json_extract(record_json, '$.provenance.external_ref.system') = 'apple_music'
+        AND json_extract(record_json, '$.provenance.external_ref.entity_type') = '${MUSIC_APP_PLAY}'`;
+      const windows = database.prepare(`SELECT MIN(occurred_at) AS earliest, MAX(occurred_at) AS latest
+        FROM listening_events WHERE subject_id = ? AND ${watched} GROUP BY substr(occurred_at, 1, 7) ORDER BY earliest`);
+      const unlink = database.prepare(`DELETE FROM listening_event_mirrors WHERE original_event_id IN
+        (SELECT listening_event_id FROM listening_events WHERE subject_id = ? AND ${watched})`);
+      const now = new Date().toISOString();
+      for (const { subject_id } of database.prepare("SELECT DISTINCT subject_id FROM import_batches WHERE source_key = ?").all(SCROBBLE_SOURCE_KEY)) {
+        const months = windows.all(subject_id);
+        if (!months.length) continue;
+        // The old comparison could link the next scrobble to the previous play of the same song.
+        unlink.run(subject_id);
+        for (const { earliest, latest } of months) {
+          reconcileScrobbleMirrors(database, subject_id, earliest, latest, now, { musicAppOnly: true });
+        }
+      }
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 function preserveExtendedHistoryMatches(bundle, retainedMatch) {
@@ -2726,6 +2770,7 @@ async function initializeListeningHistoryDatabase(
   ).get();
   database.exec(schema);
   if (!recordsGaps) recordEarlierRecentSyncGaps(database);
+  repairEarlierMusicAppMirrors(database);
   if (currentVersion < LISTENING_HISTORY_SCHEMA_VERSION) {
     database.exec(
       `PRAGMA user_version = ${LISTENING_HISTORY_SCHEMA_VERSION}`,

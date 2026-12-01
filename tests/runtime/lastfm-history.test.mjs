@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
@@ -9,6 +10,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCal
 
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { projectMusicAppPlays } from "../../src/integrations/apple-music/music-app-listening.mjs";
 import { LASTFM_LIMITS, LastfmError, lastfmUsername, readLastfmHistory } from "../../src/integrations/lastfm/history.mjs";
 import { LASTFM_PROJECT_API_KEY, readLastfmConfiguration, writeLastfmConfiguration } from "../../src/integrations/lastfm/settings.mjs";
 import { projectListenBrainzHistory } from "../../src/integrations/listenbrainz/history-file.mjs";
@@ -213,6 +215,97 @@ async function storeFor(context) {
 }
 
 const counted = (store) => store.subjectDataStatus({ subjectId }).effective_listening_events;
+
+function musicAppPlays(...ends) {
+  return projectMusicAppPlays({ subjectId, capturedAt, plays: ends.map(end => ({
+    song: { id: "library-song", title: "Song 1", artists: ["Mara Vale"], duration_ms: 600_000 },
+    ended_at: new Date(at(end) * 1_000).toISOString(), played_ms: 240_000, skipped: false, completed: false,
+  })) });
+}
+
+const appleScrobble = time => ({ uts: at(time), artist: "Mara Vale", name: "Song 1", album: "" });
+
+test("scrobbles match the observed start of each Music app play in either import order", async context => {
+  const watched = musicAppPlays("10:04:00", "10:08:00");
+  const lastfm = (await read(fakeLastfm({ history: ["10:00:00", "10:04:00", "10:30:00"].map(appleScrobble) }))).bundle;
+  for (const watchFirst of [true, false]) {
+    const store = await storeFor(context);
+    if (watchFirst) {
+      store.ingest(watched);
+      assert.equal(store.ingestImport(lastfm).mirrored_events, 2);
+    } else {
+      store.ingestImport(lastfm);
+      assert.equal(store.ingest(watched).mirrored_events, 2);
+    }
+    assert.equal(counted(store), 3, "two consecutive plays and one later scrobble");
+    const { coverage, listening_behavior } = store.profileSummary({ subjectId, maxItems: 10 });
+    const artist = listening_behavior.enduring_artists[0];
+    assert.equal(artist.play_count, 3);
+    assert.equal(coverage.events_with_played_duration, 2);
+    assert.match(store.explainProfileEvidence({ subjectId, evidenceId: artist.evidence_id }).basis_summary, /8 minutes across the 2 timed plays/u);
+  }
+});
+
+test("only a measured Music app observation supplies an Apple play end for matching", async context => {
+  const lastfm = (await read(fakeLastfm({ history: [appleScrobble("10:00:00")] }))).bundle;
+  for (const evidence of ["unknown play length", "other Apple source"]) {
+    const store = await storeFor(context);
+    const watched = musicAppPlays("10:04:00");
+    const event = watched.listening_events[0];
+    if (evidence === "unknown play length") {
+      delete event.played_ms;
+      watched.track_refs[0].duration_ms = 240_000;
+    } else {
+      watched.source_key = "apple_music.archive";
+      event.provenance.source_kind = "import";
+      event.provenance.external_ref.entity_type = "apple_music.play";
+    }
+    store.ingest(watched);
+    store.ingestImport(lastfm);
+    assert.equal(counted(store), 2, evidence);
+  }
+});
+
+test("reopening an older library corrects missing and mispaired Music app mirrors once", async context => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-music-app-mirrors-"));
+  const databasePath = path.join(directory, "listening-history.sqlite");
+  const store = await openListeningHistoryStore({ databasePath });
+  let raw;
+  context.after(async () => {
+    raw?.close();
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const watched = musicAppPlays("10:04:00", "10:08:00");
+  const starts = ["10:00:00", "10:04:00"];
+  const lastfm = (await read(fakeLastfm({ history: [...starts.map(appleScrobble), scrobbled[1]] }))).bundle;
+  store.ingest(watched);
+  store.ingestImport(spotifyHistory([spotifyPlays[1]]));
+  store.ingestImport(lastfm);
+  store.close();
+  raw = new DatabaseSync(databasePath);
+  const pairs = () => raw.prepare("SELECT * FROM listening_event_mirrors ORDER BY mirror_event_id").all();
+  const watchedIds = watched.listening_events.map(event => event.listening_event_id);
+  const scrobbleIds = starts.map(time => lastfm.listening_events.find(event => Date.parse(event.occurred_at) === at(time) * 1_000).listening_event_id);
+  const spotify = pairs().find(row => !watchedIds.includes(row.original_event_id));
+  assert.ok(spotify);
+  // The old matcher mistook the next scrobble for the first play's start.
+  raw.exec("DROP TABLE listening_history_repairs");
+  raw.prepare("DELETE FROM listening_event_mirrors WHERE original_event_id IN (?, ?)").run(...watchedIds);
+  raw.prepare("INSERT INTO listening_event_mirrors VALUES (?, ?, ?)").run(scrobbleIds[1], watchedIds[0], capturedAt);
+
+  const reopen = async () => {
+    const current = await openListeningHistoryStore({ databasePath });
+    try { assert.equal(counted(current), 3); } finally { current.close(); }
+  };
+  await reopen();
+  const repaired = pairs();
+  assert.deepEqual(repaired.find(row => row.original_event_id === spotify.original_event_id), spotify);
+  assert.deepEqual(watchedIds.map(id => repaired.find(pair => pair.original_event_id === id)?.mirror_event_id), scrobbleIds);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS count FROM listening_events").get().count, 6);
+  await reopen();
+  assert.deepEqual(pairs(), repaired);
+});
 
 test("a scrobble that repeats a Spotify play counts once, whichever was imported first", async (context) => {
   const lastfmLater = await storeFor(context);
