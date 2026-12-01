@@ -1248,7 +1248,9 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       if (!first) librarySoon();
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
-  const libraryNotice = (error) => send({ type: "notice", code: error?.code ?? "library_failed", message: errorText(error) });
+  const libraryNotice = (error, action) => send({ type: "notice",
+    code: action === "library-refresh" && error?.code === "playlist_preview_gone" ? "playlist_refresh_stale" : error?.code ?? "library_failed",
+    message: errorText(error) });
   const libraryHandlers = {
     "library-open": async (data) => {
       playlistOpen = data.id ? String(data.id) : null;
@@ -1302,6 +1304,16 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
       send({ type: "library-imported", ...imported });
     },
+    "library-refresh-preview": async (data) => {
+      send({ type: "library-refresh-reading" });
+      const preview = await base.previewPlaylistRefresh({ playlistId: String(data.playlistId ?? "") });
+      send({ type: "library-refresh-preview", ...preview });
+    },
+    "library-refresh": async (data) => {
+      const refreshed = await base.refreshPlaylistLink({ token: String(data.token ?? "") });
+      await sendLibrary();
+      send({ type: "library-refreshed", ...refreshed });
+    },
     // The playlist stays in the library; Spotify gets a copy, or the copy an earlier export made is brought up to date.
     "library-export": async (data) => {
       try {
@@ -1327,7 +1339,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   for (const [type, handle] of Object.entries(libraryHandlers)) {
     libraryHandlers[type] = async (data) => {
       if (!library) return libraryNotice({ code: "library_not_ready" });
-      try { await handle(data); } catch (error) { libraryNotice(error); }
+      try { await handle(data); } catch (error) { libraryNotice(error, type); }
     };
   }
 

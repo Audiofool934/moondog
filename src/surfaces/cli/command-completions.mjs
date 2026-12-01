@@ -65,6 +65,7 @@ const libraryChoices = choices([
   ["save", N_("Keep the song playing now")],
   ["import", N_("Copy a playlist from a link")],
   ["export", N_("Send a playlist to Spotify")],
+  ["refresh", N_("Refresh a linked playlist")],
 ]);
 const modelRoleChoices = choices([
   ["roles", N_("See what side tasks use")],
@@ -142,7 +143,7 @@ export function withCommandCompletions(commands, {
     art: { argumentHint: "[braille|ascii|off|auto]", choices: firstArgument(artChoices) },
     motion: { argumentHint: "[on|off]", choices: firstArgument(motionChoices) },
     service: { argumentHint: "[spotify|apple_music|netease]", choices: firstArgument(serviceChoices) },
-    library: { argumentHint: "[albums|artists|playlists [search] | close | play|save|import|export]", choices: firstArgument(libraryChoices) },
+    library: { argumentHint: "[albums|artists|playlists [search] | close | play|save|import|export|refresh]", choices: firstArgument(libraryChoices) },
     effort: { argumentHint: "[default|off|low|medium|high|xhigh|max]", choices: firstArgument(effortChoices) },
     // With the core's setup, /generation also downloads, uses and removes Moondog's own models.
     generation: generationSetup ? {

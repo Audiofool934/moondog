@@ -19,7 +19,7 @@ import {
 import { recoverArtistReleasesWithCrossCatalogIdentity } from "../integrations/cross-catalog-artist-identity.mjs";
 import { webProviderName } from "../integrations/web/web-result.mjs";
 import { musicAppSource, readListeningNow } from "./listening-now.mjs";
-import { libraryMentions, SAVED_PLAYLIST_ID } from "./library-store.mjs";
+import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
 import { matchLibraryNames } from "./library-names.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
@@ -43,6 +43,11 @@ async function mapLimited(list, limit, work) {
 // How much of the playlists a message names goes to the model with each reply; a tool reads on past it.
 const LIBRARY_NOTE_ENTRIES = 300;
 const LIBRARY_NOTE_ENTRIES_EACH = 200;
+const playlistEntries = (found) => found.tracks.map((track) => ({
+  kind: "song", title: track.title, artist_credit: track.artist, refs: track.refs ?? {},
+  ...(track.album ? { album: track.album } : {}), ...(track.isrc ? { isrc: track.isrc } : {}),
+}));
+const playlistSource = ({ provider, id, url, cover }) => ({ provider, id, url, ...(cover ? { cover } : {}) });
 const TITLE_LANGUAGE_TIMEOUT_MS = 10_000;
 
 // Whether a record's name is written in a language. A short name gives the word-based guess little to
@@ -340,7 +345,7 @@ export class MoondogApplication {
     this.libraryStore = libraryStore;
     this.playlistTaste = playlistTaste;
     // Playlists read from links and waiting for the listener's yes, by token, newest last.
-    this.pendingPlaylistImports = new Map();
+    this.pendingPlaylistPreviews = new Map();
     // Hosts can tell the agent where it runs; the terminal passes none.
     this.hostNotes = Array.isArray(agentHostNotes) ? agentHostNotes.filter((note) => typeof note === "string") : [];
     this.artistIdentityResolver = artistIdentityResolver;
@@ -867,19 +872,13 @@ export class MoondogApplication {
       added: added.added, already: added.already, titles: entries.map((entry) => entry.title) };
   }
 
-  /**
-   * Reads a playlist link (Spotify, Apple Music, NetEase Music, QQ Music) and holds what it found for the
-   * listener to import: { token, provider, name, read, total, owned, sample }. owned is true for a playlist the
-   * listener made, false for one a service or someone else made, and null when the service doesn't say.
-   */
-  async previewPlaylistLink({ link } = {}, { signal } = {}) {
-    this.requireLibrary();
+  async #readPlaylistLink(link, signal) {
     const parsed = parsePlaylistLink(link);
     let found;
     if (parsed.provider === "spotify") {
       if (!this.spotifyReady()) throw Object.assign(new Error("Connect Spotify first, so Moondog can read its playlists."), { code: "spotify_not_ready" });
       const playlist = await this.requireSpotifyService().readPlaylist({ playlistId: parsed.id }, { signal });
-      found = { provider: "spotify", id: parsed.id, url: parsed.url, name: playlist.name || "Spotify playlist", total: playlist.tracks_total, owned: playlist.owned,
+      found = { provider: "spotify", id: parsed.id, url: parsed.url, name: playlist.name || "Spotify playlist", total: playlist.tracks_total, owned: playlist.owned, complete: playlist.complete,
         ...(playlist.image ? { cover: playlist.image } : {}),
         tracks: playlist.tracks.map((track) => { const credit = track.artists.join(", "); return { id: track.uri, title: track.name, artist: credit,
           ...(track.album ? { album: track.album } : {}), ...(track.isrc ? { isrc: track.isrc } : {}),
@@ -890,18 +889,29 @@ export class MoondogApplication {
       found = { ...playlist, owned: parsed.id.startsWith("pl.u-") ? null : false,
         tracks: playlist.tracks.map((track) => ({ id: track.id, title: track.title, artist: track.artist, refs: { apple_music_id: track.id, ...(track.artwork ? { artwork_url: track.artwork } : {}) } })) };
     } else {
-      const playlist = await readPublicPlaylistLink(parsed);
+      const playlist = await readPublicPlaylistLink(parsed, { signal });
       found = { ...playlist, owned: null, tracks: playlist.tracks.map(({ artwork, ...track }) => ({ ...track,
-        refs: { ...(playlist.provider === "netease" ? { netease_id: String(track.id) } : {}), ...(artwork ? { artwork_url: artwork } : {}) } })) };
+        refs: { [playlist.provider === "netease" ? "netease_id" : "qq_music_id"]: String(track.id), ...(artwork ? { artwork_url: artwork } : {}) } })) };
     }
     signal?.throwIfAborted();
-    // A library playlist holds up to 2,000 songs; a longer one comes in from its start, and total says how long it is.
-    found.tracks = found.tracks.filter((track) => track.title && track.artist).slice(0, 2000);
-    if (found.total === null || found.total === undefined) found.total = null;
-    if (!found.tracks.length) throw Object.assign(new Error("No songs could be read from this playlist."), { code: "playlist_empty" });
+    const tracks = found.tracks.filter((track) => track.title?.trim() && track.artist?.trim()).slice(0, MAX_ENTRIES);
+    const total = Number.isSafeInteger(found.total) && found.total >= 0 ? found.total : null;
+    return { ...found, tracks, total, complete: found.complete !== false && tracks.length === found.tracks.length && total === tracks.length };
+  }
+
+  #holdPlaylistPreview(preview) {
     const token = randomUUID();
-    this.pendingPlaylistImports.set(token, found);
-    while (this.pendingPlaylistImports.size > 5) this.pendingPlaylistImports.delete(this.pendingPlaylistImports.keys().next().value);
+    this.pendingPlaylistPreviews.set(token, preview);
+    if (this.pendingPlaylistPreviews.size > 5) this.pendingPlaylistPreviews.delete(this.pendingPlaylistPreviews.keys().next().value);
+    return token;
+  }
+
+  /** Reads a link for import. Ownership is unknown when the service doesn't identify the listener as the owner. */
+  async previewPlaylistLink({ link } = {}, { signal } = {}) {
+    this.requireLibrary();
+    const found = await this.#readPlaylistLink(link, signal);
+    if (!found.tracks.length) throw Object.assign(new Error("No songs could be read from this playlist."), { code: "playlist_empty" });
+    const token = this.#holdPlaylistPreview({ found });
     return { token, provider: found.provider, name: found.name, read: found.tracks.length, total: found.total ?? null, owned: found.owned,
       sample: found.tracks.slice(0, 3).map((track) => `${track.title} - ${track.artist}`) };
   }
@@ -912,14 +922,12 @@ export class MoondogApplication {
    */
   async importPlaylistLink({ token, taste, name, folderId } = {}) {
     const library = this.requireLibrary();
-    const found = this.pendingPlaylistImports.get(String(token ?? ""));
+    const found = this.pendingPlaylistPreviews.get(token)?.found;
     if (!found) throw Object.assign(new Error("That preview is gone. Paste the link again."), { code: "playlist_preview_gone" });
     const shapes = typeof taste === "boolean" ? taste : found.owned === true;
     const made = library.savePlaylist({ name: typeof name === "string" && name.trim() ? name : found.name, folderId: folderId ?? null,
-      origin: found.provider, source: { provider: found.provider, id: found.id, url: found.url, ...(found.cover ? { cover: found.cover } : {}) },
-      entries: found.tracks.map((track) => ({ kind: "song", title: track.title, artist_credit: track.artist,
-        ...(track.album ? { album: track.album } : {}), ...(track.isrc ? { isrc: track.isrc } : {}), refs: track.refs ?? {} })) });
-    this.pendingPlaylistImports.delete(String(token));
+      origin: found.provider, source: playlistSource(found), entries: playlistEntries(found) });
+    this.pendingPlaylistPreviews.delete(token);
     let tasteState = "not_added";
     if (shapes) {
       if (typeof this.playlistTaste !== "function") tasteState = "unavailable";
@@ -927,6 +935,28 @@ export class MoondogApplication {
     }
     return { playlist: { id: made.id, name: library.playlist(made.id).name }, added: made.added, read: found.tracks.length,
       total: found.total ?? null, owned: found.owned, taste: tasteState };
+  }
+
+  /** Compares the retained link with the existing local copy. Nothing changes until the listener accepts. */
+  async previewPlaylistRefresh({ playlistId } = {}, { signal } = {}) {
+    const library = this.requireLibrary();
+    const playlist = library.playlist(playlistId);
+    if (!playlist?.linked) throw Object.assign(new Error("This playlist has no import link."), { code: "playlist_not_linked" });
+    const found = await this.#readPlaylistLink(playlist.source.url, signal);
+    const plan = library.previewPlaylistRefresh(playlist.id, {
+      entries: playlistEntries(found), source: playlistSource(found), total: found.total, complete: found.complete,
+    });
+    const preview = { playlist: { id: playlist.id, name: playlist.name }, provider: found.provider,
+      read: found.tracks.length, total: found.total, ...plan.summary };
+    return { ...preview, token: this.#holdPlaylistPreview({ plan, preview }) };
+  }
+
+  /** Applies exactly the previewed local change. The original taste import and remote playlist have their own lifecycles. */
+  refreshPlaylistLink({ token } = {}) {
+    const held = this.pendingPlaylistPreviews.get(token);
+    if (!held?.plan) throw Object.assign(new Error("Preview the playlist again before refreshing it."), { code: "playlist_preview_gone" });
+    this.pendingPlaylistPreviews.delete(token);
+    return { ...held.preview, ...this.requireLibrary().applyPlaylistRefresh(held.plan) };
   }
 
   /** Fills in the cover of Spotify and Apple Music playlists imported before Moondog kept one, each tried once while Moondog runs. */

@@ -224,6 +224,7 @@ export class HistoryImportView {
     const back = { type: "back", label: tr("Back") };
     const website = url => tr("Website: {url}", { url });
     switch (this.state.page) {
+      case "reviewChoice": return this.state.review;
       case "youtube_music": return {
         title: tr("Import from YouTube Music"),
         paragraphs: [tr("Start with the songs in your library, then add what you've played from Google Takeout."),

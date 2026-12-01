@@ -2919,3 +2919,54 @@ test("a model asked for in words takes over after the reply, before a message qu
   terminal.send("/quit"); terminal.send("\r");
   await running;
 });
+
+test("linked playlist refresh disambiguates a copy, reviews its scope, and applies only after confirmation", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [], { configured: false });
+  const { application, terminal } = fixture;
+  const copies = [{ id: "one", folderId: null }, { id: "two", folderId: "late" }].map((copy) =>
+    ({ ...copy, name: "Night drive", count: 3, linked: true, origin: "spotify" }));
+  application.libraryReady = () => true;
+  application.libraryView = () => ({ folders: [{ id: "late", name: "Late room", parentId: null }],
+    playlists: [...copies, { id: "local", name: "Local songs", linked: false }] });
+  const versions = [];
+  const applied = [];
+  let partial = false;
+  let detailsOnly = false;
+  application.previewPlaylistRefresh = async ({ playlistId }) => {
+    versions.push(playlistId);
+    return { token: `preview-${versions.length}`, playlist: { id: playlistId, name: "Night drive" }, provider: "spotify",
+      read: 2, total: partial ? null : 2, partial, added: detailsOnly ? 0 : 1, removed: partial || detailsOnly ? 0 : 1,
+      reordered: !partial && !detailsOnly, changed: true };
+  };
+  application.refreshPlaylistLink = ({ token }) => { applied.push(token); return { added: 1, removed: partial ? 0 : 1, reordered: !partial }; };
+  await fixture.launch();
+  await fixture.submit("/library refresh Local songs", "No linked playlist matches");
+  assert.deepEqual(versions, []);
+  await fixture.submit("/library refresh", "Choose a linked playlist");
+  await fixture.submit("Late room", "Review playlist changes");
+  await fixture.outputIncludes("Add 1 · remove 1");
+  await fixture.outputIncludes("Existing songs will change order.");
+  assert.deepEqual(versions, ["two"]);
+  terminal.send("\x1b");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(applied, []);
+
+  partial = true;
+  await fixture.submit("/library refresh Night drive", "Choose a linked playlist");
+  await fixture.submit("Late room", "Review playlist changes");
+  await fixture.outputIncludes("without a total.");
+  await fixture.outputIncludes("Only new songs will be added.");
+  await fixture.outputIncludes("Add 1 · remove 0");
+  terminal.send("\x1b[B");
+  terminal.send("\r");
+  await fixture.outputIncludes("Refreshed Night drive.");
+  assert.deepEqual(applied, ["preview-2"]);
+  partial = false;
+  detailsOnly = true;
+  await fixture.submit("/library refresh Night drive", "Choose a linked playlist");
+  await fixture.submit("Late room", "Review playlist changes");
+  await fixture.outputIncludes("Song details or playlist artwork will be updated.");
+  terminal.send("\r");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(applied, ["preview-2"]);
+});

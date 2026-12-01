@@ -588,7 +588,7 @@ export async function runMoondogTui({
       }
       // Without room for the keys line, the first run's status says how to choose and skip.
       if (firstRunView && !busy && terminal.rows < 20) statusText = tr("↑↓ ↵ choose · esc skip setup");
-      if (busy && !profileView && !importView && !(firstRunView && tui.hasOverlay()) && width >= 20) {
+      if (busy && !profileView && !importView && !tui.hasOverlay() && width >= 20) {
         const elapsed = ` · ${elapsedTime(workStartedAt)}`;
         statusText = truncateToWidth(statusText, width - 3 - visibleWidth(elapsed)) + elapsed;
       }
@@ -1118,6 +1118,74 @@ export async function runMoondogTui({
     }
   };
 
+  const refreshLinkedPlaylist = async (query) => {
+    const { folders, playlists } = application.libraryView();
+    const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+    const services = { spotify: "Spotify", apple_music: "Apple Music", netease: "NetEase Music", qq_music: "QQ Music" };
+    const matchesName = matchLibraryNames(query);
+    const matches = playlists.filter((playlist) => playlist.linked && matchesName(playlist.name));
+    if (!matches.length) {
+      addMoondogMessage(tr("No linked playlist matches. Use `/library import <link>` to keep a copy."));
+      setFooter(tr("Ready."));
+      return;
+    }
+    const locationKey = (playlist) => JSON.stringify([playlist.folderId, playlist.origin, playlist.name.toLowerCase()]);
+    const locations = new Set();
+    const duplicates = new Set();
+    for (const playlist of matches) {
+      const key = locationKey(playlist);
+      if (locations.has(key)) duplicates.add(key);
+      locations.add(key);
+    }
+    const choices = matches.map((playlist) => {
+      const path = [];
+      for (let folder = folderById.get(playlist.folderId); folder; folder = folderById.get(folder.parentId)) path.unshift(folder.name);
+      const details = [duplicates.has(locationKey(playlist)) && playlist.id.slice(0, 8), path.join(" / "),
+        services[playlist.origin], tr.n(playlist.count, "{count} song", "{count} songs")];
+      return { value: playlist.id, label: playlist.name, description: details.filter(Boolean).join(" · ") };
+    });
+    const title = tr("Choose a linked playlist");
+    setFooter(title);
+    const current = !query && libraryLocation?.session === sessionId() ? choices.find((choice) => choice.value === libraryLocation.ref) : undefined;
+    const selected = current ?? (query && choices.length === 1 ? choices[0] : await choose(choices, undefined, title));
+    if (!selected || cleanedUp) { setFooter(tr("Cancelled.")); return; }
+    setFooter(tr("Reading the playlist…"));
+    const preview = await application.previewPlaylistRefresh({ playlistId: selected.value }, { signal: localCommandController?.signal });
+    if (cleanedUp) return;
+    localCommandController?.signal.throwIfAborted();
+    const name = safeInlineText(preview.playlist.name);
+    const source = services[preview.provider] ?? preview.provider;
+    const summary = tr("Add {added} · remove {removed}", { added: tr.number(preview.added), removed: tr.number(preview.removed) });
+    const order = preview.reordered ? tr("Existing songs will change order.") : tr("Existing songs will keep their order.");
+    const detailsOnly = preview.changed && !preview.added && !preview.removed && !preview.reordered;
+    const scope = Number.isFinite(preview.total)
+      ? tr("{service} returned {read} of {songs}.", { service: source, read: tr.number(preview.read), songs: tr.n(preview.total, "{count} song", "{count} songs") })
+      : tr("{service} returned {songs} without a total.", { service: source, songs: tr.n(preview.read, "{count} song", "{count} songs") });
+    const method = preview.partial
+      ? tr("The source is incomplete. Only new songs will be added. Your current songs, their order, and tracks Moondog made stay.")
+      : tr("The source replaces the songs in this copy. Songs you added only here will be removed. Tracks Moondog made stay.");
+    if (!preview.changed) {
+      addMoondogMessage([`**${name}**`, scope, ...(preview.partial ? [method] : []), tr("No changes to apply.")].join("\n\n"));
+      setFooter(tr("No changes to apply."));
+      return;
+    }
+    setFooter(tr("Review playlist changes"));
+    const confirm = await choose([
+      { value: "cancel", label: tr("Keep current copy") }, { value: "apply", label: tr("Apply refresh") },
+    ], "cancel", tr("Review playlist changes"), [preview.playlist.name, scope, summary, order,
+      ...(detailsOnly ? [tr("Song details or playlist artwork will be updated.")] : []), method]);
+    if (confirm?.value !== "apply" || cleanedUp) { setFooter(tr("Cancelled.")); return; }
+    localCommandController?.signal.throwIfAborted();
+    const receipt = await application.refreshPlaylistLink({ token: preview.token });
+    if (cleanedUp) return;
+    const updatedName = receipt.playlist?.name ?? preview.playlist.name;
+    addMoondogMessage([tr("Refreshed {name}.", { name: safeInlineText(updatedName) }),
+      tr("Added {added} · removed {removed}.", { added: tr.number(receipt.added), removed: tr.number(receipt.removed) }),
+      ...(detailsOnly ? [tr("Updated song details or playlist artwork.")] : []),
+      ...(receipt.reordered ? [tr("Existing songs were reordered.")] : [])].join(" "));
+    setFooter(tr("Refreshed {name}.", { name: updatedName }), success);
+  };
+
   // /library lists Saved and the listener's folders and playlists, plays one by name, or keeps the song
   // playing now, in Saved or in a playlist by name (made when there is none). The window shares this library.
   const manageLibrary = async (args) => {
@@ -1131,6 +1199,7 @@ export async function runMoondogTui({
       setFooter(tr("Ready."));
       return;
     }
+    if (action === "refresh") return refreshLinkedPlaylist(words);
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");
@@ -1149,6 +1218,7 @@ export async function runMoondogTui({
       };
       walk(null, 0);
       lines.push("", "`/library albums` · `/library artists` · `/library playlists`");
+      lines.push("", tr("Read a linked playlist again with `/library refresh [name]`."));
       addMoondogMessage(`${lines.join("\n")}\n\n${tr("Play one with `/library play <name>`, or keep the song playing now with `/library save`.")}`);
       return;
     }
@@ -1307,9 +1377,8 @@ export async function runMoondogTui({
   signalTarget.once("SIGHUP", handleSighup);
   signalTarget.once("uncaughtExceptionMonitor", handleUncaughtFailure);
 
-  const choose = async (items, currentValue, title) => {
+  const choose = async (items, currentValue, title, paragraphs) => {
     if (items.length === 0) return undefined;
-    const menu = new ListeningMenu({ items, currentValue, title, getTheme, getText: () => tr, getRows: () => terminal.rows });
     return await new Promise((resolve) => {
       let overlay;
       const finish = (value) => {
@@ -1321,14 +1390,22 @@ export async function runMoondogTui({
         tui.requestRender();
         resolve(value);
       };
-      menu.onSelect = (item) => finish(item);
-      menu.onCancel = () => finish(undefined);
-      overlay = tui.showOverlay(menu, {
-        width: "86%",
-        maxHeight: "100%",
-        anchor: "center",
-        margin: 1,
-      });
+      let menu;
+      if (paragraphs) {
+        menu = new HistoryImportView({
+          tui, getTheme, getText: () => tr, getRows: () => Math.max(1, terminal.rows - 2 - (terminal.rows >= 20 ? 2 : 1)),
+          onAction: ({ type }) => finish(items.find((item) => item.value === type)),
+        });
+        menu.setState({ page: "reviewChoice", review: { title, paragraphs, actions: items.map((item) => ({ type: item.value, label: item.label })) } });
+        menu.selected = Math.max(0, items.findIndex((item) => item.value === currentValue));
+      } else {
+        menu = new ListeningMenu({ items, currentValue, title, getTheme, getText: () => tr, getRows: () => terminal.rows });
+        menu.onSelect = (item) => finish(item);
+        menu.onCancel = () => finish(undefined);
+      }
+      overlay = tui.showOverlay(menu, paragraphs
+        ? { width: "100%", anchor: "top-center", margin: { top: 2 } }
+        : { width: "86%", maxHeight: "100%", anchor: "center", margin: 1 });
     });
   };
 
@@ -2897,7 +2974,7 @@ export async function runMoondogTui({
       try {
         if (!["home", "theme", "art", "motion", "model", "service", "resume", "rewind", "branch", "new", "taste", "profile", "import"].includes(command)) enterConversation();
         if (command !== "auth") editor.addToHistory(value);
-        localCommandController = ["web", "lyrics", "model", "update", "profile"].includes(command) ? new AbortController() : null;
+        localCommandController = ["web", "lyrics", "model", "update", "profile"].includes(command) || (command === "library" && args[0] === "refresh") ? new AbortController() : null;
         const controller = localCommandController;
         setBusy(true, controller ? () => controller.abort() : null);
         setFooter(`/${command}...`);

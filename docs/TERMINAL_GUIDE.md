@@ -219,8 +219,18 @@ Songs by artists and the tracks Moondog made sit in it side by side, and each sa
 `/library save` keeps the song or track playing now in Saved, and `/library save Night drive` keeps it in that playlist, which it makes if there is none.
 `/library play Night drive` plays a playlist on the music service you chose.
 `/library import <link>` copies a Spotify, Apple Music, NetEase Music or QQ Music playlist into your library.
-A playlist you made on Spotify also shapes your taste; for any other one, add `taste` after the link if it should, or `no-taste` if yours shouldn't.
-A Spotify link needs Spotify connected; the others need no sign-in.
+A playlist you made on Spotify also shapes your taste by default.
+Add `taste` after another playlist's link to include it, or `no-taste` to keep an import out of your profile.
+Connect Spotify to open a Spotify link. The other services read public links without sign-in.
+
+Use `/library refresh` to choose a linked copy, or `/library refresh Night drive` to find it by name.
+If you already opened a linked playlist in this conversation, `/library refresh` previews that copy directly.
+The preview shows how much of the source Moondog could read, how many songs it would add or remove, and whether their order would change.
+For a complete source, applying the refresh replaces the songs in the copy, including songs you added only there.
+With a partial or unknown total, it only adds new songs and keeps the current order.
+Tracks Moondog made stay in the playlist.
+Choose **Apply refresh** to update the local copy, or press Esc to cancel.
+
 `/library export Night drive` sends a playlist to Spotify as a playlist there.
 Spotify decides who can see it: the copy can show as a public playlist, and Spotify's Web API gives Moondog no way to make it private, so change that in Spotify if you want to.
 The playlist stays yours in the library, and Spotify holds a copy: exporting it again updates that same copy with the songs, order and name it has now.

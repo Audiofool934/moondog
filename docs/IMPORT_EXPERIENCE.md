@@ -65,6 +65,11 @@ The YouTube Music, QQ Music and NetEase paths retain the inspected bundle, requi
 Repeated identical imports are idempotent, and overlapping YouTube observations use stable provider/video/time fingerprints across ZIP and extracted files.
 Snapshots add observations without claiming to synchronize removed playlist entries.
 `/library import <link>` and the desktop app's library copy a Spotify, Apple Music, NetEase Music or QQ Music playlist into the library; a playlist the listener made on Spotify also shapes their taste, and any other one only when they say so.
+To update an imported copy, choose **Refresh from link** in the desktop Library or run `/library refresh` in the terminal.
+Both show how many songs the update will add or remove before you confirm.
+A full read follows the source order and keeps tracks made in Moondog.
+A partial read can add songs and keeps all existing entries in place.
+Refresh changes only the local playlist. The original profile evidence stays as imported.
 Collection evidence and profile summaries carry their real source labels; Spotify-specific counters remain specific to Spotify.
 
 ## Getting started and adding history

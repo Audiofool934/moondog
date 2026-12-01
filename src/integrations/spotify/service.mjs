@@ -927,16 +927,28 @@ export function createSpotifyService(options = {}) {
       if (!playlist) fail("spotify_playlist_unavailable", "Spotify did not describe this playlist.");
       const tracks = [];
       const pageSize = SPOTIFY_SERVICE_LIMITS.playlistItemsPageMax;
+      let lastPage = false;
+      let consistent = true;
+      let pages = 0;
       for (let offset = 0; offset < 2000; offset += pageSize) {
         const page = await client.getPlaylistItems({ playlistId: id, limit: pageSize, offset }, { signal });
+        pages++;
+        if ((page.total != null && page.total !== playlist.tracks_total) || (page.offset != null && page.offset !== offset)) consistent = false;
         // A local file on the owner's computer has no catalog song to play or name; it stays out.
         tracks.push(...page.items.filter((entry) => entry.is_local !== true).map((entry) => entry.item)
           .filter((item) => item?.type === "track" && item.name && item.artists?.length && /^spotify:track:/u.test(item.uri ?? "")));
-        if (!page.has_more || !page.items.length) break;
+        lastPage = page.has_more === false;
+        if (lastPage || !page.items.length) break;
+      }
+      // Separate pages may describe different versions even when the total stays the same.
+      if (pages > 1 && playlist.snapshot_id && consistent) {
+        const latest = await client.getPlaylist({ playlistId: id }, { signal }).catch((error) => (signal?.aborted ? Promise.reject(error) : null));
+        consistent = latest?.snapshot_id === playlist.snapshot_id;
       }
       const account = await client.getAccount({ signal }).catch((error) => (signal?.aborted ? Promise.reject(error) : null));
       return { name: playlist.name, uri: playlist.uri, tracks_total: playlist.tracks_total ?? null,
-        owned: account?.account_id && playlist.owner_id ? account.account_id === playlist.owner_id : null, tracks };
+        owned: account?.account_id && playlist.owner_id ? account.account_id === playlist.owner_id : null, tracks,
+        complete: lastPage && consistent && tracks.length === playlist.tracks_total };
     },
 
     // One device decision for a whole queue request. An idle device cannot take a

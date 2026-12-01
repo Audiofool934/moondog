@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { confirmPlaylistRefresh, libraryActions } from "../../app/renderer/library-parts.mjs";
+import { windowStrings } from "../../app/strings.mjs";
 
 const tick = async () => {
   for (let step = 0; step < 6; step += 1) await new Promise((resolve) => { setImmediate(resolve); });
@@ -57,6 +59,96 @@ test("the window appends the selected Library row and reads the changed queue im
   assert.equal(messages.findLast((message) => message.type === "library-queued").state, "queued");
   const player = messages.findLast((message) => message.type === "player");
   assert.deepEqual([player.now.title, player.now.playing, player.now.progressMs, ...player.next.map((track) => track.title)], ["Current", false, 32000, "Selected"]);
+});
+
+test("linked menus in the tree and open sleeve offer a refresh preview", async () => {
+  const sends = [];
+  let choices;
+  const actions = libraryActions({ state: {}, t: () => windowStrings("en"), send: data => sends.push(data),
+    menu: async items => { choices = items; return items.find(item => item.id === "refresh-link")?.id; } });
+  for (const plays of [true, false]) {
+    await actions.playlistMenu({ id: "rain", linked: true }, null, { plays });
+    assert.equal(choices.find(item => item.id === "refresh-link").label, "Refresh from link");
+    assert.deepEqual(sends.at(-1), { type: "library-refresh-preview", playlistId: "rain" });
+  }
+  for (const [playlist, gathered] of [[{ id: "saved", saved: true }, false], [{ id: "local", origin: "spotify" }, false], [{ id: "album" }, true]]) {
+    await actions.playlistMenu(playlist, null, { gathered });
+    assert.ok(!choices.some(item => item.id === "refresh-link"));
+  }
+  assert.equal(sends.length, 2);
+});
+
+test("the window previews before applying and keeps the open playlist available after a failed refresh", async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const playlist = store.savePlaylist({ name: "Rain", origin: "spotify", source: { provider: "spotify", url: "https://open.spotify.com/playlist/fictional" } });
+  const preview = { token: "preview-1", playlist: { id: playlist.id, name: "Rain" }, provider: "spotify", read: 2, total: 2,
+    partial: false, added: 1, removed: 2, reordered: true, changed: true };
+  let applied = 0;
+  const app = { ...application(store),
+    async previewPlaylistRefresh({ playlistId }) { assert.equal(playlistId, playlist.id); return preview; },
+    async refreshPlaylistLink({ token }) {
+      if (token === "expired") throw Object.assign(new Error("Expired preview"), { code: "playlist_preview_gone" });
+      if (token !== preview.token) throw Object.assign(new Error("Stale refresh"), { code: "playlist_refresh_stale" });
+      applied += 1;
+      store.addEntries(playlist.id, [{ title: "Rain song", artist: "Rain artist" }]);
+      return { playlist: preview.playlist, changed: true };
+    },
+  };
+  const messages = [];
+  let receive;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { receive = fn; }, start() {} }, send: data => messages.push(data), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; store.close(); });
+  await tick();
+  const last = type => messages.findLast(message => message.type === type);
+  receive({ data: { type: "library-open", id: playlist.id } });
+  await tick();
+  receive({ data: { type: "library-refresh-preview", playlistId: playlist.id } });
+  await tick();
+  assert.deepEqual(last("library-refresh-preview"), { type: "library-refresh-preview", ...preview });
+  assert.equal(applied, 0);
+  receive({ data: { type: "library-refresh", token: "older" } });
+  await tick();
+  assert.equal(last("notice").code, "playlist_refresh_stale");
+  assert.equal(last("library-playlist").playlist.id, playlist.id);
+  receive({ data: { type: "library-refresh", token: "expired" } });
+  await tick();
+  assert.equal(last("notice").code, "playlist_refresh_stale");
+  assert.equal(applied, 0);
+  receive({ data: { type: "library-refresh", token: preview.token } });
+  await tick();
+  assert.equal(applied, 1);
+  assert.equal(last("library-refreshed").playlist.id, playlist.id);
+  assert.equal(last("library-playlist").playlist.entries[0].title, "Rain song");
+});
+
+test("the native confirmation explains the source changes and applies only an accepted preview", async () => {
+  const questions = [], sent = [], notices = [];
+  let accept = false;
+  const native = { t: windowStrings("en"), confirm: async question => { questions.push(question); return accept; },
+    send: message => sent.push(message), notice: text => notices.push(text) };
+  const full = { playlist: { name: "Rain" }, token: "full", changed: true, added: 2, removed: 1, reordered: true, partial: false };
+  await confirmPlaylistRefresh({ ...full, changed: false }, native);
+  assert.equal(questions.length, 0);
+  assert.match(notices.at(-1), /up to date/u);
+  await confirmPlaylistRefresh({ ...full, changed: false, partial: true }, native);
+  assert.equal(questions.length, 0);
+  assert.match(notices.at(-1), /No new songs/u);
+  await confirmPlaylistRefresh(full, native);
+  assert.deepEqual(sent, []);
+  assert.match(questions[0].detail, /Add 2 · Remove 1\nThe song order will change/u);
+  assert.match(questions[0].detail, /Songs added only here are removed\. Tracks made in Moondog stay/u);
+  await confirmPlaylistRefresh({ ...full, added: 0, removed: 0, reordered: false }, native);
+  assert.match(questions.at(-1).detail, /track information or artwork/u);
+  assert.deepEqual(sent, []);
+  accept = true;
+  await confirmPlaylistRefresh({ ...full, token: "part", partial: true, read: 3, total: 7, removed: 0, reordered: false }, native);
+  assert.match(questions.at(-1).detail, /3 of 7 songs/u);
+  assert.match(questions.at(-1).detail, /existing songs, their order, and tracks made in Moondog stay/u);
+  assert.deepEqual(sent, [{ type: "library-refresh", token: "part" }]);
 });
 
 test("the window gets the library, edits it, and hears the terminal's changes", async () => {

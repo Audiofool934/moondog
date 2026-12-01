@@ -115,6 +115,23 @@ export function sameSong(entry, now) {
 }
 
 // ── What a playlist or a folder can be asked to do ─────────────────────────────────────────
+export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice }) {
+  if (!preview.changed) {
+    notice(t(preview.partial ? "refreshNothingNew" : "refreshUpToDate", { name: preview.playlist.name }));
+    return;
+  }
+  notice("");
+  const details = [t("refreshCounts", { added: preview.added, removed: preview.removed })];
+  if (preview.reordered) details.push(t("refreshReordered"));
+  if (preview.partial) details.push(Number.isInteger(preview.total) ? t("importReadOf", { read: preview.read, total: preview.total })
+    : t("entries", { count: preview.read }));
+  const onlyDetails = !preview.added && !preview.removed && !preview.reordered;
+  details.push(t(onlyDetails ? "refreshDetails" : preview.partial ? "refreshPartial" : "refreshFull"));
+  const confirmed = await confirm?.({ message: t("refreshQuestion", { name: preview.playlist.name }),
+    detail: details.join("\n"), confirm: t("refreshFromLink"), cancel: t("cancel") });
+  if (confirmed) send({ type: "library-refresh", token: preview.token });
+}
+
 /**
  * The menus the sidebar, the face and the open playlist share. Each place adds only what is its own: where a
  * name is typed (`rename`), and what making something new means there.
@@ -175,6 +192,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
       plays ? [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }] : [],
       own ? [{ id: "rename", label: t()("renamePlaylist") },
         { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "playlist", id: playlist.id, parentId: playlist.folderId ?? null }) }] : [],
+      own && (playlist.linked ?? Boolean(playlist.source?.url)) ? [{ id: "refresh-link", label: t()("refreshFromLink") }] : [],
       // A service that takes a playlist is offered once it is connected: the playlist stays here, the service gets a copy.
       state.spotify === "ready" && !gathered ? [{ id: "export", label: t()("exportToSpotify") }] : [],
       own ? [{ id: "delete", label: t()("deletePlaylist") }] : [],
@@ -184,6 +202,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
     if (!chosen) return null;
     if (chosen === "play" || chosen === "shuffle") play(playlist.id, { shuffle: chosen === "shuffle" });
     if (chosen === "export") onExport(playlist);
+    if (chosen === "refresh-link") send({ type: "library-refresh-preview", playlistId: playlist.id });
     if (chosen.startsWith("into:")) send({ type: "library-playlist-save", id: playlist.id, folderId: chosen.slice(5) || null });
     if (chosen === "delete" && await deletePlaylist(playlist)) onDeleted();
     return chosen;

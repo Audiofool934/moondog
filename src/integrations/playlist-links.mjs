@@ -30,7 +30,7 @@ export function parsePlaylistLink(text) {
 }
 
 // The page's text, bounded, from Apple's own host only and never through a redirect elsewhere.
-async function applePage(url, fetchImpl, signal) {
+async function applePage(url, id, fetchImpl, signal) {
   let response;
   try {
     response = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(20_000), ...(signal ? [signal] : [])]),
@@ -39,7 +39,14 @@ async function applePage(url, fetchImpl, signal) {
     if (signal?.aborted) throw error;
     fail("playlist_unreachable", "Couldn't reach Apple Music. Check your connection and try the link again.");
   }
-  if (response.url && new URL(response.url).hostname !== "music.apple.com") fail("playlist_unavailable", "Apple Music answered from another address.");
+  if (response.url) {
+    let target;
+    try { target = parsePlaylistLink(response.url); } catch { /* The service can redirect to a sign-in or error page. */ }
+    if (target?.provider !== "apple_music" || target.id !== id) {
+      await response.body?.cancel();
+      fail("playlist_unavailable", "Apple Music did not return the linked playlist.");
+    }
+  }
   if (!response.ok) { await response.body?.cancel(); fail("playlist_unavailable", "Apple Music didn't show this playlist. Check that it opens in a browser without signing in."); }
   const chunks = [];
   let size = 0;
@@ -60,50 +67,76 @@ const text = (value, maximum = 200) => (typeof value === "string" ? Array.from(v
  * read and total say how many.
  */
 export async function readApplePlaylist({ id, url }, { fetchImpl = fetch, signal } = {}) {
-  const html = await applePage(url, fetchImpl, signal);
+  const html = await applePage(url, id, fetchImpl, signal);
   const block = (pattern) => { const match = pattern.exec(html); try { return match ? JSON.parse(match[1]) : null; } catch { return null; } };
-  const schema = block(/<script[^>]*id=schema:music-playlist[^>]*>([\s\S]*?)<\/script>/u) ?? block(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/u);
+  const schemaBlock = block(/<script[^>]*id=["']?schema:music-playlist["']?[^>]*>([\s\S]*?)<\/script>/u) ?? block(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/u);
+  const schema = schemaBlock?.["@type"] === "MusicPlaylist" ? schemaBlock : null;
+  let schemaForPlaylist = false;
+  if (typeof schema?.url === "string") {
+    try { schemaForPlaylist = parsePlaylistLink(schema.url).id === id; } catch { /* Older schemas have no usable playlist identity. */ }
+  }
   const data = block(/<script[^>]*id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/u);
-  const tracks = [];
-  const seen = new Set();
+  const belongs = (descriptor) => descriptor?.kind === "playlist" && descriptor.identifiers?.storeAdamID === id;
+  const pages = Array.isArray(data?.data) ? data.data.filter((page) => !page?.intent?.contentDescriptor || belongs(page.intent.contentDescriptor)) : null;
+  const sections = (pages ?? []).flatMap((page) => Array.isArray(page?.data?.sections) ? page.data.sections : []);
+  const listId = `track-list - ${id}`;
+  const lists = sections.filter((section) => section?.id === listId && section.itemKind === "trackLockup" &&
+    belongs(section.containerContentDescriptor) && Array.isArray(section.items));
   const artworkAt = (node, size) => {
     const url = node.artwork?.dictionary?.url;
     return typeof url === "string" && url.startsWith("https://") ? url.replace("{w}x{h}", `${size}x${size}`).replace("{c}", "").replace("{f}", "jpg") : null;
   };
-  // The playlist's own entry in the server data. A listener's own playlist has no schema block, and its og:title
-  // reads "Name by Listener on Apple Music", so this entry's title and count come first.
-  let own = null;
-  let cover = null;
-  // The server data lists each song as a track lockup with its title, its artist and its catalog id.
+  const recordingId = (node) => node?.contentDescriptor?.kind === "song" ? String(node.contentDescriptor.identifiers?.storeAdamID ?? "") : "";
+  const trackOf = (node) => {
+    const catalog = recordingId(node);
+    const title = text(node?.title);
+    const artist = text(node?.artistName);
+    if (!/^\d{1,20}$/u.test(catalog) || !title || !artist) return null;
+    const artwork = artworkAt(node, 300);
+    return { id: catalog, title, artist, ...(artwork ? { artwork } : {}) };
+  };
+
+  // Older pages expose unnamed lockups in several rendering sections. Keep them readable for import.
+  // Only the requested playlist's own ordered list establishes membership, including repeated recordings.
+  const header = sections.find((section) => section?.id === `playlist-detail-header-section - ${id}` && section.itemKind === "containerDetailHeaderLockup");
+  let own = Array.isArray(header?.items) ? header.items.find((item) => belongs(item?.contentDescriptor) && typeof item.title === "string") : null;
+  const legacy = [];
+  const seen = new Set();
   const walk = (node, depth) => {
-    if (!node || typeof node !== "object" || depth > 12 || tracks.length >= 2000) return;
+    if (!node || typeof node !== "object" || depth > 12 || (own && lists.length)) return;
     if (Array.isArray(node)) { for (const each of node) walk(each, depth + 1); return; }
-    const catalog = node.contentDescriptor?.identifiers?.storeAdamID;
-    // The page's intent carries the same id with no title or artwork, and comes first.
-    if (!own && node.contentDescriptor?.kind === "playlist" && catalog === id && typeof node.title === "string") { own = node; cover = artworkAt(node, 600); }
-    if (typeof node.title === "string" && typeof node.artistName === "string" && node.contentDescriptor?.kind === "song" && catalog) {
-      const key = String(catalog);
-      if (!seen.has(key)) {
-        seen.add(key);
-        const artwork = artworkAt(node, 300);
-        tracks.push({ id: key, title: text(node.title), artist: text(node.artistName), ...(artwork ? { artwork } : {}) });
-      }
+    if (node.containerContentDescriptor && !belongs(node.containerContentDescriptor)) return;
+    if (node.itemKind === "trackLockup" && node.id && node.id !== listId) return;
+    if (!own && belongs(node.contentDescriptor) && typeof node.title === "string") own = node;
+    if (!lists.length && legacy.length < 2000 && node.contentDescriptor?.kind === "song") {
+      const track = trackOf(node);
+      if (track && !seen.has(track.id)) { legacy.push(track); seen.add(track.id); }
       return;
     }
     for (const value of Object.values(node)) walk(value, depth + 1);
   };
-  walk(data, 0);
+  walk(pages ?? data, 0);
+  const first = lists[0]?.items;
+  const tracks = first ? first.slice(0, 2000).map(trackOf).filter(Boolean) : legacy;
   const name = text(own?.title) || text(schema?.name) || text(/<meta property="og:title" content="([^"]+)"/u.exec(html)?.[1]) || "Apple Music playlist";
-  const count = schema?.numTracks ?? own?.trackCount;
-  const total = count !== null && count !== undefined && Number.isSafeInteger(Number(count)) ? Number(count) : null;
-  if (!tracks.length) fail("playlist_unavailable", "Apple Music didn't list the songs of this playlist. Check that it is shared publicly.");
-  return { provider: "apple_music", id, url, name, ...(cover ? { cover } : {}), total: total !== null && total >= tracks.length ? total : null, tracks: tracks.filter((track) => track.title && track.artist) };
+  const countOf = (value) => /^\d+$/u.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+  const schemaCount = schema?.url && !schemaForPlaylist ? null : schema?.numTracks;
+  const counts = [own?.trackCount, schemaCount].filter((value) => value != null).map(countOf);
+  const total = counts.find((value) => value !== null) ?? null;
+  if (!tracks.length && !(total === 0 && (own || schema))) fail("playlist_unavailable", "Apple Music didn't list the songs of this playlist. Check that it is shared publicly.");
+  // A repeated rendering of this list is harmless only when it names the same occurrences in order.
+  const verifiedCount = countOf(own?.trackCount) ?? (schemaForPlaylist ? countOf(schemaCount) : null);
+  const complete = Boolean(first && first.length === tracks.length && verifiedCount === tracks.length && counts.every((count) => count === total) &&
+    lists.every(({ items }) => items.length === first.length && items.every((row, i) => recordingId(row) === tracks[i].id)));
+  const cover = own ? artworkAt(own, 600) : null;
+  return { provider: "apple_music", id, url, name, ...(cover ? { cover } : {}), complete, total: total !== null && total >= tracks.length ? total : null, tracks };
 }
 
 /** A NetEase Music or QQ Music playlist through its public share link, as library songs. */
-export async function readPublicPlaylistLink({ url }, { fetchImpl = fetch } = {}) {
+export async function readPublicPlaylistLink({ url }, { fetchImpl = fetch, signal } = {}) {
   // The public reader explains itself in words; the library's surfaces also need its kind, to say it in their language.
-  const playlist = await fetchPublicPlaylist({ input: url, fetchImpl }).catch((error) => {
+  const playlist = await fetchPublicPlaylist({ input: url, fetchImpl, signal }).catch((error) => {
+    signal?.throwIfAborted();
     // Only the link checks' own refusals are about the link; any answer the service gave is about the playlist.
     const aboutLink = /^(Paste a QQ Music|Use a playlist link|Open this share link|This link belongs to another service)/u;
     if (!error.code) error.code = /^Could not reach/u.test(error.message) ? "playlist_unreachable" : aboutLink.test(error.message) ? "playlist_link_unsupported" : "playlist_unavailable";

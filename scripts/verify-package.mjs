@@ -39,7 +39,8 @@ const maximumPackedBytes = 2_600_000;
 // playback preference add two entries and about 27 KB. The terminal's first
 // run page adds one entry and about 7 KB.
 // Library references, terminal shelf browsing and queuing a selected recording add about 17 KB.
-const maximumUnpackedBytes = 5_250_000;
+// Linked playlist refresh also includes the source readers and the terminal's translated previews.
+const maximumUnpackedBytes = 5_280_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

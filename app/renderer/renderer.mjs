@@ -12,7 +12,7 @@ import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
 import { createLibrary } from "./library.mjs";
-import { coverUrl } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -363,7 +363,8 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   spotify_not_ready: "noticeSpotifyNotReady", library_no_player: "noticePlaybackFailed", library_not_ready: "noticeFailed",
   playlist_link_missing: "noticePlaylistLink", playlist_link_unsupported: "noticePlaylistLink", playlist_unavailable: "noticePlaylistUnavailable",
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
-  playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink" };
+  playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
+  playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -2755,6 +2756,9 @@ function receive({ data }) {
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
   // starts checked; one a service or someone else made starts unchecked.
   if (data.type === "library-import-preview") void askImport(data);
+  if (data.type === "library-refresh-reading") notice(t("readingPlaylist"));
+  if (data.type === "library-refresh-preview") void confirmPlaylistRefresh(data, { t, confirm: window.moondogApp?.confirm, send, notice });
+  if (data.type === "library-refreshed") notice(t("refreshedPlaylist", { name: data.playlist.name }));
   if (data.type === "library-imported") {
     library.importDone();
     if (data.playlist?.id) openPlaylist(data.playlist.id);

@@ -106,7 +106,8 @@ The product should feel useful before a model or music-service connection is req
   The path that wrote a plan straight to Spotify is gone.
   The Spotify playlist tools that stay are for what already lives in the listener's Spotify account: read, exact edits, and removal.
   Saved and Spotify's Liked Songs stay separate.
-- [ ] Bring an imported playlist up to date from its link.
+- [x] Bring an imported playlist up to date from its link in the desktop Library or with `/library refresh`.
+  The listener previews the change, and a partial read can only add songs.
 - [ ] Export a playlist to the Music app, or as an open file (M3U and JSON with the made tracks' audio).
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
 - [x] Ground a message from an open playlist in that playlist and keep it in the listener's current conversation.
