@@ -657,6 +657,11 @@ export class MoondogApplication {
     return this.libraryReady() ? this.libraryStore.view() : null;
   }
 
+  // The library by albums, artists and made tracks, for the room's library face.
+  libraryCollection() {
+    return this.libraryReady() ? this.libraryStore.collection() : null;
+  }
+
   // One playlist with its entries; a made track says whether its audio is still on this Mac.
   async libraryPlaylist(id) {
     const playlist = this.requireLibrary().playlist(id);

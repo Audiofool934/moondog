@@ -181,7 +181,7 @@ If you changed the copy on Spotify since the last export, nothing is sent; add `
 Tracks Moondog made stay in the library, because Spotify can't hold them.
 With Apple Music, its songs and Moondog's tracks play in one queue in Moondog's player; with Spotify or NetEase, its songs play there and Moondog's tracks are left out.
 You can also ask in your own words, such as "save this" or "play my rainy-day playlist".
-The desktop app shows the same library in its sidebar (⌥⌘L), with folders inside folders, four levels deep.
+The desktop app shows the same library in its sidebar, with folders inside folders four levels deep, and as the room's library face (⌥⌘L), with its albums and artists beside the playlists.
 The library is `library.sqlite` in Moondog's state folder, and it stays on this Mac.
 
 Music making needs an Apple silicon Mac and Stability AI's MLX build of Stable Audio 3.

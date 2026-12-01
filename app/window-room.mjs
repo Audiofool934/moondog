@@ -1198,6 +1198,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // writes reach it through the data version, the agent's and this window's through the store's own listener.
   const library = base.libraryStore ?? null;
   let libraryShown = null;
+  let collectionShown = null;
   let playlistOpen = null;
   let playlistShown = null;
   let libraryTimer = null;
@@ -1219,6 +1220,13 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     if (force || text !== libraryShown) {
       libraryShown = text;
       send({ type: "library", ...view });
+    }
+    // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
+    const collection = base.libraryCollection?.() ?? null;
+    const collected = JSON.stringify(collection);
+    if (collection && (force || collected !== collectionShown)) {
+      collectionShown = collected;
+      send({ type: "library-collection", ...collection });
     }
     await sendPlaylist(force);
   }
@@ -1244,6 +1252,12 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       playlistShown = null;
       void base.refreshLibraryCovers?.().catch(() => {});
       if (playlistOpen) await sendPlaylist(true);
+    },
+    // The library face's search: songs and made tracks across every playlist, read as a collection of its own.
+    "library-search": async (data) => {
+      const query = String(data.query ?? "").replace(/\s+/gu, " ").trim().slice(0, 200);
+      const found = query ? await base.libraryPlaylist(`search:${query}`) : null;
+      send({ type: "library-found", query, entries: found?.entries ?? [] });
     },
     "library-folder-save": (data) => library.saveFolder({ ...(data.id ? { id: String(data.id) } : {}), ...(typeof data.name === "string" ? { name: data.name } : {}),
       ...(data.parentId !== undefined ? { parentId: data.parentId } : {}), ...(data.beforeId !== undefined ? { beforeId: data.beforeId } : {}) }),

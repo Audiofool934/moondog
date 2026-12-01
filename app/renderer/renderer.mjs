@@ -14,6 +14,7 @@ import { isMac, platform, shortcuts } from "./platform.mjs";
 import { coverUrl, createLibrary } from "./library.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
+import { createFace } from "./face.mjs";
 import { createTaste } from "./taste.mjs";
 import { createTasteList } from "./taste-list.mjs";
 import { createSidebarViews } from "./views.mjs";
@@ -37,6 +38,9 @@ const state = { sessions: [], folders: [], running: [], current: null, turns: []
   queued: [],
   // The listener's library, and the playlist open in the room in the conversation's place ({ id, playlist }, or none).
   library: { folders: [], playlists: [] }, shelf: null,
+  // The room's face: the conversation or the listener's library (face.mjs), kept for the next launch; and the library
+  // read by albums, artists and made tracks for that face.
+  face: "conversation", collection: null,
   // The listener's taste: the core's latest page of it, for the taste view and the page, and the page open in the
   // room in the conversation's place ({} while open, or none).
   tasteData: null, taste: null };
@@ -71,6 +75,8 @@ const library = createLibrary({ root: $("library"), state, send, t: tr, open: (i
   onBusy: (value) => views.setBusy("library", value),
   onExport: (playlist) => exportPlaylist(playlist) });
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(),
+  onExport: (playlist) => exportPlaylist(playlist) });
+const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste() });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
@@ -124,6 +130,7 @@ function applyLanguage(next) {
   name($("toggle-inspector"), t("player"), shortcuts.player);
   name($("new"), t("newConversation"), shortcuts.new);
   renderSidebarMode();
+  renderFlip();
   name($("keep"), t("saveToSaved"));
   // These self-explanatory controls keep accessible names without floating labels over the record.
   for (const [node, key] of [[recordButton, "foldRecord"], [barRecord, "showRecord"], [$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [$("pin"), "keepOnTop"], [$("immersive"), "restore"]]) {
@@ -171,8 +178,6 @@ function renderTitle() {
 // The sidebar's views, conversations and the library, as tabs or split (views.mjs). The bar's own switch only shows
 // and hides the sidebar; which view shows is the sidebar's business, so the two never fight.
 const views = createSidebarViews({ root: $("sidebar"), store, t: tr, menu: (items, event, anchor) => menu(items, event, anchor), onShow: (view) => {
-  // Back to the conversations as the one tab is back to the conversation, so a playlist open in the room closes.
-  if (view === "conversations" && views?.layout.mode === "tabs" && state.shelf) closePlaylist();
   if (views?.showing("library")) library.render();
   // The taste view asks the core for the profile; as the one tab, it brings the taste page into the room, and
   // turning to another tab takes the page away, as the conversations take a playlist away.
@@ -193,33 +198,80 @@ function renderSidebarMode() {
   views.render();
   if (views.showing("library")) library.render();
   if (views.showing("taste")) tasteList.render();
+  renderFlip();
 }
-// ⌥⌘L and the palette: the library's view, with the sidebar shown if it was folded away.
-function toggleLibrary() {
-  if (!shown("sidebar")) togglePanel("sidebar");
-  views.toggleLibrary();
-  (views.showing("library") && views.layout.active === "library" ? $("library") : $("sessions"))
-    .querySelector("[aria-current='true'] button, .row button")?.focus({ preventScroll: true });
-}
-// A playlist opens in the room in the conversation's place, and the conversation comes back when it closes.
-function openPlaylist(id) {
-  if (state.shelf?.id === id) { shelf.focus(); return; }
+// ⌥⌘L, the palette and the bar's switch: the room turns between the conversation and the library. The sidebar's
+// own tabs switch only the sidebar.
+const toggleLibrary = () => flip(state.face === "library" ? "conversation" : "library");
+const conversationShown = () => state.face !== "library" && !state.taste;
+const libraryFace = () => state.libraryReady === true;
+let flipping = null;
+// The room turns about its upright axis, the face going away and the other coming round; with reduced motion it fades.
+async function flip(to, { focus = true } = {}) {
+  if (to === "library" && !libraryFace()) return;
   if (state.taste) closeTaste({ quiet: true });
-  state.shelf = { id, playlist: null };
-  shelf.reset();
-  send({ type: "library-open", id });
+  if (state.face === to) { renderShelf(); if (focus) focusFace(); return; }
+  const turn = !reduced.matches;
+  const nodes = () => [...room.querySelectorAll(":scope > .frame, :scope > .face, :scope > .shelf")].filter((node) => !node.hidden && node.offsetParent);
+  const going = nodes();
+  const mine = flipping = {};
+  if (going.length) {
+    await Promise.all(going.map((node) => node.animate(turn
+      ? [{ transform: "perspective(1800px) rotateY(0deg)", opacity: 1 }, { transform: "perspective(1800px) rotateY(-90deg)", opacity: 0.2 }]
+      : [{ opacity: 1 }, { opacity: 0 }], { duration: turn ? 150 : 110, easing: "cubic-bezier(0.5, 0, 1, 0.6)" }).finished.catch(() => {})));
+  }
+  if (flipping !== mine) return;
+  state.face = to;
+  store.set("moondog.room.face", to);
   renderShelf();
+  for (const node of nodes()) node.animate(turn
+    ? [{ transform: "perspective(1800px) rotateY(90deg)", opacity: 0.2 }, { transform: "perspective(1800px) rotateY(0deg)", opacity: 1 }]
+    : [{ opacity: 0 }, { opacity: 1 }], { duration: turn ? 230 : 140, easing: "cubic-bezier(0, 0.45, 0.25, 1)" });
+  if (focus) focusFace();
 }
-function closePlaylist() {
+function focusFace() {
+  if (state.face !== "library") { input.focus({ preventScroll: true }); return; }
+  if (state.shelf) shelf.focus(); else face.focus();
+}
+function renderFlip() {
+  const node = $("flip");
+  node.hidden = !libraryFace();
+  for (const button of node.querySelectorAll("[data-face-button]")) {
+    const mine = button.dataset.faceButton === state.face && !state.taste;
+    button.setAttribute("aria-pressed", String(mine));
+    button.setAttribute("aria-selected", String(mine));
+    name(button, button.dataset.faceButton === "library" ? t("library") : t("faceConversation"), shortcuts.library);
+  }
+  placeTitle();
+}
+$("flip").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-face-button]");
+  if (button) void flip(button.dataset.faceButton);
+});
+// A playlist, album or artist opens on the library face, which turns round first when the conversation shows.
+function openPlaylist(id) {
+  if (state.shelf?.id === id && state.face === "library" && !state.taste) { shelf.focus(); return; }
+  if (state.taste) closeTaste({ quiet: true });
+  if (state.shelf?.id !== id) {
+    state.shelf = { id, playlist: null };
+    shelf.reset();
+    send({ type: "library-open", id });
+  }
+  if (state.face !== "library") void flip("library");
+  else { renderShelf(); shelf.focus(); }
+}
+// Closing a playlist goes back up to the library's top level, still on the library face.
+function closePlaylist({ focus = true } = {}) {
   if (!state.shelf) return;
   state.shelf = null;
   send({ type: "library-open", id: null });
   renderShelf();
-  input.focus();
+  if (focus) focusFace();
 }
-// The name a message from the open playlist goes by, as the sidebar shows it.
+// The name a message from the open playlist goes by, as the sidebar shows it. Only a playlist of the listener's own
+// has one; an album, artist or search is not in the library by a name.
 function shelfName() {
-  if (!state.shelf) return null;
+  if (!state.shelf || state.face !== "library" || /^(album|artist|search):|^made$/u.test(state.shelf.id)) return null;
   const open = state.shelf.playlist ?? state.library.playlists.find((each) => each.id === state.shelf.id);
   return open ? (open.saved ? t("saved") : open.name) : null;
 }
@@ -228,18 +280,19 @@ function renderPlaceholder() {
   input.placeholder = about ? t("askAbout", { name: about }) : t("placeholder");
 }
 function renderShelf() {
-  room.classList.toggle("shelving", Boolean(state.shelf || state.taste));
+  room.classList.toggle("shelving", !conversationShown());
   renderPlaceholder();
   shelf.render();
+  face.render();
   taste.render();
   library.render();
-  if (!state.shelf && !state.taste) { renderConversation({ redraw: true }); placeSoon(); }
+  renderFlip();
+  if (conversationShown()) { renderConversation({ redraw: true }); placeSoon(); }
 }
 // The taste page opens in the room as a playlist does, and asks the core for the profile each time it opens.
 // Opened from anywhere but its own view, it turns the sidebar to the taste view first, so the two show together.
 function openTaste({ fromView = false } = {}) {
   if (!fromView && state.libraryReady === true && !views.showing("taste")) { views.show("taste"); if (state.taste) return; }
-  if (state.shelf) { state.shelf = null; send({ type: "library-open", id: null }); }
   if (!state.taste) { state.taste = {}; taste.reset(); }
   send({ type: "taste" });
   renderShelf();
@@ -262,9 +315,9 @@ function askFromTaste(text) {
 }
 // Another conversation can open while this one is still answering; it keeps going in the core.
 function openSession(id) {
-  // Opening a conversation, or a new one, puts the conversation back in the room.
-  if (state.shelf) closePlaylist();
-  if (state.taste) closeTaste();
+  // Opening a conversation, or a new one, turns the room to the conversation; the library keeps its place.
+  if (state.taste) closeTaste({ quiet: true });
+  if (state.face !== "conversation") void flip("conversation", { focus: false });
   if (id && id === state.current) return;
   // An empty new conversation is already the new conversation.
   if (!id && !state.turns.length && !state.streaming) { input.focus(); return; }
@@ -672,16 +725,27 @@ function placeTitle() {
   const end = (first ? first.getBoundingClientRect().left : host.right) - 12;
   const middle = host.left + host.width / 2;
   const half = barRecord.offsetWidth / 2 || 14;
-  const cramped = middle - half < start + 12 || middle + half > end;
-  const stop = $("window").classList.contains("talking") && !cramped ? middle - half - 16 : end;
+  // With the library beside the conversation, the switch between the two faces holds the middle, and the folded
+  // record docks just before it (style.css).
+  const switcher = $("flip");
+  const across = switcher.hidden ? 0 : switcher.offsetWidth / 2;
+  const squeezed = Boolean(across) && (middle - across < start + 12 || middle + across > end);
+  const left = across ? middle - across - FLIP_GAP - half * 2 : middle - half;
+  const right = across ? middle + across : middle + half;
+  const cramped = left < start + 12 || right > end;
+  const talkingNow = $("window").classList.contains("talking");
+  const stop = talkingNow && !cramped ? left - 16 : across && !squeezed ? middle - across - 16 : end;
   const room = Math.round(stop - start - 8);
-  const key = `${room}|${cramped}`;
+  const key = `${room}|${cramped}|${squeezed}`;
   if (key === titled) return;
   titled = key;
   name.style.maxWidth = `${Math.max(0, room)}px`;
   name.classList.toggle("tight", room < 60);
   barRecord.classList.toggle("cramped", cramped);
+  switcher.classList.toggle("cramped", squeezed);
 }
+// The room between the folded record and the switch, as style.css sets it.
+const FLIP_GAP = 6;
 // Finish the travel before the crossfade, so the two drawings occupy the same box during handoff.
 const HANDOFF = 0.94;
 // The room and the mark in the bar, read once for each placing.
@@ -1458,9 +1522,9 @@ function submitText(text, images = [], { about = null } = {}) {
   // nothing in it yet is already one.
   const fresh = Boolean(about && state.turns.length);
   if (fresh) state.turns = [];
-  // A message sent while a playlist or the taste page is open brings the conversation back to show the reply.
-  if (state.shelf) closePlaylist();
-  if (state.taste) closeTaste();
+  // A message sent from the library or the taste page turns the room to the conversation to show the reply.
+  if (state.taste) closeTaste({ quiet: true });
+  if (state.face !== "conversation") void flip("conversation", { focus: false });
   // The core names the message by this key if it has to wait in the queue.
   const key = crypto.randomUUID();
   // While this conversation answers, the message waits above the composer; the core says so.
@@ -1533,7 +1597,7 @@ input.addEventListener("keydown", (event) => {
   // Up in an empty composer takes the last waiting message back.
   if (event.key === "ArrowUp" && state.queued.length && composerEmpty() && !event.isComposing) { event.preventDefault(); takeBack(state.queued.at(-1).id); }
   if (event.key === "Escape" && state.streaming) { event.preventDefault(); send({ type: "cancel" }); }
-  else if (event.key === "Escape" && state.shelf && !input.value) { event.preventDefault(); closePlaylist(); }
+  else if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste && !input.value) { event.preventDefault(); closePlaylist(); }
   else if (event.key === "Escape" && state.taste && !input.value) { event.preventDefault(); closeTaste(); }
   // The conversation scrolls from the composer, so reading back never needs the mouse.
   if (event.key === "PageUp" || event.key === "PageDown") {
@@ -1564,9 +1628,10 @@ const COMMANDS = [
     if (views.showing("library") && views.layout.active === "library") library.startNew("folder", null); else sidebar.startNewFolder();
   } },
   { name: "library", label: "library", run: () => toggleLibrary() },
+  // A new playlist is named in the sidebar's library view, which shows first.
   { name: "playlist", label: "newPlaylist", run: () => {
-    if (!views.showing("library")) toggleLibrary();
-    else if (!shown("sidebar")) togglePanel("sidebar");
+    if (!shown("sidebar")) togglePanel("sidebar");
+    if (!views.showing("library")) views.toggleLibrary();
     library.startNew("playlist", null);
   } },
   { name: "settings", label: "settings", run: () => settings.show() },
@@ -2542,7 +2607,7 @@ document.addEventListener("keydown", (event) => {
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
   if (event.key === "Escape" && state.streaming) { send({ type: "cancel" }); return; }
-  if (event.key === "Escape" && state.shelf) { closePlaylist(); return; }
+  if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste) { closePlaylist(); return; }
   if (event.key === "Escape" && state.taste) { closeTaste(); return; }
   if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) input.focus();
 });
@@ -2603,12 +2668,22 @@ function receive({ data }) {
   if (data.type === "library") {
     state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
     // A message's @ names are drawn from the library, which comes after the conversation at launch.
-    if (!state.libraryReady) { state.libraryReady = true; renderSidebarMode(); renderInspector(); if (!state.shelf && !state.taste) renderConversation({ redraw: true }); }
+    if (!state.libraryReady) {
+      state.libraryReady = true;
+      // The window opens on the face the listener left.
+      if (store.get("moondog.room.face") === "library") state.face = "library";
+      renderSidebarMode();
+      renderInspector();
+      renderShelf();
+    }
     set($("library-add"), "hidden", false);
     renderPlaceholder();
     library.render();
     shelf.render();
+    face.render();
   }
+  if (data.type === "library-collection") { state.collection = data; face.render(); }
+  if (data.type === "library-found") face.found(data);
   if (data.type === "library-playlist" && state.shelf?.id === data.id) {
     // A playlist deleted here, in the terminal or by Moondog closes, and the conversation comes back.
     if (!data.playlist) closePlaylist();

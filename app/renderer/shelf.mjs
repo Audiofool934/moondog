@@ -1,7 +1,8 @@
-// A playlist from the library, open in the room where the conversation was: its sleeve, its name and what it
-// holds, songs and Moondog's tracks in one list. Play starts it on the listener's service; a double-click or
-// Enter plays from that entry. Entries drag to a new place in the list, or onto a playlist in the sidebar to
-// copy them there. The composer stays below, so the listener can go on talking to Moondog.
+// A playlist from the library, open on the room's library face one level below its top (face.mjs): its sleeve,
+// its name and what it holds, songs and Moondog's tracks in one list. Play starts it on the listener's service; a
+// double-click or Enter plays from that entry. Entries drag to a new place in the list, or onto a playlist in the
+// sidebar to copy them there. An album, an artist or Moondog's made tracks open the same way, read only: what
+// they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
 import { coverUrl, ENTRY_DRAG } from "./library.mjs";
 import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
@@ -13,6 +14,10 @@ const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) 
 export function createShelf({ root, state, send, t, menuPoint, onClose, onExport = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const scroller = make("div", "shelf-scroll");
+  const back = make("button", "tool shelf-back");
+  back.type = "button";
+  back.append(icon("chevron", "icon chevron back"));
+  back.addEventListener("click", () => onClose());
   const head = make("header", "shelf-head");
   const art = make("div", "shelf-art");
   const meta = make("div", "shelf-meta");
@@ -40,7 +45,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   head.append(art, meta);
   const list = make("ol", "shelf-tracks");
   const empty = make("p", "shelf-empty");
-  scroller.append(head, list, empty);
+  scroller.append(back, head, list, empty);
   root.append(scroller);
 
   const rows = new Map();
@@ -48,12 +53,14 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
   let shownArt = undefined;
   let renaming = false;
   const playlist = () => state.shelf?.playlist ?? null;
-  const shownName = (value) => (value.saved ? t()("saved") : value.name);
+  // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
+  const gathered = () => Boolean(playlist()?.collection);
+  const shownName = (value) => (value.saved ? t()("saved") : value.collection === "made" ? t()("madeByMoondog") : value.name);
 
   play.addEventListener("click", () => playlist() && send({ type: "library-play", playlistId: playlist().id }));
   shuffle.addEventListener("click", () => playlist() && send({ type: "library-play", playlistId: playlist().id, shuffle: true }));
   more.addEventListener("click", (event) => void playlistMenu(event));
-  title.addEventListener("dblclick", () => { if (playlist() && !playlist().saved) rename(); });
+  title.addEventListener("dblclick", () => { if (playlist() && !playlist().saved && !gathered()) rename(); });
   root.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !renaming && !event.defaultPrevented) { event.preventDefault(); onClose(); }
   });
@@ -62,12 +69,13 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     const current = playlist();
     if (!current) return;
     // The same export the sidebar's menu offers, once Spotify is connected.
-    const exporting = state.spotify === "ready" ? [{ id: "export", label: t()("exportToSpotify") }, { type: "separator" }] : [];
+    const own = !current.saved && !gathered();
+    const exporting = state.spotify === "ready" && !gathered() ? [{ id: "export", label: t()("exportToSpotify") }, { type: "separator" }] : [];
     const chosen = await menu([
-      ...(current.saved ? [] : [{ id: "rename", label: t()("renamePlaylist") }, { type: "separator" }]),
+      ...(own ? [{ id: "rename", label: t()("renamePlaylist") }, { type: "separator" }] : []),
       ...exporting,
-      ...(current.saved ? [] : [{ id: "delete", label: t()("deletePlaylist") }, { type: "separator" }]),
-      { id: "close", label: t()("backToConversation") },
+      ...(own ? [{ id: "delete", label: t()("deletePlaylist") }, { type: "separator" }] : []),
+      { id: "close", label: t()("backToLibrary") },
     ], event);
     if (chosen === "rename") rename();
     if (chosen === "export") onExport(current);
@@ -114,8 +122,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
       ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || entry.audio_kept }, { type: "separator" }] : []),
       ...(current.saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
       { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
-      { type: "separator" },
-      { id: "remove", label: ids.length > 1 ? t()("removeEntries", { count: ids.length }) : current.saved ? t()("removeFromSaved") : t()("removeFromPlaylist") },
+      ...(gathered() ? [] : [{ type: "separator" },
+        { id: "remove", label: ids.length > 1 ? t()("removeEntries", { count: ids.length }) : current.saved ? t()("removeFromSaved") : t()("removeFromPlaylist") }]),
     ], event);
     if (!chosen) return;
     if (chosen === "play") send({ type: "library-play", playlistId: current.id, entryId: entry.id });
@@ -124,6 +132,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     if (chosen === "remove") remove(ids);
   }
   const remove = (ids) => {
+    if (gathered()) return;
     for (const id of ids) selected.delete(id);
     send({ type: "library-entries-remove", playlistId: playlist().id, ids });
   };
@@ -192,7 +201,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
       });
       item.addEventListener("dragend", () => { dragging = null; for (const each of list.children) each.classList.remove("drop-before"); });
       item.addEventListener("dragover", (event) => {
-        if (!dragging || dragging.includes(self.entry.id)) return;
+        if (!dragging || dragging.includes(self.entry.id) || gathered()) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
         for (const each of list.children) each.classList.toggle("drop-before", each === item);
@@ -231,9 +240,9 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     return row.item;
   }
   // Dropping below the last entry moves the dragged ones to the end.
-  list.addEventListener("dragover", (event) => { if (dragging && event.target === list) event.preventDefault(); });
+  list.addEventListener("dragover", (event) => { if (dragging && event.target === list && !gathered()) event.preventDefault(); });
   list.addEventListener("drop", (event) => {
-    if (!dragging || event.target !== list) return;
+    if (!dragging || event.target !== list || gathered()) return;
     event.preventDefault();
     send({ type: "library-entries-move", playlistId: playlist().id, ids: dragging, beforeId: null });
     dragging = null;
@@ -244,7 +253,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
 
   function render() {
     const current = playlist();
-    root.hidden = !state.shelf?.id;
+    root.hidden = !state.shelf?.id || state.face !== "library" || Boolean(state.taste);
+    name(back, t()("backToLibrary"));
     if (!current) {
       list.replaceChildren();
       turnIfPlaying();
@@ -253,7 +263,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     if (!renaming && title.textContent !== shownName(current)) title.textContent = shownName(current);
     const songs = current.entries.length;
     const made = current.entries.filter((entry) => entry.kind === "made").length;
-    count.textContent = [songs === 1 ? t()("oneEntry") : t()("entries", { count: songs }), made ? t()("madeCount", { count: made }) : ""].filter(Boolean).join(" · ");
+    count.textContent = [current.artist ?? "", songs === 1 ? t()("oneEntry") : t()("entries", { count: songs }),
+      made && current.collection !== "made" ? t()("madeCount", { count: made }) : ""].filter(Boolean).join(" · ");
     set(count, "hidden", !songs);
     play.disabled = !songs;
     shuffle.disabled = songs < 2;
@@ -262,6 +273,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, onExport
     name(more, t()("playlistActions"));
     // The sleeve is its own cover from where it was imported, or the first cover in it, as in the sidebar; a playlist
     // with none shows the blank record.
+    art.classList.toggle("round", current.collection === "artist");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
     if (first !== shownArt) {
       shownArt = first;

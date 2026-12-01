@@ -292,7 +292,54 @@ const coverOf = (playlist) => {
 function sendLibrary() {
   send({ type: "library", folders: LIBRARY.folders, playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
-  if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: LIBRARY.playlists[libraryOpen] ?? null });
+  send({ type: "library-collection", ...collection() });
+  if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
+}
+// The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
+const fold = (value) => String(value ?? "").toLowerCase().trim();
+const lead = (credit) => String(credit ?? "").split(/\s*,\s*/u)[0];
+function everything() {
+  const seen = new Set();
+  return Object.values(LIBRARY.playlists).sort((a, b) => a.position - b.position).flatMap((playlist) => playlist.entries.map((entry) => ({ ...entry, playlist_id: playlist.id })))
+    .filter((entry) => { const key = entry.made_id ?? `${fold(entry.title)}|${fold(entry.artist_credit)}`; if (seen.has(key)) return false; seen.add(key); return true; });
+}
+function collection() {
+  const albums = new Map();
+  const artists = new Map();
+  const entries = everything();
+  for (const entry of entries.filter((each) => each.kind === "song")) {
+    const artist = lead(entry.artist_credit);
+    const cover = entry.refs?.artwork_url ? { artwork_url: entry.refs.artwork_url } : null;
+    const a = artists.get(`artist:${fold(artist)}`) ?? { id: `artist:${fold(artist)}`, name: artist, count: 0, cover };
+    a.count += 1;
+    artists.set(a.id, a);
+    if (entry.album) {
+      const b = albums.get(`album:${fold(entry.album)}|${fold(artist)}`) ?? { id: `album:${fold(entry.album)}|${fold(artist)}`, name: entry.album, artist, count: 0, cover };
+      b.count += 1;
+      albums.set(b.id, b);
+    }
+  }
+  const made = entries.filter((entry) => entry.kind === "made");
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  return { songs: entries.length - made.length, albums: [...albums.values()].sort(byName), artists: [...artists.values()].sort(byName),
+    made: { id: "made", count: made.length, cover: made.length ? { made_id: made.at(-1).made_id } : null } };
+}
+function gathered(id) {
+  const entries = everything();
+  if (id === "made") return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
+  if (id.startsWith("album:")) {
+    const found = entries.filter((entry) => entry.album && `album:${fold(entry.album)}|${fold(lead(entry.artist_credit))}` === id);
+    return found.length ? { id, name: found[0].album, artist: lead(found[0].artist_credit), collection: "album", entries: found } : null;
+  }
+  if (id.startsWith("artist:")) {
+    const found = entries.filter((entry) => entry.kind === "song" && `artist:${fold(lead(entry.artist_credit))}` === id);
+    return found.length ? { id, name: lead(found[0].artist_credit), collection: "artist", entries: found } : null;
+  }
+  if (id.startsWith("search:")) {
+    const words = fold(id.slice(7)).split(/\s+/u).filter(Boolean);
+    return { id, name: id.slice(7), collection: "search", entries: entries.filter((entry) => words.every((word) => fold(`${entry.title} ${entry.artist_credit} ${entry.album ?? ""}`).includes(word))) };
+  }
+  return null;
 }
 // Places a folder or playlist in a parent before a sibling, renumbering the parent as the store does.
 function place(kind, id, parentId, beforeId) {
@@ -307,6 +354,7 @@ function place(kind, id, parentId, beforeId) {
 }
 function library(data) {
   if (data.type === "library-open") libraryOpen = data.id ?? null;
+  if (data.type === "library-search") send({ type: "library-found", query: data.query, entries: data.query ? gathered(`search:${data.query}`).entries : [] });
   if (data.type === "library-folder-save") {
     if (!data.id) { const id = `lf${LIBRARY.folders.length + 10}`; LIBRARY.folders.push({ id, parentId: data.parentId ?? null, name: data.name, position: 0 }); place("folder", id, data.parentId ?? null, LIBRARY.folders.find((folder) => (folder.parentId ?? null) === (data.parentId ?? null))?.id); }
     else {
@@ -608,6 +656,22 @@ const STATES = {
     setTimeout(() => document.querySelector(`[data-library] .row[data-id="${id}"] .open`)?.click(), 260);
   },
   "playlist-saved"() { STATES.playlist("saved"); },
+  // The room turned to the library: its top level, a folder stepped into, an album opened, and a search.
+  "library-face"(then) {
+    STATES.reply();
+    const turn = () => { const button = document.querySelector('[data-face-button="library"]'); if (button && !button.closest("[hidden]")) { button.click(); then?.(); } else setTimeout(turn, 30); };
+    setTimeout(turn, 60);
+  },
+  "library-face-folder"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="f:lf1"]')?.click(), 400)); },
+  "library-face-album"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="album:"]')?.click(), 400)); },
+  "library-face-artist"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="artist:"]')?.click(), 400)); },
+  "library-face-search"() {
+    STATES["library-face"](() => setTimeout(() => {
+      const field = document.querySelector("[data-face] .face-search");
+      field.value = "a";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }, 400));
+  },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {

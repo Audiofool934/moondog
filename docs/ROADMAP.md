@@ -130,12 +130,14 @@ The room flips between two faces, the conversation and the library.
 The sidebar, the record, now playing and Up next stay where they are on both faces, and so does the composer.
 This is not a wall-first or collection-first app like Roon: the flip raises the library to the conversation's level, and no higher.
 
-- [ ] Add the flip: a two-icon switch centered in the title bar over the room, and ⌥⌘L, turn the room between the conversation and the library and back.
+- [x] Add the flip: a two-icon switch centered in the title bar over the room, and ⌥⌘L, turn the room between the conversation and the library and back.
+  The folded record docks just before the switch (owner's choice, 2026-11-30).
   The sidebar's tabs keep switching only the sidebar.
   The window opens on the face the listener left.
   With reduced motion the room fades instead of turning.
 - [ ] Make the library face work without typing: a top level of Saved, folders, playlists and made tracks; albums and artists from what the library holds; search, play, queue and keep.
   The playlist view the room shows today becomes one level inside it.
+  Done except queue: the top level, albums, artists, search, play and keep work; adding a song to Up next from the library is still to come.
   The sidebar's library tab stays for now, and a playlist clicked there flips the room and opens it.
 - [ ] Let the listener write from the library face into the current conversation, the one the conversation face shows.
   Each message names what the listener was looking at, as `@name` does.

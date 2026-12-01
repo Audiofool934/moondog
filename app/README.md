@@ -151,9 +151,15 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A model or a sign-in saved in an open terminal reaches the window within a few seconds, and the other way round; a reply that is running keeps its model until it ends.
 - Import: choose a Spotify, Apple Music, YouTube Music, ListenBrainz or Last.fm export, read recent Spotify listening, read a Last.fm account (the window asks for your own API key only if Last.fm refuses Moondog's), or drop a file anywhere on the window.
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
-- The library is the sidebar's second view (`⌥⌘L`, `/library`): Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
+- The room has two faces, the conversation and your library.
+  The switch in the middle of the title bar, `⌥⌘L` or `/library` turns the room from one to the other, and the window opens on the face you left; with reduced motion the room fades instead of turning.
+  The library face shows Saved, what Moondog made, your folders and playlists, then the albums and artists your library holds, all as sleeves you open with a click or the arrow keys and Enter.
+  A right-click or the menu key on a sleeve plays or shuffles it, and the search field above finds playlists, albums, artists and songs at once; a double-click or Enter plays a song from the results.
+  A playlist, an album or an artist opens one level down, with a back arrow and Escape to go up; albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
+  Sending a message from the library turns the room to the conversation.
+- The library is also the sidebar's second view: Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
   Its `+` makes a playlist or a folder, or imports a playlist from a Spotify, Apple Music, NetEase Music or QQ Music link; the window shows what it read and asks before it keeps the copy, and whether it should shape your taste.
-  A click opens a playlist in the room, and its `⋯` button or a right-click opens its menu.
+  The sidebar's tabs switch only the sidebar; a click on a playlist turns the room to the library and opens it there, and its `⋯` button or a right-click opens its menu.
   It is the same library as `/library` in the terminal, in `library.sqlite` in Moondog's state folder.
 - The sidebar's views show as tabs or split in two.
   Drag a tab or a header onto the upper or lower half of the sidebar to place it there, or onto the tab row or a header to stack them as tabs again; the layout is kept.
@@ -189,9 +195,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Keys: Enter sends, or queues the message while a reply runs, and Shift+Enter starts a new line. `⌘.` or Esc stops a reply.
   Typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat window is typed in all the time.
   `⌃⌘P` plays or pauses, and `⌃⌘→` and `⌃⌘←` skip, from the Playback menu; the media keys work too. `⌃⌘O` goes on or off the air.
-  `⌥⌘S` and `⌥⌘P` show or hide the conversations and the player; a narrow window folds them on its own. `⌥⌘L` shows or hides the library. `⌥⌘R` folds or opens the record. `⌥⌘T` opens or closes your taste.
+  `⌥⌘S` and `⌥⌘P` show or hide the conversations and the player; a narrow window folds them on its own. `⌥⌘L` turns the room between the conversation and the library. `⌥⌘R` folds or opens the record. `⌥⌘T` opens or closes your taste.
   On Windows and Linux, Control replaces Command in editing shortcuts, in New, Settings and Stop, and in selecting or deleting several rows.
-  There, Ctrl+Shift+S, Ctrl+Shift+L, Ctrl+Shift+P, Ctrl+Shift+R and Ctrl+Shift+T show or hide the conversations, the library, the player, the record and your taste.
+  There, Ctrl+Shift+S, Ctrl+Shift+P, Ctrl+Shift+R and Ctrl+Shift+T show or hide the conversations, the player, the record and your taste, and Ctrl+Shift+L turns the room to the library and back.
   Alt+Shift+P plays or pauses, and Alt+Shift+Right and Alt+Shift+Left skip.
   These keys avoid Control with Alt, which is AltGr on many Windows keyboards, and GNOME's keys for moving windows between workspaces (`platform.mjs`).
   Press Alt to open the application menu on Windows or Linux.

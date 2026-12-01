@@ -70,3 +70,37 @@ test("Saved is fixed, holds each song once, and keeps the made tracks it holds",
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+test("the library reads by album, artist, made track and search across its playlists, read only", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  library.addEntries(SAVED_PLAYLIST_ID, [{ title: "Pink Moon", artist_credit: "Nick Drake", album: "Pink Moon" }]);
+  const night = library.savePlaylist({ name: "Night" });
+  library.addEntries(night.id, [
+    { title: "Pink Moon", artist_credit: "Nick Drake", album: "Pink Moon" },
+    { title: "Place to Be", artist_credit: "Nick Drake", album: "Pink Moon", refs: { artwork_url: "https://is1-ssl.mzstatic.com/a.jpg" } },
+    { title: "River Man", artist_credit: "Nick Drake, Robert Kirby", album: "Five Leaves Left" },
+    { title: "Loose", artist_credit: "Someone feat. Nick Drake" },
+    { kind: "made", id: MADE, title: "Moon Hum" },
+  ]);
+  const { songs, albums, artists, made } = library.collection();
+  assert.equal(songs, 4);
+  assert.deepEqual(albums.map((album) => [album.name, album.artist, album.count]), [["Five Leaves Left", "Nick Drake", 1], ["Pink Moon", "Nick Drake", 2]]);
+  assert.equal(albums[1].cover.artwork_url, "https://is1-ssl.mzstatic.com/a.jpg");
+  assert.deepEqual(artists.map((artist) => [artist.name, artist.count]), [["Nick Drake", 3], ["Someone", 1]]);
+  assert.deepEqual(made, { id: "made", count: 1, cover: { made_id: MADE } });
+
+  // A song kept twice is the one Saved holds; each entry says which playlist it came from.
+  const album = library.playlist(albums[1].id);
+  assert.equal(album.collection, "album");
+  assert.deepEqual(album.entries.map((entry) => [entry.title, entry.playlist_id]), [["Pink Moon", SAVED_PLAYLIST_ID], ["Place to Be", night.id]]);
+  assert.deepEqual(library.playlist(artists[0].id).entries.map((entry) => entry.title), ["River Man", "Pink Moon", "Place to Be"]);
+  assert.deepEqual(library.playlist("made").entries.map((entry) => entry.title), ["Moon Hum"]);
+  assert.deepEqual(library.playlist("search:drake river").entries.map((entry) => entry.title), ["River Man"]);
+  assert.equal(library.playlist("search:   "), null);
+  assert.equal(library.playlist("album:nothing|here"), null);
+
+  // Nothing is written to a collection.
+  assert.throws(() => library.addEntries(albums[1].id, [{ title: "x", artist_credit: "y" }]), { code: "library_playlist_not_found" });
+  assert.throws(() => library.removeEntries("made", [album.entries[0].id]), { code: "library_playlist_not_found" });
+  library.close();
+});

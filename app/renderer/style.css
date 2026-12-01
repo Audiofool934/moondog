@@ -356,6 +356,54 @@ img { -webkit-user-drag: none; }
 .shelf-row .more:hover { background: var(--press); color: var(--text); }
 /* A made track whose audio a stream already let go keeps its place and receipt, faded. */
 .shelf-row.gone .shelf-open { opacity: 0.45; }
+/* Up one level, to the library's top: a chevron pointing back, where the playlist's sleeve begins. */
+.shelf-back { display: grid; margin: -14px 0 10px max(-6px, calc((100% - var(--column)) / 2 - 6px)); color: var(--text-3); }
+.shelf-back .icon { width: 13px; height: 13px; }
+.chevron.back { transform: rotate(180deg); }
+.shelf-art.round, .tile.round .tile-art { border-radius: 50%; }
+
+/* The room's library face: the listener's own music at the conversation's level (face.mjs). Sleeves in a grid,
+   wider than the conversation's column, under a search field that reads like the composer's quiet sibling. */
+.face { position: relative; flex: 1; min-height: 0; }
+.face-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 18px) 44px 28px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+.face-top, .face-sections, .face-empty { max-width: 920px; margin-inline: auto; }
+.face-top { position: relative; display: flex; align-items: center; margin-bottom: 22px; }
+.face-search-mark { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--text-4); pointer-events: none; }
+.face-search { width: 100%; height: 34px; padding: 0 12px 0 34px; border: 0; outline: 0; border-radius: var(--r-2); font: inherit; font-size: var(--t-ui);
+  color: var(--text); background: var(--hover); transition: background-color var(--quick) var(--soft), box-shadow var(--quick) var(--soft); }
+.face-search::placeholder { color: var(--text-4); }
+.face-search:focus { background: var(--glass); box-shadow: inset 0 0 0 1px var(--line-2); }
+.face-search::-webkit-search-cancel-button { display: none; }
+.face-section + .face-section { margin-top: 30px; }
+.face-head { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; font-size: var(--t-ui); font-weight: 600; color: var(--text-2); }
+.face-back { width: 22px; height: 22px; margin-inline-start: -4px; color: var(--text-3); }
+.face-back .icon { width: 12px; height: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 20px 18px; }
+.tile { display: grid; align-content: start; gap: 8px; min-width: 0; text-align: start; color: inherit; outline: 0; border-radius: var(--r-2); }
+.tile-art { position: relative; aspect-ratio: 1; display: grid; place-items: center; border-radius: var(--r-1); overflow: hidden; background: var(--hover);
+  box-shadow: var(--sleeve); transition: transform var(--quick) var(--soft); }
+.tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; animation: cover-in 420ms var(--out) both; }
+.tile-art.blank-art { color: var(--text-4); box-shadow: var(--edge); }
+.tile-art.blank-art .icon { width: 30%; height: 30%; }
+.tile:hover .tile-art { transform: translateY(-2px); transition: none; }
+.tile:focus-visible .tile-art { box-shadow: var(--sleeve), 0 0 0 2px var(--text-3); }
+.tile-words { display: grid; min-width: 0; }
+.tile-words strong, .tile-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tile-words strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
+.tile-words span { font-size: var(--t-small); color: var(--text-3); }
+.tile.round .tile-words { text-align: center; }
+.face-songs { max-width: none; }
+.face-note, .face-empty { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
+.face-empty { margin-top: 6px; }
+
+/* The switch between the room's two faces holds the middle of the bar; the folded record docks just before it. */
+.flip { display: flex; gap: 2px; pointer-events: auto; animation: rise var(--enter) var(--out) both; }
+.flip[hidden] { display: none; }
+.flip.cramped { visibility: hidden; }
+.flip .tool { color: var(--text-3); }
+.flip .tool[aria-pressed="true"] { color: var(--text); background: var(--current); }
+.bar-title:has(.flip:not([hidden])) .bar-record { position: absolute; right: calc(50% + var(--control) + 1px + 6px); }
 .shelf-empty { margin-top: 6px; padding-inline-start: 6px; font-size: var(--t-ui); color: var(--text-3); }
 
 /* The listener's taste, in the room in the conversation's place as a playlist is: the profile, the reading,

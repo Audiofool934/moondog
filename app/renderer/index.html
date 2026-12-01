@@ -91,7 +91,7 @@
     <div class="mood" aria-hidden="true" data-mood></div>
     <div class="ambient" aria-hidden="true" data-ambient></div>
     <header class="bar">
-      <div class="bar-title"><button type="button" class="bar-record" data-bar-record data-tip-at="below" tabindex="-1"></button></div>
+      <div class="bar-title"><button type="button" class="bar-record" data-bar-record data-tip-at="below" tabindex="-1"></button><div class="flip" data-flip role="tablist" hidden><button type="button" class="tool" role="tab" data-face-button="conversation" data-tip-at="below"><svg class="icon"><use href="#i-chat"/></svg></button><button type="button" class="tool" role="tab" data-face-button="library" data-tip-at="below"><svg class="icon"><use href="#i-library"/></svg></button></div></div>
       <div class="bar-start">
         <button type="button" class="tool" data-toggle-sidebar data-tip-at="below"><svg class="icon"><use href="#i-sidebar"/></svg></button>
         <button type="button" class="tool" data-new data-tip-at="below"><svg class="icon"><use href="#i-compose"/></svg></button>
@@ -129,6 +129,7 @@
     <main class="room" data-room>
       <div class="stage" data-stage><div class="record-frame" data-record-frame><button type="button" class="record-button" data-record-button tabindex="-1"><canvas class="record" aria-hidden="true" data-record></canvas></button><button type="button" class="tool mini-player" data-mini-player tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-mini"/></svg></button><button type="button" class="tool expand" data-expand tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button></div></div>
       <div class="frame"><div class="scroll" data-scroll><div class="lead" aria-hidden="true" data-lead></div><div class="column" data-column></div></div></div>
+      <section class="face" data-face hidden></section>
       <section class="shelf" data-shelf hidden></section>
       <section class="taste" data-taste hidden></section>
       <div class="composer" data-composer>
