@@ -146,7 +146,8 @@ const forbiddenBasenames = new Set([
 // Raised on 2026-11-22 for the film's sources (site/film/): main was at 556, and the film's ten files
 // pass 560.
 // The ceilings still catch bulk accidents such as a data dump or a build folder.
-export const maximumReleaseEntries = 590;
+// The public catalog reader and its native and JavaScript checks add four source files.
+export const maximumReleaseEntries = 594;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
