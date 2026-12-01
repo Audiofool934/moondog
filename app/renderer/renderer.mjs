@@ -6,7 +6,7 @@ import { createFirstRun } from "./first-run.mjs";
 import { createPalette } from "./palette.mjs";
 import { createPreviews } from "./previews.mjs";
 import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
-import { createMark, scratchMark } from "./mark.mjs";
+import { scratchMark } from "./mark.mjs";
 import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
@@ -133,7 +133,7 @@ function applyLanguage(next) {
   renderFlip();
   name($("keep"), t("saveToSaved"));
   // These self-explanatory controls keep accessible names without floating labels over the record.
-  for (const [node, key] of [[recordButton, "foldRecord"], [barRecord, "showRecord"], [$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [$("pin"), "keepOnTop"], [$("immersive"), "restore"]]) {
+  for (const [node, key] of [[recordButton, "foldRecord"], [$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [$("pin"), "keepOnTop"], [$("immersive"), "restore"]]) {
     node.setAttribute("aria-label", t(key));
   }
   name($("settings-button"), t("settings"), shortcuts.settings);
@@ -172,7 +172,7 @@ function renderTitle() {
   const title = (session?.title || first || "").replace(/\s+/gu, " ").trim();
   $("title").textContent = shown("sidebar") ? "" : title;
   document.title = title ? `${title.slice(0, 60)} - Moondog` : "Moondog";
-  // The folded record sits before the title, so it moves when the title does.
+  // The title stops short of the switch in the middle of the bar.
   placeSoon();
 }
 // The sidebar's views, conversations and the library, as tabs or split (views.mjs). The bar's own switch only shows
@@ -240,13 +240,17 @@ function renderFlip() {
     const mine = button.dataset.faceButton === state.face && !state.taste;
     button.setAttribute("aria-pressed", String(mine));
     button.setAttribute("aria-selected", String(mine));
-    name(button, button.dataset.faceButton === "library" ? t("library") : t("faceConversation"), shortcuts.library);
+    const unfolds = button.dataset.faceButton === "conversation" && mine && foldedByHand && talking();
+    name(button, button.dataset.faceButton === "library" ? t("library") : unfolds ? t("showRecord") : t("faceConversation"), unfolds ? shortcuts.record : shortcuts.library);
   }
   placeTitle();
 }
 $("flip").addEventListener("click", (event) => {
   const button = event.target.closest("[data-face-button]");
-  if (button) void flip(button.dataset.faceButton);
+  if (!button) return;
+  // Already on the conversation, its half brings back a folded record.
+  if (button.dataset.faceButton === "conversation" && state.face === "conversation" && !state.taste && foldedByHand) { foldRecord(false); renderFlip(); return; }
+  void flip(button.dataset.faceButton);
 });
 // A playlist, album or artist opens on the library face, which turns round first when the conversation shows.
 function openPlaylist(id) {
@@ -670,12 +674,9 @@ function keep() {
 const stage = $("stage");
 const recordFrame = $("record-frame");
 const recordButton = $("record-button");
-const barRecord = $("bar-record");
 const expand = $("expand");
 const miniPlayer = $("mini-player");
 const lead = $("lead");
-const mark = createMark();
-barRecord.append(mark.node);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const BAR = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar")) || 44;
 const RECORD_GAP = 4;
@@ -693,7 +694,7 @@ const shrinkAt = (distance, size = recordSize()) => {
 // A fold by hand, or opening again, takes this long, quick at first and settling at the end.
 const FOLD_MS = 300;
 let foldedByHand = store.get("moondog.record") === "folded";
-// The record as drawn: shrink, 0 full size to 1 half size above the words; dock, 0 above the words to 1 in the title bar.
+// The record as drawn: shrink, 0 full size to 1 half size above the words; dock, 0 above the words to 1 folded away in the title bar.
 let fold = { shrink: 0, dock: 0 };
 let tween = null;
 let placing = 0;
@@ -713,52 +714,45 @@ function refold() {
   placeSoon();
 }
 const placeSoon = () => { if (!placing) placing = requestAnimationFrame(placeRecord); };
-// The middle of the bar holds the folded record alone, centered on the conversation. The open
-// conversation's name follows the new-conversation button and shortens before it reaches the record
-// or the controls at the end. Where the middle has no room, the record folds away instead of into the bar.
+// The open conversation's name follows the new-conversation button and shortens before it reaches the
+// switch in the middle of the bar or the controls at the end.
 let titled = "";
 function placeTitle() {
-  const host = barRecord.parentElement.getBoundingClientRect();
+  const host = $("flip").parentElement.getBoundingClientRect();
   const name = $("title");
   const start = $("new").getBoundingClientRect().right;
   const first = [...$("mini").parentElement.children].find((node) => !node.hidden);
   const end = (first ? first.getBoundingClientRect().left : host.right) - 12;
   const middle = host.left + host.width / 2;
-  const half = barRecord.offsetWidth / 2 || 14;
-  // With the library beside the conversation, the switch between the two faces holds the middle, and the folded
-  // record docks just before it (style.css).
+  // With the library beside the conversation, the switch between the two faces holds the middle; the title stops
+  // short of it, and where the middle has no room the switch steps aside.
   const switcher = $("flip");
   const across = switcher.hidden ? 0 : switcher.offsetWidth / 2;
   const squeezed = Boolean(across) && (middle - across < start + 12 || middle + across > end);
-  const left = across ? middle - across - FLIP_GAP - half * 2 : middle - half;
-  const right = across ? middle + across : middle + half;
-  const cramped = left < start + 12 || right > end;
-  const talkingNow = $("window").classList.contains("talking");
-  const stop = talkingNow && !cramped ? left - 16 : across && !squeezed ? middle - across - 16 : end;
+  const stop = across && !squeezed ? middle - across - 16 : end;
   const room = Math.round(stop - start - 8);
-  const key = `${room}|${cramped}|${squeezed}`;
+  const key = `${room}|${squeezed}`;
   if (key === titled) return;
   titled = key;
   name.style.maxWidth = `${Math.max(0, room)}px`;
   name.classList.toggle("tight", room < 60);
-  barRecord.classList.toggle("cramped", cramped);
   switcher.classList.toggle("cramped", squeezed);
 }
-// The room between the folded record and the switch, as style.css sets it.
-const FLIP_GAP = 6;
-// Finish the travel before the crossfade, so the two drawings occupy the same box during handoff.
-const HANDOFF = 0.94;
-// The room and the mark in the bar, read once for each placing.
+// Folded, the record rises into the middle of the bar at this size and fades out there; nothing of it stays in
+// the bar. It fades over the last stretch of the travel, so it is gone before it reaches the switch.
+const FOLDED_SIZE = 24;
+const FADE_FROM = 0.35;
+const fadeAt = (dock) => { const x = Math.min(1, Math.max(0, (dock - FADE_FROM) / (1 - FADE_FROM))); return x * x * (3 - 2 * x); };
+// The room and where the folded record goes, read once for each placing.
 function measure() {
   const box = room.getBoundingClientRect();
-  const dock = mark.node.getBoundingClientRect();
-  return { width: box.width, left: dock.left - box.left, top: dock.top - box.top, size: dock.width };
+  return { width: box.width, left: box.width / 2 - FOLDED_SIZE / 2, top: (BAR - FOLDED_SIZE) / 2, size: FOLDED_SIZE };
 }
 // Where the record is drawn at a fold, in the room's coordinates: centered under the bar, as large as
-// the scroll leaves it, and from there to the mark in the bar as it docks. Its top stays put as it shrinks.
+// the scroll leaves it, and from there up into the bar as it folds. Its top stays put as it shrinks.
 function recordBox(at, size = recordSize(), where = measure()) {
   const open = size * lerp(1, SMALLEST, at.shrink);
-  const travel = Math.min(1, at.dock / HANDOFF);
+  const travel = Math.min(1, at.dock);
   return { x: lerp(where.width / 2 - open / 2 + open * 0.035, where.left, travel), y: lerp(BAR + RECORD_GAP, where.top, travel),
     size: lerp(open, where.size, travel) };
 }
@@ -862,16 +856,16 @@ function placeRecord() {
   }
   fold = at;
   // Reads first, then writes, so a frame lays out once. The record travels from its place above the
-  // words to the mark in the bar, and the last stretch hands the drawing over to the mark. Its
-  // place snaps to the screen's pixels, so its dots land on them the same way wherever it stops.
+  // words up into the bar, fading as it goes. Its place snaps to the screen's pixels, so its dots land
+  // on them the same way wherever it stops.
   const { x, y, size: drawnSize } = recordBox(at, size, where);
   const reach = leadFor(size, at.dock, where);
   const pixel = 1 / (devicePixelRatio || 1);
   const [left, top] = [Math.round(x / pixel) * pixel, Math.round(y / pixel) * pixel];
-  const handoff = Math.min(1, Math.max(0, (at.dock - HANDOFF) / (1 - HANDOFF)));
+  const fading = fadeAt(at.dock);
   const away = at.dock > 0.6;
   const bottom = y + drawnSize;
-  const key = [size, left, top, drawnSize.toFixed(2), handoff.toFixed(3)].join("|");
+  const key = [size, left, top, drawnSize.toFixed(2), fading.toFixed(3)].join("|");
   if (key !== placed) {
     placed = key;
     // A record that moves under a still pointer was not put there by it.
@@ -880,14 +874,11 @@ function placeRecord() {
     recordFrame.style.transform = `translate(${left}px, ${top}px) scale(${(drawnSize / size).toFixed(4)})`;
     recordFrame.style.setProperty("--shown", (drawnSize / size).toFixed(4));
     record.shown(drawnSize / size);
-    recordButton.style.opacity = (1 - handoff).toFixed(3);
-    barRecord.style.opacity = handoff.toFixed(3);
+    recordButton.style.opacity = (1 - fading).toFixed(3);
+    recordFrame.style.visibility = fading > 0.999 ? "hidden" : "";
     recordButton.classList.toggle("away", away);
     expand.tabIndex = miniPlayer.tabIndex = away ? -1 : 0;
     recordButton.tabIndex = away ? -1 : 0;
-    const docked = at.dock > 0.9 && !barRecord.classList.contains("cramped");
-    barRecord.classList.toggle("docked", docked);
-    barRecord.tabIndex = docked ? 0 : -1;
     // The words fade out just under the record.
     scroller.style.setProperty("--veil", `${Math.max(BAR, bottom + 10).toFixed(1)}px`);
   }
@@ -913,10 +904,12 @@ function foldRecord(on) {
   if (!talking()) return;
   foldedByHand = on;
   store.set("moondog.record", on ? "folded" : "open");
+  renderFlip();
   refold();
   if (!on) toHome();
 }
-// The record's own button folds it; the mark in the bar opens it, or brings the view home under it.
+// The record's own button folds it; ⌥⌘R, or the switch's conversation half while the conversation shows, opens it
+// again, or brings the view home under it.
 function toggleRecord() {
   if (fold.dock < 0.5) foldRecord(true);
   else if (foldedByHand) foldRecord(false);
@@ -924,7 +917,7 @@ function toggleRecord() {
 }
 // The tonearm plays and pauses, as on a turntable: a click lifts it off the record and the music
 // stops; another sets it down and the music plays. A pointer near it lights it in its own dots, most
-// where the pointer is, and more the closer it comes. A click anywhere else on the record folds it into the bar. Before anything is said, the
+// where the pointer is, and more the closer it comes. A click anywhere else on the record folds it away into the bar. Before anything is said, the
 // record folds nowhere, so only its arm answers a click.
 // With nothing loaded on any player, a click on the arm asks Moondog for a song, as the words
 // "Play something for right now" would, in the conversation that is open. The arm goes down at once
@@ -1036,7 +1029,6 @@ function stopHanding() {
   cancelAnimationFrame(handing);
   handing = 0;
 }
-barRecord.addEventListener("click", toggleRecord);
 
 // The record alone: the window holds only the record, drawn large in the same mosaic, over the
 // cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
@@ -2266,7 +2258,6 @@ function renderInspector() {
   const down = armDown(now);
   record?.needle(down);
   deep?.needle(down);
-  mark.playing(now?.playing);
   renderMood(now);
   tick();
   syncMenu();

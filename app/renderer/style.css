@@ -116,7 +116,7 @@ img { -webkit-user-drag: none; }
 /* Windows and Linux keep their native title bar above the room, so no traffic-light gap is needed. */
 :root[data-platform="win32"] .bar-start, :root[data-platform="linux"] .bar-start { padding-inline-start: 10px; }
 .bar-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-inline-end: 10px; min-width: 0; }
-/* The record folds into the middle of the bar, centered on the conversation, and the open conversation's
+/* A folded record rises into the middle of the bar and fades there, and the open conversation's
    name follows the new-conversation button, where the folded list of conversations would show it.
    The controls come after the middle, in the page and in paint, so their buttons stay clickable over it. */
 .bar-start, .bar-end { position: relative; z-index: 1; }
@@ -125,26 +125,11 @@ img { -webkit-user-drag: none; }
 .bar-name { flex: none; min-width: 0; margin-inline-start: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: var(--t-small); font-weight: 500; color: var(--text-3); pointer-events: none; animation: rise var(--enter) var(--out) both; }
 .bar-name:empty, .bar-name.tight { display: none; }
-.bar-record { display: none; width: var(--control); height: var(--control); flex: none; place-items: center; border-radius: var(--r-2); color: var(--text-2);
-  opacity: 0; transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
-.window.talking .bar-record { display: grid; }
-.bar-record.docked { pointer-events: auto; }
-.bar-record.cramped { visibility: hidden; }
-.bar-record:hover { background: var(--hover); color: var(--text); transition: none; }
-.bar-record .mark { width: 20px; height: 20px; }
 
-/* Moondog's mark at icon size (mark.mjs). */
+/* The working mark (mark.mjs), at icon size. */
 .mark { flex: none; overflow: visible; }
-.mark .rim, .mark .groove { fill: none; }
+.mark .groove { fill: none; }
 .mark .ink { fill: currentColor; }
-/* While music plays the glints turn with the record and the arm rests on it; when it stops the arm
-   lifts and the glints go, so the mark at rest is the logo. */
-.mark-turn { transform-box: fill-box; transform-origin: 50% 50%; opacity: 0; transition: opacity 600ms var(--soft);
-  animation: spin var(--turn) linear infinite paused; }
-.mark.playing .mark-turn { opacity: 1; animation-play-state: running; }
-@keyframes spin { to { transform: rotate(1turn); } }
-.mark-arm { transform-box: fill-box; transform-origin: 100% 0%; transform: rotate(-28deg); transition: transform 900ms var(--spring); }
-.mark.playing .mark-arm { transform: none; }
 .window.animating .bar-title { transition: left var(--panel) var(--out), right var(--panel) var(--out); }
 /* With the player folded away, the song and its two most used controls stay in reach at the end
    of the bar; the song itself opens the player. */
@@ -397,13 +382,12 @@ img { -webkit-user-drag: none; }
 .face-note, .face-empty { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
 .face-empty { margin-top: 6px; }
 
-/* The switch between the room's two faces holds the middle of the bar; the folded record docks just before it. */
+/* The switch between the room's two faces holds the middle of the bar alone; a folded record fades out under it. */
 .flip { display: flex; gap: 2px; pointer-events: auto; animation: rise var(--enter) var(--out) both; }
 .flip[hidden] { display: none; }
 .flip.cramped { visibility: hidden; }
 .flip .tool { color: var(--text-3); }
 .flip .tool[aria-pressed="true"] { color: var(--text); background: var(--current); }
-.bar-title:has(.flip:not([hidden])) .bar-record { position: absolute; right: calc(50% + var(--control) + 1px + 6px); }
 .shelf-empty { margin-top: 6px; padding-inline-start: 6px; font-size: var(--t-ui); color: var(--text-3); }
 
 /* The listener's taste, in the room in the conversation's place as a playlist is: the profile, the reading,
@@ -544,7 +528,7 @@ img { -webkit-user-drag: none; }
 .column { max-width: var(--column); margin: 0 auto; padding: calc(var(--bar) + 18px) 0 30px; }
 
 /* Before anything is said, the record stands alone over the composer. In a conversation it stays
-   above the words and folds into the title bar as you scroll up into history; renderer.mjs places it. */
+   above the words, shrinks as you scroll into history, and folds away into the title bar at a click; renderer.mjs places it. */
 .stage { flex: 1; display: grid; place-items: center; min-height: 0; padding: var(--bar) 44px 8px; }
 /* The drawing includes the tonearm, so it moves right by the arm's reach to center the disc itself. */
 .record-frame { position: relative; width: min(46vh, 380px, 70vw); aspect-ratio: 1; translate: 3.5% 0; }
