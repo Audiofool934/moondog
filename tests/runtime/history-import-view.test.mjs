@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
-import { CURSOR_MARKER, visibleWidth } from "@earendil-works/pi-tui";
+import { CURSOR_MARKER, renderFakeCursor, visibleWidth } from "@earendil-works/pi-tui";
 
 import { createMoondogTheme } from "../../src/surfaces/cli/brand-theme.mjs";
 import { HistoryImportView } from "../../src/surfaces/cli/history-import-view.mjs";
@@ -23,7 +23,7 @@ function fixture(options = {}) {
   const actions = [];
   const theme = createMoondogTheme({ mode: options.mode ?? "charcoal", environment: options.environment ?? { TERM: "xterm-256color" } });
   const view = new HistoryImportView({
-    tui: { terminal: { rows: 24 }, requestRender() {} },
+    tui: { terminal: { rows: 24 }, requestRender: options.onRender ?? (() => {}) },
     getTheme: () => theme, getRows: () => rows,
     profileReady: options.profileReady ?? false, onAction: (action) => actions.push(action),
   });
@@ -66,6 +66,7 @@ test("import actions remain host-owned and the profile shortcut follows readines
 test("native editor retains literal paths, inspection errors, and expanded split pastes", () => {
   const { view, actions } = fixture();
   view.setState({ page: "file" });
+  assert.ok(view.render(80).some((line) => line.includes(CURSOR_MARKER + renderFakeCursor(" "))));
   const file = "/tmp/listener/My Downloads/Spotify history.zip";
   view.setPath(file);
   view.handleInput("\r");
@@ -88,6 +89,21 @@ test("native editor retains literal paths, inspection errors, and expanded split
   view.setState({ page: "preview", preview });
   view.setState({ page: "file", error: "Try another export." });
   assert.equal(view.getPath(), longPath);
+});
+
+test("Enter inspects the exact typed filename when another file starts with the same name", async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-import-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "Listening history.zip");
+  await Promise.all([writeFile(file, ""), writeFile(file + ".old", "")]);
+  const { promise: suggestionsRendered, resolve: onRender } = Promise.withResolvers();
+  const { view, actions } = fixture({ onRender });
+  view.setState({ page: "file" });
+  view.setPath(file.slice(0, -1));
+  view.handleInput("p");
+  await suggestionsRendered;
+  view.handleInput("\r");
+  assert.deepEqual(actions, [{ type: "inspect", path: file }]);
 });
 
 test("Tab uses Pi file completion and retains the completed path after inspection", async (context) => {

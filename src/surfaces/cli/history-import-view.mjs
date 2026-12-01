@@ -34,11 +34,10 @@ function paint(value, width, theme) {
 }
 
 function safeEditorLine(value) {
-  // Preserve Pi's styling and cursor protocol, but remove controls from paths.
-  return value.split(CURSOR_MARKER).map((part) => part.split(/(\u001b\[[\d;:]*m)/gu)
-    .map((segment) => /^\u001b\[[\d;:]*m$/u.test(segment) ? segment
-      : sanitizeTerminalText(stripVTControlCharacters(segment)).replace(/[\r\n\t]/gu, " "))
-    .join("")).join(CURSOR_MARKER);
+  // Pi resolves the hardware and software cursor markers after this view renders.
+  const parts = value.split(/(\u001b_pi:(?:c|\/?fc)\u0007|\u001b\[[\d;:]*m)/gu);
+  return parts.map((part, index) => index % 2 === 1 ? part
+    : sanitizeTerminalText(stripVTControlCharacters(part)).replace(/[\r\n\t]/gu, " ")).join("");
 }
 
 function day(value) {
@@ -83,6 +82,10 @@ export class HistoryImportView {
       async getSuggestions(lines, line, column, options) {
         const input = quotedInput(lines, line, column);
         const result = await completion.getSuggestions(input.lines, line, input.column, { ...options, force: true });
+        const typedPath = lines[line];
+        // Enter inspects a complete path even when another filename shares its prefix.
+        if (column === typedPath.length && result?.items.some((item) =>
+          !item.label.endsWith("/") && (item.value === typedPath || item.value === `"${typedPath}"`))) return null;
         return result && { ...result, prefix: input.quoted ? result.prefix.slice(1) : result.prefix };
       },
       applyCompletion(lines, line, column, item, prefix) {

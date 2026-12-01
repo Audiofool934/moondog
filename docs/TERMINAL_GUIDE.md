@@ -7,6 +7,7 @@ For the predecessor's relationship to this project, see the public [DJ Claw line
 
 - [Install and launch](#install-and-launch)
 - [First launch](#first-launch)
+- [Your first listening session](#your-first-listening-session)
 - [Other ways in](#other-ways-in)
 - [Use the listening room](#use-the-listening-room)
 - [Language](#language)
@@ -76,6 +77,45 @@ The first run ends when you skip it, or once a music service is saved and a mode
 After that it does not come back.
 The desktop app asks the same two questions and keeps the answers in the same files, so a choice made in one reaches the other, and ending the first run in one ends it in both.
 Ctrl+C leaves Moondog as usual; a first run that is not finished asks again at the next launch.
+
+## Your first listening session
+
+Try a fictional Spotify history in a temporary room with its own settings and profile.
+You can complete the session without a Spotify account or a model.
+On macOS or Linux with Node.js 22.19.0 or newer, install Moondog if you need it.
+
+```sh
+npm install --global @audiofool/moondog
+```
+
+Generate the history and open the room from the same folder.
+
+```sh
+(
+  cd "$(mktemp -d)" || exit 1
+  export MOONDOG_CONFIG_HOME="$PWD/config"
+  export MOONDOG_STATE_HOME="$PWD/state"
+  moondog demo-history --output "$PWD/Fictional listening.zip" && moondog
+)
+```
+
+1. At **Where should I play music?**, press Esc to skip setup.
+2. Type `/import` and press Enter.
+   Choose **Spotify**, **Add past listening history**, then **Choose my Spotify ZIP**.
+3. Type `Fictional listening.zip` and press Enter.
+   The preview shows 52 plays across 14 tracks, from September 2023 to August 2026.
+   Choose **Add to my profile**.
+4. The profile opens immediately.
+   Type `Midnight Lines` to find the song by Mara Vale.
+   Its details show seven plays and a 732-day gap before you came back to it.
+5. Press Enter to open the song's actions, choose **I like this**, and press Enter.
+   The song now shows **You like this** alongside the original play counts.
+6. Press Esc, type `/taste`, and press Enter to reopen the profile.
+   Find **Midnight Lines** again and choose **Undo my choice** from its actions.
+   The seven plays remain after the choice is removed.
+
+Press Esc and enter `/quit` to return to your shell.
+Your next ordinary launch uses your usual profile.
 
 ## Other ways in
 

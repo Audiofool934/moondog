@@ -258,6 +258,19 @@ test("native taste track Avoid persists, remains selectable after refresh, and r
   assert.deepEqual(fixture.prompts, []);
 });
 
+test("typing the exact track Like action saves the choice when discovery is also available", async (context) => {
+  const fixture = await createTasteFixture(context, { discoveryReady: true });
+  await fixture.launch();
+  await fixture.submit("/taste", "Your listening profile");
+  fixture.terminal.send("Midnight Lines");
+  await fixture.waitBody("Midnight Lines");
+  await fixture.chooseAction("I like this", "Liked:");
+  const [choice] = await fixture.persistedCorrections();
+  assert.equal(choice.label, "Midnight Lines");
+  assert.equal(choice.stance, "like");
+  assert.deepEqual(fixture.prompts, []);
+});
+
 test("profile discovery keeps an editable draft, survives palette navigation, and sends the exact selected track once", async (context) => {
   const fixture = await createTasteFixture(context, { configured: true, discoveryReady: true });
   const { terminal } = fixture;
