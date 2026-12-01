@@ -9,6 +9,7 @@ import { AppleProjectionDomainServices, exactTitleArtistMatch } from "../../src/
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { normalizedTrackTitle, textNamesTitle, trackMatchKey } from "../../src/core/track-title.mjs";
+import { projectMusicAppPlays } from "../../src/integrations/apple-music/music-app-listening.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { listenerProfileDossier, createListenerProfileInput } from "../../src/profile/listener-profile-build.mjs";
 import {
@@ -98,6 +99,39 @@ test("a queued song that comes back through the recent-play sync is Moondog's, a
   } finally {
     store.close();
   }
+});
+
+test("a replay in Music.app stays in the first-build dossier while a play from a Spotify queue stays with Moondog", async (t) => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const requestedAt = "2026-08-10T10:00:00.000Z";
+  const title = "Paper Ferry", artist = "Fictional Choir";
+  store.recordMoondogSuggestions({ entries: [
+    { service: "apple_music", action: "apple_music.play", title, artistCredit: artist, providerTrackId: "apple_music:12345", requestedAt },
+    queued("Glass Harbor", "The Lanterns", "mdq2", requestedAt),
+  ] });
+  const history = () => store.moondogSuggestionHistory({ subjectId, tracks: [{ title, artists: [artist] }] })[0];
+  const fromMusicApp = (endedAt) => store.ingest(projectMusicAppPlays({ subjectId, capturedAt: endedAt, plays: [{
+    song: { id: "F001", title, artists: [artist], album: "Fictional Record", duration_ms: 180_000 },
+    ended_at: Date.parse(endedAt), played_ms: 40_000, skipped: false, completed: false,
+  }] }));
+  const dossier = () => listenerProfileDossier(domain.getProfileBuildContext().input);
+  // This 40-second play was already underway when Moondog made its suggestion.
+  fromMusicApp("2026-08-10T10:00:20.000Z");
+  assert.deepEqual(dossier().lifetime_tracks.map((row) => [row.label, row.play_count]), [[title, 1]]);
+  assert.equal(history().adopted, false);
+
+  fromMusicApp("2026-08-10T10:10:00.000Z");
+  syncPlays(store, [["mdq2", "Glass Harbor", "The Lanterns", "2026-08-10T10:12:00.000Z"]]);
+  const built = dossier();
+  assert.deepEqual(built.lifetime_tracks.map((row) => [row.label, row.play_count]), [[title, 2]]);
+  assert.deepEqual(built.recent_tracks.map((row) => [row.label, row.play_count]), [[title, 2]]);
+  assert.equal(history().adopted, true);
+  assert.equal(built.played_from_moondog.plays, 1);
+  assert.deepEqual(built.played_from_moondog.examples.map((row) => [row.label, row.play_count]), [["Glass Harbor", 1]]);
+  const attention = store.recentAttention({ subjectId, now: Date.parse("2026-08-10T12:00:00.000Z") });
+  assert.deepEqual([attention.plays, attention.moondog_started_plays], [2, 1]);
 });
 
 test("the mix places songs by the listener's own plays, remasters included", async () => {

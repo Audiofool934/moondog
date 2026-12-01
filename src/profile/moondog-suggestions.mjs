@@ -9,7 +9,8 @@ const DAY_MS = 86_400_000;
 // short enough that a later return is the listener's own. A play's time is when it ended, so one
 // that ended before the request was the listener's; the 60 seconds only absorb clock skew. A
 // matching play after the window is the listener's choice and marks the suggestion adopted. The
-// match runs whenever the profile is read, so a later history import is matched the same way.
+// Music.app watcher observes the listener's separate player, so its plays keep their own origin.
+// The match runs whenever the profile is read, so a later history import is matched the same way.
 export const SUGGESTION_WINDOW = Object.freeze({ beforeMs: 60_000, afterMs: 6 * HOUR_MS });
 
 export const SUGGESTION_SERVICES = Object.freeze(["spotify", "netease", "apple_music"]);
@@ -133,10 +134,19 @@ export function markMoondogStartedPlays(eventRows, suggestions) {
     if (!matches.length) return row;
     const playedMs = Date.parse(row.event?.occurred_at);
     if (!Number.isFinite(playedMs)) return row;
-    const started = matches.find((entry) =>
-      playedMs >= entry.requestedMs - SUGGESTION_WINDOW.beforeMs && playedMs <= entry.requestedMs + SUGGESTION_WINDOW.afterMs);
-    if (started) return { ...row, moondog_suggestion_id: started.suggestion_id };
-    for (const entry of matches) if (playedMs > entry.requestedMs + SUGGESTION_WINDOW.afterMs) adopted.add(entry.suggestion_id);
+    const provenance = row.event.provenance;
+    const source = provenance?.external_ref;
+    const musicApp = provenance?.source_kind === "tool" && source?.system === "apple_music" && source.entity_type === "apple_music.music_app_play";
+    // Moondog plays its own Apple Music queue through ApplicationMusicPlayer. The watcher reads Music.app.
+    if (!musicApp) {
+      const started = matches.find((entry) =>
+        playedMs >= entry.requestedMs - SUGGESTION_WINDOW.beforeMs && playedMs <= entry.requestedMs + SUGGESTION_WINDOW.afterMs);
+      if (started) return { ...row, moondog_suggestion_id: started.suggestion_id };
+    }
+    // A watched play that was already underway when Moondog made its suggestion cannot be a return to it.
+    const delay = musicApp && Number.isSafeInteger(row.event.played_ms) && row.event.played_ms >= 0
+      ? row.event.played_ms : SUGGESTION_WINDOW.afterMs;
+    for (const entry of matches) if (playedMs > entry.requestedMs + delay) adopted.add(entry.suggestion_id);
     return row;
   });
   return { rows, adopted };
