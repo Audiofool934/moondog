@@ -32,6 +32,24 @@ test("the monthly pulse counts untimed plays and labels recorded minutes when du
   assert.match(timed, /Darker means more minutes/u);
 });
 
+test("the report and card distinguish calendar coverage from measured listening time", () => {
+  const track = { track_ref_id: privateEvidenceId, title: "Fictional track", artist_credits: [{ name: "Fictional artist" }] };
+  const plays = [
+    { track, event: { occurred_at: "2026-01-01T23:59:00Z", event_type: "play_observed", played_ms: 60_000 } },
+    { track, event: { occurred_at: "2026-01-02T00:01:00Z", event_type: "play_observed" } },
+  ];
+  const profile = rows => projectListeningProfile({ subjectId: privateEvidenceId, eventRows: rows }).summary;
+  for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+    const mixed = render(profile(plays));
+    assert.match(mixed, /Your history spans 2 days/u);
+    assert.match(mixed, /<strong>1 of 2<\/strong>\s*<span>plays with recorded duration<\/span>/u);
+    const short = render(profile(plays.slice(0, 1)));
+    assert.match(short, /One day in your listening history/u);
+    assert.match(short, /<strong>&lt;0\.1<\/strong>\s*<span>listening hours<\/span>/u);
+  }
+  assert.match(renderTasteprintHtml(profile(plays)), /1 season with listening/u);
+});
+
 function sampleProfile() {
   return {
     profile_version: "profile-projection/1",

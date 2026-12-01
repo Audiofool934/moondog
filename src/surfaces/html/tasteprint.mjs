@@ -774,9 +774,9 @@ function dateValue(value) {
 
 function durationDays(earliest, latest) {
   if (!earliest || !latest) return null;
-  const delta = Date.parse(latest) - Date.parse(earliest);
-  if (!Number.isFinite(delta) || delta < 0) return null;
-  return Math.max(1, Math.floor(delta / 86_400_000) + 1);
+  const start = Date.parse(earliest), end = Date.parse(latest);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  return Math.floor(end / 86_400_000) - Math.floor(start / 86_400_000) + 1;
 }
 
 function metric(item) {
@@ -856,8 +856,8 @@ export function createTasteprintView(
   const listeningRange = isPlainObject(source.listening_range)
     ? source.listening_range
     : {};
-  const earliest = dateValue(listeningRange.earliest);
-  const latest = dateValue(listeningRange.latest);
+  const earliest = dateValue(listeningRange.earliest) ?? dateValue(coverage.earliest_played_at);
+  const latest = dateValue(listeningRange.latest) ?? dateValue(coverage.latest_played_at);
   const enduringArtists = list(behavior.enduring_artists, 10, artistSignal);
   const recentArtists = list(behavior.recent_artists, 10, artistSignal);
   const longArcRanks = new Map(
@@ -886,6 +886,7 @@ export function createTasteprintView(
         { integer: true },
       ),
       listening_hours: optionalNumber(coverage.listening_hours),
+      events_with_played_duration: optionalNumber(coverage.events_with_played_duration, { integer: true }),
       listening_tracks: optionalNumber(coverage.listening_tracks, {
         integer: true,
       }),
@@ -1216,10 +1217,20 @@ function dateLabel(value) {
 }
 
 function spanLabel(days) {
-  if (!Number.isFinite(days)) return "Your listening life";
-  if (days >= 730) return `${number(days / 365.25, 1)} years of listening`;
-  if (days >= 60) return `${number(days / 30.44, 1)} months of listening`;
-  return `${number(days)} days of listening`;
+  if (!Number.isFinite(days)) return "Your listening history";
+  if (days >= 730) return `Your history spans ${number(days / 365.25, 1)} years`;
+  if (days >= 60) return `Your history spans ${number(days / 30.44, 1)} months`;
+  return days === 1 ? "One day in your listening history" : `Your history spans ${number(days)} days`;
+}
+
+function durationMetric(coverage) {
+  const timed = coverage.events_with_played_duration;
+  const plays = coverage.effective_listening_events;
+  if (Number.isInteger(timed) && timed < plays) {
+    return { value: `${number(timed)} of ${number(plays)}`, label: "plays with recorded duration" };
+  }
+  // Profiles report hours to the nearest tenth, including zero for a short listening session.
+  return { value: coverage.listening_hours === 0 && timed > 0 ? "<0.1" : number(coverage.listening_hours, 1), label: "listening hours" };
 }
 
 function percentage(value, total) {
@@ -1791,12 +1802,12 @@ function listeningSeasonsPanel(activity) {
     .join("");
   const previewCopy = activity.preview_omitted_season_count > 0
     ? `Showing the latest ${number(activity.preview_season_count)} of ${number(activity.represented_season_count)} seasons; ${number(activity.preview_omitted_active_season_count)} earlier seasons with listening are left out here.`
-    : `Showing all ${number(activity.represented_season_count)} seasons.`;
+    : activity.represented_season_count === 1 ? "Showing one season." : `Showing all ${number(activity.represented_season_count)} seasons.`;
   const projectionCopy = activity.omitted_earlier_season_count > 0
     ? ` ${number(activity.omitted_earlier_season_count)} even earlier seasons, ${number(activity.omitted_earlier_active_season_count)} of them with listening, go back further than Moondog keeps (80 seasons).`
     : "";
   return `<article class="panel listening-seasons-panel" id="listening-seasons">
-    <div class="listening-seasons-heading"><div><span class="panel-label">Three months at a time, in UTC</span><h3>Listening Seasons</h3></div><strong>${escapeHtml(`${number(activity.active_season_count)} seasons with listening`)}</strong></div>
+    <div class="listening-seasons-heading"><div><span class="panel-label">Three months at a time, in UTC</span><h3>Listening Seasons</h3></div><strong>${escapeHtml(`${number(activity.active_season_count)} ${activity.active_season_count === 1 ? "season" : "seasons"} with listening`)}</strong></div>
     <p class="panel-intro">What filled each quarter of the year. The top artist and song describe those months only, not your mood or what was happening in your life.</p>
     <div class="listening-seasons-grid">${cards}</div>
     <p class="listening-seasons-boundary">${escapeHtml(`${previewCopy}${projectionCopy} New means new to your history, which is not always when you found it. An empty season means no history was kept, not that you stopped listening.`)}</p>
@@ -1839,6 +1850,7 @@ function crossFormatIdentityCoverage(coverage) {
 export function renderTasteprintHtml(profile, options = {}) {
   const view = createTasteprintView(profile, options);
   const coverage = view.coverage;
+  const duration = durationMetric(coverage);
   const context = view.behavior.context;
   const profiledEvents =
     context.effective_events_profiled ?? coverage.profiled_listening_events;
@@ -2961,7 +2973,7 @@ export function renderTasteprintHtml(profile, options = {}) {
   <main class="shell">
     <header class="hero">
       <p class="eyebrow">Moondog listening report, private</p>
-      <h1>${escapeHtml(spanLabel(view.timeline.days))}, seen clearly.</h1>
+      <h1>${escapeHtml(spanLabel(view.timeline.days))}</h1>
       <p class="hero-copy">${escapeHtml(heroCopy)}</p>
       <div class="hero-meta" aria-label="Tasteprint snapshot metadata">
         <div><span>Your history</span><strong>${escapeHtml(rangeLabel)}</strong></div>
@@ -2977,7 +2989,7 @@ export function renderTasteprintHtml(profile, options = {}) {
 
     <section class="overview" aria-label="Listening coverage">
       ${metricCard(number(coverage.effective_listening_events), "plays", `${number(coverage.profiled_listening_events)} counted in rankings`)}
-      ${metricCard(number(coverage.listening_hours), "listening hours", rangeLabel)}
+      ${metricCard(duration.value, duration.label, rangeLabel)}
       ${metricCard(number(coverage.listening_tracks), "tracks", resolvedShare === null ? "matching unknown" : `${number(resolvedShare, 1)}% matched to a known song`)}
       ${metricCard(number(coverage.spotify_playlist_memberships), "songs on playlists", `${number(coverage.spotify_saved_tracks)} saved songs`)}
     </section>
@@ -3069,6 +3081,7 @@ export function renderTasteprintHtml(profile, options = {}) {
 export function renderTasteprintCardHtml(profile, options = {}) {
   const view = createTasteprintView(profile, options);
   const coverage = view.coverage;
+  const duration = durationMetric(coverage);
   const recentWindow = view.behavior.context.recent_window_days ?? 90;
   const enduringArtists = view.behavior.enduring_artists.slice(0, 3);
   const recentArtists = view.behavior.recent_artists.slice(0, 2);
@@ -3499,9 +3512,9 @@ export function renderTasteprintCardHtml(profile, options = {}) {
       <div class="brand-row"><span>Moondog</span><span>Private recap</span></div>
       <p class="card-kicker">Tasteprint card / across the years</p>
       <h1 id="card-title">${escapeHtml(headline)}</h1>
-      <p class="span">${escapeHtml(spanLabel(view.timeline.days))}, read from your own listening history.</p>
+      <p class="span">${escapeHtml(spanLabel(view.timeline.days))}.</p>
       <div class="metrics" aria-label="Listening coverage">
-        <div class="metric"><strong>${escapeHtml(number(coverage.listening_hours))}</strong><span>hours</span></div>
+        <div class="metric"><strong>${escapeHtml(duration.value)}</strong><span>${escapeHtml(duration.label)}</span></div>
         <div class="metric"><strong>${escapeHtml(number(coverage.listening_tracks))}</strong><span>tracks</span></div>
         <div class="metric"><strong>${escapeHtml(number(coverage.effective_listening_events))}</strong><span>plays</span></div>
       </div>
