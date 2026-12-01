@@ -74,7 +74,9 @@ A song the listener named in their current message or the two before it is their
 Named means that one message names the title together with one of the song's credited artists ("play Pink Moon by Nick Drake", "放周杰伦的晴天"), or puts the title in quotes, including 「」, 『』 and 《》.
 The rule applies song by song on every service and every path, queue batches included, so the songs a listener dictated stay theirs and Moondog's fill-ins stay Moondog's.
 A mood word that happens to be a title ("a rainy day", "home", "安静") names nothing.
-When the playback origin is unknown, the profile attributes a play to Moondog if it matches a suggestion by track, ISRC, title and artist, or release, from one minute before the suggestion to six hours after it.
+Saving a playlist keeps its songs in suggestion history.
+Only a queue or playback request can account for a play, skip or completion.
+When the playback origin is unknown, the profile attributes a play to Moondog if it matches one of those requests by track, ISRC, title and artist, or release, from one minute before the suggestion to six hours after it.
 Spotify records a play when it ends, so the minute before only absorbs clock skew.
 The match runs when the profile is computed, so the stored history is never rewritten and a later export is handled the same way.
 A play of the same song after that window counts as the listener's own choice, and the ledger shows that suggestion as adopted.
