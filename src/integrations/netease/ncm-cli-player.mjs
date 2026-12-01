@@ -198,31 +198,51 @@ export function createNeteasePlayer({
     return [song.artists.join(", "), ...song.artists].some((artist) => fold(artist) === credit);
   };
 
-  async function state() {
+  let keepAlive = null;
+  async function state(onCurrent) {
+    const readQueue = queue;
+    const readIndex = index;
+    const timer = keepAlive;
     const result = checked(await run(["state"]), "read what is playing");
-    return result.state ?? {};
+    const now = result.state ?? {};
+    // Playback controls can replace the queue or stop this timer while the daemon answers.
+    if (readQueue !== queue || readIndex !== index || timer !== keepAlive) return now;
+    const expected = queue[index];
+    // A different recording took the daemon away from this queue. A later play of our
+    // old song by the listener must not bring its former Up next back.
+    if (expected && titleOf(now) && !isSong(now, expected)) {
+      queue = [];
+      index = -1;
+      last = null;
+      letGo();
+    } else if (onCurrent) await onCurrent(now);
+    return now;
   }
 
-  let keepAlive = null;
   function stayConnected() {
     if (keepAlive) return;
     let idle = 0;
-    keepAlive = setInterval(async () => {
-      // A command already running keeps the daemon company.
-      if (running) return;
-      const now = await state().catch(() => null);
-      if (!now) return;
-      // The song that played to its end has stopped: the next queued one starts.
-      const ended = last && now.status !== "playing" && Number.isFinite(last.duration) && last.position >= last.duration - keepAliveMs / 1000 - 1.5;
+    const follow = async (now) => {
+      // ncm-cli also calls a pause "stopped". A song parked partway through still
+      // owns its queue, even when it was paused just before the end.
+      const duration = last?.duration;
+      const parked = titleOf(now) && now.position > 0 && now.position < duration;
+      const ended = now.status !== "playing" && !parked && Number.isFinite(duration) && duration > 0 &&
+        last.position >= duration - keepAliveMs / 1000 - 1.5;
       if (ended && index + 1 < queue.length) {
         await playAt(index + 1).catch(() => {});
         return;
       }
-      if (now.status === "playing") last = { position: Number(now.position) || 0, duration: Number(now.duration) };
+      if (now.status === "playing" && isSong(now, queue[index])) last = { position: Number(now.position) || 0, duration: Number(now.duration) };
       idle = now.status === "playing" || titleOf(now) ? 0 : idle + 1;
       if (idle >= 2) letGo();
+    };
+    const timer = setInterval(() => {
+      // A command already running keeps the daemon company.
+      if (!running && keepAlive === timer) return state(follow).catch(() => {});
     }, keepAliveMs);
-    keepAlive.unref?.();
+    keepAlive = timer;
+    timer.unref?.();
   }
   function letGo() {
     clearInterval(keepAlive);
@@ -234,11 +254,15 @@ export function createNeteasePlayer({
   async function playAt(position) {
     const song = queue[position];
     checked(await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id]), `play ${song.title}`);
-    index = position;
+    // While mpv loads, it can still name the previous song. Claim this position only
+    // after the start handshake sees the requested recording.
+    index = -1;
     last = null;
     for (let waited = 0; waited < START_WAIT_MS; waited += START_POLL_MS) {
       const now = await state();
+      if (queue[position] !== song) break;
       if (now.status === "playing" && isSong(now, song) && (Number(now.position) || 0) < 5) {
+        index = position;
         stayConnected();
         return;
       }
@@ -302,32 +326,35 @@ export function createNeteasePlayer({
         else if (result.unplayable) unplayable.push({ title: wanted.title, artists: [wanted.artist].filter(Boolean) });
         else notFound.push(wanted);
       }
-      const songs = found.map((entry) => entry.song);
       let outcome = "none";
-      if (songs.length) {
-        // A Library row appends only to the queue we still own. A paused song keeps that queue.
-        const current = mode === "queue" && index >= 0 ? await state() : null;
-        const loaded = startIfIdle ? titleOf(current) !== null : isSong(current, queue[index]);
-        if (loaded) {
-          // An Avoid or the chosen player can change while the daemon reports its current song.
-          const append = startIfIdle ? songs : songs.filter(allow);
-          avoided += songs.length - append.length;
-          if (append.length) {
-            queue = [...queue, ...append];
-            outcome = "queued";
+      let reason;
+      let accepted = [];
+      if (found.length) {
+        // An owned, paused song keeps its queue. A song started elsewhere stays with its player.
+        const current = mode === "queue" ? await state() : null;
+        const loaded = isSong(current, queue[index]);
+        const canStart = mode !== "queue" || (startIfIdle && current.status !== "playing" && !titleOf(current));
+        if (loaded || canStart) {
+          if (!loaded) await beforePlay?.();
+          // An Avoid or the chosen service can change during those reads. The receipt
+          // lists exactly what entered the queue, including each recording's match.
+          accepted = found.filter(({ song }) => allow(song));
+          avoided += found.length - accepted.length;
+          const songs = accepted.map(({ song }) => song);
+          if (songs.length) {
+            queue = loaded ? [...queue, ...songs] : songs;
+            if (!loaded) await playAt(0);
+            outcome = loaded ? "queued" : "playing";
           }
-        } else if (mode === "queue" && !startIfIdle) {
-          outcome = "not_playing";
         } else {
-          await beforePlay?.();
-          queue = songs;
-          await playAt(0);
-          outcome = "playing";
+          if (!startIfIdle) outcome = "not_playing";
+          if (titleOf(current)) reason = "external_playback";
         }
       }
       return {
         mode: outcome,
-        songs: found.map(({ song, other_artist: otherArtist }) => ({ ...song, other_artist: otherArtist })),
+        ...(reason ? { reason } : {}),
+        songs: accepted.map(({ song, other_artist: otherArtist }) => ({ ...song, other_artist: otherArtist })),
         unplayable,
         not_found: notFound,
         ...(avoided ? { skipped_avoided_count: avoided } : {}),

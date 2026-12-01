@@ -4641,6 +4641,7 @@ function projectNeteasePlay(value) {
   return {
     provider: "netease",
     result: value.mode,
+    ...(value.mode === "none" && value.reason === "external_playback" ? { reason: "external_playback" } : {}),
     songs: (Array.isArray(value.songs) ? value.songs : []).slice(0, 20).map(projectNeteaseSong),
     unplayable: (Array.isArray(value.unplayable) ? value.unplayable : []).slice(0, 20).map(named),
     not_found: (Array.isArray(value.not_found) ? value.not_found : []).slice(0, 20).map(named),
@@ -5598,7 +5599,7 @@ function createToolFactories(
           name: descriptor.tool_name,
           label: descriptor.label,
           description:
-            "Play or queue songs on NetEase Music. Give songs in the order to play, each as an id from moondog_netease_search or as a title and artist to look up. mode play (the default) starts the first now and queues the rest; mode queue adds them after what is playing. Songs NetEase does not let the listener play are never sent; they come back in unplayable. Songs the listener marked Avoid are never sent either; skipped_avoided_count says how many, so say that their Avoid kept them out. Describe only the songs in songs, and say whose recording it is when other_artist is true.",
+            "Play or queue songs on NetEase Music. Give songs in order, by id from moondog_netease_search or by title and artist. mode play starts the first now and queues the rest. mode queue adds to Moondog's queue or starts one when idle. For external_playback, tell the listener another player owns the queue and leave it playing. Report only accepted songs in songs, identify a different artist when other_artist is true, and explain any unplayable songs or skipped_avoided_count.",
           parameters: Type.Object(
             {
               songs: Type.Array(song, { minItems: 1, maxItems: 20 }),

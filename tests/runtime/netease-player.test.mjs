@@ -14,11 +14,16 @@ const SONGS = [
   record("81804C7DB01B6A0CB44E9AE685E829AA", "稻香", "周杰伦", false),
   record("FC9E6A32E6C9F52C40D07E85B076B329", "稻香(治愈版)", "街道办GDC", true, 121),
 ];
-const byId = new Map(SONGS.map((song) => [song.id, song]));
+const queueSongs = [
+  record("FA01", "Slipway", "Harbor Wrens", true),
+  record("FA02", "Paper Current", "Orchard Bell", true),
+  record("FA03", "Tidal Ink", "Lantern Finch", true),
+];
 
 // A stand-in ncm-cli whose player behaves like the real one: play loads the song one state read
 // later, seek moves it, a paused song reads as stopped with its title, and a song stops at its end.
 function fakeCli({ search = SONGS } = {}) {
+  const byId = new Map(search.map((song) => [song.id, song]));
   const calls = [];
   const player = { song: null, status: "stopped", position: 0, loading: 0 };
   const run = async (args) => {
@@ -98,6 +103,34 @@ test("a queue request adds after the song playing, and plays when nothing is loa
   await player.stop();
 });
 
+test("a fresh room reads the shared daemon before its first queue request", async (t) => {
+  const { run, calls } = fakeCli({ search: queueSongs });
+  const owner = createNeteasePlayer({ run });
+  const fresh = createNeteasePlayer({ run });
+  t.after(() => Promise.all([owner.stop(), fresh.stop()]));
+  const [first] = await owner.search({ query: "fictional" });
+  const [, next] = await fresh.search({ query: "fictional" });
+  await owner.play({ items: [first] });
+  let quieted = 0;
+  const append = (startIfIdle) => fresh.play({ items: [next], mode: "queue", startIfIdle, beforePlay: () => { quieted++; } });
+  for (const startIfIdle of [true, false]) {
+    const before = calls.length;
+    const receipt = await append(startIfIdle);
+    assert.deepEqual(calls.slice(before), [["state"]]);
+    assert.equal(receipt.mode, startIfIdle ? "none" : "not_playing");
+    assert.equal(receipt.reason, "external_playback");
+    assert.deepEqual(receipt.songs, []);
+  }
+  assert.equal(quieted, 0);
+  await owner.stop();
+  const idle = await append(false);
+  assert.equal(idle.mode, "not_playing");
+  assert.equal(idle.reason, undefined);
+  assert.equal((await append(true)).mode, "playing");
+  assert.equal(quieted, 1);
+  assert.deepEqual(plays(calls), [first.id, next.id]);
+});
+
 test("a Library append leaves an idle or externally replaced NetEase player alone and preserves a paused queue", async (t) => {
   const { run, calls, player: live } = fakeCli();
   const player = createNeteasePlayer({ run, wait: async () => {} });
@@ -143,16 +176,108 @@ test("when a song ends, the next queued one starts", async () => {
   await player.stop();
 });
 
-test("a paused song reads as paused, with its position in milliseconds", async () => {
-  const { run, player: fake } = fakeCli();
+test("a recording started elsewhere cannot advance Moondog's old queue", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { run, calls, player: live } = fakeCli({ search: queueSongs });
   const player = createNeteasePlayer({ run, wait: async () => {} });
-  const songs = await player.search({ query: "稻香" });
-  await player.play({ items: [{ id: songs[0].id }] });
-  fake.position = 61.25;
+  t.after(() => player.stop());
+  const [first, next] = await player.search({ query: "fictional" });
+  await player.play({ items: [first, next] });
+  const tick = async () => {
+    t.mock.timers.tick(1500);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  // An outside player takes over with another recording of the same title.
+  live.song = { ...queueSongs[0], artists: [{ name: "Ferry Rooks" }] };
+  live.position = 197;
+  await tick();
+  const readsAfterTakeover = calls.length;
+  live.position = 198;
+  await tick();
+  assert.equal(calls.length, readsAfterTakeover, "the old room stops polling the outside song");
+  assert.deepEqual(plays(calls), [first.id]);
+  assert.equal((await player.nowPlaying()).song.id, null);
+  // The listener later starts the original recording themselves.
+  Object.assign(live, { song: queueSongs[0], status: "playing", position: 0 });
+  const later = await player.nowPlaying();
+  assert.deepEqual(later.next, []);
+  for (const startIfIdle of [true, false]) {
+    const receipt = await player.play({ items: [next], mode: "queue", startIfIdle });
+    assert.equal(receipt.mode, startIfIdle ? "none" : "not_playing");
+    assert.deepEqual(receipt.songs, []);
+  }
+  assert.deepEqual(plays(calls), [first.id]);
+});
+
+test("a pending keepalive read cannot remove a queue the listener just replaced", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const cli = fakeCli({ search: queueSongs });
+  const sampled = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let hold = false;
+  const player = createNeteasePlayer({ run: async (args) => {
+    const result = await cli.run(args);
+    if (args[0] === "state" && hold) {
+      hold = false;
+      sampled.resolve();
+      await release.promise;
+    }
+    return result;
+  } });
+  t.after(() => { release.resolve(); return player.stop(); });
+  const [first, second, third] = await player.search({ query: "fictional" });
+  await player.play({ items: [first, second] });
+  cli.player.song = { ...queueSongs[0], artists: [{ name: "Ferry Rooks" }] };
+  hold = true;
+  t.mock.timers.tick(1500);
+  await sampled.promise;
+  const replaced = player.play({ items: [first, third] });
+  await new Promise((resolve) => setImmediate(resolve));
+  release.resolve();
+  assert.equal((await replaced).mode, "playing");
+  assert.deepEqual((await player.nowPlaying()).next.map((song) => song.id), [third.id]);
+});
+
+for (const startIfIdle of [true, false]) {
+  test(`a ${startIfIdle ? "conversation" : "Library"} append returns only the songs it could queue`, async (t) => {
+    const cli = fakeCli({ search: queueSongs });
+    let changeOnRead = false;
+    let avoidedId = null;
+    const player = createNeteasePlayer({ run: async (args) => {
+      const result = await cli.run(args);
+      if (changeOnRead && args[0] === "state") avoidedId = queueSongs[1].id;
+      return result;
+    } });
+    t.after(() => player.stop());
+    const [first, blocked, kept] = await player.search({ query: "fictional" });
+    await player.play({ items: [first] });
+    changeOnRead = true;
+    const result = await player.play({ items: [blocked, kept], mode: "queue", startIfIdle,
+      allow: (song) => song.id !== avoidedId });
+    assert.deepEqual({ mode: result.mode, songs: result.songs.map((song) => song.id), avoided: result.skipped_avoided_count },
+      { mode: "queued", songs: [kept.id], avoided: 1 });
+    assert.deepEqual((await player.nowPlaying()).next.map((song) => song.id), [kept.id]);
+  });
+}
+
+test("pausing near the end keeps the current song, its position, and its queue", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { run, player: fake } = fakeCli({ search: queueSongs });
+  const player = createNeteasePlayer({ run, wait: async () => {} });
+  t.after(() => player.stop());
+  const [first, next] = await player.search({ query: "fictional" });
+  await player.play({ items: [first, next] });
+  fake.position = 197.25;
+  t.mock.timers.tick(1500);
+  await new Promise((resolve) => setImmediate(resolve));
   await player.pause();
+  t.mock.timers.tick(1500);
+  await new Promise((resolve) => setImmediate(resolve));
   const paused = await player.nowPlaying();
   assert.equal(paused.state, "paused");
-  assert.equal(paused.position_ms, 61_250);
+  assert.equal(paused.position_ms, 197_250);
+  assert.equal(paused.song.id, first.id);
+  assert.deepEqual(paused.next.map((song) => song.id), [next.id]);
   assert.equal(paused.song.duration_ms, 198_000);
   await player.stop();
   assert.equal((await player.nowPlaying()).state, "stopped");

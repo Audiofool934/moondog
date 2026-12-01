@@ -85,6 +85,27 @@ test("a request to play goes to NetEase, which plays only a playable recording a
   assert.ok(calls.some((args) => args[0] === "search" && args.at(-1) === "想听稻香"), "only the short intent goes to NetEase");
 });
 
+test("a new conversation can explain why it left another NetEase queue playing", async () => {
+  const { player, calls } = netease();
+  await player.check();
+  const app = new MoondogApplication({ neteasePlayer: player, playbackService: "netease" });
+  const { faux, runtime } = runtimeFor(app);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_netease_play", { mode: "queue",
+      songs: [{ title: "稻香", artist: "Jay" }], user_intent: "add one more song" })], { stopReason: "toolUse" }),
+    context => {
+      const result = context.messages.find(message => message.role === "toolResult");
+      const value = JSON.parse(result.content[0].text);
+      assert.equal(value.result, "none");
+      assert.equal(value.reason, "external_playback");
+      assert.deepEqual(value.songs, []);
+      return fauxAssistantMessage([fauxText("Another player owns this NetEase queue. Your song is still playing.")]);
+    },
+  ]);
+  await runtime.prompt("Queue 稻香 by Jay after what is playing.");
+  assert.equal(calls.some(args => args[0] === "play"), false);
+});
+
 test("a NetEase set gets the host's mix line under the reply, and one song gets none", async () => {
   const recorded = [];
   const player = {
