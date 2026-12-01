@@ -209,9 +209,24 @@ export function createPreviews({ send, onChange }) {
         // A check that failed for a passing reason (the helper was slow, or went away) is asked again for the next queue.
         if (mode === "preview" && full.status?.error && full.status.error !== "unavailable") void api.check();
       }
-      if (message.type === "preview-enqueue" && id !== null && message.id === id) {
-        const track = readTrack(message.track);
-        if (track) { queue.push(track); onChange(); }
+      if (message.type === "preview-enqueue") {
+        const matches = id !== null && message.id === id;
+        if (Array.isArray(message.tracks)) {
+          const added = [];
+          const position = queue.length + 1;
+          if (matches) {
+            message.tracks.forEach((value, index) => {
+              const track = readTrack(value);
+              if (track) { queue.push(track); added.push(index); }
+            });
+            if (added.length) onChange();
+          }
+          send({ type: "preview-appended", request: message.request, id: message.id,
+            result: matches ? "queued" : id === null ? "idle" : "changed", position, added });
+        } else if (matches) {
+          const track = readTrack(message.track);
+          if (track) { queue.push(track); onChange(); }
+        }
       }
       if (message.type === "preview-control" && message.id === id) {
         if (message.action === "skip") api.next();

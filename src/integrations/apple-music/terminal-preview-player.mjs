@@ -82,6 +82,12 @@ export async function createTerminalPreviewPlayer({
       try { listener(event); } catch {}
     }
   };
+  const previewTrack = (track) => {
+    const title = String(track?.title ?? "").trim();
+    const catalog_url = https(track?.catalog_url, linkHost);
+    const preview = https(track?.preview_url, previewHost);
+    return title && catalog_url && preview ? { title, artist_credit: String(track.artist_credit ?? "").trim(), catalog_url, preview } : null;
+  };
   const removeFolder = () => {
     if (folder) rmSync(folder, { recursive: true, force: true });
     folder = null;
@@ -127,7 +133,7 @@ export async function createTerminalPreviewPlayer({
     const controller = new AbortController();
     const downloads = new Map();
     // skip() ends the song playing, or the download of the song about to play.
-    const current = { controller, skipDownload: null, tracks };
+    const current = { controller, skipDownload: null, tracks, accepting: true };
     queue = current;
     const fetchFile = (index) => {
       if (!downloads.has(index)) {
@@ -172,6 +178,7 @@ export async function createTerminalPreviewPlayer({
           if (controller.signal.aborted) break;
         }
       } finally {
+        current.accepting = false;
         await Promise.all([...downloads.values()].map(async (pending) => {
           const file = await pending.file;
           if (file) await rm(file, { force: true });
@@ -197,23 +204,32 @@ export async function createTerminalPreviewPlayer({
   return {
     // A new set of previews replaces the queue and starts from its first song.
     play(tracks, { album } = {}) {
-      if (closed) return;
-      const accepted = (Array.isArray(tracks) ? tracks : []).map((track) => ({
-        title: String(track?.title ?? "").trim(),
-        artist_credit: String(track?.artist_credit ?? "").trim(),
-        catalog_url: https(track?.catalog_url, linkHost),
-        preview: https(track?.preview_url, previewHost),
-      })).filter((track) => track.title && track.catalog_url && track.preview).slice(0, longestQueue);
-      if (!accepted.length) return;
+      if (closed) return [];
+      const accepted = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: previewTrack(source) }))
+        .filter(item => item.song).slice(0, longestQueue);
+      if (!accepted.length) return [];
+      const previews = accepted.map(item => item.song);
       stop();
       emit({
         type: "queue",
-        tracks: accepted.map(({ title, artist_credit, catalog_url }) => ({ title, artist_credit, catalog_url })),
+        tracks: previews.map(({ title, artist_credit, catalog_url }) => ({ title, artist_credit, catalog_url })),
         album: album?.title
           ? { title: String(album.title), artist_credit: String(album.artist_credit ?? ""), catalog_url: https(album.catalog_url, linkHost) }
           : null,
       });
-      start(accepted);
+      start(previews);
+      return accepted.map(item => item.source);
+    },
+    // The player loop reads this same array when the current song ends.
+    enqueuePreviews(tracks) {
+      if (closed || !queue?.accepting) return null;
+      return tracks.filter((track) => {
+        const song = previewTrack(track);
+        if (!song) return false;
+        queue.tracks.push(song);
+        now.appended(song);
+        return true;
+      });
     },
     // A playlist from the listener's library: Apple Music previews and tracks Moondog made, in one queue.
     // A song is { title, artist_credit, catalog_url, preview_url }; a made track { generated: true, id, title, file }.
@@ -222,9 +238,8 @@ export async function createTerminalPreviewPlayer({
       const accepted = (Array.isArray(tracks) ? tracks : []).map((track) => (track?.generated === true
         ? { title: String(track.title ?? "").trim(), artist_credit: "", generated: true, id: String(track.id ?? ""),
           file: typeof track.file === "string" && path.isAbsolute(track.file) ? track.file : null }
-        : { title: String(track?.title ?? "").trim(), artist_credit: String(track?.artist_credit ?? "").trim(),
-          catalog_url: https(track?.catalog_url, linkHost), preview: https(track?.preview_url, previewHost) }))
-        .filter((track) => track.title && (track.generated ? track.file : track.catalog_url && track.preview)).slice(0, longestPlaylist);
+        : previewTrack(track)))
+        .filter((track) => track?.title && (!track.generated || track.file)).slice(0, longestPlaylist);
       if (!accepted.length) return;
       stop();
       emit({ type: "queue", tracks: accepted.map(({ title, artist_credit, catalog_url, generated, id }) => (generated
@@ -244,7 +259,7 @@ export async function createTerminalPreviewPlayer({
     enqueueGenerated({ id, title, file } = {}) {
       const name = String(title ?? "").trim();
       if (closed || !name || typeof file !== "string" || !path.isAbsolute(file)) return;
-      if (!queue || !queue.tracks.every((track) => track.generated)) return this.playGenerated({ id, title, file });
+      if (!queue?.accepting) return this.playGenerated({ id, title, file });
       queue.tracks.push({ title: name, artist_credit: "", generated: true, id: String(id ?? ""), file });
       now.appended({ title: name, generated: true, id: String(id ?? "") });
     },

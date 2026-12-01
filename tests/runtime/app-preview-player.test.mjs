@@ -85,3 +85,15 @@ test("replacing a queue ignores old events and preserves the current queue on in
   assert.equal(player.skip(), true, "replaying from the window makes the queue controllable again");
   assert.equal(sent.at(-1).id, second);
 });
+
+test("a confirmed batch keeps its place before a Library row added while its reply was in transit", async (t) => {
+  const { player, port, sent } = fixture(t);
+  player.play(tracks);
+  const batch = ["First pick", "Second pick"].map(title => ({ ...tracks[0], title }));
+  const receipt = player.enqueuePreviews(batch);
+  const { id, request } = sent.at(-1);
+  assert.equal(player.enqueue({ ...tracks[0], title: "Later selection" }), true);
+  port.emit("message", { data: { type: "preview-appended", id, request, result: "queued", position: 2, added: [0, 1] } });
+  assert.deepEqual(await receipt, batch);
+  assert.deepEqual(player.remaining().map(song => song.title), ["Midnight Lines", "First pick", "Second pick", "Later selection"]);
+});

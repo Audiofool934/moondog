@@ -4585,11 +4585,13 @@ function projectMusicPreview(value) {
     title: cleanOutputText(track?.title, 256, "music_preview_title"),
     artist_credit: cleanOutputText(track?.artist_credit, 256, "music_preview_artist"),
   });
+  const queued = value.result === "queued";
   const result = {
     state,
+    result: state === "not_found" ? "none" : queued ? "queued" : "playing",
     // What the listener hears: the desktop window plays whole songs where their Apple Music allows it.
     plays: value.whole_songs === true ? "whole_songs" : "30_second_previews",
-    playing_in_order: (Array.isArray(value.played) ? value.played : []).slice(0, 30).map(song),
+    [queued ? "queued_in_order" : "playing_in_order"]: (Array.isArray(value.played) ? value.played : []).slice(0, 30).map(song),
     not_found: (Array.isArray(value.not_found) ? value.not_found : []).slice(0, 6).map((wanted) => ({
       title: cleanOutputText(wanted?.title, 256, "music_preview_missing_title"),
       artist: cleanOutputText(wanted?.artist, 256, "music_preview_missing_artist"),
@@ -5316,9 +5318,10 @@ function createToolFactories(
           name: descriptor.tool_name,
           label: descriptor.label,
           description:
-            "Play Apple Music songs in the listener's player, one after another: whole songs where their Apple Music allows it, otherwise 30-second previews, as the result's plays field says. Give either tracks (up to six named recordings, in the order to play) or album (its title and artist) to play that album's songs in order. Lookup and recording checks happen inside this tool; no separate catalog search or playlist plan is needed. exclude_artists leaves out songs by those artists. Songs the listener marked Avoid never play; skipped_avoided_count says how many, so say that their Avoid kept them out. The first song starts right away and replaces the current queue. This tool cannot append to the end of an active queue. Describe only the songs in playing_in_order; do not mention songs that were left out or not found unless the listener asked for them by name.",
+            "Play or queue Apple Music songs in the listener's player. Use mode queue when asked to add songs after what is playing. It appends to the existing queue, even when paused, or starts the first song if the player is idle. Mode play (the default) starts a new queue immediately. Give tracks (up to six named recordings in order) or album (its title and artist). The tool finds the recordings and checks the listener's Avoids and exclude_artists. Report playing_in_order when playback starts or queued_in_order when songs were appended. plays says whether the player uses whole songs or 30-second previews. skipped_avoided_count says how many songs the listener's Avoid kept out. Mention missing songs when the listener named them.",
           parameters: Type.Object(
             {
+              mode: Type.Optional(Type.Union([Type.Literal("play"), Type.Literal("queue")])),
               tracks: Type.Optional(Type.Array(song, { minItems: 1, maxItems: 6 })),
               album: Type.Optional(song),
               exclude_artists: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 256 }), { maxItems: 10 })),
@@ -5328,7 +5331,7 @@ function createToolFactories(
           executionMode: "sequential",
           execute: executeDomain(
             async (_toolCallId, parameters) =>
-              application.playMusicPreview({ tracks: parameters.tracks, album: parameters.album, excludeArtists: parameters.exclude_artists }),
+              application.playMusicPreview({ tracks: parameters.tracks, album: parameters.album, excludeArtists: parameters.exclude_artists, mode: parameters.mode }),
             projectMusicPreview,
             onMusicPlayback,
             () => onMusicPlayback?.({ state: "failed" }),

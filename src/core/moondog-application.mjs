@@ -1076,6 +1076,16 @@ export class MoondogApplication {
     return result;
   }
 
+  // Library and Up next add to a running queue only. The desktop can go idle while
+  // the catalog lookup finishes, so use its acknowledgement before claiming the add.
+  async #appendCatalogTrack(track) {
+    if (this.musicPreviewPlayer.enqueuePreviews) {
+      const accepted = await this.musicPreviewPlayer.enqueuePreviews([track]);
+      return Boolean(accepted?.length);
+    }
+    return this.musicPreviewPlayer.enqueue(track);
+  }
+
   async #appendLibraryEntry({ playlistId, entryId, where } = {}) {
     const entry = this.requireLibrary().playlist(playlistId)?.entries.find((song) => song.id === entryId);
     if (!entry) return { state: "not_found" };
@@ -1112,7 +1122,7 @@ export class MoondogApplication {
     if (!this.avoidAllows(recording)) return { state: "avoided" };
     if (!matchesLibrarySong(entry, song.title, song.artists)) return { state: "not_found" };
     if (!selected()) return { state: "not_playing" };
-    if (where === "moondog") return { state: this.musicPreviewPlayer.enqueue(song.track) ? "queued" : "not_playing" };
+    if (where === "moondog") return { state: await this.#appendCatalogTrack(song.track) ? "queued" : "not_playing" };
     const result = await this.requireNetease().play({ items: [{ id: song.id }], mode: "queue", startIfIdle: false,
       allow: () => selected() && this.avoidAllows(recording) });
     if (result.skipped_avoided_count) return { state: selected() ? "avoided" : "not_playing" };
@@ -1269,8 +1279,10 @@ export class MoondogApplication {
     const song = this.#proposals.get(String(ref ?? ""));
     if (!song) return { state: "gone" };
     this.#proposals.delete(String(ref));
+    if ((song.where === "moondog" ? "apple_music" : song.where) !== this.playbackService) return { state: "not_playing" };
+    if (!this.avoidAllows({ title: song.title, artist_credit: song.artists.join(", "), artists: song.artists })) return { state: "avoided" };
     if (song.where === "moondog") {
-      if (!this.musicPreviewPlayer.enqueue(song.track)) return { state: "not_playing" };
+      if (!await this.#appendCatalogTrack(song.track)) return { state: "not_playing" };
       this.#noteSuggestions("apple_music", [{ action: "apple_music.queue.up_next", providerTrackId: song.track.catalog_id ? `apple_music:${song.track.catalog_id}` : null,
         isrc: song.track.isrc, title: song.title, artistCredit: song.track.artist_credit }]);
       return { state: "queued" };
@@ -1713,11 +1725,15 @@ export class MoondogApplication {
 
   // Plays up to six named songs, or one album, as a queue in the host's player.
   // Songs by excludeArtists (the artists a listener named as favorites) are left out.
-  async playMusicPreview({ tracks, album, excludeArtists = [] } = {}) {
+  async playMusicPreview({ tracks, album, excludeArtists = [], mode = "play" } = {}) {
     const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const excluded = (Array.isArray(excludeArtists) ? excludeArtists : []).map(fold).filter(Boolean);
     const byExcluded = (artist) => excluded.some((name) => ` ${fold(artist)} `.includes(` ${name} `));
     if (!this.musicPreviewReady()) throw new Error("Music previews are unavailable");
+    if (!["play", "queue"].includes(mode)) throw new Error("Choose play or queue for Apple Music.");
+    if (mode === "queue" && typeof this.musicPreviewPlayer.enqueuePreviews !== "function") {
+      throw Object.assign(new Error("This Apple Music player cannot append songs."), { code: "apple_music_queue_unavailable" });
+    }
     if (Boolean(album) === (Array.isArray(tracks) && tracks.length > 0)) {
       throw new Error("Give either up to six songs or one album.");
     }
@@ -1744,26 +1760,50 @@ export class MoondogApplication {
       }
       found = { kind: "tracks", played, not_found: notFound, left_out: leftOut };
     }
-    if (avoided) found.skipped_avoided_count = avoided;
+    let result = "none";
+    // The listener may set an Avoid while the catalog responds or the other players quiet down.
+    const allowedNow = (songs) => {
+      const allowed = songs.filter(track => this.avoidAllows(track));
+      avoided += songs.length - allowed.length;
+      return allowed;
+    };
+    found.played = allowedNow(found.played);
     if (found.played.length) {
-      // Songs Moondog plays end its stream, even one whose first track is still being made; the
-      // stream's own tracks also start through quietOtherPlayers("apple_music"), so it can't do this.
-      this.atmosphereStream?.stop?.("other_music");
-      await this.quietOtherPlayers("apple_music");
-      await this.musicPreviewPlayer.play(structuredClone(found.played), found.album ? { album: structuredClone(found.album) } : {});
+      let tracks = structuredClone(found.played);
+      const append = () => mode === "queue" ? this.musicPreviewPlayer.enqueuePreviews(tracks) : null;
+      let accepted = append();
+      if (accepted !== null) accepted = await accepted;
+      if (accepted === null) {
+        await this.quietOtherPlayers("apple_music");
+        // Another conversation can start the local player while the other services quiet down.
+        tracks = allowedNow(tracks);
+        accepted = tracks.length ? append() : [];
+        if (accepted !== null) accepted = await accepted;
+      }
+      if (accepted === null) {
+        this.atmosphereStream?.stop?.("other_music");
+        const started = await this.musicPreviewPlayer.play(tracks, found.album ? { album: structuredClone(found.album) } : {});
+        // Older players signal success by returning normally without a list.
+        accepted = Array.isArray(started) ? started : tracks;
+        if (accepted.length) result = "playing";
+      } else if (accepted.length) result = "queued";
+      const kept = new Set(accepted);
+      found.not_found.push(...tracks.filter((song) => !kept.has(song)).map((song) => ({ title: song.title, artist: song.artist_credit })));
+      found.played = accepted;
     }
+    if (avoided) found.skipped_avoided_count = avoided;
     // The desktop window plays whole songs where the listener's Apple Music allows it; a terminal plays previews.
     const whole = this.musicPreviewPlayer.wholeSongs?.() === true;
     const slots = this.#mixSlots(found.played.map((track) => ({ title: track.title, artist_credit: track.artist_credit })));
     // An album the listener named is theirs, every song of it.
     const albumArtists = [found.album?.artist_credit, album?.artist].filter((name) => typeof name === "string");
     if (!(found.album && (this.#listenerNamed(found.album.title, albumArtists) || this.#listenerNamed(album.title, albumArtists)))) {
-      this.#noteSuggestions("apple_music", found.played.map((track, index) => ({ action: whole ? "apple_music.play" : "apple_music.preview",
+      this.#noteSuggestions("apple_music", found.played.map((track, index) => ({ action: result === "queued" ? "apple_music.queue" : whole ? "apple_music.play" : "apple_music.preview",
         providerTrackId: track.catalog_id ? `apple_music:${track.catalog_id}` : null, isrc: track.isrc, title: track.title,
         artistCredit: track.artist_credit, mixSlot: slots[index] })));
     }
     const mix = found.played.length > 1 ? mixCounts(slots) : null;
-    return { state: found.played.length ? "resolved" : "not_found", ...found, ...(mix ? { mix } : {}), whole_songs: whole };
+    return { state: found.played.length ? "resolved" : "not_found", result, ...found, ...(mix ? { mix } : {}), whole_songs: whole };
   }
 
   musicDiscoveryReady() {

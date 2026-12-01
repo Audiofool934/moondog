@@ -189,3 +189,26 @@ test("skip while a preview is still loading moves on to the next song", async (t
     "a download the listener skipped is not reported as a failure");
   assert.deepEqual((await players.played()).map(({ bytes }) => bytes), ["audio of two"]);
 });
+
+test("appending previews keeps the terminal player process and plays existing and new songs in order", async (t) => {
+  const players = await silentPlayers(t, ["afplay"], { seconds: 30 });
+  const apple = fakeApple();
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment, fetchImpl: apple.fetchImpl, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  assert.equal(player.enqueuePreviews([song("three")]), null);
+  player.play([song("one"), song("two")]);
+  await until(async () => (await players.played()).length === 1);
+  const [{ pid }] = await players.played();
+  const added = player.enqueuePreviews([song("three"), song("unavailable", { preview_url: "https://example.com/preview" }), song("four")]);
+  assert.deepEqual(added.map(track => track.title), ["Song three", "Song four"]);
+  assert.ok(alive(pid));
+  assert.equal(player.nowPlaying().position, 1);
+  assert.deepEqual(player.remaining().map(track => track.title), ["Song one", "Song two", "Song three", "Song four"]);
+  for (const length of [2, 3, 4]) {
+    assert.equal(player.skip(), true);
+    await until(async () => (await players.played()).length === length);
+  }
+  assert.deepEqual((await players.played()).map(play => play.bytes), ["audio of one", "audio of two", "audio of three", "audio of four"]);
+  player.stop();
+  assert.equal(player.enqueuePreviews([song("five")]), null);
+});

@@ -145,10 +145,15 @@ export function createPlayerNow() {
       const list = (Array.isArray(tracks) ? tracks : []).map(entry).filter((track) => track.title);
       queue = list.length ? { tracks: list, index: 0, state: "loading" } : null;
     },
-    /** A made track queued behind the last one, as Moondog's stream does. */
-    appended(track) {
+    /** A new track, at the position the player confirmed or at the end of the queue. */
+    appended(track, position) {
       const added = entry(track);
-      if (queue && added.title) queue.tracks.push(added);
+      if (!queue || !added.title) return;
+      if (Number.isSafeInteger(position) && position >= 1 && position <= queue.tracks.length) {
+        // A later Library append can be here already when the window confirms an earlier batch.
+        queue.tracks.splice(position - 1, 0, added);
+        if (position - 1 <= queue.index) queue.index++;
+      } else queue.tracks.push(added);
     },
     /** One of the player's events: { type, position } moves it along; stopped empties it. */
     observe(event) {

@@ -239,7 +239,7 @@ const catalog = [
     state: "enabled",
     effect: "play_preview",
     description:
-      "Play 30-second Apple Music previews of named songs or one album, as a queue in the host's player.",
+      "Play or append named Apple Music songs or an album in the host's player.",
     requires_music_preview: true,
     agent_tool: {
       name: "moondog_music_preview",

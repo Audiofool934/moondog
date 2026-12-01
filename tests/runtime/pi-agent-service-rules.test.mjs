@@ -61,8 +61,8 @@ function checkRequest(context, { service, spotify, candidates }) {
     assert.match(tools.find(tool => tool.name === "moondog_music_artist_similarity").description, /selected service's playback workflow/u);
   }
   if (service === "apple_music") {
-    assert.match(prompt, /leave the queue in place/u);
-    assert.doesNotMatch(prompt, /any request to play or queue it, call moondog_music_preview/u);
+    assert.match(prompt, /mode queue for an addition behind what is playing or paused/u);
+    assert.match(tools.find(tool => tool.name === active.apple_music).description, /queued_in_order/u);
   }
 }
 

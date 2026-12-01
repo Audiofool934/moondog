@@ -124,6 +124,9 @@ The runtime also builds the playback instructions from the tools available for t
 When the listener switches services during a reply, the next model request gets the new tools and their instructions together.
 A connected Spotify account still offers its library and playlist tools when another service plays the music.
 An Apple Music or NetEase session with no Spotify connection omits the Spotify instructions.
+Apple Music appends a conversational queue request after the existing selection, including when it is paused.
+An idle local player starts the selection.
+The desktop confirms the addition before the host reports which recordings entered the queue.
 
 ## What the layers cannot know
 

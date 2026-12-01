@@ -38,6 +38,22 @@ const catalog = {
     artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } }),
 };
 
+test("adding a catalog song from the Library waits for the active player to confirm it", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const receipt = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const preview = { ...ownPlayer(), enqueue() { throw new Error("A catalog add must use the acknowledgement."); },
+    enqueuePreviews(tracks) { requested.resolve(tracks); return receipt.promise; } };
+  const app = new MoondogApplication({ libraryStore, musicCatalog: catalog, playbackService: "apple_music", musicPreviewPlayer: preview });
+  t.after(() => app.close());
+  const { id } = libraryStore.savePlaylist({ name: "Fictional list", entries: [{ title: "First", artist: "Moon Band" }] });
+  const entryId = libraryStore.playlist(id).entries[0].id;
+  const added = app.queueLibraryEntry({ playlistId: id, entryId, where: "moondog" });
+  assert.equal((await requested.promise)[0].title, "First");
+  receipt.resolve(null);
+  assert.deepEqual(await added, { state: "not_playing" });
+});
+
 test("Library row requests append in click order across catalog lookups, preserve Avoids and leave the listener's own picks out of the ledger", async (t) => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const player = createPlayerNow();

@@ -6,6 +6,8 @@ const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3
 
 export function createWindowPreviewPlayer(port) {
   const listeners = new Set();
+  const pendingAppends = new Map();
+  let nextAppend = 0;
   let sequence = 0;
   let queueId = null;
   let active = false;
@@ -39,6 +41,11 @@ export function createWindowPreviewPlayer(port) {
   // Whether the window plays whole songs through MusicKit, as its last check found; until then, previews.
   let wholeSongs = false;
   const receive = ({ data }) => {
+    if (data?.type === "preview-appended") {
+      const pending = pendingAppends.get(data.request);
+      if (pending && pending.queueId === data.id) pending.resolve(data);
+      return;
+    }
     if (data?.type === "whole-songs") { wholeSongs = data.canPlay === true; return; }
     if (closed || queueId === null || data?.type !== "preview-event" || data.id !== queueId) return;
     const event = data.event;
@@ -63,28 +70,58 @@ export function createWindowPreviewPlayer(port) {
     return true;
   };
 
+  // The final song can end while the window's stopped event is still in transit.
+  // Let the window confirm the batch before reporting an append or starting an idle player.
+  async function appendPreviews(tracks, expectedQueue) {
+    const items = tracks.map(source => ({ source, song: playable(source) })).filter(item => item.song && !item.song.generated);
+    if (!items.length) return [];
+    const request = ++nextAppend;
+    const pending = Promise.withResolvers();
+    pendingAppends.set(request, { ...pending, queueId: expectedQueue });
+    const timer = setTimeout(() => pending.reject(Object.assign(new Error("The player did not confirm the addition. Check the queue before trying again."),
+      { code: "apple_music_queue_unconfirmed" })), 5000);
+    try {
+      port.postMessage({ type: "preview-enqueue", request, id: expectedQueue, tracks: items.map(item => item.song) });
+      const answer = await pending.promise;
+      if (answer.result === "queued" && Array.isArray(answer.added) && Number.isSafeInteger(answer.position) && answer.position > 0) {
+        const accepted = items.filter((_, index) => answer.added.includes(index));
+        if (queueId === expectedQueue && accepted.length) {
+          catalog = true;
+          accepted.forEach((item, index) => now.appended(item.song, answer.position + index));
+        }
+        return accepted.map(item => item.source);
+      }
+      if (answer.result === "idle" && queueId === expectedQueue) {
+        active = false;
+        now.clear();
+        return null;
+      }
+      throw Object.assign(new Error("The Apple Music queue changed before the songs could be added."), { code: "apple_music_queue_changed" });
+    } finally {
+      clearTimeout(timer);
+      pendingAppends.delete(request);
+    }
+  }
+
   return {
     play(tracks, { album } = {}) {
-      if (closed) return;
-      const accepted = (Array.isArray(tracks) ? tracks : []).map((track) => ({
-        title: String(track?.title ?? "").trim(),
-        artist_credit: String(track?.artist_credit ?? "").trim(),
-        preview_url: https(track?.preview_url, "audio-ssl.itunes.apple.com"),
-        catalog_url: https(track?.catalog_url, "music.apple.com"),
-        artwork_url: track?.artwork_url,
-      })).filter((track) => track.title && track.preview_url && track.catalog_url).slice(0, 30);
-      if (!accepted.length) return;
+      if (closed) return [];
+      const accepted = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) }))
+        .filter(item => item.song && !item.song.generated).slice(0, 30);
+      if (!accepted.length) return [];
+      const previews = accepted.map(item => item.song);
       queueId = ++sequence;
       active = true;
       catalog = true;
-      now.queued(accepted);
+      now.queued(previews);
       port.postMessage({
-        type: "preview", id: queueId, tracks: accepted,
+        type: "preview", id: queueId, tracks: previews,
         album: album?.title ? {
           title: String(album.title), artist_credit: String(album.artist_credit ?? ""),
           catalog_url: https(album.catalog_url, "music.apple.com"), artwork_url: album.artwork_url,
         } : null,
       });
+      return accepted.map(item => item.source);
     },
     // A playlist from the listener's library: Apple Music songs and tracks Moondog made, in one queue. The
     // window plays whole songs through MusicKit and the made tracks itself, one after another.
@@ -130,6 +167,11 @@ export function createWindowPreviewPlayer(port) {
       port.postMessage({ type: "preview-enqueue", id: queueId, track: wire });
       return true;
     },
+    // null means there is no queue to append to. Otherwise return the songs that joined it.
+    enqueuePreviews(tracks) {
+      if (closed) return [];
+      return active && queueId !== null ? appendPreviews(tracks, queueId) : null;
+    },
     skip() {
       if (!active || closed) return false;
       port.postMessage({ type: "preview-control", action: "skip", id: queueId });
@@ -151,6 +193,7 @@ export function createWindowPreviewPlayer(port) {
       if (closed) return;
       stop();
       closed = true;
+      for (const pending of pendingAppends.values()) pending.resolve({ result: "closed" });
       listeners.clear();
       port.removeListener("message", receive);
     },

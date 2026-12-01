@@ -2729,7 +2729,10 @@ function receive({ data }) {
     offered.splice(0, Math.max(0, offered.length - 20));
     renderInspector();
   }
-  if (data.type === "up-next-queued" && ["failed", "not_found", "not_playing"].includes(data.state)) notice(t("noticeAddToUpNextFailed"));
+  if (data.type === "up-next-queued") {
+    if (data.state === "avoided") notice(t("libraryQueueAvoided"));
+    else if (["failed", "not_found", "not_playing"].includes(data.state)) notice(t("noticeAddToUpNextFailed"));
+  }
   if (data.type === "library") {
     state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
     // A message's @ names are drawn from the library, which comes after the conversation at launch.

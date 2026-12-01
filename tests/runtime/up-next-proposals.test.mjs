@@ -54,3 +54,21 @@ test("when Up next runs low on NetEase, the host's picks found there are offered
 
   assert.deepEqual(await runtime.proposeNextSongs({ playing: { title: "晴天", artists: ["周杰伦"] }, where: "spotify" }), [], "only the chosen service is asked for");
 });
+
+test("an offered recording respects a new Avoid and a change of player before the listener clicks", async t => {
+  const sent = [];
+  const app = new MoondogApplication({ playbackService: "apple_music",
+    musicCatalog: { findPreview: async ({ title, artist }) => ({ state: "resolved", track: { title, artist_credit: artist } }) },
+    musicPreviewPlayer: { enqueue: track => { sent.push(track.title); return true; } } });
+  t.after(() => app.close());
+  let allowed = true;
+  app.avoidAllows = () => allowed;
+  const [first, second] = await app.upNextProposals({ where: "moondog", playing: { title: "River" } },
+    { choose: async () => [{ title: "Old Light", artist: "Ferry Band" }, { title: "Low Hill", artist: "Ferry Band" }] });
+  allowed = false;
+  assert.deepEqual(await app.queueUpNextProposal(first.ref), { state: "avoided" });
+  allowed = true;
+  await app.selectPlaybackService("spotify", { strict: false });
+  assert.deepEqual(await app.queueUpNextProposal(second.ref), { state: "not_playing" });
+  assert.deepEqual(sent, []);
+});
