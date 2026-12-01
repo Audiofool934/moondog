@@ -10,7 +10,7 @@ import {
 } from "./listener-corrections.mjs";
 import { projectListeningProfile } from "./listening-profile-projection.mjs";
 import {
-  listeningFamiliarity, markMoondogStartedPlays, mixSlot, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
+  listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
 } from "./moondog-suggestions.mjs";
 import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-store.mjs";
 
@@ -1861,11 +1861,11 @@ export class ListeningHistoryStore {
   }
 
   #suggestionsForMatching() {
-    return this.#database.prepare(`SELECT suggestion_id, provider_track_id, isrc, track_key, release_key, title, artist_credit,
+    return this.#database.prepare(`SELECT suggestion_id, action, provider_track_id, isrc, track_key, release_key, title, artist_credit,
       requested_at FROM moondog_suggestions ORDER BY requested_at, suggestion_id`).all();
   }
 
-  /** Records what Moondog itself queued or played. Only accepted host writes belong here. */
+  /** Records songs Moondog saved in a playlist, queued or played, from accepted host writes. */
   recordMoondogSuggestions({ entries } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!Array.isArray(entries) || entries.length > 50) throw new TypeError("Moondog suggestions are invalid");
@@ -1908,7 +1908,8 @@ export class ListeningHistoryStore {
     const from = new Date(observedMs - SUGGESTION_WINDOW.afterMs).toISOString();
     const to = new Date(observedMs + SUGGESTION_WINDOW.beforeMs).toISOString();
     const candidates = this.#database.prepare(`SELECT suggestion_id, provider_track_id, isrc, track_key, release_key, title, artist_credit,
-      requested_at FROM moondog_suggestions WHERE requested_at BETWEEN ? AND ? ORDER BY requested_at DESC, suggestion_id`).all(from, to);
+      requested_at FROM moondog_suggestions WHERE requested_at BETWEEN ? AND ? AND action <> ?
+      ORDER BY requested_at DESC, suggestion_id`).all(from, to, PLAYLIST_SAVE_ACTION);
     const match = candidates.find((suggestion) => suggestionIdentities(suggestion).some((identity) => identities.has(identity)));
     if (!match) return { recorded: false };
     const inserted = this.#database.prepare(`INSERT OR IGNORE INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)
@@ -1933,7 +1934,9 @@ export class ListeningHistoryStore {
       }
     }
     const outcomes = new Map();
-    for (const row of this.#database.prepare("SELECT suggestion_id, outcome FROM moondog_suggestion_outcomes").all()) {
+    // Older readers could attach a playback outcome to a playlist save.
+    for (const row of this.#database.prepare(`SELECT suggestion_id, outcome FROM moondog_suggestion_outcomes
+      JOIN moondog_suggestions USING (suggestion_id) WHERE action <> ?`).all(PLAYLIST_SAVE_ACTION)) {
       outcomes.set(row.suggestion_id, [...(outcomes.get(row.suggestion_id) ?? []), row.outcome]);
     }
     return tracks.map((track) => {
@@ -2258,8 +2261,8 @@ export class ListeningHistoryStore {
       .get(subjectId.toLowerCase()).latest;
     const latestMs = Date.parse(latest ?? "");
     const suggestions = Number.isFinite(latestMs) ? this.#database.prepare(`SELECT suggestion_id, provider_track_id, isrc, track_key,
-      release_key, title, artist_credit, requested_at FROM moondog_suggestions WHERE requested_at <= ? ORDER BY suggestion_id`)
-      .all(new Date(latestMs + SUGGESTION_WINDOW.beforeMs).toISOString()) : [];
+      release_key, title, artist_credit, requested_at FROM moondog_suggestions WHERE requested_at <= ? AND action <> ? ORDER BY suggestion_id`)
+      .all(new Date(latestMs + SUGGESTION_WINDOW.beforeMs).toISOString(), PLAYLIST_SAVE_ACTION) : [];
     if (suggestions.length) digest.update("moondog_suggestions\0").update(JSON.stringify(suggestions));
     return digest.digest("hex");
   }

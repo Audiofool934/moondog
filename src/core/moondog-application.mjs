@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { compactListenerProfile, readListenerProfile } from "../profile/listener-profile-build.mjs";
-import { mixCounts, songKeys } from "../profile/moondog-suggestions.mjs";
+import { mixCounts, PLAYLIST_SAVE_ACTION, songKeys } from "../profile/moondog-suggestions.mjs";
 import { ARTIST_CREDIT_SEPARATORS } from "./listener-avoids.mjs";
 import { foldedWords, normalizedTrackTitle, textNamesSong } from "./track-title.mjs";
 import { acceptableRecordTitle, compileTaste, tasteSources } from "../profile/taste-compiler.mjs";
@@ -4016,7 +4016,7 @@ export class MoondogApplication {
       ...(uris.has(track.track_ref_id) ? { refs: { spotify_uri: uris.get(track.track_ref_id), spotify_title: track.title, spotify_credit: track.artist_credit } } : {}),
     })) });
     // Moondog chose these songs, so they go in the ledger under the service the listener plays them on.
-    this.#noteSuggestions(toSpotify ? "spotify" : this.playbackService, kept.map((track) => ({ action: "playlist.write",
+    this.#noteSuggestions(toSpotify ? "spotify" : this.playbackService, kept.map((track) => ({ action: PLAYLIST_SAVE_ACTION,
       ...(uris.has(track.track_ref_id) ? { providerTrackId: uris.get(track.track_ref_id) } : {}), title: track.title, artistCredit: track.artist_credit })));
     // The plan is a playlist now, so a cancelled prompt does not bring it back as pending.
     if (this.pendingPlaylistPromptTransaction) this.pendingPlaylistPromptTransaction.externalized = true;

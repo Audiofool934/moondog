@@ -12,6 +12,9 @@ const DAY_MS = 86_400_000;
 // match runs whenever the profile is read, so a later history import is matched the same way.
 export const SUGGESTION_WINDOW = Object.freeze({ beforeMs: 60_000, afterMs: 6 * HOUR_MS });
 
+// Saving a curated playlist records a suggestion but starts no playback.
+export const PLAYLIST_SAVE_ACTION = "playlist.write";
+
 export const SUGGESTION_SERVICES = Object.freeze(["spotify", "netease", "apple_music"]);
 
 // A track Moondog made on this Mac (src/integrations/stable-audio). It has no artist, so no song
@@ -133,7 +136,7 @@ export function markMoondogStartedPlays(eventRows, suggestions) {
     if (!matches.length) return row;
     const playedMs = Date.parse(row.event?.occurred_at);
     if (!Number.isFinite(playedMs)) return row;
-    const started = matches.find((entry) =>
+    const started = matches.find((entry) => entry.action !== PLAYLIST_SAVE_ACTION &&
       playedMs >= entry.requestedMs - SUGGESTION_WINDOW.beforeMs && playedMs <= entry.requestedMs + SUGGESTION_WINDOW.afterMs);
     if (started) return { ...row, moondog_suggestion_id: started.suggestion_id };
     for (const entry of matches) if (playedMs > entry.requestedMs + SUGGESTION_WINDOW.afterMs) adopted.add(entry.suggestion_id);

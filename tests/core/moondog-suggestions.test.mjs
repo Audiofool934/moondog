@@ -100,6 +100,59 @@ test("a queued song that comes back through the recent-play sync is Moondog's, a
   }
 });
 
+test("saving a local playlist keeps its suggestions without claiming independent plays or outcomes", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-saved-suggestion-"));
+  const databasePath = path.join(directory, "history.sqlite");
+  let store = await openListeningHistoryStore({ databasePath });
+  t.after(async () => { store.close(); await rm(directory, { recursive: true, force: true }); });
+  const track = { track_ref_id: "22222222-2222-4222-8222-222222222222", title: "Ferry in Daylight", artist_credit: "Hollow Brass" };
+  const savedAt = "2026-11-28T12:00:00.000Z";
+  const app = new MoondogApplication({ domainServices: createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId }),
+    libraryStore: await openLibraryStore({ databasePath: ":memory:" }), playbackService: "spotify", now: () => Date.parse(savedAt) });
+  try {
+    app.pendingSpotifyPlaylist = { plan: { tracks: [track] }, trustedTracks: [track] };
+    const saved = await app.savePlaylistPlan({ name: "Walk to the ferry", pending: true });
+    assert.equal(saved.playlist.track_count, 1);
+  } finally { app.close(); }
+
+  // This older database already attributed a playback completion to its playlist save.
+  const { DatabaseSync } = await import("node:sqlite");
+  const previous = new DatabaseSync(databasePath);
+  try {
+    const save = previous.prepare("SELECT suggestion_id FROM moondog_suggestions WHERE action = 'playlist.write'").get();
+    previous.prepare("INSERT INTO moondog_suggestion_outcomes VALUES (?, 'completed', 180000, ?)").run(save.suggestion_id, "2026-11-28T12:08:00.000Z");
+  } finally { previous.close(); }
+  store = await openListeningHistoryStore({ databasePath });
+  const own = { title: track.title, artists: [track.artist_credit] };
+  const outcome = (at) => store.recordSuggestionOutcome({ service: "spotify", ...own, outcome: "completed", heardMs: 180_000, at });
+  const suggestion = () => store.moondogSuggestionHistory({ subjectId, tracks: [own] })[0];
+  syncPlays(store, ["12:10", "12:20", "12:30"].map(time => ["ferry", track.title, track.artist_credit, "2026-11-28T" + time + ":00.000Z"]));
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const dossier = listenerProfileDossier(domain.getProfileBuildContext().input);
+  assert.deepEqual(dossier.lifetime_artists.map(row => [row.name, row.play_count]), [["Hollow Brass", 3]]);
+  assert.deepEqual(dossier.recent_artists.map(row => [row.name, row.play_count]), [["Hollow Brass", 3]]);
+  assert.equal(dossier.played_from_moondog, undefined);
+  assert.equal(store.recentAttention({ subjectId, now: Date.parse("2026-11-29T12:00:00Z") }).plays, 3);
+  assert.deepEqual(outcome("2026-11-28T12:31:00.000Z"), { recorded: false });
+  assert.deepEqual(suggestion(), { times: 1, last_suggested_at: "2026-11-28", adopted: false });
+  const evidence = store.profileEvidenceRevision({ subjectId });
+  store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "playlist.write", title: "Spare Sail",
+    artistCredit: "Five Reeds", requestedAt: savedAt }] });
+  assert.equal(store.profileEvidenceRevision({ subjectId }), evidence);
+  syncPlays(store, [["ferry", track.title, track.artist_credit, "2026-11-29T08:00:00.000Z"]]);
+  assert.equal(suggestion().adopted, true);
+
+  // A real queue can claim a play and completion even with a newer save of the same song.
+  store.recordMoondogSuggestions({ entries: [
+    queued(track.title, track.artist_credit, "ferry", "2026-11-28T14:00:00.000Z"),
+    { ...queued(track.title, track.artist_credit, "ferry", "2026-11-28T14:01:00.000Z"), action: "playlist.write" },
+  ] });
+  syncPlays(store, [["ferry", track.title, track.artist_credit, "2026-11-28T14:05:00.000Z"]]);
+  assert.equal(listenerProfileDossier(domain.getProfileBuildContext().input).played_from_moondog.plays, 1);
+  assert.equal(outcome("2026-11-28T14:05:00.000Z").recorded, true);
+  assert.deepEqual(suggestion().outcomes, { completed: 1, skipped: 0, partial: 0 });
+});
+
 test("the mix places songs by the listener's own plays, remasters included", async () => {
   const store = await openEphemeralListeningHistoryStore();
   try {
@@ -164,8 +217,8 @@ test("an artist whose name holds a separator is one artist for the mix and the l
     assert.deepEqual(store.listeningMix({ subjectId, tracks: artists.map(([title, artist]) => ({ title, artist_credit: artist })) }),
       ["familiar", "familiar", "familiar", "familiar"]);
     assert.deepEqual(store.listeningMix({ subjectId, tracks: [{ title: "Thunder Road", artist_credit: "AC/DC, Guest Singer" }] }), ["familiar"]);
-    // A credit-only suggestion still matches its plays by song.
-    store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "playlist.write", title: "Thunder Road",
+    // A credit-only queue entry still matches its plays by song.
+    store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "queue.add", title: "Thunder Road",
       artistCredit: "AC/DC", requestedAt: "2026-07-10T10:00:00.000Z" }] });
     syncPlays(store, [["sepOther", "Thunder Road - 2003 Remaster", "AC/DC", "2026-07-10T10:30:00.000Z"]]);
     const catalog = store.profileCatalog({ subjectId });
