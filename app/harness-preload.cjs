@@ -27,7 +27,8 @@ const handsOn = process.env.MOONDOG_HARNESS_SHOW === "1";
 window.moondogApp = { platform: process.env.MOONDOG_HARNESS_PLATFORM || process.platform,
   pathForFile: () => null, onCommand() {}, setLanguage() {}, setBusy() {}, setPlayback() {},
   showMenu: handsOn ? (items, at) => ipcRenderer.invoke("harness-menu", { items, ...(at ?? {}) }) : async () => null,
-  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null, version: async () => "0.2.0-beta.1" };
+  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null,
+  exportPlaylistFiles: async () => {}, version: async () => "0.2.0-beta.1" };
 // A newer Moondog, as the main process reports one; the states below push it.
 const updateListeners = [];
 const setUpdate = (update) => updateListeners.forEach((listener) => listener(update));

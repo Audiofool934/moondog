@@ -1,6 +1,14 @@
 // Screen text in Simplified Chinese.
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Write a playlist to disk": "将歌单导出为本地文件",
+  "Use /library export-files <destination folder>.": "请使用 /library export-files <目标文件夹>。",
+  "Choose a playlist to export": "选择要导出的歌单",
+  "Writing playlist files…": "正在写入歌单文件…",
+  "Exported {name}.": "已导出{name}。",
+  "Entries {entries} · songs with links {linked} · made tracks with audio {copied}": "共 {entries} 项 · 有链接的歌曲 {linked} 首 · 有音频的 Moondog 创作 {copied} 首",
+  "Missing audio {missing} · songs without links {unlinked}": "音频缺失 {missing} 首 · 无链接歌曲 {unlinked} 首",
+  "Write a playlist to disk with `/library export-files <destination folder>`.": "用 `/library export-files <目标文件夹>` 将歌单导出为本地文件。",
   "Song details or playlist artwork will be updated.": "将更新歌曲信息或歌单封面。",
   "Updated song details or playlist artwork.": "已更新歌曲信息或歌单封面。",
   "Refresh a linked playlist": "从来源刷新歌单",

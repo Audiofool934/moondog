@@ -108,7 +108,9 @@ The product should feel useful before a model or music-service connection is req
   Saved and Spotify's Liked Songs stay separate.
 - [x] Bring an imported playlist up to date from its link in the desktop Library or with `/library refresh`.
   The listener previews the change, and a partial read can only add songs.
-- [ ] Export a playlist to the Music app, or as an open file (M3U and JSON with the made tracks' audio).
+- [x] Export a playlist as open files in the desktop Library and terminal.
+  Each export includes a UTF-8 M3U8, ordered JSON, and available WAV files for tracks made in Moondog.
+- [ ] Export a playlist directly to the Music app.
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
 - [x] Ground a message from an open playlist in that playlist and keep it in the listener's current conversation.
 

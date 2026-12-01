@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { resolve, sep } from "node:path";
 import { LOCALES, N_, intlLocale, liveScreenTranslator, normalizeLocale, translator } from "../../i18n/index.mjs";
 import {
   CombinedAutocompleteProvider,
@@ -1077,26 +1078,43 @@ export async function runMoondogTui({
     generationFooter(status);
   };
 
+  const playlistServices = { spotify: "Spotify", apple_music: "Apple Music", netease: "NetEase Music", qq_music: "QQ Music" };
+  const libraryPlaylistChoices = (folders, playlists) => {
+    const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+    const locations = new Set();
+    const duplicates = new Set();
+    const items = playlists.map((playlist) => {
+      const path = [];
+      for (let folder = folderById.get(playlist.folderId); folder; folder = folderById.get(folder.parentId)) path.unshift(folder.name);
+      const folder = path.join(" / ");
+      const label = playlist.saved ? tr("Saved") : playlist.name;
+      const service = playlistServices[playlist.origin];
+      const location = JSON.stringify([label.toLowerCase(), folder.toLowerCase(), service]);
+      if (locations.has(location)) duplicates.add(location);
+      locations.add(location);
+      return { value: playlist.id, label, folder, service, location, count: playlist.count };
+    });
+    return items.map(({ value, label, folder, service, location, count }) => ({
+      value, label, folder, description: [duplicates.has(location) && value, folder, service, tr.n(count, "{count} song", "{count} songs")].filter(Boolean).join(" · "),
+    }));
+  };
+  const currentPlaylistChoice = (choices) => libraryLocation?.session === sessionId()
+    ? choices.find((choice) => choice.value === libraryLocation.ref) : undefined;
   const browseLibrary = async (group, query) => {
     const title = group === "albums" ? tr("Browse albums") : group === "artists" ? tr("Browse artists") : tr("Browse playlists");
     const songCount = (count) => tr.n(count, "{count} song", "{count} songs");
     let playlists;
     if (group === "playlists") {
       const tree = application.libraryView();
-      const folders = new Map(tree.folders.map((folder) => [folder.id, folder]));
       const matches = matchLibraryNames(query);
-      playlists = tree.playlists.map((playlist) => {
-        const path = [];
-        for (let folder = folders.get(playlist.folderId); folder; folder = folders.get(folder.parentId)) path.unshift(folder.name);
-        return { ...playlist, name: playlist.saved ? tr("Saved") : playlist.name, folder: path.join(" / ") };
-      }).filter((playlist) => matches(playlist.name, playlist.folder));
+      playlists = libraryPlaylistChoices(tree.folders, tree.playlists).filter((item) => matches(item.label, item.folder));
     }
     let offset = 0;
     for (;;) {
       const page = playlists ? { playlists: playlists.slice(offset, offset + 20), total: playlists.length }
         : application.findLibraryShelves(group, query, offset);
-      const items = page[group].map((item) => ({
-        value: item.id, label: item.name, description: [item.artist, item.folder, songCount(item.count)].filter(Boolean).join(" · "),
+      const items = playlists ? page.playlists : page[group].map((item) => ({
+        value: item.id, label: item.name, description: [item.artist, songCount(item.count)].filter(Boolean).join(" · "),
       }));
       if (!items.length) { setFooter(tr("No matching library items. Save songs or try a different search.")); return; }
       const end = offset + items.length;
@@ -1120,8 +1138,6 @@ export async function runMoondogTui({
 
   const refreshLinkedPlaylist = async (query) => {
     const { folders, playlists } = application.libraryView();
-    const folderById = new Map(folders.map((folder) => [folder.id, folder]));
-    const services = { spotify: "Spotify", apple_music: "Apple Music", netease: "NetEase Music", qq_music: "QQ Music" };
     const matchesName = matchLibraryNames(query);
     const matches = playlists.filter((playlist) => playlist.linked && matchesName(playlist.name));
     if (!matches.length) {
@@ -1129,24 +1145,10 @@ export async function runMoondogTui({
       setFooter(tr("Ready."));
       return;
     }
-    const locationKey = (playlist) => JSON.stringify([playlist.folderId, playlist.origin, playlist.name.toLowerCase()]);
-    const locations = new Set();
-    const duplicates = new Set();
-    for (const playlist of matches) {
-      const key = locationKey(playlist);
-      if (locations.has(key)) duplicates.add(key);
-      locations.add(key);
-    }
-    const choices = matches.map((playlist) => {
-      const path = [];
-      for (let folder = folderById.get(playlist.folderId); folder; folder = folderById.get(folder.parentId)) path.unshift(folder.name);
-      const details = [duplicates.has(locationKey(playlist)) && playlist.id.slice(0, 8), path.join(" / "),
-        services[playlist.origin], tr.n(playlist.count, "{count} song", "{count} songs")];
-      return { value: playlist.id, label: playlist.name, description: details.filter(Boolean).join(" · ") };
-    });
+    const choices = libraryPlaylistChoices(folders, matches);
     const title = tr("Choose a linked playlist");
     setFooter(title);
-    const current = !query && libraryLocation?.session === sessionId() ? choices.find((choice) => choice.value === libraryLocation.ref) : undefined;
+    const current = query ? undefined : currentPlaylistChoice(choices);
     const selected = current ?? (query && choices.length === 1 ? choices[0] : await choose(choices, undefined, title));
     if (!selected || cleanedUp) { setFooter(tr("Cancelled.")); return; }
     setFooter(tr("Reading the playlist…"));
@@ -1154,7 +1156,7 @@ export async function runMoondogTui({
     if (cleanedUp) return;
     localCommandController?.signal.throwIfAborted();
     const name = safeInlineText(preview.playlist.name);
-    const source = services[preview.provider] ?? preview.provider;
+    const source = playlistServices[preview.provider] ?? preview.provider;
     const summary = tr("Add {added} · remove {removed}", { added: tr.number(preview.added), removed: tr.number(preview.removed) });
     const order = preview.reordered ? tr("Existing songs will change order.") : tr("Existing songs will keep their order.");
     const detailsOnly = preview.changed && !preview.added && !preview.removed && !preview.reordered;
@@ -1186,6 +1188,35 @@ export async function runMoondogTui({
     setFooter(tr("Refreshed {name}.", { name: updatedName }), success);
   };
 
+  const exportLibraryFiles = async (destination) => {
+    let folder = destination;
+    if (/^["']/u.test(folder)) {
+      const parts = parseTuiArguments(folder);
+      folder = parts.length === 1 ? parts[0] : "";
+    }
+    if (!folder) throw new Error(tr("Use /library export-files <destination folder>."));
+    const fromHome = folder === "~" || folder.startsWith("~/") || folder.startsWith("~" + sep);
+    const directory = resolve(fromHome ? home + folder.slice(1) : folder);
+    const { folders, playlists } = application.libraryView();
+    const choices = libraryPlaylistChoices(folders, playlists);
+    const selected = currentPlaylistChoice(choices) ?? await choose(choices, undefined, tr("Choose a playlist to export"));
+    if (!selected || cleanedUp) { setFooter(tr("Cancelled.")); return; }
+    const signal = localCommandController?.signal;
+    signal?.throwIfAborted();
+    setFooter(tr("Writing playlist files…"));
+    const result = await application.exportLibraryFiles({ playlistId: selected.value, directory, savedName: tr("Saved") }, { signal });
+    if (cleanedUp) return;
+    const receipt = tr("Exported {name}.", { name: safeInlineText(selected.label) });
+    const counts = tr("Entries {entries} · songs with links {linked} · made tracks with audio {copied}", {
+      entries: tr.number(result.entries), linked: tr.number(result.catalogLinked), copied: tr.number(result.madeCopied),
+    });
+    const unavailable = result.missingAudio || result.unlinkedSongs ? tr("Missing audio {missing} · songs without links {unlinked}", {
+      missing: tr.number(result.missingAudio), unlinked: tr.number(result.unlinkedSongs),
+    }) : "";
+    addMoondogMessage([receipt, new Text(sanitizeTerminalText(result.directory), 1, 0), [counts, unavailable].filter(Boolean).join("\n\n")]);
+    setFooter(tr("Ready."), success);
+  };
+
   // /library lists Saved and the listener's folders and playlists, plays one by name, or keeps the song
   // playing now, in Saved or in a playlist by name (made when there is none). The window shares this library.
   const manageLibrary = async (args) => {
@@ -1200,6 +1231,7 @@ export async function runMoondogTui({
       return;
     }
     if (action === "refresh") return refreshLinkedPlaylist(words);
+    if (action === "export-files") return exportLibraryFiles(rest[0] ?? "");
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");
@@ -1219,6 +1251,7 @@ export async function runMoondogTui({
       walk(null, 0);
       lines.push("", "`/library albums` · `/library artists` · `/library playlists`");
       lines.push("", tr("Read a linked playlist again with `/library refresh [name]`."));
+      lines.push("", tr("Write a playlist to disk with `/library export-files <destination folder>`."));
       addMoondogMessage(`${lines.join("\n")}\n\n${tr("Play one with `/library play <name>`, or keep the song playing now with `/library save`.")}`);
       return;
     }
@@ -2974,12 +3007,13 @@ export async function runMoondogTui({
       try {
         if (!["home", "theme", "art", "motion", "model", "service", "resume", "rewind", "branch", "new", "taste", "profile", "import"].includes(command)) enterConversation();
         if (command !== "auth") editor.addToHistory(value);
-        localCommandController = ["web", "lyrics", "model", "update", "profile"].includes(command) || (command === "library" && args[0] === "refresh") ? new AbortController() : null;
+        localCommandController = ["web", "lyrics", "model", "update", "profile"].includes(command) || (command === "library" && ["refresh", "export-files"].includes(args[0])) ? new AbortController() : null;
         const controller = localCommandController;
         setBusy(true, controller ? () => controller.abort() : null);
         setFooter(`/${command}...`);
         const argumentText = value.slice(1).trim().slice(rawCommand.length).trim();
         const parsedArgs = command === "import" ? argumentText ? [argumentText] : []
+          : command === "library" && args[0] === "export-files" ? [args[0], argumentText.slice(args[0].length).trimStart()]
           : ["profile", "spotify", "web", "generation"].includes(command)
           ? parseTuiArguments(argumentText)
           : args;
@@ -2990,7 +3024,7 @@ export async function runMoondogTui({
         const cancelled = localCommandController?.signal.aborted;
         // Ctrl+C during a sign-in is the listener's choice, not a failure.
         const signInCancelled = !cancelled && ["auth_login_cancelled", "spotify_auth_aborted"].includes(error?.code);
-        addMoondogMessage(signInCancelled ? tr("Sign-in cancelled.") : cancelled ? command === "web" ? tr("Stopped the lookup.") : command === "model" ? tr("Stopped the catalog check. Model unchanged.") : command === "update" ? tr("Stopped the update check. No update installed.") : command === "profile" ? tr("Stopped the profile build. Saved progress and your previous reading are kept. Use /profile build to continue.") : tr("Stopped the lyric sync.") : tr("That didn't work: {error}", { error: error.message }));
+        addMoondogMessage(signInCancelled ? tr("Sign-in cancelled.") : cancelled ? command === "library" ? tr("Cancelled.") : command === "web" ? tr("Stopped the lookup.") : command === "model" ? tr("Stopped the catalog check. Model unchanged.") : command === "update" ? tr("Stopped the update check. No update installed.") : command === "profile" ? tr("Stopped the profile build. Saved progress and your previous reading are kept. Use /profile build to continue.") : tr("Stopped the lyric sync.") : tr("That didn't work: {error}", { error: error.message }));
         setFooter(cancelled || signInCancelled ? tr("Cancelled.") : tr("/{command} didn't work.", { command }), cancelled || signInCancelled ? dim : failure);
       } finally {
         localCommandController = null;

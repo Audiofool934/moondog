@@ -2920,6 +2920,58 @@ test("a model asked for in words takes over after the reply, before a message qu
   await running;
 });
 
+test("playlist file export uses the open copy or a cancellable picker and keeps the destination intact", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [], { configured: false });
+  const { application, terminal } = fixture;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  const late = library.saveFolder({ name: "Late room" });
+  library.savePlaylist({ name: "Staples" });
+  const copy = library.savePlaylist({ name: "Staples", folderId: late.id,
+    entries: [{ title: "Midnight Lines", artist: "Mara Vale", album: "Passages" }] });
+  const destination = path.resolve("Fictional  O'Brien");
+  const written = path.join(destination, "Moondog - Sleeve [1]");
+  const calls = [];
+  application.exportLibraryFiles = async (request, { signal }) => {
+    assert.ok(signal instanceof AbortSignal);
+    calls.push(request);
+    return { directory: written, entries: 4, catalogLinked: 1, madeCopied: 1, missingAudio: 1, unlinkedSongs: 1 };
+  };
+  await fixture.launch();
+  await fixture.submit("/library export-files", "Use /library export-files");
+  await fixture.submit("/library export-files Fictional  O'Brien", "Choose a playlist to export");
+  await fixture.outputIncludes("Late room");
+  terminal.send("\x1b");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(calls, []);
+
+  await fixture.submit("/library playlists Staples", "Browse playlists");
+  await fixture.submit("Late room", "Ask about this music");
+  await fixture.submit(`/library export-files "Fictional  O'Brien"`, "Exported Staples.");
+  await fixture.outputIncludes("Moondog - Sleeve [1]");
+  await fixture.outputIncludes("Entries 4 · songs with links 1 · made tracks with audio 1");
+  await fixture.outputIncludes("Missing audio 1 · songs without links 1");
+  assert.deepEqual(calls, [{ playlistId: copy.id, directory: destination, savedName: "Saved" }]);
+
+  await fixture.submit("/library albums Passages", "Browse albums");
+  await fixture.submit("Mara Vale", "Ask about this music");
+  await fixture.submit("/library export-files Fictional  O'Brien", "Choose a playlist to export");
+  await fixture.submit("Saved", "Exported Saved.");
+  assert.deepEqual(calls.at(-1), { playlistId: "saved", directory: destination, savedName: "Saved" });
+  await fixture.submit("/library playlists Saved", "Browse playlists");
+  await fixture.submit("Saved", "Ask about this music");
+  let aborted = false;
+  application.exportLibraryFiles = (request, { signal }) => new Promise((resolve, reject) => {
+    assert.equal(request.playlistId, "saved");
+    signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); }, { once: true });
+  });
+  await fixture.submit("/library export-files Fictional  O'Brien", "Writing playlist files…");
+  terminal.send("\x03");
+  await fixture.outputIncludes("Cancelled.");
+  assert.equal(aborted, true);
+  assert.deepEqual(fixture.runtime.prompts, []);
+});
+
 test("linked playlist refresh disambiguates a copy, reviews its scope, and applies only after confirmation", async (context) => {
   const fixture = await createSavedConversationFixture(context, [], { configured: false });
   const { application, terminal } = fixture;

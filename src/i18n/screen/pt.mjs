@@ -1,6 +1,14 @@
 // Screen text in Brazilian Portuguese (informal você).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Write a playlist to disk": "Salvar uma playlist no disco",
+  "Use /library export-files <destination folder>.": "Use /library export-files <pasta de destino>.",
+  "Choose a playlist to export": "Escolha uma playlist para exportar",
+  "Writing playlist files…": "Salvando os arquivos da playlist…",
+  "Exported {name}.": "{name} foi exportada.",
+  "Entries {entries} · songs with links {linked} · made tracks with audio {copied}": "Itens {entries} · músicas com link {linked} · faixas criadas com áudio {copied}",
+  "Missing audio {missing} · songs without links {unlinked}": "Áudios indisponíveis {missing} · músicas sem link {unlinked}",
+  "Write a playlist to disk with `/library export-files <destination folder>`.": "Salve uma playlist no disco com `/library export-files <pasta de destino>`.",
   "Song details or playlist artwork will be updated.": "Os detalhes das músicas ou a capa da playlist serão atualizados.",
   "Updated song details or playlist artwork.": "Os detalhes das músicas ou a capa da playlist foram atualizados.",
   "Refresh a linked playlist": "Atualizar uma playlist vinculada",

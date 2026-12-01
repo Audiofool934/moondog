@@ -57,6 +57,13 @@ export function resolveGeneratedTracksDirectory(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "generated");
 }
 
+/** An existing recording is available for export even on a host without a player or generation model. */
+export async function retainedTrackFile(id, environment = process.env) {
+  if (!isGeneratedTrackId(id)) return null;
+  const file = path.join(resolveGeneratedTracksDirectory(environment), id, "track.wav");
+  return await isFile(file, { minimumBytes: 45 }) ? file : null;
+}
+
 // A typed folder: absolute, or under the home folder with ~/.
 function literalFolder(value) {
   const text = typeof value === "string" ? value.trim() : "";
@@ -535,11 +542,7 @@ export function createLocalGenerator({
     },
     sweep,
     /** The WAV of one generated track, or null when there is none. */
-    async trackFile(id) {
-      if (!isGeneratedTrackId(id)) return null;
-      const file = path.join(tracksDirectory(), id, "track.wav");
-      return (await isFile(file, { minimumBytes: 45 })) ? file : null;
-    },
+    trackFile: (id) => retainedTrackFile(id, environment),
     async receipt(id) {
       if (!isGeneratedTrackId(id)) return null;
       try {

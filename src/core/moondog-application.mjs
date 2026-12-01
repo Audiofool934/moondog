@@ -4,9 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { compactListenerProfile, readListenerProfile } from "../profile/listener-profile-build.mjs";
 import { mixCounts, songKeys } from "../profile/moondog-suggestions.mjs";
 import { ARTIST_CREDIT_SEPARATORS } from "./listener-avoids.mjs";
-import { foldedWords, normalizedTrackTitle, textNamesSong } from "./track-title.mjs";
+import { foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist, textNamesSong } from "./track-title.mjs";
 import { acceptableRecordTitle, compileTaste, tasteSources } from "../profile/taste-compiler.mjs";
-import { stableAudioPrompt } from "../integrations/stable-audio/local-generator.mjs";
+import { retainedTrackFile, stableAudioPrompt } from "../integrations/stable-audio/local-generator.mjs";
 
 import {
   readAppleMusicSourceStatus,
@@ -21,6 +21,7 @@ import { webProviderName } from "../integrations/web/web-result.mjs";
 import { musicAppSource, readListeningNow } from "./listening-now.mjs";
 import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
 import { matchLibraryNames } from "./library-names.mjs";
+import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
@@ -206,18 +207,6 @@ function versionAtLeast(actual, minimum) {
     if (actualValue < minimum[index]) return false;
   }
   return true;
-}
-
-// A whole credited artist can match a joint credit; a name inside a different act's name cannot.
-function sameCreditedArtist(wanted, artists) {
-  const names = (credit) => [credit, ...String(credit).split(ARTIST_CREDIT_SEPARATORS)].map(foldedWords).filter(Boolean);
-  const wantedNames = new Set(names(wanted));
-  return artists.some((artist) => names(artist).some((name) => wantedNames.has(name)));
-}
-
-// A Library selection can require the exact title. The recording always needs a matching credited artist.
-function matchesLibrarySong(entry, title, artists, exactTitle = true) {
-  return (!exactTitle || foldedWords(title) === foldedWords(entry.title)) && sameCreditedArtist(entry.artist_credit, artists);
 }
 
 function normalizedArtistName(value) {
@@ -1161,6 +1150,19 @@ export class MoondogApplication {
     signal?.throwIfAborted();
     this.libraryStore.rememberRefs(refs);
     return { uris, avoidedFound };
+  }
+
+  /** Export exactly the local entries the listener kept, using their stored links and any retained audio. */
+  async exportLibraryFiles({ playlistId, directory, savedName } = {}, { signal } = {}) {
+    signal?.throwIfAborted();
+    const playlist = this.requireLibrary().playlist(playlistId);
+    if (!playlist) throw Object.assign(new Error("That playlist is not in the library."), { code: "library_playlist_not_found" });
+    const storefront = playlist.linked && playlist.origin === "apple_music" ? parsePlaylistLink(playlist.source.url).storefront : undefined;
+    return writePortablePlaylist({
+      playlist: { name: playlist.saved ? savedName || "Saved" : playlist.name, origin: playlist.origin, storefront, entries: playlist.entries },
+      directory, signal,
+      trackFile: this.localGenerator?.trackFile?.bind(this.localGenerator) ?? retainedTrackFile,
+    });
   }
 
   /**

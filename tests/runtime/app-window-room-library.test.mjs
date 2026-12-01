@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
 import { confirmPlaylistRefresh, libraryActions } from "../../app/renderer/library-parts.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 
@@ -59,6 +65,69 @@ test("the window appends the selected Library row and reads the changed queue im
   assert.equal(messages.findLast((message) => message.type === "library-queued").state, "queued");
   const player = messages.findLast((message) => message.type === "player");
   assert.deepEqual([player.now.title, player.now.playing, player.now.progressMs, ...player.next.map((track) => track.title)], ["Current", false, 32000, "Selected"]);
+});
+
+test("Saved and the listener's playlists offer file export offline in the sidebar and open sleeve", async () => {
+  const invoked = [];
+  const shown = [];
+  const actions = libraryActions({ state: { spotify: "offline" }, t: () => windowStrings("en"),
+    native: { exportPlaylistFiles: id => invoked.push(id) },
+    menu: async items => { shown.push(items); return items.find(item => item.id === "export-files")?.id; } });
+  for (const playlist of [{ id: "linked", linked: true }, { id: "local" }, { id: "saved", saved: true }]) {
+    for (const plays of [true, false]) {
+      assert.equal(actions.hasPlaylistMenu(playlist), true);
+      await actions.playlistMenu(playlist, null, { plays });
+      assert.equal(shown.at(-1).find(item => item.id === "export-files").label, "Export playlist files…");
+      assert.ok(!shown.at(-1).some(item => item.id === "export"));
+      assert.equal(invoked.at(-1), playlist.id);
+    }
+  }
+  assert.equal(actions.hasPlaylistMenu({ id: "album:fixture" }, { gathered: true }), false);
+  await actions.playlistMenu({ id: "album:fixture" }, null, { gathered: true });
+  assert.ok(!shown.at(-1).some(item => item.id === "export-files"));
+});
+
+test("only a native folder choice exports files and returns the actual directory and missing counts", async context => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-window-playlist-"));
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.addEntries("saved", [{ title: "Loose song", artist: "Fixture artist" }]);
+  const app = new MoondogApplication({ libraryStore, importsRoot: path.join(directory, "no-imports") });
+  const host = new EventEmitter();
+  host.postMessage = receipt => host.emit("receipt", receipt);
+  const quit = new AbortController();
+  let fromWindow;
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } } }, {
+    port: { on(_type, fn) { fromWindow = fn; }, start() {} }, hostPort: host, send() {}, quit: quit.signal, focus: new EventTarget(),
+  });
+  context.after(async () => { quit.abort(); await room; await app.close(); await rm(directory, { recursive: true, force: true }); });
+  const t = windowStrings("en");
+  let pick = { canceled: true, filePaths: [] };
+  const window = {};
+  const ask = () => choosePlaylistExport({ window, playlistId: "saved", t,
+    dialog: { async showOpenDialog(parent, options) {
+      assert.equal(parent, window);
+      assert.deepEqual(options, { title: "Choose where to export the playlist", properties: ["openDirectory"] });
+      return pick;
+    } },
+    core: { postMessage: data => host.emit("message", { data }) } });
+  await fromWindow({ data: { type: "library-export-files", playlistId: "saved", directory } });
+  await ask();
+  assert.deepEqual(await readdir(directory), []);
+  pick = { canceled: false, filePaths: [directory] };
+  const ready = once(host, "receipt");
+  await ask();
+  const [result] = await ready;
+  assert.equal(result.type, "library-export-files-result");
+  assert.equal(result.error, undefined);
+  assert.equal(path.dirname(result.directory), directory);
+  assert.deepEqual([result.entries, result.catalogLinked, result.madeCopied, result.missingAudio, result.unlinkedSongs], [1, 0, 0, 0, 1]);
+  const files = await readdir(result.directory);
+  assert.ok(files.some(file => file.endsWith(".m3u8")));
+  assert.match(await readFile(path.join(result.directory, files.find(file => file.endsWith(".json"))), "utf8"), /Loose song/u);
+  const dialog = playlistExportResult(result, t);
+  assert.equal(dialog.message, "Playlist files exported");
+  assert.ok(dialog.detail.includes(result.directory));
+  assert.match(dialog.detail, /Missing audio · 0\nSongs without a link · 1/u);
 });
 
 test("linked menus in the tree and open sleeve offer a refresh preview", async () => {

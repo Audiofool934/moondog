@@ -115,7 +115,8 @@ test("model roles, effort and the library complete what their commands accept", 
   assert.equal(await values("/model web auto x"), null);
   assert.deepEqual(await values("/effort "), ["default", ...EFFORT_SCALE]);
   assert.equal(await values("/effort high x"), null);
-  assert.deepEqual(await values("/library "), ["albums", "artists", "playlists", "close", "play", "save", "import", "export", "refresh"]);
+  assert.deepEqual(await values("/library "), ["albums", "artists", "playlists", "close", "play", "save", "import", "export", "export-files", "refresh"]);
+  assert.deepEqual(await values("/library export-f"), ["export-files"]);
   assert.equal(await values("/library play N"), null);
 });
 

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
@@ -391,6 +394,32 @@ test("an Apple Music playlist imported earlier gets its own cover from its page"
     entries: [{ kind: "song", title: "Song", artist_credit: "A", refs: { artwork_url: "https://is1-ssl.mzstatic.com/song/300x300bb.jpg" } }] });
   await application.refreshLibraryCovers();
   assert.deepEqual(libraryStore.view().playlists.find((playlist) => playlist.id === old.id).cover, { artwork_url: "https://is1-ssl.mzstatic.com/own/600x600SC.DN02.jpg?l=en-US" });
+});
+
+test("exporting Saved can read a retained recording even when the host has no player or model", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "moondog-offline-export-"));
+  const oldState = process.env.MOONDOG_STATE_HOME;
+  t.after(async () => {
+    if (oldState === undefined) delete process.env.MOONDOG_STATE_HOME;
+    else process.env.MOONDOG_STATE_HOME = oldState;
+    await rm(folder, { recursive: true, force: true });
+  });
+  process.env.MOONDOG_STATE_HOME = path.join(folder, "state");
+  const retained = path.join(process.env.MOONDOG_STATE_HOME, "generated", MADE);
+  await mkdir(retained, { recursive: true });
+  // One sample of 16-bit mono PCM at 8 kHz.
+  const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
+  await writeFile(path.join(retained, "track.wav"), wav);
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const application = new MoondogApplication({ libraryStore });
+  t.after(() => application.close());
+  libraryStore.addEntries("saved", [{ kind: "made", id: MADE, title: "Tide glass" }]);
+  const result = await application.exportLibraryFiles({ playlistId: "saved", directory: folder, savedName: "Favoris" });
+  assert.deepEqual([result.entries, result.madeCopied, result.missingAudio], [1, 1, 0]);
+  const playlist = JSON.parse(await readFile(path.join(result.directory, "playlist.json"), "utf8"));
+  assert.deepEqual([playlist.name, playlist.entries[0].title], ["Favoris", "Tide glass"]);
+  assert.deepEqual(await readFile(path.join(result.directory, playlist.entries[0].audio)), wav);
+  await assert.rejects(application.exportLibraryFiles({ playlistId: "absent", directory: folder }), { code: "library_playlist_not_found" });
 });
 
 test("a library playlist is exported to Spotify as one copy that later exports bring up to date", async () => {

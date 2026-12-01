@@ -120,7 +120,9 @@ What it reads about the wider music world stays separate from what it knows abou
 Under a set of songs, one line names the mix: how many you know well, how many come back after a while, and how many are new to you.
 
 - **Up next.** The desktop player shows the queue: play a song now, or take one out. When it runs low, the host offers a few picks.
-- **Your library.** Saved songs, your playlists, and the tracks Moondog made sit side by side. Import a Spotify, Apple Music, NetEase Music, or QQ Music playlist by its link, and export a playlist to Spotify.
+- **Your library.** Saved songs, your playlists, and the tracks Moondog made sit side by side.
+  Import a playlist from Spotify, Apple Music, NetEase Music, or QQ Music by its link.
+  Export a copy to Spotify, or choose **Export playlist files…** to keep an M3U8, a JSON playlist, and the available audio for tracks Moondog made.
 - **Music it makes.** Ask for an instrumental and Moondog can write a score and play it on its built-in synthesizer.
   For Stable Audio 3, powered by Stability AI, choose Medium or Small Music in Settings › Playback or use `/generation download medium`.
   After you accept the licenses and download a model, it runs offline on Apple silicon, Windows x64, or Linux x64 or ARM64.

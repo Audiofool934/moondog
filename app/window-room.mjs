@@ -71,7 +71,7 @@ const errorText = (error) => String(error?.message ?? error ?? "").slice(0, 400)
 // latest, and how many tracks it made.
 const onAirOf = (view) => (view ? { phase: view.phase, startedAt: view.started_at, endsAt: view.ends_at, tracks: view.tracks_made } : null);
 
-export function runWindowRoom(services, { port, send, quit = null, focus = null }) {
+export function runWindowRoom(services, { port, hostPort = null, send, quit = null, focus = null }) {
   const { application: base, rebuildRuntime, saveRuntimeSelection, toolTrace = null, openConversation, modelSettings, saveLanguage, savePlaybackService,
     prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation } = services;
   // Slot 0 is the core's own application and agent. The core closes every conversation after the room ends.
@@ -1610,11 +1610,31 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   });
 
   return new Promise((resolve) => {
+    const exports = new Set();
+    const exportStop = new AbortController();
+    // Only the main process can select a folder with the native picker.
+    function hostRequest({ data }) {
+      if (data?.type !== "library-export-files" || closed) return;
+      const { playlistId, directory, savedName } = data;
+      const work = (async () => {
+        try {
+          const result = await base.exportLibraryFiles({ playlistId, directory, savedName }, { signal: exportStop.signal });
+          if (!closed) hostPort.postMessage({ type: "library-export-files-result", ...result });
+        } catch (error) {
+          if (!closed) hostPort.postMessage({ type: "library-export-files-result", error: errorText(error) });
+        }
+      })();
+      exports.add(work);
+      void work.finally(() => exports.delete(work));
+    }
+    hostPort?.on("message", hostRequest);
     // Quitting stops running replies and lets them settle, so each is saved as interrupted with what it
     // did; the core then closes every conversation. The app asks through `quit`.
     let stopping = null;
     const stop = () => stopping ??= (async () => {
       closed = true;
+      hostPort?.off("message", hostRequest);
+      exportStop.abort();
       unsubscribePlayback?.();
       unsubscribeLanguage?.();
       unsubscribeModelSwitch?.();
@@ -1631,6 +1651,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       signIn?.controller.abort();
       closeImport();
       await Promise.race([Promise.allSettled(settling), new Promise((done) => setTimeout(done, 2000))]);
+      await Promise.allSettled(exports);
       resolve({});
     })();
     // A quit that came while the core was still starting has already happened.

@@ -40,7 +40,8 @@ const maximumPackedBytes = 2_600_000;
 // run page adds one entry and about 7 KB.
 // Library references, terminal shelf browsing and queuing a selected recording add about 17 KB.
 // Linked playlist refresh also includes the source readers and the terminal's translated previews.
-const maximumUnpackedBytes = 5_280_000;
+// Portable playlist files add the offline writer and terminal export instructions.
+const maximumUnpackedBytes = 5_295_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -58,7 +59,7 @@ const maximumUnpackedBytes = 5_280_000;
 // Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
 // The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
 // The terminal host and the desktop share one Library name matcher.
-const maximumEntries = 186;
+const maximumEntries = 187;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
@@ -83,6 +84,7 @@ const requiredPackagePaths = new Set([
   "src/integrations/lyrics/lrclib.mjs",
   "src/core/lyric-library.mjs",
   "src/core/library-names.mjs",
+  "src/core/portable-playlist.mjs",
   "src/core/lyric-profile.mjs",
   "src/core/lyric-service.mjs",
   "src/core/spotify-listening-intent.mjs",

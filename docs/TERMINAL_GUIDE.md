@@ -231,6 +231,14 @@ With a partial or unknown total, it only adds new songs and keeps the current or
 Tracks Moondog made stay in the playlist.
 Choose **Apply refresh** to update the local copy, or press Esc to cancel.
 
+Use `/library export-files ~/Music/Playlist copies` to write a playlist to a folder on this computer.
+Use an existing destination folder. Spaces in its name are fine.
+If a playlist or Saved is open in this conversation, Moondog exports it directly.
+Otherwise, choose a playlist by name and folder, or press Esc to cancel.
+Moondog shows the new folder's path and counts the entries with and without song links or audio.
+The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made.
+Repeated entries for the same made track share one WAV file.
+
 `/library export Night drive` sends a playlist to Spotify as a playlist there.
 Spotify decides who can see it: the copy can show as a public playlist, and Spotify's Web API gives Moondog no way to make it private, so change that in Spotify if you want to.
 The playlist stays yours in the library, and Spotify holds a copy: exporting it again updates that same copy with the songs, order and name it has now.

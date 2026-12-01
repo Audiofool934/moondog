@@ -1,6 +1,14 @@
 // Screen text in Japanese (polite です・ます).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Write a playlist to disk": "プレイリストをファイルに書き出す",
+  "Use /library export-files <destination folder>.": "/library export-files <保存先フォルダ> を使ってください。",
+  "Choose a playlist to export": "書き出すプレイリストを選択",
+  "Writing playlist files…": "プレイリストのファイルを書き出しています…",
+  "Exported {name}.": "{name} を書き出しました。",
+  "Entries {entries} · songs with links {linked} · made tracks with audio {copied}": "全 {entries} 件 · リンクのある曲 {linked} 曲 · 音声のある Moondog の曲 {copied} 曲",
+  "Missing audio {missing} · songs without links {unlinked}": "音声が見つからない曲 {missing} 曲 · リンクのない曲 {unlinked} 曲",
+  "Write a playlist to disk with `/library export-files <destination folder>`.": "`/library export-files <保存先フォルダ>` でプレイリストをファイルに書き出せます。",
   "Song details or playlist artwork will be updated.": "曲の情報またはプレイリストのアートワークを更新します。",
   "Updated song details or playlist artwork.": "曲の情報またはプレイリストのアートワークを更新しました。",
   "Refresh a linked playlist": "リンク元からプレイリストを更新",

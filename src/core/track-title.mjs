@@ -1,9 +1,22 @@
+import { ARTIST_CREDIT_SEPARATORS } from "./listener-avoids.mjs";
+
 // A remaster, a live take or a guest credit names a recording of the same song, so knownness,
 // deduplication and Moondog's suggestion ledger compare titles without these suffixes:
 // " - 2011 Remaster", "(Remastered 2009)", " - Live", "(feat. X)", "[Deluxe]". A remix stays
 // its own song.
 const DASH_SUFFIX = /\s+[-\u2013\u2014]\s+[^-\u2013\u2014]*\b(?:remaster(?:ed)?|live|mono|stereo|single|radio edit|edit|version|demo|acoustic|bonus track|\d{4} mix)\b[^-\u2013\u2014]*$/iu;
 const BRACKET_SUFFIX = /\s*[([][^()[\]]*\b(?:remaster(?:ed)?|live|feat\.?|ft\.?|featuring|with|deluxe|mono|stereo|version|edit|demo|acoustic|bonus track)(?:\b|(?<=\.))[^()[\]]*[)\]]$/iu;
+
+// A whole credited artist can match a joint credit. A name inside a different act's name cannot.
+export function sameCreditedArtist(wanted, artists) {
+  const names = (credit) => [credit, ...String(credit).split(ARTIST_CREDIT_SEPARATORS)].map(foldedWords).filter(Boolean);
+  const wantedNames = new Set(names(wanted));
+  return artists.some((artist) => names(artist).some((name) => wantedNames.has(name)));
+}
+
+export function matchesLibrarySong(entry, title, artists, exactTitle = true) {
+  return (!exactTitle || foldedWords(title) === foldedWords(entry.title)) && sameCreditedArtist(entry.artist_credit, artists);
+}
 
 export function normalizedTrackTitle(value) {
   let title = String(value ?? "").normalize("NFKC").toLocaleLowerCase("und").replace(/\s+/gu, " ").trim();

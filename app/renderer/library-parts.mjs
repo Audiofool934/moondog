@@ -136,7 +136,7 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
  * The menus the sidebar, the face and the open playlist share. Each place adds only what is its own: where a
  * name is typed (`rename`), and what making something new means there.
  */
-export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
+export function libraryActions({ state, send, t, menu, onExport = () => {}, native = globalThis.window?.moondogApp }) {
   const library = () => state.library ?? { folders: [], playlists: [] };
   const folderOf = (id) => library().folders.find((folder) => folder.id === id) ?? null;
   const depthOf = (folderId) => { let depth = 0; for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) depth += 1; return depth; };
@@ -194,7 +194,8 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
         { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "playlist", id: playlist.id, parentId: playlist.folderId ?? null }) }] : [],
       own && (playlist.linked ?? Boolean(playlist.source?.url)) ? [{ id: "refresh-link", label: t()("refreshFromLink") }] : [],
       // A service that takes a playlist is offered once it is connected: the playlist stays here, the service gets a copy.
-      state.spotify === "ready" && !gathered ? [{ id: "export", label: t()("exportToSpotify") }] : [],
+      !gathered ? [...(native?.exportPlaylistFiles ? [{ id: "export-files", label: t()("exportFiles") }] : []),
+        ...(state.spotify === "ready" ? [{ id: "export", label: t()("exportToSpotify") }] : [])] : [],
       own ? [{ id: "delete", label: t()("deletePlaylist") }] : [],
     ].filter((group) => group.length);
     if (!groups.length) return null;
@@ -202,13 +203,14 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
     if (!chosen) return null;
     if (chosen === "play" || chosen === "shuffle") play(playlist.id, { shuffle: chosen === "shuffle" });
     if (chosen === "export") onExport(playlist);
+    if (chosen === "export-files") await native.exportPlaylistFiles(playlist.id);
     if (chosen === "refresh-link") send({ type: "library-refresh-preview", playlistId: playlist.id });
     if (chosen.startsWith("into:")) send({ type: "library-playlist-save", id: playlist.id, folderId: chosen.slice(5) || null });
     if (chosen === "delete" && await deletePlaylist(playlist)) onDeleted();
     return chosen;
   }
   /** Whether a playlist's menu would hold anything besides play. */
-  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => (!playlist.saved && !gathered) || (state.spotify === "ready" && !gathered);
+  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => !gathered && (!playlist.saved || Boolean(native?.exportPlaylistFiles) || state.spotify === "ready");
   /** A folder's menu; `rename` and the `new-…` items are the caller's, as each place makes and names its own way. */
   async function folderMenu(folder, event) {
     const deep = depthOf(folder.id) >= MAX_DEPTH;
