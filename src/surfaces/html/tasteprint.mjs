@@ -1149,9 +1149,11 @@ export function createTasteprintView(
       strong_preferences: list(profile.strong_preferences, 10, (item) => {
         if (!isPlainObject(item)) return null;
         const label = cleanText(item.label);
-        return label
-          ? compactObject({ label, signal: cleanText(item.signal) })
-          : null;
+        if (!label) return null;
+        return compactObject({ label, artist_credit: cleanText(item.artist_credit),
+          entity_type: ["track", "artist", "album"].includes(item.entity_type) ? item.entity_type : null,
+          source: item.source === "Apple Music library preference" ? "Apple Music" : null,
+          signal: cleanText(item.signal) });
       }),
       saved_tracks: list(curated.saved_tracks, 10, trackSignal),
       playlist_anchors: list(curated.playlist_anchors, 10, trackSignal),
@@ -1468,6 +1470,19 @@ function signalList(items) {
       }</li>`,
     )
     .join("")}</ul>`;
+}
+
+function preferenceSignalList(items) {
+  const types = { track: "Song", artist: "Artist", album: "Album" };
+  return signalList(items.map(item => {
+    const label = [item.label, item.artist_credit].filter(Boolean).join(" / ");
+    const evidence = item.signal
+      ?.replace(/^You explicitly said you like this (track|artist)$/u, "Liked by you")
+      .replace(/^(.+) playlist anchor$/u, "On a playlist from $1")
+      .replace(/^Saved album$/u, "Saved")
+      .replace(/^Followed artist$/u, "Followed");
+    return { label, signal: [types[item.entity_type], item.source, evidence].filter(Boolean).join(" / ") };
+  }));
 }
 
 function correctionSignalList(items, stance) {
@@ -1997,7 +2012,7 @@ export function renderTasteprintHtml(profile, options = {}) {
 
   const choicePanels = [
     view.deliberate.strong_preferences.length > 0
-      ? `<article class="panel"><span class="panel-label">Loved, rated, or saved</span><h3>Favorites</h3>${signalList(view.deliberate.strong_preferences)}</article>`
+      ? `<article class="panel"><h3>Likes, ratings, and collection</h3>${preferenceSignalList(view.deliberate.strong_preferences)}</article>`
       : "",
     view.deliberate.saved_tracks.length > 0
       ? `<article class="panel"><span class="panel-label">Your library</span><h3>Saved songs</h3>${trackRows(view.deliberate.saved_tracks)}</article>`

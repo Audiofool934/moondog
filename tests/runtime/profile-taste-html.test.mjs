@@ -49,7 +49,7 @@ test("the saved report and recap show what the Apple XML counted before individu
     assert.match(html, /Apple Music library export[\s\S]{0,36}Aug 25, 2026/u);
     assert.doesNotMatch(html, /<h[23][^>]*>(?:Shine On|Lately|Most played|How you listen|Year by year)<|final 90 days|Plays show attention, not love/u);
     if (format === "full") {
-      assert.match(html, /<h3>Favorites<\/h3>[\s\S]*?Synthetic Alpha/u);
+      assert.match(html, /<h3>Likes, ratings, and collection<\/h3>[\s\S]*?Synthetic Alpha \/ Example Artist<\/strong><span>Song \/ Apple Music \/ Loved/u);
       assert.match(html, /cumulative total for one track/u);
       assert.doesNotMatch(html, /last 90 days|Years follow UTC|Songs that came back/u);
       assert.doesNotMatch(html, /(?:href="#|id=")(?:taste-shape|listening-arc|tracks-that-stay|playback-flow)"/u);
@@ -716,6 +716,22 @@ test("tasteprint view keeps bounded display fields and drops private identifiers
   assert.doesNotMatch(text, /PRIVATE_BACK_TO_BACK_PROVIDER_ID/u);
   assert.doesNotMatch(text, /PROVIDER_PROSE_MUST_NOT_APPEAR/u);
   assert.doesNotMatch(text, /Users\/example/u);
+});
+
+test("the private report identifies each recording beside its evidence and keeps those choices off the recap", () => {
+  const profile = sampleProfile();
+  profile.strong_preferences = [
+    { label: "Night Ferry", entity_type: "track", artist_credit: "Mira <Vale>", signal: "You explicitly said you like this track" },
+    { label: "Night Ferry", entity_type: "track", artist_credit: "Lena & Kestrel", signal: "Spotify playlist anchor" },
+    { label: "Night Ferry", entity_type: "album", artist_credit: "Lena & Kestrel", signal: "Saved album" },
+  ];
+  const html = renderTasteprintHtml(profile);
+  const panel = html.match(/<h3>Likes, ratings, and collection<\/h3>([\s\S]*?)<\/article>/u)?.[1];
+  assert.ok(panel);
+  assert.match(panel, /Night Ferry \/ Mira &lt;Vale&gt;<\/strong><span>Song \/ Liked by you<\/span>/u);
+  assert.match(panel, /Night Ferry \/ Lena &amp; Kestrel<\/strong><span>Song \/ On a playlist from Spotify<\/span>/u);
+  assert.match(panel, /Night Ferry \/ Lena &amp; Kestrel<\/strong><span>Album \/ Saved<\/span>/u);
+  assert.doesNotMatch(renderTasteprintCardHtml(profile), /Night Ferry|Lena &amp; Kestrel|Mira &lt;Vale&gt;/u);
 });
 
 test("tasteprint HTML is static, self-contained, escaped, and visually complete", () => {
