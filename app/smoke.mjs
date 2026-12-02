@@ -146,8 +146,11 @@ try {
   await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]")) && document.querySelector("[data-column]").innerText.includes("Midnight Lines")'), "the imported listening profile");
   const { data: profile } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-profile.png`), Buffer.from(profile, "base64"));
-  await evaluate(`window.__focusLog = []; for (const type of ["focusin", "focus", "blur"]) (type === "focusin" ? document : window).addEventListener(type, (event) => {
-    window.__focusLog.push(type + " " + (event.target?.className || event.target?.tagName || "window") + " " + new Error().stack.split("\\n").slice(2, 7).map((line) => line.trim().replace(/\\(.*[\\/\\\\]/u, "(")).join(" < ")); }, true); true`);
+  await evaluate(`window.__focusLog = []; (() => { const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (...args) { const before = document.activeElement?.className || document.activeElement?.tagName;
+      focus.apply(this, args);
+      window.__focusLog.push([this.className || this.tagName, "rects " + this.getClientRects().length, "connected " + this.isConnected, "page focus " + document.hasFocus(),
+        before + " -> " + (document.activeElement?.className || document.activeElement?.tagName), getComputedStyle(this).visibility].join(" | ")); }; })(); true`);
   await evaluate('document.querySelector("[data-input]").focus()');
   await cdp("Input.insertText", { text: "/taste" });
   await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
