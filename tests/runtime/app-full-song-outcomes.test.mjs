@@ -6,6 +6,8 @@ import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
 import { createPreviews } from "../../app/renderer/previews.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 
 const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide Glass" };
@@ -422,4 +424,78 @@ test("preview audio, failed or replaced playback, removed songs, and paused-only
   media("playing");
   media("ended");
   assert.deepEqual(outcomes, []);
+});
+
+test("a late full-song outcome belongs to its original request and exact occurrence", async t => {
+  for (const choice of ["host", "named track", "named album", "current replay", "stopped", "preview", "new history"]) await t.test(choice, async sub => {
+    const { host, loads, native, iso, exited, media } = await desktop(sub);
+    sub.mock.timers.enable({ apis: ["setTimeout"] });
+    const store = await openEphemeralListeningHistoryStore();
+    const subjectId = store.localSubjectId({ create: true });
+    const domain = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+    const recording = { ...song("71"), catalog_id: "71" };
+    const album = { title: "Moss Rooms", artist: "The Rivers" };
+    const app = new MoondogApplication({ importsRoot: "/private/moondog-synthetic-missing-source", domainServices: domain,
+      musicPreviewPlayer: host, playbackService: "apple_music", musicCatalog: {
+        findArtistReleases: async () => ({}), findPreview: async () => ({ state: "resolved", track: { ...recording } }),
+        findAlbumPreviews: async () => ({ state: "resolved", album: { title: album.title, artist_credit: album.artist }, tracks: [recording] }),
+      } });
+    sub.after(async () => { await app.close(); store.close(); });
+    const database = store.listenerProfileStorage({ subjectId }).database;
+    const history = () => database.prepare(`SELECT suggestion_id, action, requested_at, outcome, heard_ms
+      FROM moondog_suggestions LEFT JOIN moondog_suggestion_outcomes USING (suggestion_id) ORDER BY moondog_suggestions.rowid`).all();
+    const wanted = { title: recording.title, artist: recording.artist_credit };
+    const originalTime = iso();
+    const [older] = domain.recordMoondogSuggestions([{ service: "apple_music", action: "apple_music.play",
+      providerTrackId: "apple_music:71", title: wanted.title, artistCredit: wanted.artist, requestedAt: originalTime }], { includeIds: true }).suggestionIds;
+    if (choice === "current replay") { host.play([recording]); native(0, 0); }
+    const count = loads.length;
+    app.beginPrompt({ text: { "named track": 'Play "Paper Moons".', "named album": 'Play the album "Moss Rooms".',
+      "current replay": "Play that song again." }[choice] ?? "Choose songs for me." });
+    if (choice === "current replay") assert.equal((await app.listeningNow()).active, "moondog");
+    // Submit two identical host selections so an outcome cannot fall through to the next copy.
+    const hostPick = choice === "host";
+    const two = hostPick || choice === "current replay";
+    const request = app.playMusicPreview(choice === "named album" ? { album } : { tracks: two ? [wanted, wanted] : [wanted] });
+    for (let i = 0; i < 20 && loads.length === count; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loads.length, count + 1);
+    // A newer turn can be on screen before either the confirmation deadline or the outcome.
+    app.endPrompt();
+    app.beginPrompt({ text: hostPick ? 'Next time, play "Paper Moons".' : "Choose something for me." });
+    sub.mock.timers.tick(5000);
+    const receipt = await request;
+    assert.equal(receipt.result, "pending");
+    assert.equal(receipt.pending.catalog_id, "71");
+    assert.deepEqual(history().map(row => row.action), two ? ["apple_music.play", "apple_music.queue"] : ["apple_music.play"]);
+    let replacement;
+    if (choice === "new history") {
+      const next = await openEphemeralListeningHistoryStore();
+      const subject = next.localSubjectId({ create: true });
+      app.domainServices = createListeningProfileDomainServices({ listeningHistoryStore: next, subjectId: subject });
+      replacement = next.listenerProfileStorage({ subjectId: subject }).database;
+      sub.after(() => next.close());
+    }
+    if (choice === "stopped") host.stop();
+    if (choice === "preview") { exited(); media("playing"); media("ended"); }
+    native(0, 0, "playing", { elapsed: 20_000, duration: 10_000 });
+    native(0, 5000, "playing", { elapsed: 5000, duration: 10_000 });
+    native(0, 10_000, "ended", { elapsed: 5000, duration: 10_000 });
+    const rows = history();
+    assert.equal(rows[0].suggestion_id, older);
+    assert.equal(rows[0].outcome, null);
+    if (two) {
+      assert.deepEqual(rows.map(row => [row.action, row.outcome, row.heard_ms]), [
+        ["apple_music.play", null, null], ["apple_music.queue", null, null],
+        ...(hostPick ? [["apple_music.play", "completed", 10_000]] : []),
+      ]);
+      if (hostPick) assert.equal(rows[2].requested_at, originalTime);
+      assert.equal(new Set(rows.map(row => row.suggestion_id)).size, rows.length);
+      native(0, 0, "playing", { duration: 20_000 });
+      for (const ms of [5000, 10_000, 15_000]) native(0, ms, "playing", { elapsed: 5000, duration: 20_000 });
+      native(0, 20_000, "ended", { elapsed: 5000, duration: 20_000 });
+      assert.deepEqual(history().map(row => row.heard_ms), [null, 20_000, ...(hostPick ? [10_000] : [])]);
+    } else assert.equal(rows.length, 1);
+    if (replacement) assert.equal(replacement.prepare("SELECT COUNT(*) AS n FROM moondog_suggestions").get().n, 0);
+    app.endPrompt();
+  });
 });

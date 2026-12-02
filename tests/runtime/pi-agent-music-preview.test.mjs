@@ -191,6 +191,21 @@ test("the radio host distinguishes a failed preview, the playing recording and t
   }
 });
 
+test("two occurrences from one cached catalog row can have different playback outcomes", async t => {
+  const track = { title: "Sea Glass", artist_credit: "Night Crew" };
+  const logged = [];
+  const app = new MoondogApplication({ importsRoot: "/fictional/duplicate-preview", playbackService: "apple_music",
+    musicCatalog: { findArtistReleases: async () => ({}), findPreview: async () => ({ state: "resolved", track }) },
+    musicPreviewPlayer: { play: ([a, b]) => ({ failed: [a], started: b, queued: [] }) },
+    domainServices: { recordMoondogSuggestions: rows => logged.push(...rows) } });
+  t.after(() => app.close());
+  const wanted = { title: track.title, artist: track.artist_credit };
+  const receipt = await app.playMusicPreview({ tracks: [wanted, wanted] });
+  assert.deepEqual(receipt.failed_to_play, [track]);
+  assert.deepEqual(receipt.played, [track]);
+  assert.deepEqual(logged.map(row => row.action), ["apple_music.preview"]);
+});
+
 test("an unheard Apple Music request checks the resolved recording before playing", async t => {
   const played = [];
   const app = application({ played });

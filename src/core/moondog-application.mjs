@@ -1113,7 +1113,7 @@ export class MoondogApplication {
         if (!matchesLibrarySong(entry, song.title, song.artists)) return null;
         if (song.track.catalog_id) refs.push({ entryId: entry.id, refs: { apple_music_id: String(song.track.catalog_id),
           ...(entry.refs?.artwork_url || !song.track.artwork_url ? {} : { artwork_url: song.track.artwork_url }) } });
-        return song.track;
+        return { ...song.track };
       });
       signal?.throwIfAborted();
       const tracks = found.filter(Boolean);
@@ -1926,16 +1926,30 @@ export class MoondogApplication {
       if (bound === undefined) early ??= observation;
       else bound?.(observation);
     };
+    const bind = (callback) => {
+      bound = callback;
+      if (early) bound?.(early);
+      early = null;
+    };
     const track = { ...recording };
     Object.defineProperty(track, "onFullSongOutcome", { value: report });
     return {
       track,
       requestedAt: new Date(this.spotifyContextClock()).toISOString(),
-      bind: (id) => {
-        bound = this.#songOutcomeCallback("apple_music", id, providerTrackId);
-        if (early) bound?.(early);
-        early = null;
-      },
+      bind: id => bind(this.#songOutcomeCallback("apple_music", id, providerTrackId)),
+      // Only this occurrence's full-song observation can establish a start after the deadline.
+      bindOnOutcome: (entry, domain) => bind(observation => {
+        if (!["completed", "partial", "skipped"].includes(observation?.outcome) ||
+            !Number.isSafeInteger(observation.heardMs) || observation.heardMs <= 0 || typeof observation.at !== "string" ||
+            !(Date.parse(observation.at) >= Date.parse(entry.requestedAt))) return;
+        bound = null;
+        // Unlike an already-bound suggestion, this row has no ID in the original history yet.
+        if (this.domainServices !== domain) return;
+        try {
+          const saved = domain?.recordMoondogSuggestions?.([{ service: "apple_music", ...entry }], { includeIds: true });
+          this.#songOutcomeCallback("apple_music", saved?.suggestionIds?.[0], providerTrackId)?.(observation);
+        } catch { /* Listening can finish after the history store has closed. */ }
+      }),
     };
   }
 
@@ -1996,7 +2010,9 @@ export class MoondogApplication {
   }
 
   async #playMusicPreview({ tracks, album, excludeArtists, mode }, player, signal, release) {
-    const replay = this.pendingPlaylistPromptTransaction?.replay;
+    const domain = this.domainServices;
+    const turn = this.pendingPlaylistPromptTransaction;
+    const replay = turn?.replay;
     if (player.checkWholeSongs) await player.checkWholeSongs({ signal });
     signal.throwIfAborted();
     const allowCatalogOnly = player.wholeSongs?.() === true;
@@ -2049,7 +2065,9 @@ export class MoondogApplication {
     found.played = allowedNow(found.played);
     const observers = new Map();
     if (found.played.length) {
-      let tracks = structuredClone(found.played).map(track => {
+      let tracks = found.played.map(recording => {
+        // Two positions may resolve to the same cached catalog object.
+        const track = structuredClone(recording);
         const observer = this.#appleOutcomeObserver(track);
         if (!observer) return track;
         observers.set(observer.track, observer);
@@ -2090,12 +2108,24 @@ export class MoondogApplication {
     const slots = this.#mixSlots(found.played.map(appleRecording));
     // An album the listener named is theirs, every song of it.
     const albumArtists = [found.album?.artist_credit, album?.artist].filter((name) => typeof name === "string");
+    const namedAlbum = found.album && (this.#listenerNamed(found.album.title, albumArtists, turn) || this.#listenerNamed(album.title, albumArtists, turn));
+    const entryFor = (track, action, mixSlot) => ({ action,
+      providerTrackId: track.catalog_id ? `apple_music:${track.catalog_id}` : null, isrc: track.isrc, title: track.title,
+      ...(observers.has(track) ? { requestedAt: observers.get(track).requestedAt } : {}), artistCredit: track.artist_credit, mixSlot });
+    // Preserve this request's ownership and timestamp before another conversation turn. The
+    // pending position precedes the accepted queue, including any other copy of the same song.
+    const waiting = observers.get(run?.pending);
+    if (waiting) {
+      const pending = run.pending;
+      const entry = entryFor(pending, "apple_music.play", this.#mixSlots([appleRecording(pending)])[0]);
+      if (!namedAlbum && this.#withoutListenerNamed([entry], replay, turn).length) waiting.bindOnOutcome(entry, domain);
+      else waiting.bind(null);
+    }
     let ids;
-    if (!(found.album && (this.#listenerNamed(found.album.title, albumArtists) || this.#listenerNamed(album.title, albumArtists)))) {
-      ids = this.#noteSuggestions("apple_music", found.played.map((track, index) => ({ action: result === "queued" || run?.queued.includes(track) ? "apple_music.queue" : whole ? "apple_music.play" : "apple_music.preview",
-        providerTrackId: track.catalog_id ? `apple_music:${track.catalog_id}` : null, isrc: track.isrc, title: track.title,
-        ...(observers.has(track) ? { requestedAt: observers.get(track).requestedAt } : {}),
-        artistCredit: track.artist_credit, mixSlot: slots[index] })), { includeIds: observers.size > 0, replay });
+    if (!namedAlbum) {
+      ids = this.#noteSuggestions("apple_music", found.played.map((track, index) => entryFor(track,
+        result === "queued" || run?.queued.includes(track) ? "apple_music.queue" : whole ? "apple_music.play" : "apple_music.preview",
+        slots[index])), { includeIds: observers.size > 0, replay, turn });
     }
     if (observers.size) {
       found.played.forEach((track, index) => observers.get(track)?.bind(ids?.[index]));
@@ -3583,8 +3613,8 @@ export class MoondogApplication {
   // that cannot be written never undoes the playback. On every path, song by song, a song or
   // album the listener named in this turn or the two before it is their own choice and stays
   // out of the ledger, and the songs Moondog added around it stay Moondog's.
-  #noteSuggestions(service, tracks, { includeIds = false, replay } = {}) {
-    const entries = this.#withoutListenerNamed(tracks, replay).slice(0, 50);
+  #noteSuggestions(service, tracks, { includeIds = false, replay, turn = this.pendingPlaylistPromptTransaction } = {}) {
+    const entries = this.#withoutListenerNamed(tracks, replay, turn).slice(0, 50);
     if (!entries.length || typeof this.domainServices?.recordMoondogSuggestions !== "function") return;
     const requestedAt = new Date(this.spotifyContextClock()).toISOString();
     const slots = entries.some((track) => track.mixSlot === undefined)
@@ -3617,23 +3647,21 @@ export class MoondogApplication {
   }
 
   // An album row goes with the song it started at: named song or named album, it is the listener's.
-  #withoutListenerNamed(tracks, replay) {
-    const repeated = replay && tracks.find(track => this.#takeRequestedReplay(replay, track.providerTrackId));
-    const named = (track) => track === repeated || this.#listenerNamed(track.title ?? track.release, creditedArtists(track));
+  #withoutListenerNamed(tracks, replay, turn) {
+    const repeated = replay && tracks.find(track => this.#takeRequestedReplay(replay, track.providerTrackId, turn));
+    const named = (track) => track === repeated || this.#listenerNamed(track.title ?? track.release, creditedArtists(track), turn);
     const songs = tracks.filter((track) => track.title);
     if (songs.some(named)) return songs.filter((track) => !named(track));
     return tracks.filter((track) => track.title || !named(track));
   }
 
   // Named means one message names the title with one of its artists, or quotes the title.
-  #listenerNamed(title, artists) {
-    return typeof title === "string" &&
-      (this.pendingPlaylistPromptTransaction?.listenerTexts ?? []).some((text) => textNamesSong(text, title, artists));
+  #listenerNamed(title, artists, turn = this.pendingPlaylistPromptTransaction) {
+    return typeof title === "string" && (turn?.listenerTexts ?? []).some(text => textNamesSong(text, title, artists));
   }
 
   // A replay request accounts for one accepted occurrence of the recording the host actually found playing.
-  #takeRequestedReplay(replay, id) {
-    const turn = this.pendingPlaylistPromptTransaction;
+  #takeRequestedReplay(replay, id, turn = this.pendingPlaylistPromptTransaction) {
     if (!id || replay?.id !== id || turn?.replay !== replay || turn.replayed) return false;
     turn.replayed = true;
     return true;
