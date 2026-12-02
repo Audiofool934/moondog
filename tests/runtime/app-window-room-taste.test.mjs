@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 
@@ -26,11 +30,11 @@ function syncPlays(store) {
   }));
 }
 
-async function openTasteRoom(t, services = {}) {
+async function openTasteRoom(t, services = {}, memoryStore = null) {
   const store = await openEphemeralListeningHistoryStore();
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   syncPlays(store);
-  const application = new MoondogApplication({ importsRoot: "/tmp/fictional-taste-no-imports", libraryStore,
+  const application = new MoondogApplication({ importsRoot: "/tmp/fictional-taste-no-imports", libraryStore, memoryStore,
     domainServices: createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId }) });
   const messages = [];
   let listener = null;
@@ -46,6 +50,85 @@ async function openTasteRoom(t, services = {}) {
   const ask = (data) => listener({ data });
   return { application, ask, last, stop, messages };
 }
+
+test("a saved Taste request reopens with its chosen track, preserves a terminal queue, and sends through the normal prompt", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "moondog-room-taste-draft-"));
+  const databasePath = path.join(dir, "memory.sqlite");
+  const firstStore = await openLocalMemoryStore({ databasePath });
+  const other = await openLocalMemoryStore({ databasePath });
+  const calls = [];
+  try {
+    const first = await openTasteRoom(t, {}, firstStore);
+    const session = first.last("ready").current;
+    await first.ask({ type: "taste" });
+    const page = first.last("taste");
+    const song = page.subjects.find(row => row.label === "Paper Boats");
+    const draft = `${page.ask}\n\nTrack: "Paper Boats"\nArtist: "Mira Lune"`;
+    await first.ask({ type: "draft", session, previous: "", text: draft, profileSeed: song.target });
+    other.conversationPending(session, { ...other.conversationPending(session), queued: ["A separate terminal request"] });
+    const edited = `For this afternoon.\n${draft}`;
+    await first.ask({ type: "draft", session, previous: draft, text: edited });
+    await first.stop();
+
+    const second = await openTasteRoom(t, { runtime: { ...runtime,
+      publicStatus: () => ({ state: "configured" }),
+      async prompt(text, options) { calls.push([text, options.profileSeed]); return { status: "completed", text: "OK" }; },
+    } }, other);
+    const fresh = second.last("ready");
+    assert.notEqual(fresh.current, session);
+    assert.ok(fresh.sessions.some(row => row.id === session));
+    await second.ask({ type: "draft", session, previous: edited, text: "Late edit from the closed window" });
+    assert.deepEqual(second.application.conversationPending(), { draft: "", queued: [] });
+    await second.ask({ type: "open", id: session });
+    const target = { entityType: "track", label: "Paper Boats", artistCredit: "Mira Lune" };
+    assert.deepEqual(second.last("session").pending, { draft: edited, profileSeed: target });
+    assert.deepEqual(second.application.conversationPending().queued, ["A separate terminal request"]);
+    await second.ask({ type: "prompt", session, text: edited, tasteDraft: true });
+    assert.deepEqual(calls, [[edited, target]]);
+
+    const changed = edited.replace("Mira Lune", "Another Artist");
+    await second.ask({ type: "draft", session, previous: edited, text: changed });
+    const rewind = "Another client rewound a message";
+    firstStore.conversationPending(session, { draft: rewind });
+    await second.ask({ type: "draft", session, previous: changed, text: draft });
+    assert.equal(second.application.conversationPending().draft, rewind);
+    await second.ask({ type: "draft", session, previous: rewind, text: changed });
+    await second.ask({ type: "draft", session, previous: changed, text: edited });
+    await second.ask({ type: "prompt", session, text: edited, tasteDraft: true });
+    assert.equal(calls.at(-1)[1], undefined, "typing the same metadata cannot select a track");
+    await second.stop();
+  } finally {
+    firstStore.close(); other.close(); await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Taste request waits for an in-flight reply and leaves newer composer text intact", async t => {
+  const selected = { entityType: "track", label: "Paper Boats", artistCredit: "Mira Lune" };
+  const draft = 'Find music like this.\n\nTrack: "Paper Boats"\nArtist: "Mira Lune"';
+  const started = Promise.withResolvers(), release = Promise.withResolvers(), sent = Promise.withResolvers();
+  const { ask, last, application } = await openTasteRoom(t, { runtime: { ...runtime,
+    publicStatus: () => ({ state: "configured" }),
+    async prompt(text, options) {
+      application.beginConversationEntry(text);
+      if (text === "First request") { started.resolve(); await release.promise; }
+      application.finishConversationEntry({ status: "completed", text: "Done" });
+      if (text === draft) sent.resolve(options.profileSeed);
+      return { status: "completed", text: "Done" };
+    },
+  } });
+  const session = last("ready").current;
+  const first = ask({ type: "prompt", text: "First request" });
+  try {
+    await started.promise;
+    await ask({ type: "draft", session, previous: "", text: draft, profileSeed: selected });
+    await ask({ type: "prompt", session, text: draft, tasteDraft: true });
+    assert.deepEqual(last("queued").items.map(item => item.text), [draft]);
+    await ask({ type: "draft", session, previous: draft, text: "" });
+    await ask({ type: "draft", session, previous: "", text: "Later, please." });
+  } finally { release.resolve(); await first; }
+  assert.deepEqual(await sent.promise, selected);
+  assert.equal(application.conversationPending().draft, "Later, please.");
+});
 
 test("the taste page shows the real profile, saves a choice and its undoing, and explains a row", async (t) => {
   const today = new Date("2026-10-13T22:00:00.000Z");

@@ -57,7 +57,8 @@ const maximumPackedBytes = 2_600_000;
 // The terminal's selected-service controls include translated command responses.
 // The host and Taste share eligible play counts, dated profile evidence and account-scoped Spotify ranks.
 // Playback follow-ups retain accepted actions, distinguish loading and recognize completed recordings.
-const maximumUnpackedBytes = 5_486_000;
+// Saved Taste drafts carry the chosen recording through a client restart.
+const maximumUnpackedBytes = 5_490_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -79,7 +80,8 @@ const maximumUnpackedBytes = 5_486_000;
 // The runtime selects playback instructions from one service rule module.
 // The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
 // Each NetEase queue entry owns its playback observations.
-const maximumEntries = 200;
+// The two clients share the selected-track draft helper.
+const maximumEntries = 201;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

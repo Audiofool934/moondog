@@ -4,6 +4,7 @@
 // I like this, Keep it out, Undo my choice, and for a track Find more like this, which starts a request in the
 // composer. Unfolding a row opens the taste page in the room and lights that artist across its record.
 import { make } from "./ui.mjs";
+import { profileTrackContext } from "../../src/core/profile-discovery-draft.mjs";
 
 const FILTERS = ["all", "artist", "track", "choices"];
 // The sidebar is narrow, so the choices filter takes its short name.
@@ -111,10 +112,10 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
       if (subject.stance !== "avoid") actions.append(button(say("tasteAvoid"), "button small quiet", () => choose("avoid"), `avoid:${subject.key}`));
       if (subject.chosen) actions.append(button(say("tasteUndo"), "button small quiet", () => choose("retract"), `retract:${subject.key}`));
     }
-    if (subject.kind === "track" && data.ask) {
+    const context = profileTrackContext(subject.target);
+    if (subject.kind === "track" && data.ask && context) {
       actions.append(button(say("tasteMore"), "button small quiet", () => {
-        const target = subject.target;
-        onAsk(`${data.ask}\n\nTrack: ${JSON.stringify(target.label)}\nArtist: ${JSON.stringify(target.artistCredit)}`);
+        onAsk(`${data.ask}\n\n${context}`, subject.target);
       }, `more:${subject.key}`));
     }
     if (actions.childElementCount) node.append(actions);

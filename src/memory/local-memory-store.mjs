@@ -122,6 +122,16 @@ const schema = `
     ref TEXT NOT NULL
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS conversation_draft_tracks (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_branches(session_id) ON DELETE CASCADE,
+    subject_id TEXT NOT NULL CHECK(length(subject_id) = 36),
+    title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 512),
+    artist TEXT NOT NULL CHECK(length(artist) BETWEEN 1 AND 512)
+  ) STRICT;
+  -- Older clients can still edit, send or rewind a draft. Such a write clears its optional selection.
+  CREATE TRIGGER IF NOT EXISTS clear_conversation_draft_track AFTER UPDATE OF draft ON conversation_branches
+    BEGIN DELETE FROM conversation_draft_tracks WHERE session_id = NEW.session_id; END;
+
   -- Additive tables keep the schema version, so older cores still open this database.
   CREATE TABLE IF NOT EXISTS conversation_listening_moments (
     entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
@@ -1443,7 +1453,7 @@ export class LocalMemoryStore {
     }
   }
 
-  beginConversationEntry(sessionId, user, libraryRef = null) {
+  beginConversationEntry(sessionId, user, libraryRef = null, listenerText = user) {
     this.#assertOpen();
     if (typeof user !== 'string' || !user.trim() || user.length > 8_000) throw new TypeError("Conversation input is invalid");
     const text = user;
@@ -1459,7 +1469,8 @@ export class LocalMemoryStore {
         VALUES (?, ?, ?, ?, 'running', ?)`).run(entryId, sessionId, position, text, isoTimestamp(this.#clock));
       if (libraryRef) this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)").run(entryId, libraryRef);
       this.#database.prepare("INSERT INTO conversation_writers(entry_id, session_id, pid) VALUES (?, ?, ?)").run(entryId, sessionId, this.#processId);
-      this.#database.prepare("UPDATE conversation_branches SET draft = '' WHERE session_id = ?").run(sessionId);
+      // Another client can be composing a new request while this one sends a queued turn.
+      this.#database.prepare("UPDATE conversation_branches SET draft = '' WHERE session_id = ? AND draft = ?").run(sessionId, listenerText);
       this.#database.exec("COMMIT");
       return entryId;
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
@@ -1542,19 +1553,29 @@ export class LocalMemoryStore {
       .map(({ ref, ...row }) => ({ ...row, ...(ref ? { library_ref: ref } : {}), transient: row.transient === 1 }));
   }
 
-  conversationPending(sessionId, pending) {
+  conversationPending(sessionId, pending, { expectedDraft } = {}) {
     this.#assertOpen();
     if (pending !== undefined && (typeof pending?.draft !== 'string' || pending.draft.length > 8_000 ||
-        !Array.isArray(pending.queued) || pending.queued.length > 30 ||
-        pending.queued.some(text => typeof text !== 'string' || text.length > 8_000))) throw new TypeError("Conversation draft is invalid");
+        (pending.queued !== undefined && (!Array.isArray(pending.queued) || pending.queued.length > 30 ||
+          pending.queued.some(text => typeof text !== 'string' || text.length > 8_000))))) throw new TypeError("Conversation draft is invalid");
     this.#database.exec("BEGIN IMMEDIATE");
     try {
       this.#ensureConversation(sessionId);
-      if (pending !== undefined) this.#database.prepare("UPDATE conversation_branches SET draft = ?, queued_json = ? WHERE session_id = ?")
-        .run(pending.draft, JSON.stringify(pending.queued), sessionId);
-      const row = this.#database.prepare("SELECT draft, queued_json FROM conversation_branches WHERE session_id = ?").get(sessionId);
+      if (pending !== undefined) {
+        const { changes } = this.#database.prepare(`UPDATE conversation_branches SET draft = ?, queued_json = COALESCE(?, queued_json)
+          WHERE session_id = ? AND (? IS NULL OR draft = ?)`)
+          .run(pending.draft, pending.queued === undefined ? null : JSON.stringify(pending.queued), sessionId, expectedDraft ?? null, expectedDraft ?? null);
+        if (changes && pending.profileSeed) {
+          const { subjectId, label, artistCredit } = pending.profileSeed;
+          this.#database.prepare("INSERT INTO conversation_draft_tracks(session_id, subject_id, title, artist) VALUES (?, ?, ?, ?)")
+            .run(sessionId, subjectId, label, artistCredit);
+        }
+      }
+      const row = this.#database.prepare(`SELECT b.draft, b.queued_json, t.subject_id, t.title, t.artist
+        FROM conversation_branches b LEFT JOIN conversation_draft_tracks t USING(session_id) WHERE b.session_id = ?`).get(sessionId);
       this.#database.exec("COMMIT");
-      return { draft: row.draft, queued: JSON.parse(row.queued_json) };
+      return { draft: row.draft, queued: JSON.parse(row.queued_json),
+        ...(row.subject_id ? { profileSeed: { subjectId: row.subject_id, entityType: "track", label: row.title, artistCredit: row.artist } } : {}) };
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 

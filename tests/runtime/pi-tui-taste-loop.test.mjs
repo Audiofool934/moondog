@@ -114,6 +114,7 @@ async function createTasteFixture(context, { imported = true, configured = false
     },
     abort() {},
     reset() {},
+    restoreSession() {},
     async prompt(value, options) {
       prompts.push(value);
       promptOptions.push(options);
@@ -316,6 +317,39 @@ test("profile discovery keeps an editable draft, survives palette navigation, an
   terminal.send("Make the next three brighter.");
   terminal.send("\r");
   await waitFor(() => fixture.prompts.length === 2, "follow-up prompt", terminal);
+  assert.equal(fixture.promptOptions[1].profileSeed, undefined);
+});
+
+test("resuming a discovery request keeps the selected track and preserves an older plain-text draft", async t => {
+  const fixture = await createTasteFixture(t, { configured: true, discoveryReady: true });
+  await fixture.launch();
+  const { application, terminal } = fixture;
+  const sessionId = application.ensureMemorySession().session_id;
+  await fixture.submit("/taste", "Your listening profile");
+  terminal.send("Midnight Lines");
+  await fixture.waitBody("Midnight Lines");
+  await fixture.chooseAction("Find more like this", "Request ready · edit");
+  terminal.send("\x10");
+  await fixture.waitOutput("Commands");
+  terminal.send("/new");
+  await fixture.waitOutput("/new");
+  terminal.send("\r");
+  await fixture.waitBody("A fresh start");
+  await fixture.submit(`/resume ${sessionId}`, "Back in:");
+  await fixture.waitBody('Artist: "Mara Vale"');
+  terminal.send("\r");
+  await fixture.waitBody("Discovery request received.");
+  assert.deepEqual(fixture.promptOptions[0].profileSeed, {
+    entityType: "track", label: "Midnight Lines", artistCredit: "Mara Vale",
+  });
+
+  const legacy = application.startNewSession();
+  application.conversationPending({ draft: fixture.prompts[0], queued: [] });
+  application.resumeSession(sessionId);
+  await fixture.submit(`/resume ${legacy.session_id}`, "Back in:");
+  await fixture.waitBody('Artist: "Mara Vale"');
+  terminal.send("\r");
+  await waitFor(() => fixture.promptOptions.length === 2, "old-format text sent", terminal);
   assert.equal(fixture.promptOptions[1].profileSeed, undefined);
 });
 

@@ -44,6 +44,7 @@ import { buildTasteProfileModel } from "./taste-profile-model.mjs";
 import { TasteProfileView } from "./taste-profile-view.mjs";
 import { lyricTrackKey } from "../../core/lyric-profile.mjs";
 import { matchLibraryNames } from "../../core/library-names.mjs";
+import { profileSeedForDraft, profileTrackContext } from "../../core/profile-discovery-draft.mjs";
 import { HistoryImportView } from "./history-import-view.mjs";
 import { FirstRunView, neteaseSetupCommand, playbackServiceChoices, playbackServiceName } from "./first-run-view.mjs";
 import { IMPORT_GUIDE_URLS } from "./import-guides.mjs";
@@ -336,6 +337,8 @@ export async function runMoondogTui({
   let profileSnapshot = null;
   let profileNeedsRefresh = false;
   let profileDiscoveryDraft = null;
+  let restoredDraft = false;
+  let savedPending = { draft: "", queued: [] };
   let libraryLocation = null;
   let homeFocused = false;
   let homeSelected = 0;
@@ -1402,7 +1405,7 @@ export async function runMoondogTui({
 
   const cleanup = () => {
     if (cleanedUp) return;
-    try { application.conversationPending?.({ draft: editor.getText(), queued: [...messageQueue] }); } catch { /* Terminal cleanup must still run when storage is unavailable. */ }
+    try { savePendingConversation(); } catch { /* Terminal cleanup must still run when storage is unavailable. */ }
     cleanedUp = true;
     clearTimeout(watchTimer);
     stopWatchingModel?.();
@@ -1574,11 +1577,13 @@ export async function runMoondogTui({
         return;
       }
       const target = subject.target;
-      const context = `Track: ${JSON.stringify(sanitizeTerminalText(target.label))}\nArtist: ${JSON.stringify(sanitizeTerminalText(target.artistCredit))}`;
-      const text = profileDiscoveryDraft && draft.includes(profileDiscoveryDraft.context)
-        ? draft.replace(profileDiscoveryDraft.context, () => context)
+      const context = profileTrackContext(target);
+      if (!context) return;
+      const previous = profileSeedForDraft(draft, profileDiscoveryDraft);
+      const text = previous
+        ? `\n${draft}\n`.replace(`\n${profileTrackContext(previous)}\n`, () => `\n${context}\n`).slice(1, -1)
         : `${draft || tr("Find me 3 songs to go to from here, and tell me why each one.")}\n\n${context}`;
-      profileDiscoveryDraft = { context, target: { ...target } };
+      profileDiscoveryDraft = target;
       libraryLocation = null;
       editor.setText(text);
       profileReturnHome = false;
@@ -2621,14 +2626,27 @@ export async function runMoondogTui({
     if (!state.service && neteaseState() === "unknown") void application.neteasePlayer.check().then(() => refreshFirstRun(), () => {});
   };
 
-  const savePendingConversation = () => application.conversationPending?.({ draft: editor.getText(), queued: [...messageQueue] });
+  function savePendingConversation() {
+    const draft = editor.getText();
+    const profileSeed = profileSeedForDraft(draft, profileDiscoveryDraft);
+    const pending = { draft, queued: [...messageQueue], ...(profileSeed ? { profileSeed } : {}) };
+    // Leaving an untouched editor should not replace a newer draft or queue from the other client.
+    if (JSON.stringify(pending) === JSON.stringify(savedPending)) return;
+    const queueChanged = JSON.stringify(pending.queued) !== JSON.stringify(savedPending.queued);
+    application.conversationPending?.({ draft, ...(queueChanged ? { queued: pending.queued } : {}),
+      ...(profileSeed ? { profileSeed } : {}) });
+    savedPending = pending;
+  }
   const restorePendingConversation = () => {
     const pending = application.conversationPending?.();
+    profileDiscoveryDraft = profileSeedForDraft(pending?.draft, pending?.profileSeed);
+    restoredDraft = Boolean(pending?.draft);
+    savedPending = pending ?? { draft: "", queued: [] };
     if (!pending) return;
     editor.setText(pending.draft);
     messageQueue.splice(0, messageQueue.length, ...pending.queued);
     queuePaused = pending.queued.length > 0;
-    releaseQueue = false;
+    releaseQueue = !queuePaused;
   };
   const rewindConversation = async (args) => {
     if (args.length > 1) throw new Error(tr("Use /rewind or /rewind latest."));
@@ -2739,8 +2757,8 @@ export async function runMoondogTui({
     }
     editor.replaceRecall(recallBySession.get(selected.value));
     activeRuntime.restoreSession();
-    restorePendingConversation();
     const turns = drawSavedConversation();
+    restorePendingConversation();
     const savedTitle = selected.label ? undefined
       : application.listSavedSessions({ limit: 200 }).find((session) => session.session_id === selected.value)?.title;
     const title = selected.label ?? savedTitle ?? turns.find((turn) => turn.role === "user")?.text ?? tr("Saved conversation");
@@ -3022,7 +3040,9 @@ export async function runMoondogTui({
       queuePaused = false;
       installRecall(sessionId(), []);
       activeRuntime.reset();
+      savedPending = { draft: "", queued: [] };
       profileDiscoveryDraft = null;
+      restoredDraft = false;
       libraryLocation = null;
       conversationTitle = "";
       transcript.clear();
@@ -3136,14 +3156,14 @@ export async function runMoondogTui({
       return;
     }
 
-    const profileSeed = profileDiscoveryDraft && value.includes(profileDiscoveryDraft.context)
-      ? profileDiscoveryDraft.target : undefined;
-    if (profileSeed && runtimeStatus.state !== "configured") {
+    const profileSeed = profileSeedForDraft(value, profileDiscoveryDraft);
+    if ((profileSeed || restoredDraft) && runtimeStatus.state !== "configured") {
       releaseQueue = false;
       editor.setText(rawValue);
       setFooter(tr("Your request is still here · /model connects a model first."), warning);
       return;
     }
+    restoredDraft = false;
     // Retain the binding for history recall, only while its exact metadata is visible.
     if (!profileSeed) profileDiscoveryDraft = null;
     const location = libraryLocation && !profileSeed && libraryLocation.session === sessionId() ? libraryLocation : null;
@@ -3349,6 +3369,7 @@ export async function runMoondogTui({
     const last = reply ? turns.findLastIndex((turn) => turn.role === "user") : -1;
     if (last >= 0 && turns[last].text === reply.user_text) turns.splice(last);
     profileDiscoveryDraft = null;
+    restoredDraft = false;
     transcript.clear();
     homeVisible = turns.length === 0 && !reply;
     homeFocused = false;
@@ -3366,6 +3387,7 @@ export async function runMoondogTui({
     const id = application.activeConversationId?.();
     if (!id || id === sessionId()) return;
     storeRecall();
+    savePendingConversation();
     if (!application.followActiveConversation?.()) return;
     endElsewhere();
     activeRuntime.restoreSession();
@@ -3373,6 +3395,7 @@ export async function runMoondogTui({
     installRecall(now, recallBySession.get(now) ?? recallFromTurns());
     conversationTitle = "";
     drawSavedConversation();
+    restorePendingConversation();
     markDrawn();
     tui.requestRender(true);
   };

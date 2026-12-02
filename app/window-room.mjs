@@ -10,6 +10,7 @@ import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { buildTasteProfileModel } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
+import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
 
@@ -108,12 +109,31 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const folders = () => (base.listConversationFolders?.() ?? []).map((folder) => ({ id: folder.folder_id ?? folder.id, name: folder.name, position: folder.position ?? 0 }));
   // The saved list and folders the window last got, so a look that finds nothing new sends nothing.
   let shown = null;
+  let draftListTimer = null;
   const sendSessions = () => {
     const saved = sessions();
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     send({ type: "sessions", sessions: listed(saved), folders: folderList, current: sessionOf(current),
       running: slots.filter((slot) => slot.turn).map(sessionOf) });
+  };
+  // An edit belongs to the conversation that sent it. A stale window cannot restore a draft
+  // that another client already sent or rewound. Only the selected row supplies a new seed.
+  function saveDraft(data) {
+    if (!data.session || data.session !== sessionOf(current) || typeof data.text !== "string" || data.text.length > 8_000) return;
+    const application = current.application;
+    const pending = application.conversationPending?.();
+    if (!pending || data.previous !== pending.draft) return;
+    const profileSeed = profileSeedForDraft(data.text, data.profileSeed ?? pending.profileSeed);
+    application.conversationPending({ draft: data.text, ...(profileSeed ? { profileSeed } : {}) }, { expectedDraft: data.previous });
+    // Draft-only conversations use their first words in the sidebar. Update the list after typing settles.
+    clearTimeout(draftListTimer);
+    draftListTimer = setTimeout(() => { if (!closed) sendSessions(); }, 200);
+    draftListTimer.unref?.();
+  }
+  const composerOf = (slot) => {
+    const pending = slot.application.conversationPending?.();
+    return pending?.draft ? { draft: pending.draft, ...(pending.profileSeed ? { profileSeed: pending.profileSeed } : {}) } : null;
   };
   // The terminal and the window show the same conversation: the one either opened last. Both save to the
   // same memory store. While the window shows, SQLite's data version says whether another connection
@@ -202,7 +222,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const turns = transcript(slot);
     if (slot === current) drawn = JSON.stringify([sessionOf(slot), turns]);
     const live = liveOf(slot);
-    send({ type: "session", current: sessionOf(slot), transcript: turns, live: live ? structuredClone(live) : null, queued: queuedShown(sessionOf(slot)) });
+    send({ type: "session", current: sessionOf(slot), pending: composerOf(slot), transcript: turns, live: live ? structuredClone(live) : null, queued: queuedShown(sessionOf(slot)) });
   };
 
   // A model chosen while the shown conversation answers applies when its reply ends; the window shows it already.
@@ -668,7 +688,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // A message joins its conversation's queue. Past the limit the window gets it back for its composer.
   function enqueue(session, item, { first = false } = {}) {
     const waiting = queuedOf(session);
-    if (!first && waiting.length >= QUEUE_LIMIT) return send({ type: "notice", code: "message_busy", text: item.text, session, ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
+    if (!first && waiting.length >= QUEUE_LIMIT) return send({ type: "notice", code: "message_busy", text: item.text, session,
+      ...(item.profileSeed ? { key: item.id, profileSeed: item.profileSeed } : {}), ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
     setQueued(session, first ? [item, ...waiting] : [...waiting, item]);
     sendQueued(session);
   }
@@ -680,16 +701,16 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!next) return;
     setQueued(session, rest);
     sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef });
+    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, profileSeed: next.profileSeed });
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
   // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null } = {}) {
+  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, profileSeed = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
     const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
-    const item = { id: key ?? randomUUID(), text, images, ...location };
+    const item = { id: key ?? randomUUID(), text, images, ...location, ...(profileSeed ? { profileSeed } : {}) };
     // One reply at a time in a conversation. A message sent while it answers, here or in the terminal,
     // or while an earlier message waits to start, waits its turn in the queue.
     if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) return enqueue(session, item);
@@ -703,7 +724,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         slot.waiting = false;
         // A message that already waited in the queue goes back to its front; the window no longer holds it.
         if (!closed && waited) enqueue(session, item, { first: true });
-        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(item.libraryRef ? { key: item.id, ...location } : {}) });
+        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(profileSeed ? { key: item.id, profileSeed } : {}), ...(item.libraryRef ? { key: item.id, ...location } : {}) });
         return;
       }
     }
@@ -732,6 +753,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     try {
       const result = await slot.runtime.prompt(text, {
         ...location,
+        ...(profileSeed ? { profileSeed } : {}),
         ...(images.length ? { images } : {}),
         // The conversation keeps the words with each image's stand-in or description, so the saved
         // turn matches this live one by that text.
@@ -1457,10 +1479,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     },
     prompt: async (data) => {
       const text = String(data.text ?? "");
+      if (data.session && data.session !== sessionOf(current)) return;
+      const pending = data.tasteDraft === true && data.session ? composerOf(current) : null;
+      const profileSeed = pending?.draft.trim() === text ? profileSeedForDraft(text, pending.profileSeed) : null;
       return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {
-        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef,
+        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef, profileSeed,
       });
     },
+    draft: saveDraft,
     // A waiting message leaves the queue: dropped, or taken back into the composer. One that started
     // meanwhile stays sent, and the window draws the queue as it is.
     unqueue: (data) => {
@@ -1469,7 +1495,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const taken = waiting.find((item) => item.id === String(data.id ?? ""));
       if (taken) setQueued(session, waiting.filter((item) => item !== taken));
       sendQueued(session);
-      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text, ...(taken.libraryRef ? { libraryRef: taken.libraryRef } : {}) });
+      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text,
+        ...(taken.profileSeed ? { profileSeed: taken.profileSeed } : {}), ...(taken.libraryRef ? { libraryRef: taken.libraryRef } : {}) });
     },
     cancel: () => { if (current.turn) current.runtime.abort?.(); },
     new: () => openSession(null),
@@ -1766,6 +1793,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
+      clearTimeout(draftListTimer);
       const settling = slots.filter((slot) => slot.turn).map((slot) => { slot.runtime.abort?.(); return slot.turn.settled; });
       signIn?.controller.abort();
       if (writingImport) {
@@ -1814,7 +1842,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     drawn = JSON.stringify([sessionOf(current), transcript(current)]);
-    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: sessionOf(current), running: [], transcript: [] });
+    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: sessionOf(current), pending: composerOf(current), running: [], transcript: [] });
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
     void base.refreshLibraryCovers?.().catch(() => {});

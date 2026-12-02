@@ -18,6 +18,7 @@ import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
 import { createTaste } from "./taste.mjs";
 import { createTasteList } from "./taste-list.mjs";
+import { profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
 import { icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
@@ -84,7 +85,7 @@ const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(),
   onChooseModel: () => settings.show("model") });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
-const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: (text) => askFromTaste(text),
+const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: askFromTaste,
   onSelect: (name) => { if (name && !state.taste) openTaste({ fromView: true }); taste.pin(name); } });
 const tips = tooltips();
 // Native menus open as macOS opens them. A control's own menu, by a click, Enter or Space, drops below the
@@ -328,10 +329,23 @@ function closeTaste({ quiet = false } = {}) {
   input.focus();
 }
 const toggleTaste = () => (state.taste ? closeTaste() : openTaste());
-// Find more like this: the request waits in the composer with the track named, for the listener to edit and send.
-function askFromTaste(text) {
+let composerSession = null, savedDraft = "", draftSeed = null;
+function saveDraft(picked = null) {
+  if (!state.ready || !composerSession || composerSession !== state.current) return;
+  const text = input.value;
+  if (!picked && text === savedDraft) return;
+  if (text.length > 8_000) { draftSeed = null; return; }
+  draftSeed = profileSeedForDraft(text, picked ?? draftSeed);
+  send({ type: "draft", session: composerSession, text, previous: savedDraft, ...(picked && draftSeed ? { profileSeed: draftSeed } : {}) });
+  savedDraft = text;
+}
+// Only a track picked in Taste supplies a target. Its two visible lines can still be edited.
+function askFromTaste(text, target) {
   closeTaste();
+  if (state.face !== "conversation") void flip("conversation", { focus: false });
+  returnedLocation = null;
   input.value = text;
+  saveDraft(target);
   renderComposer();
   input.focus();
   input.setSelectionRange(0, text.indexOf("\n") < 0 ? text.length : text.indexOf("\n"));
@@ -343,7 +357,7 @@ function openSession(id) {
   if (state.face !== "conversation") void flip("conversation", { focus: false });
   if (id && id === state.current) return;
   // An empty new conversation is already the new conversation.
-  if (!id && !state.turns.length && !state.streaming) { input.focus(); return; }
+  if (!id && !state.turns.length && !state.streaming && !input.value) { input.focus(); return; }
   send(id ? { type: "open", id } : { type: "new" });
 }
 
@@ -1563,6 +1577,7 @@ function renderPicks() {
 // The composer grows with its words up to 40% of the window (field-sizing in style.css), then scrolls.
 function clearComposer() {
   input.value = "";
+  saveDraft();
   // The sent message's bubble keeps its own copy of each picture.
   attachments = [];
   renderAttachments();
@@ -1570,7 +1585,7 @@ function clearComposer() {
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = (images) => (images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })),
   attachments: images } : {});
-function submitText(text, images = [], libraryRef = null) {
+function submitText(text, images = [], libraryRef = null, tasteDraft = false) {
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
   if (!state.ready) {
@@ -1584,6 +1599,7 @@ function submitText(text, images = [], libraryRef = null) {
   if (state.taste) closeTaste({ quiet: true });
   if (!fromLibrary && state.face !== "conversation") void flip("conversation", { focus: false });
   if (state.model?.state !== "configured") {
+    if (tasteDraft) { settings.show("model"); return false; }
     state.turns.push({ role: "user", text, libraryRef, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
     renderConversation();
     return true;
@@ -1595,7 +1611,8 @@ function submitText(text, images = [], libraryRef = null) {
   if (state.streaming) { if (images.length) queuedImages.set(key, images); }
   // Otherwise the words show at once; the core's start of the turn adopts them.
   else { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
-  send({ type: "prompt", text, key, ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
+  send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}),
+    ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
 // ── Messages waiting their turn ──
@@ -1650,11 +1667,11 @@ function submit({ stop = true } = {}) {
     const body = text.startsWith(header) && (!tail || /^\s/u.test(tail)) ? tail.trimStart() : text;
     said = body ? `${header}\n${body}` : header;
   }
-  if (submitText(said, attachments, where?.ref)) { returnedLocation = null; clearComposer(); }
+  if (submitText(said, attachments, where?.ref, Boolean(draftSeed))) { returnedLocation = null; clearComposer(); }
   renderComposer();
 }
 $("form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
-input.addEventListener("input", () => renderComposer());
+input.addEventListener("input", () => { saveDraft(); renderComposer(); });
 // A pasted image waits above the composer; words pasted with it still go into the composer.
 input.addEventListener("paste", (event) => {
   const files = [...(event.clipboardData?.files ?? [])].filter((file) => IMAGE_TYPES.has(file.type));
@@ -2815,6 +2832,7 @@ function receive({ data }) {
       renderConversation();
       if (!input.value.trim()) {
         input.value = turn.text;
+        saveDraft(data.profileSeed);
         returnedLocation = turn.libraryRef ? { ref: turn.libraryRef, label: headerOf(turn.text).slice(1) } : null;
         renderComposer();
       }
@@ -2824,6 +2842,7 @@ function receive({ data }) {
     // A message the full queue did not take had no bubble; its words go back as well.
     else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
       input.value = data.text;
+      saveDraft(data.profileSeed);
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
       const images = queuedImages.get(data.key);
       if (images?.length && !attachments.length) { attachments = images; renderAttachments(); }
@@ -2859,6 +2878,13 @@ function receive({ data }) {
   }
   if (data.type === "ready" || data.type === "session") {
     if (data.current !== state.current) clearLibraryReply();
+    if (data.current !== composerSession) {
+      const earlyText = !composerSession && input.value;
+      composerSession = data.current ?? null;
+      savedDraft = data.pending?.draft ?? "";
+      draftSeed = earlyText ? null : data.pending?.profileSeed ?? null;
+      input.value = earlyText || savedDraft;
+    }
     // A message waiting for the core stays on screen until the core takes it.
     const waiting = data.type === "ready" ? state.turns.filter((turn) => turn.waiting) : [];
     state.current = data.current ?? null;
@@ -2878,6 +2904,7 @@ function receive({ data }) {
   }
   if (data.type === "ready") {
     state.ready = true;
+    saveDraft();
     // A message typed while the core started can be sent now, and On Air can be asked for.
     renderComposer();
     renderInspector();
@@ -2918,6 +2945,7 @@ function receive({ data }) {
     const images = queuedImages.get(data.id) ?? [];
     queuedImages.delete(data.id);
     input.value = [data.text, input.value].filter(Boolean).join("\n");
+    saveDraft(data.profileSeed);
     if (images.length && !attachments.length) { attachments = images; renderAttachments(); }
     renderComposer();
     input.focus();

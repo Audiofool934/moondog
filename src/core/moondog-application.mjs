@@ -25,6 +25,7 @@ import { matchLibraryNames } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
+import { cleanProfileTrack, profileSeedForDraft } from "./profile-discovery-draft.mjs";
 import { listenerWordsForMemory } from "./listening-scope.mjs";
 import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
@@ -2671,7 +2672,7 @@ export class MoondogApplication {
     if (typeof text !== 'string' || !text.trim() || text.length > 8_000) throw new TypeError("Conversation input is invalid");
     this.#leaveDeletedSession();
     const sessionId = this.ensureMemorySession().session_id;
-    const entryId = this.memoryStore ? this.memoryStore.beginConversationEntry(sessionId, text, libraryRef) : randomUUID();
+    const entryId = this.memoryStore ? this.memoryStore.beginConversationEntry(sessionId, text, libraryRef, listenerText) : randomUUID();
     let moment;
     if (this.memoryStore) {
       try { moment = this.memoryStore.readListeningMoment(sessionId); }
@@ -2685,7 +2686,10 @@ export class MoondogApplication {
       moment = restoreListeningMoment(row.entries.toReversed(), entry =>
         Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS > now ? this.#localListeningMoments.get(entry) : null);
       row.entries.push({ entry_id: entryId, user_text: text, ...(libraryRef ? { library_ref: libraryRef } : {}), assistant_text: '', outcome: 'running', transient: false, created_at: new Date(this.spotifyContextClock()).toISOString() });
-      row.pending.draft = '';
+      if (row.pending.draft === listenerText) {
+        row.pending.draft = '';
+        delete row.pending.profileSeed;
+      }
     }
     this.conversationEntry = { sessionId, entryId, request: listenerText, moment: moment ?? emptyListeningMoment(), marked: new Set() };
     return entryId;
@@ -2736,13 +2740,30 @@ export class MoondogApplication {
     ].filter(turn => turn.text);
   }
 
-  conversationPending(pending) {
+  conversationPending(pending, { expectedDraft } = {}) {
     this.#leaveDeletedSession();
     const sessionId = this.ensureMemorySession().session_id;
-    if (this.memoryStore) return this.memoryStore.conversationPending(sessionId, pending);
-    const row = this.localConversations.get(sessionId);
-    if (pending) row.pending = structuredClone(pending);
-    return structuredClone(row.pending);
+    // Only local profile choices need an identity. Plain drafts remain available without a profile.
+    const subject = () => this.profileBuildReady() ? this.domainServices.getListenerProfileStore().subjectId : null;
+    let write = pending;
+    if (pending?.profileSeed) {
+      const { profileSeed, ...plain } = pending;
+      const target = profileSeedForDraft(plain.draft, profileSeed);
+      const subjectId = target && subject();
+      write = subjectId ? { ...plain, profileSeed: { ...target, subjectId } } : plain;
+    }
+    let stored;
+    if (this.memoryStore) stored = this.memoryStore.conversationPending(sessionId, write, { expectedDraft });
+    else {
+      const row = this.localConversations.get(sessionId);
+      if (write && (expectedDraft === undefined || expectedDraft === row.pending.draft)) {
+        row.pending = structuredClone({ ...write, queued: write.queued ?? row.pending.queued });
+      }
+      stored = structuredClone(row.pending);
+    }
+    const { profileSeed, ...plain } = stored;
+    const target = profileSeed && profileSeed.subjectId === subject() && profileSeedForDraft(plain.draft, profileSeed);
+    return target ? { ...plain, profileSeed: target } : plain;
   }
 
   // Edit, in place: the message and everything after it leave this conversation, and the message
@@ -2759,6 +2780,7 @@ export class MoondogApplication {
       rewound = { session_id: sessionId, draft: row.entries[index].user_text };
       row.entries.splice(index);
       row.pending.draft = rewound.draft;
+      delete row.pending.profileSeed;
     }
     this.#clearConversationState();
     return structuredClone(rewound);
@@ -5035,20 +5057,12 @@ export class MoondogApplication {
     if (!this.pendingPlaylistPromptTransaction) {
       throw new Error("A selected profile track requires an active prompt.");
     }
-    const clean = (value) => typeof value === "string"
-      ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, " ")
-        .replace(/\s+/gu, " ").trim()
-      : "";
-    const title = clean(selection?.label);
-    const artist = clean(selection?.artistCredit);
-    if (selection?.entityType !== "track" || !title || !artist ||
-        Array.from(title).length > 512 || Array.from(artist).length > 512) {
-      throw new TypeError("The selected profile track is invalid.");
-    }
+    const track = cleanProfileTrack(selection);
+    if (!track) throw new TypeError("The selected profile track is invalid.");
     this.promptProfileSeed = {
       track_ref_id: randomUUID(),
-      title,
-      artist_credit: artist,
+      title: track.label,
+      artist_credit: track.artistCredit,
       source: "user_selected_profile_track",
       expires_on: "prompt_end",
     };
