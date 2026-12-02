@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { formatLocalResult } from "../../src/surfaces/cli/format-output.mjs";
+import { buildTasteProfileModel } from "../../src/surfaces/cli/taste-profile-model.mjs";
+import { projectListeningProfile } from "../../src/profile/listening-profile-projection.mjs";
+import { createListeningHistoryProfileProjection } from "../../src/profile/spotify-archive-taste.mjs";
+
+test("the Taste overview and import report count listening time and plays from the same eligible rows", () => {
+  const track = { track_ref_id: "11111111-1111-4111-8111-111111111111", title: "Low Light", artist_credits: [{ name: "Silver Lamp" }] };
+  const play = { track, event: { occurred_at: "2021-05-15T12:00:00.000Z", event_type: "play_observed", played_ms: 60000 } };
+  const privatePlay = { track, event: { ...play.event, extensions: { "spotify.incognito_mode": true } } };
+  const untimed = { track, event: { occurred_at: "2021-05-16T12:00:00.000Z", event_type: "play_observed" } };
+  const profile = eventRows => createListeningHistoryProfileProjection(projectListeningProfile({ subjectId: track.track_ref_id, eventRows }).summary);
+  const show = value => [buildTasteProfileModel(value).summaryLines.join("\n"), formatLocalResult("taste", value)];
+
+  const mixed = profile([privatePlay, { ...play, moondog_suggestion_id: "host-pick" }, play, untimed]);
+  assert.deepEqual([mixed.coverage.effective_listening_events, mixed.coverage.events_with_played_duration], [4, 3]);
+  for (const text of show(mixed)) {
+    assert.match(text, /2 plays · <0\.1 h · 1 track/u);
+    assert.match(text, /Listening time is known for 1 of those plays/u);
+    assert.match(text, /1 private-session play left out/u);
+  }
+  const [untimedView, untimedReport] = show(profile([privatePlay, untimed]));
+  assert.match(untimedView, /1 play · 1 track · listening time unknown/u);
+  assert.match(untimedReport, /- 1 play · 1 track\n/u);
+  assert.doesNotMatch(untimedView + untimedReport, /0 h|<0\.1 h|0 min/u);
+
+  const privateOnly = profile([privatePlay]);
+  for (const text of show(privateOnly)) assert.match(text, /0 plays · 0 tracks/u);
+  const collection = { ...privateOnly, coverage: { ...privateOnly.coverage, tracks_observed: 2 } };
+  for (const text of show(collection)) {
+    assert.match(text, /Apple Music library: 2 tracks/u);
+    assert.doesNotMatch(text, /0 plays|0 h/u);
+  }
+  for (const text of show({ coverage: { listening_tracks: 2 } })) assert.doesNotMatch(text, /0 plays/u);
+});
 
 test("music imports retain platform labels and do not display missing duration or playback context as measured zero", () => {
   const output = formatLocalResult("taste", {

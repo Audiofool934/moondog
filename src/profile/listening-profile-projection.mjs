@@ -1027,6 +1027,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     reference_date: latest,
     recent_window_days: recentWindowDays,
     effective_events_profiled: eligible.length,
+    profiled_events_with_played_duration: lifetime.measurement.timed,
     start_reason_events: rowsWithStartReason.length,
     direct_selection_starts: rowsWithStartReason.filter(({ reason }) =>
       directStartReasons.has(normalizedText(reason.trim())),

@@ -1238,6 +1238,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       canChoose: base.tasteChoicesReady?.() === true,
       // The record: the listener's own plays a day at a time, and each year's song, as /taste picks it.
       history: base.listeningDays?.() ?? null,
+      recent: base.recentAttention?.()?.stored_plays ?? null,
       songs: (profile.listening_behavior?.time_capsule_tracks ?? []).filter((track) => Number.isSafeInteger(track?.capsule_year))
         .map((track) => ({ year: track.capsule_year, title: track.label ?? "", artist: track.artist_credit ?? "" })),
       // The request "Find more like this" starts in the composer, in the core's language as the terminal's.

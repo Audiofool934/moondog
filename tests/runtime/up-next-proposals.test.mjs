@@ -4,7 +4,11 @@ import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { parseNextSongs } from "../../src/runtime/pi/next-songs.mjs";
 
@@ -71,4 +75,48 @@ test("an offered recording respects a new Avoid and a change of player before th
   await app.selectPlaybackService("spotify", { strict: false });
   assert.deepEqual(await app.queueUpNextProposal(second.ref), { state: "not_playing" });
   assert.deepEqual(sent, []);
+});
+
+test("Apple Up next honors an avoided guest in the catalog credit both before an offer and when adding it", async t => {
+  const lead = "Mara Vale", guest = "Aster North";
+  const songs = [
+    { title: "North Ledge", credit: `${lead} & ${guest}`, id: 7101 },
+    { title: "Third Light", credit: `${lead} feat. Island Choir, ${guest}`, id: 7102 },
+    { title: "Quiet Porch", credit: lead, id: 7103 },
+  ];
+  const client = createAppleMusicCatalogClient({ fetchImpl: async url => {
+    const query = new URL(url).searchParams.get("term");
+    const results = songs.filter(song => query?.includes(song.title)).map(song => ({ wrapperType: "track", kind: "song",
+      trackId: song.id, trackName: song.title, artistName: song.credit, collectionName: "Night Papers",
+      previewUrl: "https://audio-ssl.itunes.apple.com/fictional.m4a" }));
+    return Response.json({ results });
+  } });
+  const store = await openEphemeralListeningHistoryStore();
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const domainServices = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId: "6842ab72-29da-4e12-9947-409bae7e6f53" });
+  const queued = [];
+  const app = new MoondogApplication({ domainServices, libraryStore, musicCatalog: createAppleMusicCatalog({ client }),
+    importsRoot: "/moondog-fictional-missing-source", playbackService: "apple_music",
+    musicPreviewPlayer: { enqueue(track) { queued.push(track.title); return true; } } });
+  t.after(() => { app.close(); store.close(); });
+  const entries = songs.map(song => ({ title: song.title, artist: lead }));
+  const { id } = libraryStore.savePlaylist({ name: "Field Notes", entries });
+  const rows = libraryStore.playlist(id).entries;
+  const libraryAdd = index => app.queueLibraryEntry({ where: "moondog", playlistId: id, entryId: rows[index].id });
+  const offer = () => app.upNextProposals({ where: "moondog", playing: { title: "A Slower Dawn" } }, { choose: async () => entries });
+  const history = () => domainServices.moondogSuggestionHistory(songs.map(song =>
+    ({ providerTrackId: `apple_music:${song.id}`, title: song.title, artists: [lead] }))).map(row => row?.times ?? 0);
+
+  const [previous] = await offer();
+  assert.deepEqual(previous.artists, [songs[0].credit]);
+  app.recordTasteChoice({ entityType: "artist", label: guest, stance: "avoid" });
+  assert.deepEqual(await libraryAdd(0), { state: "avoided" });
+  assert.deepEqual(await libraryAdd(2), { state: "queued" });
+  assert.deepEqual(await app.queueUpNextProposal(previous.ref), { state: "avoided" });
+  const fresh = await offer();
+  assert.deepEqual(fresh.map(song => song.title), ["Quiet Porch"]);
+  assert.deepEqual(history(), [0, 0, 0]);
+  assert.deepEqual(await app.queueUpNextProposal(fresh[0].ref), { state: "queued" });
+  assert.deepEqual(queued, ["Quiet Porch", "Quiet Porch"]);
+  assert.deepEqual(history(), [0, 0, 1]);
 });

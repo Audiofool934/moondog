@@ -48,6 +48,9 @@ async function openTasteRoom(t, services = {}) {
 }
 
 test("the taste page shows the real profile, saves a choice and its undoing, and explains a row", async (t) => {
+  const today = new Date("2026-10-13T22:00:00.000Z");
+  today.setDate(today.getDate() + 27);
+  t.mock.timers.enable({ apis: ["Date"], now: today.getTime() });
   const { ask, last, messages } = await openTasteRoom(t);
 
   await ask({ type: "taste" });
@@ -68,6 +71,8 @@ test("the taste page shows the real profile, saves a choice and its undoing, and
   assert.deepEqual(page.history.artists.map((artist) => [artist.name, artist.plays]), [["The Hollow Pines", 12], ["Mira Lune", 1]]);
   assert.equal(page.history.artists[0].days.length, 12);
   assert.deepEqual(page.history.moondog_days, []);
+  assert.equal(page.recent.plays, 1);
+  assert.deepEqual(page.recent.top_artists.map(artist => artist.name), ["Mira Lune"]);
 
   await ask({ type: "taste-choice", key: band.key, target: band.target, stance: "like" });
   assert.equal(last("taste-saved").stance, "like");

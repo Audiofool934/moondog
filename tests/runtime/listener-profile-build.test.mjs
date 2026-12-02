@@ -462,14 +462,35 @@ test("the background refresh leaves a reading a newer Moondog wrote, and the lis
 });
 
 test("the Pi runtime writes with the dossier and checks in a fresh session through its own tools", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2032, 11, 1, 12) });
   const state = await fixture(t, bundle(2));
+  const rankedAt = "2024-04-08T14:00:00.000Z";
+  commitSpotifyQuickImport(state.store, prepareSpotifyQuickImport({
+    subjectId, capturedAt: rankedAt, page: { provider: "spotify", items: [] },
+    librarySnapshot: { saved_tracks: [], saved_albums: [], followed_artists: [], playlists: [], top_tracks: {},
+      top_artists: { short_term: [{ name: "Shelf Tide", rank: 1 }] } },
+  }));
+  assert.equal(state.application.recentAttention().stored_plays.plays, 0);
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
   const runtime = new ProfileBuildRuntime({ models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
   const initial = context => {
     const content = context.messages.find(message => message.role === "user").content;
-    return JSON.parse(typeof content === "string" ? content : content.map(item => item.text ?? "").join(""));
+    const packet = JSON.parse(typeof content === "string" ? content : content.map(item => item.text ?? "").join(""));
+    assert.equal(packet.today_utc, "2032-12-01");
+    for (const dossier of [packet.dossier, smallContextProfileDossier(packet.dossier)]) {
+      assert.equal(dossier.context.recent_window_ends_at, "2026-08-01T00:01:00.000Z");
+      assert.equal(dossier.context.recent_window_days, 90);
+      assert.equal(dossier.recent_artists[0].name, "Dominant artist");
+      assert.equal(dossier.spotify_top.observed_at, rankedAt);
+      assert.equal(dossier.spotify_top.artists[0].ranks["the last four weeks"], 1);
+    }
+    const instructions = JSON.stringify([context.systemPrompt, ...context.messages.filter(item => item.role === "system")]);
+    assert.match(instructions, /leave present listening unknown/u);
+    assert.doesNotMatch(instructions, /Recent listening shows current attention/u);
+    if (packet.phase === "check") assert.match(instructions, /old plays or Spotify ranks presented as current/u);
+    return packet;
   };
   faux.setResponses([context => {
     const value = initial(context);
@@ -519,6 +540,7 @@ test("an 8K profile keeps its leader, finds an omitted track and leaves room to 
   faux.setResponses([context => {
     const value = user(context);
     assert.equal(value.dossier.sections.history_tracks, 141);
+    assert.equal(value.dossier.context.recent_window_ends_at, input.manifest.context.reference_date);
     assert.equal(value.dossier.lifetime_artists[0].ref, leader.ref);
     assert.deepEqual(value.dossier.lifetime_artists[0].yearly_plays, leader.yearly_plays);
     assert.equal(value.dossier.recent_artists[0].lifetime_rank, 1);
@@ -540,7 +562,8 @@ test("an 8K profile keeps its leader, finds an omitted track and leaves room to 
         insight(tail, "Quiet interest also appears in the history.")],
     });
   }, context => {
-    const { candidate } = user(context);
+    const { candidate, dossier } = user(context);
+    assert.equal(dossier.context.recent_window_ends_at, input.manifest.context.reference_date);
     assert.ok(available(context) >= 512);
     assert.equal(candidate.insights[1].supporting_refs[0], tail);
     return call("moondog_record_profile_check", { candidate_id: candidate.candidate_id, verdict: "pass", issues: [] });

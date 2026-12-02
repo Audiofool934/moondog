@@ -140,6 +140,25 @@ export function formatListeningHours(coverage, tr) {
 function plays(value, tr) { return tr.n(value, "{count} play", "{count} plays"); }
 function tracks(value, tr) { return tr.n(value, "{count} track", "{count} tracks"); }
 
+export function profiledListeningMetrics(profile, tr) {
+  const coverage = profile?.coverage ?? {};
+  const total = coverage.effective_listening_events;
+  const playCount = coverage.profiled_listening_events ?? total;
+  const sourceTimed = coverage.events_with_played_duration;
+  let timedCount = profile?.listening_behavior?.context?.profiled_events_with_played_duration;
+  // Older summaries count durations across the whole source. With exclusions, a partial
+  // source count cannot tell how many of the listener's profiled plays have a duration.
+  if (timedCount == null) {
+    if (playCount === 0 || sourceTimed === 0) timedCount = 0;
+    else if (playCount === total) timedCount = sourceTimed;
+    else if (Number.isSafeInteger(total) && sourceTimed === total) timedCount = playCount;
+  }
+  const hours = timedCount === 0 ? null : formatListeningHours({
+    listening_hours: coverage.listening_hours, events_with_played_duration: timedCount,
+  }, tr);
+  return { playCount, timedCount, hours };
+}
+
 export function collectionCoverageLines(coverage = {}, tr = screenTranslator("en")) {
   const positive = value => Number.isSafeInteger(value) && value > 0;
   const lines = [];
@@ -307,7 +326,8 @@ function formatBehaviorContextLine(value, total, label, tr) {
 // Section names are Pink Floyd titles and stay as they are; their subtitles are translated.
 function formatTaste(profile, tr) {
   const coverage = profile.coverage ?? {};
-  const durationUnavailable = coverage.events_with_played_duration === 0;
+  const { playCount, timedCount, hours } = profiledListeningMetrics(profile, tr);
+  const durationUnavailable = timedCount === 0;
   const listeningSignal = (formatter) => (item) => formatter(durationUnavailable ? { ...item, listening_minutes: undefined } : item, tr);
   const signal = (formatter) => (item) => formatter(item, tr);
   const behavior = profile.listening_behavior ?? {};
@@ -319,7 +339,6 @@ function formatTaste(profile, tr) {
       ? tr("{first} to {last}", { first: listeningRange.earliest.slice(0, 10), last: listeningRange.latest.slice(0, 10) })
       : null;
   const oneOff = profile.preview_source?.persistent_import === false;
-  const hours = durationUnavailable ? null : formatListeningHours(coverage, tr);
   const lines = [
     `# ${tr("Your listening, so far")}`,
     "",
@@ -331,21 +350,19 @@ function formatTaste(profile, tr) {
     "",
   ];
   const summary = [
-    Number.isInteger(coverage.effective_listening_events) ? plays(coverage.effective_listening_events, tr) : null,
+    Number.isInteger(playCount) ? plays(playCount, tr) : null,
     hours,
     Number.isInteger(coverage.listening_tracks) ? tracks(coverage.listening_tracks, tr) : null,
   ].filter(Boolean);
   const collection = collectionCoverageLines(coverage, tr);
-  const collectionOnly = coverage.effective_listening_events === 0 && collection.length > 0;
+  const collectionOnly = playCount === 0 && collection.length > 0;
   if (summary.length > 0 && !collectionOnly) lines.push(`- ${summary.join(" · ")}`);
   if (range) lines.push(`- ${range}`);
   lines.push(...collection.map(line => `- ${line}`));
   const snapshotDate = coverage.tracks_observed > 0 && utcDay(profile.source?.captured_at);
   if (snapshotDate) lines.push(`- ${tr("Library as of {date}", { date: snapshotDate })}`);
-  if (!durationUnavailable && Number.isInteger(coverage.events_with_played_duration) &&
-    Number.isInteger(coverage.effective_listening_events) &&
-    coverage.events_with_played_duration < coverage.effective_listening_events) {
-    lines.push(`- ${tr("Listening time is known for {count} of those plays", { count: tr.number(coverage.events_with_played_duration) })}`);
+  if (timedCount > 0 && timedCount < playCount) {
+    lines.push(`- ${tr("Listening time is known for {count} of those plays", { count: tr.number(timedCount) })}`);
   }
   if (Number.isInteger(coverage.cross_format_track_links) && coverage.cross_format_track_links > 0) {
     lines.push(`- ${tr.n(coverage.cross_format_track_links, "{count} track matched across your two Spotify exports", "{count} tracks matched across your two Spotify exports")}`);

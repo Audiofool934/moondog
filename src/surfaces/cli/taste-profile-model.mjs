@@ -1,6 +1,6 @@
 import { recentListeningPeriod } from "./taste-period.mjs";
 import { utcDay } from "../import-source-history.mjs";
-import { collectionCoverageLines, formatListeningHours, sanitizeTerminalText } from "./format-output.mjs";
+import { collectionCoverageLines, profiledListeningMetrics, sanitizeTerminalText } from "./format-output.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 
 const MAX_ITEMS_PER_SOURCE = 10;
@@ -94,22 +94,26 @@ function itemMetrics(item, tr) {
   return values;
 }
 
-function overview(profile, tr) {
+function overview(profile, tr, { playCount, timedCount, hours }) {
   const coverage = profile?.coverage ?? {};
   const lines = [];
-  const durationUnavailable = coverage.effective_listening_events > 0 && coverage.events_with_played_duration === 0;
-  const hours = durationUnavailable ? null : formatListeningHours(coverage, tr);
+  const durationUnavailable = playCount > 0 && timedCount === 0;
   const listening = [
-    ...(count(coverage.effective_listening_events) !== undefined ? [tr.n(coverage.effective_listening_events, "{count} play", "{count} plays")] : []),
+    ...(count(playCount) !== undefined ? [tr.n(playCount, "{count} play", "{count} plays")] : []),
     ...(hours ? [hours] : []),
     ...(count(coverage.listening_tracks) !== undefined ? [tr.n(coverage.listening_tracks, "{count} track", "{count} tracks")] : []),
   ];
   if (durationUnavailable) listening.push(tr("listening time unknown"));
   const collections = collectionCoverageLines(coverage, tr);
-  if (listening.length && !(coverage.effective_listening_events === 0 && collections.length)) {
+  if (listening.length && !(playCount === 0 && collections.length)) {
     lines.push(listening.join(" · "));
   }
   lines.push(...collections);
+  if (timedCount > 0 && timedCount < playCount) {
+    lines.push(tr("Listening time is known for {count} of those plays", { count: tr.number(timedCount) }));
+  }
+  const privatePlays = profile?.listening_behavior?.context?.incognito_events_excluded;
+  if (privatePlays > 0) lines.push(tr.n(privatePlays, "{count} private-session play left out", "{count} private-session plays left out"));
   const source = profile?.listening_source ?? {};
   const providers = items(source.providers).map(inline).filter(Boolean).map((provider) => ({
     spotify: "Spotify",
@@ -151,7 +155,8 @@ function explicitKind(item) {
 
 /** Build a private, bounded review view from structured profile evidence. */
 export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")) {
-  const metrics = (item) => itemMetrics(profile.coverage?.events_with_played_duration === 0
+  const listening = profiledListeningMetrics(profile, tr);
+  const metrics = (item) => itemMetrics(listening.timedCount === 0
     ? { ...item, listening_minutes: undefined } : item, tr);
   const withDetails = (source, details) => details.length ? tr("{source}: {details}", { source, details: details.join(" · ") }) : source;
   const subjects = new Map();
@@ -299,7 +304,7 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
   }
 
   return {
-    summaryLines: overview(profile, tr),
+    summaryLines: overview(profile, tr, listening),
     subjects: [...subjects.values()],
     emptyLines: [
       tr("Nothing to look at yet."),

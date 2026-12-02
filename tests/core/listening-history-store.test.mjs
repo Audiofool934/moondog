@@ -629,6 +629,7 @@ test("Extended History supersedes exact standard events without deleting evidenc
     reference_date: "2026-08-29T04:00:42.000Z",
     recent_window_days: 90,
     effective_events_profiled: 2,
+    profiled_events_with_played_duration: 2,
     start_reason_events: 2,
     direct_selection_starts: 1,
     trackdone_starts: 1,
@@ -1277,6 +1278,7 @@ test("private profile projection combines listening, curation, and verified sear
     reference_date: "2026-08-29T04:05:00.000Z",
     recent_window_days: 90,
     effective_events_profiled: 2,
+    profiled_events_with_played_duration: 2,
     start_reason_events: 2,
     direct_selection_starts: 1,
     trackdone_starts: 1,
@@ -1346,6 +1348,31 @@ test("private profile projection combines listening, curation, and verified sear
   assert.match(explanation.interpretation_limit, /explicit current provider state/iu);
 });
 
+test("private-session plays stay out of recent attention and the daily Taste record", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const records = [
+    ["Hidden Current", true], ["Quay Vectors", false], ["Harbor Draft", null],
+  ].map(([artist, incognito], index) => ({
+    ts: new Date(2026, 7, 20 + index, 12).toISOString(), ms_played: 150_000,
+    master_metadata_track_name: `Piece ${index}`, master_metadata_album_artist_name: artist,
+    master_metadata_album_album_name: "Harbor", spotify_track_uri: `spotify:track:${String(index + 1).repeat(22)}`,
+    shuffle: false, skipped: false, offline: false, incognito_mode: incognito,
+  }));
+  store.ingestImport(projectSpotifyExtendedStreamingHistory({
+    subjectId, capturedAt, archiveSha256: "a".repeat(64), archiveSizeBytes: 2048,
+    memberNames: ["Streaming_History_Audio_2026.json"], records,
+  }));
+
+  const recent = store.recentAttention({ subjectId, now: Date.parse(capturedAt) });
+  const daily = store.listeningDays({ subjectId });
+  assert.equal(recent.plays, 2);
+  for (const rows of [recent.top_artists, daily.artists]) {
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.name, row.plays])), { "Quay Vectors": 1, "Harbor Draft": 1 });
+  }
+  assert.deepEqual(daily.days, [["2026-08-21", 1], ["2026-08-22", 1]]);
+});
+
 test("recent attention reads whole local days, so it reads the same all day", async (context) => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-recent-attention-"));
   context.after(() => rm(root, { recursive: true, force: true }));
@@ -1364,6 +1391,38 @@ test("recent attention reads whole local days, so it reads the same all day", as
 
   const later = store.recentAttention({ subjectId, now: new Date(2026, 8, 30, 12).getTime() });
   assert.equal(later.plays, 0);
+});
+
+test("recent attention stops at the next local midnight on 23-hour and 25-hour days", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const previousZone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  t.after(() => {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  });
+
+  for (const [day, nextMidnight, digest] of [
+    ["2026-03-08", "2026-03-09T07:00:00.000Z", "a"],
+    ["2026-11-01", "2026-11-02T08:00:00.000Z", "b"],
+  ]) {
+    const midnight = Date.parse(nextMidnight);
+    const stamp = seconds => new Date(midnight + seconds * 1000).toISOString();
+    const rows = [["Evening Keys", -1], ["Midnight Ferry", 0], ["Next Signal", 120]].map(([name, seconds]) =>
+      ({ id: name, artist: name, title: name, occurredAt: stamp(seconds), member: "history" }));
+    store.ingestImport(prepareMusicBundle({ provider: "lastfm", subjectId, capturedAt: stamp(180),
+      digest: digest.repeat(64), size: 300, members: ["history"], rows }).bundle);
+    store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "play", title: "Next Signal",
+      artists: ["Next Signal"], requestedAt: stamp(60) }] });
+
+    const today = store.recentAttention({ subjectId, now: midnight - 12 * 60 * 60 * 1000 });
+    assert.equal(today.through_date, day);
+    assert.deepEqual([today.plays, today.top_artists.map(artist => artist.name), today.moondog_started_plays ?? 0],
+      [1, ["Evening Keys"], 0]);
+    const tomorrow = store.recentAttention({ subjectId, now: midnight });
+    assert.deepEqual([tomorrow.plays, tomorrow.moondog_started_plays], [2, 1]);
+  }
 });
 
 test("listening history path follows the private Moondog state root", () => {

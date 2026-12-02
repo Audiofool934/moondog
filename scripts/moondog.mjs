@@ -1135,20 +1135,12 @@ async function main() {
     listeningUpkeep = startListeningUpkeep({
       run: async ({ signal }) => {
         const spotify = application.spotifyReady() ? application.spotifyConnection : null;
-        const granted = (scope) => spotify !== null && !spotify.missingScopes?.().includes(scope);
-        if (granted("user-read-recently-played")) {
+        if (spotify && !spotify.missingScopes?.().includes("user-read-recently-played")) {
           const synced = await syncRecentSpotifyListening({ signal }).catch(() => null);
           // Open domain services read new plays as they land; only a first history needs opening.
           if (synced?.inserted_events > 0 && !application.domainServices) replaceDomainServices(await loadDomainServices());
         }
-        if (granted("user-top-read")) {
-          const top = await spotify.service.topItems({ type: "artists", timeRange: "short_term", limit: 10 }, { signal })
-            .catch(() => null);
-          if (top) {
-            spotifyTopArtists.read_at = new Date().toISOString();
-            spotifyTopArtists.artists = top.items.flatMap((artist) => typeof artist.name === "string" ? [artist.name.slice(0, 256)] : []);
-          }
-        }
+        await application.refreshSpotifyTopArtists({ signal }).catch(() => null);
         signal.throwIfAborted();
         // Completed conversations become durable memory a batch at a time, before the longer rebuild.
         await runMemoryReflectionIfDue({ application }).catch(() => null);
@@ -1343,8 +1335,9 @@ async function main() {
           replaceDomainServices(await loadDomainServices());
         }
         const connection = await loadSpotifyConnection();
-        application.setSpotifyConnection(connection);
-        for (const conversation of conversations) conversation.application.setSpotifyConnection(connection);
+        const sameAuthorization = !["login", "logout", "configure"].includes(args[0]);
+        application.setSpotifyConnection(connection, { sameAuthorization });
+        for (const conversation of conversations) conversation.application.setSpotifyConnection(connection, { sameAuthorization });
         return output.trim();
       },
     });

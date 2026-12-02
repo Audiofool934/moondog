@@ -19,6 +19,12 @@ import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-
 export const LISTENING_HISTORY_SCHEMA_VERSION = 7;
 const SPOTIFY_QUICK_FORMAT = "spotify_quick_import_v1";
 
+// The profile excludes Spotify's explicit private-session flag. Both attention views use the same rule.
+const attentionEvents = `e.subject_id = ?
+  AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions s WHERE s.superseded_event_id = e.listening_event_id)
+  AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id)
+  AND json_type(e.record_json, '$.extensions."spotify.incognito_mode"') IS NOT 'true'`;
+
 // The tables a cached projection, build input, Avoid gate or status reads, apart from the
 // suggestions ledger (listeningDataVersion). Rows are only added to the first ones: the one
 // update to a stored play, which records the play that supersedes it, is made with its row in
@@ -2267,31 +2273,30 @@ export class ListeningHistoryStore {
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     const today = new Date(now);
     const start = new Date(today);
-    start.setHours(0, 0, 0, 0);
     start.setDate(start.getDate() - (days - 1));
-    const from = start.toISOString();
-    const effective = `e.subject_id = ? AND e.occurred_at >= ?
-      AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions s WHERE s.superseded_event_id = e.listening_event_id)
-      AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id)`;
-    const subject = subjectId.toLowerCase();
+    start.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setHours(24, 0, 0, 0);
+    const range = [subjectId.toLowerCase(), start.toISOString(), tomorrow.toISOString()];
+    const effective = `${attentionEvents} AND e.occurred_at >= ? AND e.occurred_at < ?`;
     // Plays Moondog started are not the listener's own attention.
     const suggestions = this.#suggestionsForMatching()
-      .filter((suggestion) => Date.parse(suggestion.requested_at) + SUGGESTION_WINDOW.afterMs >= Date.parse(from));
+      .filter((suggestion) => Date.parse(suggestion.requested_at) + SUGGESTION_WINDOW.afterMs >= start.getTime());
     const started = suggestions.length === 0 ? [] : markMoondogStartedPlays(this.#database.prepare(`SELECT
       e.listening_event_id, e.record_json AS event_json, t.record_json AS track_json FROM listening_events e
       JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision WHERE ${effective}`)
-      .all(subject, from).map((row) => ({ id: row.listening_event_id, event: JSON.parse(row.event_json), track: JSON.parse(row.track_json) })),
+      .all(...range).map((row) => ({ id: row.listening_event_id, event: JSON.parse(row.event_json), track: JSON.parse(row.track_json) })),
     suggestions).rows.filter((row) => row.moondog_suggestion_id).map((row) => row.id);
     const own = `${effective} AND e.listening_event_id NOT IN (SELECT value FROM json_each(?))`;
     const plays = this.#database.prepare(`SELECT COUNT(*) AS plays FROM listening_events e WHERE ${own}`)
-      .get(subject, from, JSON.stringify(started)).plays;
+      .get(...range, JSON.stringify(started)).plays;
     const artists = this.#database.prepare(`SELECT json_extract(a.value, '$.name') AS name, COUNT(*) AS plays,
       MAX(e.occurred_at) AS last_played_at
       FROM listening_events e
       JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
       JOIN json_each(t.record_json, '$.artist_credits') a
       WHERE ${own} AND name IS NOT NULL
-      GROUP BY name ORDER BY plays DESC, last_played_at DESC LIMIT ?`).all(subject, from, JSON.stringify(started), limit);
+      GROUP BY name ORDER BY plays DESC, last_played_at DESC LIMIT ?`).all(...range, JSON.stringify(started), limit);
     return structuredClone({ from_date: localDate(start), through_date: localDate(today), plays,
       ...(started.length ? { moondog_started_plays: started.length } : {}), top_artists: artists });
   }
@@ -2306,18 +2311,15 @@ export class ListeningHistoryStore {
     const subject = subjectId.toLowerCase();
     const version = `${this.listeningDataVersion()}:${subject}:${artists}`;
     if (this.#listeningDays?.version === version) return structuredClone(this.#listeningDays.value);
-    const effective = `e.subject_id = ?
-      AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions s WHERE s.superseded_event_id = e.listening_event_id)
-      AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id)`;
     const suggestions = this.#suggestionsForMatching();
     const since = suggestions.length ? new Date(Date.parse(suggestions[0].requested_at) - SUGGESTION_WINDOW.beforeMs).toISOString() : null;
     const started = !since ? [] : markMoondogStartedPlays(this.#database.prepare(`SELECT
       e.listening_event_id, e.record_json AS event_json, t.record_json AS track_json FROM listening_events e
       JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
-      WHERE ${effective} AND e.occurred_at >= ?`)
+      WHERE ${attentionEvents} AND e.occurred_at >= ?`)
       .all(subject, since).map((row) => ({ id: row.listening_event_id, event: JSON.parse(row.event_json), track: JSON.parse(row.track_json) })),
     suggestions).rows.filter((row) => row.moondog_suggestion_id).map((row) => row.id);
-    const own = `${effective} AND e.listening_event_id NOT IN (SELECT value FROM json_each(?))`;
+    const own = `${attentionEvents} AND e.listening_event_id NOT IN (SELECT value FROM json_each(?))`;
     const left = JSON.stringify(started);
     const pairs = (rows) => rows.map((row) => [row.day, row.plays]);
     const days = this.#database.prepare(`SELECT date(e.occurred_at, 'localtime') AS day, COUNT(*) AS plays

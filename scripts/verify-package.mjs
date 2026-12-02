@@ -55,7 +55,8 @@ const maximumPackedBytes = 2_600_000;
 // The NetEase player measures listening progress for each accepted queue entry.
 // Spotify and Music app observations use measured position changes and a corroborating transition.
 // The terminal's selected-service controls include translated command responses.
-const maximumUnpackedBytes = 5_474_000;
+// The host and Taste share eligible play counts, dated profile evidence and account-scoped Spotify ranks.
+const maximumUnpackedBytes = 5_478_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

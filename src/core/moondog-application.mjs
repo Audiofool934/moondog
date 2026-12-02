@@ -71,6 +71,10 @@ import { createPlaybackSelection, DEFAULT_PLAYBACK_SERVICE, normalizePlaybackSer
 
 const minimumNodeVersion = [22, 19, 0];
 
+// The room shares one ranking across its conversations. A read belongs to its current Spotify sign-in.
+const spotifyRankingSessions = new WeakMap();
+const canReadSpotifyRanking = connection => Boolean(connection?.ready?.() && connection.service && !connection.missingScopes?.()?.includes("user-top-read"));
+
 // Spotify names a computer as macOS does; the host name is that name written for the network.
 const nameKey = (value) => String(value ?? "").normalize("NFKD").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, "");
 const spotifyOnThisMac = (device) => String(device?.type ?? "").toLowerCase() === "computer" &&
@@ -106,6 +110,9 @@ function spotifyResolutionError(code, message) {
 // A ledger entry's artists: its own list, or its credit whole and split into its artists.
 const creditedArtists = (track) => Array.isArray(track.artists) && track.artists.length ? track.artists
   : typeof track.artistCredit === "string" ? [track.artistCredit, ...track.artistCredit.split(ARTIST_CREDIT_SEPARATORS)] : [];
+
+// Apple supplies one credit string. Spotify and NetEase supply individual artist names.
+const upNextRecording = (song) => song.track ?? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists };
 
 // The trusted songs of a pending plan that are still in it.
 const keptTrusted = (draft, kept) => {
@@ -314,6 +321,9 @@ export class MoondogApplication {
   } = {}) {
     this.ownsServices = ownsServices !== false;
     this.spotifyTopArtists = spotifyTopArtists;
+    if (spotifyTopArtists && !spotifyRankingSessions.has(spotifyTopArtists)) {
+      spotifyRankingSessions.set(spotifyTopArtists, { connection: spotifyConnection, request: null });
+    }
     this.importsRoot = importsRoot;
     // The music service the listener chose to play songs: "spotify", "apple_music" or "netease".
     this.playbackSelection = playbackSelection ?? createPlaybackSelection({ service: playbackService });
@@ -1178,7 +1188,7 @@ export class MoondogApplication {
     }
     const song = await this.#findUpNext(where, { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs });
     if (!song) return { state: "not_found" };
-    const recording = song.track ?? { title: song.title, artists: song.artists, artist_credit: song.artists.join(", ") };
+    const recording = upNextRecording(song);
     if (!this.avoidAllows(recording)) return { state: "avoided" };
     if (!matchesLibrarySong(entry, song.title, song.artists)) return { state: "not_found" };
     if (!selected()) return { state: "not_playing" };
@@ -1304,7 +1314,7 @@ export class MoondogApplication {
       if (taken.has(pick.title.toLowerCase()) || !this.avoidAllows({ title: pick.title, artist_credit: pick.artist })) continue;
       const song = await this.#findUpNext(where, pick, { signal }).catch(() => null);
       signal?.throwIfAborted();
-      if (!song || !this.avoidAllows({ title: song.title, artist_credit: song.artists.join(", "), artists: song.artists })) continue;
+      if (!song || !this.avoidAllows(upNextRecording(song))) continue;
       taken.add(song.title.toLowerCase());
       const ref = `p${this.#proposals.size}-${Date.now().toString(36)}`;
       this.#proposals.set(ref, { where, ...song });
@@ -1341,7 +1351,7 @@ export class MoondogApplication {
     if (!song) return { state: "gone" };
     this.#proposals.delete(String(ref));
     if ((song.where === "moondog" ? "apple_music" : song.where) !== this.playbackService) return { state: "not_playing" };
-    if (!this.avoidAllows({ title: song.title, artist_credit: song.artists.join(", "), artists: song.artists })) return { state: "avoided" };
+    if (!this.avoidAllows(upNextRecording(song))) return { state: "avoided" };
     if (song.where === "moondog") {
       const observer = this.#appleOutcomeObserver(song.track);
       if (!await this.#appendCatalogTrack(observer?.track ?? song.track)) return { state: "not_playing" };
@@ -2086,11 +2096,30 @@ export class MoondogApplication {
     return this.domainServices?.listeningDays?.() ?? null;
   }
 
+  async refreshSpotifyTopArtists({ signal } = {}) {
+    const cache = this.spotifyTopArtists;
+    const session = spotifyRankingSessions.get(cache);
+    const connection = this.spotifyConnection;
+    if (!session || session.connection !== connection || !canReadSpotifyRanking(connection) || this.closed || signal?.aborted) return;
+    const request = Symbol();
+    session.request = request;
+    try {
+      const top = await connection.service.topItems({ type: "artists", timeRange: "short_term", limit: 10 }, { signal });
+      if (session.request !== request || !canReadSpotifyRanking(session.connection) || this.closed || signal?.aborted || !Array.isArray(top?.items)) return;
+      cache.artists = top.items.slice(0, 10).flatMap(artist => typeof artist?.name === "string" ? [artist.name.slice(0, 256)] : []);
+      cache.read_at = new Date(this.spotifyContextClock()).toISOString();
+    } finally {
+      if (session.request === request) session.request = null;
+    }
+  }
+
   // What the listener has played lately, apart from the saved reading: stored plays from
   // the last four weeks, and Spotify's own four-week top artists when the room has read them.
   recentAttention() {
     const stored = this.domainServices?.recentAttention?.() ?? null;
-    const spotify = this.spotifyTopArtists?.artists?.length ? this.spotifyTopArtists : null;
+    const cache = this.spotifyTopArtists;
+    const spotify = cache?.artists?.length && spotifyRankingSessions.get(cache)?.connection === this.spotifyConnection &&
+      canReadSpotifyRanking(this.spotifyConnection) ? cache : null;
     if (!stored && !spotify) return null;
     return {
       ...(stored ? { stored_plays: stored } : {}),
@@ -2719,8 +2748,19 @@ export class MoondogApplication {
     return structuredClone(next);
   }
 
-  setSpotifyConnection(connection) {
+  setSpotifyConnection(connection, { sameAuthorization = false } = {}) {
     this.resetSpotifyReadContext();
+    const cache = this.spotifyTopArtists;
+    const session = spotifyRankingSessions.get(cache);
+    if (session) {
+      const continuing = sameAuthorization && canReadSpotifyRanking(session.connection);
+      if (!canReadSpotifyRanking(connection) || (session.connection !== connection && !continuing)) {
+        session.request = null;
+        cache.read_at = null;
+        cache.artists = [];
+      }
+      session.connection = connection;
+    }
     this.spotifyConnection = connection;
     return this.spotifyStatus();
   }

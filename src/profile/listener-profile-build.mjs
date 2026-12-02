@@ -211,11 +211,15 @@ export function listenerProfileDossier(input) {
   }
   for (const entry of rows("playlist_tracks")) curate(entry.data.artist_credit, entry, `playlist track ${entry.data.label}`, "playlist_tracks");
   for (const entry of rows("saved_tracks")) curate(entry.data.artist_credit, entry, `saved track ${entry.data.label}`, "saved_tracks");
-  const provider = rows("provider_evidence").filter(entry => !DUPLICATED_PROVIDER_KINDS.has(entry.data.evidence_kind) && !SPOTIFY_TOP_KINDS.has(entry.data.evidence_kind));
+  const providerRows = rows("provider_evidence");
+  const provider = providerRows.filter(entry => !DUPLICATED_PROVIDER_KINDS.has(entry.data.evidence_kind) && !SPOTIFY_TOP_KINDS.has(entry.data.evidence_kind));
+  const ranked = providerRows.filter(entry => SPOTIFY_TOP_KINDS.has(entry.data.evidence_kind));
+  // The listening projection retains the most recent Spotify library snapshot.
+  const rankDates = new Set(ranked.map(entry => entry.data.observed_at ?? null));
   // Spotify ranks the same names across three periods; one row per name keeps them comparable.
   const spotifyTop = (kind, limit) => {
     const grouped = new Map();
-    for (const entry of rows("provider_evidence").filter(entry => entry.data.evidence_kind === kind)) {
+    for (const entry of ranked.filter(entry => entry.data.evidence_kind === kind)) {
       const key = artistKey(`${entry.data.label}\0${entry.data.artist_credit ?? ""}`);
       const item = grouped.get(key) ?? { ref: entry.reference_id, label: entry.data.label,
         ...(entry.data.artist_credit ? { artist_credit: entry.data.artist_credit } : {}), ranks: {}, best: Infinity };
@@ -228,8 +232,10 @@ export function listenerProfileDossier(input) {
   };
   const sections = Object.fromEntries(input.manifest.sections.map(({ section, rows: total, ordering, limitations }) =>
     [section, { total, ordering, limitations }]));
+  const { reference_date, ...context } = input.manifest.context;
   return {
-    coverage: input.manifest.coverage, sources: input.manifest.sources, context: input.manifest.context,
+    coverage: input.manifest.coverage, sources: input.manifest.sources,
+    context: { ...context, recent_window_ends_at: reference_date ?? null },
     sections,
     lifetime_artists: lifetime.slice(0, 40).map(row),
     next_lifetime_artists: lifetime.slice(40, 80).map(entry => ({ ref: entry.reference_id, name: entry.data.name,
@@ -261,7 +267,8 @@ export function listenerProfileDossier(input) {
     apple_tracks: take("apple_tracks", 15),
     provider_genres: take("provider_genres", 15),
     spotify_top: {
-      note: "Spotify's own affinity ranks (1 is highest) for the last four weeks, six months and about a year, read from the live account. Short-term ranks reflect recent attention; ranks held across all periods suggest something more enduring. Not play counts.",
+      observed_at: rankDates.size === 1 ? [...rankDates][0] : null,
+      note: "Spotify's saved affinity ranks (1 is highest) cover four weeks, six months or about a year ending at observed_at. Agreement across periods describes interest at that time. Without a capture date, timing is unknown.",
       artists: spotifyTop("top_artist_ranked", 40),
       tracks: spotifyTop("top_track_ranked", 25),
     },
@@ -304,7 +311,7 @@ export function smallContextProfileDossier(dossier) {
     ...Object.fromEntries(["releases_in_depth", "curated_beyond_listening", "saved_albums", "saved_tracks", "playlist_tracks",
       "followed_artists", "apple_artists", "apple_genres", "apple_tracks", "provider_genres", "provider_signals"]
       .filter(key => dossier[key].length).map(key => [key, dossier[key].slice(0, 1)])),
-    ...(dossier.spotify_top.artists.length || dossier.spotify_top.tracks.length ? { spotify_top: { note: dossier.spotify_top.note,
+    ...(dossier.spotify_top.artists.length || dossier.spotify_top.tracks.length ? { spotify_top: { ...dossier.spotify_top,
       artists: dossier.spotify_top.artists.slice(0, 3), tracks: dossier.spotify_top.tracks.slice(0, 1) } } : {}),
     explicit_choices: dossier.explicit_choices,
     ...(dossier.played_from_moondog ? { played_from_moondog: { ...dossier.played_from_moondog,
