@@ -59,8 +59,14 @@ export async function runListenerProfileBuild({
     return { state: "unchanged", revision: await application.getListenerProfile() };
   }
   const runtime = await runtimeFactory(environment);
+  // A foreground build may have taken over while the previous build was connecting.
+  signal?.throwIfAborted();
   const status = runtime.publicStatus();
-  if (status.state !== "configured") throw new Error("Connect a model with /model, then use /profile build. Your imported profile is still available.");
+  if (status.state !== "configured") {
+    const error = new Error("Connect a model with /model, then use /profile build. Your imported profile is still available.");
+    error.code = "profile_model_required";
+    throw error;
+  }
   const model = { provider: status.provider, model: status.model, worker_version: status.worker_version };
   const build = store.begin(input, model, { force });
   // Drafts and checks are checkpoints, never current profile revisions.

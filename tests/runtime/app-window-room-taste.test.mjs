@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
@@ -25,23 +26,29 @@ function syncPlays(store) {
   }));
 }
 
-test("the taste page shows the real profile, saves a choice and its undoing, and explains a row", async (t) => {
+async function openTasteRoom(t, services = {}) {
   const store = await openEphemeralListeningHistoryStore();
-  t.after(() => store.close());
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   syncPlays(store);
-  const application = new MoondogApplication({ importsRoot: "/tmp/fictional-taste-no-imports",
+  const application = new MoondogApplication({ importsRoot: "/tmp/fictional-taste-no-imports", libraryStore,
     domainServices: createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId }) });
   const messages = [];
   let listener = null;
   const quit = new AbortController();
-  t.after(() => quit.abort());
-  runWindowRoom({ application, runtime, modelSettings: { async models() { return { models: [] }; } },
-    openConversation: async () => { throw new Error("unused"); } }, {
+  const done = runWindowRoom({ application, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); }, ...services }, {
     port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => { messages.push(message); }, quit: quit.signal, focus: new EventTarget(),
   });
+  const stop = () => { quit.abort(); return done; };
+  t.after(async () => { await stop(); store.close(); libraryStore.close(); });
   await settle();
   const last = (type) => messages.findLast((message) => message.type === type);
-  const ask = async (data) => { listener({ data }); await settle(); };
+  const ask = (data) => listener({ data });
+  return { application, ask, last, stop, messages };
+}
+
+test("the taste page shows the real profile, saves a choice and its undoing, and explains a row", async (t) => {
+  const { ask, last, messages } = await openTasteRoom(t);
 
   await ask({ type: "taste" });
   const page = last("taste");
@@ -81,4 +88,130 @@ test("the taste page shows the real profile, saves a choice and its undoing, and
   await ask({ type: "taste-report" });
   assert.match(last("local").markdown, /Hollow Pines/u);
   assert.equal(messages.filter((message) => message.type === "notice").length, 0, JSON.stringify(messages.filter((message) => message.type === "notice")));
+});
+
+test("a desktop build resumes a saved draft at its check and reopening Taste shows progress from the same job", async t => {
+  const { application, ask, last, messages } = await openTasteRoom(t);
+  const run = application.buildListenerProfile.bind(application);
+  const checking = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let starts = 0;
+  let firstSignal;
+  const phases = [];
+  application.buildListenerProfile = options => {
+    starts++;
+    firstSignal ??= options.signal;
+    return run({ ...options, runtimeFactory: async () => ({
+      publicStatus: () => ({ state: "configured", provider: "fixture", model: "default", worker_version: "1" }),
+      abort: () => release.resolve(),
+      async investigate(session) {
+        phases.push(session.phase);
+        if (session.phase === "synthesis") {
+          const artist = session.dossier.lifetime_artists[0];
+          return session.submit({ summary: "The Hollow Pines recur in your listening.", insights: [{
+            kind: "observation", statement: "The Hollow Pines lead your listening.", scope: "Imported plays",
+            uncertainty: "A count alone cannot establish liking.", supporting_refs: [artist.ref], contradicting_refs: [],
+          }] });
+        }
+        if (starts === 1) {
+          session.modelRetry({ attempt: 1, maxRetries: 2 });
+          checking.resolve();
+          await release.promise;
+          options.signal.throwIfAborted();
+        }
+        session.record({ candidate_id: session.candidate.candidate_id, verdict: "pass", issues: [] });
+      },
+    }) });
+  };
+  await ask({ type: "taste" });
+  assert.deepEqual(last("taste").build, { state: "idle" });
+  assert.equal(starts, 0);
+  const first = ask({ type: "taste-build" });
+  const duplicate = ask({ type: "taste-build" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(starts, 1);
+  await checking.promise;
+  try {
+    await ask({ type: "cancel" });
+    assert.equal(firstSignal.aborted, false);
+    await ask({ type: "taste" });
+    assert.deepEqual(last("taste").build, { state: "running", phase: "check", retry: { attempt: 1, max: 2 } });
+    assert.deepEqual(last("taste-build-state"), { type: "taste-build-state", ...last("taste").build });
+    await ask({ type: "taste-build-cancel" });
+  } finally {
+    release.resolve();
+    await Promise.all([first, duplicate]);
+  }
+  assert.deepEqual(last("taste").build, { state: "cancelled" });
+  assert.equal(last("taste").reading.state, "missing");
+  await ask({ type: "taste-build" });
+  assert.deepEqual(phases, ["synthesis", "check", "check"]);
+  assert.deepEqual(last("taste").build, { state: "idle" });
+  assert.equal(last("taste").reading.summary, "The Hollow Pines recur in your listening.");
+  assert.equal(last("taste").reading.version, 1);
+  assert.ok(messages.indexOf(last("taste")) < messages.indexOf(last("taste-build-state")));
+});
+
+test("a failed desktop build offers model settings only for the default model connection error", async t => {
+  const { application, ask, last } = await openTasteRoom(t);
+  let error = Object.assign(new Error("Connect a model."), { code: "profile_model_required" });
+  application.buildListenerProfile = async () => { throw error; };
+  await ask({ type: "taste-build" });
+  assert.deepEqual(last("taste").build, { state: "error", reason: "model_required", error: "Connect a model." });
+  await ask({ type: "taste" });
+  assert.equal(last("taste").build.reason, "model_required");
+  error = new Error("The model reached its output limit.");
+  await ask({ type: "taste-build" });
+  assert.deepEqual(last("taste-build-state"), { type: "taste-build-state", state: "error", error: error.message });
+  assert.equal(last("taste").subjects.some(row => row.label === "The Hollow Pines"), true);
+});
+
+test("a saved build clears the running indicator even if its Taste refresh fails", async t => {
+  const { application, ask, last } = await openTasteRoom(t);
+  application.buildListenerProfile = async () => ({ state: "ready" });
+  application.getProfileSummary = async () => { throw new Error("Could not reopen the saved profile."); };
+  await ask({ type: "taste-build" });
+  assert.deepEqual(last("taste-build-state"), { type: "taste-build-state", state: "idle" });
+  assert.equal(last("notice").message, "Could not reopen the saved profile.");
+});
+
+test("a confirmed Taste import and room shutdown wait for a cancelled profile worker", async t => {
+  for (const action of ["file", "playlist", "quit"]) await t.test(action, async child => {
+    let swapped = false;
+    const { application, ask, last, stop, messages } = await openTasteRoom(child, {
+      prepareImport: async () => ({ preview: { fileName: "fictional.zip", listeningEvents: 1 },
+        commit: async () => ({ inserted_events: 1 }), close() {} }),
+      refreshImportedData: async () => { swapped = true; },
+    });
+    application.importPlaylistLink = async () => { swapped = true; return { playlist: { name: "Fictional mix" } }; };
+    const release = Promise.withResolvers();
+    let signal;
+    application.buildListenerProfile = async options => {
+      signal = options.signal;
+      await release.promise;
+      signal.throwIfAborted();
+      return { state: "ready" };
+    };
+    if (action === "file") await ask({ type: "import-file", path: "fictional.zip" });
+    const build = ask({ type: "taste-build" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(signal);
+    let ended = false;
+    const done = (action === "quit" ? stop() : action === "file" ? ask({ type: "import-commit" })
+      : ask({ type: "library-import", token: "fictional-link", taste: true })).then(() => { ended = true; });
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(signal.aborted, true);
+      assert.equal(swapped, false);
+      assert.equal(ended, false);
+    } finally {
+      release.resolve();
+      await Promise.all([build, done]);
+    }
+    if (action === "quit") assert.equal(messages.some(message => message.type === "taste" && message.build.state === "cancelled"), false);
+    else {
+      assert.equal(swapped, true);
+      assert.equal(last("taste").build.state, "cancelled");
+    }
+  });
 });

@@ -7,6 +7,7 @@ import { createPressing } from "./pressing.mjs";
 import { make, scrollbar } from "./ui.mjs";
 
 const KIND_LABELS = { observation: "tasteMeasured", hypothesis: "tasteInterpretation", listener_assertion: "tasteYourChoice" };
+const BUILD_PHASES = { synthesis: "tasteBuildSynthesis", check: "tasteBuildCheck", revision: "tasteBuildRevision", complete: "tasteBuildComplete" };
 
 function importHistory({ state, send }) {
   const node = make("details", "taste-imports");
@@ -65,7 +66,7 @@ function importHistory({ state, send }) {
   };
 }
 
-export function createTaste({ root, state, send, t, onClose }) {
+export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
   const say = (key, params) => t()(key, params);
   const scroller = make("div", "taste-scroll");
   const column = make("div", "taste-column");
@@ -75,12 +76,66 @@ export function createTaste({ root, state, send, t, onClose }) {
   // The record of the listener's history, built once so its needle and range stay while the page redraws.
   const pressing = createPressing({ t, locale: () => state.locale });
   const imports = importHistory({ state, send });
+  const readingHeading = make("h2", "taste-heading");
+  readingHeading.tabIndex = -1;
+  const controls = make("div");
+  const status = make("p", "taste-note"), disclosure = make("p", "taste-note");
+  status.id = "taste-build-status";
+  status.setAttribute("role", "status");
+  disclosure.id = "taste-build-disclosure";
+  const actions = make("div", "taste-actions");
+  const choose = make("button", "button small quiet"), buildButton = make("button", "button small quiet");
+  choose.type = buildButton.type = "button";
+  choose.dataset.key = "taste:choose-model";
+  choose.addEventListener("click", onChooseModel);
+  buildButton.addEventListener("click", () => send({ type: state.tasteBuild?.state === "running" ? "taste-build-cancel" : "taste-build" }));
+  actions.append(choose, buildButton);
+  controls.append(status, disclosure, actions);
   let pressed = null;
   let pinned = null;
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    if (event.key === "Escape" && !event.defaultPrevented && !root.closest("[inert]")) { event.preventDefault(); onClose(); }
   });
   const page = () => state.tasteData ?? null;
+
+  function updateBuild() {
+    const build = state.tasteBuild ?? {};
+    const readingState = page()?.reading?.state;
+    const running = build.state === "running";
+    const needsModel = build.state === "error" && build.reason === "model_required";
+    let message = "", action = "";
+    if (running) {
+      message = say(BUILD_PHASES[build.phase] ?? "tasteBuildStarting");
+      if (build.retry) message += " " + say("tasteBuildRetrying", build.retry);
+      action = "tasteBuildCancel";
+    } else if (build.state === "cancelled") {
+      message = say("tasteBuildCancelled");
+      action = "tasteBuildResume";
+    } else if (build.state === "error") {
+      if (build.reason !== "no_evidence") {
+        message = needsModel ? say("tasteBuildModelRequired") : [say("tasteBuildError"), build.error].filter(Boolean).join(" ");
+        action = "tasteBuildRetry";
+      }
+    } else if (readingState === "missing") action = "tasteBuildStart";
+    else if (readingState === "stale" || readingState === "current_through") action = "tasteBuildUpdate";
+
+    const focused = document.activeElement;
+    if (status.textContent !== message) status.textContent = message;
+    disclosure.textContent = say("tasteBuildDisclosure");
+    disclosure.hidden = !action || running;
+    choose.textContent = say("tasteBuildChooseModel");
+    choose.hidden = !needsModel;
+    buildButton.dataset.key = running ? "taste:build-cancel" : "taste:build";
+    buildButton.textContent = action ? say(action) : "";
+    buildButton.hidden = !action;
+    buildButton.setAttribute("aria-describedby", [message && status.id, !disclosure.hidden && disclosure.id].filter(Boolean).join(" "));
+    controls.hidden = !message && !action;
+    if (controls.contains(focused) && (focused.hidden || controls.hidden)) focusReadingAction();
+  }
+
+  function focusReadingAction() {
+    (controls.hidden || buildButton.hidden ? readingHeading : buildButton).focus({ preventScroll: true });
+  }
 
   function head(data) {
     const node = make("header", "taste-head");
@@ -101,11 +156,13 @@ export function createTaste({ root, state, send, t, onClose }) {
   }
 
   function reading(value) {
-    if (!value) return null;
+    if (!value && (!state.tasteBuild || state.tasteBuild.state === "idle" || state.tasteBuild.reason === "no_evidence")) return null;
     const node = make("section", "taste-reading");
-    node.append(make("h2", "taste-heading", say("tasteReading")));
-    if (value.state === "missing") {
-      node.append(make("p", "taste-note", say("tasteReadingMissing")));
+    readingHeading.textContent = say("tasteReading");
+    node.append(readingHeading);
+    if (!value || value.state === "missing") {
+      if (value) node.append(make("p", "taste-note", say("tasteReadingMissing")));
+      node.append(controls);
       return node;
     }
     if (value.summary) node.append(make("p", "taste-summary", value.summary));
@@ -129,6 +186,7 @@ export function createTaste({ root, state, send, t, onClose }) {
     node.append(make("p", "taste-note", value.state === "stale" ? say("tasteReadingStale", built)
       : value.state === "current_through" ? say("tasteReadingThrough", built) : say("tasteReadingBuilt", built)));
     if (value.failedOn && value.state !== "current") node.append(make("p", "taste-note", say("tasteReadingFailed", { date: value.failedOn })));
+    node.append(controls);
     return node;
   }
 
@@ -138,12 +196,13 @@ export function createTaste({ root, state, send, t, onClose }) {
     const data = page();
     // The record is the same node across redraws; a control in it keeps the focus it had.
     const active = document.activeElement;
-    const held = pressing.node.contains(active) || imports.node.contains(active) ? active : null;
+    const held = pressing.node.contains(active) || imports.node.contains(active) || controls.contains(active) || active === readingHeading ? active : null;
+    const reportFocused = active?.dataset.key === "taste:report";
     const nodes = [head(data)];
     if (data?.importSourceHistory) { imports.update(data.importSourceHistory); nodes.push(imports.node); }
     if (!data) nodes.push(make("p", "taste-note", say("loading")));
     else if (data.state !== "ready") {
-      if (!data.importSourceHistory?.total && !data.importSourceHistory?.collectionState) {
+      if ((!data.importSourceHistory?.total && !data.importSourceHistory?.collectionState) || state.tasteBuild?.reason === "no_evidence") {
         const empty = make("div", "taste-empty");
         for (const line of data.lines ?? []) empty.append(make("p", "", line));
         nodes.push(empty);
@@ -151,17 +210,26 @@ export function createTaste({ root, state, send, t, onClose }) {
     } else {
       if (pressed !== data) { pressed = data; pressing.update(data, data.subjects); pressing.pin(pinned); } else pressing.language();
       if (data.history) nodes.push(pressing.node);
-      const saved = reading(data.reading);
-      if (saved) nodes.push(saved);
     }
+    const saved = reading(data?.reading);
+    if (saved) nodes.push(saved);
+    updateBuild();
     const top = scroller.scrollTop;
     column.replaceChildren(...nodes);
     scroller.scrollTop = top;
-    if (held?.isConnected) held.focus({ preventScroll: true });
+    if (held?.isConnected) {
+      if (controls.contains(held) && (controls.hidden || held.hidden)) focusReadingAction();
+      else held.focus({ preventScroll: true });
+    } else if (reportFocused) column.querySelector('[data-key="taste:report"]')?.focus({ preventScroll: true });
   }
 
   return {
     render,
+    buildChanged() {
+      if (!state.taste) return;
+      if (controls.isConnected && state.tasteBuild?.reason !== "no_evidence") updateBuild();
+      else render();
+    },
     importPage: imports.receive,
     // The artist a row unfolded in the taste view stands for, lit across the record until it folds.
     pin(name) { pinned = name ?? null; pressing.pin(pinned); },

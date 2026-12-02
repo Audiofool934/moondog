@@ -44,7 +44,7 @@ const state = { sessions: [], folders: [], running: [], current: null, turns: []
   face: "conversation", collection: null,
   // The listener's taste: the core's latest page of it, for the taste view and the page, and the page open in the
   // room in the conversation's place ({} while open, or none).
-  tasteData: null, taste: null };
+  tasteData: null, tasteBuild: null, taste: null };
 const store = {
   get: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* A private window keeps the default. */ } },
@@ -81,7 +81,8 @@ const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event
   onLocationChange: () => renderPlaceholder(),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
-const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste() });
+const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(),
+  onChooseModel: () => settings.show("model") });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
 const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: (text) => askFromTaste(text),
   onSelect: (name) => { if (name && !state.taste) openTaste({ fromView: true }); taste.pin(name); } });
@@ -1690,7 +1691,11 @@ const COMMANDS = [
   { name: "device", label: "devices", run: () => pickDevice(null) },
   { name: "import", label: "importHistory", run: () => settings.show("library") },
   { name: "taste", label: "taste", run: () => openTaste() },
-  { name: "profile", label: "taste", run: () => openTaste() },
+  { name: "profile", label: "taste", run: (argument) => {
+    if (argument && argument.toLowerCase() !== "build") return notice(t("tasteBuildCommandHelp"));
+    openTaste();
+    if (argument && state.tasteBuild?.state !== "running") send({ type: "taste-build" });
+  } },
   { name: "memory", label: "memory", run: () => settings.show("memory") },
   { name: "remember", label: "remember", argument: "cmdRememberArgument", run: (text) => { if (text) { send({ type: "remember", text }); notice(t("remembered")); } } },
   { name: "folder", label: "newFolder", run: () => {
@@ -2792,7 +2797,13 @@ function receive({ data }) {
   if (data.type === "import" && data.stage === "refresh-failed") notice(t("importRefreshFailed"));
   // The taste view and page show the core's profile; they ask again after an import or a reply, which can change it.
   if (data.type === "taste-imports" && state.taste) taste.importPage(data.importSourceHistory);
-  if (data.type === "taste") { state.tasteData = data; tasteList.render(); if (state.taste) taste.render(); }
+  if (data.type === "taste") {
+    state.tasteData = data;
+    state.tasteBuild = data.build ?? null;
+    tasteList.render();
+    if (state.taste) taste.render();
+  }
+  if (data.type === "taste-build-state") { state.tasteBuild = data; taste.buildChanged(); }
   if (data.type === "taste-why" || (data.type === "notice" && String(data.code).startsWith("taste"))) tasteList.receive(data);
   if ((state.taste || views.showing("taste")) && ((data.type === "import" && data.stage === "done") || (data.type === "turn" && data.state !== "start"))) send({ type: "taste" });
   if (data.type === "notice") {

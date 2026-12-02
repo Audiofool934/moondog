@@ -191,7 +191,10 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Beside it, the liner notes follow the turn under the needle: its plays, the song of the year as `/taste` picks it, and who moved across the range, each with a dot a turn. Rising, fading and returning are read within the range only, and a range under two years says only more or less lately, since a season can look like a change.
   A name lights that artist's plays across the whole record, and a finding in the reading that names an artist does the same. Moondog's picks shows the plays Moondog started as hollow dots, apart from your own.
   The core counts the plays a local day at a time from the listening history (`listeningDays`), with the plays Moondog started kept apart as everywhere else; only counts and artist names reach the window.
-  Under it, the saved reading a model wrote with `/profile build`, its summary and its findings, each marked measured, interpretation or your choice; until there is one, it says so.
+  Under the record, choose **Build reading** to send a summary of the imported evidence to your configured model.
+  Taste shows progress while the model writes and checks the reading.
+  You can stop the build and continue it later.
+  The desktop and terminal share the saved summary and findings, each marked measured, interpretation or your choice.
   The taste view lists every artist and track the profile rests on, filtered by All, Artists, Tracks and Your choices.
   A click or Enter there unfolds one row at a time, opens the page if it was closed, and lights that artist across the record: where it comes from, Why it's here (the evidence and what it can't tell), I like this, Keep it out and Undo my choice, saved as `/profile correct` saves them, and for a track, Find more like this, which starts a request in the composer.
   The page asks the core again when it opens and after an import, a choice or a reply. Esc, a message sent or another conversation brings the conversation back; Up and Down move between rows.
@@ -416,7 +419,6 @@ Extract test copies into a folder whose name ends in `.noindex`, so Spotlight do
 
 ## Not yet
 
-- A saved reading is built in the terminal (`/profile build`); the window shows it once it exists.
 - The terminal plays Apple Music previews; only the macOS window plays whole songs.
 - Builds from before the updater have none: install the first build with it by hand, as before.
 - Mac builds target Apple silicon; Windows and Linux builds target x64.

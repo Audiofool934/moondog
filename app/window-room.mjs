@@ -1067,6 +1067,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     send({ type: "import", stage: "saving" });
     const saved = Promise.withResolvers();
     saving = saved.promise;
+    const priorBuild = cancelTasteBuild();
     try {
       const prepared = importing.prepared;
       const preview = prepared.preview ?? {};
@@ -1082,6 +1083,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const summary = formatImportReceipt(preview, receipt, tr);
       let report = null;
       try {
+        await priorBuild;
+        if (closed) return;
         await refreshImportedData?.(receipt);
         if (closed) return;
         await rebuildAll();
@@ -1170,15 +1173,69 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The listener's taste, for the taste page: the profile the terminal's /taste shows, built from the same
   // view model, so the two say the same thing in the same words. The saved reading comes beside it. The window
   // asks again each time the page opens and after anything that can change it: a reply, an import, a choice.
+  let tasteSequence = 0;
+  let buildState = { state: "idle" };
+  let activeBuild = null;
+  let playlistTasteImport = null;
+
+  function cancelTasteBuild() {
+    activeBuild?.controller.abort();
+    return activeBuild?.settled;
+  }
+
+  async function buildTaste() {
+    if (closed || activeBuild) return;
+    const controller = new AbortController();
+    const done = Promise.withResolvers();
+    activeBuild = { controller, settled: done.promise };
+    const update = (state) => {
+      buildState = state;
+      if (!closed) send({ type: "taste-build-state", ...state });
+    };
+    update({ state: "running" });
+    try {
+      // A confirmed import replaces the store used for checkpoints.
+      await Promise.all([saving, playlistTasteImport]);
+      controller.signal.throwIfAborted();
+      const result = base.profileBuildReady?.() === true ? await base.buildListenerProfile({
+        signal: controller.signal,
+        onProgress({ phase, model_retry: retry }) {
+          if (activeBuild?.controller !== controller || controller.signal.aborted || buildState.state !== "running") return;
+          update({ state: "running", phase, ...(retry ? { retry: { attempt: retry.attempt, max: retry.maxRetries } } : {}) });
+        },
+      }) : { state: "no_evidence" };
+      buildState = result.state === "no_evidence" ? { state: "error", reason: "no_evidence" } : { state: "idle" };
+    } catch (error) {
+      buildState = controller.signal.aborted ? { state: "cancelled" } : { state: "error", error: errorText(error),
+        ...(error?.code === "profile_model_required" ? { reason: "model_required" } : {}) };
+    } finally {
+      // A newer Taste request can deliver the final state itself. A failed read still ends the job.
+      let publish = true;
+      try {
+        if (!closed) publish = await taste();
+      } finally {
+        activeBuild = null;
+        done.resolve();
+        if (publish) update(buildState);
+      }
+    }
+  }
+
   async function taste() {
+    const sequence = ++tasteSequence;
+    const show = (page) => {
+      if (closed || sequence !== tasteSequence) return false;
+      send({ type: "taste", ...page, build: buildState });
+      return true;
+    };
     const tr = screenTranslator(base.locale);
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
     const importSourceHistory = await base.importSourceHistory?.();
-    if (base.profileServicesReady?.() !== true) return send({ type: "taste", state: "empty", lines: empty, importSourceHistory });
+    if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
     const { listener_model: _saved, ...profile } = (await base.getProfileSummary({ maxItems: 10 })) ?? {};
     const model = buildTasteProfileModel(profile, tr);
-    send({ type: "taste", state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
+    return show({ state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
       overview: model.summaryLines, lines: empty, reading: await savedReading(), importSourceHistory,
       subjects: model.subjects.map(({ key, label, subtitle, kind, stance, correctionId, detailLines, evidence, target }) =>
         ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), details: detailLines, evidence, target })),
@@ -1332,8 +1389,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "library-import-preview", ...preview, folderId: data.folderId ?? null });
     },
     "library-import": async (data) => {
-      const imported = await base.importPlaylistLink({ token: String(data.token ?? ""), taste: data.taste === true,
+      const importLink = () => base.importPlaylistLink({ token: String(data.token ?? ""), taste: data.taste === true,
         ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
+      // A playlist added to Taste also replaces the checkpoint store.
+      const work = data.taste === true ? Promise.all([playlistTasteImport, cancelTasteBuild()]).then(importLink) : importLink();
+      if (data.taste === true) playlistTasteImport = work.then(() => {}, () => {});
+      const imported = await work;
+      if (closed) return;
       send({ type: "library-imported", ...imported });
     },
     "library-refresh-preview": async (data) => {
@@ -1602,6 +1664,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
+    "taste-build": () => buildTaste(),
+    "taste-build-cancel": () => cancelTasteBuild(),
     "taste-imports": async ({ offset }) => send({ type: "taste-imports", importSourceHistory: await base.importSourceHistory({ offset }) }),
     "taste-choice": (data) => tasteChoice(data),
     "taste-why": (data) => tasteWhy(data),
@@ -1689,6 +1753,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     let stopping = null;
     const stop = () => stopping ??= (async () => {
       closed = true;
+      const endingBuild = cancelTasteBuild();
       libraryPlay?.abort();
       hostPort?.off("message", hostRequest);
       exportStop.abort();
@@ -1713,6 +1778,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         try { await writingImport; } catch { /* The save handler reports the failure. */ } finally { clearInterval(timer); }
       }
       await closeImport();
+      await Promise.all([endingBuild, playlistTasteImport]);
       await Promise.race([Promise.allSettled(settling), new Promise((done) => setTimeout(done, 2000))]);
       await Promise.allSettled(exports);
       resolve({});

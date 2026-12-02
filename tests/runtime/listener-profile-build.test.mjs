@@ -376,6 +376,31 @@ test("after a choice changes, the reading stays in view as the previous one, wit
   assert.doesNotMatch(JSON.stringify(stale.listener_choices), /correction_id|evidence_id/u);
 });
 
+test("cancelling during model setup leaves the foreground profile build in control", async t => {
+  const state = await fixture(t);
+  const built = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  syncOnePlay(state, "2026-09-02T12:00:00.000Z");
+  const configuring = Promise.withResolvers();
+  const configured = Promise.withResolvers();
+  const backgroundFactory = scriptedRuntime();
+  const background = state.application.refreshListenerProfile({
+    now: Date.parse(built.revision.built_at) + 8 * 86_400_000,
+    runtimeFactory: async () => {
+      configuring.resolve();
+      await configured.promise;
+      return backgroundFactory();
+    },
+  });
+  await configuring.promise;
+  const manual = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime(async session => {
+    if (session.phase === "check") return verdict(session);
+    configured.resolve();
+    await assert.rejects(background, { name: "AbortError" });
+    return write(session);
+  }) });
+  assert.equal(manual.revision.sequence, 2);
+});
+
 test("the background refresh waits for a week of new plays, and half a day after any build attempt", async t => {
   const state = await fixture(t);
   const built = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
@@ -393,6 +418,22 @@ test("the background refresh waits for a week of new plays, and half a day after
   assert.equal((await state.application.refreshListenerProfile({ now: Date.now() + 3_600_000, runtimeFactory: refuse })).state, "waiting");
   const corrected = await state.application.refreshListenerProfile({ now: Date.now() + 13 * 3_600_000, runtimeFactory: scriptedRuntime() });
   assert.equal(corrected.revision.sequence, 3);
+});
+
+test("an upkeep tick waits while a requested profile build connects to the model", async t => {
+  const state = await fixture(t);
+  const built = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  syncOnePlay(state, "2026-09-02T12:00:00.000Z");
+  const configured = scriptedRuntime();
+  const result = await state.application.buildListenerProfile({ runtimeFactory: async () => {
+    const refresh = await state.application.refreshListenerProfile({
+      now: Date.parse(built.revision.built_at) + 8 * 86_400_000,
+      runtimeFactory: () => { throw new Error("upkeep tried to start a second build"); },
+    });
+    assert.equal(refresh.state, "waiting");
+    return configured();
+  } });
+  assert.equal(result.revision.sequence, 2);
 });
 
 test("the background refresh leaves a reading a newer Moondog wrote, and the listener's own build replaces it", async t => {

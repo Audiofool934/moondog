@@ -276,6 +276,7 @@ export class MoondogApplication {
   #proposals = new Map();
   // Keep the listener's click order even when recordings take different times to resolve.
   #libraryAppends = Promise.resolve();
+  #requestedProfileBuilds = 0;
 
   constructor({
     importsRoot = resolveAppleMusicImportsRoot(),
@@ -443,20 +444,27 @@ export class MoondogApplication {
 
   async buildListenerProfile(options = {}) {
     // A build the listener asks for replaces a background one, resuming its saved draft.
+    this.#requestedProfileBuilds++;
     this.backgroundProfileBuild?.abort();
-    const { runListenerProfileBuild } = await import("../profile/listener-profile-worker.mjs");
-    return runListenerProfileBuild({ ...options, application: this });
+    try {
+      const { runListenerProfileBuild } = await import("../profile/listener-profile-worker.mjs");
+      return await runListenerProfileBuild({ ...options, application: this });
+    } finally {
+      this.#requestedProfileBuilds--;
+    }
   }
 
   // The room's background rebuild, on a slow cadence. A build asked for in another
   // conversation takes its lease instead, and this one stops at its next checkpoint.
   async refreshListenerProfile({ signal, ...options } = {}) {
-    const { refreshListenerProfileIfDue } = await import("../profile/listener-profile-worker.mjs");
+    signal?.throwIfAborted();
+    if (this.#requestedProfileBuilds || this.backgroundProfileBuild) return { state: "waiting" };
     const controller = new AbortController();
     const stop = () => controller.abort();
     signal?.addEventListener("abort", stop, { once: true });
     this.backgroundProfileBuild = controller;
     try {
+      const { refreshListenerProfileIfDue } = await import("../profile/listener-profile-worker.mjs");
       return await refreshListenerProfileIfDue({ ...options, signal: controller.signal, application: this });
     } finally {
       signal?.removeEventListener("abort", stop);

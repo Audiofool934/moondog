@@ -92,7 +92,8 @@ Moondog shows you what is inside before anything is saved, and the original file
 
 The [terminal guide](docs/TERMINAL_GUIDE.md#import-and-inspect-listening-history) has every format.
 
-With a model connected, Moondog writes a reading of everything you imported, usually in a few minutes.
+With a model connected, choose **Build reading** in the desktop Taste page or enter `/profile build` in the terminal.
+Moondog writes a reading of the imported evidence, usually in a few minutes.
 It names the threads in your listening, keeps what you played apart from what you saved, and marks its interpretations as interpretations.
 A second pass checks the draft for contradictions and invented claims, and the build fixes what it finds before saving.
 
