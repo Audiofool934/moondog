@@ -132,6 +132,17 @@ try {
   await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]")) && document.querySelector("[data-column]").innerText.includes("Midnight Lines")'), "the imported listening profile");
   const { data: profile } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-profile.png`), Buffer.from(profile, "base64"));
+  await evaluate('document.querySelector("[data-input]").focus()');
+  await cdp("Input.insertText", { text: "/taste" });
+  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await until(() => evaluate('document.activeElement.matches(".taste-search") && document.querySelector("[data-toggle-sidebar]").getAttribute("aria-pressed") === "true"'), "the Taste sidebar and its focused search");
+  await cdp("Input.insertText", { text: "Midnight Lines" });
+  await until(() => evaluate('document.querySelectorAll(".taste-open").length === 1 && document.querySelector(".taste-open").innerText.includes("Mara Vale")'), "the matching recording");
+  await evaluate('document.querySelector(".taste-open").click()');
+  assert.equal(await evaluate('document.querySelector(".taste-row.open .taste-words span").innerText'), "Mara Vale");
+  await evaluate('document.querySelector(\'.taste-row.open [data-key^="more:"]\').click()');
+  await until(() => evaluate('document.querySelector("[data-input]").value.includes(\'Artist: "Mara Vale"\') && document.querySelector("[data-toggle-sidebar]").getAttribute("aria-pressed") === "false"'), "the selected recording in the conversation");
   const repeatPreview = await previewDroppedArchive(archive);
   assert.match(repeatPreview, /Already imported\. No changes expected\./u);
   assert.match(repeatPreview, /Change in play count 0 · New records 0 · Duplicates 52/u);

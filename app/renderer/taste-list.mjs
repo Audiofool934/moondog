@@ -9,6 +9,8 @@ import { profileTrackContext } from "../../src/core/profile-discovery-draft.mjs"
 const FILTERS = ["all", "artist", "track", "choices"];
 // The sidebar is narrow, so the choices filter takes its short name.
 const FILTER_LABELS = { all: "tasteAll", artist: "tasteArtists", track: "tasteTracks", choices: "tasteChoicesShort" };
+const ROWS_PER_PAGE = 40;
+const searchable = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase("und");
 
 export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
   const say = (key, params) => t()(key, params);
@@ -18,16 +20,41 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
   const why = new Map();
   const asking = new Set();
   const page = () => state.tasteData ?? null;
-  const subjectsFor = (value) => (value === "all" ? page()?.subjects ?? []
-    : value === "choices" ? (page()?.subjects ?? []).filter((subject) => subject.chosen)
-      : (page()?.subjects ?? []).filter((subject) => subject.kind === value));
+  let pageIndex = 0, pageCount = 1;
+  let focusOnLoad = false;
+  let indexed = null, names = [];
+  const search = make("input", "taste-search");
+  search.type = "search";
+  search.autocomplete = "off";
+  const filterSearch = () => { pageIndex = 0; render(); };
+  search.addEventListener("input", filterSearch);
+  const results = make("div", "taste-results");
+
+  function movePage(index, last = false) {
+    if (index < 0 || index >= pageCount) return;
+    pageIndex = index;
+    if (unfolded) { unfolded = null; onSelect(null); }
+    render();
+    const rows = root.querySelectorAll(".taste-open");
+    rows[last ? rows.length - 1 : 0]?.focus();
+  }
 
   root.addEventListener("keydown", (event) => {
     // Up and Down move between the rows, as in the conversations and the library.
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.target.closest?.(".taste-open")) {
       event.preventDefault();
       const rows = [...root.querySelectorAll(".taste-open")];
-      rows[rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = rows[rows.indexOf(event.target) + step];
+      if (next) next.focus();
+      else movePage(pageIndex + step, step < 0);
+    } else if (event.key === "ArrowDown" && event.target === search) {
+      event.preventDefault();
+      root.querySelector(".taste-open")?.focus();
+    } else if (event.key === "Escape" && event.target === search && search.value) {
+      event.preventDefault();
+      search.value = "";
+      filterSearch();
     }
   });
 
@@ -39,12 +66,12 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
     return node;
   }
 
-  function filters() {
+  function filters(counts) {
     const node = make("div", "taste-filters");
     node.setAttribute("role", "toolbar");
     for (const value of FILTERS) {
-      const count = subjectsFor(value).length;
-      const chip = button("", "taste-filter", () => { filter = value; render(); root.querySelector(`[data-key="filter:${value}"]`)?.focus(); }, `filter:${value}`);
+      const count = counts[value];
+      const chip = button("", "taste-filter", () => { filter = value; pageIndex = 0; render(); root.querySelector(`[data-key="filter:${value}"]`)?.focus(); }, `filter:${value}`);
       chip.append(make("span", "", say(FILTER_LABELS[value])), make("span", "taste-count", count.toLocaleString(state.locale)));
       chip.title = `${say(value === "choices" ? "tasteChoices" : FILTER_LABELS[value])} · ${count.toLocaleString(state.locale)}`;
       chip.setAttribute("aria-pressed", String(filter === value));
@@ -59,6 +86,7 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
 
   function row(subject, data) {
     const item = make("li", "taste-row");
+    item.dataset.kind = subject.kind;
     const open = unfolded === subject.key;
     item.classList.toggle("open", open);
     const head = button("", "taste-open", () => {
@@ -132,25 +160,72 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
     const focused = root.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const nodes = [];
     if (!data) nodes.push(make("p", "taste-side-note", say("loading")));
-    else if (data.state !== "ready" || !data.subjects?.length) {
+    else if (data.state !== "ready") {
       for (const line of data.lines ?? []) nodes.push(make("p", "taste-side-note", line));
+    } else if (!data.subjects?.length) {
+      nodes.push(make("p", "taste-side-note", say("tasteNoSubjects")));
     } else {
-      nodes.push(filters());
-      const subjects = subjectsFor(filter);
-      if (unfolded && !subjects.some((subject) => subject.key === unfolded)) unfolded = null;
+      const refreshed = indexed !== data.subjects;
+      if (refreshed) {
+        indexed = data.subjects;
+        names = indexed.map(subject => searchable(subject.label + " " + (subject.kind === "track" ? artistOf(subject) : "")));
+      }
+      const query = searchable(search.value).trim();
+      const terms = query ? query.split(/\s+/u) : [];
+      const counts = { all: 0, track: 0, artist: 0, choices: 0 };
+      const subjects = [];
+      let selectedIndex = -1;
+      for (let index = 0; index < indexed.length; index++) {
+        if (terms.length && !terms.every(term => names[index].includes(term))) continue;
+        const subject = indexed[index];
+        counts.all++;
+        counts[subject.kind]++;
+        if (subject.chosen) counts.choices++;
+        if (filter !== "all" && (filter === "choices" ? !subject.chosen : subject.kind !== filter)) continue;
+        if (subject.key === unfolded) selectedIndex = subjects.length;
+        subjects.push(subject);
+      }
+      if (unfolded && selectedIndex < 0) { unfolded = null; onSelect(null); }
+      pageCount = Math.max(1, Math.ceil(subjects.length / ROWS_PER_PAGE));
+      pageIndex = selectedIndex >= 0 ? Math.floor(selectedIndex / ROWS_PER_PAGE) : Math.min(pageIndex, pageCount - 1);
+      nodes.push(filters(counts));
       const list = make("ol", "taste-list");
-      for (const subject of subjects) list.append(row(subject, data));
+      const from = pageIndex * ROWS_PER_PAGE;
+      for (const subject of subjects.slice(from, from + ROWS_PER_PAGE)) list.append(row(subject, data));
       nodes.push(list);
-      if (!subjects.length) nodes.push(make("p", "taste-side-note", say("tasteNoChoices")));
+      if (!subjects.length) nodes.push(make("p", "taste-side-note", say(filter === "choices" && !query ? "tasteNoChoices" : "tasteNoMatches")));
+      if (pageCount > 1) {
+        const pager = make("div", "taste-pages");
+        const previous = button("‹", "taste-page", () => movePage(pageIndex - 1), "page:previous");
+        const next = button("›", "taste-page", () => movePage(pageIndex + 1), "page:next");
+        previous.setAttribute("aria-label", previous.title = say("tastePreviousPage"));
+        next.setAttribute("aria-label", next.title = say("tasteNextPage"));
+        previous.disabled = pageIndex === 0; next.disabled = pageIndex === pageCount - 1;
+        pager.append(previous, make("span", "", say("tastePage", { page: (pageIndex + 1).toLocaleString(state.locale), pages: pageCount.toLocaleString(state.locale) })), next);
+        nodes.push(pager);
+      }
     }
     const top = root.scrollTop;
-    root.replaceChildren(...nodes);
+    if (data?.state === "ready" && data.subjects?.length) {
+      search.placeholder = say("tasteSearch");
+      search.setAttribute("aria-label", search.placeholder);
+      if (search.parentNode !== root) root.replaceChildren(search, results);
+      results.replaceChildren(...nodes);
+    } else {
+      indexed = null; names = [];
+      root.replaceChildren(...nodes);
+    }
     root.scrollTop = top;
     if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (focusOnLoad && search.isConnected && state.taste) { focusOnLoad = false; search.focus(); }
   }
 
   return {
     render,
+    focusSearch() {
+      if (search.isConnected) search.focus();
+      else focusOnLoad = !page();
+    },
     receive(data) {
       if (data.type === "taste-why") {
         asking.delete(data.evidenceId);

@@ -44,10 +44,11 @@ export function createSidebarViews({ root, store, t, menu, onShow, onAdd = () =>
   let layout = savedLayout(store);
   // Which views the core can fill: conversations always, the library once it has one, taste once it has a profile.
   const enabled = { conversations: true, library: false, taste: false };
-  const save = () => store.set("moondog.sidebar.views", JSON.stringify(layout));
+  let priorLayout = null;
+  const save = () => { priorLayout = null; store.set("moondog.sidebar.views", JSON.stringify(layout)); };
   const available = () => VIEWS.filter((view) => enabled[view]);
   const makes = (view) => view !== "taste";
-  // The views' own short names ("Chats" rather than the longer "Conversations" the bar's tooltip uses).
+  // The views' own short names for the sidebar tabs.
   const label = (view) => (view === "library" ? t()("library") : view === "taste" ? t()("taste") : t()("viewChats"));
   const headAdds = Object.fromEntries(VIEWS.map((view) => {
     const button = make("button", "tool view-head-add");
@@ -123,11 +124,12 @@ export function createSidebarViews({ root, store, t, menu, onShow, onAdd = () =>
   }
   // Which view shows: in tabs it becomes the one tab showing; split, it takes the focus, and one that wasn't showing
   // takes the place of the view that had it.
-  function show(view) {
+  function show(view, { temporary = false } = {}) {
     if (!enabled[view]) return;
+    if (temporary && !priorLayout) priorLayout = { ...layout, order: [...layout.order] };
     if (split() && !slots().includes(view)) layout.order = place(view, slots().indexOf(current()) === 0 ? "top" : "bottom");
     layout.active = view;
-    save();
+    if (!temporary) save();
     render();
     onShow?.(view);
   }
@@ -241,6 +243,12 @@ export function createSidebarViews({ root, store, t, menu, onShow, onAdd = () =>
   return {
     render,
     show,
+    restoreTemporary() {
+      if (!priorLayout) return;
+      layout = priorLayout;
+      priorLayout = null;
+      render();
+    },
     // The library's view, as before taste had one; enable(view, value) for any view.
     setEnabled(value) { if (enabled.library !== value) { enabled.library = value; render(); } },
     enable(view, value) { if (view in enabled && view !== "conversations" && enabled[view] !== value) { enabled[view] = value; render(); } },

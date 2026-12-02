@@ -200,7 +200,10 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Taste shows progress while the model writes and checks the reading.
   You can stop the build and continue it later.
   The desktop and terminal share the saved summary and findings, each marked measured, interpretation or your choice.
-  The taste view lists every artist and track the profile rests on, filtered by All, Artists, Tracks and Your choices.
+  The Taste search finds songs by title and artist across all pages, including songs from an imported Apple library with no play counts.
+  Use All, Artists, Tracks or Your choices to narrow the results.
+  Opening Taste from the View menu or with `/taste` focuses search when there are songs or artists to browse.
+  Returning to the conversation restores your previous sidebar layout.
   A click or Enter there unfolds one row at a time, opens the page if it was closed, and lights that artist across the record: where it comes from, Why it's here (the evidence and what it can't tell), I like this, Keep it out and Undo my choice, saved as `/profile correct` saves them, and for a track, Find more like this, which starts a request in the composer.
   The page asks the core again when it opens and after an import, a choice or a reply. Esc, a message sent or another conversation brings the conversation back; Up and Down move between rows.
 - Apple Music plays whole songs where it can and 30-second previews where it can't.

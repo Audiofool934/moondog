@@ -139,7 +139,7 @@ function applyLanguage(next) {
   renderPlaceholder();
   renderDraftChoice();
   name($("library-add"), t("libraryAdd"), "@");
-  name($("toggle-sidebar"), t("conversations"), shortcuts.sidebar);
+  name($("toggle-sidebar"), t("sidebarName"), shortcuts.sidebar);
   name($("toggle-inspector"), t("player"), shortcuts.player);
   name($("new"), t("newConversation"), shortcuts.new);
   renderSidebarMode();
@@ -202,7 +202,16 @@ const views = createSidebarViews({ root: $("sidebar"), store, t: tr, menu: (item
   // The taste view asks the core for the profile; as the one tab, it brings the taste page into the room, and
   // turning to another tab takes the page away, as the conversations take a playlist away.
   if (view === "taste") { send({ type: "taste" }); tasteList.render(); if (views?.layout.mode === "tabs") openTaste({ fromView: true }); }
-  else if (views?.layout.mode === "tabs" && state.taste) closeTaste();
+  else if (views?.layout.mode === "tabs" && state.taste) {
+    if (tasteSidebar) {
+      tasteSidebar = false;
+      panels.sidebar = true;
+      forced.sidebar = innerWidth < roomFor.sidebar;
+      makeRoom("sidebar");
+      slidePanels();
+    }
+    closeTaste();
+  }
 },
 // Each view's +: a folder for the conversations, and the library's menu (playlist, folder, import).
 onAdd: (view, event) => {
@@ -338,14 +347,29 @@ function renderShelf() {
 // Opened from anywhere but its own view, it turns the sidebar to the taste view first, so the two show together.
 function openTaste({ fromView = false } = {}) {
   clearLibraryReply();
-  if (!fromView && state.libraryReady === true && !views.showing("taste")) { views.show("taste"); if (state.taste) return; }
+  if (!fromView && !state.taste && !shown("sidebar")) {
+    tasteSidebar = true;
+    slidePanels();
+    renderInspector();
+  }
+  if (!fromView && state.libraryReady === true && !views.showing("taste")) {
+    views.show("taste", { temporary: true });
+    if (state.taste) { tasteList.focusSearch(); return; }
+  }
   if (!state.taste) { state.taste = {}; taste.reset(); }
   send({ type: "taste" });
   renderShelf();
+  if (!fromView) tasteList.focusSearch();
 }
 function closeTaste({ quiet = false } = {}) {
   if (!state.taste) return;
   state.taste = null;
+  views.restoreTemporary();
+  if (tasteSidebar) {
+    tasteSidebar = false;
+    slidePanels();
+    renderInspector();
+  }
   if (quiet) return;
   renderShelf();
   input.focus();
@@ -2662,9 +2686,14 @@ const layout = $("window");
 const panels = { sidebar: false, inspector: false };
 const roomFor = { sidebar: 820, inspector: 1060 };
 const forced = { sidebar: false, inspector: false };
+let tasteSidebar = false;
 // Nothing playing: the player has nothing to hold.
 let idle = true;
 function shown(panel) {
+  if (tasteSidebar) {
+    if (panel === "sidebar") return true;
+    if (innerWidth - widthOf("sidebar") - widthOf("inspector") < ROOM_MIN) return false;
+  }
   return panels[panel] && (forced[panel] || innerWidth >= roomFor[panel]);
 }
 function renderPanels() {
@@ -2684,6 +2713,7 @@ function makeRoom(opened) {
 }
 function togglePanel(panel) {
   const visible = shown(panel);
+  if (panel === "sidebar" || (!visible && innerWidth - widthOf("sidebar") - widthOf("inspector") < ROOM_MIN)) tasteSidebar = false;
   panels[panel] = !visible;
   // A click overrides the width rule only where the width rule would hide the panel.
   forced[panel] = !visible && innerWidth < roomFor[panel];
@@ -2816,6 +2846,7 @@ document.addEventListener("keydown", (event) => {
   // Escape that just closed Settings is spent; it must not also stop the reply behind it.
   if (settings.open || event.defaultPrevented) return;
   if (immersed()) { if (event.key === "Escape" && !pinned) immerse(false); return; }
+  if (event.key === "Escape" && state.taste && event.target.matches?.(".taste-search")) { closeTaste(); return; }
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
   if (event.key === "Escape" && state.streaming) { send({ type: "cancel" }); return; }

@@ -514,6 +514,10 @@ img { -webkit-user-drag: none; }
 .taste-side .taste-filter { height: 24px; padding: 0 7px; flex: none; }
 .taste-side .taste-count { display: none; }
 .taste-side .taste-list { margin: 0; max-width: none; }
+.taste-search { width: 100%; margin: 2px 0 6px; padding: 5px 8px; border: 0; border-radius: var(--r-2); background: var(--hover); color: var(--text); font: inherit; }
+.taste-pages { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px; color: var(--text-3); font-size: var(--t-caption); }
+.taste-page { min-width: 30px; min-height: 28px; color: var(--text-2); font-size: var(--t-ui); }
+.taste-page:disabled { opacity: 0.4; }
 .taste-side .taste-row { margin-bottom: 1px; }
 .taste-side .taste-row[aria-current="true"], .taste-side .taste-row.open { background: var(--current); }
 .taste-side .taste-open { min-height: 40px; padding: 5px 10px; gap: 8px; }
@@ -521,7 +525,7 @@ img { -webkit-user-drag: none; }
 .taste-side .taste-row:hover .taste-words strong, .taste-side .taste-row.open .taste-words strong { color: var(--text); }
 .taste-side .taste-words span { font-size: var(--t-caption); }
 /* Unfolded, a row's details say in full what its one line summed up. */
-.taste-side .taste-row.open .taste-words span { display: none; }
+.taste-side .taste-row.open[data-kind="artist"] .taste-words span { display: none; }
 .taste-side .taste-stance { font-size: var(--t-caption); }
 .taste-side .taste-detail { padding: 0 10px 10px; }
 .taste-side .taste-detail > p, .taste-side .taste-why p { font-size: var(--t-caption); }

@@ -27,7 +27,8 @@ You can also enter the path directly:
 
 Moondog reads and parses the whole file in memory before it saves anything.
 
-The preview shows the file name, the number of songs, the export date, and a note that a library shows what you keep, not when you played each song.
+The preview shows the file name, song count, export date, and number of songs with a last-played date.
+The snapshot can also supply favorites, ratings and play counts when the export includes them.
 
 It does not show track names, artists, albums, playlist names, provider identifiers, or local paths.
 
@@ -65,6 +66,7 @@ An existing matching batch is verified and treated as an idempotent no-op.
 An existing mismatched or corrupted batch fails closed and is never overwritten.
 
 After the batch is saved, Moondog rebuilds the disposable A1 projection and opens the cumulative profile in the same terminal session.
+In Taste, search by title and artist to find a saved song, mark a preference, or start a discovery request.
 
 ## Output Semantics
 
