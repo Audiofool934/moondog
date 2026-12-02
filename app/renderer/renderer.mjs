@@ -2732,7 +2732,9 @@ function receive({ data }) {
   }
   if (data.type === "up-next-queued") {
     if (data.state === "avoided") notice(t("libraryQueueAvoided"));
-    else if (["failed", "not_found", "not_playing"].includes(data.state)) notice(t("noticeAddToUpNextFailed"));
+    else if (data.state === "not_playing") notice(t("noticeQueueChanged"));
+    else if (data.state === "not_found") notice(t("libraryQueueNotFound"));
+    else if (data.state === "failed") notice(t("noticeAddToUpNextFailed"));
   }
   if (data.type === "library") {
     state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
@@ -2780,7 +2782,7 @@ function receive({ data }) {
   }
   if (data.type === "library-exported") void exported(data);
   if (data.type === "library-queued") {
-    const key = { queued: "libraryQueued", avoided: "libraryQueueAvoided", not_found: "libraryQueueNotFound" }[data.state];
+    const key = { queued: "libraryQueued", avoided: "libraryQueueAvoided", not_found: "libraryQueueNotFound", not_playing: "noticeQueueChanged" }[data.state];
     notice(t(key ?? "noticeAddToUpNextFailed"));
   }
   if (data.type === "library-played") {

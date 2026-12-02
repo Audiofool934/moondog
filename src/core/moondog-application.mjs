@@ -1329,8 +1329,9 @@ export class MoondogApplication {
       this.#noteSuggestions("spotify", [{ action: "queue.up_next", providerTrackId: song.uri, title: song.title, artists: song.artists }]);
       return { state: "queued" };
     }
-    const receipt = await this.playNetease({ items: [{ id: song.id }], mode: "queue", intent: "加入听者的接下来" });
-    return { state: ["queued", "playing"].includes(receipt?.mode) ? "queued" : "not_found" };
+    const receipt = await this.playNetease({ items: [{ id: song.id }], mode: "queue", startIfIdle: false, intent: "加入听者的接下来" });
+    if (receipt?.mode === "not_playing") return { state: "not_playing" };
+    return { state: receipt?.mode === "queued" ? "queued" : "not_found" };
   }
 
   // Makes one instrumental track from the listener's taste and plays it in Moondog's own player.
@@ -1558,14 +1559,14 @@ export class MoondogApplication {
       providerTrackId: song.id ? `netease:${song.id}` : null, title: song.title, artists: song.artists })) : songs;
   }
 
-  async playNetease({ items, mode, intent } = {}) {
+  async playNetease({ items, mode, intent, startIfIdle = true } = {}) {
     const player = this.requireNetease();
     this.requireListenerAvoids();
     const quiet = () => this.quietOtherPlayers("netease");
     if (mode !== "queue") await quiet();
     // A found song lists its artists; a song asked for by name has only the name it was asked by.
-    // A queue with nothing loaded starts its first song, and quiets the others just before.
-    const receipt = await player.play({ items, mode, intent, ...(mode === "queue" ? { beforePlay: quiet } : {}),
+    // A conversational queue can start when idle. An Up next click only appends to an owned queue.
+    const receipt = await player.play({ items, mode, intent, ...(mode === "queue" ? { beforePlay: quiet, startIfIdle } : {}),
       allow: (song) => this.avoidAllows(Array.isArray(song.artists)
         ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
     if (["playing", "queued"].includes(receipt?.mode)) {

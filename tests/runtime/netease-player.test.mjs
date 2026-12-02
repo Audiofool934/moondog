@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { runWindowRoom } from "../../app/window-room.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
@@ -135,6 +136,48 @@ test("a queue request adds after the song playing, and plays when nothing is loa
   assert.deepEqual(plays(calls), [songs[0].id]);
   assert.deepEqual((await player.nowPlaying()).next.map((song) => song.title), ["稻香(治愈版)"]);
   await player.stop();
+});
+
+test("a stale Up next click leaves another player playing when NetEase no longer has a queue", async t => {
+  const { run, calls, player: live } = fakeCli({ search: queueSongs });
+  const player = createNeteasePlayer({ run, wait: async () => {} });
+  await player.check();
+  const [first, next] = await player.search({ query: "fictional songs" });
+  await player.play({ items: [first] });
+  let otherPlaying = false;
+  const suggestions = [];
+  const app = new MoondogApplication({ importsRoot: "/moondog-synthetic-missing-source", neteasePlayer: player, playbackService: "netease",
+    musicApp: { nowPlaying: async () => ({ state: otherPlaying ? "playing" : "stopped" }), pause() { otherPlaying = false; } },
+    domainServices: { recordMoondogSuggestions(rows) { suggestions.push(...rows); } },
+  });
+  const runtime = { proposeNextSongs: (options) => app.upNextProposals(options, {
+    choose: async () => [{ title: next.title, artist: next.artists[0] }],
+  }) };
+  const quit = new AbortController();
+  const messages = [];
+  let post;
+  const port = { on(_event, fn) { post = data => fn({ data }); }, start() {} };
+  const room = runWindowRoom({ application: app, runtime }, { port, send: message => messages.push(message), quit: quit.signal });
+  t.after(async () => { quit.abort(); await room; app.close(); await player.stop(); });
+  await post({ type: "up-next-proposals", key: "current-song", where: "netease", playing: first });
+  const [pick] = messages.findLast(message => message.type === "up-next-proposals").songs;
+  assert.equal(pick.title, next.title);
+
+  // The last song ended and another source started before the window's next player poll.
+  Object.assign(live, { song: null, status: "stopped", position: 0 });
+  otherPlaying = true;
+  await post({ type: "up-next-queue", ref: pick.ref });
+  assert.equal(messages.findLast(message => message.type === "up-next-queued").state, "not_playing");
+  assert.deepEqual(plays(calls), [first.id]);
+  assert.equal(otherPlaying, true);
+  assert.deepEqual(suggestions, []);
+  assert.equal(app.playbackService, "netease");
+
+  const conversation = await app.playNetease({ items: [next], mode: "queue" });
+  assert.equal(conversation.mode, "playing");
+  assert.deepEqual(plays(calls), [first.id, next.id]);
+  assert.equal(otherPlaying, false);
+  assert.deepEqual(suggestions.map(row => row.action), ["netease.play"]);
 });
 
 test("a fresh room reads the shared daemon before its first queue request", async (t) => {
