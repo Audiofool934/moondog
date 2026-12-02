@@ -4,7 +4,6 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
@@ -39,6 +38,23 @@ async function fixtureFile(root, name, listens) {
   const filePath = path.join(root, name + ".json");
   await writeFile(filePath, JSON.stringify({ payload: { count: listens.length, user_id: "fixture", listens } }));
   return filePath;
+}
+
+function preparer(root) {
+  return async (name, rows) => (await prepareHistoryImport({
+    subjectId, filePath: await fixtureFile(root, name, rows), capturedAt: "2026-09-02T06:00:00.000Z",
+  })).bundle;
+}
+
+// 0.4.0-beta.3 keyed each mapped listen on its MusicBrainz recording alone and
+// wrote no extensions. Preparing the rows without an MSID gives those keys.
+async function mainEraBundle(prepare, mappedRows, bundle) {
+  const { listening_events: events } = await prepare("main-era", mappedRows.map(row => ({ ...row, recording_msid: null })));
+  for (const event of events) {
+    delete event.extensions;
+    event.provenance.import_batch_id = bundle.import_batch.import_batch_id;
+  }
+  return { ...bundle, listening_events: events };
 }
 
 function buildArtists(store) {
@@ -309,40 +325,25 @@ test("ListenBrainz mapping reconciliation preserves repeated plays and requires 
   assert.equal(store.profileSummary({ subjectId }).coverage.effective_listening_events, 10);
 });
 
-test("opening a pre-fix ListenBrainz database reconciles its stored variants and preserves the original receipts", async (context) => {
+test("a later import counts once a listen that an earlier version saved both unmapped and mapped", async (context) => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-listenbrainz-upgrade-"));
   context.after(() => rm(root, { recursive: true, force: true }));
-  const databasePath = path.join(root, "history.sqlite");
-  const plain = exportedListen(0, glassMsid);
+  const store = await openListeningHistoryStore({ databasePath: path.join(root, "history.sqlite") });
+  context.after(() => store.close());
+  const prepare = preparer(root);
   const rich = exportedListen(0, glassMsid, { mbid: glassMbid });
-  const prepare = async (name, records) => (await prepareHistoryImport({ filePath: await fixtureFile(root, name, records), subjectId })).bundle;
-  const early = await prepare("early", [plain, exportedListen(1, emberMsid)]);
+  const early = await prepare("early", [exportedListen(0, glassMsid), exportedListen(1, emberMsid)]);
   const later = await prepare("later", [rich]);
-  // Earlier builds derived the event ID from the server MBID. The current
-  // reader still uses that same ID when a mapped recording has no source MSID.
-  const [oldId] = (await prepare("old-identity", [{ ...rich, recording_msid: null }])).listening_events;
-  const record = later.listening_events[0];
-  record.listening_event_id = oldId.listening_event_id;
-  record.deduplication_key = oldId.deduplication_key;
-  record.provenance.external_ref = oldId.provenance.external_ref;
-  record.extensions = { "listenbrainz.recording_msid": null };
-  const prior = await openListeningHistoryStore({ databasePath });
-  try {
-    assert.equal(prior.ingestImport(early).effective_event_delta, 2);
-    assert.equal(prior.ingestImport(later).effective_event_delta, 1);
-  } finally { prior.close(); }
-  const db = new DatabaseSync(databasePath);
-  try {
-    db.exec(`DELETE FROM listening_history_repairs WHERE repair_key LIKE 'listenbrainz_recording_mapping:%';
-      UPDATE listening_events SET record_json = json_remove(record_json, '$.extensions')`);
-  } finally { db.close(); }
-  for (let open = 0; open < 2; open += 1) {
-    const repaired = await openListeningHistoryStore({ databasePath });
-    try {
-      assert.deepEqual(buildArtists(repaired), [["Ember Coast", 1, 1], ["Glass Arcade", 1, 1]]);
-      assert.deepEqual(repaired.importSourceHistory({ subjectId }).items.map(row => row.effectiveEventDelta), [1, 2]);
-    } finally { repaired.close(); }
-  }
+  assert.equal(store.ingestImport(early).effective_event_delta, 2);
+  // The earlier version saved the mapped copy as a second listen.
+  assert.equal(store.ingestImport(await mainEraBundle(prepare, [rich], later)).effective_event_delta, 1);
+  assert.deepEqual(buildArtists(store), [["Glass Arcade", 2, 2], ["Ember Coast", 1, 1]]);
+  const repaired = store.ingestImport(later);
+  assert.deepEqual([repaired.already_imported, repaired.inserted_events, repaired.superseded_events, repaired.effective_event_delta],
+    [true, 0, 1, -1]);
+  assert.deepEqual(buildArtists(store), [["Ember Coast", 1, 1], ["Glass Arcade", 1, 1]]);
+  assert.equal(store.ingestImport(later).effective_event_delta, 0);
+  assert.deepEqual(store.importSourceHistory({ subjectId }).items.map(row => row.effectiveEventDelta), [0, -1, 1, 2]);
 });
 
 test("a narrow mapped export resolves that recording in older and later listens without changing their count", async (context) => {
@@ -367,7 +368,34 @@ test("a narrow mapped export resolves that recording in older and later listens 
   }
 });
 
-test("a shared legacy recording keeps distinct source listens until its exact archive identifies each occurrence", async t => {
+test("ListenBrainz listens an earlier version saved stay one play each in a newer, larger export", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-listenbrainz-upgrade-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, "history.sqlite");
+  const store = await openListeningHistoryStore({ databasePath });
+  t.after(() => store.close());
+  const total = () => store.profileSummary({ subjectId }).coverage.effective_listening_events;
+  const prepare = preparer(root);
+  const mapped = (index, msid = glassMsid) => exportedListen(index, msid, { mbid: glassMbid });
+  // Real exports repeat a recording, sometimes within one second.
+  const first = [mapped(0), mapped(1), mapped(1), mapped(2, emberMsid), mapped(3)];
+  const older = await prepare("older", first);
+  const saved = await mainEraBundle(prepare, first, older);
+  assert.equal(store.ingestImport(saved).inserted_events, 5);
+  const newer = await prepare("newer", [...first, mapped(4), mapped(5, emberMsid)]);
+  // An earlier version finds the listens this one saves under the same event IDs.
+  const ids = new Set(newer.listening_events.map(event => event.listening_event_id));
+  assert.ok(saved.listening_events.every(event => ids.has(event.listening_event_id)));
+  const impact = await compareListeningImport(newer, { databasePath });
+  assert.deepEqual([impact.insertedEvents, impact.effectiveEventDelta], [2, 2]);
+  const receipt = store.ingestImport(newer);
+  assert.deepEqual([receipt.inserted_events, receipt.duplicate_events, receipt.superseded_events, receipt.effective_event_delta], [2, 5, 0, 2]);
+  assert.equal(total(), 7);
+  assert.equal(store.ingestImport(newer).effective_event_delta, 0);
+  assert.equal(total(), 7);
+});
+
+test("a shared recording saved by an earlier version matches a newer export of each distinct source listen", async t => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-listenbrainz-msids-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const databasePath = path.join(root, "history.sqlite");
@@ -377,43 +405,23 @@ test("a shared legacy recording keeps distinct source listens until its exact ar
   // A and B share the MBID. At hour 1 plain A and mapped B are distinct.
   // At hour 2 the mapped export reports B, A, A in that file order.
   const mappedRows = [mapped(0, glassMsid), mapped(1, other), mapped(2, other), mapped(2, glassMsid), mapped(2, glassMsid)];
-  const prepare = async (name, rows) => (await prepareHistoryImport({
-    subjectId, filePath: await fixtureFile(root, name, rows), capturedAt: "2026-09-02T06:00:00.000Z",
-  })).bundle;
+  const prepare = preparer(root);
   const plain = await prepare("plain", plainRows);
   const original = await prepare("mapped", mappedRows);
-  // The old reader used only the MBID to derive these event IDs and ordinals.
-  const { listening_events: oldEvents } = await prepare("old-ids", mappedRows.map(row => ({ ...row, recording_msid: null })));
-  for (const event of oldEvents) event.provenance.import_batch_id = original.import_batch.import_batch_id;
-  const seed = await openListeningHistoryStore({ databasePath });
-  try {
-    assert.equal(seed.ingestImport(plain).inserted_events, 3);
-    assert.equal(seed.ingestImport({ ...original, listening_events: oldEvents }).inserted_events, 5);
-  } finally { seed.close(); }
-  const db = new DatabaseSync(databasePath);
-  try {
-    db.exec(`DELETE FROM listening_history_repairs WHERE repair_key LIKE 'listenbrainz_%';
-      UPDATE listening_events SET record_json = json_remove(record_json, '$.extensions')`);
-  } finally { db.close(); }
+  const newer = await prepare("newer", [...mappedRows, mapped(5, glassMsid)]);
   const store = await openListeningHistoryStore({ databasePath });
   t.after(() => store.close());
+  assert.equal(store.ingestImport(plain).inserted_events, 3);
+  assert.equal(store.ingestImport(await mainEraBundle(prepare, mappedRows, original)).inserted_events, 5);
   const total = () => store.profileSummary({ subjectId }).coverage.effective_listening_events;
-  assert.equal(total(), 8, "another occurrence's TrackRef cannot remove a listen on open");
-  const impact = await compareListeningImport(original, { databasePath });
+  assert.equal(total(), 8, "the earlier version counted the two unmapped hour 2 listens twice");
+  const impact = await compareListeningImport(newer, { databasePath });
   assert.equal(impact.state, "exact");
-  assert.equal(impact.alreadyImported, true);
-  assert.equal(impact.effectiveEventDelta, -2);
+  assert.equal(impact.effectiveEventDelta, -1);
   assert.equal(total(), 8, "preview leaves the saved history intact");
-  const saved = store.ingestImport(original);
-  assert.deepEqual([saved.already_imported, saved.inserted_events, saved.superseded_events, saved.effective_event_delta], [true, 0, 2, -2]);
-  assert.equal(total(), 6);
+  const saved = store.ingestImport(newer);
+  assert.deepEqual([saved.inserted_events, saved.superseded_events, saved.effective_event_delta], [1, 2, -1]);
+  assert.equal(total(), 7);
+  assert.equal(store.ingestImport(newer).effective_event_delta, 0);
   assert.equal(store.ingestImport(original).effective_event_delta, 0);
-  const inspect = new DatabaseSync(databasePath, { readOnly: true });
-  try {
-    const msid = inspect.prepare(`SELECT json_extract(record_json, '$.extensions."listenbrainz.legacy_recording_msid"') AS msid
-      FROM listening_events WHERE listening_event_id = ?`);
-    assert.deepEqual(oldEvents.map(event => msid.get(event.listening_event_id).msid), mappedRows.map(row => row.recording_msid));
-    const counts = inspect.prepare("SELECT inserted_events, superseded_events FROM listening_import_receipts ORDER BY receipt_id").all();
-    assert.deepEqual(counts.map(row => [row.inserted_events, row.superseded_events]), [[3, 0], [5, 0], [0, 2], [0, 0]]);
-  } finally { inspect.close(); }
 });
