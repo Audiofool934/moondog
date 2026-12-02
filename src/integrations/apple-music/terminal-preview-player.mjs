@@ -22,8 +22,6 @@ const longestPlaylist = 50;
 const largestPreview = 10 * 1024 * 1024;
 // Some routes to Apple's audio host take over 20 seconds for one preview.
 const downloadTimeoutMs = 60_000;
-// How long afplay must keep running after it spawns before a confirmed start counts as playing.
-const survivalMs = 300;
 const stoppedError = () => Object.assign(new Error("Apple Music playback was stopped."), { name: "AbortError", code: "apple_music_playback_stopped" });
 
 // Only this request's rows belong on its receipt, even if another request appends to the queue.
@@ -170,9 +168,8 @@ export async function createTerminalPreviewPlayer({
     const start = () => {
       if (!started && child === playing && !playing.killed) { started = true; onStart(); }
     };
-    // FFplay reports its audio clock and mpv can report the actual playback start. afplay
-    // exposes neither, so a confirmed start there is an afplay that spawned and has not exited
-    // a moment later: an unreadable file or a missing audio device ends it sooner.
+    // FFplay reports its audio clock and mpv the playback start. afplay reports neither, so
+    // it starts once it runs 300 ms; a bad file or no audio device ends it sooner.
     const progress = ffplay ? playing.stderr : mpv ? playing.stdout : null;
     let survived = null;
     if (progress) {
@@ -199,7 +196,7 @@ export async function createTerminalPreviewPlayer({
       resolve(how);
     };
     if (!confirmStart) playing.once("spawn", start);
-    else if (!progress) playing.once("spawn", () => { survived = setTimeout(start, survivalMs); });
+    else if (!progress) playing.once("spawn", () => { survived = setTimeout(start, 300); });
     playing.once("error", () => finish("failed"));
     // FFplay also exits zero on corrupt input. A short, valid file can reach EOF between two clock samples.
     playing.once("close", code => finish(playing.killed ? "stopped"

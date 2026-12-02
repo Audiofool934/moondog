@@ -1590,8 +1590,7 @@ export class MoondogApplication {
     return spotifyOnThisMac(device);
   }
 
-  // A failed request leaves this room's music playing. An accepted start always ends Moondog's own
-  // player and stream; the listener's Music app and NetEase pause only when Spotify plays on this Mac.
+  // An accepted start ends Moondog's own music; the Music app and NetEase pause only for this Mac.
   spotifyPlaybackStarted = (device, { signal } = {}) => {
     if (this.closed || signal?.aborted) return;
     if (this.spotifyOnThisMac(device)) return this.quietOtherPlayers("spotify", { signal });
