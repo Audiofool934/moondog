@@ -12,7 +12,7 @@ import { SCORE_DRUM_VOICES, SCORE_LIMITS, SCORE_ROLES, SCORE_SOUNDS, SCORE_STYLE
 import { GENERATION_SECONDS } from "../../integrations/stable-audio/local-generator.mjs";
 import { avoidKey } from "../../core/listener-avoids.mjs";
 import { isSessionOnlyQuote } from "../../core/listening-scope.mjs";
-import { foldedWords, isCjkText, textNames, textNamesArtist } from "../../core/track-title.mjs";
+import { catalogNameKey, foldedWords, isCjkText, textNames, textNamesArtist } from "../../core/track-title.mjs";
 
 import { projectWebResearchResult } from "../../integrations/web/web-result.mjs";
 import { spotifyErrorReason } from "../../integrations/spotify/web-api-client.mjs";
@@ -4912,6 +4912,53 @@ function quoteIsDeictic(quote) {
     DEICTIC_SUBSTRINGS.some((word) => words.includes(word));
 }
 
+// "This song" identifies one recording. Turning it into an artist-wide Avoid has a wider effect.
+function pointedChoiceSubject(quote) {
+  const words = foldedWords(quote);
+  const track = /\b(?:songs?|tracks?|recordings?|chansons?|morceaux?|lied(?:er)?|titel|canciones|cancion|canzon[ei]|bran[oi]|musicas?|faixas?)\b/u.test(words) ||
+    /[这這那]首|(?:この|その|あの)(?:曲|歌(?!手))|(?:이|그|저)\s*(?:곡|노래)/u.test(words);
+  const artist = /\b(?:artists?|bands?|singers?|artistes?|chanteurs?|artistas?|cantantes?|kunstler(?:in)?|sanger(?:in)?|artist[ai]|cantant[ei]|cantor(?:a|es)?|bandas?)\b/u.test(words) ||
+    /歌手|[艺藝]人|[乐樂][队隊团團]|アーティスト|バンド|가수|아티스트|밴드/u.test(words);
+  if (track === artist) return null;
+  return track ? "track" : "artist";
+}
+
+function choiceMatchesSong(choice, song) {
+  if (!song) return false;
+  const artist = song.artist_credit ?? song.artists?.join(", ");
+  return Boolean(artist && catalogNameKey(artist) === catalogNameKey(choice.artist) &&
+    (choice.subject === "artist" || catalogNameKey(song.title) === catalogNameKey(choice.title)));
+}
+
+// Only the immediately preceding exchange in this conversation can supply a missing referent.
+// A lone accepted recording is evidence. Tool arguments, search results, and recalled rooms are not.
+function choiceMatchesPrevious(choice, messages) {
+  const index = messages.findLastIndex(message => message.role === "user");
+  if (index < 0) return false;
+  const results = messages.slice(index + 1).filter(message => message.role === "toolResult");
+  if (results.length) {
+    const [result] = results;
+    if (results.length !== 1 || result.isError || !["moondog_music_preview", "moondog_netease_play"].includes(result.toolName)) return false;
+    let receipt;
+    try { receipt = JSON.parse(extractMessageText(result)); } catch { return false; }
+    const song = receipt?.songs?.[0];
+    return receipt?.accepted_count === 1 && ["playing", "queued", "completed"].includes(receipt.result) &&
+      !receipt.not_found_count && !receipt.unplayable_count && !receipt.failed_to_play_count && !receipt.not_started_count &&
+      !song?.title?.endsWith("…") && !song?.artist_credit?.endsWith("…") && choiceMatchesSong(choice, song);
+  }
+  // A listener can also give just the name in answer to a question. This survives reopening
+  // the conversation without interpreting a list, an attachment, or prose as a single selection.
+  const text = extractMessageText(messages[index]).trim();
+  if (!text || text.includes("\n")) return false;
+  const key = catalogNameKey(text);
+  if (choice.subject === "artist") return key === catalogNameKey(choice.artist);
+  if (/\s[-–/]\s/u.test(text)) {
+    return [`${choice.title} ${choice.artist}`, `${choice.artist} ${choice.title}`].some(label => catalogNameKey(label) === key);
+  }
+  return [" by ", " de ", " di ", " par ", " von "].some(by => catalogNameKey(choice.title + by + choice.artist) === key) ||
+    ["的", "の", "의 "].some(of => catalogNameKey(choice.artist + of + choice.title) === key);
+}
+
 // A statement, not a word: at least 2 words in Latin text, or 3 characters in CJK text.
 function quoteLongEnough(quote) {
   const folded = foldedWords(quote);
@@ -5247,7 +5294,7 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Save a lasting choice the listener states in their own words in the current message: they like an artist or song (like), want it kept out of everything Moondog plays and suggests (avoid), or take an earlier choice back (retract). For example: never play this again, I love Nick Drake, Drake is fine again. Pass source_text, an exact quote of those words from the current message. The quote must name the artist or title, or point to what is playing or was just named (this, that, it, 这首, この). Never save a choice you inferred, a choice read from listening behavior (a skip, a replay, a pause), or a one-off request such as skip this, not now or not tonight. This, this one and this song mean the track; save the artist only when the listener names or means the artist. For what is playing, call moondog_listening_now first and pass the names it reads. A song needs title and artist; an artist needs artist only. source_text must hold the words that state the choice, not only the name. Save at most 3 choices in one message. The choice applies at once, and the host confirms it in its own line under your reply, so do not say it was saved yourself.",
+          "Save a lasting choice the listener states in their own words in the current message: they like an artist or song (like), want it kept out of everything Moondog plays and suggests (avoid), or take an earlier choice back (retract). For example: never play this again, I love Nick Drake, Drake is fine again. Pass source_text, an exact quote of those words from the current message. The quote must name the artist or title, or point to what is playing or was just named (this, that, it, 这首, この). A track needs a matching title and artist from the listener or one verified selection in this conversation. If the target is unclear, ask the listener to name it. Never save a choice you inferred, a choice read from listening behavior (a skip, a replay, a pause), or a one-off request such as skip this, not now or not tonight. This, this one and this song mean the track; save the artist only when the listener names or means the artist. For what is playing, call moondog_listening_now first and pass the names it reads. A song needs title and artist; an artist needs artist only. source_text must hold the words that state the choice, not only the name. Save at most 3 choices in one message. The choice applies at once, and the host confirms it in its own line under your reply, so do not say it was saved yourself.",
         parameters: Type.Object(
           {
             subject: Type.Union([Type.Literal("artist"), Type.Literal("track")]),
@@ -8095,8 +8142,10 @@ export class PiAgentRuntime {
         if (madeHere(parameters.artist) || (moondog && (track ? madeHere(parameters.title) : quoteIsDeictic(quote) && madeTitles.size > 0))) {
           refuse("taste_choice_generated_track", "Nothing was saved. This is a track Moondog made, and choices about Moondog's own tracks are not saved yet. Say so, and offer to make another one like it.");
         }
-        const bound = textNamesArtist(quote, parameters.artist) || (track && textNames(quote, parameters.title)) || quoteIsDeictic(quote);
-        if (bound && (isSessionOnlyQuote(this.activePromptState.listenerText, quote) || application.isListeningMomentQuote?.(quote))) {
+        const namesArtist = textNamesArtist(quote, parameters.artist);
+        const namesTitle = track && textNames(quote, parameters.title);
+        const points = quoteIsDeictic(quote);
+        if ((namesArtist || namesTitle || points) && (isSessionOnlyQuote(this.activePromptState.listenerText, quote) || application.isListeningMomentQuote?.(quote))) {
           refuse("taste_choice_session_only", "Use this direction for the current listening session. To save a lasting Like or Avoid, quote a separate lasting choice.");
         }
         if (!quoteLongEnough(quote)) {
@@ -8108,9 +8157,21 @@ export class PiAgentRuntime {
         if (names.some((name) => bare(name) === bare(quote))) {
           refuse("taste_choice_statement_required", "Nothing was saved. source_text must quote the listener's words stating the choice, not only the name.");
         }
-        // The quote names what the choice is about, or points at what is playing or was just named.
-        if (!bound) {
-          refuse("taste_choice_quote_unbound", "Nothing was saved. source_text must name the artist or song the choice is about, or say this song or this artist for what is playing.");
+        const named = namesArtist && (!track || namesTitle);
+        const pointedSubject = points && pointedChoiceSubject(quote);
+        if (pointedSubject && pointedSubject !== parameters.subject) {
+          refuse("taste_choice_quote_unbound", `Nothing was saved. The listener referred to the ${pointedSubject}. Keep the choice on that subject.`);
+        }
+        if (!named) {
+          const messages = this.agent.state.messages;
+          const start = this.activePromptState.historyStartIndex;
+          const read = messages.slice(start).findLast(message => message.role === "toolResult" && message.toolName === "moondog_listening_now");
+          const now = read?.isError ? null : read?.details;
+          const selected = application.profileDiscoverySeedContext?.() ?? now?.sources?.find(source => source.service === now.active)?.song;
+          if (!(points || namesTitle) || !(selected ? choiceMatchesSong(parameters, selected)
+            : choiceMatchesPrevious(parameters, messages.slice(0, start)))) {
+            refuse("taste_choice_quote_unbound", "Nothing was saved. Read what is playing for a pointing choice, or ask the listener to name the artist and, for a song, its title.");
+          }
         }
         const value = application.recordTasteChoice({
           entityType: parameters.subject,
@@ -8386,6 +8447,7 @@ export class PiAgentRuntime {
     if (this.application) this.application.conversationLocale = t.locale;
     const promptState = {
       listenerText,
+      historyStartIndex,
       promptText: text,
       t,
       validatedPlaylistPlan: null,
