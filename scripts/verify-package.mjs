@@ -52,7 +52,8 @@ const maximumPackedBytes = 2_600_000;
 // Import previews compare retained history and describe the result in each supported language.
 // An explicit playback stop also cancels Apple Music lookups across conversations.
 // Collection-only profiles show library coverage in the terminal and both offline reports.
-const maximumUnpackedBytes = 5_451_000;
+// The NetEase player measures listening progress for each accepted queue entry.
+const maximumUnpackedBytes = 5_462_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -73,7 +74,8 @@ const maximumUnpackedBytes = 5_451_000;
 // Three shared core modules track and validate the listening moment.
 // The runtime selects playback instructions from one service rule module.
 // The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
-const maximumEntries = 199;
+// Each NetEase queue entry owns its playback observations.
+const maximumEntries = 200;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

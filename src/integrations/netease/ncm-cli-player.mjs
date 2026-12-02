@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { environmentPathKey } from "../../core/host.mjs";
 import { matchesLibrarySong } from "../../core/track-title.mjs";
+import { NeteaseQueueOccurrence } from "./queue-occurrence.mjs";
 
 const COMMAND_TIMEOUT_MS = 20_000;
 // Where Homebrew and npm put ncm-cli, the node it runs on, and mpv, for a PATH that lacks them.
@@ -188,6 +189,13 @@ export function createNeteasePlayer({
   let status = { state: "unknown", message: null };
   let queue = [];
   let index = -1;
+  // Separate occurrences can use the same cached song. Only the original local receipt
+  // can bind its matching suggestion callbacks, including the nulls for listener choices.
+  const receiptEntries = new WeakMap();
+  let active = null;
+  let playAttempt = 0;
+  let starting = false;
+  let readRevision = 0;
   // The last state read while a song played, to tell the end of a song from a pause.
   let last = null;
   const known = new Map();
@@ -214,19 +222,29 @@ export function createNeteasePlayer({
     const readQueue = queue;
     const readIndex = index;
     const timer = keepAlive;
+    const revision = readRevision;
+    const loading = starting;
     const result = checked(await run(["state"]), "read what is playing");
     const now = result.state ?? {};
     // Playback controls can replace the queue or stop this timer while the daemon answers.
-    if (readQueue !== queue || readIndex !== index || timer !== keepAlive) return now;
+    if (loading || starting || revision !== readRevision || readQueue !== queue || readIndex !== index || timer !== keepAlive) return now;
     const expected = queue[index];
     // A different recording took the daemon away from this queue. A later play of our
     // old song by the listener must not bring its former Up next back.
-    if (expected && titleOf(now) && !isSong(now, expected)) {
+    if (expected && titleOf(now) && !isSong(now, expected.song)) {
+      active?.discard();
+      active = null;
       queue = [];
       index = -1;
       last = null;
       letGo();
-    } else if (onCurrent) await onCurrent(now);
+    } else {
+      if (expected && active === expected) {
+        if (isSong(now, expected.song)) expected.observe(now);
+        else expected.discard(); // An empty daemon state also follows a stop or loss of the player.
+      }
+      if (onCurrent) await onCurrent(now);
+    }
     return now;
   }
 
@@ -241,10 +259,10 @@ export function createNeteasePlayer({
       const ended = now.status !== "playing" && !parked && Number.isFinite(duration) && duration > 0 &&
         last.position >= duration - keepAliveMs / 1000 - 1.5;
       if (ended && index + 1 < queue.length) {
-        await playAt(index + 1).catch(() => {});
+        await playAt(index + 1, false).catch(() => {});
         return;
       }
-      if (now.status === "playing" && isSong(now, queue[index])) last = { position: Number(now.position) || 0, duration: Number(now.duration) };
+      if (now.status === "playing" && isSong(now, queue[index]?.song)) last = { position: Number(now.position) || 0, duration: Number(now.duration) };
       idle = now.status === "playing" || titleOf(now) ? 0 : idle + 1;
       if (idle >= 2) letGo();
     };
@@ -262,29 +280,74 @@ export function createNeteasePlayer({
 
   // Plays one queued song and waits until the player reports it from its start, so a song of
   // the same title still finishing is not taken for it.
-  async function playAt(position) {
-    const song = queue[position];
-    checked(await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id]), `play ${song.title}`);
-    // While mpv loads, it can still name the previous song. Claim this position only
-    // after the start handshake sees the requested recording.
-    index = -1;
-    last = null;
-    for (let waited = 0; waited < START_WAIT_MS; waited += START_POLL_MS) {
-      const now = await state();
-      if (queue[position] !== song) break;
-      if (now.status === "playing" && isSong(now, song) && (Number(now.position) || 0) < 5) {
-        index = position;
-        stayConnected();
-        return;
+  async function playAt(position, explicit = true) {
+    const entry = queue[position], previous = active;
+    if (!entry) throw failure("netease_failed", "That song is no longer queued.");
+    const song = entry.song;
+    const attempt = ++playAttempt;
+    ++readRevision;
+    starting = true;
+    const notStarted = () => failure("netease_not_started", `NetEase did not start ${song.title}. It may not be playable here, most often for copyright.`);
+    const checkTarget = () => { if (attempt !== playAttempt || queue[position] !== entry) throw notStarted(); };
+    try {
+      let repeatPosition = null;
+      if (explicit && previous && (previous.tracking || previous.song.title === song.title)) {
+        // A different client may have taken the daemon. Only an owned final reading
+        // can attach a manual handoff to this occurrence.
+        let before;
+        try { before = checked(await run(["state"]), "read what is playing").state; } catch { /* The new song can still play. */ }
+        checkTarget();
+        if (isSong(before, previous.song)) previous.observe(before);
+        else previous.discard();
+        if (isSong(before, song) && before.status === "playing" && Number.isFinite(before.position) && before.position < 5) {
+          repeatPosition = before.position;
+        }
       }
-      await wait(START_POLL_MS);
-    }
-    throw failure("netease_not_started", `NetEase did not start ${song.title}. It may not be playable here, most often for copyright.`);
+      checked(await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id]), `play ${song.title}`);
+      checkTarget();
+      index = -1;
+      last = null;
+      active = null;
+      for (let waited = 0; waited < START_WAIT_MS; waited += START_POLL_MS) {
+        const now = await state();
+        checkTarget();
+        const playingTarget = now.status === "playing" && isSong(now, song);
+        const startSeconds = Number(now.position) || 0;
+        const measured = Number.isFinite(now.position) && now.position >= 0;
+        if (!playingTarget) repeatPosition = null;
+        // mpv can still name the last copy. If it was already audible, its clock
+        // must reset before the same recording counts as a new queue occurrence.
+        const reset = repeatPosition === null || repeatPosition === 0 ||
+          (measured && startSeconds <= repeatPosition - Math.min(0.25, repeatPosition / 2));
+        if (playingTarget && startSeconds < 5 && reset) {
+          if (!measured || repeatPosition === 0) {
+            // A missing clock or two identical starts at zero cannot identify a new occurrence.
+            previous?.discard();
+            entry.discard();
+          } else if (explicit && previous !== entry) previous?.handoff();
+          else previous?.discard();
+          index = position;
+          active = entry;
+          entry.start(now);
+          stayConnected();
+          return;
+        }
+        await wait(START_POLL_MS);
+      }
+      throw notStarted();
+    } finally { if (attempt === playAttempt) starting = false; }
   }
 
   const player = {
     status: () => ({ ...status }),
     ready: () => status.state === "ready",
+
+    bindSuggestionOutcomes(receipt, bindings) {
+      const entries = receiptEntries.get(receipt);
+      if (!entries || !Array.isArray(bindings) || bindings.length !== entries.length) return;
+      receiptEntries.delete(receipt);
+      entries.forEach((entry, index) => entry.bind(bindings[index]));
+    },
 
     async check() {
       try {
@@ -342,10 +405,11 @@ export function createNeteasePlayer({
       let outcome = "none";
       let reason;
       let accepted = [];
+      let entries = [];
       if (found.length) {
         // An owned, paused song keeps its queue. A song started elsewhere stays with its player.
         const current = mode === "queue" ? await state() : null;
-        const loaded = isSong(current, queue[index]);
+        const loaded = isSong(current, queue[index]?.song);
         const canStart = mode !== "queue" || (startIfIdle && current.status !== "playing" && !titleOf(current));
         if (loaded || canStart) {
           if (!loaded) await beforePlay?.();
@@ -353,10 +417,18 @@ export function createNeteasePlayer({
           // lists exactly what entered the queue, including each recording's match.
           accepted = found.filter(({ song }) => allow(song));
           avoided += found.length - accepted.length;
-          const songs = accepted.map(({ song }) => song);
-          if (songs.length) {
-            queue = loaded ? [...queue, ...songs] : songs;
-            if (!loaded) await playAt(0);
+          entries = accepted.map(({ song }) => new NeteaseQueueOccurrence(song, keepAliveMs));
+          if (entries.length) {
+            const oldQueue = queue, oldIndex = index;
+            queue = loaded ? [...queue, ...entries] : entries;
+            if (!loaded) {
+              try { await playAt(0); }
+              catch (error) {
+                // A refused play command left the previous occurrence playing.
+                if (queue === entries && active && active === oldQueue[oldIndex]) { queue = oldQueue; index = oldIndex; }
+                throw error;
+              }
+            }
             outcome = loaded ? "queued" : "playing";
           }
         } else {
@@ -364,7 +436,7 @@ export function createNeteasePlayer({
           if (titleOf(current)) reason = "external_playback";
         }
       }
-      return {
+      const receipt = {
         mode: outcome,
         ...(reason ? { reason } : {}),
         songs: accepted.map(({ song, other_artist: otherArtist }) => ({ ...song, other_artist: otherArtist })),
@@ -372,11 +444,21 @@ export function createNeteasePlayer({
         not_found: notFound,
         ...(avoided ? { skipped_avoided_count: avoided } : {}),
       };
+      if (entries.length) receiptEntries.set(receipt, entries);
+      return receipt;
     },
 
-    async pause() { checked(await run(["pause"]), "pause"); },
+    async pause() {
+      const entry = active;
+      ++readRevision;
+      checked(await run(["pause"]), "pause");
+      if (entry === active) entry?.setPaused(true);
+    },
     async resume() {
+      const entry = active;
+      ++readRevision;
       checked(await run(["resume"]), "resume");
+      if (entry === active) entry?.setPaused(false);
       stayConnected();
     },
     // beforePlay runs just before a song starts, so the other players go quiet only for one.
@@ -411,13 +493,26 @@ export function createNeteasePlayer({
       if (index > 0 && (Number(now.position) || 0) <= 3) {
         await beforePlay?.();
         await playAt(index - 1);
-      } else checked(await run(["seek", "0"]), "go back to the start");
+      } else {
+        const entry = active;
+        ++readRevision;
+        checked(await run(["seek", "0"]), "go back to the start");
+        if (entry === active) entry?.discard();
+      }
     },
     async seek({ positionMs = 0 } = {}) {
+      const entry = active;
+      ++readRevision;
       checked(await run(["seek", String(Math.max(0, Math.round(positionMs / 1000)))]), "move in the song");
+      if (entry === active) entry?.seek();
       last = null;
     },
     async stop() {
+      ++playAttempt;
+      ++readRevision;
+      starting = false;
+      active?.discard();
+      active = null;
       letGo();
       queue = [];
       index = -1;
@@ -433,7 +528,7 @@ export function createNeteasePlayer({
       const now = await state();
       const title = titleOf(now);
       if (!title) return { state: "stopped", song: null, position_ms: 0, next: [] };
-      const queued = queue[index];
+      const queued = queue[index]?.song;
       // ncm-cli names the song "title - artist"; a song played from elsewhere is shown by that name.
       const ours = isSong(now, queued);
       const song = ours ? queued : { id: null, original_id: null, title: title.replace(/\s+-\s+[^-]+$/u, ""),
@@ -442,7 +537,7 @@ export function createNeteasePlayer({
         state: now.status === "playing" ? "playing" : "paused",
         song: { ...song, duration_ms: Number.isFinite(now.duration) ? Math.round(now.duration * 1000) : song.duration_ms },
         position_ms: Number.isFinite(now.position) ? Math.round(now.position * 1000) : 0,
-        next: ours ? queue.slice(index + 1) : [],
+        next: ours ? queue.slice(index + 1).map(entry => entry.song) : [],
       };
     },
   };

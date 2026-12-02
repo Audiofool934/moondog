@@ -149,7 +149,8 @@ const forbiddenBasenames = new Set([
 // The public catalog reader and its native and JavaScript checks add four source files.
 // The local import worker and its regression test add two files.
 // The shared Taste window label is used by both clients and the offline exports.
-export const maximumReleaseEntries = 601;
+// The NetEase adapter tracks each accepted queue entry in its own module.
+export const maximumReleaseEntries = 602;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

@@ -329,20 +329,15 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   }
 
   // Player
-  // NetEase plays through ncm-cli on this Mac; the core keeps the songs it queued there.
-  // How each song Moondog started on Spotify or NetEase went, from the reads the window makes
-  // anyway. The core keeps an outcome only for a song Moondog started; the listener's own plays keep none.
-  const picksOn = (service) => createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service, ...play,
+  // The shared NetEase player follows its queue. Spotify's active device is sampled here.
+  const spotifyPicks = createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service: "spotify", ...play,
     providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists, ended_at: play.ended_at }) });
-  const spotifyPicks = picksOn("spotify");
-  const neteasePicks = picksOn("netease");
   async function readNetease() {
     const spotify = base.spotifyReady?.() === true ? "ready" : "unavailable";
     if (base.neteaseReady?.() !== true) return { type: "player", spotify, now: null, next: [] };
     const startedAt = Date.now();
     const now = await base.neteasePlayer.nowPlaying();
     heard("netease", now.state === "playing", startedAt);
-    neteasePicks.observe({ ...now, song: now.song && { ...now.song, id: now.song.id ? `netease:${now.song.id}` : null } }, Date.now());
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image, durationMs: song.duration_ms });
     return { type: "player", spotify,
       now: now.song ? { ...track(now.song), service: "netease", canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,

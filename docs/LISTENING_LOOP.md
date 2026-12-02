@@ -176,12 +176,15 @@ These are the next steps in order of leverage.
 
 1. **Playback evaluations.** Cover each service-specific incident with a playback scenario before simplifying its remaining instructions.
 2. **Outcome signals.**
-   The desktop records playback outcomes for Moondog's picks on Spotify, NetEase and full-song Apple Music.
-   For Apple Music, it follows the exact queue entry and measures progress while the song plays.
-   A verified end counts as a completion. Moving on after at least two seconds and before 30 seconds counts as a skip. Moving on later counts as a partial listen.
+   The desktop follows Moondog's picks on Spotify and full-song Apple Music.
+   The terminal and desktop both use the NetEase player's existing local state reads to follow the exact queue entry Moondog suggested.
+   For NetEase and full-song Apple Music, a verified end counts as a completion.
+   Moving to another song after at least two seconds and before 30 seconds of measured playback counts as a skip.
+   Moving on later counts as a partial listen.
+   For NetEase, stopping playback or switching music services leaves the outcome unknown.
    Pausing, seeking and playing a preview do not establish a full-song outcome.
    The listener's own Music app plays go into their listening history, and tracks Moondog makes have their own player records. [Music decentralization](MUSIC_DECENTRALIZATION.md)
-   Terminal Spotify reads happen on request. Terminal NetEase reads advance its queue but do not yet contribute listening outcomes.
+   Terminal Spotify reads happen on request.
 3. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
 4. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.
 

@@ -2052,8 +2052,8 @@ export class ListeningHistoryStore {
   }
 
   /**
-   * The local Apple player can identify its exact queue entry. A remote player reports the
-   * song, so its outcome belongs to the latest matching suggestion on that service.
+   * Moondog owns each Apple and NetEase queue entry. Spotify reports only the playing song,
+   * so its outcome belongs to the latest matching suggestion on that service.
    */
   recordSuggestionOutcome({ service, suggestionId, providerTrackId = null, title, artists, artistCredit, outcome, heardMs, at } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
@@ -2062,18 +2062,19 @@ export class ListeningHistoryStore {
     }
     const observedMs = Date.parse(at);
     if (!Number.isFinite(observedMs)) throw new TypeError("Suggestion outcome time is invalid");
-    if (service === "apple_music") {
-      if (!isUuid(suggestionId) || typeof providerTrackId !== "string" || !/^apple_music:\d{1,20}$/u.test(providerTrackId)) return { recorded: false };
+    if (service === "apple_music" || service === "netease") {
+      const providerId = service === "apple_music" ? /^apple_music:\d{1,20}$/u : /^netease:\S+$/u;
+      if (!isUuid(suggestionId) || typeof providerTrackId !== "string" || !providerId.test(providerTrackId)) return { recorded: false };
       const observedAt = new Date(observedMs).toISOString();
       // Two windows can report different stop times for one occurrence. The first observation
       // wins in one SQLite write, including after reopening the history or waiting in a queue.
       const inserted = this.#database.prepare(`INSERT INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)
         SELECT s.suggestion_id, ?, ?, ? FROM moondog_suggestions s
-        WHERE s.suggestion_id = ? AND s.service = 'apple_music' AND s.provider_track_id = ?
-          AND s.action IN ('apple_music.play', 'apple_music.queue.up_next', 'apple_music.queue')
+        WHERE s.suggestion_id = ? AND s.service = ? AND s.provider_track_id = ?
+          AND (s.action IN (s.service || '.play', s.service || '.queue') OR (s.service = 'apple_music' AND s.action = 'apple_music.queue.up_next'))
           AND s.track_key IS NOT NULL AND s.requested_at <= ?
           AND NOT EXISTS (SELECT 1 FROM moondog_suggestion_outcomes WHERE suggestion_id = s.suggestion_id)`)
-        .run(outcome, heardMs, observedAt, suggestionId.toLowerCase(), providerTrackId, observedAt);
+        .run(outcome, heardMs, observedAt, suggestionId.toLowerCase(), service, providerTrackId, observedAt);
       return { recorded: inserted.changes === 1 };
     }
     if (suggestionId != null) return { recorded: false };

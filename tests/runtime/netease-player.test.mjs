@@ -4,6 +4,8 @@ import test from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 
 const record = (id, name, artist, visible, seconds = 198) => ({
@@ -391,4 +393,144 @@ test("ncm-cli commands never overlap, because two at once corrupt its files", as
   const player = createNeteasePlayer({ run, wait: async () => {} });
   await Promise.all([player.search({ query: "稻香" }), player.nowPlaying(), player.pause(), player.nowPlaying()]);
   assert.equal(most, 1);
+});
+
+async function outcomeFixture(t, run = (daemon, args) => daemon.run(args)) {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.UTC(2026, 6, 12, 18) });
+  const records = queueSongs.map((song, index) => ({ ...song, duration: index === 0 ? 18_000 : 90_000 }));
+  const daemon = fakeCli({ search: records });
+  const player = createNeteasePlayer({ run: args => run(daemon, args), wait: async () => {} });
+  await player.check();
+  const store = await openEphemeralListeningHistoryStore();
+  const subjectId = "419fd303-bcef-4497-b175-94acc40a4a63";
+  const domainServices = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const app = new MoondogApplication({ importsRoot: "/moondog-fictional-missing-source", domainServices, neteasePlayer: player, playbackService: "netease" });
+  t.after(async () => { await player.stop(); app.close(); store.close(); });
+  // Public history groups repeated recordings together. Read the underlying rows to check each occurrence and its heard time.
+  const ledger = store.listenerProfileStorage({ subjectId }).database.prepare(`SELECT title, outcome, heard_ms FROM moondog_suggestions s
+    LEFT JOIN moondog_suggestion_outcomes USING(suggestion_id) ORDER BY s.rowid, observed_at`);
+  const rows = () => ledger.all().map(({ title, outcome, heard_ms }) => [title, outcome, heard_ms]);
+  const hear = async seconds => {
+    for (let elapsed = 0; elapsed < seconds; elapsed += 1.5) {
+      daemon.player.position += 1.5;
+      t.mock.timers.tick(1500);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  const songs = await app.searchNetease({ query: "fictional songs" });
+  return { app, player, daemon, records, songs, rows, hear };
+}
+
+test("the terminal records a natural NetEase completion, an early Next and a later partial on their exact queue entries", async t => {
+  const { app, daemon, songs: [first, second, third], rows, hear } = await outcomeFixture(t);
+  assert.equal((await app.playNetease({ items: [first, second, third] })).mode, "playing");
+  // A second offer of the first recording must not steal the first occurrence's outcome.
+  assert.equal((await app.playNetease({ items: [first], mode: "queue" })).mode, "queued");
+  await hear(18);
+  assert.deepEqual(plays(daemon.calls), [first.id, second.id]);
+  assert.deepEqual(rows(), [[first.title, "completed", 18_000], [second.title, null, null], [third.title, null, null], [first.title, null, null]]);
+  await hear(6);
+  await app.controlNetease({ action: "next" });
+  await hear(33);
+  await app.controlNetease({ action: "next" });
+  assert.deepEqual(plays(daemon.calls), [first.id, second.id, third.id, first.id]);
+  assert.deepEqual(rows(), [[first.title, "completed", 18_000], [second.title, "skipped", 6000], [third.title, "partial", 33_000], [first.title, null, null]]);
+  await hear(18);
+  assert.deepEqual(rows().filter(([title]) => title === first.title), [[first.title, "completed", 18_000], [first.title, "completed", 18_000]]);
+});
+
+test("NetEase leaves listener-named and removed entries uncounted and never treats a seek as a completion", async t => {
+  const { app, player, songs: [first, named, third], rows, hear } = await outcomeFixture(t);
+  app.beginPrompt({ text: 'Play "Paper Current", then surprise me.' });
+  assert.equal((await app.playNetease({ items: [named, first, third, first] })).mode, "playing");
+  player.remove({ ahead: 1 });
+  await hear(6);
+  await app.controlNetease({ action: "next" });
+  await hear(6);
+  await app.controlNetease({ action: "next" });
+  assert.deepEqual(rows(), [[first.title, null, null], [third.title, "skipped", 6000], [first.title, null, null]]);
+  await hear(3);
+  await app.controlNetease({ action: "seek", positionSeconds: 15 });
+  await hear(3);
+  const [removed, , replay] = rows();
+  assert.deepEqual(removed, [first.title, null, null]);
+  assert.notEqual(replay[1], "completed");
+  assert.ok((replay[2] ?? 0) <= 6000, "a seek must not add the skipped seconds to heard time");
+});
+
+test("a second window observing the terminal's daemon cannot count a skip twice or claim an outside replay", async t => {
+  const { app, daemon, records, songs: [first, second], rows, hear } = await outcomeFixture(t);
+  assert.equal((await app.playNetease({ items: [first, second] })).mode, "playing");
+  const observer = createNeteasePlayer({ run: daemon.run });
+  await observer.check();
+  const windowApp = new MoondogApplication({ importsRoot: "/moondog-fictional-missing-source", domainServices: app.domainServices,
+    neteasePlayer: observer, playbackService: "netease" });
+  const quit = new AbortController();
+  let post;
+  const messages = [];
+  const room = runWindowRoom({ application: windowApp, runtime: {} }, { quit: quit.signal, send: message => messages.push(message),
+    port: { on(_event, receive) { post = data => receive({ data }); }, start() {} } });
+  try {
+    const refresh = async () => { await post({ type: "visible", visible: true }); await new Promise(resolve => setImmediate(resolve)); };
+    await refresh();
+    await hear(6);
+    await refresh();
+    await app.controlNetease({ action: "next" });
+    await refresh();
+    assert.equal(messages.findLast(message => message.type === "player").now.title, second.title);
+    assert.deepEqual(rows(), [[first.title, "skipped", 6000], [second.title, null, null]]);
+    await hear(6);
+    // Another app starts a different recording, then the same recording Moondog had once queued.
+    Object.assign(daemon.player, { song: { ...records[1], artists: [{ name: "Ferry Rooks" }] }, position: 0 });
+    await hear(3);
+    await refresh();
+    Object.assign(daemon.player, { song: records[1], position: 0 });
+    await hear(6);
+    await refresh();
+    Object.assign(daemon.player, { song: null, status: "stopped", position: 0 });
+    await refresh();
+    assert.deepEqual(rows(), [[first.title, "skipped", 6000], [second.title, null, null]]);
+  } finally { quit.abort(); await room; windowApp.close(); }
+});
+
+test("an early Next to a duplicate requires the new occurrence to start before recording a skip", async t => {
+  let keepOldPosition = false;
+  const { app, songs: [song], rows, hear } = await outcomeFixture(t, (daemon, args) => {
+    if (keepOldPosition && args[0] === "play") return { success: true };
+    return daemon.run(args);
+  });
+  await app.playNetease({ items: [song, song, song] });
+  await hear(3);
+  await app.controlNetease({ action: "next" }); // The second copy starts from zero.
+  await hear(3);
+  keepOldPosition = true;
+  await assert.rejects(app.controlNetease({ action: "next" }), { code: "netease_not_started" });
+  assert.deepEqual(rows(), [[song.title, "skipped", 3000], [song.title, null, null], [song.title, null, null]]);
+});
+
+test("NetEase hears a full track across an off-tick pause and whole-second player readings", async t => {
+  const { app, daemon, songs: [first, second], rows, hear } = await outcomeFixture(t, async (daemon, args) => {
+    const answer = await daemon.run(args);
+    if (args[0] === "state" && Number.isFinite(answer.state?.position)) answer.state.position = Math.floor(answer.state.position);
+    return answer;
+  });
+  await app.playNetease({ items: [first, second] });
+  await hear(3);
+  daemon.player.position += 1.1;
+  t.mock.timers.tick(1100);
+  await app.controlNetease({ action: "pause" });
+  // Remain parked through three keepalive reads.
+  for (const ms of [400, 1500, 1500]) {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.deepEqual(rows(), [[first.title, null, null], [second.title, null, null]]);
+  await app.controlNetease({ action: "resume" });
+  await hear(13.5);
+  daemon.player.position = 18;
+  t.mock.timers.tick(1500);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(rows(), [[first.title, "completed", 18_000], [second.title, null, null]]);
+  await hear(90);
+  assert.deepEqual(rows(), [[first.title, "completed", 18_000], [second.title, "completed", 90_000]]);
 });

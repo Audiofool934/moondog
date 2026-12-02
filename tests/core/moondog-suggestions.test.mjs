@@ -632,11 +632,25 @@ test("an Apple catalog replay with no attached suggestion cannot record a playba
   assert.deepEqual(store.recordSuggestionOutcome(report), { recorded: false });
   assert.deepEqual(store.recordSuggestionOutcome({ ...report, service: "spotify", providerTrackId: "spotify:track:other" }), { recorded: false });
   assert.equal(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, undefined);
+});
+
+test("NetEase records each accepted queue occurrence once, including repeated recordings", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
   const domain = new AppleProjectionDomainServices({ projection: {}, listeningHistoryStore: store, subjectId });
-  const legacy = domain.recordMoondogSuggestions([{ ...track, service: "netease", action: "netease.play",
-    providerTrackId: "netease:4321", requestedAt: "2026-11-30T11:59:59Z" }], { includeIds: true });
-  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, service: "netease", providerTrackId: null }),
-    { recorded: true, suggestion_id: legacy.suggestionIds[0] });
+  const track = { service: "netease", title: "Golden Spindle", artists: ["Harbor Rooks"], providerTrackId: "netease:FA01" };
+  const requestedAt = "2026-11-30T12:00:00Z";
+  const { suggestionIds: [first, second, save] } = domain.recordMoondogSuggestions(
+    ["netease.play", "netease.queue", "playlist.write"].map(action => ({ ...track, action, requestedAt })), { includeIds: true });
+  const report = { ...track, outcome: "completed", heardMs: 45_000, at: "2026-11-30T12:05:00Z" };
+  for (const wrong of [{}, { suggestionId: save }, { suggestionId: first, providerTrackId: "netease:FA02" },
+    { suggestionId: first, at: "2026-11-30T11:59:59Z" }]) {
+    assert.deepEqual(domain.recordSuggestionOutcome({ ...report, ...wrong }), { recorded: false });
+  }
+  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, suggestionId: second }), { recorded: true });
+  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, suggestionId: first, outcome: "skipped", heardMs: 6_000 }), { recorded: true });
+  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, suggestionId: first }), { recorded: false });
+  assert.deepEqual(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, { completed: 1, skipped: 1, partial: 0 });
 });
 
 test("Apple outcomes belong once to the accepted full-song occurrence and its catalog recording", async (t) => {

@@ -1590,6 +1590,7 @@ export class MoondogApplication {
     this.requireListenerAvoids();
     const quiet = () => this.quietOtherPlayers("netease");
     if (mode !== "queue") await quiet();
+    const requestedAt = new Date(this.spotifyContextClock()).toISOString();
     // A found song lists its artists; a song asked for by name has only the name it was asked by.
     // A conversational queue can start when idle. An Up next click only appends to an owned queue.
     const receipt = await player.play({ items, mode, intent, ...(mode === "queue" ? { beforePlay: quiet, startIfIdle } : {}),
@@ -1598,8 +1599,12 @@ export class MoondogApplication {
     if (["playing", "queued"].includes(receipt?.mode)) {
       const songs = receipt.songs ?? [];
       const slots = this.#mixSlots(songs.map((song) => ({ title: song.title, artists: song.artists })));
-      this.#noteSuggestions("netease", songs.map((song, index) => ({ action: receipt.mode === "queued" ? "netease.queue" : "netease.play",
-        providerTrackId: song.id ? `netease:${song.id}` : null, title: song.title, artists: song.artists, mixSlot: slots[index] })));
+      const tracks = songs.map((song, index) => ({ action: receipt.mode === "queued" ? "netease.queue" : "netease.play",
+        providerTrackId: song.id ? `netease:${song.id}` : null, title: song.title, artists: song.artists, mixSlot: slots[index], requestedAt }));
+      const ids = this.#noteSuggestions("netease", tracks, true);
+      try {
+        player.bindSuggestionOutcomes?.(receipt, tracks.map((track, index) => this.#songOutcomeCallback("netease", ids?.[index], track.providerTrackId)));
+      } catch { /* The player has already accepted these songs. */ }
       // One song needs no mix line.
       const mix = songs.length > 1 ? mixCounts(slots) : null;
       if (mix) return { ...receipt, mix };
@@ -1803,27 +1808,37 @@ export class MoondogApplication {
     // MusicKit plays the ID in the link. Only bind a catalog receipt for that same recording.
     if (URL.parse(recording.catalog_url)?.searchParams.get("i") !== String(recording.catalog_id)) return null;
     const providerTrackId = `apple_music:${recording.catalog_id}`;
-    let suggestionId;
+    let bound;
     let early = null;
     const report = (observation) => {
-      if (suggestionId === undefined) { early ??= observation; return; }
-      if (!suggestionId || !observation) return;
-      try {
-        const { outcome, heardMs, at } = observation;
-        this.domainServices.recordSuggestionOutcome({ service: "apple_music", suggestionId, providerTrackId, outcome, heardMs, at });
-      } catch { /* A missing history must not interrupt the player. */ }
-      suggestionId = null;
+      if (bound === undefined) early ??= observation;
+      else bound?.(observation);
     };
     const track = { ...recording };
     Object.defineProperty(track, "onFullSongOutcome", { value: report });
     return {
       track,
       requestedAt: new Date(this.spotifyContextClock()).toISOString(),
-      bind(id) {
-        suggestionId = id ?? null;
-        if (early) report(early);
+      bind: (id) => {
+        bound = this.#songOutcomeCallback("apple_music", id, providerTrackId);
+        if (early) bound?.(early);
         early = null;
       },
+    };
+  }
+
+  // One queue position can report its ending once. An import may have replaced the history
+  // since the song started, so use the active domain service when the player reports it.
+  #songOutcomeCallback(service, suggestionId, providerTrackId) {
+    if (!suggestionId || !providerTrackId || typeof this.domainServices?.recordSuggestionOutcome !== "function") return null;
+    let observed = false;
+    return (observation) => {
+      if (observed || !observation) return;
+      observed = true;
+      try {
+        const { outcome, heardMs, at } = observation;
+        this.domainServices?.recordSuggestionOutcome?.({ service, suggestionId, providerTrackId, outcome, heardMs, at });
+      } catch { /* A missing history must not interrupt the player. */ }
     };
   }
 
