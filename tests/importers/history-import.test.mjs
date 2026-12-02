@@ -98,6 +98,7 @@ test("Apple XML comparison finds an exact saved file or compares dated collectio
   const xml = await readFile(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url), "utf8");
   await writeFile(file, xml);
   const original = await prepare(file);
+  assert.equal(original.preview.tracksWithLastPlayedAt, 1);
   const empty = { state: "apple-library", status: "first", previousObservedAt: null, previousTrackCount: null, firstImportedAt: null };
   assert.deepEqual(await compare(original), empty);
   await assert.rejects(readdir(importsRoot), { code: "ENOENT" });

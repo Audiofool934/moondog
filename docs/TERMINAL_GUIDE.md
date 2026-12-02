@@ -219,6 +219,7 @@ Ask "What connects these songs?" to send that collection with your question in t
 Use `/library close` to return to ordinary conversation, or open a different collection to switch.
 Songs by artists and the tracks Moondog made sit in it side by side, and each says which it is.
 `/library save` keeps the song or track playing now in Saved, and `/library save Night drive` keeps it in that playlist, which it makes if there is none.
+When the music service identifies the recording, Moondog keeps that ID so you can replay the same version.
 `/library play Night drive` plays a playlist on the music service you chose.
 `/library import <link>` copies a Spotify, Apple Music, NetEase Music or QQ Music playlist into your library.
 A playlist you made on Spotify also shapes your taste by default.
@@ -348,7 +349,9 @@ Every change refreshes the profile in place without a model request or music-ser
 Escape returns to the previous screen with your conversation draft preserved.
 Ctrl+R refreshes local evidence, Page Up and Page Down scroll the selected detail, and Ctrl+O opens the full report.
 `/taste report` shows the full report: your years one song at a time (*Time*), songs gone quiet (*Wish You Were Here*), songs that came back (*Coming Back to Life*), songs played again right away (*Echoes*), and what the data can't see (*The dark side of the moon*).
-The interactive list is a bounded selection of profile evidence, not a search of every historical play.
+You can search every song with a title and artist in your imported Apple Music library, including songs with no ratings or recorded plays.
+Type the artist's name to distinguish songs that share a title.
+The listening history contributes a selection of tracks and artists to this list.
 For a deeper analysis, ask Moondog: "Build my listener profile from all my imported data, including less-played music."
 The built-in listener-profile workflow starts with full source coverage and uses `moondog_profile_explore` to investigate complete evidence sections through search and pagination.
 Whole-library Apple artist and genre aggregates include every imported track before selecting the displayed facets.

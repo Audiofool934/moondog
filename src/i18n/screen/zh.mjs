@@ -245,7 +245,6 @@ export default {
   "Your library shows what you keep and what Spotify ranks highest for you. Recent plays are your latest 50. A history ZIP can add years of listening later.": "曲库显示你收藏了什么，以及 Spotify 认为你最常听什么。最近播放是最新的 50 次。之后可以用历史 ZIP 补上多年的聆听。",
   "Spotify recent listening": "Spotify 最近聆听",
   "Your latest plays, up to 50. Spotify doesn't say how long you listened here. A history ZIP can add the older ones later.": "你最近的播放，最多 50 次。这里 Spotify 不提供聆听时长。之后可以用历史 ZIP 补上更早的播放。",
-  "Your library with loves, ratings, play counts and when you last played each song. It doesn't list every play.": "你的曲库，包括喜爱、评分、播放次数和每首歌最后一次播放的时间。它不会列出每一次播放。",
   "ListenBrainz history": "ListenBrainz 历史",
   "Your saved listens. Some don't say how long you listened, so they count as plays without minutes.": "你保存的收听记录。有些没有聆听时长，所以只算播放次数、不计分钟。",
   "Spotify Extended Streaming History": "Spotify 完整播放历史",

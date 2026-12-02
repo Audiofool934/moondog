@@ -1,6 +1,8 @@
 // Shared native and terminal labels for import comparisons and receipts. The desktop can load this catalog on its own.
 const messages = {
   "en": {
+    appleLibraryScope: "Apple Music exports can include favorites, ratings and play counts. They do not list individual plays.",
+    lastPlayedCoverage: "Songs with a last-played date",
     extendedMusic: "Music plays with a Spotify track ID count, including short listens and skips.",
     noExtendedMusic: "No identifiable music plays in this file.",
     excludedNonMusic: "Podcast and audiobook entries left out",
@@ -60,6 +62,8 @@ const messages = {
     hint: "/sources shows your import history.",
   },
   "es": {
+    appleLibraryScope: "Las exportaciones de Apple Music pueden incluir favoritos, valoraciones y recuentos de reproducciones. No detallan cada reproducción.",
+    lastPlayedCoverage: "Canciones con fecha de última reproducción",
     extendedMusic: "Se cuentan las reproducciones con un identificador de canción de Spotify, aunque sean breves o se haya saltado la canción.",
     noExtendedMusic: "Este archivo no contiene reproducciones de música identificables.",
     excludedNonMusic: "Entradas de pódcast y audiolibros excluidas",
@@ -119,6 +123,8 @@ const messages = {
     hint: "/sources muestra tu historial de importaciones.",
   },
   "ja": {
+    appleLibraryScope: "Apple Music の書き出しファイルには、お気に入り、評価、再生回数が含まれることがあります。個別の再生履歴は含まれません。",
+    lastPlayedCoverage: "最終再生日がある曲",
     extendedMusic: "Spotify の楽曲 ID がある再生を数えます。短い再生やスキップも含みます。",
     noExtendedMusic: "このファイルには、曲を特定できる再生履歴がありません。",
     excludedNonMusic: "除外したポッドキャスト・オーディオブックの件数",
@@ -178,6 +184,8 @@ const messages = {
     hint: "/sources でインポート履歴を確認できます。",
   },
   "pt": {
+    appleLibraryScope: "As exportações do Apple Music podem incluir favoritos, avaliações e contagens de reproduções. Elas não listam cada reprodução.",
+    lastPlayedCoverage: "Músicas com data da última reprodução",
     extendedMusic: "As reproduções com um ID de faixa do Spotify contam, mesmo quando você ouve só um trecho ou pula a música.",
     noExtendedMusic: "Este arquivo não contém reproduções de música identificáveis.",
     excludedNonMusic: "Registros de podcasts e audiolivros excluídos",
@@ -237,6 +245,8 @@ const messages = {
     hint: "/sources mostra o histórico de importações.",
   },
   "zh": {
+    appleLibraryScope: "Apple Music 导出的资料可能包含喜爱标记、评分和播放次数，但不会逐次列出播放记录。",
+    lastPlayedCoverage: "有最近播放日期的歌曲",
     extendedMusic: "有 Spotify 曲目 ID 的音乐播放都计入，包括短暂试听和跳过的歌曲。",
     noExtendedMusic: "这个文件里没有能识别出曲目的音乐播放记录。",
     excludedNonMusic: "已排除的播客和有声书记录",
@@ -296,6 +306,8 @@ const messages = {
     hint: "输入 /sources 查看导入记录。",
   },
   "zh-Hant": {
+    appleLibraryScope: "Apple Music 匯出的資料可能包含喜好標記、評分和播放次數，但不會逐次列出播放紀錄。",
+    lastPlayedCoverage: "有上次播放日期的歌曲",
     extendedMusic: "有 Spotify 曲目 ID 的音樂播放都會計入，包括短暫試聽和跳過的歌曲。",
     noExtendedMusic: "這個檔案裡沒有能辨識出曲目的音樂播放紀錄。",
     excludedNonMusic: "已排除的 Podcast 和有聲書紀錄",
@@ -355,6 +367,8 @@ const messages = {
     hint: "輸入 /sources 查看匯入紀錄。",
   },
   "ko": {
+    appleLibraryScope: "Apple Music에서 내보낸 파일에는 즐겨찾기, 별점, 재생 횟수가 들어 있을 수 있습니다. 개별 재생 기록은 포함되지 않습니다.",
+    lastPlayedCoverage: "마지막 재생 날짜가 있는 곡",
     extendedMusic: "Spotify 곡 ID가 있는 재생을 집계합니다. 잠깐 듣거나 건너뛴 곡도 포함됩니다.",
     noExtendedMusic: "이 파일에는 곡을 식별할 수 있는 재생 기록이 없습니다.",
     excludedNonMusic: "제외한 팟캐스트 및 오디오북 기록",
@@ -414,6 +428,8 @@ const messages = {
     hint: "/sources로 가져오기 기록을 확인할 수 있습니다.",
   },
   "fr": {
+    appleLibraryScope: "Un export Apple Music peut contenir vos favoris, vos notes et des nombres de lectures. Il ne détaille pas chaque écoute.",
+    lastPlayedCoverage: "Morceaux avec une date de dernière écoute",
     extendedMusic: "Les écoutes associées à un identifiant de morceau Spotify sont comptées, même si elles sont brèves ou si vous avez passé le morceau.",
     noExtendedMusic: "Ce fichier ne contient aucune écoute musicale identifiable.",
     excludedNonMusic: "Entrées de podcasts et de livres audio exclues",
@@ -473,6 +489,8 @@ const messages = {
     hint: "/sources affiche votre historique des imports.",
   },
   "de": {
+    appleLibraryScope: "Ein Export aus Apple Music kann Favoriten, Bewertungen und Wiedergabezähler enthalten. Einzelne Wiedergaben werden nicht aufgeführt.",
+    lastPlayedCoverage: "Titel mit Datum der letzten Wiedergabe",
     extendedMusic: "Wiedergaben mit einer Spotify-Titel-ID zählen, auch wenn du nur kurz zugehört oder das Lied übersprungen hast.",
     noExtendedMusic: "Diese Datei enthält keine identifizierbaren Musikwiedergaben.",
     excludedNonMusic: "Ausgelassene Podcast- und Hörbucheinträge",
@@ -532,6 +550,8 @@ const messages = {
     hint: "/sources zeigt deinen Importverlauf.",
   },
   "it": {
+    appleLibraryScope: "Un’esportazione da Apple Music può includere preferiti, valutazioni e conteggi delle riproduzioni. Non elenca i singoli ascolti.",
+    lastPlayedCoverage: "Brani con la data dell’ultimo ascolto",
     extendedMusic: "Gli ascolti associati a un ID brano di Spotify vengono conteggiati anche se sono brevi o se hai saltato il brano.",
     noExtendedMusic: "Questo file non contiene ascolti musicali identificabili.",
     excludedNonMusic: "Voci di podcast e audiolibri escluse",

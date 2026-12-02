@@ -5172,8 +5172,8 @@ export class MoondogApplication {
     return this.requireDomainServices().searchLibrary(input);
   }
 
-  async getProfileSummary(input) {
-    const profile = await this.requireProfileServices().getProfileSummary(input);
+  async getProfileSummary(input, options) {
+    const profile = await this.requireProfileServices().getProfileSummary(input, options);
     return this.profileBuildReady()
       ? { ...profile, listener_model: compactListenerProfile(await this.getListenerProfile()) }
       : profile;

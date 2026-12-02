@@ -7,7 +7,7 @@ const MAX_ITEMS_PER_SOURCE = 10;
 
 // The listener can review every choice they've saved. Listening rankings and agent summaries stay bounded.
 export async function readTasteReviewProfile(application) {
-  const profile = await application.getProfileSummary({ maxItems: MAX_ITEMS_PER_SOURCE });
+  const profile = await application.getProfileSummary({ maxItems: MAX_ITEMS_PER_SOURCE }, { includeReviewTracks: true });
   const reviewChoices = application.tasteReviewChoices?.();
   return Array.isArray(reviewChoices) ? { ...profile, reviewChoices } : profile;
 }
@@ -167,16 +167,18 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
     ? { ...item, listening_minutes: undefined } : item, tr);
   const withDetails = (source, details) => details.length ? tr("{source}: {details}", { source, details: details.join(" · ") }) : source;
   const subjects = new Map();
-  const seenDetails = new Map();
+  const appleLibrary = tr("In your Apple Music library");
+  const applePlayCount = tr("Apple Music play count");
   const assertions = profile?.listener_assertions ?? {};
   const behavior = profile?.listening_behavior ?? {};
   const curated = profile?.curated_preferences ?? {};
 
-  function add(item, kind, source, detail, { assertion = false } = {}) {
+  function add(item, kind, source, detail, { assertion = false, membership = false } = {}) {
     const target = targetFor(item, kind);
     if (!target) return;
     const key = subjectKey(target);
     let subject = subjects.get(key);
+    if (membership && subject?.evidence.some(entry => entry.source === appleLibrary || entry.source === applePlayCount)) return;
     if (!subject) {
       subject = {
         key,
@@ -188,7 +190,6 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
         evidence: [],
       };
       subjects.set(key, subject);
-      seenDetails.set(key, new Set());
     }
     const evidenceId = identifier(item?.evidence_id ?? (assertion ? item?.correction_id : null));
     if (evidenceId && !subject.evidence.some((evidence) => evidence.id === evidenceId)) {
@@ -201,9 +202,8 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
       if (correctionId) subject.correctionId = correctionId;
     }
     const line = inline(detail);
-    if (line && !seenDetails.get(key).has(line)) {
+    if (line && !subject.detailLines.includes(line)) {
       subject.detailLines.push(line);
-      seenDetails.get(key).add(line);
     }
   }
 
@@ -296,6 +296,10 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
     add(item, "artist", tr("Library evidence"), Number.isSafeInteger(item.library_tracks)
       ? tr("Across your Apple library: {tracks} · {preferred} with positive preferences.", { tracks: tr.n(item.library_tracks, "{count} track", "{count} tracks"), preferred: tr.number(item.preferred_tracks) })
       : tr("Shows up through one of their tracks."));
+  }
+
+  for (const track of Array.isArray(profile?.reviewLibraryTracks) ? profile.reviewLibraryTracks : []) {
+    add(track, "track", appleLibrary, appleLibrary, { membership: true });
   }
 
   for (const subject of subjects.values()) {

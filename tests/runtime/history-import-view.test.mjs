@@ -277,7 +277,7 @@ test("a partial or unavailable comparison keeps verified overlap separate from t
 
 test("Apple compares snapshots of the same library without turning sizes into plays or new songs", () => {
   const { view } = fixture();
-  const apple = { kind: "library", source: "apple-library", fileName: "Older Library.xml", tracks: 12, capturedAt: "2008-05-02T23:30:00-02:00" };
+  const apple = { kind: "library", source: "apple-library", fileName: "Older Library.xml", tracks: 12, tracksWithLastPlayedAt: 0, capturedAt: "2008-05-02T23:30:00-02:00" };
   const compare = (impact) => {
     view.setState({ page: "preview", preview: { ...apple, impact: { state: "apple-library", ...impact } } });
     return view.pageContent().paragraphs.join("\n");
@@ -286,11 +286,16 @@ test("Apple compares snapshots of the same library without turning sizes into pl
   assert.match(old, /This file · Songs in library 12 · Library observed 2008-05-03 \(UTC\)/u);
   assert.match(old, /Latest saved snapshot · Songs in library 12 · Library observed 2025-09-01 \(UTC\)/u);
   assert.doesNotMatch(old, /Change in play count|New collection entries|removed songs/u);
+  assert.match(old, /Songs with a last-played date · 0\/12/u);
+  assert.doesNotMatch(old, /when you last played each song/u);
   assert.match(compare({ status: "first" }), /first saved snapshot/u);
   const same = compare({ status: "same", firstImportedAt: null });
   assert.match(same, /Already imported\. No changes expected/u);
   assert.doesNotMatch(same, /First import recorded|2008-05-03.*First import/u);
   assert.match(compare({ status: "unavailable" }), /could not be compared/u);
+  const { view: french } = fixture({ locale: "fr" });
+  french.setState({ page: "preview", preview: { ...apple, tracksWithLastPlayedAt: 2 } });
+  assert.match(french.pageContent().paragraphs.join("\n"), /date de dernière écoute · 2\/12/u);
 });
 
 test("Spotify Quick uses the comparison and the listener's full desktop locale", () => {

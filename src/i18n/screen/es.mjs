@@ -245,7 +245,6 @@ export default {
   "Your library shows what you keep and what Spotify ranks highest for you. Recent plays are your latest 50. A history ZIP can add years of listening later.": "Tu biblioteca muestra lo que guardas y lo que Spotify considera tus favoritos. Las reproducciones recientes son las últimas 50. Un ZIP de historial puede añadir años de escucha más adelante.",
   "Spotify recent listening": "Escucha reciente de Spotify",
   "Your latest plays, up to 50. Spotify doesn't say how long you listened here. A history ZIP can add the older ones later.": "Tus últimas reproducciones, hasta 50. Spotify no indica cuánto tiempo escuchaste. Un ZIP de historial puede añadir las más antiguas más adelante.",
-  "Your library with loves, ratings, play counts and when you last played each song. It doesn't list every play.": "Tu biblioteca con favoritos, valoraciones, número de reproducciones y la última vez que pusiste cada canción. No incluye cada reproducción.",
   "ListenBrainz history": "Historial de ListenBrainz",
   "Your saved listens. Some don't say how long you listened, so they count as plays without minutes.": "Tus escuchas guardadas. Algunas no indican cuánto tiempo escuchaste, así que cuentan como reproducciones sin minutos.",
   "Spotify Extended Streaming History": "Historial de reproducción ampliado de Spotify",

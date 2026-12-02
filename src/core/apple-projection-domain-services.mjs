@@ -2127,7 +2127,7 @@ export class AppleProjectionDomainServices {
     return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
   }
 
-  async getProfileSummary(argumentsValue) {
+  async getProfileSummary(argumentsValue, { includeReviewTracks = false } = {}) {
     const input = modelArguments(argumentsValue, new Set(["maxItems"]));
     const bounded = boundedLimit(
       input.maxItems,
@@ -2240,6 +2240,10 @@ export class AppleProjectionDomainServices {
     return {
       profile_version: listening ? "profile-projection/1" : raw.schema_version,
       max_items_applied: bounded,
+      // Only the local Taste clients browse the full catalog. Public and model summaries stay bounded.
+      ...(includeReviewTracks && appleCatalog ? {
+        reviewLibraryTracks: appleCatalog.sections.apple_tracks.map(({ label, artist_credit }) => ({ label, artist_credit })),
+      } : {}),
       strong_preferences: interleavePreferences([listenerStrongPreferences, appleStrongPreferences, curatedStrongPreferences], bounded),
       familiarity: interleaveUnique(
         [appleFamiliarity, spotifyFamiliarity],

@@ -8,7 +8,7 @@ import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify
 import { mergeSpotifyAccountProfile, projectSpotifyAccountDataProfile } from "../../src/integrations/spotify/account-data-profile.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
-import { buildTasteProfileModel } from "../../src/surfaces/cli/taste-profile-model.mjs";
+import { buildTasteProfileModel, readTasteReviewProfile } from "../../src/surfaces/cli/taste-profile-model.mjs";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const evidence = (number) => `20000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
@@ -261,4 +261,37 @@ test("taste review tolerates an empty profile and bounds every input ranking", (
     listening_behavior: { repeat_tracks: Array.from({ length: 20 }, (_, index) => ({ label: `Track ${index}`, artist_credit: "Artist" })) },
   });
   assert.equal(model.subjects.length, 10);
+});
+
+test("Apple collection review includes unrated recordings beyond the ranked examples", async () => {
+  const tracks = Array.from({ length: 16 }, (_, i) => ({
+    label: i < 14 ? `Crossing ${i}` : "Copper Harbor", artist_credit: i === 15 ? "Pine Lantern" : "Vela Mere",
+    track_ref_id: evidence(i + 1), preference_strength: 0,
+  }));
+  const services = createAppleProjectionDomainServices({ projection: {
+    getProfileSummary: () => ({ preference: [], familiarity: [], limitations: [],
+      coverage: { current_tracks: tracks.length, source_timestamp: "2021-04-17T23:40:00Z" } }),
+    getProfileCatalog: () => ({ sections: { apple_tracks: tracks, apple_artists: [], apple_genres: [] } }),
+  } });
+  const ordinary = await services.getProfileSummary({ maxItems: 10 });
+  assert.deepEqual(ordinary.strong_preferences, []);
+  assert.deepEqual(ordinary.familiarity, []);
+  assert.equal(ordinary.reviewLibraryTracks, undefined);
+  const profile = await readTasteReviewProfile(services);
+  const model = buildTasteProfileModel(profile);
+  assert.equal(model.subjects.length, tracks.length);
+  const pair = model.subjects.filter(({ label }) => label === "Copper Harbor");
+  assert.deepEqual(pair.map(({ target }) => target.artistCredit).sort(), ["Pine Lantern", "Vela Mere"]);
+  assert.notEqual(pair[0].key, pair[1].key);
+  for (const row of pair) {
+    assert.deepEqual(row.detailLines, ["In your Apple Music library"]);
+    assert.deepEqual(row.evidence, []);
+    assert.equal(row.stance, undefined);
+  }
+  const liked = buildTasteProfileModel({ ...profile, reviewChoices: [{
+    entity_type: "track", label: "Copper Harbor", artist_credit: "Pine Lantern", stance: "like", correction_id: evidence(90),
+  }] });
+  assert.equal(liked.subjects.length, tracks.length);
+  assert.deepEqual(liked.subjects[0].detailLines, ["You said: I like this", "In your Apple Music library"]);
+  assert.equal(liked.subjects.find(row => row.target.artistCredit === "Vela Mere").stance, undefined);
 });

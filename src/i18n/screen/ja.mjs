@@ -245,7 +245,6 @@ export default {
   "Your library shows what you keep and what Spotify ranks highest for you. Recent plays are your latest 50. A history ZIP can add years of listening later.": "ライブラリからは、手元に残している曲と Spotify が判断したよく聴くものがわかります。最近の再生は直近 50 回です。何年分ものリスニングは、あとから履歴 ZIP で追加できます。",
   "Spotify recent listening": "Spotify の最近の再生",
   "Your latest plays, up to 50. Spotify doesn't say how long you listened here. A history ZIP can add the older ones later.": "直近の再生、最大 50 回です。ここでは Spotify が再生時間を教えてくれません。古い再生は、あとから履歴 ZIP で追加できます。",
-  "Your library with loves, ratings, play counts and when you last played each song. It doesn't list every play.": "お気に入り、評価、再生回数、各曲を最後に聴いた日を含むライブラリです。毎回の再生は含まれません。",
   "ListenBrainz history": "ListenBrainz の履歴",
   "Your saved listens. Some don't say how long you listened, so they count as plays without minutes.": "保存した再生記録です。再生時間のないものは、分数なしの再生として数えます。",
   "Spotify Extended Streaming History": "Spotify の拡張ストリーミング履歴",

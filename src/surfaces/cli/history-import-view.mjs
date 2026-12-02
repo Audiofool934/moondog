@@ -235,7 +235,7 @@ export class HistoryImportView {
       case "spotify-quick-recent": return [tr("Spotify recent listening"),
         tr("Your latest plays, up to 50. Spotify doesn't say how long you listened here. A history ZIP can add the older ones later.")];
       case "apple-library": return [tr("Apple Music library"),
-        tr("Your library with loves, ratings, play counts and when you last played each song. It doesn't list every play.")];
+        importHistoryStrings(this.getLocale()).appleLibraryScope];
       case "listenbrainz": return [tr("ListenBrainz history"), preview.eventsWithPlayedMs < preview.listeningEvents
         ? tr("Your saved listens. Some don't say how long you listened, so they count as plays without minutes.") : ""];
       case "spotify-extended": return [tr("Spotify Extended Streaming History"),
@@ -529,6 +529,8 @@ export class HistoryImportView {
             compareSnapshots ? null : counts,
             compareSnapshots || evidenceOnly ? null : dates,
             ...previewImpact(preview, this.getLocale()),
+            library && known(preview.tracksWithLastPlayedAt) && known(preview.tracks)
+              ? `${labels.lastPlayedCoverage} · ${tr.number(preview.tracksWithLastPlayedAt)}/${tr.number(preview.tracks)}` : null,
             collectionOnly ? tr("This shows what you keep, so no plays will be added.") : recent
               ? tr("Spotify doesn't say how long you listened to recent plays.")
               : preview.source === "lastfm"
