@@ -1,3 +1,5 @@
+import { recentListeningPeriod } from "./taste-period.mjs";
+import { utcDay } from "../import-source-history.mjs";
 import { sanitizeTerminalText } from "./format-output.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 
@@ -37,6 +39,15 @@ function amount(value, locale = "en") {
 function date(value) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}/u.test(value) &&
     Number.isFinite(Date.parse(value)) ? inline(value).slice(0, 10) : "";
+}
+
+function playsInMultipleYears(item) {
+  const first = utcDay(item?.first_played_at);
+  const last = utcDay(item?.last_played_at);
+  if (first && last) return first.slice(0, 4) < last.slice(0, 4);
+  const years = Array.isArray(item?.yearly_plays) ? item.yearly_plays : [];
+  const played = years.filter(row => Number.isInteger(row?.year) && Number.isInteger(row.plays) && row.plays > 0);
+  return new Set(played.map(row => row.year)).size > 1;
 }
 
 function targetFor(item, kind) {
@@ -212,18 +223,20 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
       ...(when ? [when] : []), ...(note ? [`"${note}"`] : [])].join(" · "), { assertion: true });
   }
 
-  const recentDays = count(behavior.context?.recent_window_days);
-  const recentSource = recentDays ? tr("Lately (last {count} days)", { count: recentDays }) : tr("Lately");
+  const recentSource = `${tr("Lately")} · ${recentListeningPeriod(profile, tr)}`;
   for (const [field, kind, source] of [
     ["repeat_tracks", "track", tr("Most played")],
-    ["enduring_artists", "artist", tr("Across the years")],
+    ["enduring_artists", "artist", tr("All recorded listening")],
     ["recent_tracks", "track", recentSource],
     ["recent_artists", "artist", recentSource],
     ["rediscovery_tracks", "track", tr("Gone quiet")],
     ["historical_return_tracks", "track", tr("Came back")],
     ["back_to_back_tracks", "track", tr("Played in a row")],
   ]) {
-    for (const item of items(behavior[field])) add(item, kind, source, withDetails(source, metrics(item)));
+    for (const item of items(behavior[field])) {
+      const label = field === "enduring_artists" && playsInMultipleYears(item) ? tr("Across the years") : source;
+      add(item, kind, label, withDetails(label, metrics(item)));
+    }
   }
   for (const item of items(behavior.time_capsule_tracks)) {
     const year = count(item?.capsule_year);

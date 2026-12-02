@@ -1,4 +1,5 @@
 import { N_, screenTranslator } from "../../i18n/index.mjs";
+import { recentListeningPeriod } from "./taste-period.mjs";
 import { importSourcePage, utcDay } from "../import-source-history.mjs";
 
 export function sanitizeTerminalText(value) {
@@ -316,12 +317,10 @@ function formatTaste(profile, tr) {
   }
 
   appendTasteSection(lines, tr("What you told me"), profile.listener_assertions?.active, signal(formatListenerAssertion));
+  const recentPeriod = recentListeningPeriod(profile, tr);
   appendTasteSection(lines, "Shine On", behavior.enduring_artists, listeningSignal(formatArtistSignal),
-    tr("Artists who stayed with you across the years"));
-  appendTasteSection(lines, tr("Lately"), behavior.recent_artists, listeningSignal(formatArtistSignal),
-    Number.isInteger(context.recent_window_days)
-      ? tr("Who you've played most in the last {count} days", { count: context.recent_window_days })
-      : tr("Who you've played most recently"));
+    tr("Top artists across your recorded history"));
+  appendTasteSection(lines, tr("Lately"), behavior.recent_artists, listeningSignal(formatArtistSignal), recentPeriod);
   appendTasteSection(lines, tr("Year by year"), behavior.history_arc, listeningSignal(formatHistoryArc));
   const listeningSeasons = behavior.listening_seasons?.seasons;
   appendTasteSection(lines, tr("Seasons"), Array.isArray(listeningSeasons) ? listeningSeasons.slice(-12) : [],
@@ -338,7 +337,7 @@ function formatTaste(profile, tr) {
       : tr("Songs that found their way back after long gaps"));
   appendTasteSection(lines, "Echoes", behavior.back_to_back_tracks, signal(formatBackToBackTrack), tr("Songs you played again right away"));
   appendTasteSection(lines, tr("Most played"), behavior.repeat_tracks, listeningSignal(formatTrackSignal));
-  appendTasteSection(lines, tr("Recently"), behavior.recent_tracks, listeningSignal(formatTrackSignal));
+  appendTasteSection(lines, tr("Recently"), behavior.recent_tracks, listeningSignal(formatTrackSignal), recentPeriod);
 
   const behaviorContextLines = [
     formatBehaviorContextLine(context.direct_selection_starts, context.start_reason_events, tr("Songs you picked yourself"), tr),

@@ -1,3 +1,5 @@
+import { recentListeningPeriod } from "../cli/taste-period.mjs";
+
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/gu;
 const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/gu;
 
@@ -1266,11 +1268,7 @@ function artistRows(items, { recent = false } = {}) {
             ? `${number(item.distinct_tracks)} ${item.distinct_tracks === 1 ? "track" : "tracks"}`
             : null,
         ].filter(Boolean);
-        const orbit = recent
-          ? Number.isInteger(item.long_arc_rank)
-            ? `#${item.long_arc_rank} across the years`
-            : "new lately"
-          : "";
+        const orbit = recent && Number.isInteger(item.long_arc_rank) ? `#${item.long_arc_rank} overall` : "";
         return `<li>
           <div class="rank-number">${String(index + 1).padStart(2, "0")}</div>
           <div class="rank-content">
@@ -1862,9 +1860,8 @@ export function renderTasteprintHtml(profile, options = {}) {
   const rangeLabel = view.timeline.earliest && view.timeline.latest
     ? `${dateLabel(view.timeline.earliest)} to ${dateLabel(view.timeline.latest)}`
     : "Your history";
-  const recentWindow = context.recent_window_days ?? 90;
-  const rediscoveryQuietDays =
-    context.rediscovery_quiet_days ?? recentWindow;
+  const recentPeriod = recentListeningPeriod(profile);
+  const rediscoveryQuietDays = context.rediscovery_quiet_days ?? context.recent_window_days ?? 90;
   const listenerCorrectionCount =
     view.deliberate.listener_preferences.length +
     view.deliberate.listener_avoids.length;
@@ -2999,10 +2996,10 @@ export function renderTasteprintHtml(profile, options = {}) {
     ${sectionNavigator}
 
     <section class="section dark" id="taste-shape">
-      <div class="section-heading"><h2>Shine On</h2><p>The artists who stayed with you across the years, and the ones you have played in the last ${escapeHtml(number(recentWindow))} days. Bars compare within each list only.</p></div>
+      <div class="section-heading"><h2>Shine On</h2><p>Your top artists over the full history and near its end. Bars compare within each list only.</p></div>
       <div class="two-column">
-        <article class="panel"><span class="panel-label">All of your history</span><h3>Across the years</h3>${artistRows(view.behavior.enduring_artists)}</article>
-        <article class="panel"><span class="panel-label">Last ${escapeHtml(number(recentWindow))} days</span><h3>Lately</h3>${artistRows(view.behavior.recent_artists, { recent: true })}</article>
+        <article class="panel"><span class="panel-label">All of your history</span><h3>Top artists overall</h3>${artistRows(view.behavior.enduring_artists)}</article>
+        <article class="panel"><span class="panel-label">${escapeHtml(recentPeriod)}</span><h3>Lately</h3>${artistRows(view.behavior.recent_artists, { recent: true })}</article>
       </div>
     </section>
 
@@ -3037,7 +3034,7 @@ export function renderTasteprintHtml(profile, options = {}) {
       ${view.behavior.historical_return_tracks.length > 0 ? `<article class="panel rediscovery-panel"><span class="panel-label">Back after ${escapeHtml(number(context.historical_return_minimum_gap_days ?? 180))}+ days away</span><h3>Coming Back to Life</h3><p class="panel-intro">Music that came back: songs that found their way back after long gaps. That is a pattern, not proof you missed them or left them on purpose.</p>${trackRows(view.behavior.historical_return_tracks)}</article>` : ""}
       <div class="two-column">
         <article class="panel"><span class="panel-label">All of your history</span><h3>Most played</h3>${trackRows(view.behavior.repeat_tracks)}</article>
-        <article class="panel"><span class="panel-label">Your latest plays</span><h3>Recently</h3>${trackRows(view.behavior.recent_tracks)}</article>
+        <article class="panel"><span class="panel-label">${escapeHtml(recentPeriod)}</span><h3>Recently</h3>${trackRows(view.behavior.recent_tracks)}</article>
       </div>
     </section>
 
@@ -3082,7 +3079,7 @@ export function renderTasteprintCardHtml(profile, options = {}) {
   const view = createTasteprintView(profile, options);
   const coverage = view.coverage;
   const duration = durationMetric(coverage);
-  const recentWindow = view.behavior.context.recent_window_days ?? 90;
+  const recentPeriod = recentListeningPeriod(profile);
   const enduringArtists = view.behavior.enduring_artists.slice(0, 3);
   const recentArtists = view.behavior.recent_artists.slice(0, 2);
   const repeatTracks = view.behavior.repeat_tracks.slice(0, 2);
@@ -3112,12 +3109,9 @@ export function renderTasteprintCardHtml(profile, options = {}) {
                 ? `${number(item.distinct_tracks)} ${item.distinct_tracks === 1 ? "track" : "tracks"}`
                 : null,
             ].filter(Boolean);
-            const relationship = recent
-              ? Number.isInteger(item.long_arc_rank)
-                ? `#${item.long_arc_rank} across the years`
-                : "new lately"
-              : `#${index + 1} across the years`;
-            return `<li><span class="rank">${String(index + 1).padStart(2, "0")}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml([relationship, ...details].join(" / "))}</small></div></li>`;
+            const overallRank = recent ? item.long_arc_rank : index + 1;
+            if (Number.isInteger(overallRank)) details.unshift(`#${overallRank} overall`);
+            return `<li><span class="rank">${String(index + 1).padStart(2, "0")}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(details.join(" / "))}</small></div></li>`;
           })
           .join("")}</ol>`
       : '<p class="empty-card">Nothing here yet.</p>';
@@ -3510,7 +3504,7 @@ export function renderTasteprintCardHtml(profile, options = {}) {
   <main class="taste-card" data-artifact="moondog-tasteprint-card/1">
     <section class="identity" aria-labelledby="card-title">
       <div class="brand-row"><span>Moondog</span><span>Private recap</span></div>
-      <p class="card-kicker">Tasteprint card / across the years</p>
+      <p class="card-kicker">Tasteprint card / listening history</p>
       <h1 id="card-title">${escapeHtml(headline)}</h1>
       <p class="span">${escapeHtml(spanLabel(view.timeline.days))}.</p>
       <div class="metrics" aria-label="Listening coverage">
@@ -3533,7 +3527,7 @@ export function renderTasteprintCardHtml(profile, options = {}) {
 
       <div class="signal-grid">
         <section class="signal-panel" aria-labelledby="recent-title">
-          <span class="panel-label">Last ${escapeHtml(number(recentWindow))} days</span>
+          <span class="panel-label">${escapeHtml(recentPeriod)}</span>
           <h2 id="recent-title">Lately</h2>
           ${artistItems(recentArtists, { recent: true })}
         </section>

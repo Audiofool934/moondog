@@ -148,7 +148,8 @@ const forbiddenBasenames = new Set([
 // The ceilings still catch bulk accidents such as a data dump or a build folder.
 // The public catalog reader and its native and JavaScript checks add four source files.
 // The local import worker and its regression test add two files.
-export const maximumReleaseEntries = 600;
+// The shared Taste window label is used by both clients and the offline exports.
+export const maximumReleaseEntries = 601;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

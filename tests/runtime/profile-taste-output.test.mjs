@@ -149,6 +149,7 @@ test("taste output makes behavioral evidence readable without provider prose", (
       },
       context: {
         recent_window_days: 90,
+        reference_date: "2026-08-24T22:30:00.000Z",
         effective_events_profiled: 1_197,
         start_reason_events: 1_000,
         direct_selection_starts: 300,
@@ -195,8 +196,8 @@ test("taste output makes behavioral evidence readable without provider prose", (
   assert.match(output, /14 tracks matched across your two Spotify exports/u);
   assert.match(output, /3 tracks kept apart because the match was unclear/u);
   assert.match(output, /3 private-session plays left out/u);
-  assert.match(output, /## Shine On\n\n\*Artists who stayed with you across the years\*/u);
-  assert.match(output, /Who you.ve played most in the last 90 days/u);
+  assert.match(output, /## Shine On\n\n\*Top artists across your recorded history\*/u);
+  assert.match(output, /90 days ending 2026-08-24 \(UTC\)/u);
   assert.match(output, /2026 · 39 h, 620 plays, 190 tracks, 75 new, mostly North Window/u);
   assert.match(output, /2026 Q1 · 4.9 h, 126 plays, 55 new, mostly North Window, top song Seasonal Signal - North Window/u);
   assert.match(output, /2026 Q2 · nothing in your history/u);

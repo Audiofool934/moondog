@@ -620,7 +620,8 @@ Afterward, `moondog taste`, `/taste`, and the agent's `profile.summary` and `pro
 
 Omit `--save` for a one-off in-memory preview that leaves only the self-contained mode-`0600` recap card.
 
-The card uses only three long-arc artists, two recent artist signals, two repeat tracks, and aggregate coverage from the same bounded profile.
+The card shows up to three top artists overall, two artists from the recent listening window, two repeat tracks, and aggregate coverage.
+For an older archive, the recent window ends at the date shown on the card.
 It omits direct correction details, search strings, provider prose, evidence identifiers, and source paths, but it still reveals personal listening context and must be reviewed before sharing.
 
 Replace `--card` with `--html` when you want the complete evidence-backed Tasteprint rather than the one-screen recap.

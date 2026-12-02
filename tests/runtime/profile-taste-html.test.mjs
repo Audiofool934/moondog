@@ -32,6 +32,22 @@ test("the monthly pulse counts untimed plays and labels recorded minutes when du
   assert.match(timed, /Darker means more minutes/u);
 });
 
+test("the private report and card date recent listening and identify overall ranks", () => {
+  const profile = {
+    listening_behavior: {
+      context: { reference_date: "2022-08-24T15:00:00Z", recent_window_days: 90 },
+      enduring_artists: [{ name: "Drift Assembly", play_count: 8 }],
+      recent_artists: [{ name: "Drift Assembly", play_count: 4 }, { name: "Returning Artist", play_count: 1 }],
+    },
+  };
+  for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+    const html = render(profile, { generatedAt: "2026-12-01T00:00:00Z" });
+    assert.match(html, /90 days ending 2022-08-24 \(UTC\)/u);
+    assert.match(html, /#1 overall/u);
+    assert.doesNotMatch(html, /#1 across the years|new lately|stayed with you across the years/u);
+  }
+});
+
 test("the report and card distinguish calendar coverage from measured listening time", () => {
   const track = { track_ref_id: privateEvidenceId, title: "Fictional track", artist_credits: [{ name: "Fictional artist" }] };
   const plays = [

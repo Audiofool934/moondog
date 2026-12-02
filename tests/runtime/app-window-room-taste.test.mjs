@@ -51,6 +51,8 @@ test("the taste page shows the real profile, saves a choice and its undoing, and
   const band = page.subjects.find((subject) => subject.kind === "artist" && subject.label === "The Hollow Pines");
   assert.ok(band, page.subjects.map((subject) => subject.label).join(", "));
   assert.equal(band.stance, null);
+  assert.ok(band.details.some(line => line.startsWith("All recorded listening: 12 plays")));
+  assert.ok(band.details.some(line => line.startsWith("Lately · 90 days ending 2026-10-13 (UTC): 12 plays")));
   // The overview names no terminal command; the page draws the reading itself.
   assert.ok(!page.overview.some((line) => line.includes("/profile")));
   // The record: thirteen plays over thirteen local days, the band on twelve of them, nothing Moondog started.

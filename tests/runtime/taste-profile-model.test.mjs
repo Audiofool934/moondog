@@ -61,6 +61,32 @@ test("taste review merges structured identities and retains every evidence sourc
   assert.match(model.summaryLines.join("\n"), /2024-01-01 to 2026-09-01/u);
 });
 
+test("Taste dates its recent evidence and distinguishes overall rank from multi-year listening", () => {
+  const profile = {
+    listening_source: { listening_range: { latest: "2020-11-04T03:00:00Z" } },
+    listening_behavior: {
+      context: { recent_window_days: 90, reference_date: "2020-08-23T20:00:00-04:00" },
+      enduring_artists: [
+        { name: "Drift Assembly", play_count: 8, yearly_plays: [{ year: 2020, plays: 8 }] },
+        { name: "North Window", first_played_at: "2018-03-02T10:00:00Z", last_played_at: "2020-02-03T10:00:00Z" },
+        { name: "Untimed Artist" },
+        { name: "Sparse Years", yearly_plays: [{ year: 2018, plays: 2 }, { year: 2020, plays: 1 }] },
+      ],
+      recent_artists: [{ name: "Drift Assembly", play_count: 4 }],
+    },
+  };
+  const [drift, north, untimed, sparse] = buildTasteProfileModel(profile).subjects;
+  assert.match(drift.detailLines[0], /All recorded listening.*8 plays/u);
+  assert.match(drift.detailLines[1], /Lately.*90 days ending 2020-08-24 \(UTC\).*4 plays/u);
+  assert.match(north.detailLines[0], /Across the years/u);
+  assert.match(untimed.detailLines[0], /All recorded listening/u);
+  assert.match(sparse.detailLines[0], /Across the years/u);
+  delete profile.listening_behavior.context.reference_date;
+  assert.match(buildTasteProfileModel(profile).subjects[0].detailLines[1], /90 days ending 2020-11-04/u);
+  delete profile.listening_source;
+  assert.match(buildTasteProfileModel(profile).subjects[0].detailLines[1], /Final 90 days of recorded history/u);
+});
+
 test("taste review sanitizes display without changing correction targets or parsing delimiters", () => {
   const rawLabel = "Title - Part II\u001b[2J\u202e\nFinal";
   const rawArtist = "Artist\tA";

@@ -48,7 +48,8 @@ const maximumPackedBytes = 2_600_000;
 // Mixed Library playback adds terminal messages and checks for the selected recording.
 // Import history adds a paged reader, a shared presenter, a small translation catalog, and the Apple save-date reader.
 // Local file imports retain the inspected data in a cancellable worker.
-const maximumUnpackedBytes = 5_404_000;
+// The terminal, window and Tasteprint share the dated listening period.
+const maximumUnpackedBytes = 5_406_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -69,7 +70,7 @@ const maximumUnpackedBytes = 5_404_000;
 // Three shared core modules track and validate the listening moment.
 // The runtime selects playback instructions from one service rule module.
 // The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
-const maximumEntries = 198;
+const maximumEntries = 199;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
