@@ -751,7 +751,11 @@ test("in the terminal, a queued track that starts past the time limit never reac
   t.after(() => player.close());
   let clock = 1_000_000;
   // The room's order, then the time limit passing just as the first track ends.
-  player.subscribe((event) => generator.observe(event));
+  const started = [];
+  player.subscribe(event => {
+    if (event.type === "playing") started.push(event.track.id);
+    generator.observe(event);
+  });
   const stream = createAtmosphereStream({ generator, player, now: () => clock });
   player.subscribe((event) => stream.observe(event));
   const { made } = await stream.start({ compiled: compiledTaste, title: "Late tide", seconds: 15, minutes: 10, receipt: {} });
@@ -759,6 +763,7 @@ test("in the terminal, a queued track that starts past the time limit never reac
   await until(() => stream.status() === null);
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), [await generator.trackFile(made.id)], "only the first track reached afplay");
+  assert.deepEqual(started, [made.id], "the player never starts an expired queued recording");
   await generator.flush();
   const queued = (await install.generated()).find((id) => id !== made.id);
   assert.ok(queued, "the next track had been made and queued");
@@ -829,7 +834,7 @@ test("the terminal player reports a made track skipped past the end of its queue
     await over;
     return events;
   };
-  assert.deepEqual((await run(() => terminal.skip())).filter((type) => type !== "queue"), ["playing", "skipped", "stopped"]);
+  assert.deepEqual((await run(() => terminal.skip())).filter((type) => type !== "queue"), ["loading", "playing", "skipped", "stopped"]);
   assert.ok(!(await run(() => terminal.stop())).includes("skipped"));
 });
 

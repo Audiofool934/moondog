@@ -157,7 +157,7 @@ export async function createTerminalPreviewPlayer({
             ? { ready: true, file: Promise.resolve(tracks[index].file), abort: () => {}, skipped: () => false }
             : fetchFile(index);
           // Even a prefetched or local file waits for its player process to start.
-          if (pending.ready) now.observe({ type: "loading", position: index + 1 });
+          if (pending.ready && !generated) now.observe({ type: "loading", position: index + 1 });
           else emit({ type: "loading", ...song });
           current.skipDownload = pending.abort;
           const file = await pending.file;

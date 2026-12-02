@@ -840,6 +840,11 @@ export function createAtmosphereStream({ generator, player, now = Date.now, keep
       const items = Array.isArray(event.tracks) ? event.tracks : track ? [track] : [];
       if (items.some((item) => !item?.generated || (item.id && !ours(item.id)))) { end("other_music"); return; }
     }
+    // The terminal can stop an expired track while it loads, before launching the audio player.
+    if (event?.type === "loading" && track?.id && track.id === current.next && expired(current)) {
+      endInTime();
+      return;
+    }
     const isCurrent = track?.id && track.id === current.current.id;
     if (event?.type === "playing" && track?.id && track.id === current.next) {
       // The window may already have moved on to it when the time limit had passed. The generator
