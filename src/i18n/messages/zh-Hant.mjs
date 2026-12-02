@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `音樂流會在這台電腦 上一首接一首地做下去，最多 ${minutes} 分鐘，隨時可以停。`,
   "onAir.request": "開播吧：照現在的感覺做新的音樂，一直放下去",
   "turn.cancelled": "已取消後續操作。",
-  "turn.interrupted": "回覆中斷了。已記錄的 Spotify 結果如下；沒有重新執行任何操作。",
+  "turn.interrupted": "回覆已中斷。以下是 Moondog 記錄的結果。",
 };

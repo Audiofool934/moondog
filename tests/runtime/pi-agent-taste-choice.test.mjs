@@ -299,6 +299,7 @@ test("a choice saved in a cancelled or interrupted turn keeps its line", async (
   const interrupted = await runtime.prompt("I love Mira Vale");
   assert.equal(interrupted.status, "interrupted");
   assert.match(interrupted.text, /Saved: you like Mira Vale\./u);
+  assert.doesNotMatch(interrupted.text, /Spotify/u);
   assert.doesNotMatch(interrupted.text, /PRIVATE_/u);
 });
 

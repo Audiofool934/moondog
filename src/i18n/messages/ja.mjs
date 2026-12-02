@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `このコンピュータで一曲ずつ新しい曲を作り続けます（最長 ${minutes} 分）。いつでも止められます。`,
   "onAir.request": "オンエアして。今の気分に合わせて新しい音楽を作って、流し続けて",
   "turn.cancelled": "以降の処理をキャンセルしました。",
-  "turn.interrupted": "返事が中断されました。記録された Spotify の操作結果は下のとおりです。操作は繰り返していません。",
+  "turn.interrupted": "返信が中断されました。Moondog が記録した結果は次のとおりです。",
 };

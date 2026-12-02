@@ -138,5 +138,5 @@ export default {
   // What the listener says to go on air, in the language the reply follows (/onair in the terminal).
   "onAir.request": "Go on air: make new music for right now and keep it going",
   "turn.cancelled": "Cancelled further work.",
-  "turn.interrupted": "The response was interrupted. The recorded Spotify outcomes are below; no action was replayed.",
+  "turn.interrupted": "The reply was interrupted. Here is what Moondog recorded.",
 };

@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `Il flusso continua su questo computer, con un brano nuovo ogni volta, fino a ${minutes} minuti. Puoi fermarlo quando vuoi.`,
   "onAir.request": "Vai in onda: crea musica nuova per adesso e tienila accesa",
   "turn.cancelled": "Ho annullato il resto.",
-  "turn.interrupted": "La risposta si è interrotta. Gli esiti di Spotify registrati sono qui sotto; nessuna azione è stata ripetuta.",
+  "turn.interrupted": "La risposta si è interrotta. Ecco cosa ha registrato Moondog.",
 };

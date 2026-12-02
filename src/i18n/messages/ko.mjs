@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `이 컴퓨터에서 매번 새 곡을 만들며 최대 ${minutes}분 동안 이어집니다. 언제든 멈출 수 있습니다.`,
   "onAir.request": "방송 시작해 줘. 지금 분위기에 맞춰 새 음악을 만들어서 계속 틀어 줘",
   "turn.cancelled": "남은 작업을 취소했습니다.",
-  "turn.interrupted": "답변이 중단되었습니다. 기록된 Spotify 결과는 아래와 같으며, 어떤 작업도 다시 실행하지 않았습니다.",
+  "turn.interrupted": "답변이 중단되었습니다. Moondog이 기록한 결과는 다음과 같습니다.",
 };
