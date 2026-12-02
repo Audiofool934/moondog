@@ -1105,7 +1105,9 @@ for (const [provider, moves] of [["youtube_music", 2], ["qq_music", 4], ["neteas
     await fixture.outputIncludes("Review this import");
     assert.match(fixture.screen(), /3 songs/u);
     assert.equal(fixture.calls.commits, 0);
-    assert.deepEqual(fixture.calls.importOptions, { provider });
+    assert.equal(fixture.calls.importOptions.provider, provider);
+    assert.equal(fixture.calls.importOptions.signal.aborted, false);
+    assert.equal(typeof fixture.calls.importOptions.onProgress, "function");
     fixture.terminal.send("\r");
     await fixture.outputIncludes("Your listening profile");
     assert.deepEqual(fixture.calls.refreshReceipt, receipt);
@@ -3172,4 +3174,52 @@ test("the native sources command pages without a model and rejects an invalid of
   assert.deepEqual(offsets, [0, 12]);
   terminal.send("/quit"); terminal.send("\r");
   await running;
+});
+
+for (const [key, staleResult] of [["\x1b", "resolve"], ["\x03", "reject"]]) {
+  test(`local file input recovers immediately and ignores a retired ${staleResult} after ${key === "\x1b" ? "Esc" : "Ctrl+C"}`, async context => {
+    const first = Promise.withResolvers(); let count = 0, staleCloses = 0;
+    const fixture = await createGuidedImportFixture(context, { prepareImport(_, prepared) {
+      if (++count === 1) return first.promise;
+      return { ...prepared, preview: { ...prepared.preview, fileName: "B.zip" } };
+    } });
+    const { terminal, calls } = fixture;
+    await fixture.submit("/import /tmp/A.zip", "Reading the file");
+    const controls = calls.importOptions;
+    controls.onProgress({ stage: "files", count: 1, total: 3 });
+    await fixture.outputIncludes("ZIP files read · 1/3");
+    terminal.send(key); await fixture.outputIncludes("Stopped. Nothing imported.");
+    assert.equal(controls.signal.aborted, true);
+    terminal.send("\x15"); terminal.send("/tmp/B.zip"); terminal.send("\r");
+    await fixture.outputIncludes("B.zip");
+    await waitFor(() => fixture.screen().includes("Review this import"));
+    controls.onProgress({ stage: "files", count: 3, total: 3 });
+    if (staleResult === "resolve") first.resolve({ ...fixture.prepared, close() { staleCloses++; } });
+    else first.reject(new Error("retired file error"));
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.match(fixture.screen(), /Review this import/u);
+    assert.doesNotMatch(fixture.screen(), /retired file error|3\/3|A\.zip/u);
+    assert.equal(staleCloses, staleResult === "resolve" ? 1 : 0);
+    assert.equal(calls.commits, 0);
+    terminal.send("\r"); await fixture.outputIncludes("Your listening profile");
+    assert.deepEqual(calls.paths, ["/tmp/A.zip", "/tmp/B.zip"]);
+    assert.equal(calls.commits, 1);
+  });
+}
+
+test("terminal shutdown waits for a confirmed import and its handle to close", async context => {
+  const saving = Promise.withResolvers(), closing = Promise.withResolvers(); let returned = false, closes = 0;
+  const fixture = await createGuidedImportFixture(context, { commit: () => saving.promise,
+    prepareImport(_, prepared) { return { ...prepared, close() { closes++; return closing.promise; } }; } });
+  try {
+    await fixture.submit("/import /tmp/B.zip", "Review this import");
+    fixture.terminal.send("\r"); await waitFor(() => fixture.calls.commits === 1);
+    fixture.signalTarget.emit("SIGTERM");
+    const stopped = fixture.running.then(() => { returned = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([closes, returned], [0, false]);
+    saving.resolve({ inserted_events: 1 }); await waitFor(() => closes === 1);
+    assert.equal(returned, false);
+    closing.resolve(); await stopped;
+  } finally { saving.resolve({ inserted_events: 1 }); closing.resolve(); }
 });

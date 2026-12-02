@@ -4,6 +4,7 @@
 import { appIconSvg, iconShape } from "../../src/surfaces/brand/logo.mjs";
 import { languageTag, timeOfDay } from "../strings.mjs";
 import { icon, make, name, scrollbar, setIcon } from "./ui.mjs";
+import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
 import { SCRATCH_MS, scratchMark } from "./mark.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
 
@@ -53,6 +54,7 @@ const IMPORT_ERRORS = {
   history_import_zip_unsupported: "importZipUnknown",
   history_import_zip_ambiguous: "importZipMixed",
   history_import_zip_unreadable: "importZipUnreadable",
+  history_import_zip_changed: "importZipChanged",
   history_import_json_unsupported: "importJsonUnsupported",
 };
 const LASTFM_ACCESS = new Set(["lastfm_key_missing", "lastfm_key_invalid"]);
@@ -1332,8 +1334,22 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   }
 
   // Import: two ways in, then Last.fm by name. The core reads first and saves only what is added.
-  const importLine = (job) => (job.stage === "saving" ? say("importSaving")
-    : job.count ? say("importReadingCount", { count: Number(job.count).toLocaleString(state.locale) }) : say("importReading"));
+  function importLine(job) {
+    if (job.stage === "saving") return say("importSaving");
+    if (job.step === "files" && job.total > 0) {
+      const number = new Intl.NumberFormat(state.locale).format;
+      return `${importHistoryStrings(state.locale).filesRead} · ${number(job.count)}/${number(job.total)}`;
+    }
+    return job.count ? say("importReadingCount", { count: Number(job.count).toLocaleString(state.locale) }) : say("importReading");
+  }
+  let stoppedImport = null;
+  function cancelImport(job) {
+    if (data.importing?.request !== job.request) return;
+    stoppedImport = job.request;
+    send({ type: "import-cancel", request: job.request });
+    data.importing = null;
+    render();
+  }
   function library() {
     const job = data.importing;
     if (job && ["reading", "progress", "saving"].includes(job.stage)) {
@@ -1343,7 +1359,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       const words = make("span", "", importLine(job));
       words.dataset.progressText = "";
       line.append(scratchMark(data.phaseOffset), words);
-      if (job.stage !== "saving") line.append(button(say("stop"), "button quiet small", () => send({ type: "import-cancel" }), "import:stop"));
+      if (job.stage !== "saving") line.append(button(say("stop"), "button quiet small", () => cancelImport(job), "import:stop"));
       return [line];
     }
     data.phaseOffset = null;
@@ -1385,8 +1401,8 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       parts.push(facts);
     }
     const actions = make("div", "actions");
-    if (!empty) actions.append(button(say("addToProfile"), "button primary", () => send({ type: "import-commit" }), "import:commit"));
-    actions.append(button(say("cancel"), "button quiet", () => { send({ type: "import-cancel" }); data.importing = null; render(); }, "import:back"));
+    if (!empty) actions.append(button(say("addToProfile"), "button primary", () => send({ type: "import-commit", request: job.request }), "import:commit"));
+    actions.append(button(say("cancel"), "button quiet", () => cancelImport(job), "import:back"));
     if (job.error) parts.push(failure(job.error));
     parts.push(actions);
     return parts;
@@ -1626,17 +1642,19 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "import") {
       const stage = message.stage;
+      if (stage === "reading") stoppedImport = null;
+      else if (message.request !== undefined && message.request === stoppedImport) return;
       const shown = data.importing;
       if (stage === "progress") {
-        data.importing = { ...shown, stage: "progress", count: message.count };
+        data.importing = { ...shown, ...message };
         if (isOpen && patchProgress()) return;
       } else if (stage === "cancelled") data.importing = null;
-      else if (stage === "saving") data.importing = { stage, preview: shown?.preview };
+      else if (stage === "saving") data.importing = { stage, preview: shown?.preview, request: shown?.request };
       else if (stage === "error") {
         warn("import", message.message);
         if (LASTFM_ACCESS.has(message.code)) { data.lastfm.needsKey = true; data.lastfm.savingKey = false; data.focus = "field:lastfmKey"; }
         // A failed save keeps its preview, so the listener can add it again once the reply ends.
-        data.importing = shown?.preview ? { stage: "preview", preview: shown.preview, error: IMPORT_ERRORS[message.code] ?? "importFailed" } : { ...message };
+        data.importing = shown?.preview ? { stage: "preview", preview: shown.preview, request: shown.request, error: IMPORT_ERRORS[message.code] ?? "importFailed" } : { ...message };
       } else if (stage === "lastfm-key-saved") {
         data.lastfm = { ...data.lastfm, needsKey: false, savingKey: false, keyError: false };
         data.drafts.lastfmKey = "";

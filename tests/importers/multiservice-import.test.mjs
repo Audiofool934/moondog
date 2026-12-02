@@ -40,7 +40,9 @@ test("Takeout ZIP previews music only, validates contracts, and imports a cumula
   await writeFile(path.join(folder, "comments.json"), '{"private":"ignored"}');
   const archive = path.join(root, "My music history.zip");
   await exec("zip", ["-qr", archive, "Takeout"], { cwd: root });
-  const prepared = await prepare(archive);
+  const progress = [];
+  const prepared = await prepare(archive, { onProgress: step => progress.push(step) });
+  assert.deepEqual(progress, [1, 2].map(count => ({ stage: "files", count, total: 2 })));
   assert.equal(prepared.provider, "youtube_music");
   assert.equal(prepared.preview.fileName, "My music history.zip");
   assert.equal(prepared.preview.listeningEvents, 2);

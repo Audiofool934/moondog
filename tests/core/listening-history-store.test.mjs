@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   openEphemeralListeningHistoryStore,
   openListeningHistoryStore,
+  readListeningImportSubject,
   resolveListeningHistoryPath,
 } from "../../src/profile/listening-history-store.mjs";
 import {
@@ -172,6 +173,60 @@ test("the listening store owns one stable local music subject", async (context) 
     profile_evidence: 0,
     active_taste_assertions: 0,
   });
+});
+
+test("reading an import subject preserves missing state and older schemas without a registry", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-preview-subject-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "missing") };
+  const apple = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+  assert.equal(await readListeningImportSubject({ environment }), null);
+  assert.equal(await readListeningImportSubject({ environment, preferredSubjectId: apple.toUpperCase() }), apple);
+  await assert.rejects(readListeningImportSubject({ environment, preferredSubjectId: "invalid" }), /valid preferred/u);
+  await assert.rejects(stat(environment.MOONDOG_STATE_HOME), { code: "ENOENT" });
+
+  const databasePath = path.join(root, "old.sqlite");
+  const old = new DatabaseSync(databasePath);
+  t.after(() => old.close());
+  old.exec("PRAGMA user_version = 1; CREATE TABLE listening_events (subject_id TEXT NOT NULL)");
+  if (process.platform !== "win32") await chmod(databasePath, 0o640);
+  const originalMode = (await stat(databasePath)).mode;
+  assert.equal(await readListeningImportSubject({ databasePath }), null);
+  assert.equal(await readListeningImportSubject({ databasePath, preferredSubjectId: apple }), apple);
+  old.prepare("INSERT INTO listening_events VALUES (?), (?)").run(subjectId, subjectId);
+  assert.equal(await readListeningImportSubject({ databasePath }), subjectId);
+  await assert.rejects(readListeningImportSubject({ databasePath, preferredSubjectId: apple }), /subjects do not match/u);
+  old.exec("CREATE TABLE import_batches (subject_id TEXT NOT NULL)");
+  old.prepare("INSERT INTO import_batches VALUES (?)").run(apple);
+  await assert.rejects(readListeningImportSubject({ databasePath }), /multiple local music subjects/u);
+  assert.equal(old.prepare("PRAGMA user_version").get().user_version, 1);
+  assert.equal(old.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'local_music_subject'").get(), undefined);
+  assert.equal((await stat(databasePath)).mode, originalMode);
+});
+
+test("a preview reads the current WAL subject and a later import cannot replace a concurrently bound listener", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-preview-subject-race-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, "history.sqlite");
+  const store = await openListeningHistoryStore({ databasePath });
+  t.after(() => store.close());
+  const other = await openListeningHistoryStore({ databasePath });
+  t.after(() => other.close());
+  const previewSubject = await readListeningImportSubject({ databasePath, preferredSubjectId: subjectId });
+  assert.equal(previewSubject, subjectId);
+  assert.equal(store.localSubjectId(), null);
+  const boundSubject = other.localSubjectId({ create: true });
+  assert.equal(await readListeningImportSubject({ databasePath }), boundSubject);
+  await assert.rejects(readListeningImportSubject({ databasePath, preferredSubjectId: previewSubject }), /subjects do not match/u);
+
+  const bundle = projectSpotifyAccountDataHistory({
+    subjectId: previewSubject, capturedAt, archiveSha256: "a".repeat(64), archiveSizeBytes: 800, memberNames: ["StreamingHistory_music_0.json"],
+    records: [{ endTime: "2022-03-04 05:06", artistName: "Glass Crossing", trackName: "Harbor", msPlayed: 30_000 }],
+  });
+  assert.throws(() => store.ingestImport(bundle), /subjects do not match/u);
+  assert.equal(store.localSubjectId(), boundSubject);
+  assert.equal(store.status().listening_events, 0);
+  assert.equal(store.importSourceHistory({ subjectId: boundSubject }).total, 0);
 });
 
 test("a failed first ingestion does not bind the local music subject", async (context) => {

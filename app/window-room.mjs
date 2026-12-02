@@ -1016,8 +1016,15 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // Import: one prepared import at a time, nothing saved until the listener adds it. While one is
   // saved, `saving` holds new replies back, because the profile under every agent is replaced.
   let importing = null;
+  let importSequence = 0;
   let saving = null;
-  const closeImport = () => { try { importing?.prepared?.close?.(); } catch { /* Already closed. */ } importing = null; };
+  let writingImport = null;
+  const closeImport = async () => {
+    const job = importing;
+    importing = null;
+    job?.controller.abort();
+    try { await job?.prepared?.close?.(); } catch { /* Already closed. */ }
+  };
   // The terminal's import view writes the preview's words; the window shows the same ones, in the listener's language.
   const previewOf = (prepared, kind) => {
     const preview = prepared.preview ?? {};
@@ -1027,52 +1034,70 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return { title, notice, paragraphs, empty: !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library };
   };
   async function prepare(kind, value) {
-    if (importing?.working) return;
+    if (closed || saving || (importing?.working && kind !== "file")) return;
     closeImport();
-    const controller = new AbortController();
-    importing = { working: true, controller, prepared: null };
-    send({ type: "import", stage: "reading", kind });
-    const onProgress = (event) => send({ type: "import", stage: "progress", count: event?.count ?? null, total: event?.total ?? null, step: event?.stage ?? null });
+    const job = { request: ++importSequence, working: true, controller: new AbortController(), prepared: null };
+    importing = job;
+    send({ type: "import", stage: "reading", kind, request: job.request });
+    const onProgress = (event) => {
+      if (importing === job && !job.prepared) send({ type: "import", stage: "progress", request: job.request,
+        count: event?.count ?? null, total: event?.total ?? null, step: event?.stage ?? null });
+    };
     try {
-      const prepared = kind === "spotify" ? await prepareRecentImport({ onProgress, signal: controller.signal })
-        : kind === "lastfm" ? await prepareImport(value, { provider: "lastfm", onProgress, signal: controller.signal })
-          : await prepareImport(value, {});
-      if (controller.signal.aborted) { prepared?.close?.(); importing = null; return send({ type: "import", stage: "cancelled" }); }
-      importing = { working: false, controller, prepared };
-      send({ type: "import", stage: "preview", preview: previewOf(prepared, kind) });
+      const options = { onProgress, signal: job.controller.signal };
+      const prepared = kind === "spotify" ? await prepareRecentImport(options)
+        : await prepareImport(value, kind === "lastfm" ? { ...options, provider: "lastfm" } : options);
+      if (importing !== job) { prepared?.close?.(); return; }
+      job.prepared = prepared;
+      job.working = false;
+      send({ type: "import", stage: "preview", request: job.request, preview: previewOf(prepared, kind) });
     } catch (error) {
-      importing = null;
-      send({ type: "import", stage: controller.signal.aborted ? "cancelled" : "error", code: error?.code ?? null, message: errorText(error) });
+      if (importing !== job) return;
+      closeImport();
+      send({ type: "import", stage: "error", request: job.request, code: error?.code ?? null, message: errorText(error) });
     }
   }
-  async function commitImport() {
-    if (!importing?.prepared || importing.working) return;
+  async function commitImport(request) {
+    if (!importing?.prepared || importing.working || (request !== undefined && request !== importing.request)) return;
     if (busy()) return send({ type: "import", stage: "error", code: "import_while_answering" });
     importing.working = true;
     send({ type: "import", stage: "saving" });
     const saved = Promise.withResolvers();
     saving = saved.promise;
     try {
-      const preview = importing.prepared.preview ?? {};
-      const receipt = await importing.prepared.commit();
-      closeImport();
+      const prepared = importing.prepared;
+      const preview = prepared.preview ?? {};
+      writingImport = (async () => {
+        const receipt = await prepared.commit();
+        await closeImport();
+        return receipt;
+      })();
+      const receipt = await writingImport;
+      writingImport = null;
+      if (closed) return;
       const tr = screenTranslator(base.locale);
       const summary = formatImportReceipt(preview, receipt, tr);
       let report = null;
       try {
         await refreshImportedData?.(receipt);
+        if (closed) return;
         await rebuildAll();
+        if (closed) return;
         if (base.profileServicesReady?.()) report = formatLocalResult("taste", await base.runLocalCommand("taste", current.runtime.publicStatus?.()), tr);
       } catch (error) {
+        if (closed) return;
         send({ type: "import", stage: "refresh-failed", message: errorText(error) });
       }
+      if (closed) return;
       send({ type: "import", stage: "done", receipt: { plays: receipt.inserted_events ?? null, duplicates: receipt.duplicate_events ?? null,
         tracks: receipt.library_tracks ?? null, evidence: receipt.inserted_profile_evidence ?? null, already: receipt.already_imported === true } });
       send({ type: "local", source: "import", session: sessionOf(current), markdown: [summary, report].filter(Boolean).join("\n\n") });
     } catch (error) {
+      if (closed) return;
       if (importing) importing.working = false;
       send({ type: "import", stage: "error", code: error?.code ?? null, message: errorText(error) });
     } finally {
+      writingImport = null;
       saving = null;
       saved.resolve();
     }
@@ -1575,8 +1600,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "import-file": (data) => prepare("file", String(data.path ?? "")),
     "import-lastfm": (data) => prepare("lastfm", String(data.username ?? "").trim()),
     "import-spotify": () => prepare("spotify"),
-    "import-cancel": () => { importing?.controller?.abort(); if (!importing?.working) { closeImport(); send({ type: "import", stage: "cancelled" }); } },
-    "import-commit": () => commitImport(),
+    "import-cancel": ({ request }) => {
+      if (saving || !importing || (request !== undefined && request !== importing.request)) return;
+      const cancelled = importing.request;
+      closeImport();
+      send({ type: "import", stage: "cancelled", request: cancelled });
+    },
+    "import-commit": ({ request }) => commitImport(request),
     "lastfm-key": async (data) => { await lastfm?.save?.(String(data.key ?? "").trim()); send({ type: "import", stage: "lastfm-key-saved" }); },
   };
 
@@ -1667,7 +1697,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       clearTimeout(sessionsTimer);
       const settling = slots.filter((slot) => slot.turn).map((slot) => { slot.runtime.abort?.(); return slot.turn.settled; });
       signIn?.controller.abort();
-      closeImport();
+      if (writingImport) {
+        const finishing = () => hostPort?.postMessage?.({ type: "finishing-import" });
+        finishing();
+        const timer = setInterval(finishing, 1000);
+        try { await writingImport; } catch { /* The save handler reports the failure. */ } finally { clearInterval(timer); }
+      }
+      await closeImport();
       await Promise.race([Promise.allSettled(settling), new Promise((done) => setTimeout(done, 2000))]);
       await Promise.allSettled(exports);
       resolve({});

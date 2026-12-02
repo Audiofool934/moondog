@@ -167,6 +167,24 @@ test("bounded shutdown waits for forced exit and refuses a core that stays alive
   assert.equal(requests, 2);
 });
 
+test("quitting lets a confirmed import finish while its core is responsive", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const core = new EventEmitter();
+  let kills = 0;
+  core.postMessage = () => {};
+  core.kill = () => { kills++; return true; };
+  const shutdown = createCoreShutdown({ getCore: () => core, stopMusic() {}, timeoutMs: 5000 });
+  const stopped = shutdown();
+  for (let i = 0; i < 12; i++) {
+    t.mock.timers.tick(1000);
+    core.emit("message", { type: "finishing-import" });
+  }
+  assert.equal(kills, 0);
+  core.emit("exit");
+  await stopped;
+  assert.equal(core.listenerCount("message"), 0);
+});
+
 test("a failed download keeps the build offered, and another click tries again", async () => {
   const { autoUpdater, updates } = setup();
   await updates.check();

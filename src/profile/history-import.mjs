@@ -110,13 +110,19 @@ function literalPath(input) {
   return path.resolve(decoded);
 }
 
+// QQ and NetEase share text can contain a link after the playlist's name.
+export function isSharedPlaylistInput(input) {
+  return /https?:\/\//iu.test(input ?? "") && !String(input).startsWith("file:");
+}
+
 export async function prepareHistoryImport({ filePath, subjectId, provider: selectedProvider, capturedAt = new Date().toISOString(), fetchImpl, onProgress, signal } = {}) {
+  signal?.throwIfAborted();
   // Last.fm is read by username (or profile link) rather than from a file.
   if (selectedProvider === "lastfm") {
     return readLastfmHistory({ username: filePath, subjectId, capturedAt, onProgress, signal, ...(fetchImpl ? { fetchImpl } : {}) });
   }
-  if (/https?:\/\//iu.test(filePath ?? "") && !String(filePath).startsWith("file:")) {
-    return readPublicPlaylist({ input: filePath, subjectId, capturedAt, provider: selectedProvider, fetchImpl });
+  if (isSharedPlaylistInput(filePath)) {
+    return readPublicPlaylist({ input: filePath, subjectId, capturedAt, provider: selectedProvider, fetchImpl, signal });
   }
   const resolvedPath = literalPath(filePath);
   let file;
@@ -133,7 +139,7 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
   }
   if (!file.isFile()) fail("history_import_file_invalid", "Choose a regular music export file.");
   const extension = path.extname(resolvedPath).toLowerCase();
-  const options = { filePath: resolvedPath, subjectId, capturedAt };
+  const options = { filePath: resolvedPath, subjectId, capturedAt, onProgress };
   let zipMembers;
   if (extension === ".zip") {
     try { zipMembers = await listZipMembers(resolvedPath); }
@@ -186,7 +192,7 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
   let bundle;
   try {
     bundle = provider === "spotify"
-      ? await readSpotifyHistoryArchive({ archivePath: resolvedPath, subjectId, capturedAt }, zipMembers)
+      ? await readSpotifyHistoryArchive({ archivePath: resolvedPath, subjectId, capturedAt, onProgress }, zipMembers)
       : await readListenBrainzHistoryFile(options, jsonSource);
   } catch (error) {
     if (provider === "listenbrainz" && error.code === "listenbrainz_history_invalid") {

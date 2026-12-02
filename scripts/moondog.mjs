@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { randomUUID } from "node:crypto";
 import { createApplicationUpdater } from "../src/core/application-update.mjs";
 import { openInDefaultBrowser } from "../src/core/host.mjs";
 import { runUpdateCommand } from "../src/surfaces/cli/update-command.mjs";
@@ -45,11 +46,12 @@ import {
 } from "../src/integrations/spotify/settings.mjs";
 import { runSpotifyCommand } from "../src/surfaces/cli/spotify-command.mjs";
 import { runListenBrainzCommand } from "../src/surfaces/cli/listenbrainz-command.mjs";
-import { openListeningHistoryStore } from "../src/profile/listening-history-store.mjs";
+import { openListeningHistoryStore, readListeningImportSubject } from "../src/profile/listening-history-store.mjs";
 import { createMusicAppListening, projectMusicAppPlays } from "../src/integrations/apple-music/music-app-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../src/profile/music-import-bundle.mjs";
-import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../src/profile/history-import.mjs";
-import { persistAppleLibraryImport, refreshAppleLibraryImport } from "../src/profile/apple-library-import.mjs";
+import { commitSpotifyQuickImport, isSharedPlaylistInput, prepareHistoryImport, prepareSpotifyQuickImport } from "../src/profile/history-import.mjs";
+import { prepareLocalFileImport } from "../src/profile/local-file-import.mjs";
+import { refreshAppleLibraryImport } from "../src/profile/apple-library-import.mjs";
 import { IMPORT_GUIDE_URLS } from "../src/surfaces/cli/import-guides.mjs";
 import { readLastfmConfiguration, writeLastfmConfiguration } from "../src/integrations/lastfm/settings.mjs";
 import { runMoondogTui } from "../src/surfaces/cli/tui.mjs";
@@ -373,51 +375,38 @@ async function runListenBrainzSurface(options) {
 }
 
 async function prepareTuiHistoryImport(filePath, { recentPage, librarySnapshot, libraryUnavailable, provider, onProgress, signal } = {}) {
-  const historyStore = await openListeningHistoryStore();
-  try {
-    const appleSubjectId = await optionalAppleMusicSubjectId();
-    const subjectId = historyStore.localSubjectId({
-      ...(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {}),
-      create: true,
-    });
-    const prepared = recentPage ? prepareSpotifyQuickImport({ page: recentPage, librarySnapshot, libraryUnavailable, subjectId }) : await prepareHistoryImport({
-      filePath, subjectId, provider, capturedAt: new Date().toISOString(), onProgress, signal,
-    });
-    let closed = false;
-    let committed = false;
-    return {
-      provider: prepared.provider,
-      preview: prepared.preview,
-      async commit() {
-        if (closed || committed) throw new Error("That preview is gone. Open it again before importing.");
-        const options = { args: ["import-history", filePath], stdout: { write() {} }, subjectId };
-        // Commit the exact inspected bundle, even if the source file later changes.
-        const receipt = prepared.provider === "spotify-quick"
-          ? commitSpotifyQuickImport(historyStore, prepared)
-          : prepared.provider === "apple-music-library"
-          ? await persistAppleLibraryImport(prepared.bundle)
-          : prepared.provider === "spotify"
-          ? await runSpotifyCommand({
-              ...options, recentActivityStore: historyStore,
-              historyArchiveImporter: async () => prepared.bundle,
-            })
-          : prepared.provider === "listenbrainz" ? await runListenBrainzCommand({
-              ...options, historyStore,
-              historyFileImporter: async () => prepared.bundle,
-            }) : { ...historyStore.ingestImport(prepared.bundle), provider: prepared.provider };
-        committed = true;
-        return receipt;
-      },
-      close() {
-        if (closed) return;
-        closed = true;
-        historyStore.close();
-      },
-    };
-  } catch (error) {
-    historyStore.close();
-    throw error;
+  signal?.throwIfAborted();
+  const preferredSubjectId = await optionalAppleMusicSubjectId();
+  const subjectId = await readListeningImportSubject({ preferredSubjectId: preferredSubjectId ?? undefined }) ?? randomUUID();
+  signal?.throwIfAborted();
+  if (!recentPage && provider !== "lastfm" && !isSharedPlaylistInput(filePath)) {
+    return prepareLocalFileImport({ filePath, subjectId, provider, capturedAt: new Date().toISOString(), onProgress, signal });
   }
+  const prepared = recentPage
+    ? prepareSpotifyQuickImport({ page: recentPage, librarySnapshot, libraryUnavailable, subjectId })
+    : await prepareHistoryImport({ filePath, subjectId, provider, onProgress, signal });
+  let closed = false;
+  let committing = false;
+  return {
+    provider: prepared.provider,
+    preview: prepared.preview,
+    async commit() {
+      if (closed || committing) throw new Error("That preview is gone. Open it again before importing.");
+      committing = true;
+      let store;
+      try {
+        store = await openListeningHistoryStore();
+        const receipt = recentPage ? commitSpotifyQuickImport(store, prepared)
+          : { ...store.ingestImport(prepared.bundle), provider: prepared.provider };
+        closed = true;
+        return receipt;
+      } finally {
+        store?.close();
+        committing = false;
+      }
+    },
+    close() { closed = true; },
+  };
 }
 
 async function openImportHelp(destination) {
@@ -1225,18 +1214,18 @@ async function main() {
       checkUpdates: options => updater.startupCheck(options),
       runUpdate: (args, options) => runUpdateCommand({ args, updater, deferInstall: true, ...options }),
       prepareImport: prepareTuiHistoryImport,
-      prepareRecentImport: async ({ onProgress } = {}) => {
-        const recentPage = await runSpotifySurface({ args: ["recent", "--limit", "50"], stdout: { write() {} } });
+      prepareRecentImport: async ({ onProgress, signal } = {}) => {
+        const recentPage = await runSpotifySurface({ args: ["recent", "--limit", "50"], stdout: { write() {} }, signal });
         let librarySnapshot = null;
         let libraryUnavailable = null;
         try {
-          librarySnapshot = await runSpotifySurface({ args: ["library"], stdout: { write() {} }, onProgress });
+          librarySnapshot = await runSpotifySurface({ args: ["library"], stdout: { write() {} }, onProgress, signal });
         } catch (error) {
           // An older recent-plays-only sign-in can still import recent plays.
           if (error?.code !== "spotify_scope_insufficient") throw error;
           libraryUnavailable = "missing_permission";
         }
-        return prepareTuiHistoryImport(undefined, { recentPage, librarySnapshot, libraryUnavailable });
+        return prepareTuiHistoryImport(undefined, { recentPage, librarySnapshot, libraryUnavailable, signal });
       },
       openImportHelp,
       // Local generation: what the room shows and the switch the listener turns, in Settings or with /generation.

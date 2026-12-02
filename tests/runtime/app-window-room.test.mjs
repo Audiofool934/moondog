@@ -110,7 +110,7 @@ async function openRoom(extras = {}) {
     },
     ...extras.services,
   }, {
-    port,
+    port, hostPort: extras.hostPort,
     send: (message) => { messages.push(message); },
     quit: quit.signal,
     focus,
@@ -1079,4 +1079,88 @@ test("transport presses reach NetEase one at a time, and the window's stop ends 
     mock.timers.reset();
     await harness.stop();
   }
+});
+
+test("a new desktop file or Stop retires the preview and only a current Add can save", async t => {
+  const reads = [], closed = [], commits = [];
+  const job = name => ({ preview: { fileName: name, listeningEvents: 1, tracks: 1 },
+    close() { closed.push(name); }, async commit() { commits.push(name); return { inserted_events: 1 }; } });
+  const room = await openRoom({ services: { prepareImport(name, controls) {
+    const task = Promise.withResolvers(); reads.push({ name, controls, ...task }); return task.promise;
+  } } });
+  t.after(() => room.stop());
+  const first = room.post({ type: "import-file", path: "A.zip" });
+  const staleRequest = room.messages.findLast(m => m.stage === "reading").request;
+  const second = room.post({ type: "import-file", path: "B.zip" });
+  assert.equal(reads[0].controls.signal.aborted, true);
+  const currentRequest = room.messages.findLast(m => m.stage === "reading").request;
+  await room.post({ type: "import-cancel", request: staleRequest });
+  reads[0].controls.onProgress({ stage: "files", count: 8, total: 9 });
+  reads[1].controls.onProgress({ stage: "files", count: 1, total: 2 });
+  reads[1].resolve(job("B.zip")); await second;
+  reads[0].resolve(job("A.zip")); await first;
+  assert.deepEqual(closed, ["A.zip"]);
+  assert.deepEqual(room.messages.filter(m => m.stage === "progress").map(m => [m.count,m.total,m.step]), [[1,2,"files"]]);
+  assert.deepEqual(room.messages.filter(m => m.stage === "preview").map(m => m.preview.paragraphs[1]), ["B.zip"]);
+  await room.post({ type: "import-commit", request: staleRequest });
+  assert.deepEqual(commits, []);
+  await room.post({ type: "import-commit", request: currentRequest });
+  assert.deepEqual(commits, ["B.zip"]);
+  const third = room.post({ type: "import-file", path: "A.zip" });
+  await room.post({ type: "import-cancel" });
+  assert.equal(reads[2].controls.signal.aborted, true);
+  assert.equal(room.messages.findLast(m => m.type === "import").stage, "cancelled");
+  const last = room.post({ type: "import-file", path: "B.zip" });
+  reads[2].reject(new Error("old read failed")); await third;
+  assert.equal(room.messages.findLast(m => m.type === "import").stage, "reading");
+  reads[3].resolve(job("B.zip")); await last;
+  assert.deepEqual(commits, ["B.zip"]);
+});
+
+test("desktop Stop, a new file, and quitting all leave a confirmed save and worker close intact", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const hostMessages = [];
+  const hostPort = { on() {}, off() {}, postMessage(message) { hostMessages.push(message); } };
+  const saving = Promise.withResolvers(), closing = Promise.withResolvers();
+  let started = 0, closes = 0, returned = false, reads = 0;
+  const room = await openRoom({ hostPort, services: { prepareImport() { reads++; return { preview: { fileName: "B.zip", listeningEvents: 1 },
+    commit() { started++; return saving.promise; }, close() { closes++; return closing.promise; } }; } } });
+  try {
+    await room.post({ type: "import-file", path: "B.zip" });
+    const commit = room.post({ type: "import-commit" });
+    await room.post({ type: "import-cancel" });
+    await room.post({ type: "import-file", path: "A.zip" });
+    const stopped = room.stop().then(() => { returned = true; });
+    await tick();
+    assert.deepEqual([started, reads, closes, returned], [1, 1, 0, false]);
+    assert.deepEqual(hostMessages, [{ type: "finishing-import" }]);
+    t.mock.timers.tick(1000);
+    assert.deepEqual(hostMessages, [{ type: "finishing-import" }, { type: "finishing-import" }]);
+    saving.resolve({ inserted_events: 1 }); await tick();
+    assert.deepEqual([closes, returned], [1,false]);
+    closing.resolve(); await Promise.all([commit, stopped]);
+    assert.equal(returned, true);
+    t.mock.timers.tick(2000);
+    assert.equal(hostMessages.length, 2);
+  } finally { saving.resolve({ inserted_events: 1 }); closing.resolve(); await room.stop(); }
+});
+
+test("a stalled profile refresh after the write cannot prolong desktop shutdown", async () => {
+  const refreshed = Promise.withResolvers(), entered = Promise.withResolvers(), messages = [];
+  const hostPort = { on() {}, off() {}, postMessage(message) { messages.push(message); } };
+  const room = await openRoom({ hostPort, services: {
+    prepareImport: async () => ({ preview: { fileName: "B.zip", listeningEvents: 1 },
+      commit: async () => ({ inserted_events: 1 }), close() {} }),
+    refreshImportedData: () => { entered.resolve(); return refreshed.promise; },
+  } });
+  try {
+    await room.post({ type: "import-file", path: "B.zip" });
+    const committed = room.post({ type: "import-commit" });
+    await entered.promise;
+    await room.stop();
+    assert.deepEqual(messages, []);
+    refreshed.resolve();
+    await committed;
+    assert.equal(room.messages.some(message => message.type === "import" && message.stage === "done"), false);
+  } finally { refreshed.resolve(); await room.stop(); }
 });

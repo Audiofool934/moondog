@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveMoondogStateDirectory } from "../core/state-directory.mjs";
@@ -917,6 +917,42 @@ function preserveExtendedHistoryMatches(bundle, retainedMatch) {
   }));
 }
 
+const localSubjectSources = ["listening_events", "import_batches", "profile_import_batches", "spotify_profile_evidence", "taste_events"];
+
+function resolveLocalMusicSubject(database, { preferredSubjectId, create = false, register = false, availableTables } = {}) {
+  if (preferredSubjectId !== undefined && !isUuid(preferredSubjectId)) {
+    throw new TypeError("A valid preferred local music subject is required");
+  }
+  if (typeof create !== "boolean") throw new TypeError("Local music subject creation flag is invalid");
+  const preferred = preferredSubjectId?.toLowerCase() ?? null;
+  if (!database) return preferred;
+
+  const hasTable = name => !availableTables || availableTables.has(name);
+  const registered = hasTable("local_music_subject")
+    ? database.prepare("SELECT subject_id FROM local_music_subject WHERE singleton = 1").get()?.subject_id
+    : undefined;
+  let stored;
+  if (registered !== undefined) {
+    if (!isUuid(registered)) throw new Error("The local music subject registry is invalid");
+    stored = registered.toLowerCase();
+  } else {
+    const sources = localSubjectSources.filter(hasTable);
+    const select = sources.map(name => `SELECT DISTINCT subject_id FROM ${name}`).join(" UNION ");
+    const observed = select ? database.prepare(select).all().map(row => row.subject_id?.toLowerCase()) : [];
+    if (observed.some(id => !isUuid(id))) throw new Error("Stored listening history contains an invalid subject");
+    if (observed.length > 1) throw new Error("Stored listening history contains multiple local music subjects");
+    stored = observed[0];
+  }
+  if (preferred && stored && preferred !== stored) {
+    throw new Error("The trusted Apple and local listening-history subjects do not match");
+  }
+  const resolved = stored ?? preferred ?? (create ? randomUUID() : null);
+  if (register && registered === undefined && resolved) {
+    database.prepare("INSERT INTO local_music_subject (singleton, subject_id) VALUES (1, ?)").run(resolved);
+  }
+  return resolved;
+}
+
 export class ListeningHistoryStore {
   #database;
   #closed = false;
@@ -945,70 +981,7 @@ export class ListeningHistoryStore {
 
   localSubjectId({ preferredSubjectId, create = false } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
-    if (preferredSubjectId !== undefined && !isUuid(preferredSubjectId)) {
-      throw new TypeError("A valid preferred local music subject is required");
-    }
-    if (typeof create !== "boolean") {
-      throw new TypeError("Local music subject creation flag is invalid");
-    }
-    const preferred = preferredSubjectId?.toLowerCase() ?? null;
-    const registered = this.#database
-      .prepare(
-        "SELECT subject_id FROM local_music_subject WHERE singleton = 1",
-      )
-      .get()?.subject_id;
-    if (registered !== undefined) {
-      if (!isUuid(registered)) {
-        throw new Error("The local music subject registry is invalid");
-      }
-      const normalized = registered.toLowerCase();
-      if (preferred && preferred !== normalized) {
-        throw new Error(
-          "The trusted Apple and local listening-history subjects do not match",
-        );
-      }
-      return normalized;
-    }
-
-    const observed = this.#database
-      .prepare(
-        `SELECT subject_id FROM (
-          SELECT subject_id FROM listening_events
-          UNION
-          SELECT subject_id FROM import_batches
-          UNION
-          SELECT subject_id FROM profile_import_batches
-          UNION
-          SELECT subject_id FROM spotify_profile_evidence
-          UNION
-          SELECT subject_id FROM taste_events
-        )
-        ORDER BY subject_id`,
-      )
-      .all()
-      .map((row) => row.subject_id?.toLowerCase());
-    if (observed.some((subjectId) => !isUuid(subjectId))) {
-      throw new Error("Stored listening history contains an invalid subject");
-    }
-    if (observed.length > 1) {
-      throw new Error(
-        "Stored listening history contains multiple local music subjects",
-      );
-    }
-    const inherited = observed[0] ?? null;
-    if (preferred && inherited && preferred !== inherited) {
-      throw new Error(
-        "The trusted Apple and local listening-history subjects do not match",
-      );
-    }
-    const resolved = inherited ?? preferred ?? (create ? randomUUID() : null);
-    if (!resolved) return null;
-    this.#database
-      .prepare(
-        "INSERT INTO local_music_subject (singleton, subject_id) VALUES (1, ?)",
-      )
-      .run(resolved);
-    return resolved;
+    return resolveLocalMusicSubject(this.#database, { preferredSubjectId, create, register: true });
   }
 
   subjectDataStatus({ subjectId } = {}) {
@@ -2927,14 +2900,7 @@ function recordEarlierImportReceipts(database, batchId) {
     WHERE ${missing} ORDER BY b.imported_at, b.rowid`).run(...parameters);
 }
 
-async function initializeListeningHistoryDatabase(
-  database,
-  { journalMode, filePath = null },
-) {
-  database.exec("PRAGMA busy_timeout = 5000");
-  database.exec(`PRAGMA journal_mode = ${journalMode}`);
-  database.exec("PRAGMA foreign_keys = ON");
-  database.exec("PRAGMA trusted_schema = OFF");
+function listeningSchemaVersion(database) {
   const currentVersion = database.prepare("PRAGMA user_version").get()
     .user_version;
   if (
@@ -2944,6 +2910,18 @@ async function initializeListeningHistoryDatabase(
   ) {
     throw new Error("Listening history database schema is incompatible");
   }
+  return currentVersion;
+}
+
+async function initializeListeningHistoryDatabase(
+  database,
+  { journalMode, filePath = null },
+) {
+  database.exec("PRAGMA busy_timeout = 5000");
+  database.exec(`PRAGMA journal_mode = ${journalMode}`);
+  database.exec("PRAGMA foreign_keys = ON");
+  database.exec("PRAGMA trusted_schema = OFF");
+  const currentVersion = listeningSchemaVersion(database);
   const recordsGaps = database.prepare(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'listening_coverage_gaps'",
   ).get();
@@ -2975,24 +2953,43 @@ export async function openEphemeralListeningHistoryStore() {
   }
 }
 
-export async function openListeningHistoryStore({
-  databasePath = defaultListeningHistoryPath,
-  environment = process.env,
-} = {}) {
-  const resolvedPath =
-    databasePath === defaultListeningHistoryPath
-      ? resolveListeningHistoryPath(environment)
-      : databasePath;
-  const parent = path.dirname(path.resolve(resolvedPath));
+function listeningDatabasePath({ databasePath = defaultListeningHistoryPath, environment = process.env } = {}) {
+  return path.resolve(databasePath === defaultListeningHistoryPath ? resolveListeningHistoryPath(environment) : databasePath);
+}
+
+export async function readListeningImportSubject({ preferredSubjectId, ...options } = {}) {
+  const filePath = listeningDatabasePath(options);
+  try {
+    await stat(filePath);
+  } catch (error) {
+    if (error.code === "ENOENT") return resolveLocalMusicSubject(null, { preferredSubjectId });
+    throw error;
+  }
+  const DatabaseSync = await databaseConstructor();
+  const database = new DatabaseSync(filePath, { readOnly: true });
+  try {
+    // Use normal SQLite locking so a commit in a live WAL is visible.
+    database.exec("PRAGMA trusted_schema = OFF; BEGIN");
+    listeningSchemaVersion(database);
+    const availableTables = new Set(database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(row => row.name));
+    return resolveLocalMusicSubject(database, { preferredSubjectId, availableTables });
+  } finally {
+    database.close();
+  }
+}
+
+export async function openListeningHistoryStore(options = {}) {
+  const resolvedPath = listeningDatabasePath(options);
+  const parent = path.dirname(resolvedPath);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") await chmod(parent, 0o700);
 
   const DatabaseSync = await databaseConstructor();
-  const database = new DatabaseSync(path.resolve(resolvedPath));
+  const database = new DatabaseSync(resolvedPath);
   try {
     await initializeListeningHistoryDatabase(database, {
       journalMode: "WAL",
-      filePath: path.resolve(resolvedPath),
+      filePath: resolvedPath,
     });
     return new ListeningHistoryStore(database);
   } catch (error) {

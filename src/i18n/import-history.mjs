@@ -1,6 +1,7 @@
 // Shared native and terminal labels for import receipts. The desktop can load this catalog on its own.
 const messages = {
   "en": {
+    filesRead: "ZIP files read",
     quickLibrary: "Spotify library and recent plays",
     quickRecent: "Spotify recent listening",
     readAt: "Source read",
@@ -35,6 +36,7 @@ const messages = {
     hint: "/sources shows your import history.",
   },
   "es": {
+    filesRead: "Archivos leídos del ZIP",
     quickLibrary: "Biblioteca y reproducciones recientes de Spotify",
     quickRecent: "Escuchas recientes de Spotify",
     readAt: "Consulta de la fuente",
@@ -69,6 +71,7 @@ const messages = {
     hint: "/sources muestra tu historial de importaciones.",
   },
   "ja": {
+    filesRead: "ZIP 内の読み込み済みファイル",
     quickLibrary: "Spotify ライブラリと最近の再生",
     quickRecent: "Spotify の最近の再生",
     readAt: "取得日",
@@ -103,6 +106,7 @@ const messages = {
     hint: "/sources でインポート履歴を確認できます。",
   },
   "pt": {
+    filesRead: "Arquivos lidos no ZIP",
     quickLibrary: "Biblioteca e reproduções recentes do Spotify",
     quickRecent: "Escutas recentes do Spotify",
     readAt: "Consulta à fonte",
@@ -137,6 +141,7 @@ const messages = {
     hint: "/sources mostra o histórico de importações.",
   },
   "zh": {
+    filesRead: "已读取的 ZIP 内文件",
     quickLibrary: "Spotify 资料库与最近播放",
     quickRecent: "Spotify 最近收听记录",
     readAt: "数据读取日期",
@@ -171,6 +176,7 @@ const messages = {
     hint: "输入 /sources 查看导入记录。",
   },
   "zh-Hant": {
+    filesRead: "已讀取的 ZIP 內檔案",
     quickLibrary: "Spotify 資料庫與最近播放",
     quickRecent: "Spotify 最近聆聽紀錄",
     readAt: "資料讀取日期",
@@ -205,6 +211,7 @@ const messages = {
     hint: "輸入 /sources 查看匯入紀錄。",
   },
   "ko": {
+    filesRead: "ZIP에서 읽은 파일",
     quickLibrary: "Spotify 보관함 및 최근 재생",
     quickRecent: "Spotify 최근 청취 기록",
     readAt: "자료 조회일",
@@ -239,6 +246,7 @@ const messages = {
     hint: "/sources로 가져오기 기록을 확인할 수 있습니다.",
   },
   "fr": {
+    filesRead: "Fichiers lus dans le ZIP",
     quickLibrary: "Bibliothèque et écoutes récentes de Spotify",
     quickRecent: "Écoutes récentes de Spotify",
     readAt: "Consultation de la source",
@@ -273,6 +281,7 @@ const messages = {
     hint: "/sources affiche votre historique des imports.",
   },
   "de": {
+    filesRead: "Gelesene Dateien im ZIP-Archiv",
     quickLibrary: "Spotify-Mediathek und kürzliche Wiedergaben",
     quickRecent: "Kürzlicher Spotify-Hörverlauf",
     readAt: "Quelle abgerufen",
@@ -307,6 +316,7 @@ const messages = {
     hint: "/sources zeigt deinen Importverlauf.",
   },
   "it": {
+    filesRead: "File letti nello ZIP",
     quickLibrary: "Libreria e ascolti recenti di Spotify",
     quickRecent: "Ascolti recenti di Spotify",
     readAt: "Fonte consultata",

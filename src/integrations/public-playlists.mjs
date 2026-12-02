@@ -130,8 +130,8 @@ export async function fetchPublicPlaylist({ input, provider, fetchImpl = fetch, 
   return { provider: identity.provider, id: identity.id, url: url.href, name, total, rows, skipped: songs.length - rows.length, ...(cover ? { cover } : {}) };
 }
 
-export async function readPublicPlaylist({ input, subjectId, capturedAt, provider, fetchImpl = fetch }) {
-  const { provider: source, id, name, total, rows, skipped } = await fetchPublicPlaylist({ input, provider, fetchImpl });
+export async function readPublicPlaylist({ input, subjectId, capturedAt, provider, fetchImpl = fetch, signal }) {
+  const { provider: source, id, name, total, rows, skipped } = await fetchPublicPlaylist({ input, provider, fetchImpl, signal });
   const bytes = Buffer.from(JSON.stringify({ provider: source, id, name, rows }));
   const prepared = prepareMusicBundle({ provider: source, subjectId, capturedAt, rows,
     digest: musicHash(bytes), size: bytes.length, members: ["public-playlist.json"], fileName: name, skipped,

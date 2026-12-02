@@ -8,7 +8,7 @@ export function createCoreShutdown({ getCore, stopMusic, timeoutMs = 5000 }) {
     const running = getCore();
     if (!running) return Promise.resolve();
     pending = new Promise((resolve, reject) => {
-      let killTimer;
+      let timer, killTimer;
       let settled = false;
       const done = (error) => {
         if (settled) return;
@@ -16,17 +16,26 @@ export function createCoreShutdown({ getCore, stopMusic, timeoutMs = 5000 }) {
         clearTimeout(timer);
         clearTimeout(killTimer);
         running.removeListener("exit", exited);
+        running.removeListener("message", progress);
         if (error) reject(error); else resolve();
       };
       const exited = () => done();
-      const timer = setTimeout(() => {
+      const progress = (message) => {
+        if (message?.type === "finishing-import" && !killTimer) {
+          clearTimeout(timer);
+          timer = setTimeout(stopStalledCore, timeoutMs);
+        }
+      };
+      const stopStalledCore = () => {
         // The existing quit path bounds a stalled core. Still wait for its exit;
         // an installer must never run alongside the process we asked to stop.
         try {
           if (running.kill() === false) return done(new Error("The previous core could not be stopped."));
           if (!settled) killTimer = setTimeout(() => done(new Error("The previous core has not exited.")), timeoutMs);
         } catch (error) { done(error); }
-      }, timeoutMs);
+      };
+      timer = setTimeout(stopStalledCore, timeoutMs);
+      running.on("message", progress);
       running.once("exit", exited);
       try { running.postMessage({ type: "quit" }); } catch (error) { done(error); }
     }).catch((error) => { pending = null; throw error; });

@@ -97,7 +97,7 @@ async function boundedFile(filePath) {
   } finally { await file.close(); }
 }
 
-export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt }, jsonSource) {
+export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt, onProgress }, jsonSource) {
   const bytes = jsonSource?.bytes ?? await boundedFile(filePath);
   const sources = [];
   if (/\.zip$/iu.test(filePath)) {
@@ -119,6 +119,7 @@ export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt 
         total += content.length;
         if (total > maximumBytes) throw new Error("Unpacked music data exceeds 256 MB. Import the extracted files separately.");
         sources.push({ name: `${musicHash(name).slice(0, 12)}-${path.basename(name)}`, content });
+        onProgress?.({ stage: "files", count: sources.length, total: selected.length });
       }
     } finally { zip.close(); }
   } else {
@@ -129,8 +130,9 @@ export async function readYouTubeMusicTakeout({ filePath, subjectId, capturedAt 
   const rows = [];
   for (const source of sources) {
     const parsed = readRows(source.text ?? new TextDecoder("utf-8", { fatal: true }).decode(source.content), source.name, capturedAt);
-    rows.push(...parsed.rows); skipped += parsed.skipped;
-    if (rows.length > maximumRecords) throw new Error("Import up to 100,000 music records at a time. Import the extracted files separately.");
+    if (rows.length + parsed.rows.length > maximumRecords) throw new Error("Import up to 100,000 music records at a time. Import the extracted files separately.");
+    for (const row of parsed.rows) rows.push(row);
+    skipped += parsed.skipped;
   }
   const prepared = prepareMusicBundle({ provider: "youtube_music", subjectId, capturedAt, rows,
     digest: musicHash(bytes), size: bytes.length, members: sources.map((source) => source.name), skipped,

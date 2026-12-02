@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { openZipArchive } from "../../importers/zip-reader.mjs";
@@ -408,12 +407,6 @@ export function projectSpotifyExtendedStreamingHistory({
   };
 }
 
-async function sha256File(filePath) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return hash.digest("hex");
-}
-
 async function openArchive(archivePath) {
   try {
     return await openZipArchive(archivePath);
@@ -457,6 +450,7 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   archivePath,
   subjectId,
   capturedAt = new Date().toISOString(),
+  onProgress,
 } = {}) {
   if (typeof archivePath !== "string" || !archivePath.trim()) {
     fail("A Spotify Extended History ZIP path is required.");
@@ -486,11 +480,12 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   // One open archive serves the listing and every member, and is closed even when a check fails.
   const archive = await openArchive(resolvedPath);
   let members;
+  let archiveSha256;
   const records = [];
   try {
     members = selectedHistoryMembers(archive.names);
     let totalJsonBytes = 0;
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
       const jsonText = await zipText(archive, SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumMemberBytes, member.name);
       totalJsonBytes += Buffer.byteLength(jsonText, "utf8");
       if (
@@ -511,11 +506,13 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
           `Spotify Extended History file ${member.basename} is not an array.`,
         );
       }
-      records.push(...parsed);
-      if (records.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
+      if (records.length + parsed.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
         fail("Spotify Extended History contains too many records.");
       }
+      for (const record of parsed) records.push(record);
+      onProgress?.({ stage: "files", count: index + 1, total: members.length });
     }
+    archiveSha256 = await archive.digest(file);
   } finally {
     archive.close();
   }
@@ -523,7 +520,7 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   return projectSpotifyExtendedStreamingHistory({
     subjectId,
     records,
-    archiveSha256: await sha256File(resolvedPath),
+    archiveSha256,
     archiveSizeBytes: file.size,
     memberNames: members.map(({ basename }) => basename),
     capturedAt,

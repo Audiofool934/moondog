@@ -312,6 +312,8 @@ export async function runMoondogTui({
   let importPage = "start";
   let importReturnHome = false;
   let preparedImport = null;
+  let fileController = null;
+  let importSave = null;
   let importNeedsRefresh = false;
   let importOrigin = "file";
   let importProvider = null;
@@ -1379,11 +1381,13 @@ export async function runMoondogTui({
     homeMotion = null;
     localCommandController?.abort();
     importAuthController?.abort();
+    fileController?.abort();
     lastfmController?.abort();
     lyricController?.abort();
     updateCheckController.abort();
-    preparedImport?.close?.();
-    preparedImport = null;
+    const importClosed = importSave
+      ? importSave.catch(() => {}).then(discardPreparedImport)
+      : discardPreparedImport();
     removeLifecycleListeners();
     try {
       if (startAttempted) tui.stop();
@@ -1396,7 +1400,7 @@ export async function runMoondogTui({
       } catch {}
       throw error;
     } finally {
-      resolveStopped();
+      resolveStopped(importClosed);
     }
   };
 
@@ -2019,10 +2023,11 @@ export async function runMoondogTui({
     }
   };
 
-  const discardPreparedImport = () => {
-    preparedImport?.close?.();
+  function discardPreparedImport() {
+    const pending = preparedImport;
     preparedImport = null;
-  };
+    return pending?.close?.();
+  }
 
   const setImportPage = (page, details = {}) => {
     importPage = page;
@@ -2045,13 +2050,27 @@ export async function runMoondogTui({
     importOrigin = "file";
     const view = importView;
     view.setPath(filePath);
+    const controller = new AbortController();
+    fileController = controller;
+    const { signal } = controller;
+    const stopped = Promise.withResolvers();
+    signal.addEventListener("abort", () => stopped.resolve(null), { once: true });
     setBusy(true);
-    setImportPage("working", { message: tr("Reading your file...") });
+    setImportPage("working", { message: tr("Reading your file..."), cancellable: true });
     setFooter(tr("Reading the file. Nothing is added until you say so."));
     try {
       if (typeof prepareImport !== "function") throw new Error(tr("Reading files isn't available when Moondog is started this way."));
-      const prepared = await prepareImport(filePath, { provider: importProvider });
-      if (cleanedUp || importView !== view) { prepared.close?.(); return; }
+      const onProgress = ({ stage, count, total }) => {
+        if (cleanedUp || importView !== view || signal.aborted || stage !== "files" || !total) return;
+        setImportPage("working", { message: `${importHistoryStrings(tr.locale).filesRead} · ${tr.number(count)}/${tr.number(total)}`, cancellable: true });
+      };
+      const reading = Promise.resolve(prepareImport(filePath, { provider: importProvider, signal, onProgress })).then(prepared => {
+        if (signal.aborted || cleanedUp || importView !== view) { prepared.close?.(); return null; }
+        return prepared;
+      });
+      const prepared = await Promise.race([reading, stopped.promise]);
+      if (!prepared) return;
+      if (signal.aborted) { await prepared.close?.(); return; }
       if (!importProvider) {
         importProvider = prepared.preview.kind === "library" ? "apple" : prepared.provider === "listenbrainz" ? "other" : ["youtube_music", "qq_music", "netease"].includes(prepared.provider) ? prepared.provider : "spotify";
         importFileReturn = { apple: "appleQuick", other: "other", youtube_music: "youtube_music", qq_music: "qq_music", netease: "netease" }[importProvider] ?? "spotifyHistory";
@@ -2060,13 +2079,17 @@ export async function runMoondogTui({
       setImportPage("preview", { preview: prepared.preview });
       setFooter(tr("Here's what's inside. Nothing is added until you import it."), success);
     } catch (error) {
-      if (!cleanedUp && importView === view) {
+      if (!cleanedUp && importView === view && !signal.aborted) {
         setImportPage("file", { error: sanitizeTerminalText(error.message) });
         setFooter(tr("Nothing imported. Your path is still there to fix."), warning);
       }
     } finally {
+      if (fileController === controller) fileController = null;
       setBusy(false);
-      if (!cleanedUp && importView === view) tui.setFocus(view);
+      if (!cleanedUp && importView === view) {
+        if (signal.aborted) { setImportPage("file"); setFooter(tr("Stopped. Nothing imported.")); }
+        tui.setFocus(view);
+      }
     }
   };
 
@@ -2239,10 +2262,14 @@ export async function runMoondogTui({
     setImportPage("working", { message: tr("Adding it to your profile...") });
     setFooter(tr("Saving your history on this machine..."));
     try {
-      const receipt = await pending.commit();
+      importSave = (async () => {
+        const receipt = await pending.commit();
+        await discardPreparedImport();
+        return receipt;
+      })();
+      const receipt = await importSave;
       saved = true;
       importNeedsRefresh = receipt;
-      discardPreparedImport();
       if (cleanedUp) return;
       // Keep the durable result visible even if refreshing the runtime later fails.
       addMoondogMessage([
@@ -2277,6 +2304,7 @@ export async function runMoondogTui({
       }
     } finally {
       setBusy(false);
+      importSave = null;
       if (!cleanedUp) tui.setFocus(importView === view ? view : profileView ?? editor);
     }
   };
@@ -3371,7 +3399,10 @@ export async function runMoondogTui({
     if (importView) {
       if (busy) {
         if (importPage === "signin" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) importAuthController?.abort();
-        if (importPage === "working" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) lastfmController?.abort();
+        if (importPage === "working" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) {
+          fileController?.abort();
+          lastfmController?.abort();
+        }
         return { consume: true };
       }
       if (matchesKey(data, "ctrl+c")) {

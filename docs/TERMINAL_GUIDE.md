@@ -446,6 +446,8 @@ Keep the generated ZIP under the ignored `outputs/` directory rather than adding
 Start with `/import`, or choose **Import your music** from the home screen.
 Choose **Spotify**, **Apple Music**, **YouTube Music**, **Last.fm**, **QQ Music** or **NetEase Music** first.
 The guide explains the available quick-start and past-history routes for that service.
+While a file opens, press Esc to stop reading and choose another file.
+Moondog saves the listening data when you confirm the preview.
 All imports work without a model and open the cumulative Profile after confirmation.
 Other existing sources remain available under **Other sources**.
 

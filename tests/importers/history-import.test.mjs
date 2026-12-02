@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { promisify } from "node:util";
 import test from "node:test";
 
 import { createFictionalSpotifyHistoryArchive } from "../../src/demo/fictional-spotify-history.mjs";
+import { openZipArchive } from "../../src/importers/zip-reader.mjs";
 import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { persistAppleLibraryImport, refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
@@ -26,6 +28,36 @@ async function fixture(t) {
   return { root, zip };
 }
 const prepare = (filePath) => prepareHistoryImport({ filePath, subjectId, capturedAt });
+
+test("Spotify rejects a ZIP changed while its music files are being inspected", async t => {
+  const { zip } = await fixture(t);
+  const progress = [];
+  await assert.rejects(prepareHistoryImport({
+    filePath: zip, subjectId, capturedAt,
+    onProgress(step) {
+      progress.push(step);
+      if (step.count === step.total) appendFileSync(zip, "changed");
+    },
+  }), { code: "history_import_zip_changed", message: /ZIP changed/u });
+  assert.deepEqual(progress, [1, 2, 3, 4].map(count => ({ stage: "files", count, total: 4 })));
+});
+
+test("a single large Spotify member can contain over 150,000 records", async t => {
+  const { root, zip } = await fixture(t);
+  const source = await openZipArchive(zip);
+  let name, song;
+  try {
+    name = source.names.find(member => member.endsWith(".json"));
+    [song] = JSON.parse(await source.read(name, 64 * 1024 * 1024));
+  } finally { source.close(); }
+  await mkdir(path.join(root, path.dirname(name)), { recursive: true });
+  const records = Array(150_000).fill({ spotify_track_uri: null });
+  records.push(song);
+  await writeFile(path.join(root, name), JSON.stringify(records));
+  const large = path.join(root, "large.zip");
+  await exec("zip", ["-q", large, name], { cwd: root });
+  assert.equal((await prepare(large)).preview.listeningEvents, 1);
+});
 
 test("a Spotify download named takeout.zip previews Spotify and a cross-service ZIP needs separate exports", async t => {
   const { root, zip } = await fixture(t);
@@ -254,7 +286,9 @@ test("Spotify Account Data distinguishes listening dates from saved-library evid
   }));
   const zip = path.join(root, "account.zip");
   await exec("/usr/bin/zip", ["-q", "-r", zip, "Spotify Account Data"], { cwd: root });
-  const result = await prepare(zip);
+  const progress = [];
+  const result = await prepareHistoryImport({ filePath: zip, subjectId, capturedAt, onProgress: step => progress.push(step) });
+  assert.deepEqual(progress, [1, 2].map(count => ({ stage: "files", count, total: 2 })));
   assert.equal(result.preview.sourceLabel, "Spotify Account Data");
   assert.equal(result.preview.dataScope, "past_year_account_data");
   assert.equal(result.preview.listeningEvents, 1);

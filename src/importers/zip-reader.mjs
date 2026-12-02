@@ -1,5 +1,8 @@
 // Read ZIP members in process on every desktop platform. Nothing is extracted to disk.
 import { crc32 } from "node:zlib";
+import { createHash } from "node:crypto";
+import { open, close, createReadStream, fstat } from "node:fs";
+import { promisify } from "node:util";
 import yauzl from "yauzl";
 
 /**
@@ -9,7 +12,15 @@ import yauzl from "yauzl";
 export async function openZipArchive(source, maximumNameBytes = 1024 * 1024) {
   // The archive stays open after its entries are listed, so members can be read in any order.
   const options = { strictFileNames: true, validateEntrySizes: true, autoClose: false };
-  const zip = Buffer.isBuffer(source) ? await yauzl.fromBufferPromise(source, options) : await yauzl.openPromise(source, options);
+  // The file descriptor stays with the ZIP until close(), including while hashing the inspected bytes.
+  const fd = Buffer.isBuffer(source) ? null : await promisify(open)(source, "r");
+  let zip;
+  try {
+    zip = fd === null ? await yauzl.fromBufferPromise(source, options) : await yauzl.fromFdPromise(fd, options);
+  } catch (error) {
+    if (fd !== null) await promisify(close)(fd);
+    throw error;
+  }
   const names = [];
   const entries = new Map();
   try {
@@ -46,7 +57,18 @@ export async function openZipArchive(source, maximumNameBytes = 1024 * 1024) {
     return Buffer.concat(chunks, bytes);
   }
 
-  return { names, read, close: () => zip.close() };
+  async function digest(expectedFile) {
+    const hash = createHash("sha256");
+    if (fd === null) return hash.update(source).digest("hex");
+    for await (const chunk of createReadStream(null, { fd, start: 0, end: expectedFile.size - 1, autoClose: false })) hash.update(chunk);
+    const actual = await promisify(fstat)(fd);
+    if (["dev", "ino", "size", "mtimeMs", "ctimeMs"].some(key => actual[key] !== expectedFile[key])) {
+      throw Object.assign(new Error("The ZIP changed while it was being read. Open it again to preview it."), { code: "history_import_zip_changed" });
+    }
+    return hash.digest("hex");
+  }
+
+  return { names, read, digest, close: () => zip.close() };
 }
 
 export async function listZipMembers(source, maximumBytes = 1024 * 1024) {

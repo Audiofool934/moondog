@@ -133,8 +133,8 @@ No listening records are added until the listener chooses **Import into my profi
 The host commits the same parsed bundle that was inspected, without reading a changed source file again.
 
 The process names the actual reading, saving, and profile-refresh stages without invented percentages.
-An active read or save step is not interruptible in this slice.
-Before saving, the listener can return to the file step or leave the guide.
+The listener can stop a file read, return to the file step, or leave the guide before saving.
+Once confirmed, the save finishes even if the listener quits.
 
 The desktop conversation and the terminal show what each import changed before the cumulative listening profile.
 Their receipt reports newly stored records, duplicates, and reconciled overlaps, including the duplicate count on a repeated file.
@@ -169,10 +169,17 @@ A repeated file should explain that the profile is already up to date with that 
 Imported saved-library snapshots must retain their observation date; a missing item in a later snapshot is not yet implemented as an unsave event.
 Cross-provider identity gaps must stay visible rather than being hidden behind an assumed universal deduplication count.
 
-## Next slice: recover and keep listening
+## Cancel a file preview
 
-Cancellation should stop work before the transactional save boundary and clearly distinguish **nothing saved** from **saved, profile refresh failed**.
-Progress should come from actual archive members or records once the readers expose those stages.
+While a local file opens, press Stop on desktop or Escape in the terminal to stop the read.
+Dropping another file on the desktop replaces the pending preview.
+Spotify and YouTube Music ZIP progress counts the supported members that have been read.
+Only the file you confirm is saved.
+A confirmed save finishes before the listening room quits.
+If refreshing the profile then fails, the receipt still reports the save.
+
+## Next slice: keep listening
+
 Large-file optimization should follow measurements of representative archives.
 
 The return path should make the next useful step obvious: inspect an unexpected profile reading, correct one preference, or explore a grounded listening plan.
