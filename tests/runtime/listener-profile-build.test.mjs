@@ -163,6 +163,63 @@ test("a first build keeps mixed-source play counts, observed skips and saved-onl
   assert.deepEqual(detail.supporting_evidence.map(row => [row.section, row.data.artist_credit]), [["saved_tracks", "Collection Choir"]]);
 });
 
+test("the profile writer and checker keep each year's measured minutes across mixed histories", async t => {
+  const capturedAt = "2026-01-01T00:00:00.000Z";
+  const timed = (year, artist, track, plays, ms) => Array.from({ length: plays }, (_, i) => ({
+    ts: new Date(Date.UTC(year, track, i + 1)).toISOString(), ms_played: ms,
+    master_metadata_track_name: `Piece ${track}`, master_metadata_album_artist_name: artist,
+    master_metadata_album_album_name: "Fictional release", spotify_track_uri: `spotify:track:${String(track).padStart(22, "0")}`,
+    incognito_mode: false, skipped: ms === 5000, shuffle: false, offline: false,
+  }));
+  const state = await fixture(t, projectSpotifyExtendedStreamingHistory({ subjectId, capturedAt,
+    archiveSha256: "a".repeat(64), archiveSizeBytes: 2048, memberNames: ["Streaming_History_Audio_2019-2022_0.json"],
+    records: [...timed(2019, "Glass Estuary", 1, 2, 1_200_000), ...timed(2019, "Short Signal", 2, 12, 5000),
+      ...timed(2020, "Bridge", 3, 1, 180_000), ...timed(2021, "Threshold", 4, 19, 60_000), ...timed(2022, "Threshold", 4, 18, 60_000)],
+  }));
+  const scrobbles = (year, count) => Array.from({ length: count }, (_, i) => ({
+    listened_at: Date.UTC(year, 10, i + 1) / 1000, track_metadata: { artist_name: "Later record", track_name: "Untimed song" },
+  }));
+  const importListens = async records => {
+    const filePath = path.join(state.root, "listens.json");
+    await writeFile(filePath, JSON.stringify({ listen_type: "import", payload: records }));
+    state.store.ingestImport((await prepareHistoryImport({ subjectId, capturedAt, filePath })).bundle);
+  };
+  await importListens(scrobbles(2021, 1));
+  assert.match(state.application.getProfileBuildContext().input.manifest.limitations.join(" "), /52 of 53 plays.*ranks by measured duration/u);
+  await importListens([...scrobbles(2022, 2), ...scrobbles(2025, 15)]);
+  const faux = fauxProvider(), models = createModels();
+  models.setProvider(faux.provider);
+  const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+  for (const contextWindow of [65536, 8192]) {
+    const model = { ...faux.getModel(), contextWindow, maxTokens: 8192 };
+    const packet = context => {
+      const value = JSON.parse(context.messages.find(message => message.role === "user").content[0].text);
+      const years = new Map(value.dossier.years.map(row => [row.year, row]));
+      assert.equal(years.has(2020), contextWindow === 65536, "the smaller request samples its years");
+      assert.equal(years.get(2019).listening_minutes, 41);
+      assert.deepEqual(years.get(2019).top_artist, { name: "Glass Estuary", play_count: 2, listening_minutes: 40 });
+      assert.equal(years.get(2021).listening_minutes, undefined);
+      assert.deepEqual(years.get(2021).top_artist, { name: "Threshold", play_count: 19, listening_minutes: 19 });
+      assert.equal(years.get(2022).top_artist_ranked_by, "plays");
+      assert.equal(years.get(2022).top_artist.listening_minutes, undefined);
+      assert.equal(years.get(2025).listening_minutes, undefined);
+      return value;
+    };
+    faux.setResponses([context => {
+      packet(context);
+      return call("moondog_search_profile_evidence", { section: "history_years", query: "Bridge" });
+    }, context => {
+      const [found] = JSON.parse(context.messages.at(-1).content[0].text).items;
+      assert.equal(found.data.listening_minutes, 3);
+      return call("moondog_submit_listener_profile", { summary: "Bridge appears in the 2020 records.",
+        insights: [insight(found.reference_id, "One three-minute play of Bridge appears in 2020.")] });
+    }, context => call("moondog_record_profile_check", { candidate_id: packet(context).candidate.candidate_id, verdict: "pass", issues: [] })]);
+    const runtime = new ProfileBuildRuntime({ models, model, provider: model.provider, modelId: model.id });
+    const result = await state.application.buildListenerProfile({ force: true, runtimeFactory: async () => runtime });
+    assert.equal(result.revision.verification.state, "passed");
+  }
+});
+
 test("a build writes, checks and saves a reading with a smaller interest, survives restart, and updates after a choice", async t => {
   const state = await fixture(t);
   const phases = [];

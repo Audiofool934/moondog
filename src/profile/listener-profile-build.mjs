@@ -114,7 +114,12 @@ export function createListenerProfileInput({ subjectId, evidenceRevision, listen
   const withheld = new Set();
   const sectionTime = section => section.startsWith("recent_") ? measured.recentTime : measured.time;
   const sections = Object.fromEntries(Object.entries({ ...listening?.sections, ...apple?.sections })
-    .map(([section, rows]) => [section, measuredRows(section, rows, sectionTime(section), withheld)]));
+    .map(([section, rows]) => {
+      // The window-aware projection already checks each year's total and its leading artist
+      // separately. Older inputs only have a lifetime duration count.
+      if (section === "history_years" && listening?.rankingWindows?.lifetime) return [section, rows];
+      return [section, measuredRows(section, rows, sectionTime(section), withheld)];
+    }));
   const context = listening?.context ?? {};
   const coverage = { ...listening?.coverage, ...apple?.coverage };
   const evidence = new Map();
@@ -137,7 +142,7 @@ export function createListenerProfileInput({ subjectId, evidenceRevision, listen
       "History measures attention. Apple snapshot counts are separate from dated plays; private-session plays and superseded overlaps do not become behavioral evidence.",
       "Provider labels are not listener assertions or measured audio features.",
       ...(measured.time === "none" ? ["No play in this history records how long it lasted, so listening time is unknown, not zero; rows rank by plays."] : []),
-      ...(measured.time === "some" ? [`Listening time is known for only ${measured.timed} of ${measured.plays} plays used for the profile. Lifetime listening ranks by play count. The recent window and each year use their own duration coverage. Listening hours cover only timed plays.`] : []),
+      ...(measured.timed > 0 && measured.timed < measured.plays ? [`Listening time is known for only ${measured.timed} of ${measured.plays} plays used for the profile. Lifetime listening ranks by ${measured.time === "all" ? "measured duration" : "play count"}. The recent window and each year use their own duration coverage. Listening hours cover only timed plays.`] : []),
       ...(measured.unskipped ? ["No play in this history is marked as skipped. These sources may not record skips, so skips and engaged plays are unknown, and having no skips says nothing about approval."] : []),
     ],
   };
@@ -318,8 +323,8 @@ export function smallContextProfileDossier(dossier) {
   return {
     coverage: dossier.coverage, sources: dossier.sources, context: dossier.context, sections, ordering,
     lifetime_artists: lifetime, recent_artists: select(dossier.recent_artists, 3),
-    movement, years: years.map(({ ref, year, event_count, top_artist, top_artist_ranked_by }) =>
-      ({ ref, year, event_count, top_artist, top_artist_ranked_by })),
+    movement, years: years.map(({ ref, year, event_count, listening_minutes, top_artist, top_artist_ranked_by }) =>
+      ({ ref, year, event_count, listening_minutes, top_artist, top_artist_ranked_by })),
     lifetime_tracks: select(dossier.lifetime_tracks, 2), recent_tracks: select(dossier.recent_tracks, 1),
     ...Object.fromEntries(["releases_in_depth", "curated_beyond_listening", "saved_albums", "saved_tracks", "playlist_tracks",
       "followed_artists", "apple_artists", "apple_genres", "apple_tracks", "provider_genres", "provider_signals"]
