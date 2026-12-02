@@ -1,9 +1,45 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
-import { resolveAppleMusicImportsRoot } from "../core/apple-library-source-status.mjs";
+import { listAppleLibraryComparisonSources, resolveAppleMusicImportsRoot } from "../core/apple-library-source-status.mjs";
 import { resolveAppleMusicProjectionPath } from "../core/apple-projection-domain-services.mjs";
 import { writeAppleMusicImportBatch, rebuildAppleMusicSqliteProjection } from "../importers/apple-music-library/index.mjs";
+
+function snapshotComparison(status, previous = null, firstImportedAt = null) {
+  return {
+    state: "apple-library", status, firstImportedAt,
+    previousObservedAt: previous?.captured_at ?? null,
+    previousTrackCount: previous?.trackCount ?? null,
+  };
+}
+
+export async function compareAppleLibraryImport(bundle, { environment = process.env } = {}) {
+  const manifest = bundle?.manifest;
+  if (manifest?.source?.format !== "apple_music_library_xml_plist") return snapshotComparison("unavailable");
+  let sources;
+  try {
+    sources = await listAppleLibraryComparisonSources(resolveAppleMusicImportsRoot(environment));
+  } catch {
+    return snapshotComparison("unavailable");
+  }
+  const { valid, invalidBatches, error } = sources;
+  if (error || invalidBatches || valid.some(item => item.subject_id !== manifest.subject_id)) {
+    return snapshotComparison("unavailable");
+  }
+  if (!valid.length) return snapshotComparison("first");
+  const same = valid.find(item => item.batchId === manifest.import_batch_id);
+  if (same) {
+    if (same.sourceHash !== manifest.source.sha256) return snapshotComparison("unavailable");
+    return snapshotComparison("same", same, same.first_imported_at);
+  }
+
+  const sameLibrary = valid.filter(item => item.libraryFingerprint === manifest.source.library_fingerprint_sha256);
+  const latest = sameLibrary.at(-1);
+  if (!latest || sameLibrary.some(item => item.captured_at === latest.captured_at && item.trackCount !== latest.trackCount)) {
+    return snapshotComparison("unavailable");
+  }
+  return snapshotComparison("changed", latest);
+}
 
 export async function persistAppleLibraryImport(bundle, { environment = process.env } = {}) {
   const outputRoot = resolveAppleMusicImportsRoot(environment);

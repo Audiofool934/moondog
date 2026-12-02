@@ -12,9 +12,9 @@ import { createFictionalSpotifyHistoryArchive } from "../../src/demo/fictional-s
 import { openZipArchive } from "../../src/importers/zip-reader.mjs";
 import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
-import { persistAppleLibraryImport, refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
+import { compareAppleLibraryImport, persistAppleLibraryImport, refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
 import { openAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
-import { listAppleLibraryImportHistory } from "../../src/core/apple-library-source-status.mjs";
+import { listAppleLibraryImportHistory, readAppleMusicSourceStatus } from "../../src/core/apple-library-source-status.mjs";
 import { runSpotifyCommand } from "../../src/surfaces/cli/spotify-command.mjs";
 
 const exec = promisify(execFile);
@@ -87,6 +87,82 @@ test("Apple XML named takeout.xml previews the same library from a dropped file 
     assert.deepEqual([result.provider, result.preview.kind, result.preview.tracks, result.preview.listeningEvents],
       ["apple-music-library", "library", 3, undefined]);
   }
+});
+
+test("Apple XML comparison finds an exact saved file or compares dated collection sizes without saving", async t => {
+  const { root } = await fixture(t);
+  const importsRoot = path.join(root, "apple-imports");
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "state"), MOONDOG_APPLE_IMPORTS_ROOT: importsRoot };
+  const compare = prepared => compareAppleLibraryImport(prepared.bundle, { environment });
+  const file = path.join(root, "Library.xml");
+  const xml = await readFile(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url), "utf8");
+  await writeFile(file, xml);
+  const original = await prepare(file);
+  const empty = { state: "apple-library", status: "first", previousObservedAt: null, previousTrackCount: null, firstImportedAt: null };
+  assert.deepEqual(await compare(original), empty);
+  await assert.rejects(readdir(importsRoot), { code: "ENOENT" });
+
+  const firstImportedAt = "2026-09-15T08:00:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(firstImportedAt) });
+  await persistAppleLibraryImport(original.bundle, { environment });
+  const originalSize = { previousObservedAt: "2026-08-25T04:37:31.000Z", previousTrackCount: 3 };
+  const same = { ...empty, ...originalSize, status: "same", firstImportedAt };
+  assert.deepEqual(await compare(original), same);
+  const savedFiles = await readdir(importsRoot);
+  const changedXml = xml.replace("2026-08-25T04:37:31Z", "2026-09-01T12:00:00Z")
+    .replace("1111222233334444", "7777888899990000").replace("Synthetic Alpha", "Replacement Recording");
+  await writeFile(file, changedXml);
+  const replacement = await prepare(file);
+  assert.equal(replacement.preview.tracks, 3);
+  const changed = { ...empty, ...originalSize, status: "changed" };
+  assert.deepEqual(await compare(replacement), changed);
+
+  const extra = "<key>4</key><dict><key>Track ID</key><integer>4</integer><key>Name</key><string>Extra Recording</string></dict>";
+  await writeFile(file, changedXml.replace("    <key>3</key>", extra + "\n    <key>3</key>"));
+  const larger = await prepare(file);
+  assert.deepEqual([larger.preview.capturedAt, larger.preview.tracks], ["2026-09-01T12:00:00.000Z", 4]);
+  assert.deepEqual(await compare(larger), changed);
+  assert.deepEqual(await readdir(importsRoot), savedFiles);
+  t.mock.timers.setTime(Date.parse("2026-09-16T08:00:00.000Z"));
+  await persistAppleLibraryImport(larger.bundle, { environment });
+  assert.deepEqual(await compare(original), same); // The exact older export still has its own save date.
+  assert.deepEqual(await compare(replacement), { ...changed, previousObservedAt: larger.preview.capturedAt, previousTrackCount: 4 });
+  const publicOutput = JSON.stringify([await readAppleMusicSourceStatus(importsRoot), await listAppleLibraryImportHistory({ importsRoot })]);
+  for (const privateId of [subjectId, original.bundle.manifest.import_batch_id, original.bundle.manifest.source.sha256,
+    original.bundle.manifest.source.library_fingerprint_sha256]) assert.equal(publicOutput.includes(privateId), false);
+
+  const saveMarker = path.join(importsRoot, original.bundle.manifest.import_batch_id + ".saved-at");
+  await rm(saveMarker);
+  assert.deepEqual(await compare(original), { ...same, firstImportedAt: null });
+  await assert.rejects(readFile(saveMarker), { code: "ENOENT" });
+  await assert.rejects(readdir(environment.MOONDOG_STATE_HOME), { code: "ENOENT" });
+});
+
+test("Apple XML comparison withholds prior dates and counts for unverified libraries and listeners", async t => {
+  const { root } = await fixture(t);
+  const importsRoot = path.join(root, "apple-imports");
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "state"), MOONDOG_APPLE_IMPORTS_ROOT: importsRoot };
+  const unknown = { state: "apple-library", status: "unavailable", previousObservedAt: null, previousTrackCount: null, firstImportedAt: null };
+  const xml = await readFile(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url), "utf8");
+  const file = path.join(root, "Library.xml");
+  await writeFile(file, xml);
+  const original = await prepare(file);
+  assert.deepEqual(await compareAppleLibraryImport(original.bundle, { environment: { MOONDOG_APPLE_IMPORTS_ROOT: file } }), unknown);
+  await persistAppleLibraryImport(original.bundle, { environment });
+  const otherListener = await prepareHistoryImport({ filePath: file, subjectId: "22222222-2222-4222-8222-222222222222", capturedAt });
+  assert.deepEqual(await compareAppleLibraryImport(otherListener.bundle, { environment }), unknown);
+  await writeFile(file, xml.replace("AAAABBBBCCCCDDDD", "DDDDAAAABBBBCCCC"));
+  assert.deepEqual(await compareAppleLibraryImport((await prepare(file)).bundle, { environment }), unknown);
+
+  const manifestPath = path.join(importsRoot, original.bundle.manifest.import_batch_id, "manifest.json");
+  const raw = await readFile(manifestPath, "utf8");
+  const legacy = JSON.parse(raw);
+  delete legacy.source.library_fingerprint_sha256;
+  await writeFile(manifestPath, JSON.stringify(legacy));
+  assert.deepEqual(await compareAppleLibraryImport(original.bundle, { environment }), unknown);
+  await writeFile(manifestPath, raw);
+  await persistAppleLibraryImport(otherListener.bundle, { environment });
+  assert.deepEqual(await compareAppleLibraryImport(original.bundle, { environment }), unknown);
 });
 
 test("Apple XML preview retains the exact snapshot, merges with existing history and reimports idempotently", async (t) => {

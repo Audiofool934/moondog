@@ -519,7 +519,10 @@ The original source is kept unchanged.
 Missing files and unsupported inputs leave the path in place so you can fix it.
 
 Enter inspects the file and shows its source, listening-record and track counts, retained listening dates, actual-duration coverage, and supported profile evidence.
-This describes the selected file, not a prediction of its net contribution to existing history.
+The preview also shows the expected change in your saved play count and how many records it recognizes.
+For a repeat or overlapping archive, you can see what Moondog already has before you save.
+For a history too large to compare in full, the preview shows the overlap it could check.
+The receipt gives the final counts when you save.
 No listening history is added until you choose **Import into my profile**.
 Back or Escape leaves the preview without importing.
 

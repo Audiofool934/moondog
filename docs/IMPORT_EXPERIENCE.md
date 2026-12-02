@@ -128,7 +128,7 @@ ListenBrainz remains available under Other sources.
 
 Inspection shows the source, file name, record and track counts, listening dates, supplied played durations, and other supported music observations.
 The dates describe listening retained in the selected file, not when the file was imported or how current the listener's complete profile is.
-This preview describes the file's contents; it does not estimate its net effect against an existing profile.
+The preview also compares the inspected data with the listener's saved history.
 No listening records are added until the listener chooses **Import into my profile**.
 The host commits the same parsed bundle that was inspected, without reading a changed source file again.
 
@@ -162,12 +162,23 @@ The old database did not record the net effect of each save.
 An Apple Music XML entry represents one retained snapshot and shows the source export date, track count, and first save time when known.
 The source tool can read a page of receipts when the listener asks what an import changed.
 
-## Next slice: compare before saving
+## Compare before saving
 
-An incremental preview should compare against the current profile and distinguish new effective plays, duplicate records, richer replacements, and newly covered dates.
-A repeated file should explain that the profile is already up to date with that file rather than celebrate an empty import.
-Imported saved-library snapshots must retain their observation date; a missing item in a later snapshot is not yet implemented as an unsave event.
-Cross-provider identity gaps must stay visible rather than being hidden behind an assumed universal deduplication count.
+The desktop and the terminal show how the import would change the saved play count.
+They also show how many source records are new or already saved, which overlaps Moondog can reconcile, and whether the saved listening dates would extend earlier or later.
+The count of newly covered UTC days includes gaps inside the existing date range.
+For example, two new Spotify records can add one play when a more detailed record replaces a play from an earlier export.
+Collection observations, such as a followed artist or a loved track, have their own count.
+A repeat preview identifies a known archive and shows its first recorded import date when available.
+If the reader now recognizes additional data in that archive, the preview shows what it can add.
+
+The comparison uses a private snapshot and releases the saved database before the listener decides.
+For histories that exceed the comparison limit, the preview shows the overlap it could check and leaves the final play count to the save.
+If the reader can inspect the source but cannot calculate its effect, the preview says so.
+The receipt gives the actual result, including any changes another client saved while the preview was open.
+
+For Apple Music XML, a repeat refers to the same collection snapshot.
+For a different export of the same library, the preview shows the observation date and song count for each snapshot when available.
 
 ## Cancel a file preview
 

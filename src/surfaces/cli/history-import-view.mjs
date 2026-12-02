@@ -15,7 +15,9 @@ import { FreshCompletionEditor } from "./brand-components.mjs";
 import { sanitizeTerminalText } from "./format-output.mjs";
 import { IMPORT_GUIDE_URLS } from "./import-guides.mjs";
 import { SPOTIFY_LIBRARY_SCOPES } from "../../integrations/spotify/library-snapshot.mjs";
-import { screenTranslator } from "../../i18n/index.mjs";
+import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
+import { importHistoryStrings } from "../../i18n/import-history.mjs";
+import { utcDay } from "../import-source-history.mjs";
 
 function clean(value) {
   return sanitizeTerminalText(stripVTControlCharacters(String(value ?? "")))
@@ -46,11 +48,77 @@ function day(value) {
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null;
 }
 
+function listeningDates(bounds) {
+  const first = utcDay(bounds?.earliest), last = utcDay(bounds?.latest);
+  return first && last && first <= last
+    ? { first, last, text: first === last ? first : `${first} – ${last}` } : null;
+}
+
+function previewImpact(preview, locale) {
+  const impact = preview.impact;
+  if (!impact) return [];
+  const labels = importHistoryStrings(locale);
+  const numbers = new Intl.NumberFormat(intlLocale(locale));
+  const count = (label, value) => Number.isSafeInteger(value) ? `${label} ${numbers.format(value)}` : null;
+  const original = utcDay(impact.firstImportedAt);
+  const firstImport = original ? `${labels.first} ${original} (UTC)` : null;
+
+  if (impact.state === "apple-library") {
+    if (impact.status === "first") return [labels.firstSnapshot];
+    if (impact.status === "same") return [labels.repeatSame, firstImport].filter(Boolean);
+    if (impact.status === "changed") {
+      const snapshot = (label, tracks, observedAt) => {
+        const observed = utcDay(observedAt);
+        return [label, count(labels.songs, tracks), observed && `${labels.observed} ${observed} (UTC)`].filter(Boolean).join(" · ");
+      };
+      return [snapshot(labels.thisFile, preview.tracks, preview.capturedAt),
+        snapshot(labels.latestSnapshot, impact.previousTrackCount, impact.previousObservedAt)];
+    }
+    return [labels.previewUnavailable];
+  }
+
+  const before = listeningDates(impact.before);
+  if (impact.state === "partial") {
+    const parts = { complete: labels.partsAll, partial: labels.partsSome, none: labels.partsNone }[impact.archiveCoverage];
+    const prior = [impact.alreadyImported && labels.seenImport, impact.alreadyImported && firstImport,
+      (!impact.alreadyImported || impact.archiveCoverage !== "complete") && parts].filter(Boolean).join(" · ");
+    const total = preview.listeningEvents, stored = impact.sourceRecordsAlreadyStored;
+    const overlap = Number.isSafeInteger(stored) && Number.isSafeInteger(total) && total > 0
+      ? `${labels.storedRecords} ${numbers.format(stored)}/${numbers.format(total)}` : null;
+    const incoming = listeningDates({ earliest: preview.earliestListeningAt, latest: preview.latestListeningAt });
+    const extendsDates = before && incoming && (incoming.first < before.first || incoming.last > before.last);
+    return [prior, overlap, extendsDates && `${labels.outsideDates} ${before.text} (UTC)`, labels.partialImpact].filter(Boolean);
+  }
+  if (impact.state !== "exact") return [labels.previewUnavailable];
+
+  const { insertedEvents, duplicateEvents, supersededEvents, mirroredEvents, insertedProfileEvidence, effectiveEventDelta } = impact;
+  const changed = [insertedEvents, supersededEvents, mirroredEvents, insertedProfileEvidence, effectiveEventDelta].some(value => value !== 0);
+  const prior = impact.alreadyImported && (changed ? labels.repeatChanged : labels.repeatSame);
+  const hasPlays = preview.listeningEvents > 0 || insertedEvents > 0 || duplicateEvents > 0;
+  const delta = Number.isSafeInteger(effectiveEventDelta)
+    ? `${labels.playChange} ${effectiveEventDelta > 0 ? "+" : ""}${numbers.format(effectiveEventDelta)}` : null;
+  const summary = [delta, hasPlays && count(labels.inserted, insertedEvents), hasPlays && count(labels.duplicates, duplicateEvents)].filter(Boolean).join(" · ");
+  const details = [supersededEvents > 0 && count(labels.reconciled, supersededEvents),
+    mirroredEvents > 0 && count(labels.mirrored, mirroredEvents),
+    (insertedProfileEvidence > 0 || preview.profileEvidence > 0 || preview.library) && count(labels.collectionAdded, insertedProfileEvidence)].filter(Boolean).join(" · ");
+  const after = listeningDates(impact.after);
+  let dates;
+  if (after && hasPlays) {
+    if (!before) dates = `${labels.afterDates} ${after.text} (UTC)`;
+    else if (before.text === after.text) dates = `${labels.sameDates} ${before.text} (UTC)`;
+    else dates = `${labels.beforeDates} ${before.text} → ${after.text} (UTC)`;
+  }
+  const newDays = impact.newListeningDays > 0 ? count(labels.newListeningDays, impact.newListeningDays) : null;
+  return [prior, impact.alreadyImported && firstImport, (!prior || changed) && labels.ifImported,
+    summary, details, dates, newDays && `${newDays} (UTC)`].filter(Boolean);
+}
+
 /** Acquisition guidance and file review; all effects belong to the host. */
 export class HistoryImportView {
-  constructor({ tui, getTheme, getRows, profileReady = false, onAction, getText = () => screenTranslator("en") }) {
+  constructor({ tui, getTheme, getRows, profileReady = false, onAction, getText = () => screenTranslator("en"), getLocale = () => getText().locale }) {
     this.getTheme = getTheme;
     this.getText = getText;
+    this.getLocale = getLocale;
     this.getRows = getRows;
     this.profileReady = profileReady;
     this.onAction = onAction;
@@ -196,6 +264,7 @@ export class HistoryImportView {
       notice: tr("Nothing is added until you import it."),
       paragraphs: [
         label,
+        ...previewImpact(preview, this.getLocale()),
         ...(library ? [
           [tr.n(library.savedTracks, "{count} saved song", "{count} saved songs"), tr.n(library.savedAlbums, "{count} saved album", "{count} saved albums"),
             tr.n(library.followedArtists, "{count} followed artist", "{count} followed artists")].join(" · "),
@@ -421,6 +490,7 @@ export class HistoryImportView {
         if (preview.kind === "spotify-quick") return this.spotifyQuickPreview(preview);
         const library = preview.kind === "library";
         const collection = preview.kind === "collection";
+        const compareSnapshots = preview.impact?.state === "apple-library" && preview.impact.status === "changed";
         const first = day(preview.earliestListeningAt);
         const last = day(preview.latestListeningAt);
         const [label, note] = this.previewSource(preview);
@@ -431,10 +501,11 @@ export class HistoryImportView {
           paragraphs: [
             label || tr("Your history"),
             clean(preview.fileName),
-            library || collection
+            compareSnapshots ? null : library || collection
               ? known(preview.tracks) ? tr.n(preview.tracks, "{count} song", "{count} songs") : tr("Unknown number of songs")
               : `${known(preview.listeningEvents) ? tr.n(preview.listeningEvents, "{count} play", "{count} plays") : tr("Unknown number of plays")} · ${known(preview.tracks) ? tr.n(preview.tracks, "{count} track", "{count} tracks") : tr("Unknown number of tracks")}`,
-            library || collection ? tr("As of {date}", { date: day(preview.capturedAt) ?? tr("an unknown date") }) : first && last ? tr("{first} to {last}", { first, last }) : tr("No dates in this file."),
+            compareSnapshots ? null : library || collection ? tr("As of {date}", { date: day(preview.capturedAt) ?? tr("an unknown date") }) : first && last ? tr("{first} to {last}", { first, last }) : tr("No dates in this file."),
+            ...previewImpact(preview, this.getLocale()),
             library || collection ? tr("This shows what you keep, so no plays will be added.") : recent
               ? tr("Spotify doesn't say how long you listened to recent plays.")
               : preview.source === "lastfm"

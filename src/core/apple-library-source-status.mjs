@@ -20,6 +20,7 @@ export function resolveAppleMusicImportsRoot(environment = process.env) {
 const uuidDirectoryPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const maximumManifestBytes = 256 * 1024;
+const isSourceDigest = value => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 
 function missingStatus() {
   return {
@@ -104,7 +105,7 @@ function sanitizeManifest(manifest) {
   };
 }
 
-async function readPrivateManifest(batchDirectory) {
+async function readPrivateManifest(batchDirectory, includeIdentity) {
   const directoryMetadata = await lstat(batchDirectory);
   if (!directoryMetadata.isDirectory() || directoryMetadata.isSymbolicLink()) {
     throw new Error("batch_directory_invalid");
@@ -124,10 +125,24 @@ async function readPrivateManifest(batchDirectory) {
   if (manifest.import_batch_id !== undefined && manifest.import_batch_id !== path.basename(batchDirectory)) {
     throw new Error("manifest_identity_invalid");
   }
-  return sanitizeManifest(manifest);
+  const summary = sanitizeManifest(manifest);
+  if (includeIdentity) {
+    if (!manifest.import_batch_id ||
+        !isSourceDigest(manifest.source.sha256) || !isSourceDigest(manifest.source.library_fingerprint_sha256)) {
+      throw new Error("manifest_identity_invalid");
+    }
+    return {
+      ...summary,
+      batchId: manifest.import_batch_id,
+      sourceHash: manifest.source.sha256,
+      libraryFingerprint: manifest.source.library_fingerprint_sha256,
+      trackCount: requireCount(manifest.counts, "track_refs"),
+    };
+  }
+  return summary;
 }
 
-async function scanAppleMusicManifests(importsRoot, operations, { includeSaveTimes = false } = {}) {
+async function scanAppleMusicManifests(importsRoot, operations, { includeSaveTimes = false, includeIdentity = false } = {}) {
   const valid = [];
   let invalidBatches = 0;
   let rootMetadata;
@@ -155,7 +170,7 @@ async function scanAppleMusicManifests(importsRoot, operations, { includeSaveTim
   for (const candidateName of candidateNames) {
     try {
       const directory = path.join(importsRoot, candidateName);
-      const manifest = await readPrivateManifest(directory);
+      const manifest = await readPrivateManifest(directory, includeIdentity);
       if (includeSaveTimes) manifest.first_imported_at = await readAppleImportSaveTime(directory);
       valid.push(manifest);
     } catch {
@@ -167,6 +182,10 @@ async function scanAppleMusicManifests(importsRoot, operations, { includeSaveTim
     left.captured_at.localeCompare(right.captured_at),
   );
   return { valid, invalidBatches };
+}
+
+export function listAppleLibraryComparisonSources(importsRoot) {
+  return scanAppleMusicManifests(importsRoot, { lstat, readdir }, { includeIdentity: true, includeSaveTimes: true });
 }
 
 export async function listAppleLibraryImportHistory({ importsRoot = resolveAppleMusicImportsRoot(), subjectId } = {}) {

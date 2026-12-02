@@ -312,7 +312,7 @@ export async function runMoondogTui({
   let importPage = "start";
   let importReturnHome = false;
   let preparedImport = null;
-  let fileController = null;
+  let importReadController = null;
   let importSave = null;
   let importNeedsRefresh = false;
   let importOrigin = "file";
@@ -320,7 +320,6 @@ export async function runMoondogTui({
   let importFileReturn = "start";
   let importAuthController = null;
   // Reading Last.fm can take minutes, so Esc can stop it; the access state says whether a key is set.
-  let lastfmController = null;
   let lastfmAccess = null;
   let profileReturnHome = false;
   let profileSnapshot = null;
@@ -1381,8 +1380,7 @@ export async function runMoondogTui({
     homeMotion = null;
     localCommandController?.abort();
     importAuthController?.abort();
-    fileController?.abort();
-    lastfmController?.abort();
+    importReadController?.abort();
     lyricController?.abort();
     updateCheckController.abort();
     const importClosed = importSave
@@ -2045,32 +2043,45 @@ export async function runMoondogTui({
     tui.requestRender(true);
   };
 
+  // A stopped provider read can settle after the listener starts another one.
+  // Release a late preview and let Escape restore the guide immediately.
+  async function waitForImportPreview(reading, signal) {
+    const stopped = Promise.withResolvers();
+    const stop = () => stopped.reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    try {
+      return await Promise.race([Promise.resolve(reading).then(async prepared => {
+        if (signal.aborted) {
+          await prepared?.close?.();
+          signal.throwIfAborted();
+        }
+        return prepared;
+      }), stopped.promise]);
+    } finally { signal.removeEventListener("abort", stop); }
+  }
+
   const inspectImport = async (filePath) => {
     discardPreparedImport();
     importOrigin = "file";
     const view = importView;
     view.setPath(filePath);
     const controller = new AbortController();
-    fileController = controller;
+    importReadController = controller;
     const { signal } = controller;
-    const stopped = Promise.withResolvers();
-    signal.addEventListener("abort", () => stopped.resolve(null), { once: true });
     setBusy(true);
     setImportPage("working", { message: tr("Reading your file..."), cancellable: true });
     setFooter(tr("Reading the file. Nothing is added until you say so."));
     try {
       if (typeof prepareImport !== "function") throw new Error(tr("Reading files isn't available when Moondog is started this way."));
       const onProgress = ({ stage, count, total }) => {
-        if (cleanedUp || importView !== view || signal.aborted || stage !== "files" || !total) return;
-        setImportPage("working", { message: `${importHistoryStrings(tr.locale).filesRead} · ${tr.number(count)}/${tr.number(total)}`, cancellable: true });
+        if (cleanedUp || importView !== view || signal.aborted) return;
+        const labels = importHistoryStrings(application.locale);
+        if (stage === "comparing") setImportPage("working", { message: labels.comparing, cancellable: true });
+        if (stage === "files" && total) setImportPage("working", { message: `${labels.filesRead} · ${tr.number(count)}/${tr.number(total)}`, cancellable: true });
       };
-      const reading = Promise.resolve(prepareImport(filePath, { provider: importProvider, signal, onProgress })).then(prepared => {
-        if (signal.aborted || cleanedUp || importView !== view) { prepared.close?.(); return null; }
-        return prepared;
-      });
-      const prepared = await Promise.race([reading, stopped.promise]);
-      if (!prepared) return;
-      if (signal.aborted) { await prepared.close?.(); return; }
+      const prepared = await waitForImportPreview(prepareImport(filePath, { provider: importProvider, signal, onProgress }), signal);
+      if (signal.aborted || cleanedUp || importView !== view) { await prepared.close?.(); return; }
       if (!importProvider) {
         importProvider = prepared.preview.kind === "library" ? "apple" : prepared.provider === "listenbrainz" ? "other" : ["youtube_music", "qq_music", "netease"].includes(prepared.provider) ? prepared.provider : "spotify";
         importFileReturn = { apple: "appleQuick", other: "other", youtube_music: "youtube_music", qq_music: "qq_music", netease: "netease" }[importProvider] ?? "spotifyHistory";
@@ -2084,7 +2095,7 @@ export async function runMoondogTui({
         setFooter(tr("Nothing imported. Your path is still there to fix."), warning);
       }
     } finally {
-      if (fileController === controller) fileController = null;
+      if (importReadController === controller) importReadController = null;
       setBusy(false);
       if (!cleanedUp && importView === view) {
         if (signal.aborted) { setImportPage("file"); setFooter(tr("Stopped. Nothing imported.")); }
@@ -2097,10 +2108,13 @@ export async function runMoondogTui({
     discardPreparedImport();
     importOrigin = "quick";
     const view = importView;
+    const controller = new AbortController();
+    importReadController = controller;
     setBusy(true);
-    setImportPage("working", { message: tr("Asking Spotify for your library and recent listening...") });
+    setImportPage("working", { message: tr("Asking Spotify for your library and recent listening..."), cancellable: true });
     setFooter(tr("Reading from Spotify. Nothing is added until you say so."));
     const stages = {
+      comparing: () => importHistoryStrings(application.locale).comparing,
       saved_tracks: count => tr("Reading your Spotify library: {count} saved songs...", { count }),
       saved_albums: count => tr("Reading your Spotify library: {count} saved albums...", { count }),
       followed_artists: count => tr("Reading your Spotify library: {count} followed artists...", { count }),
@@ -2109,13 +2123,13 @@ export async function runMoondogTui({
       top_items: count => tr("Reading your Spotify library: {count} top artists and tracks...", { count }),
     };
     const onProgress = ({ stage, count }) => {
-      if (cleanedUp || importView !== view || !stages[stage]) return;
-      setImportPage("working", { message: stages[stage](tr.number(count)) });
+      if (cleanedUp || importView !== view || controller.signal.aborted || !stages[stage]) return;
+      setImportPage("working", { message: stages[stage](tr.number(count)), cancellable: true });
     };
     try {
       if (typeof prepareRecentImport !== "function") throw new Error(tr("Recent listening isn't available when Moondog is started this way. A history ZIP still works."));
-      const prepared = await prepareRecentImport({ onProgress });
-      if (cleanedUp || importView !== view) { prepared.close?.(); return; }
+      const prepared = await waitForImportPreview(prepareRecentImport({ onProgress, signal: controller.signal }), controller.signal);
+      if (cleanedUp || importView !== view || controller.signal.aborted) { await prepared.close?.(); return; }
       if (!prepared.preview.listeningEvents && !prepared.preview.library?.profileEvidence) {
         prepared.close?.();
         setImportPage("empty");
@@ -2127,6 +2141,11 @@ export async function runMoondogTui({
       }
     } catch (error) {
       if (cleanedUp || importView !== view) return;
+      if (controller.signal.aborted) {
+        setImportPage("quick");
+        setFooter(tr("Stopped. Nothing imported."));
+        return;
+      }
       const messages = {
         spotify_action_forbidden: tr("Spotify said no. Make sure this account is listed under User Management in your Spotify app, and that the app owner has Premium. A history ZIP works either way."),
         spotify_scope_insufficient: tr("Spotify needs one more permission. Choose Reconnect Spotify."),
@@ -2137,6 +2156,7 @@ export async function runMoondogTui({
       setImportPage("quick", { error: messages[error.code] ?? sanitizeTerminalText(error.message) });
       setFooter(tr("Nothing imported. Your profile is unchanged."));
     } finally {
+      if (importReadController === controller) importReadController = null;
       setBusy(false);
       if (!cleanedUp && importView === view) tui.setFocus(view);
     }
@@ -2148,12 +2168,16 @@ export async function runMoondogTui({
     importOrigin = "lastfm";
     const view = importView;
     const controller = new AbortController();
-    lastfmController = controller;
+    importReadController = controller;
     setBusy(true);
     setImportPage("working", { message: tr("Asking Last.fm for your scrobbles..."), cancellable: true });
     setFooter(tr("Reading from Last.fm. Nothing is added until you say so."));
     const onProgress = ({ stage, count, total }) => {
       if (cleanedUp || importView !== view || controller.signal.aborted) return;
+      if (stage === "comparing") {
+        setImportPage("working", { message: importHistoryStrings(application.locale).comparing, cancellable: true });
+        return;
+      }
       const message = stage === "loved"
         ? tr("Reading your loved tracks: {count}...", { count: tr.number(count) })
         : total > 0
@@ -2163,8 +2187,8 @@ export async function runMoondogTui({
     };
     try {
       if (typeof prepareImport !== "function") throw new Error(tr("Reading Last.fm isn't available when Moondog is started this way."));
-      const prepared = await prepareImport(username, { provider: "lastfm", onProgress, signal: controller.signal });
-      if (cleanedUp || importView !== view) { prepared.close?.(); return; }
+      const prepared = await waitForImportPreview(prepareImport(username, { provider: "lastfm", onProgress, signal: controller.signal }), controller.signal);
+      if (cleanedUp || importView !== view || controller.signal.aborted) { await prepared.close?.(); return; }
       preparedImport = prepared;
       setImportPage("preview", { preview: prepared.preview });
       setFooter(tr("Here's what Last.fm has. Nothing is added until you import it."), success);
@@ -2179,7 +2203,7 @@ export async function runMoondogTui({
       setImportPage(access ? "lastfmSetup" : "lastfmUser", { error: sanitizeTerminalText(error.message) });
       setFooter(tr("Nothing imported. Your profile is unchanged."), warning);
     } finally {
-      if (lastfmController === controller) lastfmController = null;
+      if (importReadController === controller) importReadController = null;
       setBusy(false);
       if (!cleanedUp && importView === view) tui.setFocus(view);
     }
@@ -2368,7 +2392,7 @@ export async function runMoondogTui({
       importReturnHome = homeVisible;
       homeFocused = false;
       importView = new HistoryImportView({
-        tui, getTheme, getText: () => tr,
+        tui, getTheme, getText: () => tr, getLocale: () => application.locale,
         getRows: () => Math.max(1, terminal.rows - 2 - (terminal.rows >= 20 ? 2 : 1)),
         profileReady: application.profileServicesReady?.() ?? false,
         onAction: (action) => {
@@ -3400,8 +3424,7 @@ export async function runMoondogTui({
       if (busy) {
         if (importPage === "signin" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) importAuthController?.abort();
         if (importPage === "working" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) {
-          fileController?.abort();
-          lastfmController?.abort();
+          importReadController?.abort();
         }
         return { consume: true };
       }

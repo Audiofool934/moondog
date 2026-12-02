@@ -1336,6 +1336,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   // Import: two ways in, then Last.fm by name. The core reads first and saves only what is added.
   function importLine(job) {
     if (job.stage === "saving") return say("importSaving");
+    if (job.step === "comparing") return importHistoryStrings(state.locale).comparing;
     if (job.step === "files" && job.total > 0) {
       const number = new Intl.NumberFormat(state.locale).format;
       return `${importHistoryStrings(state.locale).filesRead} · ${number(job.count)}/${number(job.total)}`;

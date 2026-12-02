@@ -1030,7 +1030,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The terminal's import view writes the preview's words; the window shows the same ones, in the listener's language.
   const previewOf = (prepared, kind) => {
     const preview = prepared.preview ?? {};
-    const view = new HistoryImportView({ tui: { requestRender() {} }, getTheme: () => ({}), getRows: () => 40, getText: () => screenTranslator(base.locale) });
+    const view = new HistoryImportView({ tui: { requestRender() {} }, getTheme: () => ({}), getRows: () => 40,
+      getLocale: () => base.locale, getText: () => screenTranslator(base.locale) });
     view.setState({ page: "preview", preview, origin: kind === "spotify" ? "quick" : kind });
     const { title, notice, paragraphs } = view.pageContent();
     return { title, notice, paragraphs, empty: !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library };

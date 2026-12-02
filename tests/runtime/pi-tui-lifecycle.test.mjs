@@ -730,7 +730,7 @@ async function createGuidedImportFixture(context, options = {}) {
       calls.importOptions = importOptions;
       return options.prepareImport ? await options.prepareImport(filePath, prepared) : prepared;
     },
-    prepareRecentImport: () => options.prepareRecentImport ? options.prepareRecentImport(prepared) : prepared,
+    prepareRecentImport: (importOptions) => options.prepareRecentImport ? options.prepareRecentImport(prepared, importOptions) : prepared,
     runSpotify: options.runSpotify,
     openImportHelp: options.openImportHelp,
     lastfm: options.lastfm,
@@ -778,6 +778,47 @@ test("Spotify quick start previews without saving, returns to quick start on can
   assert.equal(calls.refreshes, 1);
   assert.equal(calls.profiles, 1);
   assert.deepEqual(fixture.prompts, []);
+});
+
+test("Escape during Spotify comparison releases one late preview and keeps the next read usable", async context => {
+  const first = Promise.withResolvers();
+  let firstOptions, firstClosed = 0, reads = 0;
+  const fixture = await createGuidedImportFixture(context, {
+    preview: { kind: "spotify-quick", source: "spotify-quick-recent", listeningEvents: 17 },
+    prepareRecentImport(prepared, options) {
+      if (++reads === 1) {
+        firstOptions = options;
+        options.onProgress({ stage: "comparing" });
+        return first.promise;
+      }
+      return prepared;
+    },
+  });
+  const late = { ...fixture.prepared, preview: { ...fixture.prepared.preview, listeningEvents: 93 },
+    close() { firstClosed++; }, commit() { assert.fail("The cancelled preview was saved"); } };
+  try {
+    await fixture.submit("/import", "Bring your music");
+    fixture.terminal.send("\r"); await fixture.outputIncludes("Import from Spotify");
+    fixture.terminal.send("\r"); await fixture.outputIncludes("Preview my Spotify");
+    fixture.terminal.send("\r"); await waitFor(() => fixture.screen().includes("Comparing with your saved music"));
+    fixture.terminal.send("\x1b");
+    await waitFor(() => fixture.screen().includes("Quick start with Spotify"));
+    assert.equal(firstOptions.signal.aborted, true);
+    assert.equal(firstClosed, 0);
+
+    fixture.terminal.send("\r");
+    await waitFor(() => fixture.screen().includes("17 recent plays"));
+    firstOptions.onProgress({ stage: "saved_tracks", count: 707 });
+    first.resolve(late);
+    await waitFor(() => firstClosed === 1);
+    assert.match(fixture.screen(), /Review your Spotify/u);
+    assert.doesNotMatch(fixture.screen(), /93 recent plays|707 saved songs/u);
+    assert.deepEqual([reads, fixture.calls.commits, fixture.calls.closes], [2, 0, 0]);
+
+    fixture.terminal.send("\r"); await fixture.outputIncludes("Your listening profile");
+    assert.deepEqual([fixture.calls.commits, fixture.calls.closes, firstClosed], [1, 1, 1]);
+    assert.deepEqual(fixture.prompts, []);
+  } finally { first.resolve(late); }
 });
 
 for (const condition of ["empty", "forbidden"]) {

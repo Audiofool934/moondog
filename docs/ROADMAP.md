@@ -176,7 +176,8 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
 - [x] Keep listening archive receipts available after restart, with listening dates, save dates, added plays, duplicates and richer replacements.
   Open **Import history** in Taste or run `/sources` to see the receipts and saved collection snapshots.
-- [ ] Compare incoming archives with the current profile before saving, including richer replacements and newly covered dates.
+- [x] Compare incoming archives with saved history before confirmation, including richer replacements, duplicate records and newly covered UTC dates.
+  Large histories show the overlap Moondog could verify.
   The [import experience](IMPORT_EXPERIENCE.md) describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.

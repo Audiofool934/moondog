@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import {
+  compareListeningImport,
+  compareSpotifyQuickImport,
   openEphemeralListeningHistoryStore,
   openListeningHistoryStore,
   readListeningImportSubject,
@@ -17,6 +19,7 @@ import {
 } from "../../src/integrations/spotify/recent-activity.mjs";
 import { projectSpotifyLibrarySnapshot } from "../../src/integrations/spotify/library-snapshot.mjs";
 import { prepareMusicBundle } from "../../src/profile/music-import-bundle.mjs";
+import { projectListenBrainzHistory } from "../../src/integrations/listenbrainz/history-file.mjs";
 import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
 import {
   mergeSpotifyAccountProfile,
@@ -30,6 +33,7 @@ import {
 } from "../../scripts/contract-lib.mjs";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
+
 const capturedAt = "2026-08-29T05:00:00.000Z";
 
 function recentPage() {
@@ -503,7 +507,10 @@ test("older databases retain one archive summary with unknown per-confirmation c
 });
 
 test("reimporting a partial Spotify archive recovers range members and keeps the original plays and import date", async (t) => {
-  const store = await openEphemeralListeningHistoryStore();
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-recovered-range-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, "history.sqlite");
+  const store = await openListeningHistoryStore({ databasePath });
   t.after(() => store.close());
   const single = "Streaming_History_Audio_2022_3.json";
   const expandedNames = [single, "Streaming_History_Audio_2023-2024_0.json", "Streaming_History_Video_2023-2024.json"];
@@ -523,6 +530,9 @@ test("reimporting a partial Spotify archive recovers range members and keeps the
   assert.equal(store.status().effective_listening_events, 1);
   assert.equal(store.importSourceHistory({ subjectId }).total, 1);
   const full = bundle(expandedNames, [2022, 2023, 2024]);
+  const impact = await compareListeningImport(full, { databasePath });
+  assert.deepEqual([impact.state, impact.archiveCoverage, impact.firstImportedAt, impact.sourceRecordsAlreadyStored,
+    impact.insertedEvents, impact.duplicateEvents, impact.effectiveEventDelta], ["exact", "partial", first.imported_at, 1, 2, 1, 2]);
   const recovered = store.ingestImport(full);
   assert.equal(recovered.already_imported, true);
   assert.equal(recovered.first_imported_at, first.imported_at);
@@ -1369,4 +1379,142 @@ test("listening history path follows the private Moondog state root", () => {
     () => resolveListeningHistoryPath({ MOONDOG_STATE_HOME: "relative" }),
     /absolute path/u,
   );
+});
+
+test("archive previews use the real Spotify replacements and Last.fm mirrors without changing the saved history", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-archive-impact-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, "fictional ? # music.sqlite");
+  const options = { databasePath: process.platform === "win32" ? path.join(root, "fictional # music.sqlite") : databasePath };
+  const artist = "Fictional Transit";
+  const account = projectSpotifyAccountDataHistory({ subjectId, capturedAt, archiveSha256: "1".repeat(64), archiveSizeBytes: 700,
+    memberNames: ["StreamingHistory_music_0.json"], records: [
+      { endTime: "2026-08-10 04:00", artistName: artist, trackName: "Amber Loop", msPlayed: 30_000 },
+    ] });
+  const listenbrainz = projectListenBrainzHistory({ subjectId, capturedAt, fileSha256: "2".repeat(64), fileSizeBytes: 300,
+    memberName: "listens.json", document: { listen_type: "import", payload: [
+      { listened_at: Date.parse("2026-08-11T04:00:00Z") / 1_000, track_metadata: { artist_name: artist, track_name: "Blue Loop" } },
+    ] } });
+  const lastfm = prepareMusicBundle({ provider: "lastfm", subjectId, capturedAt, digest: "3".repeat(64), size: 300,
+    members: ["lastfm-scrobbles.json"], fileName: "fictional", rows: [
+      { id: "copper", title: "Copper Loop", artist, occurredAt: "2026-08-12T04:00:00.000Z", member: "lastfm-scrobbles.json" },
+    ] }).bundle;
+  const extended = projectSpotifyExtendedStreamingHistory({ subjectId, capturedAt, archiveSha256: "4".repeat(64), archiveSizeBytes: 1_000,
+    memberNames: ["Streaming_History_Audio_2026.json"], records: [
+      ["Amber Loop", "2026-08-10T04:00:42Z", 30_000], ["Blue Loop", "2026-08-11T04:00:40Z", 40_000],
+      ["Copper Loop", "2026-08-12T04:01:00Z", 60_000], ["Dawn Loop", "2026-08-09T04:00:20Z", 20_000],
+    ].map(([title, ts, ms_played], index) => ({
+      ts, ms_played, master_metadata_track_name: title, master_metadata_album_artist_name: artist,
+      spotify_track_uri: `spotify:track:${String(index + 1).repeat(22)}`, shuffle: null, skipped: null, offline: null, incognito_mode: null,
+    })) });
+  const stateDirectory = path.join(root, "new local state");
+  const empty = await compareListeningImport(extended, { environment: { MOONDOG_STATE_HOME: stateDirectory } });
+  assert.deepEqual([empty.state, empty.before, empty.firstImportedAt, empty.insertedEvents], ["exact", { earliest: null, latest: null }, null, 4]);
+  await assert.rejects(stat(stateDirectory), { code: "ENOENT" });
+  const store = await openListeningHistoryStore(options);
+  t.after(() => store.close());
+  for (const source of [account, listenbrainz, lastfm]) store.ingestImport(source);
+  const observer = new DatabaseSync(options.databasePath, { readOnly: true });
+  t.after(() => observer.close());
+  const version = observer.prepare("PRAGMA data_version");
+  const beforeVersion = version.get().data_version;
+  const impact = await compareListeningImport(extended, options);
+  assert.equal(version.get().data_version, beforeVersion);
+  assert.equal(store.importSourceHistory({ subjectId }).total, 3);
+  assert.deepEqual(impact, {
+    state: "exact", alreadyImported: false, firstImportedAt: null, archiveCoverage: "none", sourceRecordsAlreadyStored: 0,
+    before: { earliest: "2026-08-10T04:00:00.000Z", latest: "2026-08-12T04:00:00.000Z" },
+    after: { earliest: "2026-08-09T04:00:20.000Z", latest: "2026-08-12T04:01:00.000Z" },
+    insertedEvents: 4, duplicateEvents: 0, supersededEvents: 1, mirroredEvents: 1, effectiveEventDelta: 2, insertedProfileEvidence: 0, newListeningDays: 1,
+  });
+  const saved = store.ingestImport(extended);
+  assert.deepEqual([saved.inserted_events, saved.duplicate_events, saved.superseded_events, saved.mirrored_events, saved.effective_event_delta],
+    [impact.insertedEvents, impact.duplicateEvents, impact.supersededEvents, impact.mirroredEvents, impact.effectiveEventDelta]);
+  assert.equal(store.status().effective_listening_events, 5);
+  const repeat = await compareListeningImport(extended, options);
+  assert.equal(repeat.newListeningDays, 0);
+  assert.deepEqual([repeat.state, repeat.archiveCoverage, repeat.firstImportedAt, repeat.sourceRecordsAlreadyStored,
+    repeat.insertedEvents, repeat.effectiveEventDelta, repeat.after], ["exact", "complete", saved.imported_at, 4, 0, 0, impact.after]);
+});
+
+test("a newly covered UTC date can fall inside unchanged listening bounds", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-import-covered-days-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { databasePath: path.join(root, "history.sqlite") };
+  const store = await openListeningHistoryStore(options);
+  t.after(() => store.close());
+  const archive = (hash, times) => projectSpotifyAccountDataHistory({
+    subjectId, capturedAt, archiveSha256: hash.repeat(64), archiveSizeBytes: 500, memberNames: ["StreamingHistory_music_0.json"],
+    records: times.map(endTime => ({ endTime, artistName: "Fictional Transit", trackName: "Midnight Ferry", msPlayed: 35_000 })),
+  });
+  store.ingestImport(archive("1", ["2026-07-10 09:00", "2026-07-12 09:00"]));
+  const gap = archive("2", ["2026-07-11 00:01", "2026-07-11 23:59"]);
+  const impact = await compareListeningImport(gap, options);
+  assert.equal(impact.state, "exact");
+  assert.deepEqual(impact.after, impact.before);
+  assert.deepEqual([impact.effectiveEventDelta, impact.newListeningDays], [2, 1]);
+  store.ingestImport(gap);
+  assert.equal((await compareListeningImport(gap, options)).newListeningDays, 0);
+});
+
+test("Quick compares its rolling page and optional library independently of an archive's first save", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-quick-impact-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { databasePath: path.join(root, "history.sqlite") };
+  const recent = projectSpotifyRecentActivity({ subjectId, capturedAt, page: recentPage() });
+  const library = projectSpotifyLibrarySnapshot({ subjectId, capturedAt, snapshot: {
+    saved_tracks: [], saved_albums: [], followed_artists: [{ id: "1234567890123456789012", name: "Glass Crossing" }],
+    playlists: [], top_artists: {}, top_tracks: {},
+  } }).bundle;
+  const prepared = { subjectId, bundle: recent, libraryBundle: library };
+  const store = await openListeningHistoryStore(options);
+  t.after(() => store.close());
+  store.ingest({ ...recent, listening_events: recent.listening_events.slice(0, 1) });
+  const impact = await compareSpotifyQuickImport(prepared, options);
+  assert.deepEqual([impact.state, impact.insertedEvents, impact.duplicateEvents, impact.insertedProfileEvidence,
+    impact.archiveCoverage, impact.alreadyImported, impact.firstImportedAt], ["exact", 1, 1, 1, null, null, null]);
+  assert.equal(store.importSourceHistory({ subjectId }).total, 0);
+  const receipt = store.ingestSpotifyQuick({ subjectId, recentBundle: recent, libraryBundle: library });
+  assert.deepEqual([receipt.effective_event_delta, receipt.inserted_profile_evidence], [impact.effectiveEventDelta, impact.insertedProfileEvidence]);
+  const repeat = await compareSpotifyQuickImport(prepared, options);
+  assert.deepEqual([repeat.effectiveEventDelta, repeat.duplicateEvents, repeat.insertedProfileEvidence, repeat.firstImportedAt], [0, 2, 0, null]);
+});
+
+test("comparison distinguishes a missing collection section and keeps exact-file evidence past its simulation limit", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-profile-impact-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { databasePath: path.join(root, "history.sqlite") };
+  const args = { subjectId, capturedAt, archiveSha256: "a".repeat(64), archiveSizeBytes: 900 };
+  const listening = projectSpotifyAccountDataHistory({ ...args, memberNames: ["StreamingHistory_music_0.json"], records: [
+    { endTime: "2026-08-10 04:00", artistName: "Fictional Transit", trackName: "Fog Line", msPlayed: 30_000 },
+  ] });
+  const profile = projectSpotifyAccountDataProfile({ ...args, documents: {
+    "YourLibrary.json": { tracks: [{ track: "Fog Line", artist: "Fictional Transit", album: "Slate", uri: "spotify:track:1234567890123456789012" }],
+      albums: [], artists: [] },
+  } });
+  const full = mergeSpotifyAccountProfile(listening, profile);
+  let store = await openListeningHistoryStore(options);
+  t.after(() => store.close());
+  const initial = store.ingestImport(listening);
+  store.close();
+  const old = new DatabaseSync(options.databasePath);
+  // A maintained older database has the evidence tables but predates receipt history and the mirror repair.
+  old.exec("DROP TABLE listening_import_receipts; DROP TABLE listening_history_repairs; PRAGMA user_version = 6");
+  old.close();
+  const impact = await compareListeningImport(full, options);
+  assert.deepEqual([impact.state, impact.archiveCoverage, impact.insertedProfileEvidence, impact.effectiveEventDelta, impact.firstImportedAt],
+    ["exact", "partial", 1, 0, initial.imported_at]);
+  const verify = new DatabaseSync(options.databasePath, { readOnly: true });
+  assert.equal(verify.prepare("PRAGMA user_version").get().user_version, 6);
+  assert.equal(verify.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'listening_import_receipts'").get(), undefined);
+  verify.close();
+  store = await openListeningHistoryStore(options);
+  assert.equal(store.ingestImport(full).inserted_profile_evidence, 1);
+  const complete = await compareListeningImport(full, options);
+  assert.deepEqual([complete.archiveCoverage, complete.insertedProfileEvidence, complete.duplicateEvents], ["complete", 0, 1]);
+  const tooManyReferences = { ...full, track_refs: Array(100_001).fill(full.track_refs[0]) };
+  const partial = await compareListeningImport(tooManyReferences, options);
+  assert.deepEqual(partial, { state: "partial", reason: "comparison_limit", alreadyImported: true, firstImportedAt: initial.imported_at,
+    archiveCoverage: "complete", sourceRecordsAlreadyStored: 1, before: complete.before });
+  assert.equal(store.importSourceHistory({ subjectId }).total, 2);
 });

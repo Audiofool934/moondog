@@ -1,12 +1,14 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
-import { isSharedPlaylistInput, prepareHistoryImport } from "./history-import.mjs";
+import { commitSpotifyQuickImport, isSharedPlaylistInput, prepareHistoryImport, prepareSpotifyQuickImport } from "./history-import.mjs";
 
-async function savePreparedFile({ provider, bundle }, { filePath, subjectId }) {
+async function savePreparedImport(prepared, { filePath, subjectId }) {
+  const { provider, bundle } = prepared;
   const { openListeningHistoryStore } = await import("./listening-history-store.mjs");
   const environment = process.env;
   const store = await openListeningHistoryStore({ environment });
   try {
+    if (provider === "spotify-quick") return commitSpotifyQuickImport(store, prepared);
     if (provider === "apple-music-library") {
       const { persistAppleLibraryImport } = await import("./apple-library-import.mjs");
       // A different client could have claimed the listening subject since the XML was inspected.
@@ -28,21 +30,32 @@ async function savePreparedFile({ provider, bundle }, { filePath, subjectId }) {
   }
 }
 
-async function runFileWorker(options) {
+async function comparePreparedImport(prepared) {
+  if (prepared.provider === "apple-music-library") {
+    const { compareAppleLibraryImport } = await import("./apple-library-import.mjs");
+    return compareAppleLibraryImport(prepared.bundle);
+  }
+  const { compareListeningImport, compareSpotifyQuickImport } = await import("./listening-history-store.mjs");
+  return prepared.provider === "spotify-quick" ? compareSpotifyQuickImport(prepared) : compareListeningImport(prepared.bundle);
+}
+
+async function runImportWorker(options) {
   function report(type, error) {
     parentPort.postMessage({ type, name: error.name, code: error.code, message: error.message });
   }
   try {
-    const prepared = await prepareHistoryImport({
-      ...options,
-      onProgress: (progress) => parentPort.postMessage({ type: "progress", progress }),
-    });
+    const onProgress = progress => parentPort.postMessage({ type: "progress", progress });
+    const prepared = options.recentPage
+      ? prepareSpotifyQuickImport({ ...options, page: options.recentPage })
+      : await prepareHistoryImport({ ...options, onProgress });
+    onProgress({ stage: "comparing" });
+    const impact = await comparePreparedImport(prepared);
     const nextCommand = () => new Promise(resolve => parentPort.once("message", resolve));
-    parentPort.postMessage({ type: "ready", provider: prepared.provider, preview: prepared.preview });
+    parentPort.postMessage({ type: "ready", provider: prepared.provider, preview: { ...prepared.preview, impact } });
     while ((await nextCommand()) === "commit") {
       let receipt;
       try {
-        receipt = await savePreparedFile(prepared, options);
+        receipt = await savePreparedImport(prepared, options);
       } catch (error) {
         // The surface may offer Retry, using the same inspected file after storage becomes available.
         report("save-error", error);
@@ -58,22 +71,27 @@ async function runFileWorker(options) {
   }
 }
 
-if (!isMainThread && workerData?.localFileImport && parentPort) {
-  await runFileWorker(workerData.localFileImport);
+if (!isMainThread && workerData?.listeningImport && parentPort) {
+  await runImportWorker(workerData.listeningImport);
 }
 
 function previewGone() {
   return Object.assign(new Error("That preview is gone. Open it again before importing."), { code: "history_import_preview_gone" });
 }
 
-/** A local file stays in its worker from inspection until the listener saves or closes the preview. */
-export async function prepareLocalFileImport({ filePath, subjectId, provider, capturedAt, onProgress, signal, environment } = {}) {
-  signal?.throwIfAborted();
-  if (provider === "lastfm" || isSharedPlaylistInput(filePath)) {
+export async function prepareLocalFileImport(options = {}) {
+  options.signal?.throwIfAborted();
+  if (options.recentPage || options.provider === "lastfm" || isSharedPlaylistInput(options.filePath)) {
     throw Object.assign(new Error("Choose a downloaded local file."), { code: "history_import_path_invalid" });
   }
+  return prepareListeningImport(options);
+}
+
+/** Keep the inspected data off the client thread until the listener saves or closes the preview. */
+export async function prepareListeningImport({ filePath, subjectId, provider, capturedAt, recentPage, librarySnapshot, libraryUnavailable, onProgress, signal, environment } = {}) {
+  signal?.throwIfAborted();
   const worker = new Worker(new URL(import.meta.url), {
-    workerData: { localFileImport: { filePath, subjectId, provider, capturedAt } },
+    workerData: { listeningImport: { filePath, subjectId, provider, capturedAt, recentPage, librarySnapshot, libraryUnavailable } },
     env: environment,
     execArgv: [],
   });

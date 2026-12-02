@@ -49,7 +49,8 @@ const maximumPackedBytes = 2_600_000;
 // Import history adds a paged reader, a shared presenter, a small translation catalog, and the Apple save-date reader.
 // Local file imports retain the inspected data in a cancellable worker.
 // The terminal, window and Tasteprint share the dated listening period.
-const maximumUnpackedBytes = 5_406_000;
+// Import previews compare retained history and describe the result in each supported language.
+const maximumUnpackedBytes = 5_438_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

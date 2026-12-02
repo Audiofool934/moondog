@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { resolveMoondogStateDirectory } from "../core/state-directory.mjs";
 import { isUuid } from "../core/uuid-v5.mjs";
@@ -741,7 +742,7 @@ const lexicalCompare = (left, right) => (left < right ? -1 : left > right ? 1 : 
  * that matches another service's play (same artist and title, starting within a few minutes)
  * is linked to it once, whichever was imported first, so the play counts once.
  */
-function reconcileScrobbleMirrors(database, subjectId, earliest, latest, createdAt, { musicAppOnly = false } = {}) {
+function reconcileScrobbleMirrors(database, subjectId, earliest, latest, createdAt, { musicAppOnly = false, maxPairs = Infinity } = {}) {
   if (!subjectId || !earliest || !latest) return 0;
   const scrobbled = database.prepare(
     "SELECT 1 FROM import_batches WHERE subject_id = ? AND source_key = ? LIMIT 1",
@@ -811,6 +812,7 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
       else high = middle;
     }
     for (let index = low; index < list.length && list[index].start <= play.start + MIRROR_TOLERANCE_MS; index += 1) {
+      if (pairs.length === maxPairs) throw comparisonLimit();
       pairs.push({ gap: Math.abs(list[index].start - play.start), play: play.id, scrobble: list[index].id });
     }
   }
@@ -833,7 +835,7 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
   return linked;
 }
 
-function repairEarlierMusicAppMirrors(database) {
+function repairEarlierMusicAppMirrors(database, maxPairs = Infinity) {
   const key = "music_app_scrobble_starts";
   if (database.prepare("SELECT 1 FROM listening_history_repairs WHERE repair_key = ?").get(key)) return;
   database.exec("BEGIN IMMEDIATE");
@@ -853,7 +855,7 @@ function repairEarlierMusicAppMirrors(database) {
         // The old comparison could link the next scrobble to the previous play of the same song.
         unlink.run(subject_id);
         for (const { earliest, latest } of months) {
-          reconcileScrobbleMirrors(database, subject_id, earliest, latest, now, { musicAppOnly: true });
+          reconcileScrobbleMirrors(database, subject_id, earliest, latest, now, { musicAppOnly: true, maxPairs });
         }
       }
     }
@@ -919,7 +921,7 @@ function preserveExtendedHistoryMatches(bundle, retainedMatch) {
 
 const localSubjectSources = ["listening_events", "import_batches", "profile_import_batches", "spotify_profile_evidence", "taste_events"];
 
-function resolveLocalMusicSubject(database, { preferredSubjectId, create = false, register = false, availableTables } = {}) {
+function resolveLocalMusicSubject(database, { preferredSubjectId, create = false, register = false, availableTables, schemaName = "main" } = {}) {
   if (preferredSubjectId !== undefined && !isUuid(preferredSubjectId)) {
     throw new TypeError("A valid preferred local music subject is required");
   }
@@ -929,7 +931,7 @@ function resolveLocalMusicSubject(database, { preferredSubjectId, create = false
 
   const hasTable = name => !availableTables || availableTables.has(name);
   const registered = hasTable("local_music_subject")
-    ? database.prepare("SELECT subject_id FROM local_music_subject WHERE singleton = 1").get()?.subject_id
+    ? database.prepare(`SELECT subject_id FROM ${schemaName}.local_music_subject WHERE singleton = 1`).get()?.subject_id
     : undefined;
   let stored;
   if (registered !== undefined) {
@@ -937,7 +939,7 @@ function resolveLocalMusicSubject(database, { preferredSubjectId, create = false
     stored = registered.toLowerCase();
   } else {
     const sources = localSubjectSources.filter(hasTable);
-    const select = sources.map(name => `SELECT DISTINCT subject_id FROM ${name}`).join(" UNION ");
+    const select = sources.map(name => `SELECT DISTINCT subject_id FROM ${schemaName}.${name}`).join(" UNION ");
     const observed = select ? database.prepare(select).all().map(row => row.subject_id?.toLowerCase()) : [];
     if (observed.some(id => !isUuid(id))) throw new Error("Stored listening history contains an invalid subject");
     if (observed.length > 1) throw new Error("Stored listening history contains multiple local music subjects");
@@ -955,6 +957,7 @@ function resolveLocalMusicSubject(database, { preferredSubjectId, create = false
 
 export class ListeningHistoryStore {
   #database;
+  #maxMirrorPairs;
   #closed = false;
   #snapshot = null;
   #projection = null;
@@ -963,8 +966,9 @@ export class ListeningHistoryStore {
   #ledgerChanges = 0;
   #listeningDays = null;
 
-  constructor(database) {
+  constructor(database, { maxMirrorPairs = Infinity } = {}) {
     this.#database = database;
+    this.#maxMirrorPairs = maxMirrorPairs;
   }
 
   sourceCursor(sourceKey) {
@@ -1394,7 +1398,7 @@ export class ListeningHistoryStore {
     const { insertedTracks, insertedEvents } = insertBundleRecords(bundle, statements);
     // A read that finds nothing new still moves the source's checked time.
     statements.touchCursor.run(bundle.capturedAt, bundle.sourceKey);
-    const mirroredEvents = reconcileScrobbleMirrors(this.#database, subjectId, times[0], times.at(-1), bundle.capturedAt);
+    const mirroredEvents = reconcileScrobbleMirrors(this.#database, subjectId, times[0], times.at(-1), bundle.capturedAt, { maxPairs: this.#maxMirrorPairs });
 
     return {
       state: "ready",
@@ -1693,6 +1697,7 @@ export class ListeningHistoryStore {
     }
     const mirroredEvents = reconcileScrobbleMirrors(
       this.#database, batch.subjectId, batch.earliestOccurredAt, batch.latestOccurredAt, batch.importedAt,
+      { maxPairs: this.#maxMirrorPairs },
     );
 
     return {
@@ -2955,6 +2960,196 @@ export async function openEphemeralListeningHistoryStore() {
 
 function listeningDatabasePath({ databasePath = defaultListeningHistoryPath, environment = process.env } = {}) {
   return path.resolve(databasePath === defaultListeningHistoryPath ? resolveListeningHistoryPath(environment) : databasePath);
+}
+
+
+// Compare in a disposable SQLite database using the same writes as a confirmed import.
+// The limits apply only to previews. An oversized archive can still be saved normally.
+const comparisonRowLimit = 100_000;
+const comparisonLookupLimit = 100_000;
+const comparisonPageLimit = 32_768; // 128 MiB with the private database's 4 KiB pages
+const comparisonPairLimit = 150_000;
+const comparisonTables = [
+  "import_batches", "profile_import_batches", "source_cursors", "listening_history_repairs",
+  "listening_events", "listening_event_reconciliation_candidates", "listening_event_supersessions", "listening_event_mirrors",
+];
+
+function comparisonLimit() {
+  return Object.assign(new Error("Listening comparison exceeds the preview limit"), { code: "comparison_limit" });
+}
+
+function effectiveComparisonEvents(schemaName, tables) {
+  const conditions = ["e.subject_id = ?"];
+  if (tables.has("listening_event_supersessions")) {
+    conditions.push(`NOT EXISTS (SELECT 1 FROM ${schemaName}.listening_event_supersessions s WHERE s.superseded_event_id = e.listening_event_id)`);
+  }
+  if (tables.has("listening_event_mirrors")) {
+    conditions.push(`NOT EXISTS (SELECT 1 FROM ${schemaName}.listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id)`);
+  }
+  return `FROM ${schemaName}.listening_events e WHERE ${conditions.join(" AND ")}`;
+}
+
+function effectiveBounds(database, schemaName, tables, subjectId) {
+  if (!tables.has("listening_events")) return { earliest: null, latest: null };
+  const select = `SELECT e.occurred_at ${effectiveComparisonEvents(schemaName, tables)} ORDER BY e.occurred_at`;
+  return {
+    earliest: database.prepare(`${select} ASC LIMIT 1`).get(subjectId)?.occurred_at ?? null,
+    latest: database.prepare(`${select} DESC LIMIT 1`).get(subjectId)?.occurred_at ?? null,
+  };
+}
+
+function savedArchiveCoverage(database, schemaName, tables, bundle) {
+  if (!bundle) return { alreadyImported: null, firstImportedAt: null, archiveCoverage: null };
+  const batch = bundle.import_batch;
+  const previous = tables.has("import_batches") && database.prepare(
+    `SELECT * FROM ${schemaName}.import_batches WHERE import_batch_id = ? AND subject_id = ? AND source_key = ? AND archive_sha256 = ?`,
+  ).get(batch.import_batch_id, batch.subject_id, bundle.source_key, batch.archive_sha256);
+  if (!previous) return { alreadyImported: false, firstImportedAt: null, archiveCoverage: "none" };
+  const covers = (old, incoming) => {
+    if (old?.source_format !== incoming.source_format || old.archive_size_bytes !== incoming.archive_size_bytes ||
+      old.input_records < incoming.input_records) return false;
+    const savedMembers = new Set(JSON.parse(old.member_names_json));
+    return incoming.member_names.every(name => savedMembers.has(name));
+  };
+  const profile = bundle.profile_import;
+  const previousProfile = profile && tables.has("profile_import_batches") && database.prepare(
+    `SELECT * FROM ${schemaName}.profile_import_batches WHERE profile_import_id = ? AND subject_id = ? AND source_key = ? AND archive_sha256 = ?`,
+  ).get(profile.profile_import_id, profile.subject_id, profile.source_key, profile.archive_sha256);
+  return {
+    alreadyImported: true,
+    firstImportedAt: previous.imported_at,
+    archiveCoverage: covers(previous, batch) && (!profile || covers(previousProfile, profile)) ? "complete" : "partial",
+  };
+}
+
+function existingSourceRecords(database, schemaName, tables, events, subjectId) {
+  if (!events.length || !tables.has("listening_events")) return 0;
+  const from = `FROM ${schemaName}.listening_events WHERE subject_id = ?`;
+  if (!database.prepare(`SELECT 1 ${from} LIMIT 1`).get(subjectId)) return 0;
+  if (events.length > comparisonLookupLimit) return null;
+  // Both identities are unique. Keep these as direct indexed lookups even
+  // when SQLite's statistics favor an index over the listener's entire span.
+  const byId = database.prepare(`SELECT subject_id FROM ${schemaName}.listening_events WHERE listening_event_id = ?`);
+  const byKey = database.prepare(`SELECT subject_id FROM ${schemaName}.listening_events WHERE deduplication_key = ?`);
+  let count = 0;
+  for (const event of events) {
+    if (byId.get(event.listening_event_id)?.subject_id === subjectId || byKey.get(event.deduplication_key)?.subject_id === subjectId) count += 1;
+  }
+  return count;
+}
+
+function copyImportState(database, tables, bundles, rowsLeft) {
+  // These tables contain the prior candidates and one-to-one links the writer can
+  // resolve even when its input arrived through a different client or archive.
+  const copy = comparisonTables.filter(table => tables.has(table));
+  for (const table of copy) {
+    const { count } = database.prepare(`SELECT count(*) AS count FROM (SELECT 1 FROM saved.${table} LIMIT ?)`).get(rowsLeft + 1);
+    rowsLeft -= count;
+    if (rowsLeft < 0) throw comparisonLimit();
+  }
+  // A saved collection can contain many tracks without a play. Only records
+  // referenced by saved events or the incoming bundles can affect this import.
+  if (tables.has("track_refs")) {
+    if (tables.has("listening_events")) database.exec(`INSERT INTO main.track_refs
+      SELECT t.* FROM (SELECT DISTINCT track_ref_id, track_ref_revision FROM saved.listening_events) e
+      JOIN saved.track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision`);
+    const copyTrack = database.prepare("INSERT OR IGNORE INTO main.track_refs SELECT * FROM saved.track_refs WHERE track_ref_id = ? AND revision = ?");
+    for (const bundle of bundles) {
+      for (const track of bundle.track_refs) copyTrack.run(track.track_ref_id, track.revision);
+    }
+  }
+  for (const table of copy) database.exec(`INSERT INTO main.${table} SELECT * FROM saved.${table}`);
+  // Other stored profile observations cannot collide with the two unique keys
+  // used by an incoming observation. The comparison does not need their content.
+  if (tables.has("spotify_profile_evidence")) {
+    const copyEvidence = database.prepare(`INSERT OR IGNORE INTO main.spotify_profile_evidence SELECT * FROM saved.spotify_profile_evidence
+      WHERE profile_evidence_id = ? OR (profile_import_id = ? AND evidence_key = ?)`);
+    for (const bundle of bundles) {
+      for (const record of bundle.profile_evidence ?? []) {
+        copyEvidence.run(record.profile_evidence_id, bundle.profile_import.profile_import_id, record.evidence_key);
+      }
+    }
+  }
+}
+
+async function comparePreparedListening({ bundle, libraryBundle, subjectId, quick = false }, options) {
+  let database;
+  let facts;
+  try {
+    if (!isUuid(subjectId)) throw new Error("Invalid local music subject");
+    subjectId = subjectId.toLowerCase();
+    const filePath = listeningDatabasePath(options);
+    const exists = await stat(filePath).then(() => true, error => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    const DatabaseSync = await databaseConstructor();
+    database = new DatabaseSync(":memory:");
+    database.exec(`PRAGMA temp_store = MEMORY; PRAGMA page_size = 4096; PRAGMA max_page_count = ${comparisonPageLimit}`);
+    database.exec(schema);
+    const source = exists ? "saved" : "main";
+    if (exists) {
+      const url = pathToFileURL(filePath);
+      url.searchParams.set("mode", "ro");
+      database.prepare("ATTACH DATABASE ? AS saved").run(url.href);
+    }
+    database.exec("BEGIN");
+    const version = database.prepare(`PRAGMA ${source}.user_version`).get().user_version;
+    if (version > LISTENING_HISTORY_SCHEMA_VERSION) throw new Error("Incompatible listening schema");
+    const tables = new Set(database.prepare(`SELECT name FROM ${source}.sqlite_schema WHERE type = 'table'`).all().map(row => row.name));
+    resolveLocalMusicSubject(database, { preferredSubjectId: subjectId, availableTables: tables, schemaName: source });
+    facts = {
+      before: effectiveBounds(database, source, tables, subjectId),
+      ...savedArchiveCoverage(database, source, tables, quick ? null : bundle),
+      sourceRecordsAlreadyStored: existingSourceRecords(database, source, tables, bundle.listening_events, subjectId),
+    };
+    const bundles = libraryBundle ? [bundle, libraryBundle] : [bundle];
+    let rowsLeft = comparisonRowLimit;
+    for (const part of bundles) {
+      rowsLeft -= part.listening_events.length + part.track_refs.length +
+        (part.profile_evidence?.length ?? 0) + (part.reconciliation_candidates?.length ?? 0);
+    }
+    if (rowsLeft < 0) throw comparisonLimit();
+    if (exists) copyImportState(database, tables, bundles, rowsLeft);
+    database.exec("COMMIT");
+    if (exists) database.exec("DETACH DATABASE saved");
+    const privateTables = new Set(comparisonTables);
+    const listeningDays = database.prepare(`SELECT DISTINCT substr(e.occurred_at, 1, 10) AS day ${effectiveComparisonEvents("main", privateTables)}`);
+    const priorDays = new Set(listeningDays.all(subjectId).map(row => row.day));
+    // A legacy database can still need the same one-shot repair as the normal
+    // writer. Apply it only to the snapshot before predicting its receipt.
+    repairEarlierMusicAppMirrors(database, comparisonPairLimit);
+    const store = new ListeningHistoryStore(database, { maxMirrorPairs: comparisonPairLimit });
+    const receipt = quick
+      ? store.ingestSpotifyQuick({ recentBundle: bundle, libraryBundle, subjectId })
+      : store.ingestImport(bundle);
+    return {
+      state: "exact", ...facts,
+      after: effectiveBounds(database, "main", privateTables, subjectId),
+      newListeningDays: listeningDays.all(subjectId).filter(row => !priorDays.has(row.day)).length,
+      insertedEvents: receipt.inserted_events,
+      duplicateEvents: receipt.duplicate_events,
+      supersededEvents: receipt.superseded_events ?? 0,
+      mirroredEvents: receipt.mirrored_events ?? 0,
+      effectiveEventDelta: receipt.effective_event_delta,
+      insertedProfileEvidence: receipt.inserted_profile_evidence ?? 0,
+    };
+  } catch (error) {
+    const reason = error.code === "comparison_limit" || error.errcode === 13 ? "comparison_limit" : "comparison_unavailable";
+    return facts ? { state: "partial", reason, ...facts } : { state: "unavailable", reason };
+  } finally {
+    database?.close();
+  }
+}
+
+/** Compare the prepared archive with one snapshot of the saved listener, before confirmation. */
+export function compareListeningImport(bundle, options = {}) {
+  return comparePreparedListening({ bundle, subjectId: bundle?.import_batch?.subject_id }, options);
+}
+
+/** A rolling Spotify read has no prior archive date or immutable file identity. */
+export function compareSpotifyQuickImport({ bundle, libraryBundle, subjectId } = {}, options = {}) {
+  return comparePreparedListening({ bundle, libraryBundle, subjectId, quick: true }, options);
 }
 
 export async function readListeningImportSubject({ preferredSubjectId, ...options } = {}) {

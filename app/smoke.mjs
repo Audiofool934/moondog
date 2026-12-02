@@ -64,6 +64,14 @@ async function evaluate(expression, timeoutMs) {
   return result.result?.value;
 }
 
+async function previewDroppedArchive(archive) {
+  // The file drop goes through the sandboxed preload and the packaged ZIP reader.
+  const drag = { x: 450, y: 350, data: { items: [], files: [archive], dragOperationsMask: 1 } };
+  for (const type of ["dragEnter", "dragOver", "drop"]) await cdp("Input.dispatchDragEvent", { type, ...drag });
+  return until(() => evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="import:commit"]') &&
+    document.querySelector('.sheet:not([hidden]) .facts').innerText`), "the fictional history preview");
+}
+
 try {
   await mkdir(out, { recursive: true });
   child = spawn(executable, process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [], {
@@ -73,7 +81,7 @@ try {
     env: { ...hostEnvironment,
       MOONDOG_APP_DEBUG_PORT: String(port), MOONDOG_APP_USER_DATA: path.join(isolated, "window"),
       MOONDOG_CONFIG_HOME: path.join(isolated, "config"), MOONDOG_STATE_HOME: path.join(isolated, "state"),
-      MOONDOG_UPDATE_CHECK: "off", MOONDOG_SYSTEM_MUSIC: "off", MOONDOG_LYRICS: "off",
+      MOONDOG_LANGUAGE: "en", MOONDOG_UPDATE_CHECK: "off", MOONDOG_SYSTEM_MUSIC: "off", MOONDOG_LYRICS: "off",
     },
   });
   exit = new Promise((resolve, reject) => {
@@ -118,16 +126,27 @@ try {
   await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]"))'), "the first-run screen to close");
   const archive = path.join(isolated, "fictional history.zip");
   await writeFile(archive, createFictionalSpotifyHistoryArchive());
-  // A real file drop exercises the sandboxed preload's file path and the packaged ZIP reader.
-  const drag = { x: 450, y: 350, data: { items: [], files: [archive], dragOperationsMask: 1 } };
-  for (const type of ["dragEnter", "dragOver", "drop"]) await cdp("Input.dispatchDragEvent", { type, ...drag });
-  await until(() => evaluate('Boolean(document.querySelector(\'[data-key="import:commit"]\'))'), "the fictional history preview");
+  const firstPreview = await previewDroppedArchive(archive);
+  assert.match(firstPreview, /Change in play count \+52 · New records 52 · Duplicates 0/u);
   await evaluate('document.querySelector(\'[data-key="import:commit"]\').click()');
-  await until(() => evaluate('document.querySelector("[data-column]").textContent.includes("Midnight Lines")'), "the imported listening profile");
+  await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]")) && document.querySelector("[data-column]").innerText.includes("Midnight Lines")'), "the imported listening profile");
   const { data: profile } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-profile.png`), Buffer.from(profile, "base64"));
+  const repeatPreview = await previewDroppedArchive(archive);
+  assert.match(repeatPreview, /Already imported\. No changes expected\./u);
+  assert.match(repeatPreview, /Change in play count 0 · New records 0 · Duplicates 52/u);
+  await evaluate(`Array.from(document.querySelectorAll('.sheet:not([hidden]) .facts li'))
+    .find(row => row.innerText.startsWith("Change in play count")).scrollIntoView({ block: "nearest", behavior: "instant" })`);
+  const { data: impact } = await cdp("Page.captureScreenshot", { format: "png" });
+  await writeFile(path.join(out, `${process.platform}-import-impact.png`), Buffer.from(impact, "base64"));
+  await evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="import:back"]').click()`);
+  await until(() => evaluate(`Boolean(document.querySelector('.sheet:not([hidden]) [data-key="import:file"]'))`), "Cancel to return to file selection");
+  await evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="close"]').click()`);
+  await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]"))'), "the import sheet to close");
   await evaluate('document.querySelector("[data-settings-button]").click()');
-  await until(() => evaluate('Boolean(document.querySelector(".sheet:not([hidden]) .sheet-card:not(.asking)"))'), "Settings to open");
+  await until(() => evaluate(`Boolean(document.querySelector('.sheet:not([hidden]) [aria-label="Settings"] [data-key="nav:general"]'))`), "Settings to reopen");
+  await evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="nav:general"]').click()`);
+  await until(() => evaluate(`Boolean(document.querySelector('.sheet:not([hidden]) [data-section="general"]'))`), "General settings to open");
   assert.equal(await evaluate('Boolean(document.querySelector("[data-input]") && document.querySelector("[data-record]").width > 0)'), true);
   const { data: settings } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-settings.png`), Buffer.from(settings, "base64"));
@@ -137,7 +156,7 @@ try {
   await cdp(process.platform === "darwin" ? "Browser.close" : "Page.close").catch(() => {});
   const result = await Promise.race([exit, delay(12_000).then(() => { throw new Error("The app did not quit cleanly"); })]);
   assert.equal(result.code, 0, `App quit failed: ${JSON.stringify(result)}\n${log}`);
-  await writeFile(path.join(out, `${process.platform}.json`), `${JSON.stringify({ platform: process.platform, arch: process.arch, firstRun: true, saved: true, imported: true, settings: true, cleanExit: true }, null, 2)}\n`);
+  await writeFile(path.join(out, `${process.platform}.json`), `${JSON.stringify({ platform: process.platform, arch: process.arch, firstRun: true, saved: true, imported: true, importImpact: true, repeatCancelled: true, settings: true, cleanExit: true }, null, 2)}\n`);
   console.log(`Packaged desktop smoke passed on ${process.platform}/${process.arch}. Screenshots: ${path.relative(here, out)}`);
 } catch (error) {
   // A provider-independent import error is often visible in the sheet rather than stderr.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,7 +9,7 @@ import test from "node:test";
 import { listAppleLibraryImportHistory } from "../../src/core/apple-library-source-status.mjs";
 import { createFictionalSpotifyHistoryArchive } from "../../src/demo/fictional-spotify-history.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
-import { prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
+import { prepareListeningImport, prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const capturedAt = "2026-09-23T00:00:00.000Z";
@@ -45,6 +46,7 @@ test("Spotify saves the inspected ZIP once, even if the file changes and the sur
   assert.equal(session.preview.listeningEvents, 52);
   assert.deepEqual(progress.map(step => [step.stage, step.count, step.total]), [
     ["files", 1, 4], ["files", 2, 4], ["files", 3, 4], ["files", 4, 4],
+    ["comparing", undefined, undefined],
   ]);
   assert.deepEqual(await readdir(root), ["fictional.zip"]);
   await writeFile(file, "replaced after inspection");
@@ -62,6 +64,70 @@ test("Spotify saves the inspected ZIP once, even if the file changes and the sur
     assert.equal(store.status().listening_events, 52);
     assert.equal(store.importSourceHistory({ subjectId }).total, 1);
   } finally { store.close(); }
+});
+
+test("a preview keeps its original comparison while another client imports the same file", async t => {
+  const { root, prepare } = await fixture(t);
+  const file = path.join(root, "fictional.zip");
+  await writeFile(file, createFictionalSpotifyHistoryArchive());
+  const first = await prepare(file);
+  const second = await prepare(file);
+  assert.deepEqual([first.preview.impact.state, first.preview.impact.effectiveEventDelta], ["exact", 52]);
+  assert.deepEqual(second.preview.impact, first.preview.impact);
+  assert.deepEqual(await readdir(root), ["fictional.zip"]);
+  assert.equal((await first.commit()).inserted_events, 52);
+  const actual = await second.commit();
+  assert.deepEqual([actual.effective_event_delta, actual.duplicate_events], [0, 52]);
+  const again = await prepare(file);
+  assert.deepEqual([again.preview.impact.alreadyImported, again.preview.impact.effectiveEventDelta,
+    again.preview.impact.duplicateEvents, again.preview.impact.firstImportedAt], [true, 0, 52, actual.first_imported_at]);
+});
+
+test("Spotify Quick compares the retained recent plays and the saved library before confirmation", async t => {
+  const { root, environment } = await fixture(t);
+  const recentPage = { provider: "spotify", items: [{ played_at: "2026-09-01T10:00:00.000Z",
+    track: { id: "fictional-track", name: "Canal Glass", artists: ["Fictional Harbor"], album: "Quayside", duration_ms: 180000 } }] };
+  const librarySnapshot = { saved_tracks: [], saved_albums: [], playlists: [], top_tracks: {}, top_artists: {},
+    followed_artists: [{ id: "1111111111111111111111", name: "Fictional Harbor" }] };
+  const inspect = () => prepareListeningImport({ subjectId, environment, capturedAt, recentPage, librarySnapshot });
+  const first = await inspect();
+  t.after(() => first.close());
+  assert.deepEqual([first.preview.impact.effectiveEventDelta, first.preview.impact.insertedProfileEvidence], [1, 1]);
+  assert.deepEqual(await readdir(root), []);
+  const receipt = await first.commit();
+  assert.deepEqual([receipt.effective_event_delta, receipt.inserted_profile_evidence], [1, 1]);
+  const second = await inspect();
+  t.after(() => second.close());
+  assert.deepEqual([second.preview.impact.effectiveEventDelta, second.preview.impact.duplicateEvents,
+    second.preview.impact.insertedProfileEvidence, second.preview.impact.firstImportedAt], [0, 1, 0, null]);
+});
+
+test("the guided Last.fm username read compares both scrobbles and loved tracks before saving", async t => {
+  const { root, environment } = await fixture(t);
+  const track = { name: "Canal Glass", artist: { "#text": "Fictional Harbor" }, date: { uts: "1735725600" } };
+  const methods = [];
+  const server = createServer((request, response) => {
+    const method = new URL(request.url, "http://localhost").searchParams.get("method");
+    methods.push(method);
+    const list = { "user.getrecenttracks": "recenttracks", "user.getlovedtracks": "lovedtracks" }[method];
+    response.writeHead(list ? 200 : 400, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(list ? { [list]: { track: [track], "@attr": { total: "1", totalPages: "1" } } } : {}));
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const inspect = () => prepareListeningImport({ filePath: "fictional-listener", provider: "lastfm", subjectId, capturedAt,
+    environment: { ...environment, MOONDOG_LASTFM_API_KEY: "0".repeat(32),
+      MOONDOG_LASTFM_API_ROOT: `http://127.0.0.1:${server.address().port}/` } });
+  const first = await inspect();
+  t.after(() => first.close());
+  assert.deepEqual(methods, ["user.getrecenttracks", "user.getlovedtracks"]);
+  assert.deepEqual([first.preview.impact.effectiveEventDelta, first.preview.impact.insertedProfileEvidence], [1, 1]);
+  assert.deepEqual(await readdir(root), []);
+  const receipt = await first.commit();
+  assert.deepEqual([receipt.provider, receipt.effective_event_delta, receipt.inserted_profile_evidence], ["lastfm", 1, 1]);
+  const again = await inspect();
+  t.after(() => again.close());
+  assert.deepEqual([again.preview.impact.duplicateEvents, again.preview.impact.effectiveEventDelta, again.preview.impact.insertedProfileEvidence], [1, 0, 0]);
 });
 
 test("aborting during a ZIP read and closing a ready preview both release the worker without saving", async t => {

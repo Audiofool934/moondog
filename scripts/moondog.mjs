@@ -49,8 +49,7 @@ import { runListenBrainzCommand } from "../src/surfaces/cli/listenbrainz-command
 import { openListeningHistoryStore, readListeningImportSubject } from "../src/profile/listening-history-store.mjs";
 import { createMusicAppListening, projectMusicAppPlays } from "../src/integrations/apple-music/music-app-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../src/profile/music-import-bundle.mjs";
-import { commitSpotifyQuickImport, isSharedPlaylistInput, prepareHistoryImport, prepareSpotifyQuickImport } from "../src/profile/history-import.mjs";
-import { prepareLocalFileImport } from "../src/profile/local-file-import.mjs";
+import { prepareListeningImport } from "../src/profile/local-file-import.mjs";
 import { refreshAppleLibraryImport } from "../src/profile/apple-library-import.mjs";
 import { IMPORT_GUIDE_URLS } from "../src/surfaces/cli/import-guides.mjs";
 import { readLastfmConfiguration, writeLastfmConfiguration } from "../src/integrations/lastfm/settings.mjs";
@@ -379,34 +378,8 @@ async function prepareTuiHistoryImport(filePath, { recentPage, librarySnapshot, 
   const preferredSubjectId = await optionalAppleMusicSubjectId();
   const subjectId = await readListeningImportSubject({ preferredSubjectId: preferredSubjectId ?? undefined }) ?? randomUUID();
   signal?.throwIfAborted();
-  if (!recentPage && provider !== "lastfm" && !isSharedPlaylistInput(filePath)) {
-    return prepareLocalFileImport({ filePath, subjectId, provider, capturedAt: new Date().toISOString(), onProgress, signal });
-  }
-  const prepared = recentPage
-    ? prepareSpotifyQuickImport({ page: recentPage, librarySnapshot, libraryUnavailable, subjectId })
-    : await prepareHistoryImport({ filePath, subjectId, provider, onProgress, signal });
-  let closed = false;
-  let committing = false;
-  return {
-    provider: prepared.provider,
-    preview: prepared.preview,
-    async commit() {
-      if (closed || committing) throw new Error("That preview is gone. Open it again before importing.");
-      committing = true;
-      let store;
-      try {
-        store = await openListeningHistoryStore();
-        const receipt = recentPage ? commitSpotifyQuickImport(store, prepared)
-          : { ...store.ingestImport(prepared.bundle), provider: prepared.provider };
-        closed = true;
-        return receipt;
-      } finally {
-        store?.close();
-        committing = false;
-      }
-    },
-    close() { closed = true; },
-  };
+  return prepareListeningImport({ filePath, subjectId, provider, capturedAt: new Date().toISOString(),
+    recentPage, librarySnapshot, libraryUnavailable, onProgress, signal });
 }
 
 async function openImportHelp(destination) {
@@ -1225,7 +1198,7 @@ async function main() {
           if (error?.code !== "spotify_scope_insufficient") throw error;
           libraryUnavailable = "missing_permission";
         }
-        return prepareTuiHistoryImport(undefined, { recentPage, librarySnapshot, libraryUnavailable, signal });
+        return prepareTuiHistoryImport(undefined, { recentPage, librarySnapshot, libraryUnavailable, onProgress, signal });
       },
       openImportHelp,
       // Local generation: what the room shows and the switch the listener turns, in Settings or with /generation.

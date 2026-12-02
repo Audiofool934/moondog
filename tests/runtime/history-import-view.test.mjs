@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
 import { CURSOR_MARKER, renderFakeCursor, visibleWidth } from "@earendil-works/pi-tui";
 
+import { prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
 import { createMoondogTheme } from "../../src/surfaces/cli/brand-theme.mjs";
 import { HistoryImportView } from "../../src/surfaces/cli/history-import-view.mjs";
 
@@ -25,6 +26,7 @@ function fixture(options = {}) {
   const view = new HistoryImportView({
     tui: { terminal: { rows: 24 }, requestRender: options.onRender ?? (() => {}) },
     getTheme: () => theme, getRows: () => rows,
+    getLocale: options.locale ? () => options.locale : undefined,
     profileReady: options.profileReady ?? false, onAction: (action) => actions.push(action),
   });
   view.focused = true;
@@ -152,6 +154,107 @@ test("preview exposes human facts and requires explicit commit; working ignores 
   assert.deepEqual(actions, []);
   assert.match(screen(view), /Updating your listening profile/u);
   assert.doesNotMatch(screen(view), /cancel|Ctrl\+C|percent|\d+%/u);
+});
+
+test("an import preview compares raw records, effective plays, and UTC dates before confirmation", () => {
+  const { view } = fixture({ rows: 24 });
+  const first = "2025-05-03T23:30:00-02:00";
+  const near = { earliest: first, latest: first };
+  const wide = { earliest: "2023-01-15T08:20:00Z", latest: "2025-05-04T08:13:20Z" };
+  const impact = { state: "exact", insertedEvents: 2, duplicateEvents: 0, supersededEvents: 1, mirroredEvents: 0,
+    effectiveEventDelta: 1, insertedProfileEvidence: 0, alreadyImported: false, before: near, after: wide };
+  const file = { ...preview, source: "spotify-extended", listeningEvents: 2, tracks: 2, eventsWithPlayedMs: 2,
+    profileEvidence: 0, earliestListeningAt: wide.earliest, latestListeningAt: wide.latest };
+  view.setState({ page: "preview", preview: { ...file, impact } });
+  const body = screen(view);
+  assert.match(body, /Change in play count \+1 · New records 2 · Duplicates 0/u);
+  assert.match(body, /Overlaps replaced 1/u);
+  assert.match(body, /Saved listening dates 2025-05-04 → 2023-01-15 – 2025-05-04 \(UTC\)/u);
+  assert.match(body, /Add to my profile/u);
+
+  const same = { ...impact, insertedEvents: 0, duplicateEvents: 2, supersededEvents: 0, effectiveEventDelta: 0,
+    alreadyImported: true, firstImportedAt: first, before: wide };
+  view.setState({ page: "preview", preview: { ...file, impact: same } });
+  const repeated = view.pageContent().paragraphs.join("\n");
+  assert.match(repeated, /Already imported\. No changes expected\.\s+First import recorded 2025-05-04 \(UTC\)/u);
+  assert.match(repeated, /Change in play count 0 · New records 0 · Duplicates 2/u);
+  assert.match(repeated, /Listening span unchanged 2023-01-15 – 2025-05-04/u);
+
+  view.setState({ page: "preview", preview: { ...file, impact: { ...same, mirroredEvents: 1, effectiveEventDelta: -1, insertedProfileEvidence: 2 } } });
+  const changed = view.pageContent().paragraphs.join("\n");
+  assert.match(changed, /Imported before\. This import still has changes to apply\./u);
+  assert.match(changed, /Change in play count -1/u);
+  assert.match(changed, /Plays matched across services 1 · New collection entries 2/u);
+  assert.doesNotMatch(changed, /No changes expected/u);
+});
+
+test("a real import adds a listening date between the first and last saved dates", async context => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-preview-gap-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const subjectId = "7dffea2d-4ad0-43a7-9e38-2d48d1f69ad0";
+  const environment = { MOONDOG_STATE_HOME: path.join(directory, "state"), MOONDOG_CONFIG_HOME: path.join(directory, "config"), HOME: directory };
+  async function prepare(name, dates) {
+    const filePath = path.join(directory, name);
+    const payload = dates.map(day => ({ listened_at: Date.parse(day + "T22:00:00Z") / 1000,
+      track_metadata: { artist_name: "Windward Trio", track_name: "Second Light" } }));
+    await writeFile(filePath, JSON.stringify({ listen_type: "import", payload }));
+    return prepareLocalFileImport({ filePath, subjectId, environment });
+  }
+  const ends = await prepare("endpoints.json", ["2025-05-01", "2025-05-03"]);
+  try { await ends.commit(); } finally { await ends.close(); }
+  const middle = await prepare("middle.json", ["2025-05-02"]);
+  try {
+    const { view } = fixture({ rows: 24 });
+    view.setState({ page: "preview", preview: middle.preview });
+    const text = screen(view);
+    assert.match(text, /Change in play count \+1/u);
+    assert.match(text, /Listening span unchanged 2025-05-01 – 2025-05-03 \(UTC\)/u);
+    assert.match(text, /New listening dates 1 \(UTC\)/u);
+  } finally { await middle.close(); }
+});
+
+test("a partial or unavailable comparison keeps verified overlap separate from the change on save", () => {
+  const { view } = fixture();
+  const previous = { earliest: "2026-07-01T09:00:00Z", latest: "2026-08-01T10:00:00Z" };
+  const file = { ...preview, listeningEvents: 4, earliestListeningAt: "2024-05-17T12:00:00Z", latestListeningAt: previous.latest };
+  view.setState({ page: "preview", preview: { ...file, impact: { state: "partial", archiveCoverage: "partial",
+    sourceRecordsAlreadyStored: 2, before: previous, reason: "internal-limit" } } });
+  const partial = view.pageContent().paragraphs.join("\n");
+  assert.match(partial, /Some parts of this import are on record/u);
+  assert.match(partial, /Listening records already saved 2\/4/u);
+  assert.match(partial, /beyond the saved listening dates of 2026-07-01 – 2026-08-01/u);
+  assert.match(partial, /The change in play count will be calculated when you import/u);
+  assert.doesNotMatch(partial, /Change in play count [0-9+-]|Duplicates [0-9]|internal-limit/u);
+  view.setState({ page: "preview", preview: { ...file, impact: { state: "unavailable", reason: "private path" } } });
+  const unavailable = view.pageContent();
+  assert.match(unavailable.paragraphs.join("\n"), /could not be compared with your saved music/u);
+  assert.doesNotMatch(unavailable.paragraphs.join("\n"), /private path|Change in play count|Duplicates/u);
+  assert.ok(unavailable.actions.some(action => action.type === "commit"));
+});
+
+test("Apple compares snapshots of the same library without turning sizes into plays or new songs", () => {
+  const { view } = fixture();
+  const apple = { kind: "library", source: "apple-library", fileName: "Older Library.xml", tracks: 12, capturedAt: "2008-05-02T23:30:00-02:00" };
+  const compare = (impact) => {
+    view.setState({ page: "preview", preview: { ...apple, impact: { state: "apple-library", ...impact } } });
+    return view.pageContent().paragraphs.join("\n");
+  };
+  const old = compare({ status: "changed", previousTrackCount: 12, previousObservedAt: "2025-09-01T12:43:00Z" });
+  assert.match(old, /This file · Songs in library 12 · Library observed 2008-05-03 \(UTC\)/u);
+  assert.match(old, /Latest saved snapshot · Songs in library 12 · Library observed 2025-09-01 \(UTC\)/u);
+  assert.doesNotMatch(old, /Change in play count|New collection entries|removed songs/u);
+  assert.match(compare({ status: "first" }), /first saved snapshot/u);
+  const same = compare({ status: "same", firstImportedAt: null });
+  assert.match(same, /Already imported\. No changes expected/u);
+  assert.doesNotMatch(same, /First import recorded|2008-05-03.*First import/u);
+  assert.match(compare({ status: "unavailable" }), /could not be compared/u);
+});
+
+test("Spotify Quick uses the comparison and the listener's full desktop locale", () => {
+  const { view } = fixture({ locale: "fr" });
+  view.setState({ page: "preview", preview: { kind: "spotify-quick", source: "spotify-quick-recent", listeningEvents: 1,
+    impact: { state: "exact", insertedEvents: 1, duplicateEvents: 0, supersededEvents: 0, mirroredEvents: 0, insertedProfileEvidence: 0, effectiveEventDelta: 1 } } });
+  assert.match(view.pageContent().paragraphs.join("\n"), /Si vous importez maintenant/u);
 });
 
 test("every page fits wide and narrow body viewports with an intact file cursor and plain colors", () => {
