@@ -1,6 +1,7 @@
 // Every installer must wait for the old core to exit before it can start a new one.
 // Reuse the same shutdown for a menu quit and an update arriving during that quit.
-export function createCoreShutdown({ getCore, stopMusic, timeoutMs = 5000 }) {
+// An import that is still being saved extends the wait, but never past importLimitMs, so a hung save cannot keep the app open.
+export function createCoreShutdown({ getCore, stopMusic, timeoutMs = 5000, importLimitMs = 60_000 }) {
   let pending;
   return function shutdown() {
     if (pending) return pending;
@@ -10,6 +11,7 @@ export function createCoreShutdown({ getCore, stopMusic, timeoutMs = 5000 }) {
     pending = new Promise((resolve, reject) => {
       let timer, killTimer;
       let settled = false;
+      const importDeadline = Date.now() + importLimitMs;
       const done = (error) => {
         if (settled) return;
         settled = true;
@@ -21,7 +23,7 @@ export function createCoreShutdown({ getCore, stopMusic, timeoutMs = 5000 }) {
       };
       const exited = () => done();
       const progress = (message) => {
-        if (message?.type === "finishing-import" && !killTimer) {
+        if (message?.type === "finishing-import" && !killTimer && Date.now() < importDeadline) {
           clearTimeout(timer);
           timer = setTimeout(stopStalledCore, timeoutMs);
         }
