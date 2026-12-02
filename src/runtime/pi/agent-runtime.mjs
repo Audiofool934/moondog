@@ -11,7 +11,7 @@ import { BPM_RANGE, DESCRIPTOR_FACETS, DESCRIPTOR_LIMITS, DESCRIPTOR_SOURCES } f
 import { SCORE_DRUM_VOICES, SCORE_LIMITS, SCORE_ROLES, SCORE_SOUNDS, SCORE_STYLES } from "../../integrations/score/sheet.mjs";
 import { GENERATION_SECONDS } from "../../integrations/stable-audio/local-generator.mjs";
 import { avoidKey } from "../../core/listener-avoids.mjs";
-import { isSessionOnlyQuote } from "../../core/listening-scope.mjs";
+import { sessionOnlyWords } from "../../core/listening-scope.mjs";
 import { catalogNameKey, foldedWords, isCjkText, textNames, textNamesArtist } from "../../core/track-title.mjs";
 
 import { projectWebResearchResult } from "../../integrations/web/web-result.mjs";
@@ -7932,6 +7932,15 @@ export class PiAgentRuntime {
     );
     this.syncedEntryId = application.latestConversationEntryId?.() ?? null;
     // The tools reach this agent's prompt state through these; a rebuilt tool set keeps them.
+    // Only the listener's explicit session words ("tonight", "for now") or the host's own
+    // listening-moment mark keep a quote out of lasting choices and memory.
+    const sessionOnlyReason = (message, quote, lasting) => {
+      const words = sessionOnlyWords(message, quote);
+      const next = `Call moondog_listening_moment for a direction in this listening session. If the listener asked for a lasting ${lasting}, pass source_text quoting only those lasting words.`;
+      if (words) return `Nothing was saved. The words ${words.map((word) => `"${word}"`).join(", ")} make this a direction for the current listening session only. ${next}`;
+      if (application.isListeningMomentQuote?.(quote)) return `Nothing was saved. These words were set as the current listening session's direction with moondog_listening_moment in this turn. ${next}`;
+      return null;
+    };
     this.toolCallbacks = {
       onWebResearch: (result) => {
         if (!this.activePromptState) return;
@@ -8106,9 +8115,8 @@ export class PiAgentRuntime {
         const prompt = this.activePromptState.listenerText;
         const quotedByUser = sourceText.length > 0 && prompt.includes(sourceText);
         const scopeQuote = quotedByUser ? sourceText : prompt;
-        if (isSessionOnlyQuote(prompt, scopeQuote) || application.isListeningMomentQuote?.(scopeQuote)) {
-          throw Object.assign(new Error("Use this direction for the current listening session. To save a separate lasting fact, quote only that fact."), { code: "memory_session_only" });
-        }
+        const sessionOnly = sessionOnlyReason(prompt, scopeQuote, "fact");
+        if (sessionOnly) throw Object.assign(new Error(sessionOnly), { code: "memory_session_only" });
         if ((!quotedByUser && parameters.source_text !== undefined) ||
             (!quotedByUser && (this.transientSpotifyContext || application.transientSpotifyContext))) {
           throw new Error("Supply source_text as an exact quote of the current user's durable preference. Spotify results and inferred preferences cannot be saved to generic memory.");
@@ -8147,9 +8155,8 @@ export class PiAgentRuntime {
         const namesArtist = textNamesArtist(quote, parameters.artist);
         const namesTitle = track && textNames(quote, parameters.title);
         const points = quoteIsDeictic(quote);
-        if ((namesArtist || namesTitle || points) && (isSessionOnlyQuote(this.activePromptState.listenerText, quote) || application.isListeningMomentQuote?.(quote))) {
-          refuse("taste_choice_session_only", "Use this direction for the current listening session. To save a lasting Like or Avoid, quote a separate lasting choice.");
-        }
+        const sessionOnly = (namesArtist || namesTitle || points) && sessionOnlyReason(this.activePromptState.listenerText, quote, "Like or Avoid");
+        if (sessionOnly) refuse("taste_choice_session_only", sessionOnly);
         if (!quoteLongEnough(quote)) {
           refuse("taste_choice_quote_too_short", "Nothing was saved. source_text must quote the listener's whole statement of the choice, not one word.");
         }

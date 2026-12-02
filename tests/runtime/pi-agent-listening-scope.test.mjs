@@ -100,3 +100,16 @@ test("a temporary skip and an explicit lasting Like can name the same artist", a
   assert.equal((await runtime.prompt(message)).status, "completed");
   assert.deepEqual(choices(), [[artist, "like"]]);
 });
+
+test("a taste stated now is saved, and a session refusal names its words and the next tool", async (t) => {
+  const { runtime, faux, memoryStore, choices } = await fixture(t);
+  faux.setResponses([
+    choice("Radiohead", "like", "I like Radiohead now"),
+    afterTool(null, choice("Drake", "avoid", "skip Drake tonight")),
+    afterTool(/taste_choice_session_only.*"tonight".*moondog_listening_moment/u, remember("Likes Radiohead", "I like Radiohead now")),
+    afterTool(null, reply("Noted.")),
+  ]);
+  assert.equal((await runtime.prompt("I like Radiohead now, but skip Drake tonight.")).status, "completed");
+  assert.deepEqual(choices(), [["Radiohead", "like"]]);
+  assert.deepEqual(memoryStore.listMemories().map(row => row.text), ["I like Radiohead now"]);
+});

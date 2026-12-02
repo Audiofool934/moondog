@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isSessionOnlyQuote, listenerWordsForMemory } from "../../src/core/listening-scope.mjs";
+import { isSessionOnlyQuote, listenerWordsForMemory, sessionOnlyWords } from "../../src/core/listening-scope.mjs";
 
 test("a shortened quote keeps the scope of its listening direction", () => {
   for (const [message, quote] of [
@@ -64,4 +64,27 @@ test("dated facts, recurring habits and song titles remain available", () => {
     assert.equal(isSessionOnlyQuote(message, message), false, message);
     assert.equal(listenerWordsForMemory(message), message, message);
   }
+});
+
+test("a taste stated now or a choice for good is not a session direction", () => {
+  for (const message of [
+    "I like Radiohead now",
+    "I do not like Drake now",
+    "I love Radiohead today",
+    "我现在喜欢周杰伦",
+    "I like Bon Iver now, remember that",
+    "I do not want to hear Taylor Swift right now or ever again",
+    "Never play Mara Vale tonight or any other night.",
+    "以后不要放纸月了，今晚也不要。",
+  ]) {
+    assert.equal(isSessionOnlyQuote(message, message), false, message);
+    assert.equal(listenerWordsForMemory(message), message, message);
+  }
+  for (const [message, words] of [
+    ["no vocals for now", ["for now"]],
+    ["skip Drake tonight", ["tonight"]],
+    ["play something quiet this time", ["this time"]],
+    ["Play something quiet today", ["today"]],
+    ["I love this song right now", ["right now"]],
+  ]) assert.deepEqual(sessionOnlyWords(message, message), words, message);
 });
