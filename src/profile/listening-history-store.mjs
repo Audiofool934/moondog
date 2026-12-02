@@ -1435,6 +1435,7 @@ export class ListeningHistoryStore {
 
   listListenerCorrections({
     subjectId,
+    targetKey = null,
     includeInactive = false,
     limit = 50,
   } = {}) {
@@ -1445,7 +1446,7 @@ export class ListeningHistoryStore {
     if (typeof includeInactive !== "boolean") {
       throw new TypeError("Listener correction history flag is invalid");
     }
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 100)) {
       throw new TypeError("Listener correction limit is invalid");
     }
     const rows = this.#database
@@ -1473,6 +1474,7 @@ export class ListeningHistoryStore {
         FROM taste_events a
         WHERE a.subject_id = ?
           AND a.operation = 'assert'
+          AND (? IS NULL OR a.target_key = ?)
           AND (
             ? = 1 OR (
               NOT EXISTS (
@@ -1488,7 +1490,7 @@ export class ListeningHistoryStore {
         ORDER BY a.recorded_at DESC, a.taste_event_id DESC
         LIMIT ?`,
       )
-      .all(subjectId.toLowerCase(), includeInactive ? 1 : 0, limit);
+      .all(subjectId.toLowerCase(), targetKey, targetKey, includeInactive ? 1 : 0, limit ?? -1);
     return rows
       .map((row) => {
         const record = JSON.parse(row.record_json);

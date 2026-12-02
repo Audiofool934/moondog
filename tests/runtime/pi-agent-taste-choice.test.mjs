@@ -56,6 +56,33 @@ test("a choice the listener states in chat is saved at once, kept out of play, a
   assert.equal(store.listListenerCorrections({ subjectId }).length, 0);
 });
 
+test("undo in chat finds an older track choice by its title and artist beyond the recent choices", async (t) => {
+  const { store, domainServices, faux, runtime } = await fixture(t);
+  const title = "Night Ferry";
+  const original = { title, artist_credit: "Rain Parade" };
+  const namesake = { title, artist_credit: "North Room" };
+  for (const song of [original, namesake]) {
+    store.recordListenerCorrection({ subjectId, entityType: "track", label: title,
+      artistCredit: song.artist_credit, stance: "avoid", occurredAt: "2025-01-01T00:00:00.000Z" });
+  }
+  for (let i = 0; i < 100; i++) {
+    store.recordListenerCorrection({ subjectId, entityType: "artist", label: `Other artist ${i}`,
+      stance: "like", occurredAt: "2025-02-01T00:00:00.000Z" });
+  }
+  assert.deepEqual(domainServices.filterDiscoveryTracks([original, namesake]), []);
+  const request = "Night Ferry by Rain Parade is fine again";
+  const undo = () => choose({ subject: "track", artist: original.artist_credit, title, stance: "retract", source_text: request });
+  for (const state of ["retracted", "not_found"]) {
+    faux.setResponses([undo(), (context) => {
+      assert.equal(JSON.parse(toolResult(context).content[0].text).state, state);
+      return fauxAssistantMessage([fauxText("Okay.")]);
+    }]);
+    await runtime.prompt(request);
+    assert.deepEqual(domainServices.filterDiscoveryTracks([original, namesake]), [original]);
+    assert.equal(store.countActiveListenerCorrections({ subjectId }), 101);
+  }
+});
+
 test("a choice the listener did not state, or a bare name, is refused and nothing is saved", async (t) => {
   const { store, faux, runtime } = await fixture(t);
   faux.setResponses([

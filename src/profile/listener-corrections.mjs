@@ -204,10 +204,8 @@ export function recordListenerChoice(store, {
   if (stance !== "retract") {
     return store.recordListenerCorrection({ subjectId, entityType, label, artistCredit, stance, occurredAt, recordedAt: occurredAt });
   }
-  const key = (value) => typeof value === "string" ? normalizedIdentity(value.replace(/\s+/gu, " ").trim()) : "";
-  const active = store.listListenerCorrections({ subjectId, limit: 100 }).find((choice) =>
-    choice.entity_type === entityType && key(choice.label) === key(label) &&
-    (entityType !== "track" || key(choice.artist_credit) === key(artistCredit)));
+  const { targetKey } = correctionTarget({ entityType, label, artistCredit });
+  const [active] = store.listListenerCorrections({ subjectId, targetKey, limit: 1 });
   if (!active) return { state: "not_found", entity_type: entityType, label };
   return {
     ...store.retractListenerCorrection({ subjectId, correctionId: active.correction_id, occurredAt, recordedAt: occurredAt }),
