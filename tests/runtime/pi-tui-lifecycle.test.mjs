@@ -3173,7 +3173,8 @@ test("a terminal listener confirms the complete Apple playlist before replacing 
   html = countedPlaylistPage(300, 300, true);
   await fixture.submit("/library refresh Fixture", "Review playlist changes");
   await fixture.outputIncludes("316 of 316 songs");
-  await fixture.outputIncludes("Add 314 · remove 1");
+  // The song the listener added here stays.
+  await fixture.outputIncludes("Add 314 · remove 0");
   await fixture.outputIncludes("Existing songs will change order.");
   assert.deepEqual(library.playlist(id).entries, original);
   fixture.terminal.send("\x1b");
@@ -3185,7 +3186,8 @@ test("a terminal listener confirms the complete Apple playlist before replacing 
   await fixture.outputIncludes("Refreshed Fixture.");
   assert.deepEqual(calls, [[applePlaylistId, "us", true], [applePlaylistId, "us", true]]);
   const entries = library.playlist(id).entries;
-  assert.deepEqual(entries.map(entry => entry.refs.apple_music_id), tracks.map(track => track.id));
+  assert.equal(entries[2].title, "Only in this copy");
+  assert.deepEqual(entries.filter(entry => entry.refs.apple_music_id).map(entry => entry.refs.apple_music_id), tracks.map(track => track.id));
   assert.deepEqual(entries.slice(0, 2).map(entry => entry.id), [one.id, two.id]);
   assert.notEqual(entries[299].id, entries[300].id);
   await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, "316 songs came in.");

@@ -22,7 +22,8 @@ export const SAVED_PLAYLIST_ID = "saved";
 export const MAX_DEPTH = 4;
 export const MAX_ENTRIES = 2000;
 const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file"]);
-const ADDERS = new Set(["listener", "moondog"]);
+// "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
+const ADDERS = new Set(["listener", "moondog", "source"]);
 
 export const resolveLibraryPath = (environment = process.env) => path.join(resolveMoondogStateDirectory(environment), "library.sqlite");
 
@@ -310,6 +311,13 @@ function mergeRefreshSong(local, song) {
   if (local.title === song.title && local.artist_credit === song.artist_credit && local.album === album && local.isrc === isrc &&
       JSON.stringify(local.refs) === JSON.stringify(refs)) return local;
   return { ...local, title: song.title, artist_credit: song.artist_credit, album, isrc, refs };
+}
+
+// Whether a playlist's link brought this song in. Imports before the "source" mark kept their songs as the
+// listener's, added in the moment the playlist was made; a playlist with any marked song has the mark.
+function fromLink(song, playlist, marked) {
+  if (song.added_by === "source") return true;
+  return !marked && song.added_by === "listener" && Date.parse(song.added_at) - Date.parse(playlist.createdAt) < 10_000;
 }
 
 // Snapshot only the rows a refresh can change. Renames, folder moves and exports survive a confirmation.
@@ -605,7 +613,8 @@ export class LibraryStore {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(playlistId, folder ?? null, cleanText(name, 120, "Playlist name"), kept,
           source && typeof source === "object" ? JSON.stringify(source).slice(0, 2000) : null, 1e9, at, at);
         this.#place({ id: playlistId, kind: "playlist" }, folder ?? null, beforeId ?? null);
-        const added = entries?.length ? this.#add(playlistId, entries, { addedBy }) : { added: 0, already: 0 };
+        const by = linkedSource(kept, source) ? "source" : addedBy;
+        const added = entries?.length ? this.#add(playlistId, entries, { addedBy: by }) : { added: 0, already: 0 };
         return { id: playlistId, ...added };
       }
       const playlistId = cleanId(id, "Playlist");
@@ -725,6 +734,9 @@ export class LibraryStore {
     if (incoming.length > MAX_ENTRIES) throw libraryError("library_full", `A playlist holds up to ${MAX_ENTRIES} entries.`);
     const existing = playlist.entries.filter((song) => song.kind === "song");
     const { matched, unmatched } = matchRefreshSongs(existing, incoming, source.provider);
+    // A song the listener (or Moondog) added here stays when the source lacks it, in its place like a made track.
+    const marked = playlist.entries.some((row) => row.added_by === "source");
+    const own = new Set([...unmatched].filter((song) => !fromLink(song, playlist, marked)));
     const updates = [];
     const songs = incoming.map((song, index) => {
       const local = matched[index];
@@ -734,7 +746,7 @@ export class LibraryStore {
       return merged;
     });
     const fresh = songs.filter((song) => !song.id);
-    const remove = partial ? [] : [...unmatched].map((song) => song.id);
+    const remove = partial ? [] : [...unmatched].filter((song) => !own.has(song)).map((song) => song.id);
     const made = playlist.entries.length - existing.length;
     // Made tracks retain their place among the catalog rows as far as the new source order allows.
     const order = [];
@@ -742,17 +754,18 @@ export class LibraryStore {
     else {
       let index = 0;
       for (const local of playlist.entries) {
-        if (local.kind === "made") order.push(local);
+        if (local.kind === "made" || own.has(local)) order.push(local);
         else if (index < songs.length) order.push(songs[index++]);
       }
       order.push(...songs.slice(index));
     }
     if (order.length > MAX_ENTRIES) throw libraryError("library_full", `A playlist holds up to ${MAX_ENTRIES} entries.`);
-    const survivors = playlist.entries.filter((row) => partial || !unmatched.has(row)).map((row) => row.id);
+    const removed = new Set(remove);
+    const survivors = playlist.entries.filter((row) => !removed.has(row.id)).map((row) => row.id);
     const reordered = order.filter((row) => row.id).some((row, index) => row.id !== survivors[index]);
     const cover = typeof source.cover === "string" && source.cover.length <= 2000 && source.cover.trim() && source.cover !== playlist.source.cover ? source.cover : null;
     const changed = Boolean(fresh.length || remove.length || reordered || updates.length || cover);
-    const summary = Object.freeze({ added: fresh.length, removed: remove.length, kept: incoming.length - fresh.length, made, reordered, partial, unreadable, changed });
+    const summary = Object.freeze({ added: fresh.length, removed: remove.length, kept: incoming.length - fresh.length, made, own: own.size, reordered, partial, unreadable, changed });
     const plan = Object.freeze({ summary });
     this.#refreshPlans.set(plan, { id: playlist.id, basis: refreshBasis(playlist), order, fresh, remove, updates, cover });
     return plan;
@@ -771,7 +784,7 @@ export class LibraryStore {
       for (const id of edit.remove) remove.run(edit.id, id);
       const update = this.#database.prepare("UPDATE library_entries SET title = ?, artist_credit = ?, album = ?, isrc = ?, refs_json = ? WHERE entry_id = ?");
       for (const row of edit.updates) update.run(row.title, row.artist_credit, row.album ?? null, row.isrc ?? null, JSON.stringify(row.refs), row.id);
-      const added = edit.fresh.length ? this.#add(edit.id, edit.fresh).entry_ids : [];
+      const added = edit.fresh.length ? this.#add(edit.id, edit.fresh, { addedBy: "source" }).entry_ids : [];
       let next = 0;
       if (!plan.summary.partial) this.#renumberEntries(edit.order.map((row) => row.id ?? added[next++]));
       if (edit.cover) this.#database.prepare("UPDATE library_playlists SET source_json = ? WHERE playlist_id = ?")

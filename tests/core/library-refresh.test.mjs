@@ -27,7 +27,7 @@ test("a full refresh changes the imported playlist in place, carries duplicate o
     song("Again", "q3"), song("New", "q4")];
   const incoming = { ...source, cover: "https://example.test/new.jpg", url: "https://y.qq.com/n/ryqq_v2/playlist/12345", remoteOnly: true };
   const plan = preview(tracks, { source: incoming });
-  assert.deepEqual(plan.summary, { added: 1, removed: 1, kept: 4, made: 1, reordered: true, partial: false, unreadable: 0, changed: true });
+  assert.deepEqual(plan.summary, { added: 1, removed: 1, kept: 4, made: 1, own: 0, reordered: true, partial: false, unreadable: 0, changed: true });
   assert.deepEqual(rows(), before, "preview leaves the local copy untouched");
   const folder = store.saveFolder({ name: "Elsewhere" });
   store.savePlaylist({ id, name: "Renamed locally", folderId: folder.id });
@@ -58,7 +58,7 @@ test("a partial read adds missing occurrences at the end and preserves all local
   const before = rows();
   const tracks = [song("A", "a"), song("B renamed on the service", "b"), song("A", "a"), song("A", "a"), song("New", "n"), { title: "No artist" }];
   const plan = preview(tracks, { total: 8 });
-  assert.deepEqual(plan.summary, { added: 2, removed: 0, kept: 3, made: 1, reordered: false, partial: true, unreadable: 3, changed: true });
+  assert.deepEqual(plan.summary, { added: 2, removed: 0, kept: 3, made: 1, own: 0, reordered: false, partial: true, unreadable: 3, changed: true });
   store.applyPlaylistRefresh(plan);
   assert.deepEqual(rows().slice(0, before.length), before);
   assert.deepEqual(rows().slice(before.length).map((row) => row.title), ["A", "New"]);
@@ -101,6 +101,41 @@ test("recording IDs take priority over earlier name-only occurrences, and confli
   const after = rows();
   assert.deepEqual(after.slice(0, 2).map((row) => row.id), [before[1].id, before[0].id]);
   assert.ok(after.slice(2).every((row) => !before.some((previous) => previous.id === row.id)));
+});
+
+test("a complete refresh keeps the songs the listener added here, in place, and still follows the source", async (t) => {
+  const { store, id, preview, rows } = await setup(t, [song("A", "a"), song("B", "b"), song("C", "c")]);
+  store.addEntries(id, song("Mine", null, { refs: { spotify_uri: "spotify:track:mine" } }), { beforeId: rows()[2].id });
+  store.addEntries(id, song("Moondog's", null), { addedBy: "moondog" });
+  // The source dropped B, added D, and still has C before A.
+  const plan = preview([song("C", "c"), song("A", "a"), song("D", "d")]);
+  assert.deepEqual([plan.summary.added, plan.summary.removed, plan.summary.own, plan.summary.reordered], [1, 1, 2, true]);
+  store.applyPlaylistRefresh(plan);
+  assert.deepEqual(rows().map((row) => [row.title, row.added_by]), [["C", "source"], ["A", "source"], ["Mine", "listener"],
+    ["D", "source"], ["Moondog's", "moondog"]]);
+  // Once the source drops D, it goes; the listener's songs stay.
+  store.applyPlaylistRefresh(preview([song("C", "c"), song("A", "a")]));
+  assert.deepEqual(rows().map((row) => row.title), ["C", "A", "Mine", "Moondog's"]);
+});
+
+test("an import from before the source mark counts the songs it brought in as the link's", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "moondog-refresh-"));
+  let now = Date.parse("2026-11-01T10:00:00.000Z");
+  const options = { databasePath: path.join(dir, "library.sqlite"), clock: () => new Date(now) };
+  const store = await openLibraryStore(options);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const { id } = store.savePlaylist({ name: "Old import", origin: source.provider, source, entries: [song("A", "a"), song("B", "b")] });
+  // 0.4.0-beta.3 kept imported songs as the listener's.
+  const { DatabaseSync } = await import("node:sqlite");
+  const raw = new DatabaseSync(options.databasePath);
+  raw.exec("UPDATE library_entries SET added_by = 'listener'");
+  raw.close();
+  now += 60_000;
+  store.addEntries(id, song("Mine"));
+  const plan = store.previewPlaylistRefresh(id, { entries: [song("A", "a")], source, total: 1 });
+  assert.deepEqual([plan.summary.removed, plan.summary.own], [1, 1]);
+  store.applyPlaylistRefresh(plan);
+  assert.deepEqual(store.playlist(id).entries.map((row) => row.title), ["A", "Mine"]);
 });
 
 test("an intervening SQLite write invalidates a preview even when a fixed clock leaves timestamps identical", async (t) => {
