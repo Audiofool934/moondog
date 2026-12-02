@@ -1,6 +1,10 @@
 // Shared native and terminal labels for import comparisons and receipts. The desktop can load this catalog on its own.
 const messages = {
   "en": {
+    appleNonMusic: "Non-music items left out",
+    appleNoMusic: "This file has no songs to import. No library snapshot will be saved.",
+    appleExistingKept: "Your saved library stays in your profile.",
+    appleLegacyMedia: "The earlier import of this file still includes non-music items. To update your music profile, import a newer library export that contains songs.",
     appleLibraryScope: "Apple Music exports can include favorites, ratings and play counts. They do not list individual plays.",
     lastPlayedCoverage: "Songs with a last-played date",
     extendedMusic: "Music plays with a Spotify track ID count, including short listens and skips.",
@@ -62,6 +66,10 @@ const messages = {
     hint: "/sources shows your import history.",
   },
   "es": {
+    appleNonMusic: "Elementos no musicales excluidos",
+    appleNoMusic: "Este archivo no contiene canciones para importar. No se guardará una copia de la biblioteca.",
+    appleExistingKept: "La biblioteca guardada se mantiene en tu perfil.",
+    appleLegacyMedia: "La importación anterior de este archivo aún incluye elementos no musicales. Para actualizar tu perfil musical, importa una exportación más reciente de la biblioteca que contenga canciones.",
     appleLibraryScope: "Las exportaciones de Apple Music pueden incluir favoritos, valoraciones y recuentos de reproducciones. No detallan cada reproducción.",
     lastPlayedCoverage: "Canciones con fecha de última reproducción",
     extendedMusic: "Se cuentan las reproducciones con un identificador de canción de Spotify, aunque sean breves o se haya saltado la canción.",
@@ -123,6 +131,10 @@ const messages = {
     hint: "/sources muestra tu historial de importaciones.",
   },
   "ja": {
+    appleNonMusic: "除外した音楽以外の項目",
+    appleNoMusic: "このファイルには読み込める曲がありません。ライブラリのスナップショットは保存されません。",
+    appleExistingKept: "保存済みのライブラリはプロフィールに残ります。",
+    appleLegacyMedia: "以前にこのファイルから読み込んだデータには、今も音楽以外の項目が含まれています。音楽プロフィールを更新するには、曲を含む新しいライブラリの書き出しファイルを読み込んでください。",
     appleLibraryScope: "Apple Music の書き出しファイルには、お気に入り、評価、再生回数が含まれることがあります。個別の再生履歴は含まれません。",
     lastPlayedCoverage: "最終再生日がある曲",
     extendedMusic: "Spotify の楽曲 ID がある再生を数えます。短い再生やスキップも含みます。",
@@ -184,6 +196,10 @@ const messages = {
     hint: "/sources でインポート履歴を確認できます。",
   },
   "pt": {
+    appleNonMusic: "Itens que não são música excluídos",
+    appleNoMusic: "Este arquivo não contém músicas para importar. Nenhuma cópia da biblioteca será salva.",
+    appleExistingKept: "A biblioteca salva permanece no seu perfil.",
+    appleLegacyMedia: "A importação anterior deste arquivo ainda inclui itens que não são música. Para atualizar seu perfil musical, importe uma exportação mais recente da biblioteca que contenha músicas.",
     appleLibraryScope: "As exportações do Apple Music podem incluir favoritos, avaliações e contagens de reproduções. Elas não listam cada reprodução.",
     lastPlayedCoverage: "Músicas com data da última reprodução",
     extendedMusic: "As reproduções com um ID de faixa do Spotify contam, mesmo quando você ouve só um trecho ou pula a música.",
@@ -245,6 +261,10 @@ const messages = {
     hint: "/sources mostra o histórico de importações.",
   },
   "zh": {
+    appleNonMusic: "已排除的非音乐项目",
+    appleNoMusic: "这个文件里没有可导入的歌曲。不会保存资料库快照。",
+    appleExistingKept: "已保存的资料库会保留在你的档案中。",
+    appleLegacyMedia: "上一次导入这份文件时保存的非音乐项目仍然存在。要更新音乐档案，请从资料库重新导出包含歌曲的文件，再将其导入。",
     appleLibraryScope: "Apple Music 导出的资料可能包含喜爱标记、评分和播放次数，但不会逐次列出播放记录。",
     lastPlayedCoverage: "有最近播放日期的歌曲",
     extendedMusic: "有 Spotify 曲目 ID 的音乐播放都计入，包括短暂试听和跳过的歌曲。",
@@ -306,6 +326,10 @@ const messages = {
     hint: "输入 /sources 查看导入记录。",
   },
   "zh-Hant": {
+    appleNonMusic: "已排除的非音樂項目",
+    appleNoMusic: "這個檔案沒有可匯入的歌曲。不會儲存資料庫快照。",
+    appleExistingKept: "已儲存的資料庫會保留在你的檔案中。",
+    appleLegacyMedia: "上一次匯入這份檔案時儲存的非音樂項目仍然存在。若要更新音樂檔案，請從資料庫重新輸出含有歌曲的檔案，再將它匯入。",
     appleLibraryScope: "Apple Music 匯出的資料可能包含喜好標記、評分和播放次數，但不會逐次列出播放紀錄。",
     lastPlayedCoverage: "有上次播放日期的歌曲",
     extendedMusic: "有 Spotify 曲目 ID 的音樂播放都會計入，包括短暫試聽和跳過的歌曲。",
@@ -367,6 +391,10 @@ const messages = {
     hint: "輸入 /sources 查看匯入紀錄。",
   },
   "ko": {
+    appleNonMusic: "제외한 음악 이외의 항목",
+    appleNoMusic: "이 파일에 가져올 곡이 없습니다. 보관함 사본을 저장하지 않습니다.",
+    appleExistingKept: "기존에 저장한 보관함은 프로필에 유지됩니다.",
+    appleLegacyMedia: "이 파일에서 이전에 가져온 자료에는 음악이 아닌 항목이 아직 포함되어 있습니다. 음악 프로필을 업데이트하려면 곡이 포함된 보관함을 새로 내보내 가져오세요.",
     appleLibraryScope: "Apple Music에서 내보낸 파일에는 즐겨찾기, 별점, 재생 횟수가 들어 있을 수 있습니다. 개별 재생 기록은 포함되지 않습니다.",
     lastPlayedCoverage: "마지막 재생 날짜가 있는 곡",
     extendedMusic: "Spotify 곡 ID가 있는 재생을 집계합니다. 잠깐 듣거나 건너뛴 곡도 포함됩니다.",
@@ -428,6 +456,10 @@ const messages = {
     hint: "/sources로 가져오기 기록을 확인할 수 있습니다.",
   },
   "fr": {
+    appleNonMusic: "Éléments non musicaux exclus",
+    appleNoMusic: "Ce fichier ne contient aucun morceau à importer. Aucune copie de la bibliothèque ne sera enregistrée.",
+    appleExistingKept: "La bibliothèque enregistrée reste dans votre profil.",
+    appleLegacyMedia: "L’importation précédente de ce fichier contient encore des éléments non musicaux. Pour mettre à jour votre profil musical, importez un export plus récent de la bibliothèque contenant des morceaux.",
     appleLibraryScope: "Un export Apple Music peut contenir vos favoris, vos notes et des nombres de lectures. Il ne détaille pas chaque écoute.",
     lastPlayedCoverage: "Morceaux avec une date de dernière écoute",
     extendedMusic: "Les écoutes associées à un identifiant de morceau Spotify sont comptées, même si elles sont brèves ou si vous avez passé le morceau.",
@@ -489,6 +521,10 @@ const messages = {
     hint: "/sources affiche votre historique des imports.",
   },
   "de": {
+    appleNonMusic: "Ausgelassene Einträge ohne Musik",
+    appleNoMusic: "Diese Datei enthält keine Titel zum Importieren. Es wird kein Stand der Mediathek gespeichert.",
+    appleExistingKept: "Deine gespeicherte Mediathek bleibt in deinem Profil.",
+    appleLegacyMedia: "Der frühere Import dieser Datei enthält weiterhin Einträge ohne Musik. Um dein Musikprofil zu aktualisieren, importiere einen neueren Export der Mediathek, der Musiktitel enthält.",
     appleLibraryScope: "Ein Export aus Apple Music kann Favoriten, Bewertungen und Wiedergabezähler enthalten. Einzelne Wiedergaben werden nicht aufgeführt.",
     lastPlayedCoverage: "Titel mit Datum der letzten Wiedergabe",
     extendedMusic: "Wiedergaben mit einer Spotify-Titel-ID zählen, auch wenn du nur kurz zugehört oder das Lied übersprungen hast.",
@@ -550,6 +586,10 @@ const messages = {
     hint: "/sources zeigt deinen Importverlauf.",
   },
   "it": {
+    appleNonMusic: "Elementi non musicali esclusi",
+    appleNoMusic: "Questo file non contiene brani da importare. Non verrà salvata alcuna copia della libreria.",
+    appleExistingKept: "La libreria salvata rimane nel tuo profilo.",
+    appleLegacyMedia: "La precedente importazione di questo file contiene ancora elementi non musicali. Per aggiornare il profilo musicale, importa un’esportazione più recente della libreria che contenga brani.",
     appleLibraryScope: "Un’esportazione da Apple Music può includere preferiti, valutazioni e conteggi delle riproduzioni. Non elenca i singoli ascolti.",
     lastPlayedCoverage: "Brani con la data dell’ultimo ascolto",
     extendedMusic: "Gli ascolti associati a un ID brano di Spotify vengono conteggiati anche se sono brevi o se hai saltato il brano.",

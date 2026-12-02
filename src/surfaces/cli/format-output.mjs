@@ -17,10 +17,12 @@ function words(value) {
 
 function importChanges(preview, receipt, tr, locale) {
   if (preview.kind === "library") {
-    if (receipt.already_imported) return tr("You've imported this library before, so nothing changed.");
-    return tr.n(receipt.library_tracks ?? preview.tracks,
+    const labels = importHistoryStrings(locale);
+    if (receipt.legacy_unclassified) return labels.appleLegacyMedia;
+    const summary = receipt.already_imported ? tr("You've imported this library before, so nothing changed.") : tr.n(receipt.library_tracks ?? preview.tracks,
       "Saved {count} song from your library. A library shows what you keep, not when you played it, so no plays were added.",
       "Saved {count} songs from your library. A library shows what you keep, not when you played it, so no plays were added.");
+    return receipt.excluded_non_music > 0 ? `${summary}\n${labels.appleNonMusic} ${tr.number(receipt.excluded_non_music)}` : summary;
   }
   const inserted = receipt.inserted_events ?? 0;
   const duplicates = receipt.duplicate_events ?? 0;

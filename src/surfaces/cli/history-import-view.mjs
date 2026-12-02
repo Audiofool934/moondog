@@ -64,6 +64,7 @@ function previewImpact(preview, locale) {
   const firstImport = original ? `${labels.first} ${original} (UTC)` : null;
 
   if (impact.state === "apple-library") {
+    if (impact.status === "legacy-unclassified") return [labels.appleLegacyMedia, firstImport].filter(Boolean);
     if (impact.status === "first") return [labels.firstSnapshot];
     if (impact.status === "same") return [labels.repeatSame, firstImport].filter(Boolean);
     if (impact.status === "changed") {
@@ -515,9 +516,16 @@ export class HistoryImportView {
         }
         const source = [label || tr("Your history"), clean(preview.fileName)];
         const labels = importHistoryStrings(this.getLocale());
-        const excluded = [preview.excludedNonMusic > 0 && `${labels.excludedNonMusic} ${tr.number(preview.excludedNonMusic)}`,
+        const excluded = [preview.excludedNonMusic > 0 && `${library ? labels.appleNonMusic : labels.excludedNonMusic} ${tr.number(preview.excludedNonMusic)}`,
           preview.unidentifiedEntries > 0 && `${labels.excludedUnidentified} ${tr.number(preview.unidentifiedEntries)}`].filter(Boolean).join(" · ");
         const chooseFile = { type: "file", label: tr("Choose a different file") };
+        if (library && preview.impact?.status === "legacy-unclassified") {
+          return { title: tr("Review your Apple Music library"), paragraphs: [...source, ...previewImpact(preview, this.getLocale())].filter(Boolean), actions: [chooseFile, back] };
+        }
+        if (library && !preview.tracks && preview.excludedNonMusic > 0) {
+          return { title: tr("Review your Apple Music library"), paragraphs: [...source, labels.appleNoMusic, excluded,
+            compareSnapshots && labels.appleExistingKept].filter(Boolean), actions: [chooseFile, back] };
+        }
         if (preview.source === "spotify-extended" && preview.listeningEvents === 0) {
           return { title: tr("Review this import"), paragraphs: [...source, counts, note, excluded].filter(Boolean), actions: [chooseFile, back] };
         }

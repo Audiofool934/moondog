@@ -1152,8 +1152,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       getLocale: () => base.locale, getText: () => screenTranslator(base.locale) });
     view.setState({ page: "preview", preview, origin: kind === "spotify" ? "quick" : kind });
     const { title, notice, paragraphs } = view.pageContent();
-    const empty = !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library;
-    return { title, notice, paragraphs, empty, ...(empty && preview.source === "spotify-extended" ? { showEmptyDetails: true } : {}) };
+    const empty = !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library ||
+      preview.impact?.status === "legacy-unclassified";
+    const showEmptyDetails = empty && (preview.source === "spotify-extended" || preview.excludedNonMusic > 0);
+    return { title, notice, paragraphs, empty, ...(showEmptyDetails ? { showEmptyDetails } : {}) };
   };
   async function prepare(kind, value) {
     if (closed || saving || (importing?.working && kind !== "file")) return;

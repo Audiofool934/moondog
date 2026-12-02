@@ -13,6 +13,8 @@ import { openZipArchive } from "../../src/importers/zip-reader.mjs";
 import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { compareAppleLibraryImport, persistAppleLibraryImport, refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
+import { normalizeAppleMusicLibrary, parseAppleMusicLibraryBuffer } from "../../src/importers/apple-music-library/index.mjs";
+import { prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
 import { openAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
 import { listAppleLibraryImportHistory, readAppleMusicSourceStatus } from "../../src/core/apple-library-source-status.mjs";
 import { runSpotifyCommand } from "../../src/surfaces/cli/spotify-command.mjs";
@@ -87,6 +89,81 @@ test("Apple XML named takeout.xml previews the same library from a dropped file 
     assert.deepEqual([result.provider, result.preview.kind, result.preview.tracks, result.preview.listeningEvents],
       ["apple-music-library", "library", 3, undefined]);
   }
+});
+
+test("Apple excludes explicitly typed non-music before coverage and preferences, while preserving verified old imports", async t => {
+  const { root } = await fixture(t);
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "state"), MOONDOG_APPLE_IMPORTS_ROOT: path.join(root, "state", "imports"),
+    MOONDOG_APPLE_PROJECTION_PATH: path.join(root, "state", "apple", "projection.sqlite") };
+  const filePath = path.join(root, "Library.xml");
+  const rows = [
+    ["Music video", "<key>Music Video</key><true/><key>Has Video</key><true/>"],
+    ["Unknown video", "<key>Kind</key><string>MPEG-4 video file</string><key>Genre</key><string>Podcast</string><key>Has Video</key><true/>"],
+    ["Song called Podcast", "<key>Podcast</key><false/><key>Media Kind</key><string>Song</string>"],
+    ["Spoken bulletin", "<key>Podcast</key><true/><key>Play Date UTC</key><date>2020-01-01T01:00:00Z</date>"],
+    ["Fictional film", "<key>Movie</key><true/>"],
+    ["Fictional show", "<key>TV Show</key><true/>"],
+    ["Narrated atlas", "<key>Kind</key><string>Purchased AAC audiobook</string>"],
+    ["Spoken map", "<key>Media Kind</key><string>Audiobook</string>"],
+  ];
+  function xml(year, entries) {
+    const tracks = entries.map(([name, fields], i) => `<key>${i+1}</key><dict><key>Track ID</key><integer>${i+1}</integer>
+      <key>Persistent ID</key><string>${String(i+1).padStart(16, "0")}</string><key>Name</key><string>${name}</string>
+      <key>Artist</key><string>Fictional Ensemble</string><key>Loved</key><true/>${fields}</dict>`).join("");
+    return Buffer.from(`<plist version="1.0"><dict><key>Date</key><date>${year}-03-01T00:00:00Z</date>
+      <key>Library Persistent ID</key><string>ABABABABABABABAB</string><key>Tracks</key><dict>${tracks}</dict></dict></plist>`);
+  }
+  const importsRoot = environment.MOONDOG_APPLE_IMPORTS_ROOT;
+  const compare = bundle => compareAppleLibraryImport(bundle, { environment });
+  const save = bundle => persistAppleLibraryImport(bundle, { environment });
+  await writeFile(filePath, xml(2026, rows.slice(3)));
+  const allSpoken = await prepareLocalFileImport({ filePath, subjectId, environment });
+  try {
+    assert.deepEqual([allSpoken.preview.tracks, allSpoken.preview.excludedNonMusic, allSpoken.preview.impact.status], [0, 5, "first"]);
+    await assert.rejects(allSpoken.commit(), { code: "apple_library_no_music" });
+  } finally { await allSpoken.close(); }
+  await assert.rejects(readdir(environment.MOONDOG_STATE_HOME), { code: "ENOENT" });
+
+  const oldXml = xml(2024, rows);
+  await writeFile(filePath, oldXml);
+  const first = await prepare(filePath);
+  assert.deepEqual([first.preview.tracks, first.preview.excludedNonMusic, first.preview.tracksWithLastPlayedAt], [3, 5, 0]);
+  assert.doesNotMatch(JSON.stringify(first.bundle), /Spoken bulletin|Fictional film|Fictional show|Narrated atlas|Spoken map/u);
+  // Older importers ignored these fields. Preserve the original source hash and recreate those canonical bytes.
+  const previous = parseAppleMusicLibraryBuffer(oldXml);
+  for (const track of Object.values(previous.root.Tracks)) {
+    for (const field of ["Podcast", "Movie", "TV Show", "Media Kind", "Kind"]) delete track[field];
+  }
+  const oldCopy = await save(await normalizeAppleMusicLibrary(previous, { subjectId }));
+  const batchDir = path.join(importsRoot, first.bundle.manifest.import_batch_id);
+  const dataPath = path.join(batchDir, "track-snapshots.ndjson");
+  const savedData = await readFile(dataPath);
+  assert.deepEqual([(await compare(first.bundle)).status, (await save(first.bundle)).legacy_unclassified, oldCopy.library_tracks],
+    ["legacy-unclassified", true, rows.length]);
+  assert.deepEqual(await readFile(dataPath), savedData);
+
+  await writeFile(filePath, xml(2025, rows));
+  const newer = await prepare(filePath);
+  const saved = await save(newer.bundle);
+  assert.deepEqual([saved.library_tracks, saved.excluded_non_music, (await save(newer.bundle)).already_imported], [3, 5, true]);
+  await writeFile(filePath, xml(2023, rows.slice(0, 1)));
+  await save((await prepare(filePath)).bundle);
+  await writeFile(filePath, xml(2026, rows.slice(3)));
+  const nonMusic = await prepare(filePath);
+  assert.equal((await compare(nonMusic.bundle)).status, "changed");
+  await assert.rejects(save(nonMusic.bundle), { code: "apple_library_no_music" });
+  await refreshAppleLibraryImport({ environment });
+  const services = await openAppleProjectionDomainServices({ databasePath: environment.MOONDOG_APPLE_PROJECTION_PATH, importsRoot, subjectId });
+  try {
+    const summary = await services.getProfileSummary({ maxItems: 10 });
+    assert.equal(summary.coverage.tracks_observed, 3);
+    assert.deepEqual(summary.strong_preferences.map(track => track.label).sort(), rows.slice(0, 3).map(([name]) => name).sort());
+    assert.equal((await readAppleMusicSourceStatus(importsRoot)).latest.tracks, 3);
+  } finally { services.close(); }
+
+  await writeFile(dataPath, Buffer.from(savedData.toString().replace('"loved":true', '"loved":null')));
+  assert.equal((await compare(first.bundle)).status, "unavailable");
+  await assert.rejects(save(first.bundle), { code: "existing_batch_conflict" });
 });
 
 test("Apple XML comparison finds an exact saved file or compares dated collection sizes without saving", async t => {

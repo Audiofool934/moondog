@@ -298,6 +298,28 @@ test("Apple compares snapshots of the same library without turning sizes into pl
   assert.match(french.pageContent().paragraphs.join("\n"), /date de dernière écoute · 2\/12/u);
 });
 
+test("Apple previews and receipts distinguish excluded media, an empty export and older unfiltered copies", () => {
+  const apple = { kind: "library", source: "apple-library", tracks: 3, excludedNonMusic: 4 };
+  for (const locale of Object.keys(LOCALES)) {
+    const labels = importHistoryStrings(locale), tr = screenTranslator(locale);
+    const { view } = fixture({ locale });
+    function review(tracks, status) {
+      view.setState({ page: "preview", preview: { ...apple, tracks, impact: { state: "apple-library", status } } });
+      return view.pageContent();
+    }
+    assert.ok(review(3, "first").paragraphs.includes(`${labels.appleNonMusic} 4`));
+    assert.ok(formatImportReceipt(apple, { library_tracks: 3, excluded_non_music: 4 }, tr, locale).includes(labels.appleNonMusic));
+    const empty = review(0, "first"), prior = review(0, "changed"), old = review(3, "legacy-unclassified");
+    assert.ok(empty.paragraphs.includes(labels.appleNoMusic));
+    assert.ok(!empty.paragraphs.includes(labels.appleExistingKept));
+    assert.ok(prior.paragraphs.includes(labels.appleExistingKept));
+    assert.ok(old.paragraphs.includes(labels.appleLegacyMedia));
+    assert.ok(!old.paragraphs.some(line => line.includes(labels.appleNonMusic)));
+    for (const page of [empty, prior, old]) assert.ok(!page.actions.some(action => action.type === "commit"));
+    assert.equal(formatImportReceipt(apple, { already_imported: true, legacy_unclassified: true }, tr, locale), labels.appleLegacyMedia);
+  }
+});
+
 test("Spotify Quick uses the comparison and the listener's full desktop locale", () => {
   const { view } = fixture({ locale: "fr" });
   view.setState({ page: "preview", preview: { kind: "spotify-quick", source: "spotify-quick-recent", listeningEvents: 1,

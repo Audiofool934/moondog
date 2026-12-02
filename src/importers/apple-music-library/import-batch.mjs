@@ -16,7 +16,7 @@ import {
   canonicalizeJson,
   findUnsafePersistedData,
 } from "../../../scripts/contract-semantics.mjs";
-import { validateAppleMusicImportRecords } from "./normalize.mjs";
+import { previousAppleNormalization, validateAppleMusicImportRecords } from "./normalize.mjs";
 import { AppleMusicImportError } from "./parse-plist.mjs";
 import { appleImportSaveTimePath, readAppleImportSaveTime } from "./save-time.mjs";
 import { isUuid } from "./stable-ids.mjs";
@@ -81,7 +81,7 @@ function isPathInside(parent, candidate) {
   );
 }
 
-async function prepareOutputRoot(outputRoot, boundaryRoot) {
+async function prepareOutputRoot(outputRoot, boundaryRoot, create) {
   if (typeof boundaryRoot !== "string" || boundaryRoot.trim() === "") {
     throw new TypeError("Import output boundary is required");
   }
@@ -92,6 +92,7 @@ async function prepareOutputRoot(outputRoot, boundaryRoot) {
   }
 
   const boundaryMetadata = await pathType(lexicalBoundary);
+  if (!boundaryMetadata && !create) return null;
   if (
     !boundaryMetadata?.isDirectory() ||
     boundaryMetadata.isSymbolicLink()
@@ -109,6 +110,7 @@ async function prepareOutputRoot(outputRoot, boundaryRoot) {
     current = path.join(current, segment);
     let metadata = await pathType(current);
     if (!metadata) {
+      if (!create) return null;
       try {
         await mkdir(current, { mode: 0o700 });
       } catch (cause) {
@@ -128,7 +130,7 @@ async function prepareOutputRoot(outputRoot, boundaryRoot) {
     }
   }
 
-  await chmod(lexicalOutput, 0o700);
+  if (create) await chmod(lexicalOutput, 0o700);
   return realpath(lexicalOutput);
 }
 
@@ -210,18 +212,7 @@ async function verifyExistingBatch(
   }
 }
 
-export async function writeAppleMusicImportBatch(
-  records,
-  { outputRoot, boundaryRoot },
-) {
-  if (!isUuid(records?.manifest?.import_batch_id)) {
-    fail("batch_id_invalid", "Import batch ID must be a UUID");
-  }
-  if (typeof outputRoot !== "string" || outputRoot.trim() === "") {
-    throw new TypeError("Import output root is required");
-  }
-
-  await validateAppleMusicImportRecords(records);
+function serializeBatch(records) {
   const files = buildFiles(records);
   const manifest = {
     ...records.manifest,
@@ -234,16 +225,50 @@ export async function writeAppleMusicImportBatch(
     `${JSON.stringify(manifest, null, 2)}\n`,
     "utf8",
   );
+  return { files, manifest, manifestBuffer };
+}
 
-  const resolvedOutputRoot = await prepareOutputRoot(outputRoot, boundaryRoot);
+export async function verifySavedAppleMusicBatch(records, batchDirectory, expected = serializeBatch(records)) {
+  let legacyUnclassified = false;
+  try {
+    await verifyExistingBatch(batchDirectory, expected.manifestBuffer, expected.files);
+  } catch (error) {
+    if (error?.code !== "existing_batch_conflict") throw error;
+    const previous = await previousAppleNormalization(records);
+    if (!previous) throw error;
+    expected = serializeBatch(previous);
+    await verifyExistingBatch(batchDirectory, expected.manifestBuffer, expected.files);
+    legacyUnclassified = true;
+  }
+  return { status: "unchanged", batchDirectoryName: records.manifest.import_batch_id, manifest: expected.manifest,
+    firstImportedAt: await readAppleImportSaveTime(batchDirectory), ...(legacyUnclassified ? { legacyUnclassified } : {}) };
+}
+
+export async function writeAppleMusicImportBatch(
+  records,
+  { outputRoot, boundaryRoot },
+) {
+  if (!isUuid(records?.manifest?.import_batch_id)) {
+    fail("batch_id_invalid", "Import batch ID must be a UUID");
+  }
+  if (typeof outputRoot !== "string" || outputRoot.trim() === "") {
+    throw new TypeError("Import output root is required");
+  }
+
+  await validateAppleMusicImportRecords(records);
+  const expected = serializeBatch(records);
+  const { files, manifest, manifestBuffer } = expected;
+
+  const noMusic = !records.trackRefs.length && manifest.warning_counts.non_music_media_excluded > 0;
+  const resolvedOutputRoot = await prepareOutputRoot(outputRoot, boundaryRoot, !noMusic);
 
   const batchDirectoryName = records.manifest.import_batch_id;
-  const batchDirectory = path.join(resolvedOutputRoot, batchDirectoryName);
-  const unchanged = async () => {
-    await verifyExistingBatch(batchDirectory, manifestBuffer, files);
-    return { status: "unchanged", batchDirectoryName, manifest, firstImportedAt: await readAppleImportSaveTime(batchDirectory) };
-  };
-  if (await pathType(batchDirectory)) return unchanged();
+  const batchDirectory = resolvedOutputRoot && path.join(resolvedOutputRoot, batchDirectoryName);
+  const unchanged = () => verifySavedAppleMusicBatch(records, batchDirectory, expected);
+  if (batchDirectory && await pathType(batchDirectory)) return unchanged();
+  if (noMusic) {
+    fail("apple_library_no_music", "This export contains no music to import. No library snapshot was saved.");
+  }
 
   const temporaryDirectory = path.join(
     resolvedOutputRoot,

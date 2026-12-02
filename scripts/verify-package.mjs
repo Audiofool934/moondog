@@ -69,7 +69,8 @@ const maximumPackedBytes = 2_600_000;
 // The terminal verifies decoder playback and shares the recording receipt with the host and Library.
 // Terminal drafts survive conversation switches and conflicting edits. Taste choices verify their recording.
 // Taste includes unrated Apple songs, and Library saves and artwork lookups preserve recording identity.
-const maximumUnpackedBytes = 5_581_000;
+// Apple XML imports recognize marked non-music rows and verify the original bytes of older mixed snapshots.
+const maximumUnpackedBytes = 5_591_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

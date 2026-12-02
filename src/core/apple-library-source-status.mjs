@@ -79,7 +79,7 @@ function sanitizeManifest(manifest) {
   return {
     subject_id: manifest.subject_id.toLowerCase(),
     captured_at: new Date(capturedAt).toISOString(),
-    tracks: requireCount(manifest.counts, "source_tracks"),
+    tracks: requireCount(manifest.counts, manifest.warning_counts?.non_music_media_excluded ? "track_refs" : "source_tracks"),
     playlists: requireCount(manifest.counts, "source_playlists"),
     playlist_item_references: requireCount(
       manifest.counts,

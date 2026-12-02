@@ -166,8 +166,9 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
         sourceLabel: "Apple Music library",
         fileName: path.basename(resolvedPath),
         tracks: bundle.trackRefs.length,
+        ...(bundle.manifest.warning_counts.non_music_media_excluded ? { excludedNonMusic: bundle.manifest.warning_counts.non_music_media_excluded } : {}),
         capturedAt: bundle.manifest.source.captured_at,
-        tracksWithLastPlayedAt: bundle.manifest.coverage.last_played_at,
+        tracksWithLastPlayedAt: bundle.trackSnapshots.filter(snapshot => snapshot.aggregate_state.last_played_at).length,
         scopeNote: "Apple Music exports can include favorites, ratings and play counts. They do not list individual plays.",
       },
     };

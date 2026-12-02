@@ -1261,6 +1261,24 @@ test("the desktop empty Spotify preview keeps its explanation and offers no impo
   assert.match(preview.paragraphs.join("\n"), /No identifiable music plays[\s\S]+Podcast and audiobook entries left out 2 · Unidentified entries left out 1/u);
 });
 
+test("desktop Apple previews explain unavailable imports, even when an old copy includes some songs", async t => {
+  const library = { kind: "library", source: "apple-library", fileName: "Library.xml", excludedNonMusic: 4 };
+  let input;
+  const room = await openRoom({ services: { prepareImport: () => ({ preview: { ...library, ...input } }) } });
+  t.after(() => room.stop());
+  for (const [status, tracks, message] of [
+    ["changed", 0, "Your saved library stays in your profile."],
+    ["legacy-unclassified", 3, "The earlier import of this file still includes non-music items."],
+  ]) {
+    input = { tracks, impact: { state: "apple-library", status } };
+    await room.post({ type: "import-file", path: "Library.xml" });
+    const { preview } = room.messages.findLast(m => m.stage === "preview");
+    assert.equal(preview.empty, true);
+    assert.equal(preview.showEmptyDetails, true);
+    assert.ok(preview.paragraphs.some(line => line.includes(message)));
+  }
+});
+
 test("a new desktop file or Stop retires the preview and only a current Add can save", async t => {
   const reads = [], closed = [], commits = [];
   const job = name => ({ preview: { fileName: name, listeningEvents: 1, tracks: 1 },

@@ -4,6 +4,11 @@ import { commitSpotifyQuickImport, isSharedPlaylistInput, prepareHistoryImport, 
 
 async function savePreparedImport(prepared, { filePath, subjectId }) {
   const { provider, bundle } = prepared;
+  if (provider === "apple-music-library" && !bundle.trackRefs.length && prepared.preview.excludedNonMusic) {
+    // The writer can only verify an old copy or decline this file. Neither needs a new listening subject.
+    const { persistAppleLibraryImport } = await import("./apple-library-import.mjs");
+    return persistAppleLibraryImport(bundle);
+  }
   const { openListeningHistoryStore } = await import("./listening-history-store.mjs");
   const environment = process.env;
   const store = await openListeningHistoryStore({ environment });
