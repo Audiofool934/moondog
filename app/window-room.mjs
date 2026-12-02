@@ -91,11 +91,19 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // Messages sent while a conversation answers wait here, by conversation, and go one at a time as each
   // reply ends, as the terminal's queue does. They last as long as the room.
   const messageQueues = new Map();
+  // A queued message behind another process's reply keeps its agent bound to that conversation.
+  const remoteWaiters = new Map();
+  const openingSlots = new Map();
+  const canReuse = (slot) => !slot.turn && !slot.waiting && !remoteWaiters.has(sessionOf(slot));
+  const reusableSlot = () => canReuse(current) ? current : slots.find(canReuse);
   // Only stable session IDs cross the bridge for an unsent photo. A deletion
   // in another client can then release the corresponding window-local draft.
   const photoSessions = new Set();
   const queuedOf = (session) => messageQueues.get(session) ?? [];
-  const setQueued = (session, items) => { if (items.length) messageQueues.set(session, items); else messageQueues.delete(session); };
+  const setQueued = (session, items) => {
+    if (items.length) messageQueues.set(session, items);
+    else { messageQueues.delete(session); remoteWaiters.delete(session); }
+  };
   // The window gets each waiting message's words and its images' names; the room keeps the images.
   const queuedShown = (session) => queuedOf(session).map(({ id, text, images }) => ({ id, text, images: images.map((image) => String(image?.name ?? "")) }));
   const sendQueued = (session) => send({ type: "queued", session, items: queuedShown(session) });
@@ -157,21 +165,33 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     try {
       follow();
       const version = base.memoryStore?.dataVersion?.();
-      if (version === undefined || version === seen) return;
-      seen = version;
-      const deleted = [...photoSessions].filter(id => base.memoryStore?.sessionExists?.(id) === false);
-      if (deleted.length) {
-        for (const id of deleted) photoSessions.delete(id);
-        send({ type: "sessions-deleted", ids: deleted });
+      const changed = version !== undefined && version !== seen;
+      if (changed) {
+        seen = version;
+        const deleted = [...photoSessions].filter(id => base.memoryStore?.sessionExists?.(id) === false);
+        if (deleted.length) {
+          for (const id of deleted) photoSessions.delete(id);
+          send({ type: "sessions-deleted", ids: deleted });
+        }
+        if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
       }
-      if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
-      showReplyElsewhere();
+      // A writer that exits abruptly leaves its last partial reply in SQLite.
+      if (changed || remote) showReplyElsewhere();
+      for (const [id, slot] of remoteWaiters) {
+        if (base.memoryStore?.sessionExists?.(id) === false || sessionOf(slot) !== id) {
+          setQueued(id, []);
+          sendQueued(id);
+        } else if (!slot.application.replyElsewhere?.()) {
+          remoteWaiters.delete(id);
+          drain(slot);
+        }
+      }
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
   const scheduleSessions = () => {
     clearTimeout(sessionsTimer);
-    if (closed || !visible) return;
-    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote ? LOOK_MS.answering : LOOK_MS.idle);
+    if (closed || (!visible && !remoteWaiters.size)) return;
+    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote || remoteWaiters.size ? LOOK_MS.answering : LOOK_MS.idle);
   };
   // Moves the window to the conversation the terminal or another window opened. A slot that holds it shows
   // it; otherwise an idle slot takes it over. With every slot answering, the next look tries again.
@@ -180,7 +200,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!id || id === sessionOf(current)) return;
     let slot = slotFor(id);
     if (!slot) {
-      slot = (!current.turn && !current.waiting && current) || slots.find((candidate) => !candidate.turn && !candidate.waiting);
+      slot = reusableSlot();
+      if (!slot && remoteWaiters.size && !openingSlots.has(id)) void allocateSlot(id)?.catch(() => {});
       if (!slot?.application.followActiveConversation?.()) return;
       slot.runtime.restoreSession?.();
       void settle(slot).then(() => { if (slot === current) sendStatus(); }, () => {});
@@ -207,7 +228,6 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const ended = remote !== null;
     remote = reply ? { session, live: { id: reply.entry_id, user: reply.user_text, text: reply.assistant_text, activity: [] } } : null;
     if (reply || ended || JSON.stringify([session, transcript(slot)]) !== drawn) sendSession(slot);
-    if (ended && !reply) drain(slot);
   }
 
   // A running turn is kept live in its slot; the saved entry for it is still "running", so the
@@ -661,7 +681,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   async function slotForOpening(id) {
     // A slot holding a message that waits for an import or a rebuild is not free. Reusing it would
     // send that message in the conversation opened meanwhile.
-    const reusable = (!current.turn && !current.waiting && current) || slots.find((slot) => !slot.turn && !slot.waiting);
+    if (id && openingSlots.has(id)) return openingSlots.get(id);
+    const reusable = reusableSlot();
     if (reusable) {
       if (id) {
         reusable.application.resumeSession(id);
@@ -673,12 +694,21 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       await settle(reusable);
       return reusable;
     }
-    if (typeof openConversation !== "function" || slots.length >= MAX_SLOTS) return null;
-    const opened = await openConversation(id ? { sessionId: id } : { reason: "user_new" });
-    const slot = { application: opened.application, runtime: opened.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: opened.close };
-    slots.push(slot);
-    await settle(slot);
-    return slot;
+    return allocateSlot(id);
+  }
+  function allocateSlot(id) {
+    if (typeof openConversation !== "function" || slots.length + openingSlots.size >= MAX_SLOTS) return null;
+    const key = id ?? Symbol();
+    const opening = (async () => {
+      const opened = await openConversation(id ? { sessionId: id } : { reason: "user_new" });
+      if (closed) { opened.close?.(); return null; }
+      const slot = { application: opened.application, runtime: opened.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: opened.close };
+      slots.push(slot);
+      await settle(slot);
+      return slot;
+    })().finally(() => openingSlots.delete(key));
+    openingSlots.set(key, opening);
+    return opening;
   }
   async function openSession(id) {
     if (id && sessionOf(current) === id) return sendSession(current);
@@ -688,6 +718,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const slot = existing ?? await slotForOpening(id);
     if (!slot) return send({ type: "notice", code: "too_many_running" });
     current = slot;
+    if (remote?.session !== sessionOf(slot)) remote = null;
     sendSession(slot);
     sendSessions();
     sendStatus();
@@ -734,8 +765,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     // One reply at a time in a conversation. A message sent while it answers, here or in the terminal,
     // or while an earlier message waits to start, waits its turn in the queue.
-    if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
-      if (!originGone() && enqueue(session, item)) takeDraft();
+    if (slot.turn || slot.waiting || remoteWaiters.has(session) || slot.application.replyElsewhere?.()) {
+      if (!originGone() && enqueue(session, item)) {
+        if (!slot.turn && !slot.waiting) {
+          remoteWaiters.set(session, slot);
+          scheduleSessions();
+        }
+        takeDraft();
+      }
       return;
     }
     // A new agent being built, or an import replacing the profile under every agent, finishes first.

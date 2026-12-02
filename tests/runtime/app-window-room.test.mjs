@@ -796,6 +796,69 @@ test("the window follows the conversation the terminal opened and draws the term
   }
 });
 
+test("a remote writer can exit between SQLite writes and release the waiting desktop request", async () => {
+  const base = application("A");
+  const reply = { entry_id: "partial", user_text: "First request", assistant_text: "Part of the answer" };
+  let alive = true;
+  base.memoryStore = { dataVersion: () => 3 };
+  base.replyElsewhere = () => alive ? reply : null;
+  base.currentConversationTurns = () => [{ role: "user", text: reply.user_text }];
+  const harness = await openRoom({ application: base });
+  const look = () => harness.post({ type: "visible", visible: true });
+  try {
+    await look();
+    await harness.post({ type: "prompt", text: "Waiting request" });
+    assert.deepEqual(queuedIn(harness, "A"), ["Waiting request"]);
+    const reports = harness.messages.length;
+    await look();
+    assert.equal(harness.messages.slice(reports).some(message => message.type === "session" || message.type === "text"), false);
+
+    alive = false;
+    await look();
+    await tick();
+    assert.equal(harness.messages.findLast(message => message.type === "session").live, null);
+    assert.deepEqual(queuedIn(harness, "A"), []);
+    assert.deepEqual(startsOf(harness), ["Waiting request"]);
+    await look();
+    assert.deepEqual(startsOf(harness), ["Waiting request"]);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("a desktop follow-up waits in its original conversation while both clients open another", async () => {
+  const base = application("A");
+  let active = "A", alive = true;
+  base.activeConversationId = () => active;
+  base.memoryStore = { dataVersion: () => 3 };
+  base.replyElsewhere = () => alive ? { entry_id: "remote", user_text: "First request", assistant_text: "Starting" } : null;
+  const harness = await openRoom({ application: base });
+  const look = () => harness.post({ type: "visible", visible: true });
+  try {
+    await look();
+    await harness.post({ type: "prompt", key: "remove", text: "Take this one back" });
+    await harness.post({ type: "prompt", key: "keep", text: "Keep this follow-up" });
+    await harness.post({ type: "unqueue", session: "A", id: "remove", back: true });
+    active = "B";
+    await look();
+    await tick();
+    await look();
+    assert.equal(harness.messages.findLast(message => message.type === "session").current, "B");
+    assert.deepEqual(startsOf(harness), []);
+    alive = false;
+    await look();
+    await tick();
+    assert.deepEqual(harness.messages.filter(message => message.type === "turn" && message.state === "start")
+      .map(message => [message.session, message.text]), [["A", "Keep this follow-up"]]);
+    assert.deepEqual(queuedIn(harness, "A"), []);
+    assert.equal(harness.messages.findLast(message => message.type === "session").current, "B");
+    await look();
+    assert.deepEqual(startsOf(harness), ["Keep this follow-up"]);
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("the window shows the Music app while it plays and Spotify is paused, and its buttons act there", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   let spotifyReads = 0;
