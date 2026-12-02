@@ -10,6 +10,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCal
 import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
 import { createPreviews } from "../../app/renderer/previews.mjs";
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createSyntheticDomainServices } from "../../src/core/synthetic-domain-services.mjs";
 import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
@@ -33,14 +34,15 @@ function song(trackId, trackName, previewUrl) {
   };
 }
 
-function scorpionsCatalog() {
+function scorpionsCatalog(albumLink = true) {
   const json = (results) => new Response(JSON.stringify({ results }), { headers: { "content-type": "application/json" } });
   const fetchImpl = async (input) => {
     const url = new URL(input);
     if (url.searchParams.get("entity") === "album") {
       return json([
         { wrapperType: "collection", collectionId: 11, collectionName: "Crazy World (Live)", artistName: "Scorpions", collectionViewUrl: "https://music.apple.com/us/album/11" },
-        { wrapperType: "collection", collectionId: 10, collectionName: "Crazy World", artistName: "Scorpions", collectionViewUrl: "https://music.apple.com/us/album/10", artworkUrl100: "https://is1-ssl.mzstatic.com/image/cover/100x100bb.jpg" },
+        { wrapperType: "collection", collectionId: 10, collectionName: "Crazy World", artistName: "Scorpions",
+          ...(albumLink ? { collectionViewUrl: "https://music.apple.com/us/album/10" } : {}), artworkUrl100: "https://is1-ssl.mzstatic.com/image/cover/100x100bb.jpg" },
       ]);
     }
     if (url.pathname === "/lookup") {
@@ -78,6 +80,72 @@ function runtimeFor(app) {
   models.setProvider(faux.provider);
   return { faux, runtime: new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" }) };
 }
+
+test("named Apple playback and saved Library rows keep the selected symbols and full artist credit", async t => {
+  const artist = "North Relay";
+  const duet = "Nila Vale & Briar Key";
+  const row = (id, title, credit) => ({
+    ...song(id, title, `https://audio-ssl.itunes.apple.com/itunes-assets/${id}.m4a`),
+    artistName: credit, trackViewUrl: `https://music.apple.com/us/song/${id}`, trackNumber: 1,
+  });
+  const tracks = [row(101, "+", artist), row(102, "÷", artist), row(40, "Night Ferry", "Nila Vale & !!!"), row(41, "Night Ferry", "Nila Vale"), row(42, "Night Ferry", duet),
+    row(51, "North Point", "???"), row(52, "North Point", "!!!"), row(61, "Spring", "The Lanterns"), row(62, "Spring", "The Lanterns and the Sea")];
+  const albums = ["+", "÷"].map((title, i) => ({ wrapperType: "collection", collectionId: 10 + i, collectionName: title, artistName: artist,
+    collectionViewUrl: `https://music.apple.com/us/album/${10 + i}` }));
+  const catalog = available => createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async input => {
+    const url = new URL(input);
+    const id = Number(url.searchParams.get("id"));
+    const entity = url.searchParams.get("entity");
+    let results = available;
+    if (url.pathname === "/lookup") results = available.filter(track => track.trackId === (id === 10 || id === 11 ? id + 91 : id));
+    else if (entity === "album") results = albums;
+    else if (entity === "musicArtist") results = [];
+    return new Response(JSON.stringify({ results }));
+  } }) });
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const dispatched = [];
+  const play = rows => { dispatched.push(rows.map(track => track.catalog_id)); return rows; };
+  const app = new MoondogApplication({ importsRoot: "/fictional/no-imports", libraryStore, musicCatalog: catalog(tracks),
+    playbackService: "apple_music", musicPreviewPlayer: { wholeSongs: () => true, play, playList: play } });
+  t.after(() => app.close());
+  const { runtime, faux } = runtimeFor(app);
+  for (const [album, title, credit, id] of [[true, "÷", artist, "102"], [false, "÷", artist, "102"],
+    [false, "Night Ferry", duet, "42"], [false, "North Point", "!!!", "52"]]) {
+    const query = { title, artist: credit };
+    faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", album ? { album: query } : { tracks: [query] })], { stopReason: "toolUse" }),
+      context => {
+        const result = context.messages.findLast(message => message.role === "toolResult");
+        assert.equal(result.isError, false, result.content[0].text);
+        const receipt = JSON.parse(result.content[0].text);
+        assert.deepEqual(receipt.playing_in_order.map(track => [track.title, track.artist_credit]), [[title, credit]]);
+        if (album) assert.equal(receipt.album.title, title);
+        return fauxAssistantMessage([fauxText("Playing the selected recording.")]);
+      }]);
+    await runtime.prompt(`Play the ${album ? "album" : "song"} “${title}” by ${credit}.`);
+    assert.deepEqual(dispatched.at(-1), [id]);
+  }
+  const saved = async (title, credit, id, cached) => {
+    const entry = { title, artist: credit, ...(cached ? { refs: { apple_music_id: cached } } : {}) };
+    const list = libraryStore.savePlaylist({ name: title, entries: [entry] });
+    const entryId = libraryStore.playlist(list.id).entries[0].id;
+    const before = dispatched.length;
+    const receipt = await app.playLibrary({ playlistId: list.id, entryId });
+    assert.equal(receipt.state, id ? "playing" : "not_found");
+    assert.deepEqual(dispatched.slice(before), id ? [[id]] : []);
+    if (id) assert.equal(libraryStore.playlist(list.id).entries[0].refs.apple_music_id, id);
+  };
+  await saved("÷", artist, "102");
+  await saved("÷", artist, null, "101");
+  await saved("÷", artist, "102", "102");
+  await saved("Night Ferry", "Nila Vale", "41");
+  await saved("Night Ferry", duet, "42");
+  await saved("Night Ferry", duet, null, "41");
+  await saved("North Point", "!!!", "52");
+  await saved("Spring", "The Lanterns and the Sea", "62");
+  app.musicCatalog = catalog(tracks.filter(track => track.trackId !== 42 && track.trackId !== 62));
+  await saved("Night Ferry", duet, null);
+  await saved("Spring", "The Lanterns and the Sea", null);
+});
 
 test("an unheard Apple Music request checks the resolved recording before playing", async t => {
   const played = [];
@@ -371,9 +439,12 @@ test("songs by artists the listener named are left out of the queue", async () =
   assert.deepEqual(played[0].tracks.map((track) => track.title), ["Wind of Change"]);
 });
 
-test("an album request queues the album's previews in order", async () => {
+for (const albumLink of [true, false]) test(`an album request plays its previews in order ${albumLink ? "with" : "without"} a catalog link`, async t => {
   const played = [];
-  const { faux, runtime } = runtimeFor(application({ played }));
+  const app = application({ played });
+  t.after(() => app.close());
+  app.musicCatalog = scorpionsCatalog(albumLink);
+  const { faux, runtime } = runtimeFor(app);
   faux.setResponses([
     fauxAssistantMessage([fauxToolCall("moondog_music_preview", { album: { title: "Crazy World", artist: "Scorpions" } })], { stopReason: "toolUse" }),
     (context) => {
@@ -381,12 +452,14 @@ test("an album request queues the album's previews in order", async () => {
       assert.equal(result.isError, false, result.content[0].text);
       const value = JSON.parse(result.content[0].text);
       assert.equal(value.album.title, "Crazy World");
+      assert.equal(value.album.apple_music_url, albumLink ? "https://music.apple.com/us/album/10" : undefined);
       assert.equal(value.playing_in_order.length, 2);
       assert.doesNotMatch(result.content[0].text, /mzstatic|audio-ssl/u);
       return fauxAssistantMessage([fauxText("Crazy World, from the top.")]);
     },
   ]);
-  await runtime.prompt("Play the album Crazy World by Scorpions");
+  const answer = await runtime.prompt("Play the album Crazy World by Scorpions");
+  assert.equal(answer.text, "Crazy World, from the top.");
   assert.equal(played.length, 1);
   assert.deepEqual(played[0].tracks.map((track) => track.title), ["Tease Me Please Me", "Wind of Change"]);
   assert.equal(played[0].options.album.title, "Crazy World");

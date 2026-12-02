@@ -1,8 +1,7 @@
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { appleMusicStorefront } from "./storefront.mjs";
 import { appleMusicSongId } from "./song-id.mjs";
-import { ARTIST_CREDIT_SEPARATORS } from "../../core/listener-avoids.mjs";
-import { foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist } from "../../core/track-title.mjs";
+import { catalogNameKey, matchesLibrarySong, normalizedArtistName, normalizedTrackTitle, sameCreditedArtist } from "../../core/track-title.mjs";
 
 export const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
   "2837a09e-e5f0-5aa5-b271-bb99d8b0de20";
@@ -74,31 +73,33 @@ function safeText(value, maximum) {
 }
 
 function normalizeForMatch(value) {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase("und")
-    .replace(releaseSuffixPattern, "")
+  const literal = String(value ?? "").normalize("NFKC").toLocaleLowerCase("und").trim();
+  const title = literal.replace(releaseSuffixPattern, "").trim() || literal;
+  return title
     .replace(/["'‘’“”`]/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+    .trim() || title;
 }
 
 const albumEdition = /\s*(?:[([]|\s+[-\u2013\u2014]\s+)(?:super deluxe|deluxe|expanded|special|collector['’]s|(?:\d+(?:st|nd|rd|th) )?anniversary) edition[)\]]?$/iu;
 
+function preferNamedCredit(candidates, artist) {
+  const credit = item => item.artist_credit ?? item.artist_name;
+  const literal = normalizedArtistName(artist);
+  const wanted = catalogNameKey(artist);
+  return candidates.find(item => normalizedArtistName(credit(item)) === literal) ??
+    candidates.find(item => catalogNameKey(credit(item)) === wanted) ?? candidates[0];
+}
+
 // Prefer the exact title, then a labeled edition. Within each, prefer the exact credit.
 function namedRecording(items, wantedTitle, artist, { album = false } = {}) {
-  const credit = item => item.artist_credit ?? item.artist_name;
-  const wantedCredit = foldedWords(artist);
-  const requestedArtists = artist.split(ARTIST_CREDIT_SEPARATORS).filter(Boolean);
-  if (!requestedArtists.length) return undefined;
-  const eligible = items.filter(item => requestedArtists.every(name => sameCreditedArtist(name, [credit(item)])));
-  const byCredit = candidates => candidates.find(item => foldedWords(credit(item)) === wantedCredit) ?? candidates[0];
-  const exact = byCredit(eligible.filter(item => normalizeForMatch(item.title) === wantedTitle));
+  const eligible = items.filter(item => sameCreditedArtist(artist, [item.artist_credit ?? item.artist_name]));
+  const exact = preferNamedCredit(eligible.filter(item => normalizeForMatch(item.title) === wantedTitle), artist);
   if (exact) return exact;
-  return byCredit(eligible.filter(item => {
+  return preferNamedCredit(eligible.filter(item => {
     const title = album ? item.title.replace(albumEdition, "") : item.title;
     return normalizeForMatch(normalizedTrackTitle(title)) === wantedTitle;
-  }));
+  }), artist);
 }
 
 function safeCatalogId(value) {
@@ -694,7 +695,7 @@ export function createAppleMusicCatalog({
       const cleanedArtist = cleanInputText(artist, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "artist");
       const wantedTitle = normalizeForMatch(cleanedTitle);
       const pick = (tracks) => {
-        if (exactRecording) return tracks.find(track => (track.preview_url || nativeId(track)) && matches(track));
+        if (exactRecording) return preferNamedCredit(tracks.filter(track => (track.preview_url || nativeId(track)) && matches(track)), cleanedArtist);
         const playable = tracks.filter(track => track.preview_url || (nativeId(track) && matches(track)));
         return namedRecording(playable, wantedTitle, cleanedArtist);
       };

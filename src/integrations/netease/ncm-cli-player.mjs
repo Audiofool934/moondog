@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { environmentPathKey } from "../../core/host.mjs";
 import { ARTIST_CREDIT_SEPARATORS } from "../../core/listener-avoids.mjs";
-import { foldedWords, matchesLibrarySong, normalizedTrackTitle } from "../../core/track-title.mjs";
+import { catalogNameKey as catalogKey, matchesLibrarySong, normalizedTrackTitle } from "../../core/track-title.mjs";
 import { NeteaseQueueOccurrence } from "./queue-occurrence.mjs";
 
 const COMMAND_TIMEOUT_MS = 20_000;
@@ -141,7 +141,6 @@ function matchesSavedRecording(song, item) {
 
 // A title such as "Pine Mountain" is a different song. Only a labeled recording can extend
 // the requested title, including NetEase's covers, remixes and Chinese versions such as (治愈版).
-const catalogKey = name => foldedWords(name) || String(name ?? "").normalize("NFKC").trim();
 const lastLabel = /(?:\([^()]+\)|\[[^\]]+\]|\s+[-\u2013\u2014]\s+[^-\u2013\u2014]+)$/u;
 const neteaseEdition = /(?:\b(?:cover|remix|mix|instrumental|karaoke|ver\.?)|版(?:本)?|翻唱|伴奏|[现現][场場]|混音)\s*[)\]]?$|\b(?:cover|remix) by\s/iu;
 

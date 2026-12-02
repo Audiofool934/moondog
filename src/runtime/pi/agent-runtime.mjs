@@ -4601,10 +4601,9 @@ function projectMusicPreview(value) {
   if (Array.isArray(value.left_out) && value.left_out.length) result.left_out_by_excluded_artist = value.left_out.length;
   Object.assign(result, playbackExclusions(value), projectMix(value));
   if (isPlainObject(value.album)) {
-    result.album = {
-      ...song(value.album),
-      apple_music_url: optionalOutputText(value.album.catalog_url, 2_048, "music_preview_album_url"),
-    };
+    result.album = song(value.album);
+    const url = optionalOutputText(value.album.catalog_url, 2_048, "music_preview_album_url");
+    if (url) result.album.apple_music_url = url;
   }
   return result;
 }

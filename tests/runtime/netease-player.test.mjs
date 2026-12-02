@@ -241,9 +241,10 @@ test("Library matches exact titles and credited artists against retained origina
   t.after(() => player.stop());
   const items = [original.originalId, original.id, tribute.id, live.id].map(recordingId => ({ title, artist, recordingId }));
   items.push({ title, artist: "Lantern Finch" });
+  items.push({ title, artist: `${artist} & Lantern Finch` }, { title, artist: `${artist} and Lantern Finch`, recordingId: alternate.id });
   const result = await player.play({ library: true, items });
-  assert.deepEqual(result.songs.map(song => [song.id, song.other_artist]), [[original.id, false], [original.id, false], [original.id, false]]);
-  assert.equal(result.not_found.length, 2);
+  assert.deepEqual(result.songs.map(song => [song.id, song.other_artist]), Array.from({ length: 4 }, () => [original.id, false]));
+  assert.equal(result.not_found.length, 3);
   assert.deepEqual(result.unplayable, []);
   assert.equal(calls.filter(args => args[0] === "search").length, items.length);
   assert.deepEqual(plays(calls), [original.id]);

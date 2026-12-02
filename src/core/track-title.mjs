@@ -7,15 +7,30 @@ import { ARTIST_CREDIT_SEPARATORS } from "./listener-avoids.mjs";
 const DASH_SUFFIX = /\s+[-\u2013\u2014]\s+[^-\u2013\u2014]*\b(?:remaster(?:ed)?|live|mono|stereo|single|radio edit|edit|version|demo|acoustic|bonus track|\d{4} mix)\b[^-\u2013\u2014]*$/iu;
 const BRACKET_SUFFIX = /\s*[([][^()[\]]*\b(?:remaster(?:ed)?|live|feat\.?|ft\.?|featuring|with|deluxe|mono|stereo|version|edit|demo|acoustic|bonus track)(?:\b|(?<=\.))[^()[\]]*[)\]]$/iu;
 
-// A whole credited artist can match a joint credit. A name inside a different act's name cannot.
+// A title or artist may consist entirely of symbols. Keep its literal, width-normalized name.
+export const catalogNameKey = value => foldedWords(value) || String(value ?? "").normalize("NFKC").trim();
+
+// A solo name can match a guest credit. A requested joint credit needs every named artist.
 export function sameCreditedArtist(wanted, artists) {
-  const names = (credit) => [credit, ...String(credit).split(ARTIST_CREDIT_SEPARATORS)].map(foldedWords).filter(Boolean);
-  const wantedNames = new Set(names(wanted));
-  return artists.some((artist) => names(artist).some((name) => wantedNames.has(name)));
+  const literal = normalizedArtistName(wanted);
+  if (!literal) return false;
+  if (artists.some(artist => normalizedArtistName(artist) === literal)) return true;
+  const parts = credit => normalizedArtistName(credit).split(ARTIST_CREDIT_SEPARATORS).filter(Boolean);
+  const joint = name => name.split(/\s+(?:and|x|×)\s+/iu);
+  const required = parts(wanted).flatMap(joint).map(catalogNameKey).filter(Boolean);
+  if (!required.length) return false;
+  const available = new Set();
+  for (const artist of artists) {
+    available.add(catalogNameKey(artist));
+    const credits = parts(artist);
+    // A word like "and" inside a band's name is not evidence of a solo artist.
+    for (const name of required.length > 1 ? credits.flatMap(joint) : credits) available.add(catalogNameKey(name));
+  }
+  return required.every(name => available.has(name));
 }
 
 export function matchesLibrarySong(entry, title, artists, exactTitle = true) {
-  return (!exactTitle || foldedWords(title) === foldedWords(entry.title)) && sameCreditedArtist(entry.artist_credit, artists);
+  return (!exactTitle || catalogNameKey(title) === catalogNameKey(entry.title)) && sameCreditedArtist(entry.artist_credit, artists);
 }
 
 export function normalizedTrackTitle(value) {
