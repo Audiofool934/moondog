@@ -656,7 +656,8 @@ export function createAppleMusicCatalog({
     },
 
     // A preview, or an exact catalog recording for a player that can play whole songs.
-    async findPreview({ title, artist, catalogId, allowCatalogOnly = false, exactRecording = false } = {}) {
+    async findPreview({ title, artist, catalogId, allowCatalogOnly = false, exactRecording = false } = {}, { signal } = {}) {
+      signal?.throwIfAborted();
       const nativeId = track => allowCatalogOnly === true && appleMusicSongId(track);
       const matches = track => matchesLibrarySong({ title, artist_credit: artist }, track.title, [track.artist_credit]);
       const result = track => {
@@ -666,6 +667,7 @@ export function createAppleMusicCatalog({
       };
       if (catalogId) {
         const track = await client.trackById?.(catalogId);
+        signal?.throwIfAborted();
         if (exactRecording && (!track || !matches(track) || appleMusicSongId(track) !== catalogId)) return result(null);
         return result(track?.preview_url || nativeId(track) === catalogId ? track : null);
       }
@@ -681,17 +683,21 @@ export function createAppleMusicCatalog({
           results.find((candidate) => normalizeForMatch(candidate.title).startsWith(wantedTitle));
       };
       let track = pick(await client.searchTracks(`${cleanedArtist} ${cleanedTitle}`));
+      signal?.throwIfAborted();
       if (!track && typeof client.artistSongs === "function") {
         for (const named of await namedArtists(cleanedArtist)) {
+          signal?.throwIfAborted();
           track = pick(await client.artistSongs(named.catalog_id));
           if (track) break;
         }
       }
+      signal?.throwIfAborted();
       return result(track);
     },
 
     // One named album's previews, in order: the exact title first, then an edition of it.
-    async findAlbumPreviews({ title, artist } = {}) {
+    async findAlbumPreviews({ title, artist } = {}, { signal } = {}) {
+      signal?.throwIfAborted();
       if (typeof client.searchAlbums !== "function" || typeof client.albumTracks !== "function") {
         fail("apple_music_catalog_unavailable", "Album previews are unavailable.");
       }
@@ -703,8 +709,10 @@ export function createAppleMusicCatalog({
         albums.find((candidate) => normalizeForMatch(candidate.title).startsWith(wantedTitle));
       let album = pick((await client.searchAlbums(`${cleanedArtist} ${cleanedTitle}`))
         .filter((candidate) => normalizeForMatch(candidate.artist_credit).includes(wantedArtist)));
+      signal?.throwIfAborted();
       if (!album) {
         for (const named of await namedArtists(cleanedArtist)) {
+          signal?.throwIfAborted();
           const release = pick(await client.artistReleases(named.catalog_id));
           if (!release) continue;
           album = { catalog_id: release.catalog_id, title: release.title, artist_credit: release.artist_name,
@@ -712,7 +720,9 @@ export function createAppleMusicCatalog({
           break;
         }
       }
+      signal?.throwIfAborted();
       const tracks = album ? (await client.albumTracks(album.catalog_id)).filter((track) => track.preview_url).slice(0, 30) : [];
+      signal?.throwIfAborted();
       return {
         state: tracks.length ? "resolved" : "not_found",
         source: sourceMetadata(now, storefront),

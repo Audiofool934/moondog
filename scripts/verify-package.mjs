@@ -50,7 +50,8 @@ const maximumPackedBytes = 2_600_000;
 // Local file imports retain the inspected data in a cancellable worker.
 // The terminal, window and Tasteprint share the dated listening period.
 // Import previews compare retained history and describe the result in each supported language.
-const maximumUnpackedBytes = 5_438_000;
+// An explicit playback stop also cancels Apple Music lookups across conversations.
+const maximumUnpackedBytes = 5_442_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

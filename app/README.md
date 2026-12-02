@@ -196,6 +196,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A click or Enter there unfolds one row at a time, opens the page if it was closed, and lights that artist across the record: where it comes from, Why it's here (the evidence and what it can't tell), I like this, Keep it out and Undo my choice, saved as `/profile correct` saves them, and for a track, Find more like this, which starts a request in the composer.
   The page asks the core again when it opens and after an import, a choice or a reply. Esc, a message sent or another conversation brings the conversation back; Up and Down move between rows.
 - Apple Music plays whole songs where it can and 30-second previews where it can't.
+  Stop also cancels Apple Music songs that Moondog is still looking up for playback in another conversation in the same window.
   Whole songs come from a small helper beside the app's executable (`native/music.swift`) that plays the Apple Music catalog through MusicKit, so they need an Apple Music subscription and the listener's permission, which Settings › Playback asks for once.
   Until the helper can play, the window plays previews in itself, with media keys and the system's Now Playing.
 - NetEase Music (网易云音乐) plays through NetEase's own command line tool, for listeners in mainland China.

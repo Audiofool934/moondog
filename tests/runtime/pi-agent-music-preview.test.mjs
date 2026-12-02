@@ -79,6 +79,51 @@ function runtimeFor(app) {
   return { faux, runtime: new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" }) };
 }
 
+test("a model retry after Stop stays silent until the listener makes a fresh request", async () => {
+  const played = [];
+  const app = application({ played });
+  const catalog = app.musicCatalog;
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let lookups = 0;
+  app.musicCatalog = { ...catalog, async findPreview(query, options) {
+    if (++lookups === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return catalog.findPreview(query, options);
+  } };
+  const { runtime, faux } = runtimeFor(app);
+  const play = () => fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+    tracks: [{ title: "Wind of Change", artist: "Scorpions" }],
+  })], { stopReason: "toolUse" });
+  const receipt = context => JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+  faux.setResponses([play(), context => {
+    assert.deepEqual(receipt(context), { state: "stopped", result: "stopped" });
+    return play();
+  }, context => {
+    assert.deepEqual(receipt(context), { state: "stopped", result: "stopped" });
+    return fauxAssistantMessage([fauxText("Stopped.")]);
+  }]);
+  const first = runtime.prompt("Play Wind of Change by Scorpions.");
+  try {
+    await started.promise;
+    assert.equal(app.cancelPendingMusicPreviews(), true);
+    await first;
+  } finally {
+    release.resolve();
+  }
+  assert.equal(lookups, 1);
+  assert.deepEqual(played, []);
+  faux.setResponses([play(), context => {
+    assert.equal(receipt(context).result, "playing");
+    return fauxAssistantMessage([fauxText("Playing.")]);
+  }]);
+  await runtime.prompt("Play Wind of Change again.");
+  assert.equal(lookups, 2);
+  assert.equal(played.length, 1);
+});
+
 const systemText = (context) => [context.systemPrompt, ...context.messages.filter((message) => message.role === "system").map((message) => JSON.stringify(message))].join("\n");
 
 test("Apple Music appends the accepted songs after the existing desktop queue and starts only when requested or idle", async (t) => {

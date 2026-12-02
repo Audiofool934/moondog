@@ -777,11 +777,12 @@ export async function runMoondogTui({
   // These act at once, even while Moondog is answering.
   const controlPreviews = (command) => {
     // /stop also ends Moondog's stream while its next track is still being made and nothing plays.
+    const pendingStopped = command === "stop" && application.cancelPendingMusicPreviews?.() === true;
     const streamStopped = command === "stop" && application.stopStream?.()?.state === "stopped";
-    const acted = command === "stop" ? previewPlayer.stop() || streamStopped : previewPlayer.skip();
+    const acted = command === "stop" ? previewPlayer.stop() || pendingStopped || streamStopped : previewPlayer.skip();
     const waiting = !acted && command === "skip" && application.streamView?.()?.phase === "waiting";
-    // Off air shows even during a reply: a stream stopped while its first track is made has no row to lose.
-    if (!busy || streamStopped) {
+    // A pending preview or stream can stop before the player has a row to remove.
+    if (!busy || pendingStopped || streamStopped) {
       setFooter(waiting ? tr("The next record is still being cut.") : !acted ? tr("No previews are playing.")
         : streamStopped ? tr("Off air.") : command === "stop" ? tr("Previews stopped.") : tr("Skipped."));
     }

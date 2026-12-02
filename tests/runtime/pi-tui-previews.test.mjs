@@ -113,6 +113,34 @@ test("the room shows what is playing, links each preview to Apple Music, and con
   assert.match(fixture.body(), /2\. Teardrop - Massive Attack · Apple Music/u, "the note with the links stays in the conversation");
 });
 
+test("an explicit Stop cancels a pending catalog play before stopping the player", async context => {
+  const held = Promise.withResolvers();
+  const player = previewPlayer();
+  let pending = false;
+  player.stop = () => { player.controls.push("stop"); return false; };
+  const fixture = launch(context, { previewPlayer: player, application: {
+    cancelPendingMusicPreviews() {
+      player.controls.push("cancel pending");
+      const cancelled = pending;
+      pending = false;
+      return cancelled;
+    },
+  }, runtime: { async prompt() { pending = true; return held.promise; } } });
+  try {
+    await until(() => fixture.body().includes("New conversation"));
+    fixture.submit("Play something from my profile");
+    await until(() => pending);
+    fixture.submit("/skip");
+    await until(() => player.controls.length === 1);
+    assert.deepEqual(player.controls, ["skip"]);
+    fixture.submit("/stop");
+    await until(() => player.controls.includes("stop"));
+    assert.deepEqual(player.controls, ["skip", "cancel pending", "stop"]);
+    await until(() => fixture.status().includes("Previews stopped."));
+    assert.equal(pending, false);
+  } finally { held.resolve({ status: "completed", text: "" }); }
+});
+
 test("an album note names the album once", async (context) => {
   const player = previewPlayer();
   const fixture = launch(context, { previewPlayer: player, runtime: {

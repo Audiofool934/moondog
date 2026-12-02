@@ -1223,6 +1223,9 @@ Ask it to play a song, an album, or what it recommends, and the previews play on
 Each set of previews appears in the conversation, with every song next to a link to the full song on Apple Music.
 The line above your draft names the song that is playing now.
 `/skip` moves to the next preview and `/stop` ends them, even while Moondog is still answering.
+If Moondog is still looking up an Apple Music song or album for the current reply, `/stop` cancels that playback request too.
+You can ask for music again in your next message.
+Choosing another music service also cancels pending Apple Music playback requests.
 Moondog downloads each preview from Apple's audio host to a temporary file and removes the file after it plays.
 Leaving the room stops the sound and removes the rest.
 Without one of those players, the agent says that it cannot play music here.

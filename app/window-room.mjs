@@ -1390,6 +1390,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const handlers = {
     ...libraryHandlers,
     "library-play-cancel": () => libraryPlay?.abort(),
+    "local-playback-stop": () => {
+      libraryPlay?.abort();
+      base.cancelPendingMusicPreviews?.();
+      // A replacement queue may already be on its way to the window that stopped the previous song.
+      base.musicPreviewPlayer?.stop?.();
+    },
     prompt: async (data) => {
       const text = String(data.text ?? "");
       return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {

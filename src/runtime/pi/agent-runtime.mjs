@@ -4579,6 +4579,7 @@ function projectOpenMusicSimilarity(value) {
 // The model learns what is playing and where the full songs are; audio and artwork addresses stay with the host.
 function projectMusicPreview(value) {
   if (!isPlainObject(value)) throw new Error("domain_result_invalid:music_preview");
+  if (value.state === "stopped") return { state: "stopped", result: "stopped" };
   const state = cleanOutputText(value.state, 64, "music_preview_state");
   if (!["resolved", "not_found"].includes(state)) throw new Error("domain_result_invalid:music_preview_state");
   const song = (track) => ({
@@ -4939,6 +4940,7 @@ function createToolFactories(
     onSpotifyPlaylistEditWrite,
     onExternalCandidateSet,
     onMusicPlayback,
+    musicPlaybackPrompt,
     onGeneratedTrack,
     onMadeTrackPlayed,
     generationContext,
@@ -5323,7 +5325,7 @@ function createToolFactories(
           name: descriptor.tool_name,
           label: descriptor.label,
           description:
-            "Play or queue Apple Music songs in the listener's player. Use mode queue when asked to add songs after what is playing. It appends to the existing queue, even when paused, or starts the first song if the player is idle. Mode play (the default) starts a new queue immediately. Give tracks (up to six named recordings in order) or album (its title and artist). The tool finds the recordings and checks the listener's Avoids and exclude_artists. Report playing_in_order when playback starts or queued_in_order when songs were appended. plays says whether the player uses whole songs or 30-second previews. skipped_avoided_count says how many songs the listener's Avoid kept out. Mention missing songs when the listener named them.",
+            "Play or queue Apple Music songs in the listener's player. Use mode queue when asked to add songs after what is playing. It appends to the existing queue, even when paused, or starts the first song if the player is idle. Mode play (the default) starts a new queue immediately. Give tracks (up to six named recordings in order) or album (its title and artist). The tool finds the recordings and checks the listener's Avoids and exclude_artists. Report playing_in_order when playback starts or queued_in_order when songs were appended. A stopped result means the listener stopped playback. Wait for another request. plays says whether the player uses whole songs or 30-second previews. skipped_avoided_count says how many songs the listener's Avoid kept out. Mention missing songs when the listener named them.",
           parameters: Type.Object(
             {
               mode: Type.Optional(Type.Union([Type.Literal("play"), Type.Literal("queue")])),
@@ -5335,8 +5337,19 @@ function createToolFactories(
           ),
           executionMode: "sequential",
           execute: executeDomain(
-            async (_toolCallId, parameters) =>
-              application.playMusicPreview({ tracks: parameters.tracks, album: parameters.album, excludeArtists: parameters.exclude_artists, mode: parameters.mode }),
+            async (_toolCallId, parameters, signal) => {
+              const prompt = musicPlaybackPrompt?.();
+              if (prompt?.applePlaybackStopped) return { state: "stopped" };
+              try {
+                return await application.playMusicPreview({ tracks: parameters.tracks, album: parameters.album,
+                  excludeArtists: parameters.exclude_artists, mode: parameters.mode }, { signal });
+              } catch (error) {
+                if (error?.code !== "apple_music_playback_stopped") throw error;
+                // A model retry belongs to the reply the listener already stopped.
+                if (prompt) prompt.applePlaybackStopped = true;
+                return { state: "stopped" };
+              }
+            },
             projectMusicPreview,
             onMusicPlayback,
             () => onMusicPlayback?.({ state: "failed" }),
@@ -7889,8 +7902,10 @@ export class PiAgentRuntime {
         if (this.activePromptState) {
           this.activePromptState.musicPlaybackResult = value;
           if (value.playing_in_order?.length) this.activePromptState.previewsPlaying = true;
+          if (value.state === "stopped") this.activePromptState.previewsPlaying = false;
         }
       },
+      musicPlaybackPrompt: () => this.activePromptState,
       // A track Moondog made, played again: a Like said while it plays is about Moondog's own record.
       onMadeTrackPlayed: (value) => {
         this.application.recordListeningAction?.(listeningAction("replay", value));

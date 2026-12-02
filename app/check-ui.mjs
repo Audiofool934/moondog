@@ -5,9 +5,30 @@ const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const $ = (name) => document.querySelector(`[data-${name}]`);
 const over = (node) => node.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
 
+const harness = window.__harness;
+if (["preview", "whole", "netease"].includes(harness.state)) {
+  const stop = $("stop-previews");
+  await wait(500);
+  assert(!stop.hidden, "The playing song offers Stop");
+  if (harness.state === "preview") {
+    $("toggle").click();
+    await wait(100);
+    assert(harness.sent.some(message => message.type === "preview-event" && message.event.type === "paused") && !stop.hidden,
+      "The paused local song still offers Stop");
+  }
+  const start = harness.sent.length;
+  stop.click();
+  await wait(100);
+  const messages = harness.sent.slice(start);
+  const localStop = messages.some(message => message.type === "local-playback-stop");
+  const serviceStop = messages.some(message => message.type === "control" && message.action === "stop");
+  assert(localStop === (harness.state !== "netease") && serviceStop === (harness.state === "netease"), "Stop addresses the song's own player");
+  assert(stop.hidden, "The stopped song leaves the player");
+  return { stopped: harness.state };
+}
+
 // The first run: asked once in the sheet, the service and then the model, from the keyboard; ended by the
 // core once both are answered, by the terminal from outside, or skipped with Escape.
-const harness = window.__harness;
 if (harness.state?.startsWith("first-run")) {
   await wait(700);
   const card = document.querySelector(".sheet-card");

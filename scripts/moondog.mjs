@@ -982,12 +982,6 @@ async function main() {
   // The listener's model menu, shared by the window, the terminal and a model asked for in words.
   const modelSettings = createModelSettings({ environment: process.env });
   const modelSwitch = createModelSwitch({ list: () => modelSettings.list() });
-  // The terminal and the window each run this core on one playback.json. A service chosen on the
-  // other side reaches this side's picker and agents, and stops the Apple Music songs this side plays.
-  // Moondog's stream is not a service: its made tracks play on.
-  const unwatchPlayback = watchPlaybackPreference(playbackSelection, {
-    onChange: (service) => { if (service !== "apple_music" && previewPlayer?.holdsCatalogSongs?.() !== false) previewPlayer?.stop?.(); },
-  });
   // The main application and every conversation the window opens beside it are built from
   // this one list, so they cannot drift apart. Each passes in what may change after launch:
   // its domain services, the Spotify connection, the language and the music service.
@@ -1004,6 +998,15 @@ async function main() {
   const application = new MoondogApplication(applicationOptions({
     ...domainState, spotifyConnection, locale: await resolveListenerLocale(), playbackService,
   }));
+  // The terminal and the window share playback.json. Switching away in the other
+  // client also stops this client's Apple lookups and songs. Made tracks keep playing.
+  const unwatchPlayback = watchPlaybackPreference(playbackSelection, {
+    onChange: (service) => {
+      if (service === "apple_music") return;
+      application.cancelPendingMusicPreviews();
+      if (previewPlayer?.holdsCatalogSongs?.() !== false) previewPlayer?.stop?.();
+    },
+  });
   // The conversations the window runs beside the main one, each with its own application and agent.
   const conversations = new Set();
   // An import replaces the domain services under the main application and every open

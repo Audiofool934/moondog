@@ -12,6 +12,146 @@ import { formatLocalResult } from "../../src/surfaces/cli/format-output.mjs";
 
 const batchId = "11111111-2222-4333-8444-555555555555";
 
+const stoppedAppleRequest = { name: "AbortError", code: "apple_music_playback_stopped" };
+const nextTask = () => new Promise(resolve => setImmediate(resolve));
+const appleSong = title => ({ title, artist_credit: "Fictional Transit" });
+const appleRequest = (title, mode = "play") => ({ mode, tracks: [{ title, artist: "Fictional Transit" }] });
+
+function previewApplication(t, { player, catalog, logged, musicApp, atmosphereStream }) {
+  const app = new MoondogApplication({
+    importsRoot: "/fictional/pending-apple-playback", ownsServices: false, playbackService: "apple_music",
+    musicPreviewPlayer: player, musicCatalog: { findArtistReleases: async () => ({}), ...catalog }, musicApp, atmosphereStream,
+    domainServices: { filterDiscoveryTracks: tracks => tracks, recordMoondogSuggestions: entries => logged.push(...entries) },
+  });
+  t.after(() => app.close());
+  return app;
+}
+
+test("Stop cancels pending Apple songs and albums across conversations sharing the same player", { timeout: 3_000 }, async t => {
+  const single = Promise.withResolvers(), album = Promise.withResolvers(), separate = Promise.withResolvers();
+  const lookedUp = [], dispatched = [], logged = [], independent = [], activeSignals = [];
+  let currentSong = "Already Playing";
+  const output = {
+    play(tracks) { currentSong = tracks[0].title; dispatched.push(currentSong); return tracks; },
+    enqueuePreviews(tracks) { dispatched.push(...tracks.map(track => track.title)); return tracks; },
+  };
+  const catalog = {
+    findPreview({ title }, { signal }) {
+      lookedUp.push(title);
+      if (title === "Fresh Track") return { state: "resolved", track: appleSong(title) };
+      activeSignals.push(signal);
+      return single.promise;
+    },
+    findAlbumPreviews(_query, { signal }) { activeSignals.push(signal); return album.promise; },
+  };
+  const main = previewApplication(t, { player: output, catalog, logged });
+  const otherRoom = previewApplication(t, { player: output, catalog, logged });
+  const otherPlayer = previewApplication(t, {
+    player: { play: tracks => { independent.push(...tracks); return tracks; } }, logged: [],
+    catalog: { findPreview: () => separate.promise },
+  });
+  const pendingSong = appleRequest("Slow Track");
+  pendingSong.tracks.push({ title: "Unneeded Lookup", artist: "Fictional Transit" });
+  const stopped = Promise.all([
+    assert.rejects(main.playMusicPreview(pendingSong), stoppedAppleRequest),
+    assert.rejects(otherRoom.playMusicPreview({ mode: "queue", album: { title: "Slow Record", artist: "Fictional Transit" } }), stoppedAppleRequest),
+  ]);
+  const independentRequest = otherPlayer.playMusicPreview(appleRequest("Different Output"));
+  assert.equal(otherRoom.cancelPendingMusicPreviews(), true);
+  assert.equal(main.cancelPendingMusicPreviews(), false);
+  await stopped; // Neither injected catalog has finished its read.
+  assert.equal(activeSignals.length, 2);
+  assert.ok(activeSignals.every(signal => signal.aborted));
+  assert.equal(currentSong, "Already Playing");
+  assert.deepEqual(logged, []);
+  assert.equal((await main.playMusicPreview(appleRequest("Fresh Track"))).result, "playing");
+  single.resolve({ state: "resolved", track: appleSong("Slow Track") });
+  album.resolve({ state: "resolved", album: appleSong("Slow Record"), tracks: [appleSong("Stale Album Track")] });
+  separate.resolve({ state: "resolved", track: appleSong("Different Output") });
+  assert.equal((await independentRequest).result, "playing");
+  await nextTask();
+  assert.deepEqual(lookedUp, ["Slow Track", "Fresh Track"]);
+  assert.deepEqual(dispatched, ["Fresh Track"]);
+  assert.deepEqual(logged.map(entry => entry.title), ["Fresh Track"]);
+  assert.deepEqual(independent.map(track => track.title), ["Different Output"]);
+  assert.equal(otherRoom.cancelPendingMusicPreviews(), false);
+});
+
+test("leaving Apple Music cancels its pending lookup and preserves the made track already playing", async t => {
+  const held = Promise.withResolvers();
+  let current = "Made Here", signal;
+  const logged = [];
+  const player = { holdsCatalogSongs: () => false, stop: () => { current = null; }, play: tracks => { current = tracks[0].title; return tracks; } };
+  const catalog = { findPreview({ title }, options) {
+    if (title === "New Request") return { state: "resolved", track: appleSong(title) };
+    signal = options.signal;
+    return held.promise;
+  } };
+  const picker = previewApplication(t, { player, catalog, logged });
+  const conversation = previewApplication(t, { player, catalog, logged });
+  const pending = conversation.playMusicPreview(appleRequest("From the Former Service"));
+  assert.equal((await picker.selectPlaybackService("apple_music", { strict: false })).changed, false);
+  assert.equal((await picker.selectPlaybackService("spotify")).changed, false);
+  assert.equal(signal.aborted, false);
+  const cancelled = assert.rejects(pending, stoppedAppleRequest);
+  assert.equal((await picker.selectPlaybackService("spotify", { strict: false })).changed, true);
+  await cancelled;
+  held.resolve({ state: "resolved", track: appleSong("From the Former Service") });
+  await nextTask();
+  assert.equal(current, "Made Here");
+  assert.deepEqual(logged, []);
+  await picker.selectPlaybackService("apple_music", { strict: false });
+  assert.equal((await picker.playMusicPreview(appleRequest("New Request"))).result, "playing");
+  assert.equal(current, "New Request");
+});
+
+test("aborting a reply during an Apple queue acknowledgement never falls through to starting a new queue", async t => {
+  for (const outcome of ["queued", "idle"]) {
+    const acknowledged = Promise.withResolvers(), requested = Promise.withResolvers();
+    const controller = new AbortController();
+    const calls = [], logged = [];
+    const app = previewApplication(t, {
+      catalog: { findPreview: ({ title }) => ({ state: "resolved", track: appleSong(title) }) },
+      player: {
+        play: tracks => { calls.push("play"); return tracks; },
+        enqueuePreviews(tracks) { calls.push("append"); requested.resolve(tracks); return acknowledged.promise; },
+      },
+      musicApp: { nowPlaying() { calls.push("quiet"); return { state: "playing" }; }, pause() { calls.push("pause"); } }, logged,
+    });
+    const result = app.playMusicPreview(appleRequest("After the Ferry", "queue"), { signal: controller.signal });
+    const tracks = await requested.promise;
+    const stopped = assert.rejects(result, stoppedAppleRequest);
+    controller.abort();
+    await stopped;
+    assert.equal(app.cancelPendingMusicPreviews(), false);
+    acknowledged.resolve(outcome === "queued" ? tracks : null);
+    await nextTask();
+    assert.deepEqual(calls, ["append"]);
+    assert.deepEqual(logged, []);
+  }
+});
+
+test("Stop while another player's state is loading leaves that player and the stream alone", async t => {
+  const checking = Promise.withResolvers(), externalState = Promise.withResolvers();
+  const calls = [], logged = [];
+  const app = previewApplication(t, {
+    catalog: { findPreview: ({ title }) => ({ state: "resolved", track: appleSong(title) }) },
+    player: { play: tracks => { calls.push("play"); return tracks; }, enqueuePreviews() { calls.push("append"); return null; } },
+    musicApp: { nowPlaying() { checking.resolve(); return externalState.promise; }, pause() { calls.push("pause"); } },
+    atmosphereStream: { stop() { calls.push("stream stopped"); } }, logged,
+  });
+  const result = app.playMusicPreview(appleRequest("A Later Play", "queue"));
+  await checking.promise;
+  const stopped = assert.rejects(result, stoppedAppleRequest);
+  assert.equal(app.cancelPendingMusicPreviews(), true);
+  await stopped;
+  externalState.resolve({ state: "playing" });
+  await nextTask();
+  assert.deepEqual(calls, ["append"]);
+  assert.deepEqual(logged, []);
+});
+
+
 test("a selected profile discovery seed belongs to one active prompt and never becomes a playlist candidate", () => {
   const domainServices = createSyntheticDomainServices({ subjectScope: "profile-discovery-seed" });
   const application = new MoondogApplication({ domainServices });

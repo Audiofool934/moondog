@@ -14,6 +14,31 @@ function jsonResponse(value, status = 200) {
   });
 }
 
+test("stopping a preview leaves a shared catalog read available and skips follow-up searches", async () => {
+  for (const kind of ["track", "album"]) {
+    const reading = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const requests = [];
+    const client = createAppleMusicCatalogClient({ fetchImpl: async input => {
+      requests.push(new URL(input).searchParams.get("entity"));
+      reading.resolve();
+      return response.promise;
+    } });
+    const catalog = createAppleMusicCatalog({ client });
+    const stop = new AbortController();
+    const song = { artist: "North Window", title: "Northern Relay" };
+    const pending = kind === "track" ? catalog.findPreview(song, { signal: stop.signal })
+      : catalog.findAlbumPreviews(song, { signal: stop.signal });
+    await reading.promise;
+    const shared = kind === "track" ? client.searchTracks("North Window Northern Relay") : client.searchAlbums("North Window Northern Relay");
+    stop.abort();
+    response.resolve(jsonResponse({ results: [] }));
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(await shared, []);
+    assert.deepEqual(requests, [kind === "track" ? "song" : "album"]);
+  }
+});
+
 function artistResult(artistId, artistName, primaryGenreName) {
   return {
     wrapperType: "artist",

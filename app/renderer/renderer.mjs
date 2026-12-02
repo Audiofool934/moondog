@@ -2380,8 +2380,8 @@ $("mini-next").addEventListener("click", () => control("next"));
 // On air, the stop under a made track, or under the record being cut, takes the stream off the air too.
 // NetEase plays through ncm-cli, which keeps its own queue; stop ends that song and the queue.
 $("stop-previews").addEventListener("click", () => {
-  send({ type: "library-play-cancel" });
   const now = nowPlaying();
+  send({ type: now?.local ? "local-playback-stop" : "library-play-cancel" });
   if (!now?.local && now?.service === "netease") {
     send({ type: "control", action: "stop", via: "button" });
     state.player = { ...state.player, now: null, next: [] };

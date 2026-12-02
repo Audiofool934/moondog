@@ -320,6 +320,135 @@ test("a newer Library play, Stop or closing the room cancels an older catalog lo
   assert.deepEqual(notices.map(message => message.playlist?.id), [newer]);
 });
 
+test("the local Stop cancels another conversation's Apple lookup and leaves a later request playable", { timeout: 5000 }, async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const { port1, port2 } = new MessageChannel();
+  const port = { on: (type, fn) => port1.addEventListener(type, fn), removeListener: (type, fn) => port1.removeEventListener(type, fn),
+    postMessage: data => port1.postMessage(data), start: () => port1.start() };
+  const player = createWindowPreviewPlayer(port);
+  const song = title => ({ title, artist_credit: "Glass Harbor", catalog_url: "https://music.apple.com/us/album/123",
+    preview_url: "https://audio-ssl.itunes.apple.com/fixture.m4a" });
+  let lookup;
+  const musicCatalog = { findArtistReleases() {}, async findPreview({ title }) {
+    lookup.started.resolve();
+    await lookup.release.promise;
+    return { state: "resolved", track: song(title) };
+  } };
+  const services = { libraryStore: store, playbackService: "apple_music", musicPreviewPlayer: player, musicCatalog };
+  const base = new MoondogApplication(services);
+  const conversation = new MoondogApplication({ ...services, ownsServices: false });
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: base, runtime }, { port, send() {}, quit: quit.signal });
+  t.after(async () => {
+    lookup?.release.resolve(); quit.abort(); await room;
+    await conversation.close(); await base.close(); port1.close(); port2.close();
+  });
+  const send = async message => {
+    const delivered = once(port1, "message");
+    port2.postMessage(message);
+    await delivered;
+  };
+  const request = title => {
+    lookup = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    return conversation.playMusicPreview({ tracks: [{ title, artist: "Glass Harbor" }] });
+  };
+  const packets = new EventEmitter();
+  port2.on("message", data => packets.emit(data.type, data));
+  const startLocal = async (title, state) => {
+    const packet = once(packets, "preview");
+    player.play([song(title)]);
+    const [{ id }] = await packet;
+    await send({ type: "preview-event", id, event: { type: state, position: 1 } });
+    assert.equal(player.nowPlaying().state, state);
+    return id;
+  };
+  const held = await startLocal("Held song", "paused");
+  const cancelled = assert.rejects(request("Slow ferry"), { name: "AbortError", code: "apple_music_playback_stopped" });
+  await lookup.started.promise;
+  await send({ type: "local-playback-stop" });
+  await send({ type: "preview-event", id: held, event: { type: "stopped" } });
+  lookup.release.resolve();
+  await cancelled;
+  await tick();
+  assert.equal(player.nowPlaying(), null);
+
+  const ending = await startLocal("Last song", "playing");
+  const later = request("Fresh tide");
+  await lookup.started.promise;
+  await send({ type: "preview-event", id: ending, event: { type: "stopped" } });
+  await send({ type: "library-open", id: null });
+  await send({ type: "library-play-cancel" });
+  lookup.release.resolve();
+  assert.equal((await later).result, "playing");
+  assert.equal(player.nowPlaying().song.title, "Fresh tide");
+});
+
+test("local Stop also clears a replacement already sent to the window", { timeout: 5000 }, async t => {
+  const originalAudio = globalThis.Audio, originalWindow = globalThis.window;
+  globalThis.Audio = class extends EventTarget {
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+    load() {}
+    removeAttribute() {}
+  };
+  globalThis.window = {};
+  const { port1, port2 } = new MessageChannel();
+  const port = { on: (type, fn) => port1.addEventListener(type, fn), removeListener: (type, fn) => port1.removeEventListener(type, fn),
+    postMessage: message => port1.postMessage(message), start: () => port1.start() };
+  const player = createWindowPreviewPlayer(port);
+  const send = message => port2.postMessage(message);
+  const view = createPreviews({ send, onChange() {} });
+  const app = new MoondogApplication({ playbackService: "apple_music", musicPreviewPlayer: player, musicCatalog: {
+    findArtistReleases() {}, async findPreview({ title, artist }) { return { state: "resolved", track: {
+      title, artist_credit: artist, catalog_url: "https://music.apple.com/us/album/123", preview_url: "https://audio-ssl.itunes.apple.com/fixture.m4a",
+    } }; },
+  } });
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime }, { port, send() {}, quit: quit.signal });
+  t.after(async () => {
+    quit.abort(); await room; await app.close(); port1.close(); port2.close();
+    globalThis.Audio = originalAudio; globalThis.window = originalWindow;
+  });
+  const received = new EventEmitter(), waiting = [];
+  let hold = false;
+  port1.on("message", message => { if (message.type === "drain-test-port") port1.postMessage(message); });
+  port2.on("message", message => {
+    if (message.type === "drain-test-port") received.emit("drained");
+    else if (hold) waiting.push(message);
+    else view.receive(message);
+  });
+  const drain = async () => {
+    const done = once(received, "drained");
+    send({ type: "drain-test-port" });
+    await done;
+  };
+  const play = async title => {
+    assert.equal((await app.playMusicPreview({ tracks: [{ title, artist: "Glass Harbor" }] })).result, "playing");
+    await drain();
+  };
+  await play("Current song");
+  hold = true;
+  await play("Crossing the wire");
+  assert.equal(player.nowPlaying().song.title, "Crossing the wire");
+  assert.equal(view.state().title, "Current song");
+  assert.equal(app.cancelPendingMusicPreviews(), false);
+  send({ type: "local-playback-stop" });
+  view.stop();
+  send({ type: "local-playback-stop" });
+  await drain();
+  const [queue, control] = waiting;
+  assert.deepEqual(waiting.map(message => message.type), ["preview", "preview-control"]);
+  assert.equal(control.action, "stop");
+  assert.equal(control.id, queue.id);
+  hold = false;
+  for (const message of waiting) view.receive(message);
+  await drain();
+  assert.equal(view.active(), false);
+  assert.equal(player.nowPlaying(), null);
+  await play("After Stop");
+  assert.equal(view.state().title, "After Stop");
+});
+
 test("Apple mix receipts name the playback mode and report findings only for the rows checked", () => {
   const t = windowStrings("en");
   const playing = { state: "playing", player: "moondog", withAppleMusic: true, whole_songs: true, playing: 3, not_found: 1, remaining_count: 2 };

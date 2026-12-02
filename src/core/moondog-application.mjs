@@ -250,6 +250,24 @@ export function spotifyTurnReceipt(receipts = [], queued = 0) {
   return `[Moondog's reply used Spotify data, so memory keeps only this line.${sent.length ? ` Sent to Spotify: ${sent.join(", ")}.` : ""}]`;
 }
 
+// The desktop's conversations have separate applications but share one physical output.
+const pendingMusicPreviews = new WeakMap();
+
+function musicPreviewStopped() {
+  return Object.assign(new Error("Apple Music playback was stopped."), { name: "AbortError", code: "apple_music_playback_stopped" });
+}
+
+function stopPendingMusicPreviews(player, owner) {
+  let stopped = false;
+  // A fresh request started by an abort listener belongs to the next request.
+  for (const [controller, application] of [...(pendingMusicPreviews.get(player) ?? [])]) {
+    if ((owner && owner !== application) || controller.signal.aborted) continue;
+    controller.abort(musicPreviewStopped());
+    stopped = true;
+  }
+  return stopped;
+}
+
 export class MoondogApplication {
   // Model calls naming conversations, stopped when the application closes.
   #naming = new Set();
@@ -1662,7 +1680,10 @@ export class MoondogApplication {
     if (!target.available && (strict || value === "netease")) return { ...status, changed: false, refused: target.reason };
     const previous = this.playbackService;
     await this.playbackSelection.change(value);
-    if (previous !== value) await this.#stopPlaybackService(previous);
+    if (previous !== value) {
+      if (value !== "apple_music") this.cancelPendingMusicPreviews();
+      await this.#stopPlaybackService(previous);
+    }
     return { ...this.playbackStatus(), changed: previous !== value };
   }
 
@@ -1798,24 +1819,56 @@ export class MoondogApplication {
     };
   }
 
+  cancelPendingMusicPreviews() {
+    return stopPendingMusicPreviews(this.musicPreviewPlayer);
+  }
+
   // Plays up to six named songs, or one album, as a queue in the host's player.
-  // Songs by excludeArtists (the artists a listener named as favorites) are left out.
-  async playMusicPreview({ tracks, album, excludeArtists = [], mode = "play" } = {}) {
-    const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    const excluded = (Array.isArray(excludeArtists) ? excludeArtists : []).map(fold).filter(Boolean);
-    const byExcluded = (artist) => excluded.some((name) => ` ${fold(artist)} `.includes(` ${name} `));
+  async playMusicPreview({ tracks, album, excludeArtists = [], mode = "play" } = {}, { signal } = {}) {
+    if (this.closed || signal?.aborted) throw musicPreviewStopped();
     if (!this.musicPreviewReady()) throw new Error("Music previews are unavailable");
+    const player = this.musicPreviewPlayer;
     if (!["play", "queue"].includes(mode)) throw new Error("Choose play or queue for Apple Music.");
-    if (mode === "queue" && typeof this.musicPreviewPlayer.enqueuePreviews !== "function") {
+    if (mode === "queue" && typeof player.enqueuePreviews !== "function") {
       throw Object.assign(new Error("This Apple Music player cannot append songs."), { code: "apple_music_queue_unavailable" });
     }
     if (Boolean(album) === (Array.isArray(tracks) && tracks.length > 0)) {
       throw new Error("Give either up to six songs or one album.");
     }
+    const pending = pendingMusicPreviews.get(player) ?? new Map();
+    pendingMusicPreviews.set(player, pending);
+    const controller = new AbortController();
+    const cancelled = Promise.withResolvers();
+    const stop = () => controller.abort(musicPreviewStopped());
+    const interrupted = () => {
+      pending.delete(controller);
+      cancelled.reject(controller.signal.reason);
+    };
+    const release = () => {
+      pending.delete(controller);
+      controller.signal.removeEventListener("abort", interrupted);
+      signal?.removeEventListener("abort", stop);
+    };
+    pending.set(controller, this);
+    controller.signal.addEventListener("abort", interrupted, { once: true });
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      const work = this.#playMusicPreview({ tracks, album, excludeArtists, mode }, player, controller.signal, release);
+      return await Promise.race([work, cancelled.promise]);
+    } finally {
+      release();
+    }
+  }
+
+  async #playMusicPreview({ tracks, album, excludeArtists, mode }, player, signal, release) {
+    const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const excluded = (Array.isArray(excludeArtists) ? excludeArtists : []).map(fold).filter(Boolean);
+    const byExcluded = (artist) => excluded.some((name) => ` ${fold(artist)} `.includes(` ${name} `));
     let found;
     let avoided = 0;
     if (album) {
-      const result = await this.musicCatalog.findAlbumPreviews({ title: album.title, artist: album.artist });
+      const result = await this.musicCatalog.findAlbumPreviews({ title: album.title, artist: album.artist }, { signal });
+      signal.throwIfAborted();
       const songs = result.tracks ?? [];
       const played = songs.filter((track) => this.avoidAllows(track));
       avoided = songs.length - played.length;
@@ -1827,7 +1880,8 @@ export class MoondogApplication {
       for (const wanted of tracks.slice(0, 6)) {
         if (byExcluded(wanted.artist)) { leftOut.push(wanted); continue; }
         if (!this.avoidAllows({ title: wanted.title, artist_credit: wanted.artist })) { avoided += 1; continue; }
-        const result = await this.musicCatalog.findPreview({ title: wanted.title, artist: wanted.artist });
+        const result = await this.musicCatalog.findPreview({ title: wanted.title, artist: wanted.artist }, { signal });
+        signal.throwIfAborted();
         if (result.state !== "resolved") notFound.push(wanted);
         else if (byExcluded(result.track.artist_credit)) leftOut.push(wanted);
         else if (!this.avoidAllows(result.track)) avoided += 1;
@@ -1851,19 +1905,23 @@ export class MoondogApplication {
         observers.set(observer.track, observer);
         return observer.track;
       });
-      const append = () => mode === "queue" ? this.musicPreviewPlayer.enqueuePreviews(tracks) : null;
-      let accepted = append();
-      if (accepted !== null) accepted = await accepted;
+      const append = () => mode === "queue" ? player.enqueuePreviews(tracks) : null;
+      signal.throwIfAborted();
+      let accepted = await append();
+      signal.throwIfAborted();
       if (accepted === null) {
-        await this.quietOtherPlayers("apple_music");
+        await this.quietOtherPlayers("apple_music", { signal });
+        signal.throwIfAborted();
         // Another conversation can start the local player while the other services quiet down.
         tracks = allowedNow(tracks);
-        accepted = tracks.length ? append() : [];
-        if (accepted !== null) accepted = await accepted;
+        accepted = tracks.length ? await append() : [];
+        signal.throwIfAborted();
       }
       if (accepted === null) {
         this.atmosphereStream?.stop?.("other_music");
-        const started = await this.musicPreviewPlayer.play(tracks, found.album ? { album: structuredClone(found.album) } : {});
+        signal.throwIfAborted();
+        const started = await player.play(tracks, found.album ? { album: structuredClone(found.album) } : {});
+        signal.throwIfAborted();
         // Older players signal success by returning normally without a list.
         accepted = Array.isArray(started) ? started : tracks;
         if (accepted.length) result = "playing";
@@ -1872,9 +1930,12 @@ export class MoondogApplication {
       found.not_found.push(...tracks.filter((song) => !kept.has(song)).map((song) => ({ title: song.title, artist: song.artist_credit })));
       found.played = accepted;
     }
+    // From here the result and its suggestion records commit together without another await.
+    signal.throwIfAborted();
+    release();
     if (avoided) found.skipped_avoided_count = avoided;
     // The desktop window plays whole songs where the listener's Apple Music allows it; a terminal plays previews.
-    const whole = this.musicPreviewPlayer.wholeSongs?.() === true;
+    const whole = player.wholeSongs?.() === true;
     const slots = this.#mixSlots(found.played.map((track) => ({ title: track.title, artist_credit: track.artist_credit })));
     // An album the listener named is theirs, every song of it.
     const albumArtists = [found.album?.artist_credit, album?.artist].filter((name) => typeof name === "string");
@@ -5049,6 +5110,7 @@ export class MoondogApplication {
 
   close() {
     this.closed = true;
+    stopPendingMusicPreviews(this.musicPreviewPlayer, this.ownsServices ? null : this);
     for (const naming of this.#naming) naming.abort();
     try {
       this.resetSpotifyReadContext();
