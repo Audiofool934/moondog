@@ -116,10 +116,27 @@ test("an exact Library lookup keeps the saved title and credit even when a tribu
   const catalog = createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async () => jsonResponse({ results: rows }) }) });
   for (const allowCatalogOnly of [false, true]) {
     assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly })).track.preview_url, rows[2].previewUrl);
-    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "41" })).state, "not_found");
-    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "42" })).state, "not_found");
+    // A stored ID that names another artist or a live take is a stale match: the saved song is looked for by name.
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "41" })).track.preview_url, rows[2].previewUrl);
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "42" })).track.preview_url, rows[2].previewUrl);
     assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "43" })).state, "resolved");
   }
+});
+
+test("a stored Apple ID plays under this storefront's title, and one this storefront lacks is found by name", async () => {
+  const row = (id, title, artist) => {
+    const track = { track_ref_id: id, title, artist_credit: artist, release: "A Night at the Opera", preview_url: `https://audio-ssl.itunes.apple.com/${id}.m4a`,
+      catalog_url: `https://music.apple.com/us/album/x/1?i=${id}` };
+    return Object.defineProperty(track, "catalog_id", { value: id });
+  };
+  const catalog = createAppleMusicCatalog({ client: {
+    searchTracks: async () => [row("111", "Bohemian Rhapsody", "Queen")], searchArtists: async () => [], artistReleases: async () => [],
+    trackById: async id => id === "222" ? row("222", "ボヘミアン・ラプソディ (Remastered 2011)", "Queen") : null,
+  } });
+  const wanted = { title: "Bohemian Rhapsody - Remastered 2011", artist: "Queen", exactRecording: true };
+  assert.equal((await catalog.findPreview({ ...wanted, catalogId: "222" })).track.catalog_id, "222");
+  assert.equal((await catalog.findPreview({ ...wanted, catalogId: "333" })).track.catalog_id, "111");
+  assert.equal((await catalog.findPreview(wanted)).track.catalog_id, "111");
 });
 
 test("a full-song lookup keeps a matching recording without requiring a preview", async () => {

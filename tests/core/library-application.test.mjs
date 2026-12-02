@@ -371,6 +371,50 @@ test("the library keeps what plays now and plays songs and made tracks as one qu
   application.close();
 });
 
+test("a playlist from one service plays its remasters and moved guest credits on another, but no live take for a studio song", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const { id } = libraryStore.savePlaylist({ name: "Crossing", entries: [
+    { title: "Bohemian Rhapsody - Remastered 2011", artist: "Queen",
+      refs: { spotify_uri: "spotify:track:queen", spotify_title: "Bohemian Rhapsody", spotify_credit: "Queen" } },
+    { title: "Stan", artist: "Eminem, Dido" },
+    { title: "Harbor Lights", artist: "Low Tide" },
+  ] });
+  // Apple Music names the same recordings its own way, and has only a live take of the third.
+  const apple = { "Bohemian Rhapsody - Remastered 2011": ["Bohemian Rhapsody", "Queen"], Stan: ["Stan (feat. Dido)", "Eminem"],
+    "Harbor Lights": ["Harbor Lights (Live)", "Low Tide"] };
+  const player = ownPlayer();
+  const onApple = new MoondogApplication({ libraryStore, musicPreviewPlayer: player, playbackService: "apple_music", musicCatalog: {
+    findPreview: async ({ title }) => ({ state: "resolved", track: { title: apple[title][0], artist_credit: apple[title][1], catalog_id: `id-${title}`,
+      preview_url: "https://audio-ssl.itunes.apple.com/a.m4a" } }) } });
+  t.after(() => onApple.close());
+  onApple.avoidAllows = () => true;
+  onApple.quietOtherPlayers = async () => {};
+  const onAppleReceipt = await onApple.playLibrary({ playlistId: id });
+  assert.deepEqual([onAppleReceipt.playing, onAppleReceipt.not_found], [2, 1]);
+  assert.deepEqual(player.played.at(-1).map(track => track.title), ["Bohemian Rhapsody", "Stan (feat. Dido)"]);
+
+  const onSpotify = new MoondogApplication({ libraryStore, playbackService: "spotify", ownsServices: false });
+  t.after(() => onSpotify.close());
+  const searched = [];
+  const spotify = { Stan: ["Stan (feat. Dido)", ["Eminem"]], "Harbor Lights": ["Harbor Lights - Live", ["Low Tide"]] };
+  onSpotify.avoidAllows = () => true;
+  onSpotify.spotifyPlaybackReady = () => true;
+  onSpotify.quietOtherPlayers = async () => {};
+  onSpotify.spotifyResolveSongs = async ([wanted]) => {
+    searched.push(wanted.title);
+    const [name, artists] = spotify[wanted.title];
+    return { matched: [{ item_ref_id: `ref-${wanted.title}`, uri: `spotify:track:${searched.length}`, name, artists }], unmatched: [] };
+  };
+  onSpotify.spotifyHostReadItems = () => [];
+  const resumed = [];
+  onSpotify.requireSpotifyService = () => ({ resume: async (parameters) => { resumed.push(parameters.uris); return { state: "accepted" }; } });
+  const onSpotifyReceipt = await onSpotify.playLibrary({ playlistId: id });
+  assert.deepEqual([onSpotifyReceipt.playing, onSpotifyReceipt.not_found], [2, 1]);
+  // The cached recording plays without a search, though Spotify titles it without the remaster tag.
+  assert.deepEqual(searched, ["Stan", "Harbor Lights"]);
+  assert.deepEqual(resumed, [["spotify:track:queen", "spotify:track:1"]]);
+});
+
 test("keeping the queue keeps everything from the song playing on, past what the status shows", async () => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const player = ownPlayer();

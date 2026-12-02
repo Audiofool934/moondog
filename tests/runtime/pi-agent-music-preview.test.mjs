@@ -135,11 +135,12 @@ test("named Apple playback and saved Library rows keep the selected symbols and 
     if (id) assert.equal(libraryStore.playlist(list.id).entries[0].refs.apple_music_id, id);
   };
   await saved("÷", artist, "102");
-  await saved("÷", artist, null, "101");
+  // A stored ID that names another song is a stale match: the saved song is found again by name.
+  await saved("÷", artist, "102", "101");
   await saved("÷", artist, "102", "102");
   await saved("Night Ferry", "Nila Vale", "41");
   await saved("Night Ferry", duet, "42");
-  await saved("Night Ferry", duet, null, "41");
+  await saved("Night Ferry", duet, "42", "41");
   await saved("North Point", "!!!", "52");
   await saved("Spring", "The Lanterns and the Sea", "62");
   app.musicCatalog = catalog(tracks.filter(track => track.trackId !== 42 && track.trackId !== 62));

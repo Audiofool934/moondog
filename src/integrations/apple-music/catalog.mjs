@@ -1,7 +1,7 @@
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { appleMusicStorefront } from "./storefront.mjs";
 import { appleMusicSongId } from "./song-id.mjs";
-import { catalogNameKey, matchesLibrarySong, normalizedArtistName, normalizedTrackTitle, sameCreditedArtist } from "../../core/track-title.mjs";
+import { catalogNameKey, exactLibrarySong, matchesLibrarySong, normalizedArtistName, normalizedTrackTitle, sameCreditedArtist, storedRecordingAgrees } from "../../core/track-title.mjs";
 
 export const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
   "2837a09e-e5f0-5aa5-b271-bb99d8b0de20";
@@ -679,7 +679,8 @@ export function createAppleMusicCatalog({
     async findPreview({ title, artist, catalogId, allowCatalogOnly = false, exactRecording = false } = {}, { signal } = {}) {
       signal?.throwIfAborted();
       const nativeId = track => allowCatalogOnly === true && appleMusicSongId(track);
-      const matches = track => matchesLibrarySong({ title, artist_credit: artist }, track.title, [track.artist_credit]);
+      const wanted = { title, artist_credit: artist };
+      const matches = track => matchesLibrarySong(wanted, track.title, [track.artist_credit]);
       const result = track => {
         const id = nativeId(track);
         return { state: track ? "resolved" : "not_found", source: sourceMetadata(now, storefront),
@@ -688,14 +689,21 @@ export function createAppleMusicCatalog({
       if (catalogId) {
         const track = await client.trackById?.(catalogId);
         signal?.throwIfAborted();
-        if (exactRecording && (!track || !matches(track) || appleMusicSongId(track) !== catalogId)) return result(null);
-        return result(track?.preview_url || nativeId(track) === catalogId ? track : null);
+        const playable = track?.preview_url || nativeId(track) === catalogId ? track : null;
+        if (!exactRecording) return result(playable);
+        // The stored ID names the recording, whatever title this storefront gives it. One this storefront lacks,
+        // or one that names another artist or another kind of recording, is looked for again by name.
+        if (playable && appleMusicSongId(track) === catalogId && storedRecordingAgrees(wanted, track.title, [track.artist_credit])) return result(track);
       }
       const cleanedTitle = cleanInputText(title, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "track title");
       const cleanedArtist = cleanInputText(artist, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "artist");
       const wantedTitle = normalizeForMatch(cleanedTitle);
       const pick = (tracks) => {
-        if (exactRecording) return preferNamedCredit(tracks.filter(track => (track.preview_url || nativeId(track)) && matches(track)), cleanedArtist);
+        if (exactRecording) {
+          const found = tracks.filter(track => (track.preview_url || nativeId(track)) && matches(track));
+          return preferNamedCredit(found.filter(track => exactLibrarySong(wanted, track.title, [track.artist_credit])), cleanedArtist) ??
+            preferNamedCredit(found, cleanedArtist);
+        }
         const playable = tracks.filter(track => track.preview_url || (nativeId(track) && matches(track)));
         return namedRecording(playable, wantedTitle, cleanedArtist);
       };

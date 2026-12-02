@@ -29,19 +29,68 @@ export function sameCreditedArtist(wanted, artists) {
   return required.every(name => available.has(name));
 }
 
+// A version tag with one of these words names another recording of the song, not another edition of it.
+const OTHER_RECORDING = /\b(?:live|remix|acoustic|instrumental|demo|cover|karaoke|unplugged)\b/iu;
+const GUEST_TAG = /^[([]\s*(?:feat\.?|ft\.?|featuring|with)\s+(.+?)\s*[)\]]$/iu;
+
+// A title without its version tags, the tags that make it another recording, and the guests it credits.
+function titleParts(value) {
+  let title = String(value ?? "").normalize("NFKC").toLocaleLowerCase("und").replace(/\s+/gu, " ").trim();
+  const tags = [];
+  for (let previous = null; previous !== title;) {
+    previous = title;
+    const undashed = title.replace(DASH_SUFFIX, "");
+    const stripped = undashed.replace(BRACKET_SUFFIX, "").trim();
+    // A title made only of a version word stays as it is.
+    if (!stripped) break;
+    tags.push(title.slice(undashed.length).trim(), undashed.slice(stripped.length).trim());
+    title = stripped;
+  }
+  const kept = tags.filter(Boolean);
+  return {
+    core: title,
+    kinds: kept.filter(tag => OTHER_RECORDING.test(tag)).map(foldedWords).sort().join("|"),
+    guests: kept.flatMap(tag => GUEST_TAG.exec(tag)?.[1].split(ARTIST_CREDIT_SEPARATORS) ?? []).filter(Boolean),
+  };
+}
+
+/**
+ * A song a stored service ID names belongs to the entry unless it contradicts it: another credited
+ * artist, another kind of recording (a live take for a studio one), or another title in the same
+ * script, which an older loose search could have cached ("Night" for "Night Ferry"). A title in
+ * another script is the storefront's own name for it ("ボヘミアン・ラプソディ").
+ */
+export function storedRecordingAgrees(entry, title, artists) {
+  if (matchesLibrarySong(entry, title, artists)) return true;
+  const wanted = titleParts(entry.title);
+  const found = titleParts(title);
+  return isCjkText(wanted.core) !== isCjkText(found.core) && wanted.kinds === found.kinds &&
+    sameCreditedArtist(entry.artist_credit, [...artists, ...found.guests]);
+}
+
+/** The exact title and a credited artist of a library song. */
+export function exactLibrarySong(entry, title, artists) {
+  return catalogNameKey(title) === catalogNameKey(entry.title) && sameCreditedArtist(entry.artist_credit, artists);
+}
+
+/**
+ * Whether a service's song is the library song's recording: its exact title, or the same title
+ * under another edition's tag ("- Remastered 2011", "(2011 Remaster)", "- Single Version") or with
+ * a guest moved between title and credit ("Stan (feat. Dido)" by Eminem for "Stan" by "Eminem,
+ * Dido"). A live take, a remix, an acoustic or instrumental take, a demo, a cover or a karaoke track
+ * matches only itself. With exactTitle false, any title by a credited artist matches.
+ */
 export function matchesLibrarySong(entry, title, artists, exactTitle = true) {
-  return (!exactTitle || catalogNameKey(title) === catalogNameKey(entry.title)) && sameCreditedArtist(entry.artist_credit, artists);
+  if (!exactTitle) return sameCreditedArtist(entry.artist_credit, artists);
+  if (exactLibrarySong(entry, title, artists)) return true;
+  const wanted = titleParts(entry.title);
+  const found = titleParts(title);
+  return catalogNameKey(wanted.core) === catalogNameKey(found.core) && wanted.kinds === found.kinds &&
+    sameCreditedArtist(entry.artist_credit, [...artists, ...found.guests]);
 }
 
 export function normalizedTrackTitle(value) {
-  let title = String(value ?? "").normalize("NFKC").toLocaleLowerCase("und").replace(/\s+/gu, " ").trim();
-  for (let previous = null; previous !== title;) {
-    previous = title;
-    const stripped = title.replace(DASH_SUFFIX, "").replace(BRACKET_SUFFIX, "").trim();
-    // A title made only of a version word stays as it is.
-    if (stripped) title = stripped;
-  }
-  return title;
+  return titleParts(value).core;
 }
 
 export function normalizedArtistName(value) {

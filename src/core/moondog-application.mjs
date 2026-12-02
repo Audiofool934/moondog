@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { compactListenerProfile, readListenerProfile } from "../profile/listener-profile-build.mjs";
 import { mixCounts, PLAYLIST_SAVE_ACTION, songKeys } from "../profile/moondog-suggestions.mjs";
 import { ARTIST_CREDIT_SEPARATORS, createAvoidGate } from "./listener-avoids.mjs";
-import { catalogNameKey, foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist, textNamesSong } from "./track-title.mjs";
+import { catalogNameKey, foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist, storedRecordingAgrees, textNamesSong } from "./track-title.mjs";
 import { acceptableRecordTitle, compileTaste, tasteSources } from "../profile/taste-compiler.mjs";
 import { retainedTrackFile, stableAudioPrompt } from "../integrations/stable-audio/local-generator.mjs";
 
@@ -770,7 +770,8 @@ export class MoondogApplication {
         ...(catalogId ? { catalogId } : {}), exactRecording: true, allowCatalogOnly: true }).catch(() => null);
       const track = result?.state === "resolved" ? result.track : null;
       if (!track?.artwork_url) return null;
-      if (!catalogId && entry.album && catalogNameKey(entry.album) !== catalogNameKey(track.release)) return null;
+      // A song found by name instead of the stored ID, which this storefront may lack, needs the entry's album too.
+      if (track.catalog_id !== catalogId && entry.album && catalogNameKey(entry.album) !== catalogNameKey(track.release)) return null;
       // Reading a playlist can fill its sleeve. Playback resolves and keeps recording IDs.
       return { entryId: entry.id, refs: { artwork_url: track.artwork_url } };
     }).then((found) => { if (this.libraryReady()) this.libraryStore.rememberRefs(found.filter(Boolean)); }).catch(() => {});
@@ -1115,7 +1116,7 @@ export class MoondogApplication {
         if (!song) return null;
         // The catalog's recording can credit more than the entry named (a feature, a longer title); an Avoid still holds.
         if (!this.avoidAllows(song.track)) { avoidedFound.push(entry.id); return null; }
-        if (!matchesLibrarySong(entry, song.title, song.artists)) return null;
+        if (!this.#isLibraryRecording(entry, song)) return null;
         if (song.track.catalog_id) refs.push({ entryId: entry.id, refs: { apple_music_id: String(song.track.catalog_id),
           ...(entry.refs?.artwork_url || !song.track.artwork_url ? {} : { artwork_url: song.track.artwork_url }) } });
         return { ...song.track };
@@ -1146,7 +1147,7 @@ export class MoondogApplication {
       if (!this.spotifyPlaybackReady()) throw Object.assign(new Error("Spotify is not ready to play here."), { code: "spotify_not_ready" });
       const list = songs.slice(0, 100);
       if (songs.length > list.length) extra.remaining_count = songs.length - list.length;
-      const { uris, avoidedFound } = await this.#spotifyUrisOf(list, { signal, exactTitle: true });
+      const { uris, avoidedFound } = await this.#spotifyUrisOf(list, { signal, sameRecording: true });
       const playable = uris.filter(Boolean);
       const skipped = avoided.length + avoidedFound.length;
       Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {});
@@ -1207,13 +1208,13 @@ export class MoondogApplication {
     if (where === "spotify") {
       // Pin the write to the current device. Spotify's normal queue command may pick a sole idle device.
       const service = this.requireSpotifyService();
-      const { uris, avoidedFound } = await this.#spotifyUrisOf([entry], { exactTitle: true });
+      const { uris, avoidedFound } = await this.#spotifyUrisOf([entry], { sameRecording: true });
       if (!uris[0]) return { state: avoidedFound.length ? "avoided" : "not_found" };
       const player = await service.currentPlayer();
       if (!selected() || !player?.item || !player.device?.id || player.device.is_active === false || player.device.is_restricted) return { state: "not_playing" };
       const stored = this.requireLibrary().playlist(playlistId)?.entries.find((row) => row.id === entryId);
       const refs = stored?.refs;
-      if (refs?.spotify_uri !== uris[0] || !matchesLibrarySong(stored, refs.spotify_title, [refs.spotify_credit])) return { state: "not_found" };
+      if (refs?.spotify_uri !== uris[0] || !storedRecordingAgrees(stored, refs.spotify_title ?? stored.title, [refs.spotify_credit])) return { state: "not_found" };
       const recording = { title: refs.spotify_title, artist_credit: refs.spotify_credit };
       return this.#queueSpotifyPick({ uri: uris[0], deviceId: player.device.id },
         () => this.avoidAllows(entry) && this.avoidAllows(recording));
@@ -1229,7 +1230,7 @@ export class MoondogApplication {
     if (!song) return { state: "not_found" };
     const recording = upNextRecording(song);
     if (!this.avoidAllows(recording)) return { state: "avoided" };
-    if (!matchesLibrarySong(entry, song.title, song.artists)) return { state: "not_found" };
+    if (!this.#isLibraryRecording(entry, song)) return { state: "not_found" };
     if (!selected()) return { state: "not_playing" };
     if (where === "moondog") return { state: await this.#appendCatalogTrack(song.track) ? "queued" : "not_playing" };
     const result = await this.requireNetease().play({ items: [{ id: song.id }], mode: "queue", startIfIdle: false,
@@ -1240,16 +1241,20 @@ export class MoondogApplication {
 
   // The Spotify recording of each library song, in the songs' order: the one a play or an export found before, or a
   // search by title and artist, kept on the entry for next time. null stands for a song Spotify doesn't have or an
-  // Avoid holds back; avoidedFound names the second kind.
-  async #spotifyUrisOf(list, { signal, exactTitle = false } = {}) {
+  // Avoid holds back; avoidedFound names the second kind. A play (sameRecording) keeps the entry's recording: a live
+  // take or a remix for a studio song is not it. An export takes any title by the entry's artist, as it always has.
+  async #spotifyUrisOf(list, { signal, sameRecording = false } = {}) {
     const refs = [];
     const avoidedFound = [];
     // A recording's own title and credit can name more than the entry does (a feature); an Avoid holds against it.
     const allowed = (title, credit) => this.avoidAllows({ title, artist_credit: credit });
     const uris = await mapLimited(list, 4, async (entry) => {
-      // A stale credit belongs to another recording. Look up the selected song again.
+      // The cached recording is the entry's, whatever title Spotify gives it. A credit that names another artist,
+      // or a title that names another kind of recording, belongs to a stale match: look the song up again.
       const cached = entry.refs;
-      if (cached?.spotify_uri && cached.spotify_credit && matchesLibrarySong(entry, cached.spotify_title, [cached.spotify_credit], exactTitle)) {
+      if (cached?.spotify_uri && cached.spotify_credit && (sameRecording
+        ? storedRecordingAgrees(entry, cached.spotify_title ?? entry.title, [cached.spotify_credit])
+        : matchesLibrarySong(entry, cached.spotify_title, [cached.spotify_credit], false))) {
         if (allowed(cached.spotify_title ?? entry.title, cached.spotify_credit)) return cached.spotify_uri;
         avoidedFound.push(entry.id);
         return null;
@@ -1263,7 +1268,7 @@ export class MoondogApplication {
       if (!uri) return null;
       const title = known?.name ?? matched[0]?.name;
       const artists = known?.artists ?? matched[0]?.artists ?? [];
-      if (!title || !matchesLibrarySong(entry, title, artists, exactTitle)) return null;
+      if (!title || !matchesLibrarySong(entry, title, artists, sameRecording)) return null;
       const credit = artists.join(", ");
       refs.push({ entryId: entry.id, refs: { spotify_uri: uri, spotify_title: title, spotify_credit: credit } });
       if (!allowed(title, credit)) { avoidedFound.push(entry.id); return null; }
@@ -1361,6 +1366,14 @@ export class MoondogApplication {
       found.push({ ref, title: song.title, artists: song.artists, image: song.image ?? null });
     }
     return found;
+  }
+
+  // Whether the song a player found is the library entry's recording. One found by the entry's stored ID is,
+  // unless it names another artist or another kind of recording; one found by name needs matchesLibrarySong.
+  #isLibraryRecording(entry, song) {
+    const id = song.track ? song.track.catalog_id : song.id;
+    const stored = song.track ? entry.refs?.apple_music_id : entry.refs?.netease_id;
+    return (stored && String(id ?? "") === stored ? storedRecordingAgrees : matchesLibrarySong)(entry, song.title, song.artists);
   }
 
   async #findUpNext(where, { title, artist }, { signal, refs } = {}) {
