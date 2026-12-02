@@ -54,40 +54,29 @@ function titleParts(value) {
   };
 }
 
-/**
- * A song a stored service ID names belongs to the entry unless it contradicts it: another credited
- * artist, another kind of recording (a live take for a studio one), or another title in the same
- * script, which an older loose search could have cached ("Night" for "Night Ferry"). A title in
- * another script is the storefront's own name for it ("ボヘミアン・ラプソディ").
- */
-export function storedRecordingAgrees(entry, title, artists) {
-  if (matchesLibrarySong(entry, title, artists)) return true;
-  const wanted = titleParts(entry.title);
-  const found = titleParts(title);
-  return isCjkText(wanted.core) !== isCjkText(found.core) && wanted.kinds === found.kinds &&
-    sameCreditedArtist(entry.artist_credit, [...artists, ...found.guests]);
-}
-
 /** The exact title and a credited artist of a library song. */
 export function exactLibrarySong(entry, title, artists) {
   return catalogNameKey(title) === catalogNameKey(entry.title) && sameCreditedArtist(entry.artist_credit, artists);
 }
 
 /**
- * Whether a service's song is the library song's recording: its exact title, or the same title
- * under another edition's tag ("- Remastered 2011", "(2011 Remaster)", "- Single Version") or with
- * a guest moved between title and credit ("Stan (feat. Dido)" by Eminem for "Stan" by "Eminem,
- * Dido"). A live take, a remix, an acoustic or instrumental take, a demo, a cover or a karaoke track
- * matches only itself. With exactTitle false, any title by a credited artist matches.
+ * Whether a service's song is the library song's recording: its exact title, or the same title under an
+ * edition's tag ("- Remastered 2011", "- Single Version") or with a guest moved into the title ("Stan (feat.
+ * Dido)" for "Stan" by "Eminem, Dido"). A live take, remix, acoustic or instrumental take, demo, cover or
+ * karaoke track matches only itself. With exactTitle false, any title by a credited artist matches. The song a
+ * stored ID names (byId) may also carry its storefront's title in another script ("ボヘミアン・ラプソディ");
+ * another title in the same script is a stale match ("Night" for "Night Ferry").
  */
-export function matchesLibrarySong(entry, title, artists, exactTitle = true) {
+export function matchesLibrarySong(entry, title, artists, exactTitle = true, byId = false) {
   if (!exactTitle) return sameCreditedArtist(entry.artist_credit, artists);
   if (exactLibrarySong(entry, title, artists)) return true;
   const wanted = titleParts(entry.title);
   const found = titleParts(title);
-  return catalogNameKey(wanted.core) === catalogNameKey(found.core) && wanted.kinds === found.kinds &&
-    sameCreditedArtist(entry.artist_credit, [...artists, ...found.guests]);
+  return (catalogNameKey(wanted.core) === catalogNameKey(found.core) || (byId && isCjkText(wanted.core) !== isCjkText(found.core))) &&
+    wanted.kinds === found.kinds && sameCreditedArtist(entry.artist_credit, [...artists, ...found.guests]);
 }
+
+export const storedRecordingAgrees = (entry, title, artists) => matchesLibrarySong(entry, title, artists, true, true);
 
 export function normalizedTrackTitle(value) {
   return titleParts(value).core;
