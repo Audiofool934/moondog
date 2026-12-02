@@ -369,6 +369,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (noteLimit(error)) return limited();
       throw error;
     }
+    const observedAt = Date.now();
     spotifyLimitedUntil = 0;
     const item = player?.state === "available" ? player.item : null;
     playingNow = player?.is_playing === true && Boolean(item);
@@ -380,9 +381,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     const queue = item ? queueRead.queue : null;
     notePlayer(player, item);
-    spotifyPicks.observe(item ? { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms ?? 0,
+    spotifyPicks.observe(item ? { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms,
       song: { id: item.uri ?? null, title: item.name ?? "", artists: item.artists ?? [], album: item.album ?? null, duration_ms: item.duration_ms } }
-      : { state: "stopped" }, Date.now());
+      : { state: "stopped" }, observedAt);
     return { type: "player", spotify: "ready",
       now: item ? { ...trackOf(item), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
         canQueue: Boolean(player.device?.id && player.device.is_active !== false && !player.device.is_restricted),

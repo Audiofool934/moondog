@@ -687,6 +687,35 @@ test("Apple outcomes belong once to the accepted full-song occurrence and its ca
   assert.deepEqual(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, { completed: 2, skipped: 1, partial: 0 });
 });
 
+test("a Spotify play belongs to a pick already accepted when it was observed, and a replay adds no second outcome", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const application = new MoondogApplication({ domainServices: { recordSuggestionOutcome: observation => store.recordSuggestionOutcome(observation) } });
+  const track = { title: "Signal Lantern", artists: ["North Ferry"], providerTrackId: "spotify:track:lantern" };
+  const time = second => Date.parse("2026-12-01T14:00:00Z") + second * 1000;
+  const queue = second => store.recordMoondogSuggestions({ entries: [{ ...track, service: "spotify", action: "queue.batch",
+    requestedAt: new Date(time(second)).toISOString() }], includeIds: true }).suggestionIds[0];
+  const report = (first, end, heard, other = {}) => application.noteSuggestionOutcome({ ...track, service: "spotify",
+    first_observed_at: time(first), ended_at: time(end), played_ms: heard, completed: true, ...other });
+  const original = queue(0);
+  const next = queue(60);
+  // Hearing the first copy over several pauses still makes it earlier than the second offer.
+  assert.equal(report(1, 90, 10_000).suggestion_id, original);
+  assert.equal(report(1, 91, 10_000).recorded, false);
+  // A second window first saw the old recording at 79 seconds, after the next copy was queued.
+  assert.equal(report(80, 91, 3000, { first_position_ms: 79_000 }).recorded, false);
+  assert.equal(report(95, 108, 9000, { providerTrackId: "spotify:track:another-version" }).recorded, false);
+  assert.equal(report(95, 108, 9000).suggestion_id, next);
+  assert.equal(report(200, 210, 9000).recorded, false);
+  // A second window running an earlier version wrote another outcome for the first pick.
+  store.listenerProfileStorage({ subjectId }).database.prepare("INSERT INTO moondog_suggestion_outcomes VALUES (?, ?, ?, ?)")
+    .run(original, "skipped", 3000, new Date(time(215)).toISOString());
+  assert.deepEqual(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, { completed: 2, skipped: 0, partial: 0 });
+  queue(220);
+  queue(225);
+  assert.equal(report(230, 240, 9000).recorded, false, "two outstanding copies have no Spotify queue-entry ID to tell them apart");
+});
+
 test("a song Moondog started keeps how it went, the listener's own play keeps nothing, and the history shows it", async () => {
   const { createPlayFollower } = await import("../../src/core/play-follower.mjs");
   const store = await openEphemeralListeningHistoryStore();

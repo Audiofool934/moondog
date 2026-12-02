@@ -1351,8 +1351,9 @@ export class MoondogApplication {
       return { state: "queued" };
     }
     if (song.where === "spotify") {
+      const requestedAt = new Date(this.spotifyContextClock()).toISOString();
       await this.requireSpotifyService().addToQueue({ uri: song.uri }, { signal });
-      this.#noteSuggestions("spotify", [{ action: "queue.up_next", providerTrackId: song.uri, title: song.title, artists: song.artists }]);
+      this.#noteSuggestions("spotify", [{ action: "queue.up_next", providerTrackId: song.uri, title: song.title, artists: song.artists, requestedAt }]);
       return { state: "queued" };
     }
     const receipt = await this.playNetease({ items: [{ id: song.id }], mode: "queue", startIfIdle: false, intent: "加入听者的接下来" });
@@ -3029,7 +3030,8 @@ export class MoondogApplication {
       },
     }).then(receipt => {
       const result = { ...receipt, ...(songs?.length ? { track_count: songs.length } : {}), ...(targets.length ? { targets } : {}) };
-      if (receipt.state === "accepted") this.#noteSuggestions("spotify", played.map(track => ({ action: "play", ...track })));
+      if (receipt.state === "accepted" && attempt) this.#noteSuggestions("spotify", played.map(track => ({
+        action: "play", requestedAt: new Date(attempt.observedAt).toISOString(), ...track })));
       if (key && transaction && receipt.state === "accepted") {
         transaction.lastAcceptedPlaybackSelection = key;
         transaction.lastAcceptedPlaybackReceipt = { ...structuredClone(result), deviceId: attempt?.parameters.deviceId };
@@ -3381,15 +3383,17 @@ export class MoondogApplication {
   }
 
   /**
-   * How a song went that a player saw end: { service, providerTrackId, title, artists or
-   * artistCredit, played_ms, skipped, completed, ended_at }. It is kept only for a song Moondog
-   * started, as that suggestion's outcome; the listener's own plays keep none.
+   * A remote play can report an outcome for a song Moondog started. The initial read and its
+   * position keep a suggestion queued during that play from claiming the earlier recording.
    */
-  noteSuggestionOutcome({ service, providerTrackId = null, title, artists, artistCredit, played_ms: heardMs, skipped, completed, ended_at: endedAt } = {}) {
+  noteSuggestionOutcome({ service, providerTrackId = null, title, artists, artistCredit, played_ms: heardMs, skipped, completed,
+    first_observed_at: firstObservedAt, first_position_ms: firstPosition, ended_at: endedAt } = {}) {
     if (typeof this.domainServices?.recordSuggestionOutcome !== "function" || typeof title !== "string" || !title.trim()) return null;
     try {
+      const position = Number.isSafeInteger(firstPosition) && firstPosition >= 0 ? firstPosition : 0;
       return this.domainServices.recordSuggestionOutcome({ service, providerTrackId, title, artists, artistCredit,
         outcome: completed ? "completed" : skipped ? "skipped" : "partial", heardMs: Math.max(0, Math.round(heardMs ?? 0)),
+        ...(Number.isFinite(firstObservedAt) ? { startedBy: new Date(firstObservedAt - position).toISOString() } : {}),
         at: new Date(endedAt ?? Date.now()).toISOString() });
     } catch { return null; }
   }
@@ -4553,12 +4557,14 @@ export class MoondogApplication {
         const service = this.requireSpotifyService();
         target ??= await service.queueTarget({ ...(deviceId ? { deviceId } : {}) }, { signal });
         const device = target.deviceId ? { deviceId: target.deviceId } : {};
+        let requestedAt;
         // Nothing is playing, so a queue entry has nowhere to go: start this song instead. That starts
         // music, so the other players go quiet first; a queue behind a song already there starts none.
         const start = async () => {
           await this.quietOtherPlayers("spotify", { signal });
           signal?.throwIfAborted();
           dispatching = true;
+          requestedAt = new Date(this.spotifyContextClock()).toISOString();
           const receipt = await service.resume({ uris: [uri], ...device }, { signal });
           started = label(track);
           startedUri = uri;
@@ -4568,6 +4574,7 @@ export class MoondogApplication {
         else {
           dispatching = true;
           try {
+            requestedAt = new Date(this.spotifyContextClock()).toISOString();
             const receipt = await service.addToQueue({ uri, ...device }, { signal });
             // A response that does not confirm acceptance is not a success.
             if (receipt?.ok === false) throw Object.assign(new Error("Spotify did not confirm the queue addition."), { code: "spotify_result_unconfirmed", outcomeUnknown: true });
@@ -4581,7 +4588,7 @@ export class MoondogApplication {
         }
         acceptedUris.push(uri);
         queued.push(label(track));
-        accepted.push({ track, uri });
+        accepted.push({ track, uri, requestedAt });
         for (const key of sameSong(track)) seenSongs.add(key);
         if (this.pendingPlaylistPromptTransaction) this.pendingPlaylistPromptTransaction.queueWriteCount = (this.pendingPlaylistPromptTransaction.queueWriteCount ?? 0) + 1;
         seenUris?.add(uri);
@@ -4613,8 +4620,8 @@ export class MoondogApplication {
       : queued.length ? "accepted" : "no_candidates";
     // Each song is placed in the listener's own history before it lands in the ledger.
     const slots = this.#mixSlots(accepted.map(({ track }) => track));
-    this.#noteSuggestions("spotify", accepted.map(({ track, uri }, index) => ({
-      action: uri === startedUri ? "play" : ledgerAction, providerTrackId: uri, isrc: track.isrc,
+    this.#noteSuggestions("spotify", accepted.map(({ track, uri, requestedAt }, index) => ({
+      action: uri === startedUri ? "play" : ledgerAction, providerTrackId: uri, isrc: track.isrc, requestedAt,
       title: track.title, artists: track.artists, artistCredit: track.artist_credit, mixSlot: slots[index],
     })));
     const mix = mixCounts(slots);

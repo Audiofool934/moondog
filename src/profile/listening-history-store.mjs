@@ -2053,9 +2053,9 @@ export class ListeningHistoryStore {
 
   /**
    * Moondog owns each Apple and NetEase queue entry. Spotify reports only the playing song,
-   * so its outcome belongs to the latest matching suggestion on that service.
+   * so an observed play needs an unambiguous matching suggestion accepted before that play.
    */
-  recordSuggestionOutcome({ service, suggestionId, providerTrackId = null, title, artists, artistCredit, outcome, heardMs, at } = {}) {
+  recordSuggestionOutcome({ service, suggestionId, providerTrackId = null, title, artists, artistCredit, outcome, heardMs, startedBy, at } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!["completed", "skipped", "partial"].includes(outcome) || !Number.isSafeInteger(heardMs) || heardMs < 0) {
       throw new TypeError("Suggestion outcome is invalid");
@@ -2077,19 +2077,29 @@ export class ListeningHistoryStore {
         .run(outcome, heardMs, observedAt, suggestionId.toLowerCase(), service, providerTrackId, observedAt);
       return { recorded: inserted.changes === 1 };
     }
-    if (suggestionId != null) return { recorded: false };
+    if (service !== "spotify" || suggestionId != null) return { recorded: false };
     const entry = suggestionEntry({ service, action: "lookup", providerTrackId, title, artists, artistCredit, requestedAt: at });
     if (!entry) return { recorded: false };
     const identities = new Set(suggestionIdentities(entry).filter((identity) => !identity.startsWith("release:")));
-    const from = new Date(observedMs - SUGGESTION_WINDOW.afterMs).toISOString();
-    const to = new Date(observedMs + SUGGESTION_WINDOW.beforeMs).toISOString();
+    const startBound = startedBy == null ? observedMs : Date.parse(startedBy);
+    if (!Number.isFinite(startBound) || startBound > observedMs) return { recorded: false };
+    // Both clocks are local. A pick accepted while this copy was already playing belongs to a later play.
+    const latestStart = Math.min(startBound, observedMs - heardMs);
+    const from = new Date(latestStart - SUGGESTION_WINDOW.afterMs).toISOString();
+    const to = new Date(latestStart).toISOString();
     const candidates = this.#database.prepare(`SELECT suggestion_id, provider_track_id, isrc, track_key, release_key, title, artist_credit,
-      requested_at FROM moondog_suggestions WHERE requested_at BETWEEN ? AND ? AND service = ? AND action <> ?
-      ORDER BY requested_at DESC, suggestion_id`).all(from, to, service, PLAYLIST_SAVE_ACTION);
-    const match = candidates.find((suggestion) => suggestionIdentities(suggestion).some((identity) => identities.has(identity)));
-    if (!match) return { recorded: false };
-    const inserted = this.#database.prepare(`INSERT OR IGNORE INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)
-      VALUES (?, ?, ?, ?)`).run(match.suggestion_id, outcome, heardMs, new Date(observedMs).toISOString());
+      EXISTS (SELECT 1 FROM moondog_suggestion_outcomes o WHERE o.suggestion_id = s.suggestion_id) AS observed
+      FROM moondog_suggestions s WHERE requested_at BETWEEN ? AND ? AND service = ? AND action <> ? AND track_key IS NOT NULL
+      ORDER BY requested_at DESC, rowid DESC`).all(from, to, service, PLAYLIST_SAVE_ACTION);
+    const matches = candidates.filter(suggestion => entry.provider_track_id && suggestion.provider_track_id
+      ? entry.provider_track_id === suggestion.provider_track_id
+      : suggestionIdentities(suggestion).some(identity => identities.has(identity)));
+    const match = matches[0];
+    // Spotify supplies no queue-entry ID. Two outstanding copies cannot identify which one was heard.
+    if (!match || match.observed || matches.slice(1).some(other => !other.observed)) return { recorded: false };
+    const inserted = this.#database.prepare(`INSERT INTO moondog_suggestion_outcomes (suggestion_id, outcome, heard_ms, observed_at)
+      SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM moondog_suggestion_outcomes WHERE suggestion_id = ?)`)
+      .run(match.suggestion_id, outcome, heardMs, new Date(observedMs).toISOString(), match.suggestion_id);
     return { recorded: inserted.changes === 1, suggestion_id: match.suggestion_id };
   }
 
@@ -2110,10 +2120,10 @@ export class ListeningHistoryStore {
       }
     }
     const outcomes = new Map();
-    // Older readers could attach a playback outcome to a playlist save.
+    // Older readers could count later replays again or attach an outcome to a playlist save.
     for (const row of this.#database.prepare(`SELECT suggestion_id, outcome FROM moondog_suggestion_outcomes
-      JOIN moondog_suggestions USING (suggestion_id) WHERE action <> ?`).all(PLAYLIST_SAVE_ACTION)) {
-      outcomes.set(row.suggestion_id, [...(outcomes.get(row.suggestion_id) ?? []), row.outcome]);
+      JOIN moondog_suggestions USING (suggestion_id) WHERE action <> ? ORDER BY observed_at`).all(PLAYLIST_SAVE_ACTION)) {
+      if (!outcomes.has(row.suggestion_id)) outcomes.set(row.suggestion_id, row.outcome);
     }
     return tracks.map((track) => {
       const entry = suggestionEntry({ service: "spotify", action: "lookup", ...track });
@@ -2121,7 +2131,10 @@ export class ListeningHistoryStore {
       if (!matches.size) return null;
       const last = [...matches].reduce((latest, item) => item.requested_at > latest ? item.requested_at : latest, "");
       const heard = { completed: 0, skipped: 0, partial: 0 };
-      for (const item of matches) for (const row of outcomes.get(item.suggestion_id) ?? []) heard[row] += 1;
+      for (const item of matches) {
+        const outcome = outcomes.get(item.suggestion_id);
+        if (outcome) heard[outcome] += 1;
+      }
       return { times: matches.size, last_suggested_at: last.slice(0, 10),
         adopted: [...matches].some((item) => adopted.has(item.suggestion_id)),
         ...(heard.completed + heard.skipped + heard.partial ? { outcomes: heard } : {}) };

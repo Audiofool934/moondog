@@ -177,6 +177,11 @@ These are the next steps in order of leverage.
 1. **Playback evaluations.** Cover each service-specific incident with a playback scenario before simplifying its remaining instructions.
 2. **Outcome signals.**
    The desktop follows Moondog's picks on Spotify and full-song Apple Music.
+   Spotify and the Mac Music app report a playhead intermittently.
+   Moondog compares that progress with elapsed time and the next recording's starting position to recognize a natural end between reads.
+   A seek near the end or closing the room early cannot establish a completion.
+   For a Spotify pick, the matching request must precede the observed play, and each suggestion can count once.
+   If Spotify reports a different recording ID or leaves two queued copies indistinguishable, the outcome stays unknown.
    The terminal and desktop both use the NetEase player's existing local state reads to follow the exact queue entry Moondog suggested.
    For NetEase and full-song Apple Music, a verified end counts as a completion.
    Moving to another song after at least two seconds and before 30 seconds of measured playback counts as a skip.

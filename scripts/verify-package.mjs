@@ -53,7 +53,8 @@ const maximumPackedBytes = 2_600_000;
 // An explicit playback stop also cancels Apple Music lookups across conversations.
 // Collection-only profiles show library coverage in the terminal and both offline reports.
 // The NetEase player measures listening progress for each accepted queue entry.
-const maximumUnpackedBytes = 5_462_000;
+// Spotify and Music app observations use measured position changes and a corroborating transition.
+const maximumUnpackedBytes = 5_466_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
