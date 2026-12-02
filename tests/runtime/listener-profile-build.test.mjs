@@ -662,6 +662,23 @@ test("the background refresh leaves a reading a newer Moondog wrote, and the lis
   assert.equal(rebuilt.revision.sequence, 3);
 });
 
+// An older Moondog only leaves a reading alone when its synthesis number is higher, so the same
+// stored data must keep its input digest within one synthesis version.
+test("the same plays, saves and playlists keep their profile input digest within a synthesis version", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 8, 3, 12) });
+  const state = await fixture(t);
+  commitSpotifyQuickImport(state.store, prepareSpotifyQuickImport({ subjectId, capturedAt: "2026-09-02T00:00:00.000Z",
+    page: { provider: "spotify", items: [] }, librarySnapshot: {
+      saved_tracks: [{ id: "A".repeat(22), name: "Saved song", artists: [{ name: "Shelf artist" }], added_at: "2026-08-20T00:00:00.000Z" }],
+      saved_albums: [], followed_artists: [], top_tracks: {}, top_artists: {},
+      playlists: [{ id: "shelf-playlist", name: "Shelf", tracks: [
+        { id: "B".repeat(22), name: "Listed song", artists: ["Shelf artist"], position: 1 }] }] } }));
+  const { LISTENER_PROFILE_SYNTHESIS_VERSION } = await import("../../src/profile/listener-profile-build.mjs");
+  const digests = { "listener-synthesis/6": "41c75c72fbcd79f55f83fab6cb38cd8afe545edc91c55c27dc17303341fa38b0" };
+  assert.equal(state.application.getProfileBuildContext().input.input_digest, digests[LISTENER_PROFILE_SYNTHESIS_VERSION],
+    "the input digest changed: bump LISTENER_PROFILE_SYNTHESIS_VERSION and record the new digest here");
+});
+
 test("the Pi runtime writes with the dossier and checks in a fresh session through its own tools", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2032, 11, 1, 12) });
   const state = await fixture(t, bundle(2));

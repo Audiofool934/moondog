@@ -4,7 +4,9 @@ import { avoidKey } from "../core/listener-avoids.mjs";
 import { rankingTimeCoverage, recordedShare } from "./recorded-measures.mjs";
 
 export const LISTENER_PROFILE_ANALYSIS_VERSION = "listener-profile/2";
-export const LISTENER_PROFILE_SYNTHESIS_VERSION = "listener-synthesis/5";
+// Bump this whenever the same stored data can give a different input digest or dossier. An older
+// Moondog leaves a reading with a higher synthesis number to the version that wrote it.
+export const LISTENER_PROFILE_SYNTHESIS_VERSION = "listener-synthesis/6";
 // A saved reading is current only after its whole-profile check has run.
 export const CHECKED_PROFILE_STATES = new Set(["passed", "revised", "flagged"]);
 
