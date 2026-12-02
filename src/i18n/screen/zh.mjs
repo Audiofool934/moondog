@@ -132,7 +132,7 @@ export default {
   "{count} separate runs": "{count} 段连播",
   "Unknown year": "年份未知",
   "{count} new": "新增 {count} 首",
-  "mostly {artist}": "主要是 {artist}",
+  "a leading artist was {artist}": "收听排名靠前的艺人有 {artist}",
   "Unknown season": "季度未知",
   "nothing in your history": "历史里没有记录",
   "top song {song}": "代表曲：{song}",

@@ -1368,7 +1368,7 @@ function historyArcRows(items) {
             <div class="bar" aria-hidden="true"><i style="width:${width}%"></i></div>
             ${details.length > 0 ? `<small>${escapeHtml(details.join(" / "))}</small>` : ""}
           </div>
-          <div class="arc-artist"><span>Most heard artist</span><strong>${escapeHtml(item.top_artist?.name ?? "Unknown artist")}</strong>${topArtistDetails.length > 0 ? `<small>${escapeHtml(topArtistDetails.join(" / "))}</small>` : ""}</div>
+          <div class="arc-artist"><span>A leading artist</span><strong>${escapeHtml(item.top_artist?.name ?? "Unknown artist")}</strong>${topArtistDetails.length > 0 ? `<small>${escapeHtml(topArtistDetails.join(" / "))}</small>` : ""}</div>
         </li>`;
       })
       .join("")}
@@ -1839,7 +1839,7 @@ function listeningSeasonsPanel(activity) {
         </div>
         <p class="season-mix-label"><span>${escapeHtml(`${number(season.first_observed_tracks)} new`)}</span><span>${escapeHtml(`${number(season.returning_tracks)} heard before`)}</span></p>
         <dl class="season-anchors">
-          <div><dt>Most played artist</dt><dd>${escapeHtml(leading.name)}</dd></div>
+          <div><dt>A leading artist</dt><dd>${escapeHtml(leading.name)}</dd></div>
           <div><dt>Top song</dt><dd>${escapeHtml(signature.label)}<span>${escapeHtml(signature.artist_credit)}</span></dd></div>
         </dl>
         <small>${escapeHtml(`${number(season.active_month_count)} of ${number(season.retained_month_count)} months with listening / ${partial}`)}</small>

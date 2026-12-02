@@ -787,6 +787,8 @@ test("tasteprint HTML is static, self-contained, escaped, and visually complete"
     html,
     /\.listening-seasons-panel \.panel-intro \{ margin: 12px 0 24px; \}/u,
   );
+  assert.match(html, /<span>A leading artist<\/span><strong>North Window<\/strong>/u);
+  assert.match(html, /<dt>A leading artist<\/dt><dd>North Window<\/dd>/u);
   assert.match(html, /Seasonal Signal/u);
   assert.match(html, /55 new/u);
   assert.match(html, /20 heard before/u);

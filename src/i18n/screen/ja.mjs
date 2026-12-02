@@ -132,7 +132,7 @@ export default {
   "{count} separate runs": "{count} 回の連続再生",
   "Unknown year": "年不明",
   "{count} new": "新しく {count} 曲",
-  "mostly {artist}": "主に {artist}",
+  "a leading artist was {artist}": "{artist} はこの期間の上位アーティストでした",
   "Unknown season": "時期不明",
   "nothing in your history": "履歴にありません",
   "top song {song}": "代表曲: {song}",

@@ -243,6 +243,13 @@ function formatTimeCapsuleTrack(item, tr) {
   );
 }
 
+function formatLeadingArtist(name, playCount, tr) {
+  const artist = safeInlineText(name);
+  if (!artist) return null;
+  const label = tr("a leading artist was {artist}", { artist });
+  return Number.isInteger(playCount) ? `${label} (${plays(playCount, tr)})` : label;
+}
+
 function formatHistoryArc(item, tr) {
   const details = [];
   if (Number.isFinite(item.listening_minutes)) details.push(formatListeningTime(item.listening_minutes, tr));
@@ -251,8 +258,8 @@ function formatHistoryArc(item, tr) {
   if (Number.isInteger(item.first_observed_tracks) && item.first_observed_tracks > 0) {
     details.push(tr("{count} new", { count: tr.number(item.first_observed_tracks) }));
   }
-  const topArtist = safeInlineText(item.top_artist?.name);
-  if (topArtist) details.push(tr("mostly {artist}", { artist: topArtist }));
+  const artist = formatLeadingArtist(item.top_artist?.name, item.top_artist?.play_count, tr);
+  if (artist) details.push(artist);
   return `- ${Number.isInteger(item.year) ? item.year : tr("Unknown year")}${details.length > 0 ? ` · ${details.join(", ")}` : ""}`;
 }
 
@@ -268,7 +275,7 @@ function formatListeningSeason(item, tr) {
     plays(item.event_count, tr),
     Number.isInteger(item.first_observed_tracks) && item.first_observed_tracks > 0
       ? tr("{count} new", { count: tr.number(item.first_observed_tracks) }) : null,
-    safeInlineText(item.leading_artist?.name) ? tr("mostly {artist}", { artist: safeInlineText(item.leading_artist.name) }) : null,
+    formatLeadingArtist(item.leading_artist?.name, item.leading_artist?.event_count, tr),
     signature ? tr("top song {song}", { song: `${signature}${signatureArtist ? ` - ${signatureArtist}` : ""}` }) : null,
   ]);
 }

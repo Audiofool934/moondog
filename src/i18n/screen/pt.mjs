@@ -132,7 +132,7 @@ export default {
   "{count} separate runs": "{count} sequências diferentes",
   "Unknown year": "Ano desconhecido",
   "{count} new": "{count} novas",
-  "mostly {artist}": "principalmente {artist}",
+  "a leading artist was {artist}": "{artist} ficou entre os artistas mais ouvidos",
   "Unknown season": "Temporada desconhecida",
   "nothing in your history": "nada no seu histórico",
   "top song {song}": "música de destaque: {song}",

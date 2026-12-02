@@ -16,6 +16,18 @@ test("music imports retain platform labels and do not display missing duration o
   assert.doesNotMatch(output, /0 min|How you listen|unknown|skip/u);
 });
 
+test("Taste identifies a leading artist even when they account for only two of ten plays", () => {
+  const period = { event_count: 10, listening_minutes: 30 };
+  const output = formatLocalResult("taste", {
+    listening_behavior: {
+      history_arc: [{ year: 2026, ...period, top_artist: { name: "North Quay", play_count: 2 } }],
+      listening_seasons: { seasons: [{ key: "2026-Q3", ...period, leading_artist: { name: "North Quay", event_count: 2 } }] },
+    },
+  });
+  assert.match(output, /2026 · 30 min, 10 plays, a leading artist was North Quay \(2 plays\)/u);
+  assert.match(output, /2026 Q3 · 30 min, 10 plays, a leading artist was North Quay \(2 plays\)/u);
+});
+
 test("taste shows an Apple library snapshot separately from dated listening", () => {
   const profile = {
     coverage: { tracks_observed: 3, loved_or_favorited: 1, effective_listening_events: 0, listening_hours: 0, listening_tracks: 0 },
@@ -233,8 +245,8 @@ test("taste output makes behavioral evidence readable without provider prose", (
   assert.match(output, /3 private-session plays left out/u);
   assert.match(output, /## Shine On\n\n\*Top artists across your recorded history\*/u);
   assert.match(output, /90 days ending 2026-08-24 \(UTC\)/u);
-  assert.match(output, /2026 · 39 h, 620 plays, 190 tracks, 75 new, mostly North Window/u);
-  assert.match(output, /2026 Q1 · 4.9 h, 126 plays, 55 new, mostly North Window, top song Seasonal Signal - North Window/u);
+  assert.match(output, /2026 · 39 h, 620 plays, 190 tracks, 75 new, a leading artist was North Window/u);
+  assert.match(output, /2026 Q1 · 4.9 h, 126 plays, 55 new, a leading artist was North Window, top song Seasonal Signal - North Window/u);
   assert.match(output, /2026 Q2 · nothing in your history/u);
   assert.match(output, /## Time\n\n\*The years, one track each\*\n\n- 2024  First Light - Early Artist · 8 plays that year/u);
   assert.match(output, /## Wish You Were Here/u);
