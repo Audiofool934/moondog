@@ -151,7 +151,8 @@ const forbiddenBasenames = new Set([
 // The shared Taste window label is used by both clients and the offline exports.
 // The NetEase adapter tracks each accepted queue entry in its own module.
 // The profile track chooser and saved draft share one helper.
-export const maximumReleaseEntries = 603;
+// The window and terminal share the Library draft location.
+export const maximumReleaseEntries = 604;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

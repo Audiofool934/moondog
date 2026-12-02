@@ -3264,3 +3264,39 @@ test("terminal shutdown waits for a confirmed import and its handle to close", a
     closing.resolve(); await stopped;
   } finally { saving.resolve({ inserted_events: 1 }); closing.resolve(); }
 });
+
+test("a Library draft survives terminal restart with the exact sleeve picked on either client", async context => {
+  const fixture = await createSavedConversationFixture(context);
+  const { application, runtime, terminal } = fixture;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  library.savePlaylist({ name: "Staples", entries: [{ title: "Tin Roof", artist: "The Echo Index" }] });
+  const folder = library.saveFolder({ name: "Late room" });
+  const { id } = library.savePlaylist({ name: "Staples", folderId: folder.id, entries: [{ title: "Midnight Lines", artist: "Mara Vale" }] });
+  const calls = [];
+  runtime.prompt = async (text, { libraryRef, onTextDelta }) => {
+    calls.push({ text, libraryRef });
+    application.beginConversationEntry(text, libraryRef);
+    application.finishConversationEntry({ status: "completed", text: "Fixture response." });
+    onTextDelta("Fixture response.");
+    return { status: "completed", text: "Fixture response." };
+  };
+  await fixture.launch();
+  const session = application.ensureMemorySession().session_id;
+  await fixture.submit("/library playlists Staples", "Browse playlists");
+  await fixture.submit("Late room", "Ask about this music");
+  terminal.send("What connects these tracks?");
+  await fixture.outputIncludes("What connects these tracks?");
+  await fixture.stop();
+  const location = { ref: id, label: "Staples" };
+  const draft = "@Staples\nWhat connects these tracks?";
+  assert.deepEqual(application.conversationPending(), { draft, queued: [], libraryLocation: location });
+  await fixture.launch();
+  await fixture.submit(`/resume ${session}`, "Back in:");
+  await fixture.submit("", "Fixture response.");
+  assert.deepEqual(calls, [{ text: draft, libraryRef: id }]);
+  terminal.send("Try one more");
+  await fixture.outputIncludes("Try one more");
+  await fixture.stop();
+  assert.deepEqual(application.conversationPending(), { draft: "@Staples\nTry one more", queued: [], libraryLocation: location });
+});

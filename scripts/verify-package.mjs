@@ -60,7 +60,8 @@ const maximumPackedBytes = 2_600_000;
 // Saved Taste drafts retain the listener's words and identify the chosen recording after restart.
 // Named NetEase requests resolve recordings before handing off playback.
 // Follow-up turns retain playback outcomes and the accepted recording credits.
-const maximumUnpackedBytes = 5_496_000;
+// Library drafts keep their selected playlist or folder across clients.
+const maximumUnpackedBytes = 5_500_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -82,8 +83,8 @@ const maximumUnpackedBytes = 5_496_000;
 // The runtime selects playback instructions from one service rule module.
 // The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
 // Each NetEase queue entry owns its playback observations.
-// The two clients share the selected-track draft helper.
-const maximumEntries = 201;
+// The two clients share helpers for the track or Library location in a saved draft.
+const maximumEntries = 202;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
@@ -108,6 +109,7 @@ const requiredPackagePaths = new Set([
   "src/integrations/lyrics/lrclib.mjs",
   "src/core/lyric-library.mjs",
   "src/core/library-names.mjs",
+  "src/core/library-draft.mjs",
   "src/core/portable-playlist.mjs",
   "src/core/lyric-profile.mjs",
   "src/core/lyric-service.mjs",

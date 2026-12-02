@@ -1,3 +1,4 @@
+import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../core/library-draft.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
@@ -2623,23 +2624,33 @@ export async function runMoondogTui({
   };
 
   function savePendingConversation() {
-    const draft = editor.getText();
-    const profileSeed = profileSeedForDraft(draft, profileDiscoveryDraft);
-    const pending = { draft, queued: [...messageQueue], ...(profileSeed ? { profileSeed } : {}) };
+    const words = editor.getText();
+    const profileSeed = profileSeedForDraft(words, profileDiscoveryDraft);
+    const location = words && !words.startsWith("/") && !profileSeed && libraryLocation?.session === sessionId() ? libraryDraftLocation(libraryLocation) : null;
+    const draft = location ? libraryDraftText(words, location) : words;
+    const pending = { draft, queued: [...messageQueue], ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) };
     // Leaving an untouched editor should not replace a newer draft or queue from the other client.
     if (JSON.stringify(pending) === JSON.stringify(savedPending)) return;
     const queueChanged = JSON.stringify(pending.queued) !== JSON.stringify(savedPending.queued);
-    application.conversationPending?.({ draft, ...(queueChanged ? { queued: pending.queued } : {}),
-      ...(profileSeed ? { profileSeed } : {}) });
+    const { queued, ...draftFields } = pending;
+    application.conversationPending?.({ ...draftFields, ...(queueChanged ? { queued } : {}) }, location || savedPending.libraryLocation
+      ? { expectedDraft: savedPending.draft, expectedLibraryRef: savedPending.libraryLocation?.ref ?? null } : {});
     savedPending = pending;
   }
-  const restorePendingConversation = () => {
+  const restorePendingConversation = ({ rewound = false } = {}) => {
     const pending = application.conversationPending?.();
     profileDiscoveryDraft = profileSeedForDraft(pending?.draft, pending?.profileSeed);
     restoredDraft = Boolean(pending?.draft);
     savedPending = pending ?? { draft: "", queued: [] };
     if (!pending) return;
-    editor.setText(pending.draft);
+    const location = libraryDraftLocation(pending.libraryLocation);
+    if (location && hasLibraryDraftHeader(pending.draft, location)) {
+      libraryLocation = { ...location, session: sessionId() };
+      editor.setText(pending.draft.slice(location.label.length + 1).replace(/^\n/u, ""));
+    } else {
+      if (pending.draft && !rewound) libraryLocation = null;
+      editor.setText(pending.draft);
+    }
     messageQueue.splice(0, messageQueue.length, ...pending.queued);
     queuePaused = pending.queued.length > 0;
     releaseQueue = !queuePaused;
@@ -2679,7 +2690,7 @@ export async function runMoondogTui({
       else addMoondogMessage(turn.text);
     }
     installRecall(rewound.session_id, recallFromTurns());
-    restorePendingConversation();
+    restorePendingConversation({ rewound: true });
     if (libraryLocation && editor.getText().split("\n", 1)[0] === `@${libraryLocation.label}`) {
       editor.setText(editor.getText().slice(libraryLocation.label.length + 1).trimStart());
     }
@@ -3153,7 +3164,14 @@ export async function runMoondogTui({
     }
 
     const profileSeed = profileSeedForDraft(value, profileDiscoveryDraft);
-    if ((profileSeed || restoredDraft) && runtimeStatus.state !== "configured") {
+    const location = libraryLocation && !profileSeed && libraryLocation.session === sessionId() ? libraryLocation : null;
+    if (location && application.libraryLocationAvailable?.(location.ref) === false) {
+      releaseQueue = false;
+      editor.setText(rawValue);
+      setFooter(`${tr("Nothing matches that.")} · /library close`, warning);
+      return;
+    }
+    if ((profileSeed || restoredDraft || location) && runtimeStatus.state !== "configured") {
       releaseQueue = false;
       editor.setText(rawValue);
       setFooter(tr("Your request is still here · /model connects a model first."), warning);
@@ -3162,8 +3180,7 @@ export async function runMoondogTui({
     restoredDraft = false;
     // Retain the binding for history recall, only while its exact metadata is visible.
     if (!profileSeed) profileDiscoveryDraft = null;
-    const location = libraryLocation && !profileSeed && libraryLocation.session === sessionId() ? libraryLocation : null;
-    const said = location && value.split("\n", 1)[0] !== `@${location.label}` ? `@${location.label}\n${value}` : value;
+    const said = location ? libraryDraftText(value, location) : value;
     editor.addToHistory(value);
     addUserMessage(said);
     enterConversation();
@@ -3280,6 +3297,8 @@ export async function runMoondogTui({
           : tr("Lost the model. ↑ brings your message back.")
         : tr("The model couldn't answer."), failure);
     } finally {
+      if (location && savedPending.libraryLocation?.ref === location.ref && savedPending.draft.trim() === said &&
+        application.conversationPending?.()?.draft === "") savedPending = { draft: "", queued: savedPending.queued };
       if (!cleanedUp && work.calls.length) work.settle(elapsedTime(workStartedAt));
       setBusy(false);
       if (!cleanedUp) tui.requestRender();

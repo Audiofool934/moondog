@@ -26,6 +26,7 @@ import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
 import { cleanProfileTrack, profileSeedForDraft } from "./profile-discovery-draft.mjs";
+import { hasLibraryDraftHeader, libraryDraftLocation } from "./library-draft.mjs";
 import { listenerWordsForMemory } from "./listening-scope.mjs";
 import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
@@ -710,6 +711,13 @@ export class MoondogApplication {
 
   libraryView() {
     return this.libraryReady() ? this.libraryStore.view() : null;
+  }
+
+  libraryLocationAvailable(ref) {
+    if (!this.libraryReady() || typeof ref !== "string") return false;
+    if (ref === "library" || ref === "made" || ref.startsWith("search:")) return true;
+    if (ref.startsWith("folder:")) return this.libraryStore.view().folders.some(folder => folder.id === ref.slice(7));
+    return Boolean(this.libraryStore.playlist(ref));
   }
 
   // The library by albums, artists and made tracks, for the room's library face.
@@ -2694,9 +2702,10 @@ export class MoondogApplication {
       moment = restoreListeningMoment(row.entries.toReversed(), entry =>
         Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS > now ? this.#localListeningMoments.get(entry) : null);
       row.entries.push({ entry_id: entryId, user_text: text, ...(libraryRef ? { library_ref: libraryRef } : {}), assistant_text: '', outcome: 'running', transient: false, created_at: new Date(this.spotifyContextClock()).toISOString() });
-      if (row.pending.draft === listenerText) {
+      if (row.pending.draft === listenerText && (!row.pending.libraryLocation || row.pending.libraryLocation.ref === libraryRef)) {
         row.pending.draft = '';
         delete row.pending.profileSeed;
+        delete row.pending.libraryLocation;
       }
     }
     this.conversationEntry = { sessionId, entryId, request: listenerText, moment: moment ?? emptyListeningMoment(), marked: new Set() };
@@ -2748,7 +2757,7 @@ export class MoondogApplication {
     ].filter(turn => turn.text);
   }
 
-  conversationPending(pending, { expectedDraft } = {}) {
+  conversationPending(pending, { expectedDraft, expectedLibraryRef } = {}) {
     this.#leaveDeletedSession();
     const sessionId = this.ensureMemorySession().session_id;
     // Only local profile choices need an identity. Plain drafts remain available without a profile.
@@ -2761,10 +2770,16 @@ export class MoondogApplication {
       write = subjectId ? { ...plain, profileSeed: { ...target, subjectId } } : plain;
     }
     let stored;
-    if (this.memoryStore) stored = this.memoryStore.conversationPending(sessionId, write, { expectedDraft });
+    if (write?.libraryLocation) {
+      const { libraryLocation, ...plain } = write;
+      const location = libraryDraftLocation(libraryLocation);
+      write = location && !plain.profileSeed && hasLibraryDraftHeader(plain.draft, location) ? { ...plain, libraryLocation: location } : plain;
+    }
+    if (this.memoryStore) stored = this.memoryStore.conversationPending(sessionId, write, { expectedDraft, expectedLibraryRef });
     else {
       const row = this.localConversations.get(sessionId);
-      if (write && (expectedDraft === undefined || expectedDraft === row.pending.draft)) {
+      if (write && (expectedDraft === undefined || expectedDraft === row.pending.draft) &&
+        (expectedLibraryRef === undefined || (row.pending.libraryLocation?.ref ?? null) === expectedLibraryRef)) {
         row.pending = structuredClone({ ...write, queued: write.queued ?? row.pending.queued });
       }
       stored = structuredClone(row.pending);
@@ -2789,6 +2804,7 @@ export class MoondogApplication {
       row.entries.splice(index);
       row.pending.draft = rewound.draft;
       delete row.pending.profileSeed;
+      delete row.pending.libraryLocation;
     }
     this.#clearConversationState();
     return structuredClone(rewound);

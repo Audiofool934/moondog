@@ -11,6 +11,7 @@ import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
+import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
 import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
@@ -300,7 +301,14 @@ function openLibraryRef(ref) {
 }
 function renderPlaceholder() {
   const where = libraryLocation();
-  input.placeholder = where ? t("askAbout", { name: where.label }) : t("placeholder");
+  // A draft taken away from its original sleeve keeps that sleeve visibly named. Removing
+  // the header releases it, including when another playlist has exactly the same name.
+  if (draftPlace && input.value && where?.ref !== draftPlace.ref && !hasLibraryDraftHeader(input.value, draftPlace)) {
+    input.setRangeText(`@${draftPlace.label}\n`, 0, 0, "preserve");
+    visibleDraftHeader = true;
+  }
+  const place = draftPlace === undefined ? where : draftPlace;
+  input.placeholder = place ? t("askAbout", { name: place.label }) : t("placeholder");
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
@@ -330,14 +338,28 @@ function closeTaste({ quiet = false } = {}) {
 }
 const toggleTaste = () => (state.taste ? closeTaste() : openTaste());
 let composerSession = null, savedDraft = "", draftSeed = null;
+let draftPlace, visibleDraftHeader = false, savedLibraryRef = null;
+function restoreDraftPlace(pending) {
+  draftPlace = pending?.libraryLocation ?? (pending?.draft ? null : undefined);
+  visibleDraftHeader = Boolean(draftPlace);
+  savedLibraryRef = draftPlace?.ref ?? null;
+}
 function saveDraft(picked = null) {
   if (!state.ready || !composerSession || composerSession !== state.current) return;
-  const text = input.value;
-  if (!picked && text === savedDraft) return;
+  if (picked && draftPlace && hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).trimStart();
+  if (!input.value) draftPlace = undefined;
+  else if (picked || (visibleDraftHeader && draftPlace && !hasLibraryDraftHeader(input.value, draftPlace))) draftPlace = null;
+  else if (draftPlace === undefined) draftPlace = !input.value.startsWith("/") && !draftSeed
+    ? libraryDraftLocation(returnedLocation && hasLibraryDraftHeader(input.value, returnedLocation) ? returnedLocation : libraryLocation()) : null;
+  visibleDraftHeader = Boolean(draftPlace && hasLibraryDraftHeader(input.value, draftPlace));
+  const text = draftPlace ? libraryDraftText(input.value, draftPlace) : input.value;
+  if (!picked && text === savedDraft && (draftPlace?.ref ?? null) === savedLibraryRef) return;
   if (text.length > 8_000) { draftSeed = null; return; }
   draftSeed = profileSeedForDraft(text, picked ?? draftSeed);
-  send({ type: "draft", session: composerSession, text, previous: savedDraft, ...(picked && draftSeed ? { profileSeed: draftSeed } : {}) });
+  send({ type: "draft", session: composerSession, text, previous: savedDraft, previousLibraryRef: savedLibraryRef,
+    ...(draftPlace ? { libraryLocation: draftPlace } : {}), ...(picked && draftSeed ? { profileSeed: draftSeed } : {}) });
   savedDraft = text;
+  savedLibraryRef = draftPlace?.ref ?? null;
 }
 // Only a track picked in Taste supplies a target. Its two visible lines can still be edited.
 function askFromTaste(defaultRequest, target) {
@@ -1580,9 +1602,10 @@ function renderPicks() {
   drawPick($("model"), { mark: makerMark(model), label, words: model.model ? null : t("chooseModel") });
 }
 // The composer grows with its words up to 40% of the window (field-sizing in style.css), then scrolls.
-function clearComposer() {
+function clearComposer(sentLibraryDraft = false) {
   input.value = "";
-  saveDraft();
+  if (sentLibraryDraft) { savedDraft = ""; draftSeed = null; restoreDraftPlace(null); }
+  else saveDraft();
   // The sent message's bubble keeps its own copy of each picture.
   attachments = [];
   renderAttachments();
@@ -1590,21 +1613,22 @@ function clearComposer() {
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = (images) => (images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })),
   attachments: images } : {});
-function submitText(text, images = [], libraryRef = null, tasteDraft = false) {
+function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false } = {}) {
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
   if (!state.ready) {
     if (state.waiting || images.length) return false;
-    state.waiting = { text, libraryRef };
+    state.waiting = { text, libraryRef, composer, original: composer ? input.value : null };
     state.turns.push({ role: "user", text, libraryRef, waiting: true });
     renderConversation();
-    return true;
+    renderComposer();
+    return !composer;
   }
   const fromLibrary = Boolean(libraryRef && state.face === "library" && !state.taste && state.model?.state === "configured");
   if (state.taste) closeTaste({ quiet: true });
   if (!fromLibrary && state.face !== "conversation") void flip("conversation", { focus: false });
   if (state.model?.state !== "configured") {
-    if (tasteDraft) { settings.show("model"); return false; }
+    if (composer) { settings.show("model"); return false; }
     state.turns.push({ role: "user", text, libraryRef, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
     renderConversation();
     return true;
@@ -1616,7 +1640,7 @@ function submitText(text, images = [], libraryRef = null, tasteDraft = false) {
   if (state.streaming) { if (images.length) queuedImages.set(key, images); }
   // Otherwise the words show at once; the core's start of the turn adopts them.
   else { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
-  send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}),
+  send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
     ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
@@ -1664,15 +1688,13 @@ function submit({ stop = true } = {}) {
   const command = text.match(/^\/([A-Za-z]+)$/u)?.[1];
   if (command && !COMMANDS.some((entry) => entry.name === command.toLowerCase())) { notice(t("unknownCommand", { name: command })); return; }
   rest();
-  const where = returnedLocation && headerOf(text) === `@${returnedLocation.label}` ? returnedLocation : libraryLocation();
-  let said = text;
-  if (where) {
-    const header = `@${where.label}`;
-    const tail = text.slice(header.length);
-    const body = text.startsWith(header) && (!tail || /^\s/u.test(tail)) ? tail.trimStart() : text;
-    said = body ? `${header}\n${body}` : header;
+  const where = draftPlace === undefined ? (returnedLocation && hasLibraryDraftHeader(text, returnedLocation) ? returnedLocation : libraryLocation()) : draftPlace;
+  const said = where ? libraryDraftText(input.value, where).trim() : text;
+  const libraryDraft = Boolean(where && savedLibraryRef === where.ref && savedDraft.trim() === said);
+  if (submitText(said, attachments, where?.ref, { composer: true, tasteDraft: Boolean(draftSeed), libraryDraft })) {
+    returnedLocation = null;
+    clearComposer(libraryDraft);
   }
-  if (submitText(said, attachments, where?.ref, Boolean(draftSeed))) { returnedLocation = null; clearComposer(); }
   renderComposer();
 }
 $("form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
@@ -2748,6 +2770,24 @@ function receive({ data }) {
     else void showDevices(data.devices ?? []);
   }
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
+  if (data.type === "library-draft-unavailable" && onScreen(data)) {
+    libraryRequests.delete(data.key);
+    const turn = state.turns.find(turn => turn.pending && turn.key === data.key);
+    state.turns = state.turns.filter(each => each !== turn);
+    const images = turn?.attachments ?? queuedImages.get(data.key);
+    queuedImages.delete(data.key);
+    if (!input.value && data.pending) {
+      if (data.gone && images?.length && !attachments.length) { attachments = images; renderAttachments(); }
+      savedDraft = input.value = data.pending.draft;
+      draftSeed = data.pending.profileSeed ?? null;
+      restoreDraftPlace(data.pending);
+      renderPlaceholder();
+      renderComposer();
+    }
+    renderConversation();
+    notice(t(data.gone ? "noticePlaylistGone" : "noticeFailed"));
+    return;
+  }
   // The host's picks for the song playing now; a pick that couldn't be added says so.
   if (data.type === "up-next-proposals") {
     proposals = { key: data.key, songs: Array.isArray(data.songs) ? data.songs : [] };
@@ -2837,8 +2877,8 @@ function receive({ data }) {
       renderConversation();
       if (!input.value.trim()) {
         input.value = turn.text;
-        saveDraft(data.profileSeed);
         returnedLocation = turn.libraryRef ? { ref: turn.libraryRef, label: headerOf(turn.text).slice(1) } : null;
+        saveDraft(data.profileSeed);
         renderComposer();
       }
       // Its images go back above the composer too.
@@ -2847,8 +2887,8 @@ function receive({ data }) {
     // A message the full queue did not take had no bubble; its words go back as well.
     else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
       input.value = data.text;
-      saveDraft(data.profileSeed);
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
+      saveDraft(data.profileSeed);
       const images = queuedImages.get(data.key);
       if (images?.length && !attachments.length) { attachments = images; renderAttachments(); }
       queuedImages.delete(data.key);
@@ -2886,9 +2926,12 @@ function receive({ data }) {
     if (data.current !== composerSession) {
       const earlyText = !composerSession && input.value;
       composerSession = data.current ?? null;
+      returnedLocation = null;
       savedDraft = data.pending?.draft ?? "";
       draftSeed = earlyText ? null : data.pending?.profileSeed ?? null;
+      restoreDraftPlace(earlyText ? null : data.pending);
       input.value = earlyText || savedDraft;
+      renderPlaceholder();
     }
     // A message waiting for the core stays on screen until the core takes it.
     const waiting = data.type === "ready" ? state.turns.filter((turn) => turn.waiting) : [];
@@ -2919,7 +2962,17 @@ function receive({ data }) {
     if (waiting) {
       state.turns = state.turns.filter((turn) => !turn.waiting);
       renderConversation({ redraw: true });
-      submitText(waiting.text, [], waiting.libraryRef);
+      if (waiting.composer && state.model?.state !== "configured") {
+        // The original words remain in the composer. If the listener replaced them while starting,
+        // leave their newer edit in place and show the earlier request in the conversation.
+        if (input.value !== waiting.original) {
+          state.turns.push({ role: "user", text: waiting.text, libraryRef: waiting.libraryRef },
+            { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
+          renderConversation();
+        }
+        settings.show("model");
+      } else if (waiting.composer && input.value === waiting.original && !attachments.length) submit({ stop: false });
+      else submitText(waiting.text, [], waiting.libraryRef);
     }
   }
   // Branch moved the window to a new conversation that looks like the old one up to that reply.

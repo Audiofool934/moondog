@@ -802,3 +802,70 @@ test("Library messages stay in the current conversation and keep their location 
   quit.abort();
   await room;
 });
+
+test("a reopened Library draft keeps the picked copy and refuses to substitute a namesake", async t => {
+  const { openLocalMemoryStore } = await import("../../src/memory/local-memory-store.mjs");
+  const { DatabaseSync } = await import("node:sqlite");
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-library-draft-"));
+  const databasePath = path.join(directory, "memory.sqlite");
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const a = libraryStore.savePlaylist({ name: "After Hours", entries: [{ title: "Lantern Arithmetic", artist: "Window Lights" }] });
+  const b = libraryStore.savePlaylist({ name: "After Hours", entries: [{ title: "Quartz Parade", artist: "Soft Static" }] });
+  const other = await openLocalMemoryStore({ databasePath });
+  t.after(async () => { libraryStore.close(); other.close(); await rm(directory, { recursive: true, force: true }); });
+  const calls = [];
+  const open = async () => {
+    const memoryStore = await openLocalMemoryStore({ databasePath });
+    const app = new MoondogApplication({ memoryStore, libraryStore, importsRoot: path.join(directory, "no-imports") });
+    const messages = [];
+    let read;
+    const quit = new AbortController();
+    const done = runWindowRoom({ application: app, runtime: { ...runtime, async prompt(text, { libraryRef }) {
+      calls.push(app.libraryMentionNote([{ text, libraryRef }])); return { status: "completed", text: "ok" };
+    } }, modelSettings: { async models() { return { models: [] }; } } }, {
+      port: { on(_type, fn) { read = fn; }, start() {} }, send: message => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+    });
+    const close = async () => { quit.abort(); await done; memoryStore.close(); };
+    t.after(close);
+    await settle();
+    return { ask: data => read({ data }), last: type => messages.findLast(message => message.type === type), close };
+  };
+  const draft = "@After Hours\nWhat connects these tracks?";
+  const location = { ref: b.id, label: "After Hours" };
+  const first = await open();
+  const session = first.last("ready").current;
+  await first.ask({ type: "draft", session, previous: "", previousLibraryRef: null, text: draft, libraryLocation: location });
+  // The previous version writes draft and queue together, even when only the queue changed.
+  const oldClient = new DatabaseSync(databasePath);
+  try { oldClient.prepare("UPDATE conversation_branches SET draft = ?, queued_json = ? WHERE session_id = ?")
+    .run(draft, JSON.stringify(["A terminal request"]), session); } finally { oldClient.close(); }
+  await first.close();
+  const second = await open();
+  await second.ask({ type: "open", id: session });
+  assert.deepEqual(second.last("session").pending, { draft, libraryLocation: location });
+  const send = () => second.ask({ type: "prompt", session, text: draft, libraryRef: b.id, libraryDraft: true });
+  await send();
+  assert.match(calls[0], /Quartz Parade/u);
+  assert.doesNotMatch(calls[0], /Lantern Arithmetic/u);
+  assert.deepEqual(other.conversationPending(session), { draft: "", queued: ["A terminal request"] });
+  await second.ask({ type: "draft", session, previous: "", text: draft, libraryLocation: location });
+  const namesake = { ref: a.id, label: location.label };
+  other.conversationPending(session, { draft, libraryLocation: namesake });
+  await second.ask({ type: "draft", session, previous: draft, previousLibraryRef: b.id, text: "An old edit" });
+  assert.deepEqual(other.conversationPending(session).libraryLocation, namesake);
+  const entry = other.beginConversationEntry(session, draft, b.id);
+  other.finishConversationEntry(session, entry, { status: "completed", text: "Earlier queued reply" });
+  assert.deepEqual(other.conversationPending(session).libraryLocation, namesake, "a queued namesake cannot consume this draft");
+  await send();
+  assert.equal(calls.length, 1, "a stale window cannot send the other client's selection");
+  other.conversationPending(session, { draft, libraryLocation: location });
+  libraryStore.deletePlaylist(b.id);
+  await send();
+  assert.equal(second.last("library-draft-unavailable").gone, true);
+  assert.deepEqual(second.last("library-draft-unavailable").pending, { draft, libraryLocation: location });
+  assert.equal(calls.length, 1, "the same visible name cannot silently substitute another playlist");
+  // An older client edits the visible draft with its original columns. The selected UUID must clear.
+  const raw = new DatabaseSync(databasePath);
+  try { raw.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(draft, session); } finally { raw.close(); }
+  assert.deepEqual(other.conversationPending(session), { draft, queued: ["A terminal request"] });
+});
