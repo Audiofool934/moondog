@@ -133,9 +133,49 @@ export function normalizeLibraryEntry(entry) {
   };
 }
 
-// The same song twice in Saved is one song; ISRC first, then title and artist without case or marks.
 const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-export const entryIdentity = (entry) => entry.kind === "made" ? `made:${entry.made_id}` : entry.isrc ? `isrc:${entry.isrc}` : `song:${fold(entry.title)}|${fold(entry.artist_credit)}`;
+const nameKey = text => fold(text) || String(text ?? "").normalize("NFKC").trim();
+const songNameKey = entry => JSON.stringify([nameKey(entry.title), nameKey(entry.artist_credit)]);
+const providerRefs = Object.values(SOURCE_REF);
+function recordingIds(entry) {
+  if (entry.kind === "made") return [`made:${entry.made_id}`];
+  const ids = entry.isrc ? [`isrc:${entry.isrc}`] : [];
+  for (const key of providerRefs) if (entry.refs?.[key]) ids.push(`${key}:${entry.refs[key]}`);
+  return ids;
+}
+export const entryIdentity = entry => recordingIds(entry)[0] ?? `song:${nameKey(entry.title)}|${nameKey(entry.artist_credit)}`;
+function compatibleRecordings(a, b) {
+  if (a.isrc && b.isrc && a.isrc !== b.isrc) return false;
+  return providerRefs.every(key => !a.refs[key] || !b.refs[key] || a.refs[key] === b.refs[key]);
+}
+
+// Saved and its derived collections use the same recording identity. Older rows can have
+// only names. A later observation fills in their missing IDs without moving the row.
+class LibraryRecordings {
+  byId = new Map();
+  byName = new Map();
+
+  keep(entry) {
+    const ids = recordingIds(entry);
+    const name = songNameKey(entry);
+    const namesakes = this.byName.get(name) ?? [];
+    const exact = ids.map(id => this.byId.get(id)).find(Boolean);
+    const existing = exact ?? namesakes.find(other => entry.kind === "song" && compatibleRecordings(entry, other));
+    const kept = existing ?? entry;
+    // Only add missing references. A second release with the same ISRC can have a different catalog ID.
+    if (existing && entry.kind === "song") {
+      kept.refs = { ...entry.refs, ...kept.refs };
+      kept.isrc ??= entry.isrc;
+      kept.album ??= entry.album;
+    }
+    for (const id of ids) this.byId.set(id, kept);
+    if (!existing && entry.kind === "song") {
+      namesakes.push(entry);
+      this.byName.set(name, namesakes);
+    }
+    return kept;
+  }
+}
 
 const entryOf = (row) => ({
   id: row.entry_id,
@@ -231,11 +271,7 @@ function matchRefreshSongs(existing, incoming, provider) {
   match((song) => song.isrc);
   const refs = Object.values(SOURCE_REF);
   for (const key of refs) if (key !== sourceRef) match((song) => song.refs[key]);
-  const name = (text) => fold(text) || text.normalize("NFKC").trim();
-  match((song) => JSON.stringify([name(song.title), name(song.artist_credit)]), (a, b) => {
-    if (a.isrc && b.isrc && a.isrc !== b.isrc) return false;
-    return refs.every((key) => !a.refs[key] || !b.refs[key] || a.refs[key] === b.refs[key]);
-  });
+  match(songNameKey, compatibleRecordings);
   return { matched, unmatched: available };
 }
 
@@ -389,14 +425,11 @@ export class LibraryStore {
     this.#open();
     const rows = this.#database.prepare(`SELECT e.*, p.position AS playlist_position FROM library_entries e
       JOIN library_playlists p ON p.playlist_id = e.playlist_id ORDER BY p.position, p.playlist_id, e.position, e.added_at`).all();
-    const seen = new Set();
+    const seen = new LibraryRecordings();
     const entries = [];
     for (const row of rows) {
       const entry = { ...entryOf(row), playlist_id: row.playlist_id };
-      const identity = entryIdentity(entry);
-      if (seen.has(identity)) continue;
-      seen.add(identity);
-      entries.push(entry);
+      if (seen.keep(entry) === entry) entries.push(entry);
     }
     return entries;
   }
@@ -583,16 +616,21 @@ export class LibraryStore {
 
   #add(playlistId, entries, { addedBy = "listener", beforeId = null } = {}) {
     const list = (Array.isArray(entries) ? entries : [entries]).map(normalizeLibraryEntry);
-    const rows = this.#database.prepare("SELECT entry_id, kind, title, artist_credit, isrc, made_id FROM library_entries WHERE playlist_id = ? ORDER BY position").all(playlistId);
     // Saved holds each song once; a playlist may hold one twice, as a set can.
     const once = playlistId === SAVED_PLAYLIST_ID;
-    const known = new Set(once ? rows.map(entryIdentity) : []);
+    const rows = this.#database.prepare(`SELECT ${once ? "*" : "entry_id"} FROM library_entries WHERE playlist_id = ? ORDER BY position`).all(playlistId);
+    const known = new LibraryRecordings();
+    if (once) for (const row of rows) known.keep(entryOf(row));
     const fresh = [];
     let already = 0;
     for (const entry of list) {
-      const key = entryIdentity(entry);
-      if (once && known.has(key)) { already += 1; continue; }
-      known.add(key);
+      const kept = once ? known.keep(entry) : entry;
+      if (kept !== entry) {
+        already++;
+        if (kept.id && entry.kind === "song") this.#database.prepare("UPDATE library_entries SET refs_json = ?, album = ?, isrc = ? WHERE entry_id = ?")
+          .run(JSON.stringify(kept.refs), kept.album ?? null, kept.isrc ?? null, kept.id);
+        continue;
+      }
       fresh.push(entry);
     }
     if (rows.length + fresh.length > MAX_ENTRIES) throw libraryError("library_full", `A playlist holds up to ${MAX_ENTRIES} entries.`);
@@ -786,7 +824,7 @@ export class LibraryStore {
   /** Which of these entries Saved already holds, by identity, so a surface can show a filled mark. */
   savedKeys() {
     this.#open();
-    return new Set(this.#database.prepare("SELECT kind, title, artist_credit, isrc, made_id FROM library_entries WHERE playlist_id = ?").all(SAVED_PLAYLIST_ID).map(entryIdentity));
+    return new Set(this.playlist(SAVED_PLAYLIST_ID).entries.map(entryIdentity));
   }
 
   /** Calls listener after each write through this connection; returns the unsubscribe. */

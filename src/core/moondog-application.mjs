@@ -861,13 +861,17 @@ export class MoondogApplication {
   }
 
   // The song or made track one listening source plays now, as a library entry.
-  #entryOfSong(song) {
+  #entryOfSong(song, service) {
     if (!song?.title) return null;
     if (song.made_track_id) return { kind: "made", id: song.made_track_id, title: song.title };
     const artist = Array.isArray(song.artists) ? song.artists.join(", ") : "";
     if (!artist) return null;
     const album = typeof song.album === "string" ? song.album : song.album?.name;
-    return { kind: "song", title: song.title, artist_credit: artist, ...(album ? { album } : {}) };
+    const spotify = service === "spotify" && this.spotifyKnownItems.get(song.track_ref_id);
+    const refs = spotify?.type === "track" && spotify.uri
+      ? { spotify_uri: spotify.uri, spotify_title: spotify.name, spotify_credit: spotify.artists.join(", ") } : song.refs;
+    return { kind: "song", title: song.title, artist_credit: artist, ...(album ? { album } : {}),
+      ...(refs ? { refs } : {}), ...(spotify?.isrc ? { isrc: spotify.isrc } : {}) };
   }
 
   // What to save: the song playing now, what plays from now on (its playlist or queue), songs the agent names,
@@ -884,13 +888,12 @@ export class MoondogApplication {
     if (Array.isArray(songs) && songs.length) {
       return songs.map((song) => ({ kind: "song", title: song.title, artist_credit: song.artist ?? song.artist_credit, ...(song.album ? { album: song.album } : {}) }));
     }
-    const now = await readListeningNow(this, { signal });
+    const now = await readListeningNow(this, { signal, forLibrary: from });
     const active = now.sources.find((source) => source.service === now.active);
     if (!active?.song) throw Object.assign(new Error("Nothing is playing, so there is nothing to save."), { code: "library_nothing_playing" });
     if (from === "queue") {
       // What plays from now on: Moondog's whole remaining queue (its status shows only the next ten); the Music
       // app's playlist from the song playing, which it places; otherwise the song and the service's own queue.
-      const remaining = active.service === "moondog" ? this.musicPreviewPlayer?.remaining?.() : null;
       let playing = active.from;
       // The Music app's status reads a window around the playing song; a longer playlist is read on to its end.
       if (active.service === "apple_music" && playing?.tracks?.length && Number.isInteger(playing.tracks_total) &&
@@ -900,13 +903,10 @@ export class MoondogApplication {
       }
       const tracks = playing?.tracks;
       const placed = tracks?.length && Number.isInteger(playing.position) && Number.isInteger(playing.first_position);
-      const list = remaining?.length ? remaining.map((track) => ({ title: track.title, artists: track.generated ? ["Moondog"] : [track.artist_credit].filter(Boolean),
-        ...(track.generated && track.id ? { made_track_id: track.id } : {}) }))
-        : placed ? tracks.slice(Math.max(0, playing.position - playing.first_position))
-          : [active.song, ...(active.next ?? [])];
-      return list.map((song) => this.#entryOfSong(song)).filter(Boolean);
+      const list = placed ? tracks.slice(Math.max(0, playing.position - playing.first_position)) : [active.song, ...(active.next ?? [])];
+      return list.map((song) => this.#entryOfSong(song, active.service)).filter(Boolean);
     }
-    const one = this.#entryOfSong(active.song);
+    const one = this.#entryOfSong(active.song, active.service);
     if (!one) throw Object.assign(new Error("The song playing now has no artist to keep it by."), { code: "library_nothing_playing" });
     return [one];
   }
@@ -920,7 +920,7 @@ export class MoondogApplication {
     const entries = await this.#entriesToSave({ from, songs, madeTrackId }, { signal });
     if (!entries.length) throw Object.assign(new Error("There is nothing to save."), { code: "library_nothing_playing" });
     // The window passes the cover it shows for the song playing now.
-    if (artwork && from === "now_playing" && !songs?.length && !madeTrackId && entries[0].kind === "song") entries[0].refs = { artwork_url: artwork };
+    if (artwork && from === "now_playing" && !songs?.length && !madeTrackId && entries[0].kind === "song") entries[0].refs = { ...entries[0].refs, artwork_url: artwork };
     if (!playlistId && playlistName) {
       const made = library.savePlaylist({ name: playlistName, folderId: folderId ?? null, origin: by === "moondog" ? "moondog" : "listener", entries, addedBy: by });
       return { playlist: { id: made.id, name: library.playlist(made.id).name, created: true }, added: made.added, already: made.already,

@@ -102,44 +102,51 @@ async function spotify(application, { signal }) {
 }
 
 // Moondog's own player: Apple Music songs in the window or the terminal, and the tracks Moondog made.
-const madeBy = (track) => ({ title: track.title, artists: track.generated ? ["Moondog"] : track.artist_credit ? [track.artist_credit] : [],
-  ...(track.generated && track.id ? { made_track_id: track.id } : {}) });
-function moondogPlayer(application) {
+const madeBy = (track, forLibrary) => ({ title: track.title, artists: track.generated ? ["Moondog"] : track.artist_credit ? [track.artist_credit] : [],
+  ...(track.generated && track.id ? { made_track_id: track.id } : {}),
+  ...(forLibrary && !track.generated && track.catalog_id ? { refs: { apple_music_id: track.catalog_id } } : {}) });
+function moondogPlayer(application, forLibrary) {
   const now = application.musicPreviewPlayer.nowPlaying();
   if (!now?.song?.title) return { state: "stopped" };
   const kind = !now.song.generated ? "moondog_queue" : application.streamView?.() ? "moondog_stream" : "moondog_made";
+  // Keep the whole remaining queue with the same observation as the current song.
+  const next = forLibrary === "queue" ? application.musicPreviewPlayer.remaining?.()?.slice(1) ?? now.next : now.next;
   return {
     state: now.state,
     recording: now.song.generated ? (now.song.id && `moondog:generated:${now.song.id}`) :
       (now.song.catalog_id && `apple_music:${now.song.catalog_id}`),
     player: "Moondog's own player",
-    song: madeBy(now.song),
+    song: madeBy(now.song, forLibrary),
     from: { kind, name: null, tracks_total: now.count, position: now.position },
-    next: now.next.map(madeBy),
+    next: next.map(track => madeBy(track, forLibrary)),
   };
 }
 
-async function netease(application) {
+async function netease(application, forLibrary) {
   const now = await application.neteaseNowPlaying();
   if (now.state === "stopped" || !now.song) return { state: "stopped" };
+  const project = (track) => {
+    const id = track.original_id ?? track.id;
+    return { ...songOf(track), ...(forLibrary && id ? { refs: { netease_id: String(id) } } : {}) };
+  };
   return {
     state: now.state,
     recording: now.song.id && `netease:${now.song.id}`,
     player: "NetEase Music through ncm-cli on this Mac",
-    song: songOf(now.song),
+    song: project(now.song),
     position_ms: now.position_ms ?? 0,
     from: { kind: "moondog_queue", name: null },
-    next: (now.next ?? []).map(songOf),
+    next: (now.next ?? []).map(project),
   };
 }
 
 /** Every player Moondog can read, with the playing or pending selection first. */
-export async function readListeningNow(application, { signal, onPlayingRecording } = {}) {
+export async function readListeningNow(application, { signal, onPlayingRecording, forLibrary } = {}) {
   const readers = [
-    typeof application.musicPreviewPlayer?.nowPlaying === "function" ? ["moondog", () => moondogPlayer(application)] : null,
+    typeof application.musicPreviewPlayer?.nowPlaying === "function" ? ["moondog", () => moondogPlayer(application, forLibrary)] : null,
     application.musicApp?.available ? ["apple_music", () => musicApp(application)] : null,
     application.spotifyReady() ? ["spotify", () => spotify(application, { signal })] : null,
-    application.neteaseReady() ? ["netease", () => netease(application)] : null,
+    application.neteaseReady() ? ["netease", () => netease(application, forLibrary)] : null,
   ].filter(Boolean);
   const sources = await Promise.all(readers.map(async ([service, read]) => {
     try {

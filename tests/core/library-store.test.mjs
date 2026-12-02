@@ -34,6 +34,22 @@ test("folders nest, keep one order with playlists, and give up what they held wh
   library.close();
 });
 
+test("saving a known recording enriches an older name-only entry and keeps a different take separate", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  const song = { title: "Same Night", artist: "Harbor Line" };
+  const add = entry => library.addEntries(SAVED_PLAYLIST_ID, [entry]);
+  const [id] = add(song).entry_ids;
+  const named = { ...song, refs: { apple_music_id: "200" } };
+  assert.equal(add(named).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => [row.id, row.refs]), [[id, named.refs]]);
+  const other = { ...song, refs: { apple_music_id: "300" } };
+  assert.equal(add(other).added, 1);
+  assert.equal(add(named).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => row.refs), [other.refs, named.refs]);
+  assert.equal(library.savedKeys().size, 2);
+});
+
 test("Saved is fixed, holds each song once, and keeps the made tracks it holds", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "moondog-library-"));
   try {

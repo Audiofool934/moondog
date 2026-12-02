@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
-import { createPlayerNow } from "../../src/core/listening-now.mjs";
+import { createPlayerNow, readListeningNow } from "../../src/core/listening-now.mjs";
 import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 
@@ -257,6 +257,60 @@ test("Spotify repairs a stale Library recording by its title and credited artist
   assert.deepEqual(libraryStore.playlist(id).entries[0].refs, { spotify_uri: uri(42), spotify_title: title, spotify_credit: "North" });
   assert.deepEqual(searches, ["Night signal North", "Absent North"]);
   assert.deepEqual(writes, [uri(42), uri(42), uri(37)]);
+});
+
+test("Keep preserves the playing edition and the remaining Apple queue after reopening the Library", async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), "moondog-keep-recording-"));
+  const databasePath = path.join(folder, "library.sqlite");
+  const player = ownPlayer();
+  const song = id => ({ title: "Before Dawn", artist_credit: "Harbor Line", catalog_id: id });
+  const musicCatalog = { findPreview: async ({ catalogId }) => ({ state: "resolved", track: song(catalogId ?? "100") }) };
+  const open = async () => new MoondogApplication({ libraryStore: await openLibraryStore({ databasePath }),
+    musicPreviewPlayer: player, playbackService: "apple_music", musicCatalog });
+  let app = await open();
+  t.after(async () => { app.close(); await rm(folder, { recursive: true, force: true }); });
+  player.play([song("100"), song("200"), song("300")]);
+  player.at(2);
+  const art = "https://is1-ssl.mzstatic.com/a/cover.jpg";
+  await app.saveToLibrary({ artwork: art });
+  const set = await app.saveToLibrary({ from: "queue", playlistName: "The two later takes" });
+  player.at(3);
+  assert.equal((await app.saveToLibrary()).added, 1);
+  assert.equal((await app.saveToLibrary()).already, 1);
+  // The host's ordinary now-playing result gives the model the credits without a catalog id.
+  assert.doesNotMatch(JSON.stringify(await readListeningNow(app)), /apple_music_id|catalog_id/u);
+  app.close();
+  app = await open();
+  app.avoidAllows = () => true;
+  assert.deepEqual(app.libraryStore.playlist("saved").entries.map(e => e.refs), [
+    { apple_music_id: "300" }, { artwork_url: art, apple_music_id: "200" }]);
+  assert.deepEqual(app.libraryStore.playlist("search:Before Dawn").entries.map(e => e.refs.apple_music_id), ["300", "200"]);
+  assert.equal((await app.playLibrary({ playlistId: set.playlist.id })).playing, 2);
+  assert.deepEqual(player.played.at(-1).map(track => track.catalog_id), ["200", "300"]);
+});
+
+test("Keep uses Spotify's observed URI and NetEase's recording ID for the song and its queue", async t => {
+  const song = { title: "Before Dawn", artists: ["Harbor Line"] };
+  const track = id => ({ name: song.title, artists: song.artists, uri: `spotify:track:${id}`, type: "track" });
+  const now = track("current");
+  const spotify = { currentPlayer: async () => ({ state: "available", is_playing: true, item: now }),
+    queue: async () => ({ currently_playing: now, queue: [track("next")] }) };
+  const netease = { ready: () => true, nowPlaying: async () => ({ state: "playing",
+    song: { ...song, id: "A42", original_id: "42" }, next: [{ ...song, id: "A81", original_id: "81" }] }) };
+  for (const service of ["spotify", "netease"]) {
+    const lib = await openLibraryStore({ databasePath: ":memory:" });
+    const app = new MoondogApplication({ libraryStore: lib, playbackService: service,
+      ...(service === "spotify" ? { spotifyConnection: { ready: () => true, service: spotify } } : { neteasePlayer: netease }) });
+    t.after(() => app.close());
+    await app.saveToLibrary();
+    const queue = await app.saveToLibrary({ from: "queue", playlistName: "The set" });
+    const refs = lib.playlist(queue.playlist.id).entries.map(e => e.refs);
+    assert.deepEqual(refs, service === "spotify"
+      ? ["current", "next"].map(id => ({ spotify_uri: `spotify:track:${id}`, spotify_title: song.title, spotify_credit: "Harbor Line" }))
+      : [{ netease_id: "42" }, { netease_id: "81" }]);
+    assert.deepEqual(lib.playlist("saved").entries[0].refs, refs[0]);
+    assert.doesNotMatch(JSON.stringify(await readListeningNow(app)), /spotify:track:|netease_id/u);
+  }
 });
 
 test("the library keeps what plays now and plays songs and made tracks as one queue", async () => {
