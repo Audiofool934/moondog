@@ -3202,19 +3202,23 @@ export async function runMoondogTui({
 
     const profileSeed = profileSeedForDraft(value, profileDiscoveryDraft);
     const location = libraryLocation && !profileSeed && libraryLocation.session === sessionId() ? libraryLocation : null;
-    if (location && application.libraryLocationAvailable?.(location.ref) === false) {
+    // A queued request must not replace newer words the listener is already editing.
+    const holdBack = () => {
       releaseQueue = false;
-      editor.setText(rawValue);
+      if (fromQueue && editor.getText()) messageQueue.unshift(rawValue);
+      else editor.setText(rawValue);
+      queuePaused = messageQueue.length > 0;
+    };
+    if (location && application.libraryLocationAvailable?.(location.ref) === false) {
+      holdBack();
       setFooter(`${tr("Nothing matches that.")} · /library close`, warning);
       return;
     }
     try {
       if (runtimeStatus.state !== "configured") {
-        releaseQueue = false;
-        // A queued request must not replace newer words the listener is already editing.
-        if (fromQueue && editor.getText()) messageQueue.unshift(rawValue);
-        else editor.setText(rawValue);
-        queuePaused = messageQueue.length > 0;
+        holdBack();
+        // Up brings the question back after the listener clears the editor for the hinted command.
+        editor.addToHistory(value);
         savePendingConversation();
         setFooter(offlineDraftHint(runtimeStatus, tr), warning);
         return;

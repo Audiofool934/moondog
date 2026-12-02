@@ -3377,6 +3377,16 @@ test("a Library draft survives terminal restart with the exact sleeve picked on 
   assert.deepEqual(application.conversationPending(), { draft: "@Staples\nTry one more", queued: [], libraryLocation: location });
 });
 
+test("a first offline question stays in Up recall after the listener clears the editor", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  await f.launch();
+  await f.submit("Something for a rainy walk", "Your request is still here");
+  f.terminal.send("\x15");
+  f.terminal.output = "";
+  f.terminal.send("\x1b[A");
+  await f.outputIncludes("Something for a rainy walk");
+});
+
 test("a first offline request stays editable through model setup, a new conversation and a full restart", async context => {
   const f = await createSavedConversationFixture(context, [], { configured: false });
   const { application, memoryStore, runtime, terminal } = f;
