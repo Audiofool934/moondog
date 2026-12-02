@@ -5,6 +5,7 @@ import { renderMarkdown } from "./markdown.mjs";
 import { createFirstRun } from "./first-run.mjs";
 import { createPalette } from "./palette.mjs";
 import { createPreviews } from "./previews.mjs";
+import { createPhotoDrafts } from "./photo-drafts.mjs";
 import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
 import { scratchMark } from "./mark.mjs";
 import { mountRecord } from "./record.mjs";
@@ -65,6 +66,11 @@ let port = null;
 const outbox = [];
 const send = (message) => (port ? port.postMessage(message) : outbox.push(message));
 const previews = createPreviews({ send, onChange: () => renderInspector() });
+let savedSessionRows = [];
+const photos = createPhotoDrafts({ watch: (session, kept) => send({ type: "photo-draft", session, kept }), changed: active => {
+  if (active) { renderAttachments(); renderComposer(); }
+  renderSessions();
+} });
 // The composer's send button and the player's play button are record buttons (disc.mjs), as the playlist's play button is.
 // Two grooves round a full label, as the player's record button has, at the size of the field's other marks.
 const sendDisc = discButton($("send"), { size: 30, glyph: "send", label: 0.3 });
@@ -168,6 +174,7 @@ function applyLanguage(next) {
 
 // Conversations
 function renderSessions() {
+  state.sessions = photos.rows(savedSessionRows);
   sidebar.render();
   renderTitle();
 }
@@ -384,7 +391,7 @@ function openSession(id) {
   if (state.face !== "conversation") void flip("conversation", { focus: false });
   if (id && id === state.current) return;
   // An empty new conversation is already the new conversation.
-  if (!id && !state.turns.length && !state.streaming && !input.value) { input.focus(); return; }
+  if (!id && !state.turns.length && !state.streaming && !input.value && !photos.busy) { input.focus(); return; }
   send(id ? { type: "open", id } : { type: "new" });
 }
 
@@ -1400,10 +1407,8 @@ function syncMenu() {
 // them to a model that sees, or to the vision model chosen in Settings (Auxiliary models). Large ones
 // are scaled down here first, so a phone screenshot or a camera photo stays a reasonable request.
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const IMAGE_LIMIT = 4;
 const IMAGE_SIDE = 2048;
 const IMAGE_KEEP_BYTES = 1_500_000;
-let attachments = [];
 const dataOf = (blob) => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.addEventListener("load", () => resolve(String(reader.result).split(",")[1] ?? ""), { once: true });
@@ -1431,13 +1436,10 @@ async function readImage(file) {
 }
 async function attachImages(files) {
   const images = [...files].filter((file) => IMAGE_TYPES.has(file.type));
-  for (const file of images) {
-    if (attachments.length >= IMAGE_LIMIT) { notice(t("noticeImageLimit", { count: IMAGE_LIMIT })); break; }
-    try { attachments.push(await readImage(file)); } catch { notice(t("noticeImageUnreadable")); }
-  }
-  renderAttachments();
-  renderComposer();
-  input.focus();
+  const stillHere = await photos.add(images, readImage, {
+    full: count => notice(t("noticeImageLimit", { count })), unreadable: () => notice(t("noticeImageUnreadable")),
+  });
+  if (stillHere && !settings.open && $("lightbox").hidden) input.focus();
 }
 // ── The library in the composer ──
 // What @ and the + offer: Saved, the playlists, then the folders, by the names the sidebar shows.
@@ -1530,6 +1532,7 @@ document.addEventListener("keydown", (event) => {
 }, true);
 function renderAttachments() {
   const tray = $("attachments");
+  const attachments = photos.images;
   tray.hidden = !attachments.length;
   tray.replaceChildren(...attachments.map((image, index) => {
     const item = make("div", "attachment");
@@ -1539,9 +1542,7 @@ function renderAttachments() {
     remove.append(icon("close"));
     name(remove, t("removeImage"));
     remove.addEventListener("click", () => {
-      attachments = attachments.filter((_, kept) => kept !== index);
-      renderAttachments();
-      renderComposer();
+      photos.remove(index);
       input.focus();
     });
     item.append(picture, remove);
@@ -1552,7 +1553,7 @@ function renderComposer() {
   const button = $("send");
   const streaming = Boolean(state.streaming);
   // An empty field leaves the button drawn as it is; sending nothing does nothing.
-  button.disabled = !streaming && Boolean(state.waiting && !state.ready);
+  button.disabled = !streaming && Boolean((state.waiting && !state.ready) || photos.reading);
   name(button, streaming ? t("stop") : t("send"), streaming ? shortcuts.stop : "↩");
   setIcon(button, streaming ? "stop" : "send");
   // While Moondog writes its reply, the send button's glints turn, as the record's do while music plays.
@@ -1607,13 +1608,12 @@ function clearComposer(sentLibraryDraft = false) {
   if (sentLibraryDraft) { savedDraft = ""; draftSeed = null; restoreDraftPlace(null); }
   else saveDraft();
   // The sent message's bubble keeps its own copy of each picture.
-  attachments = [];
-  renderAttachments();
+  photos.clear();
 }
 // A message's images as the core takes them, and as its bubble shows them.
-const imagesFor = (images) => (images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })),
-  attachments: images } : {});
+const imagesFor = images => images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })) } : {};
 function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false } = {}) {
+  if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
   if (!state.ready) {
@@ -1637,9 +1637,9 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
   const key = crypto.randomUUID();
   if (fromLibrary) libraryRequests.add(key);
   // While this conversation answers, the message waits above the composer; the core says so.
-  if (state.streaming) { if (images.length) queuedImages.set(key, images); }
+  photos.remember(composerSession, key, images);
   // Otherwise the words show at once; the core's start of the turn adopts them.
-  else { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
+  if (!state.streaming) { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
   send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
     ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
@@ -1649,13 +1649,11 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
 // first one first, as in the terminal. Each leaves by its mark; a click on its words, or Up in an
 // empty composer for the last one, takes it back to be changed.
 const QUEUED_LIMIT = 30;
-// The pictures of each waiting message, by its key: its bubble shows them, and they go back with it.
-const queuedImages = new Map();
 let returnedLocation = null;
-const composerEmpty = () => !input.value.trim() && !attachments.length;
+const composerEmpty = () => !input.value.trim() && !photos.busy;
 function takeBack(id) {
   input.focus();
-  if (composerEmpty()) send({ type: "unqueue", id, back: true });
+  if (composerEmpty()) send({ type: "unqueue", session: composerSession, id, back: true });
 }
 function renderQueued() {
   const list = $("queued-messages");
@@ -1670,7 +1668,7 @@ function renderQueued() {
     remove.type = "button";
     remove.append(icon("close"));
     name(remove, t("remove"));
-    remove.addEventListener("click", () => { queuedImages.delete(item.id); libraryRequests.delete(item.id); send({ type: "unqueue", id: item.id }); input.focus(); });
+    remove.addEventListener("click", () => { photos.take(composerSession, item.id); libraryRequests.delete(item.id); send({ type: "unqueue", session: composerSession, id: item.id }); input.focus(); });
     row.append(words, remove);
     return row;
   }));
@@ -1680,7 +1678,9 @@ function renderQueued() {
 // `stop` is the send button's press: while a reply runs the button stops it. Enter never stops a reply.
 function submit({ stop = true } = {}) {
   if (state.streaming && stop) { send({ type: "cancel" }); return; }
+  if (photos.reading) return;
   const text = input.value.trim();
+  const attachments = photos.images;
   if (!text && !attachments.length) return;
   // A full queue leaves the words in the composer.
   if (state.streaming && state.queued.length >= QUEUED_LIMIT) return;
@@ -2770,14 +2770,15 @@ function receive({ data }) {
     else void showDevices(data.devices ?? []);
   }
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
-  if (data.type === "library-draft-unavailable" && onScreen(data)) {
+  if (data.type === "sessions-deleted") { for (const id of data.ids) photos.forget(id); }
+  if (data.type === "library-draft-unavailable") {
+    const images = photos.take(data.session, data.key);
+    if (data.gone && data.pending) photos.restore(data.session, images);
+    if (!onScreen(data)) return;
     libraryRequests.delete(data.key);
     const turn = state.turns.find(turn => turn.pending && turn.key === data.key);
     state.turns = state.turns.filter(each => each !== turn);
-    const images = turn?.attachments ?? queuedImages.get(data.key);
-    queuedImages.delete(data.key);
     if (!input.value && data.pending) {
-      if (data.gone && images?.length && !attachments.length) { attachments = images; renderAttachments(); }
       savedDraft = input.value = data.pending.draft;
       draftSeed = data.pending.profileSeed ?? null;
       restoreDraftPlace(data.pending);
@@ -2872,7 +2873,8 @@ function receive({ data }) {
     // The core did not take this message. Put it back so the listener can send it again.
     if (data.key) libraryRequests.delete(data.key);
     const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key ? turn.key === data.key : !data.text || turn.text === data.text));
-    if ((data.code === "message_busy" || data.code === "prompt") && pending >= 0) {
+    if (data.code === "message_busy" || data.code === "prompt") photos.restore(data.session, photos.take(data.session, data.key));
+    if ((data.code === "message_busy" || data.code === "prompt") && onScreen(data) && pending >= 0) {
       const [turn] = state.turns.splice(pending, 1);
       renderConversation();
       if (!input.value.trim()) {
@@ -2881,17 +2883,12 @@ function receive({ data }) {
         saveDraft(data.profileSeed);
         renderComposer();
       }
-      // Its images go back above the composer too.
-      if (turn.attachments?.length && !attachments.length) { attachments = turn.attachments; renderAttachments(); renderComposer(); }
     }
     // A message the full queue did not take had no bubble; its words go back as well.
     else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
       input.value = data.text;
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
       saveDraft(data.profileSeed);
-      const images = queuedImages.get(data.key);
-      if (images?.length && !attachments.length) { attachments = images; renderAttachments(); }
-      queuedImages.delete(data.key);
       renderComposer();
     }
     if (data.message) console.warn(`[moondog] ${data.code}: ${data.message}`);
@@ -2913,10 +2910,9 @@ function receive({ data }) {
     firstRun.update();
   }
   if (data.type === "ready" || data.type === "sessions") {
-    state.sessions = data.sessions ?? [];
+    savedSessionRows = data.sessions ?? [];
     state.folders = data.folders ?? [];
     state.running = data.running ?? [];
-    state.current = data.current ?? state.current;
     window.moondogApp?.setBusy?.(state.running.length > 0);
     renderSessions();
     renderComposer();
@@ -2926,6 +2922,9 @@ function receive({ data }) {
     if (data.current !== composerSession) {
       const earlyText = !composerSession && input.value;
       composerSession = data.current ?? null;
+      closeImage();
+      photos.select(composerSession);
+      renderAttachments();
       returnedLocation = null;
       savedDraft = data.pending?.draft ?? "";
       draftSeed = earlyText ? null : data.pending?.profileSeed ?? null;
@@ -2971,7 +2970,7 @@ function receive({ data }) {
           renderConversation();
         }
         settings.show("model");
-      } else if (waiting.composer && input.value === waiting.original && !attachments.length) submit({ stop: false });
+      } else if (waiting.composer && input.value === waiting.original && !photos.busy) submit({ stop: false });
       else submitText(waiting.text, [], waiting.libraryRef);
     }
   }
@@ -2992,23 +2991,22 @@ function receive({ data }) {
     // conversation, and its pictures wait with it.
     const ids = new Set(state.queued.map((item) => item.id));
     const drawn = state.turns.filter((turn) => turn.pending && ids.has(turn.key));
-    for (const turn of drawn) if (turn.attachments?.length) queuedImages.set(turn.key, turn.attachments);
     if (drawn.length) { state.turns = state.turns.filter((turn) => !drawn.includes(turn)); renderConversation(); }
     renderQueued();
   }
   // A waiting message taken back: its words and pictures are the composer's again.
-  if (data.type === "unqueued" && onScreen(data)) {
+  if (data.type === "unqueued") {
+    photos.restore(data.session, photos.take(data.session, data.id));
+    if (!onScreen(data)) return;
     libraryRequests.delete(data.id);
     returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
-    const images = queuedImages.get(data.id) ?? [];
-    queuedImages.delete(data.id);
     input.value = [data.text, input.value].filter(Boolean).join("\n");
     saveDraft(data.profileSeed);
-    if (images.length && !attachments.length) { attachments = images; renderAttachments(); }
     renderComposer();
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   }
+  if (data.type === "turn" && data.state === "start" && !onScreen(data)) photos.take(data.session, data.key ?? data.queued);
   if (data.type === "turn" && onScreen(data)) {
     if (data.state === "start") {
       libraryTurn = libraryRequests.delete(data.key ?? data.queued) ? data.id : null;
@@ -3020,8 +3018,7 @@ function receive({ data }) {
       const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key && turn.key ? turn.key === data.key : turn.text === data.text));
       // The bubble keeps the images the listener attached, also on a message that waited in the queue.
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
-      const waited = queuedImages.get(data.queued);
-      queuedImages.delete(data.queued);
+      const waited = photos.take(data.session, data.key ?? data.queued);
       state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
         { role: "assistant", id: data.id, text: "", activity: [], streaming: true });
     } else {

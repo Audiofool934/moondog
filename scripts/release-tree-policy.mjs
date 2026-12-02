@@ -152,7 +152,8 @@ const forbiddenBasenames = new Set([
 // The NetEase adapter tracks each accepted queue entry in its own module.
 // The profile track chooser and saved draft share one helper.
 // The window and terminal share the Library draft location.
-export const maximumReleaseEntries = 604;
+// The desktop keeps each conversation's unsent photos in one window-local module.
+export const maximumReleaseEntries = 605;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

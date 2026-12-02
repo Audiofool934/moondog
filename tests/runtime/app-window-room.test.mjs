@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
+import { createPhotoDrafts } from "../../app/renderer/photo-drafts.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 
 const tick = async () => {
@@ -12,6 +13,42 @@ function deferred() {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test("an unsent photo belongs to its conversation through a late decode, return from the queue, and deletion", async () => {
+  const watched = [];
+  const drafts = createPhotoDrafts({ limit: 2, watch: (id, kept) => watched.push([id, kept]) });
+  const held = deferred();
+  const picture = { name: "fictional-sleeve.png", data: "fixture" };
+  const pending = drafts.add([picture], () => held.promise);
+  drafts.select("A"); // Initially pasted while the window was waiting for its first session ID.
+  assert.deepEqual(drafts.rows([]).map(row => row.id), ["A"]);
+  drafts.select("B");
+  held.resolve(picture);
+  assert.equal(await pending, false, "a background decode must not refocus the other composer");
+  assert.deepEqual(drafts.images, []);
+  drafts.select("A");
+  assert.deepEqual(drafts.images, [picture]);
+  assert.equal(drafts.rows([])[0].title, "fictional-sleeve.png");
+  assert.equal(drafts.rows([{ id: "A" }]).length, 1, "the saved sidebar row takes over from the local image-only row");
+  drafts.remember("A", "queued", drafts.images);
+  drafts.clear();
+  drafts.select("B");
+  assert.deepEqual(drafts.take("B", "queued"), []);
+  drafts.restore("A", drafts.take("A", "queued"));
+  assert.deepEqual(drafts.images, []);
+  drafts.select("A");
+  assert.deepEqual(drafts.images, [picture]);
+  const late = deferred();
+  const last = drafts.add([picture], () => late.promise);
+  drafts.remember("A", "discarded", drafts.images);
+  drafts.select("B");
+  drafts.forget("A");
+  late.resolve(picture);
+  assert.equal(await last, false);
+  assert.deepEqual(drafts.rows([]), []);
+  assert.deepEqual(drafts.take("A", "discarded"), []);
+  assert.deepEqual(watched, [["A", true], ["A", false], ["A", true], ["A", false]]);
+});
 
 function application(id) {
   return {
@@ -137,6 +174,29 @@ test("a quit that arrived while the core was starting still stops the room", asy
     harness.room,
     new Promise((_resolve, reject) => { setTimeout(() => reject(new Error("room did not stop")), 500); }),
   ]);
+});
+
+test("the room returns a stale photo request to its original window draft and reports an external deletion", async () => {
+  const base = application("A");
+  let version = 1;
+  const sessions = new Set(["A", "B"]);
+  base.memoryStore = { dataVersion: () => version, sessionExists: id => sessions.has(id) };
+  const held = gatedRuntime();
+  const harness = await openRoom({ application: base, runtime: held });
+  try {
+    await harness.post({ type: "photo-draft", session: "A", kept: true });
+    await harness.post({ type: "open", id: "B" });
+    const image = { name: "fictional-cover.png", mimeType: "image/png", data: "AAAA" };
+    await harness.post({ type: "prompt", session: "A", key: "photo-A", text: "", images: [image] });
+    assert.deepEqual(held.calls, []);
+    assert.deepEqual(harness.messages.findLast(message => message.type === "notice"), {
+      type: "notice", code: "message_busy", session: "A", key: "photo-A", text: "",
+    });
+    sessions.delete("A");
+    version += 1;
+    await harness.post({ type: "visible", visible: true });
+    assert.deepEqual(harness.messages.findLast(message => message.type === "sessions-deleted")?.ids, ["A"]);
+  } finally { await harness.stop(); }
 });
 
 test("a service chosen by the agent reaches the picker before its reply ends without rebuilding it", async () => {
@@ -670,6 +730,7 @@ test("a selection's pin, new folder and delete reach every conversation in it, a
     before = lists();
     await harness.post({ type: "delete", ids: ["B", "C"] });
     assert.deepEqual(deleted, ["B", "C"]);
+    assert.deepEqual(harness.messages.findLast(message => message.type === "sessions-deleted")?.ids, ["B", "C"]);
     assert.equal(lists(), before + 1);
 
     // One row still sends one id.

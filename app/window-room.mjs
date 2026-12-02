@@ -90,6 +90,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // Messages sent while a conversation answers wait here, by conversation, and go one at a time as each
   // reply ends, as the terminal's queue does. They last as long as the room.
   const messageQueues = new Map();
+  // Only stable session IDs cross the bridge for an unsent photo. A deletion
+  // in another client can then release the corresponding window-local draft.
+  const photoSessions = new Set();
   const queuedOf = (session) => messageQueues.get(session) ?? [];
   const setQueued = (session, items) => { if (items.length) messageQueues.set(session, items); else messageQueues.delete(session); };
   // The window gets each waiting message's words and its images' names; the room keeps the images.
@@ -155,6 +158,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const version = base.memoryStore?.dataVersion?.();
       if (version === undefined || version === seen) return;
       seen = version;
+      const deleted = [...photoSessions].filter(id => base.memoryStore?.sessionExists?.(id) === false);
+      if (deleted.length) {
+        for (const id of deleted) photoSessions.delete(id);
+        send({ type: "sessions-deleted", ids: deleted });
+      }
       if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
       showReplyElsewhere();
     } catch { /* A busy or closing store; the next look tries again. */ }
@@ -694,6 +702,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const waiting = queuedOf(session);
     if (!first && waiting.length >= QUEUE_LIMIT) {
       send({ type: "notice", code: "message_busy", text: item.text, session,
+        ...(item.images.length ? { key: item.id } : {}),
         ...(item.profileSeed ? { key: item.id, profileSeed: item.profileSeed } : {}), ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
       return false;
     }
@@ -743,7 +752,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         slot.waiting = false;
         // A message that already waited in the queue goes back to its front; the window no longer holds it.
         if (!closed && waited) enqueue(session, item, { first: true });
-        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(profileSeed ? { key: item.id, profileSeed } : {}), ...(item.libraryRef ? { key: item.id, ...location } : {}) });
+        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(images.length ? { key: item.id } : {}),
+          ...(profileSeed ? { key: item.id, profileSeed } : {}), ...(item.libraryRef ? { key: item.id, ...location } : {}) });
         return;
       }
     }
@@ -755,7 +765,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     let failed = false;
     slot.turn = { id, settled: settled.promise };
     slot.live = { id, user: text, text: "", activity: [], ...location };
-    send({ type: "turn", session, id, state: "start", text, ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
+    send({ type: "turn", session, id, state: "start", text, ...(images.length ? { key: item.id } : {}),
+      ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
     sendSessions();
     const unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
       if (event.type === "tool_execution_start") {
@@ -913,6 +924,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // the first refusal is the one the window shows.
   async function deleteSessions(ids) {
     let refusal = null;
+    const deleted = [];
     let shown = false;
     for (const id of ids) {
       const holder = slotFor(id);
@@ -930,6 +942,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
           // Every agent is answering and none holds this conversation, so the store deletes it directly.
           base.memoryStore.deleteConversation(id, { routeKey: base.memoryRouteKey });
         } else slots[0].application.deleteSavedSession(id);
+        photoSessions.delete(id);
+        deleted.push(id);
       } catch (error) {
         refusal ??= { code: /another Moondog/u.test(errorText(error)) ? "delete_open_elsewhere" : "delete_failed", message: errorText(error) };
       }
@@ -937,6 +951,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     for (const id of ids) if (!slotFor(id)) { keep(id, null); messageQueues.delete(id); }
     if (refusal) send({ type: "notice", ...refusal });
+    if (deleted.length) send({ type: "sessions-deleted", ids: deleted });
     if (shown) sendSession(current);
     sendSessions();
   }
@@ -1500,7 +1515,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     },
     prompt: async (data) => {
       const text = String(data.text ?? "");
-      if (data.session && data.session !== sessionOf(current)) return;
+      if (data.session && data.session !== sessionOf(current)) {
+        if (data.images?.length && data.key) send({ type: "notice", code: "message_busy", session: data.session, key: data.key, text });
+        return;
+      }
       const pending = (data.tasteDraft === true || data.libraryDraft === true) && data.session ? composerOf(current) : null;
       const profileSeed = pending?.draft.trim() === text ? profileSeedForDraft(text, pending.profileSeed) : null;
       if (data.libraryDraft && (!pending?.libraryLocation || pending.libraryLocation.ref !== data.libraryRef || pending.draft.trim() !== text)) {
@@ -1512,10 +1530,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       });
     },
     draft: saveDraft,
+    "photo-draft": (data) => {
+      if (data.kept === false) photoSessions.delete(data.session);
+      else if (data.kept === true && typeof data.session === "string" && (data.session === sessionOf(current) || base.memoryStore?.sessionExists?.(data.session))) {
+        photoSessions.add(data.session);
+      }
+    },
     // A waiting message leaves the queue: dropped, or taken back into the composer. One that started
     // meanwhile stays sent, and the window draws the queue as it is.
     unqueue: (data) => {
       const session = sessionOf(current);
+      if (data.session && data.session !== session) return;
       const waiting = queuedOf(session);
       const taken = waiting.find((item) => item.id === String(data.id ?? ""));
       if (taken) setQueued(session, waiting.filter((item) => item !== taken));
@@ -1848,7 +1873,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         if (data.type === "quit") return void await stop();
         await handlers[data.type]?.(data);
       } catch (error) {
-        send({ type: "notice", code: data.type, message: errorText(error) });
+        const picture = data.type === "prompt" && data.images?.length && data.session && data.key;
+        send({ type: "notice", code: data.type, message: errorText(error), ...(picture ? { session: data.session, key: data.key, text: data.text } : {}) });
       }
     });
     port.start();
