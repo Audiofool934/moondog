@@ -115,7 +115,7 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
     const context = profileTrackContext(subject.target);
     if (subject.kind === "track" && data.ask && context) {
       actions.append(button(say("tasteMore"), "button small quiet", () => {
-        onAsk(`${data.ask}\n\n${context}`, subject.target);
+        onAsk(data.ask, subject.target);
       }, `more:${subject.key}`));
     }
     if (actions.childElementCount) node.append(actions);

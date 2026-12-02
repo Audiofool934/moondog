@@ -318,7 +318,12 @@ test("a resumed Taste draft keeps exactly its chosen recording for the same loca
     { draft, queued: ["For later"], profileSeed });
 
   const second = await open(listening, subjectId);
-  assert.equal(second.listSavedSessions().find(row => row.session_id === id).turn_count, 0);
+  const listed = () => second.listSavedSessions().find(row => row.session_id === id);
+  assert.equal(listed().turn_count, 0);
+  assert.equal(listed().title, 'A "Fictional" Song · Artist & Guest');
+  first.labelSavedSession(id, { title: "The late train" });
+  assert.equal(listed().title, "The late train");
+  first.labelSavedSession(id, { title: null });
   second.resumeSession(id);
   assert.deepEqual(second.conversationPending(), { draft, queued: ["For later"], profileSeed });
   first.conversationPending({ draft, profileSeed, queued: ["Changed in the terminal"] });
@@ -331,6 +336,7 @@ test("a resumed Taste draft keeps exactly its chosen recording for the same loca
     { draft: edited, queued: ["Changed in the terminal"], profileSeed });
   first.beginConversationEntry("An earlier queued request");
   first.finishConversationEntry({ status: "completed", text: "Okay." });
+  assert.equal(listed().title, "An earlier queued request");
   assert.deepEqual(second.conversationPending(), { draft: edited, queued: ["Changed in the terminal"], profileSeed });
 
   const otherSubject = await open(others, others.localSubjectId({ create: true }));

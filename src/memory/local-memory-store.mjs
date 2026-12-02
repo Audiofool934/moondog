@@ -1048,7 +1048,7 @@ export class LocalMemoryStore {
         l.title AS label_title,
         COALESCE((SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position LIMIT 1),
           (SELECT content FROM turns WHERE session_id = s.session_id AND role = 'user' ORDER BY position LIMIT 1),
-          b.draft, '') AS first_text,
+          picked.title || ' · ' || picked.artist, b.draft, '') AS first_text,
         l.title IS NOT NULL AS custom_title, l.pinned_at, l.folder_id,
         b.parent_session_id,
         CASE WHEN b.parent_session_id IS NOT NULL AND l.title IS NULL THEN
@@ -1061,6 +1061,7 @@ export class LocalMemoryStore {
             AND (rs.started_at < s.started_at OR (rs.started_at = s.started_at AND rs.rowid <= s.rowid))) END AS lineage_number,
         COALESCE(NULLIF(b.draft, ''), (SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position DESC LIMIT 1), '') AS last_message
       FROM sessions s LEFT JOIN conversation_branches b ON b.session_id = s.session_id
+        LEFT JOIN conversation_draft_tracks picked ON picked.session_id = s.session_id
         LEFT JOIN conversation_labels l ON l.session_id = s.session_id
       WHERE s.route_key = ? AND (
         EXISTS (SELECT 1 FROM conversation_entries WHERE session_id = s.session_id) OR

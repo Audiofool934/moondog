@@ -44,7 +44,7 @@ import { buildTasteProfileModel } from "./taste-profile-model.mjs";
 import { TasteProfileView } from "./taste-profile-view.mjs";
 import { lyricTrackKey } from "../../core/lyric-profile.mjs";
 import { matchLibraryNames } from "../../core/library-names.mjs";
-import { profileSeedForDraft, profileTrackContext } from "../../core/profile-discovery-draft.mjs";
+import { draftWithProfileTrack, profileSeedForDraft } from "../../core/profile-discovery-draft.mjs";
 import { HistoryImportView } from "./history-import-view.mjs";
 import { FirstRunView, neteaseSetupCommand, playbackServiceChoices, playbackServiceName } from "./first-run-view.mjs";
 import { IMPORT_GUIDE_URLS } from "./import-guides.mjs";
@@ -1577,12 +1577,8 @@ export async function runMoondogTui({
         return;
       }
       const target = subject.target;
-      const context = profileTrackContext(target);
-      if (!context) return;
-      const previous = profileSeedForDraft(draft, profileDiscoveryDraft);
-      const text = previous
-        ? `\n${draft}\n`.replace(`\n${profileTrackContext(previous)}\n`, () => `\n${context}\n`).slice(1, -1)
-        : `${draft || tr("Find me 3 songs to go to from here, and tell me why each one.")}\n\n${context}`;
+      const text = draftWithProfileTrack(draft, profileDiscoveryDraft, target, tr("Find me 3 songs to go to from here, and tell me why each one."));
+      if (!text) return;
       profileDiscoveryDraft = target;
       libraryLocation = null;
       editor.setText(text);

@@ -18,7 +18,7 @@ import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
 import { createTaste } from "./taste.mjs";
 import { createTasteList } from "./taste-list.mjs";
-import { profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
+import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
 import { icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
@@ -340,7 +340,11 @@ function saveDraft(picked = null) {
   savedDraft = text;
 }
 // Only a track picked in Taste supplies a target. Its two visible lines can still be edited.
-function askFromTaste(text, target) {
+function askFromTaste(defaultRequest, target) {
+  const draft = input.value;
+  const text = draftWithProfileTrack(draft, draftSeed, target, defaultRequest);
+  if (!text) return;
+  const caret = input.selectionStart;
   closeTaste();
   if (state.face !== "conversation") void flip("conversation", { focus: false });
   returnedLocation = null;
@@ -348,7 +352,8 @@ function askFromTaste(text, target) {
   saveDraft(target);
   renderComposer();
   input.focus();
-  input.setSelectionRange(0, text.indexOf("\n") < 0 ? text.length : text.indexOf("\n"));
+  if (draft) input.setSelectionRange(caret, caret);
+  else input.setSelectionRange(0, defaultRequest.length);
 }
 // Another conversation can open while this one is still answering; it keeps going in the core.
 function openSession(id) {

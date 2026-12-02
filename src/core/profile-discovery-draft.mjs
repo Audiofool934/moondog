@@ -21,3 +21,15 @@ export function profileSeedForDraft(draft, target) {
   const track = cleanProfileTrack(target);
   return track && typeof draft === "string" && `\n${draft}\n`.includes(`\n${contextOf(track)}\n`) ? track : null;
 }
+
+// Keep the listener's request when they pick a track. A second pick replaces only the
+// two lines supplied by the chooser; hand-typed metadata remains part of the request.
+export function draftWithProfileTrack(draft, previous, target, defaultRequest) {
+  const context = profileTrackContext(target);
+  if (!context) return null;
+  const selected = profileSeedForDraft(draft, previous);
+  if (selected) {
+    return `\n${draft}\n`.replace(`\n${contextOf(selected)}\n`, () => `\n${context}\n`).slice(1, -1);
+  }
+  return `${draft || defaultRequest}\n\n${context}`;
+}
