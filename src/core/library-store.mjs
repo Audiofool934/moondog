@@ -155,8 +155,11 @@ function matchUnidentifiedSong(entry, namesakes, hasId) {
   const album = nameKey(entry.album);
   const candidates = namesakes.filter(other => !album || !other.album || nameKey(other.album) === album);
   const unidentified = candidates.filter(other => !recordingIds(other).length);
-  // Two identified songs need a shared recording ID. A name alone cannot link two service catalogs.
-  const pool = hasId || unidentified.length ? unidentified : candidates;
+  // Two identified songs join by a shared recording ID, or by title, artist and album when no ID of one kind
+  // (or ISRC) differs: the same song kept from two services. Two IDs of one kind are two recordings.
+  const identified = album ? candidates.filter(other => recordingIds(other).length && nameKey(other.album) === album &&
+    compatibleRecordings(entry, other)) : [];
+  const pool = hasId ? [...unidentified, ...identified] : unidentified.length ? unidentified : candidates;
   const sameAlbum = pool.filter(other => nameKey(other.album) === album);
   const matches = sameAlbum.length ? sameAlbum : pool;
   return matches.length === 1 ? matches[0] : null;

@@ -69,6 +69,24 @@ test("same-title recordings from different services need a shared ID to combine 
   assert.equal(library.collection().albums.length, 2);
 });
 
+test("one song kept from the Music app, Apple Music and NetEase is one row in Saved, and two Apple recordings stay two", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  const song = { title: "Karma Police", artist_credit: "Radiohead", album: "OK Computer" };
+  const add = refs => library.addEntries(SAVED_PLAYLIST_ID, { ...song, refs });
+  assert.equal(add({ music_app_persistent_id: "A1B2C3D4E5F60708" }).added, 1);
+  assert.equal(add({ apple_music_id: "1097862062" }).already, 1);
+  assert.equal(add({ netease_id: "123456" }).already, 1);
+  assert.equal(library.addEntries(SAVED_PLAYLIST_ID, { ...song, title: "karma police", isrc: "GBAYE9700107",
+    refs: { spotify_uri: "spotify:track:63OQupATfueTdZMWTxW03A" } }).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => [row.isrc, row.refs]), [["GBAYE9700107", {
+    music_app_persistent_id: "A1B2C3D4E5F60708", apple_music_id: "1097862062", netease_id: "123456",
+    spotify_uri: "spotify:track:63OQupATfueTdZMWTxW03A" }]]);
+  // Another Apple recording of the same title on the same album is another row.
+  assert.equal(add({ apple_music_id: "1097862999" }).added, 1);
+  assert.equal(library.playlist(SAVED_PLAYLIST_ID).entries.length, 2);
+});
+
 test("Saved is fixed, holds each song once, and keeps the made tracks it holds", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "moondog-library-"));
   try {
