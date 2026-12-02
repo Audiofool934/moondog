@@ -666,10 +666,10 @@ function formatSources(history, locale, command) {
 }
 
 /** Local command output. The TUI passes its translator; the shell CLI uses English. */
-export function formatLocalResult(command, value, tr = screenTranslator("en"), { sourcesCommand = "moondog sources" } = {}) {
+export function formatLocalResult(command, value, tr = screenTranslator("en"), { sourcesCommand = "moondog sources", locale = tr.locale } = {}) {
   switch (command) {
     case "sources":
-      return value.importSourceHistory ? formatSources(value.importSourceHistory, tr.locale, sourcesCommand)
+      return value.importSourceHistory ? formatSources(value.importSourceHistory, locale, sourcesCommand)
         : formatLocalResult("status", value, tr);
     case "status":
       return [

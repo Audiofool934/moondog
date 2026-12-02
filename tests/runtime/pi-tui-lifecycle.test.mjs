@@ -3293,6 +3293,22 @@ test("the native sources command pages without a model and rejects an invalid of
   await running;
 });
 
+for (const [locale, heading, songs] of [["ko", "Import history", "Songs in library"], ["zh-Hant", "匯入紀錄", "資料庫歌曲數"]]) {
+  test(`import history follows the ${locale} screen language`, async () => {
+    const terminal = new FakeTerminal();
+    const items = [{ kind: "collection", sourceFormat: "apple-music-library", trackCount: 3 }];
+    const application = { ...fakeApplication(), locale,
+      async runLocalCommand() { return { source: {}, profile: {}, memory: {}, importSourceHistory: { total: 1, items, offset: 0, nextOffset: null } }; } };
+    const running = runMoondogTui({ application, runtime: fakeRuntime(), terminal, signalTarget: new EventEmitter() });
+    await waitForStart(terminal);
+    terminal.send("/sources"); terminal.send("\r");
+    await waitFor(() => stripVTControlCharacters(terminal.output).includes(`${songs} 3`));
+    assert.ok(stripVTControlCharacters(terminal.output).includes(heading));
+    terminal.send("/quit"); terminal.send("\r");
+    await running;
+  });
+}
+
 for (const [key, staleResult] of [["\x1b", "resolve"], ["\x03", "reject"]]) {
   test(`local file input recovers immediately and ignores a retired ${staleResult} after ${key === "\x1b" ? "Esc" : "Ctrl+C"}`, async context => {
     const first = Promise.withResolvers(); let count = 0, staleCloses = 0;

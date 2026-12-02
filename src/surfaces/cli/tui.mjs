@@ -264,6 +264,8 @@ export async function runMoondogTui({
   }
   // Screen text follows the listener's language and switches with /language.
   const tr = liveScreenTranslator(() => application.locale);
+  // Import text follows the screen's language, so one screen is never two; Traditional Chinese keeps its own script.
+  const importLocale = () => application.locale === "zh-Hant" ? "zh-Hant" : tr.locale;
   setBrandText(tr);
   // A terminal can control the selected music service even without a local preview player.
   const previewControls = typeof previewPlayer?.subscribe === "function" &&
@@ -2137,7 +2139,7 @@ export async function runMoondogTui({
       if (typeof prepareImport !== "function") throw new Error(tr("Reading files isn't available when Moondog is started this way."));
       const onProgress = ({ stage, count, total }) => {
         if (cleanedUp || importView !== view || signal.aborted) return;
-        const labels = importHistoryStrings(application.locale);
+        const labels = importHistoryStrings(importLocale());
         if (stage === "comparing") setImportPage("working", { message: labels.comparing, cancellable: true });
         if (stage === "files" && total) setImportPage("working", { message: `${labels.filesRead} · ${tr.number(count)}/${tr.number(total)}`, cancellable: true });
       };
@@ -2175,7 +2177,7 @@ export async function runMoondogTui({
     setImportPage("working", { message: tr("Asking Spotify for your library and recent listening..."), cancellable: true });
     setFooter(tr("Reading from Spotify. Nothing is added until you say so."));
     const stages = {
-      comparing: () => importHistoryStrings(application.locale).comparing,
+      comparing: () => importHistoryStrings(importLocale()).comparing,
       saved_tracks: count => tr("Reading your Spotify library: {count} saved songs...", { count }),
       saved_albums: count => tr("Reading your Spotify library: {count} saved albums...", { count }),
       followed_artists: count => tr("Reading your Spotify library: {count} followed artists...", { count }),
@@ -2236,7 +2238,7 @@ export async function runMoondogTui({
     const onProgress = ({ stage, count, total }) => {
       if (cleanedUp || importView !== view || controller.signal.aborted) return;
       if (stage === "comparing") {
-        setImportPage("working", { message: importHistoryStrings(application.locale).comparing, cancellable: true });
+        setImportPage("working", { message: importHistoryStrings(importLocale()).comparing, cancellable: true });
         return;
       }
       const message = stage === "loved"
@@ -2361,7 +2363,7 @@ export async function runMoondogTui({
         preview.kind === "library" ? tr("## Your Apple Music library is in") : preview.kind === "collection" ? tr("## Your collection is in")
           : preview.library ? tr("## Your Spotify is in") : tr("## Your history is in"),
         [view?.previewSource(preview)[0] ?? preview.sourceLabel, preview.fileName].filter(Boolean).join(" · "),
-        formatImportReceipt(preview, receipt, tr, application.locale),
+        formatImportReceipt(preview, receipt, tr, importLocale()),
         tr("Everything from before is still here, including your choices. `/import` adds another source any time."),
       ].join("\n\n"));
       setImportPage("working", { message: tr("Saved. Reading it...") });
@@ -2453,7 +2455,7 @@ export async function runMoondogTui({
       importReturnHome = homeVisible;
       homeFocused = false;
       importView = new HistoryImportView({
-        tui, getTheme, getText: () => tr, getLocale: () => application.locale,
+        tui, getTheme, getText: () => tr, getLocale: importLocale,
         getRows: () => Math.max(1, terminal.rows - 2 - (terminal.rows >= 20 ? 2 : 1)),
         profileReady: application.profileServicesReady?.() ?? false,
         onAction: (action) => {
@@ -3095,12 +3097,12 @@ export async function runMoondogTui({
     if (command === "sources") {
       const offset = Number(args[0] ?? 0);
       if (args.length > 1 || (args.length && !/^\d+$/u.test(args[0])) || !Number.isSafeInteger(offset)) {
-        throw new Error(importHistoryStrings(tr.locale).usage);
+        throw new Error(importHistoryStrings(importLocale()).usage);
       }
       options = { offset };
     }
     const result = await application.runLocalCommand(command, runtimeStatus, options);
-    addMoondogMessage(formatLocalResult(command, result, tr, { sourcesCommand: "/sources" }));
+    addMoondogMessage(formatLocalResult(command, result, tr, { sourcesCommand: "/sources", locale: importLocale() }));
     setFooter(tr("Ready."));
   };
 
