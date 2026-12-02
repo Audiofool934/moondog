@@ -79,6 +79,7 @@ function input() {
         { evidence_kind: "top_track_ranked", label: "Fictional Hit", artist_credit: "Newcomer", rank: 3, period: "the last six months" },
       ],
       listener_preferences: [{ label: "Artist 2", entity_type: "artist", stance: "like", correction_id: "private-choice" }],
+      listener_avoids: [{ label: "Import only", entity_type: "artist", evidence_id: "private-import" }],
     },
   } });
 }
@@ -101,6 +102,7 @@ test("the dossier shows leaders, recent movement, curated interests beyond liste
   assert.deepEqual(dossier.spotify_top.tracks.map(({ label, artist_credit }) => [label, artist_credit]), [["Fictional Hit", "Newcomer"]]);
   assert.ok(value.evidence.has(dossier.spotify_top.artists[0].ref));
   assert.equal(dossier.explicit_choices[0].label, "Artist 2");
+  assert.deepEqual(dossier.explicit_choices.map(choice => [choice.stance, choice.from_import === true]), [["like", false], ["avoid", true]]);
   assert.match(dossier.sections.history_artists.ordering, /duration/u);
   assert.doesNotMatch(JSON.stringify(dossier), /private-|track_ref_id|evidence_id|correction_id/u);
 });
@@ -111,7 +113,9 @@ test("only the listener's records become choices, and every finding cites known 
   const finding = { kind: "hypothesis", statement: "A fictional reading.", scope: "Lifetime listening.",
     uncertainty: "A fixture.", supporting_refs: [ref], contradicting_refs: [] };
   const profile = compileListenerProfile(value, { summary: "A fictional summary.", insights: [finding] });
-  assert.deepEqual(profile.claims.map(claim => claim.kind), ["hypothesis", "listener_assertion"]);
+  assert.deepEqual(profile.claims.map(claim => [claim.kind, claim.stance]), [
+    ["hypothesis", undefined], ["observation", "avoid"], ["listener_assertion", "like"],
+  ]);
   assert.deepEqual(profile.highlight_claim_ids, [profile.claims[0].claim_id]);
   assert.throws(() => compileListenerProfile(value, { summary: "Empty.", insights: [] }), /one to twelve/u);
   assert.throws(() => compileListenerProfile(value, { summary: "Invented.", insights: [{ ...finding, kind: "listener_assertion" }] }), /Only the listener/u);

@@ -165,6 +165,10 @@ export function modelEvidence(entry, offset = 0, limit = 12) {
     "yearly_plays", "activation", "trajectory",
   ]);
   const data = Object.fromEntries(Object.entries(entry.data).filter(([key]) => fields.has(key)));
+  if (LISTENER_SECTIONS.has(entry.section)) {
+    data.stance = entry.section === "listener_avoids" ? "avoid" : "like";
+    if (!entry.data.correction_id) data.from_import = true;
+  }
   if (data.top_artist) data.top_artist = Object.fromEntries(Object.entries(data.top_artist)
     .filter(([key]) => ["name", "play_count", "listening_minutes"].includes(key)));
   const continuations = {};
@@ -179,6 +183,12 @@ export function modelEvidence(entry, offset = 0, limit = 12) {
 }
 
 const artistKey = value => typeof value === "string" ? value.normalize("NFKC").trim().toLocaleLowerCase() : null;
+
+// Keep both stances in a bounded sample. Either one can use space the other does not need.
+function sampleChoices(likes, avoids, limit) {
+  const shownLikes = likes.slice(0, Math.max(Math.floor(limit / 2), limit - avoids.length));
+  return [...shownLikes, ...avoids.slice(0, limit - shownLikes.length)];
+}
 
 /**
  * A compact, deterministic view of the complete evidence for one synthesis
@@ -276,7 +286,7 @@ export function listenerProfileDossier(input) {
       tracks: spotifyTop("top_track_ranked", 25),
     },
     provider_signals: provider.slice(0, 50).map(row),
-    explicit_choices: [...rows("listener_preferences"), ...rows("listener_avoids")].slice(0, 100).map(row),
+    explicit_choices: sampleChoices(rows("listener_preferences"), rows("listener_avoids"), 100).map(row),
     ...(rows("moondog_suggestions").length ? { played_from_moondog: {
       note: "Plays Moondog itself queued or played. They are not in any ranking above and are not taste. adopted means the listener played the song again later on their own.",
       plays: input.manifest.context.moondog_started_events_excluded ?? null,
@@ -316,7 +326,8 @@ export function smallContextProfileDossier(dossier) {
       .filter(key => dossier[key].length).map(key => [key, dossier[key].slice(0, 1)])),
     ...(dossier.spotify_top.artists.length || dossier.spotify_top.tracks.length ? { spotify_top: { ...dossier.spotify_top,
       artists: dossier.spotify_top.artists.slice(0, 3), tracks: dossier.spotify_top.tracks.slice(0, 1) } } : {}),
-    explicit_choices: dossier.explicit_choices,
+    explicit_choices: sampleChoices(dossier.explicit_choices.filter(row => row.stance === "like"),
+      dossier.explicit_choices.filter(row => row.stance === "avoid"), 6),
     ...(dossier.played_from_moondog ? { played_from_moondog: { ...dossier.played_from_moondog,
       examples: dossier.played_from_moondog.examples.slice(0, 1) } } : {}),
   };

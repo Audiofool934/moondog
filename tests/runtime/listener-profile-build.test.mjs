@@ -666,10 +666,18 @@ test("the Pi runtime writes with the dossier and checks in a fresh session throu
   assert.equal(runtime.activeAgent, null);
 });
 
-test("an 8K profile keeps its leader, finds an omitted track and leaves room to write and check", async t => {
+test("an 8K profile with many Likes keeps its Avoid, finds omitted evidence and leaves room to write and check", async t => {
   const state = await fixture(t);
+  for (let index = 0; index < 105; index++) {
+    state.store.recordListenerCorrection({ subjectId, entityType: "artist", label: `Workshop Group ${index}`, stance: "like" });
+  }
+  state.store.recordListenerCorrection({ subjectId, entityType: "track", label: "Paper Boats", artistCredit: "River Hall", stance: "avoid" });
   const { input } = state.application.getProfileBuildContext();
   const full = listenerProfileDossier(input);
+  const includesAvoid = dossier => dossier.explicit_choices.some(choice =>
+    choice.stance === "avoid" && choice.label === "Paper Boats" && choice.artist_credit === "River Hall");
+  assert.equal(full.explicit_choices.length, 100);
+  assert.ok(includesAvoid(full));
   const leader = full.lifetime_artists[0];
   const faux = fauxProvider({ models: [{ id: "fictional-8k", contextWindow: 8192, maxTokens: 8192 }] });
   const models = createModels();
@@ -682,6 +690,9 @@ test("an 8K profile keeps its leader, finds an omitted track and leaves room to 
   faux.setResponses([context => {
     const value = user(context);
     assert.equal(value.dossier.sections.history_tracks, 141);
+    assert.equal(value.dossier.sections.listener_preferences, 105);
+    assert.ok(value.dossier.explicit_choices.some(choice => choice.stance === "like"));
+    assert.ok(includesAvoid(value.dossier));
     assert.equal(value.dossier.context.recent_window_ends_at, input.manifest.context.reference_date);
     assert.equal(value.dossier.lifetime_artists[0].ref, leader.ref);
     assert.deepEqual(value.dossier.lifetime_artists[0].yearly_plays, leader.yearly_plays);
@@ -705,6 +716,7 @@ test("an 8K profile keeps its leader, finds an omitted track and leaves room to 
     });
   }, context => {
     const { candidate, dossier } = user(context);
+    assert.ok(includesAvoid(dossier));
     assert.equal(dossier.context.recent_window_ends_at, input.manifest.context.reference_date);
     assert.ok(available(context) >= 512);
     assert.equal(candidate.insights[1].supporting_refs[0], tail);
@@ -714,6 +726,7 @@ test("an 8K profile keeps its leader, finds an omitted track and leaves room to 
   const result = await runListenerProfileCommand({ application: state.application, args: ["build"],
     runtimeFactory: async () => runtime, output: { write() {} } });
   assert.equal(result.revision.verification.state, "passed");
+  assert.equal(result.revision.listener_choices.total, 106);
   assert.equal(faux.getPendingResponseCount(), 0);
 
   const tooSmall = new ProfileBuildRuntime({ models, model: { ...model, contextWindow: 4096 }, provider: "faux", modelId: model.id });
