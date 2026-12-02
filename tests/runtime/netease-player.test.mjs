@@ -569,6 +569,111 @@ async function outcomeFixture(t, run = (daemon, args) => daemon.run(args)) {
   return { app, player, daemon, records, songs, rows, hear, store, subjectId };
 }
 
+test("Pi reports a refused first recording and attributes only its accepted successors", async t => {
+  const attempts = [];
+  const { app, player, songs: [first, second, third], rows, hear } = await outcomeFixture(t, (cli, args) => {
+    if (args[0] === "play") {
+      attempts.push(args[3]);
+      if (args[3] === queueSongs[0].id) return { success: false, message: "当前歌曲暂无版权" };
+    }
+    return cli.run(args);
+  });
+  const faux = fauxProvider(), models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const songs = [first, second, third].map(song => ({ title: song.title, artist: song.artists[0] }));
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_netease_play", {
+    songs: [...songs, { title: "Missing recording", artist: "Missing artist" }], user_intent: "Pick a short set.",
+  })], { stopReason: "toolUse" }), context => {
+    const receipt = JSON.parse(context.messages.at(-1).content[0].text);
+    assert.equal(receipt.result, "playing");
+    assert.deepEqual(receipt.songs.map(song => song.title), [second.title, third.title]);
+    assert.deepEqual(receipt.unplayable.map(song => song.title), [first.title]);
+    assert.deepEqual(receipt.not_found.map(song => song.title), ["Missing recording"]);
+    return fauxAssistantMessage([fauxText(`Playing ${receipt.songs[0].title}. NetEase could not play ${receipt.unplayable[0].title}.`)]);
+  }]);
+  assert.match((await runtime.prompt("Choose a short set for me.")).text, /Playing Paper Current\. NetEase could not play Slipway/u);
+  assert.deepEqual(attempts, [first.id, second.id]);
+  assert.deepEqual((await player.nowPlaying()).next.map(song => song.id), [third.id]);
+  const refused = await app.playNetease({ items: [first] });
+  assert.deepEqual([refused.mode, refused.songs, refused.unplayable.map(song => song.title)], ["none", [], [first.title]]);
+  assert.deepEqual((await player.nowPlaying()).next.map(song => song.id), [third.id]);
+  await hear(3);
+  assert.equal((await app.controlSelectedPlayback("skip")).state, "skipped");
+  assert.deepEqual(rows(), [[second.title, "skipped", 3000], [third.title, null, null]]);
+});
+
+for (const transition of ["natural end", "Next"]) {
+  test(`a ${transition} passes a newly refused queue entry without recording it as heard`, async t => {
+    const attempts = [];
+    const { app, player, songs: [first, denied, last], rows, hear } = await outcomeFixture(t, (cli, args) => {
+      if (args[0] === "play") {
+        attempts.push(args[3]);
+        if (args[3] === queueSongs[1].id) return { success: false, message: "This track is not available in your region." };
+      }
+      return cli.run(args);
+    });
+    assert.deepEqual((await app.playNetease({ items: [first, denied, last] })).songs.map(song => song.id), [first.id, denied.id, last.id]);
+    const natural = transition === "natural end";
+    await hear(natural ? 18 : 3);
+    if (!natural) assert.equal((await app.controlSelectedPlayback("skip")).state, "skipped");
+    assert.deepEqual(attempts, [first.id, denied.id, last.id]);
+    assert.equal((await player.nowPlaying()).song.id, last.id);
+    assert.deepEqual(rows(), [[first.title, natural ? "completed" : "skipped", natural ? 18000 : 3000],
+      [denied.title, null, null], [last.title, null, null]]);
+  });
+}
+
+test("a rate limit at the natural end waits for a new request", async t => {
+  const attempts = [];
+  const { app, songs, hear } = await outcomeFixture(t, (cli, args) => {
+    if (args[0] === "play") {
+      attempts.push(args[3]);
+      if (args[3] === queueSongs[1].id) return { code: 429, message: "请求总量超限" };
+    }
+    return cli.run(args);
+  });
+  await app.playNetease({ items: songs });
+  await hear(24);
+  assert.deepEqual(attempts, [songs[0].id, songs[1].id]);
+});
+
+test("a rate limit, uncertain start, or changed player keeps the next recording from starting", async t => {
+  for (const [kind, code] of [["limit", "netease_rate_limited"], ["outage", "netease_failed"], ["unknown", "netease_not_started"],
+    ["external", "netease_transport_changed"], ["stop", "netease_transport_changed"]]) {
+    const cli = fakeCli({ search: queueSongs });
+    const attempts = [];
+    const read = Promise.withResolvers(), release = Promise.withResolvers();
+    let waiting = true;
+    const player = createNeteasePlayer({ wait: async () => {}, run: async args => {
+      if (args[0] === "play") {
+        attempts.push(args[3]);
+        if (kind === "limit") return { code: 429, message: "This track is unavailable" };
+        if (kind === "outage") return { code: 503, message: "This track is unavailable" };
+        if (kind === "unknown") return {};
+        cli.player.song = kind === "external" ? queueSongs[2] : null;
+        cli.player.status = kind === "external" ? "playing" : "stopped";
+        return { success: false, message: "当前歌曲暂无版权" };
+      }
+      if (kind === "stop" && args[0] === "state" && waiting) { waiting = false; read.resolve(); await release.promise; }
+      return cli.run(args);
+    } });
+    try {
+      const [first, second] = await player.search({ query: "fictional songs" });
+      const refused = assert.rejects(player.play({ items: [first, second] }), { code });
+      if (kind === "stop") {
+        await read.promise;
+        const stopped = player.stop();
+        release.resolve();
+        await stopped;
+      }
+      await refused;
+      assert.deepEqual(attempts, [first.id]);
+      if (kind === "external") assert.equal((await player.nowPlaying()).song.title, queueSongs[2].name);
+    } finally { release.resolve(); await player.stop(); }
+  }
+});
+
 test("an unheard request leaves out a completed host pick but can play a saved or queued-only song", async t => {
   const { app, daemon, songs: [first, second, third], rows, hear, store, subjectId } = await outcomeFixture(t);
   const capturedAt = "2026-07-10T11:00:00.000Z";
@@ -779,6 +884,7 @@ test("an early Next to a duplicate requires the new occurrence to start before r
   await hear(3);
   keepOldPosition = true;
   await assert.rejects(app.controlNetease({ action: "next" }), { code: "netease_not_started" });
+  await assert.rejects(app.controlNetease({ action: "next" }), /Nothing is queued/u);
   assert.deepEqual(rows(), [[song.title, "skipped", 3000], [song.title, null, null], [song.title, null, null]]);
 });
 

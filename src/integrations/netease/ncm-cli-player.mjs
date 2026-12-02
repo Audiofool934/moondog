@@ -106,11 +106,19 @@ function cliRunner({ environment }) {
   };
 }
 
-function checked(result, what) {
+// These replies explicitly reject a recording. A network error or a silent daemon cannot establish that.
+const recordingRefusal = /^(?:暂无版权|没有版权|无版权)[。！!]?$/u;
+const namedRecordingRefusal = /(?:歌曲|单曲|曲目)(?:暂无版权|没有版权|无版权|已下架)|\b(?:this|the) (?:song|track|recording) is (?:unavailable|not (?:available|playable))\b/iu;
+
+function checked(result, what, { playingSong = false } = {}) {
   const message = String(result?.message ?? "").trim();
   if (result?.success === false || (result?.code !== undefined && result.code !== 200)) {
     if (/请求总量超限/u.test(message)) throw failure("netease_rate_limited", "NetEase says today's request limit is used up (请求总量超限). Stop and tell the listener.");
-    if (/登录|login|token|授权/iu.test(message)) throw failure("netease_signed_out", `NetEase is not signed in (${message}). The listener can run: ncm-cli login`);
+    if (result?.code === 429) throw failure("netease_rate_limited", "NetEase is limiting requests. Try again later.");
+    if (result?.code === 401 || /登录|login|token|授权/iu.test(message)) throw failure("netease_signed_out", `NetEase is not signed in (${message}). The listener can run: ncm-cli login`);
+    if (playingSong && !(result?.code >= 500) && (recordingRefusal.test(message) || namedRecordingRefusal.test(message))) {
+      throw failure("netease_song_unavailable", `NetEase could not ${what}: ${message}`);
+    }
     throw failure("netease_failed", `NetEase could not ${what}${message ? `: ${message}` : "."}`);
   }
   return result;
@@ -283,7 +291,9 @@ export function createNeteasePlayer({
       const ended = now.status !== "playing" && !parked && Number.isFinite(duration) && duration > 0 &&
         last.position >= duration - keepAliveMs / 1000 - 1.5;
       if (ended && index + 1 < queue.length) {
-        await playAt(index + 1, false).catch(() => {});
+        const owner = active;
+        try { await playForward(index + 1, false); }
+        catch { if (active === owner) last = null; } // A service error needs a new request, not a retry on every poll.
         return;
       }
       if (now.status === "playing" && isSong(now, queue[index]?.song)) last = { position: Number(now.position) || 0, duration: Number(now.duration) };
@@ -322,9 +332,10 @@ export function createNeteasePlayer({
     if (!entry) throw failure("netease_failed", "That song is no longer queued.");
     const song = entry.song;
     const attempt = ++playAttempt;
+    let awaitingStart = false;
     ++readRevision;
     starting = true;
-    const notStarted = () => failure("netease_not_started", `NetEase did not start ${song.title}. It may not be playable here, most often for copyright.`);
+    const notStarted = () => failure("netease_not_started", `NetEase did not confirm that ${song.title} started.`);
     const checkTarget = () => { if (attempt !== playAttempt || queue[position] !== entry) throw notStarted(); };
     try {
       let repeatPosition = null;
@@ -342,8 +353,13 @@ export function createNeteasePlayer({
           repeatPosition = before.position;
         }
       }
-      checked(await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id], beforeDispatch), `play ${song.title}`);
+      const result = await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id], () => {
+        checkTarget();
+        beforeDispatch?.(entry);
+      });
       checkTarget();
+      checked(result, `play ${song.title}`, { playingSong: true });
+      awaitingStart = true;
       index = -1;
       last = null;
       active = null;
@@ -374,7 +390,44 @@ export function createNeteasePlayer({
         await wait(START_POLL_MS);
       }
       throw notStarted();
-    } finally { if (attempt === playAttempt) starting = false; }
+    } finally {
+      if (attempt === playAttempt) {
+        starting = false;
+        if (awaitingStart && !active && queue[position] === entry) {
+          previous?.discard();
+          queue = [];
+          letGo();
+        }
+      }
+    }
+  }
+
+  // A refused recording never started. Move past it only while this set still owns the next action.
+  async function playForward(position, explicit = true, { currentState, beforeDispatch, onUnavailable } = {}) {
+    const selected = queue, owner = active;
+    while (selected[position]) {
+      const entry = selected[position];
+      const start = playAt(position, explicit, { currentState, beforeDispatch });
+      const attempt = playAttempt;
+      try {
+        await start;
+        return true;
+      } catch (error) {
+        if (error.code !== "netease_song_unavailable" || attempt !== playAttempt || queue !== selected ||
+          selected[position] !== entry || active !== owner) throw error;
+      }
+      entry.discard();
+      selected.splice(position, 1);
+      ++readRevision;
+      onUnavailable?.(entry.song);
+      if (!selected[position]) return false;
+      currentState = checked(await run(["state"]), "read what is playing").state;
+      const idle = currentState?.status === "stopped" && !titleOf(currentState);
+      if (queue !== selected || attempt !== playAttempt || active !== owner || (!idle && !isSong(currentState, owner?.song))) {
+        throw failure("netease_transport_changed", "NetEase playback changed before the next song could start.");
+      }
+    }
+    return false;
   }
 
   const player = {
@@ -471,16 +524,24 @@ export function createNeteasePlayer({
           entries = accepted.map(({ song }) => new NeteaseQueueOccurrence(song, keepAliveMs));
           if (entries.length) {
             const oldQueue = queue, oldIndex = index;
-            queue = loaded ? [...queue, ...entries] : entries;
+            const replacement = loaded ? [...queue, ...entries] : [...entries];
+            queue = replacement;
             if (!loaded) {
-              try { await playAt(0, true, { beforeDispatch: () => signal.throwIfAborted() }); }
-              catch (error) {
-                // A refused play command left the previous occurrence playing.
-                if (queue === entries && active && active === oldQueue[oldIndex]) { queue = oldQueue; index = oldIndex; }
-                throw error;
+              let refused = 0;
+              try {
+                await playForward(0, true, { beforeDispatch: () => signal.throwIfAborted(),
+                  onUnavailable: song => { refused++; unplayable.push({ title: song.title, artists: song.artists }); } });
+                entries = entries.slice(refused);
+                accepted = accepted.slice(refused);
+              } finally {
+                // A refusal left the old queue playing. An unconfirmed start has no owned next action.
+                if (queue === replacement && (!active || active === oldQueue[oldIndex])) {
+                  queue = active ? oldQueue : [];
+                  index = active ? oldIndex : -1;
+                }
               }
             }
-            outcome = loaded ? "queued" : "playing";
+            if (entries.length) outcome = loaded ? "queued" : "playing";
           }
         } else {
           if (!startIfIdle) outcome = "not_playing";
@@ -517,7 +578,7 @@ export function createNeteasePlayer({
     async next({ beforePlay } = {}) {
       if (index + 1 >= queue.length) throw failure("netease_failed", "Nothing is queued after this song.");
       await beforePlay?.();
-      await playAt(index + 1);
+      if (!await playForward(index + 1)) throw failure("netease_song_unavailable", "No playable song remains in this queue.");
     },
     // The terminal controls only a song this adapter loaded. The state callback runs
     // only while the same queue and position still own that read.
@@ -531,8 +592,8 @@ export function createNeteasePlayer({
         // A queued CLI command can delay this write long enough for the daemon to change.
         if (running) { busy = true; return; }
         const next = queue[index + 1];
-        const verify = () => {
-          if (!isSelected() || active !== owner || queue[index] !== owner || (command === "skip" && queue[index + 1] !== next)) {
+        const verify = (target = next) => {
+          if (!isSelected() || active !== owner || queue[index] !== owner || (command === "skip" && queue[index + 1] !== target)) {
             throw failure("netease_transport_changed", "The selected queue changed.");
           }
         };
@@ -541,8 +602,7 @@ export function createNeteasePlayer({
           result = "stopped";
         } else if (command === "skip" && now.status === "playing") {
           if (!next) { result = "no_next"; return; }
-          await playAt(index + 1, true, { currentState: now, beforeDispatch: verify });
-          result = "skipped";
+          result = await playForward(index + 1, true, { currentState: now, beforeDispatch: verify }) ? "skipped" : "no_next";
         }
       };
       await state(act);
