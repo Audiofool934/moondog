@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeListening, readListeningNow } from "../../src/core/listening-now.mjs";
+import { activeListening, readListeningNow, requestsCurrentReplay } from "../../src/core/listening-now.mjs";
 
 const song = { title: "S", artists: ["A"] };
+
+test("only a positive request to hear this recording again can identify a listener replay", () => {
+  for (const request of ["Play that song again.", "Please replay this one.", "I'd like to hear it once more.",
+    "再放一遍这首歌", "請把這首歌再放一遍", "その曲をもう一度かけて", "그 노래를 다시 틀어 줘",
+    "Pon esa canción de nuevo.", "Toque essa música de novo.", "Rejoue cette chanson.", "Spiel das Lied noch einmal.", "Rimetti questa canzone."]) {
+    assert.equal(requestsCurrentReplay(request), true, request);
+  }
+  for (const request of ["Don't play that song again.", "If I ask, play it again.", "Play another version of it.",
+    "She said ‘play it again’.", "I replayed it.", "Play that artist again.", "More like this.", "不要再放这首歌"]) {
+    assert.equal(requestsCurrentReplay(request), false, request);
+  }
+});
 
 test("a player that plays wins over a paused one, then the chosen service, then Apple Music, Spotify, NetEase", () => {
   const apple = { service: "apple_music", state: "playing", song };

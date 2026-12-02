@@ -421,6 +421,10 @@ test("a made track's plays come back as outcomes, and the agent sees them before
 
   const recorded = [];
   const room = player();
+  room.nowPlaying = () => {
+    const current = room.played.at(-1);
+    return current ? { state: "playing", song: { ...current, generated: true }, position: 1, count: 1, next: [] } : null;
+  };
   const app = new MoondogApplication({ importsRoot: "/private/moondog-synthetic-missing-source", localGenerator: again, musicPreviewPlayer: room,
     playbackService: "apple_music", domainServices: domainServices(recorded) });
   await again.check();
@@ -450,6 +454,24 @@ test("a made track's plays come back as outcomes, and the agent sees them before
   assert.deepEqual(recorded.map((entry) => [entry.providerTrackId, entry.title]), [[`moondog:generated:${second.id}`, "Low tide"]]);
   const lowTide = again.recentTracks().find((track) => track.id === second.id);
   assert.deepEqual([lowTide.outcomes.asked_for_again, lowTide.outcomes.replayed_by_moondog, lowTide.last_outcome], [0, 1, "skipped"]);
+
+  // The listener can also ask to hear the current track without repeating its title.
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_listening_now", {})], { stopReason: "toolUse" }),
+    context => {
+      const now = JSON.parse(toolResult(context, "moondog_listening_now").content[0].text);
+      assert.equal(now.sources[0].song.title, "Low tide");
+      return fauxAssistantMessage([fauxToolCall("moondog_play_made_track", { id: second.id })], { stopReason: "toolUse" });
+    },
+    context => {
+      const receipt = JSON.parse(toolResult(context, "moondog_play_made_track").content[0].text);
+      assert.deepEqual([receipt.track.id, receipt.chosen_by], [second.id, "listener"]);
+      return fauxAssistantMessage([fauxText("Playing it again.")]);
+    },
+  ]);
+  assert.equal((await runtime.prompt("Play that song again.")).status, "completed");
+  const replayed = again.recentTracks().find(track => track.id === second.id).outcomes;
+  assert.deepEqual([replayed.asked_for_again, replayed.replayed_by_moondog, recorded.length], [1, 1, 1]);
 
   // A replay of the track already playing starts it over; that is not a skip.
   again.observe(playing(second.id));

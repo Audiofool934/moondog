@@ -1353,6 +1353,7 @@ If the read is 28 days old, the agent uses the stored plays until Spotify suppli
 When the host sees a Spotify ranking, its full reply stays in the conversation, while memory keeps your words and a short receipt.
 The stored plays leave out songs Moondog chose and started for you, and show their count apart; a song you named yourself still counts as yours.
 A song counts as named when one of your last three messages names its title together with one of its artists, as in “play Pink Moon by Nick Drake” or “放周杰伦的晴天”, or puts the title in quotes, as in ‘play "Pink Moon"’ or “放《晴天》”.
+If you say “play that song again”, Moondog counts it as your choice when it can match the recording playing now to the one it restarts.
 A title alone, as in “play Pink Moon”, does not count, because an open request shares words with titles, such as “a rainy day”; such a song counts as Moondog's pick.
 Spotify's ranking cannot leave them out, so it also counts the songs Moondog played or queued.
 Moondog uses the saved reading for enduring taste and dated evidence for recent listening.

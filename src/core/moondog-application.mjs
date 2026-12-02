@@ -19,7 +19,7 @@ import {
 } from "./capability-catalog.mjs";
 import { recoverArtistReleasesWithCrossCatalogIdentity } from "../integrations/cross-catalog-artist-identity.mjs";
 import { webProviderName } from "../integrations/web/web-result.mjs";
-import { musicAppSource, readListeningNow } from "./listening-now.mjs";
+import { musicAppSource, readListeningNow, requestsCurrentReplay } from "./listening-now.mjs";
 import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
 import { matchLibraryNames } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
@@ -673,10 +673,10 @@ export class MoondogApplication {
     return tracks.length ? tracks : null;
   }
 
-  // Plays a track Moondog made again. A track the listener named in their own words is their pick:
-  // it stays out of the ledger and counts as their replay. Otherwise it is Moondog's pick again.
+  // Plays a made track again. The listener can name it or ask to repeat the recording playing now.
   async playMadeTrack({ id } = {}, { request = null, signal } = {}) {
     if (!this.madeTracksReady()) throw Object.assign(new Error("Local generation is not ready. The listener can turn it on in Settings or with /generation."), { code: "generation_not_ready" });
+    const replay = this.pendingPlaylistPromptTransaction?.replay;
     const receipt = await this.localGenerator.receipt(id);
     if (!receipt) throw Object.assign(new Error("There is no track Moondog made with that id on this Mac."), { code: "made_track_not_found" });
     const file = await this.localGenerator.trackFile(id);
@@ -695,9 +695,10 @@ export class MoondogApplication {
     if (endedStream) this.localGenerator.discard?.();
     this.localGenerator.restart?.(id);
     this.musicPreviewPlayer.playGenerated({ id, title, seconds: receipt.audio?.duration_seconds, file });
-    if (!named) this.#noteGeneratedPlay({ id, title });
-    await this.localGenerator.recordReplay?.(id, named ? "listener" : "moondog");
-    return { state: "playing", track: { id, title, seconds: receipt.audio?.duration_seconds ?? null }, chosen_by: named ? "listener" : "moondog" };
+    const chosenBy = named || this.#takeRequestedReplay(replay, `moondog:generated:${id}`) ? "listener" : "moondog";
+    if (chosenBy === "moondog") this.#noteGeneratedPlay({ id, title });
+    await this.localGenerator.recordReplay?.(id, chosenBy);
+    return { state: "playing", track: { id, title, seconds: receipt.audio?.duration_seconds ?? null }, chosen_by: chosenBy };
   }
 
   // The listener's library: their playlists and the songs and made tracks they kept, side by side.
@@ -1369,7 +1370,7 @@ export class MoondogApplication {
       const observer = this.#appleOutcomeObserver(song.track);
       if (!await this.#appendCatalogTrack(observer?.track ?? song.track)) return { state: "not_playing" };
       const ids = this.#noteSuggestions("apple_music", [{ action: "apple_music.queue.up_next", providerTrackId: song.track.catalog_id ? `apple_music:${song.track.catalog_id}` : null,
-        ...(observer ? { requestedAt: observer.requestedAt } : {}), isrc: song.track.isrc, title: song.title, artistCredit: song.track.artist_credit }], Boolean(observer));
+        ...(observer ? { requestedAt: observer.requestedAt } : {}), isrc: song.track.isrc, title: song.title, artistCredit: song.track.artist_credit }], { includeIds: Boolean(observer) });
       observer?.bind(ids?.[0]);
       return { state: "queued" };
     }
@@ -1622,6 +1623,7 @@ export class MoondogApplication {
     const player = this.requireNetease();
     this.requireListenerAvoids();
     const known = startIfIdle ? this.#unheardFilter() : null;
+    const replay = startIfIdle ? this.pendingPlaylistPromptTransaction?.replay : null;
     const requestedAt = new Date(this.spotifyContextClock()).toISOString();
     const selection = new AbortController();
     const active = signal ? AbortSignal.any([signal, selection.signal]) : selection.signal;
@@ -1642,7 +1644,7 @@ export class MoondogApplication {
       const slots = this.#mixSlots(songs.map(neteaseRecording));
       const tracks = songs.map((song, index) => ({ action: receipt.mode === "queued" ? "netease.queue" : "netease.play",
         providerTrackId: song.id ? `netease:${song.id}` : null, title: song.title, artists: song.artists, mixSlot: slots[index], requestedAt }));
-      const ids = this.#noteSuggestions("netease", tracks, true);
+      const ids = this.#noteSuggestions("netease", tracks, { includeIds: true, replay });
       try {
         player.bindSuggestionOutcomes?.(receipt, tracks.map((track, index) => this.#songOutcomeCallback("netease", ids?.[index], track.providerTrackId)));
       } catch { /* The player has already accepted these songs. */ }
@@ -1714,7 +1716,15 @@ export class MoondogApplication {
 
   // What the listener plays right now on any of them, and what it plays from (src/core/listening-now.mjs).
   listeningNow({ signal } = {}) {
-    return readListeningNow(this, { signal });
+    const turn = this.pendingPlaylistPromptTransaction;
+    if (!turn || turn.replayed || !requestsCurrentReplay(turn.userText)) return readListeningNow(this, { signal });
+    // A later read, including an idle one, replaces the earlier observation. An old response
+    // finishing late cannot change another read or prompt. Spotify's URI stays with the host.
+    const observed = {};
+    turn.replay = observed;
+    return readListeningNow(this, { signal, onPlayingRecording: (service, recording) => {
+      observed.id = service === "spotify" ? this.spotifyKnownItems.get(recording)?.uri : recording;
+    } });
   }
 
   // Pauses, resumes or skips the Music app on this Mac, and says what it plays afterwards. Closed,
@@ -1961,6 +1971,7 @@ export class MoondogApplication {
   }
 
   async #playMusicPreview({ tracks, album, excludeArtists, mode }, player, signal, release) {
+    const replay = this.pendingPlaylistPromptTransaction?.replay;
     if (player.checkWholeSongs) await player.checkWholeSongs({ signal });
     signal.throwIfAborted();
     const allowCatalogOnly = player.wholeSongs?.() === true;
@@ -2058,7 +2069,7 @@ export class MoondogApplication {
       ids = this.#noteSuggestions("apple_music", found.played.map((track, index) => ({ action: result === "queued" ? "apple_music.queue" : whole ? "apple_music.play" : "apple_music.preview",
         providerTrackId: track.catalog_id ? `apple_music:${track.catalog_id}` : null, isrc: track.isrc, title: track.title,
         ...(observers.has(track) ? { requestedAt: observers.get(track).requestedAt } : {}),
-        artistCredit: track.artist_credit, mixSlot: slots[index] })), observers.size > 0);
+        artistCredit: track.artist_credit, mixSlot: slots[index] })), { includeIds: observers.size > 0, replay });
     }
     if (observers.size) {
       found.played.forEach((track, index) => observers.get(track)?.bind(ids?.[index]));
@@ -3151,6 +3162,7 @@ export class MoondogApplication {
     const transaction = this.pendingPlaylistPromptTransaction;
     // An album started at one song plays that song: it counts as the same selection as
     // the song alone, and its target names the song, not the album.
+    const replay = transaction?.replay;
     const songs = parameters.uris ?? (parameters.offsetUri ? [parameters.offsetUri] : null);
     const context = parameters.offsetUri ? null : parameters.contextUri ?? null;
     const selectionKey = deviceId => songs || context ? JSON.stringify([songs, context,
@@ -3196,7 +3208,7 @@ export class MoondogApplication {
     }).then(receipt => {
       const result = { ...receipt, ...(songs?.length ? { track_count: songs.length } : {}), ...(targets.length ? { targets } : {}) };
       if (receipt.state === "accepted" && attempt) this.#noteSuggestions("spotify", played.map(track => ({
-        action: "play", requestedAt: new Date(attempt.observedAt).toISOString(), ...track })));
+        action: "play", requestedAt: new Date(attempt.observedAt).toISOString(), ...track })), { replay });
       if (key && transaction && receipt.state === "accepted") {
         transaction.lastAcceptedPlaybackSelection = key;
         transaction.lastAcceptedPlaybackReceipt = { ...structuredClone(result), deviceId: attempt?.parameters.deviceId };
@@ -3530,8 +3542,8 @@ export class MoondogApplication {
   // that cannot be written never undoes the playback. On every path, song by song, a song or
   // album the listener named in this turn or the two before it is their own choice and stays
   // out of the ledger, and the songs Moondog added around it stay Moondog's.
-  #noteSuggestions(service, tracks, includeIds = false) {
-    const entries = this.#withoutListenerNamed(tracks).slice(0, 50);
+  #noteSuggestions(service, tracks, { includeIds = false, replay } = {}) {
+    const entries = this.#withoutListenerNamed(tracks, replay).slice(0, 50);
     if (!entries.length || typeof this.domainServices?.recordMoondogSuggestions !== "function") return;
     const requestedAt = new Date(this.spotifyContextClock()).toISOString();
     const slots = entries.some((track) => track.mixSlot === undefined)
@@ -3564,8 +3576,9 @@ export class MoondogApplication {
   }
 
   // An album row goes with the song it started at: named song or named album, it is the listener's.
-  #withoutListenerNamed(tracks) {
-    const named = (track) => this.#listenerNamed(track.title ?? track.release, creditedArtists(track));
+  #withoutListenerNamed(tracks, replay) {
+    const repeated = replay && tracks.find(track => this.#takeRequestedReplay(replay, track.providerTrackId));
+    const named = (track) => track === repeated || this.#listenerNamed(track.title ?? track.release, creditedArtists(track));
     const songs = tracks.filter((track) => track.title);
     if (songs.some(named)) return songs.filter((track) => !named(track));
     return tracks.filter((track) => track.title || !named(track));
@@ -3575,6 +3588,14 @@ export class MoondogApplication {
   #listenerNamed(title, artists) {
     return typeof title === "string" &&
       (this.pendingPlaylistPromptTransaction?.listenerTexts ?? []).some((text) => textNamesSong(text, title, artists));
+  }
+
+  // A replay request accounts for one accepted occurrence of the recording the host actually found playing.
+  #takeRequestedReplay(replay, id) {
+    const turn = this.pendingPlaylistPromptTransaction;
+    if (!id || replay?.id !== id || turn?.replay !== replay || turn.replayed) return false;
+    turn.replayed = true;
+    return true;
   }
 
   // Which candidates Moondog suggested in earlier sessions, so the model can vary its picks.
@@ -4704,6 +4725,7 @@ export class MoondogApplication {
     let skippedKnown = 0;
     let stopped = null;
     let skippedUncertain = 0;
+    const replay = this.pendingPlaylistPromptTransaction?.replay;
     for (const [uri, attemptedAt] of this.recentUncertainQueueUris) {
       if (Date.now() - attemptedAt > 15 * 60_000) this.recentUncertainQueueUris.delete(uri);
     }
@@ -4800,7 +4822,7 @@ export class MoondogApplication {
     this.#noteSuggestions("spotify", accepted.map(({ track, uri, requestedAt }, index) => ({
       action: uri === startedUri ? "play" : ledgerAction, providerTrackId: uri, isrc: track.isrc, requestedAt,
       title: track.title, artists: track.artists, artistCredit: track.artist_credit, mixSlot: slots[index],
-    })));
+    })), { replay });
     const mix = mixCounts(slots);
     const verification = acceptedUris.length && !signal?.aborted ? await this.#verifyQueued(acceptedUris, { signal }) : null;
     return { provider: "spotify", ok: !["unknown", "failed"].includes(state), effect: "write_external", action: "playback.queue.add",

@@ -72,6 +72,8 @@ Moondog keeps a ledger of what it started, written only from accepted receipts.
 A song is Moondog's only when Moondog chose it.
 A song the listener named in their current message or the two before it is their own choice, and it never enters the ledger.
 Named means that one message names the title together with one of the song's credited artists ("play Pink Moon by Nick Drake", "放周杰伦的晴天"), or puts the title in quotes, including 「」, 『』 and 《》.
+When the listener says "play that song again", the host can identify their choice by reading the playing recording in that turn and matching its ID to the accepted replay.
+If the host made that track, the replay adds one to the number of times the listener asked for it again.
 The rule applies song by song on every service and every path, queue batches included, so the songs a listener dictated stay theirs and Moondog's fill-ins stay Moondog's.
 A mood word that happens to be a title ("a rainy day", "home", "安静") names nothing.
 Saving a playlist keeps its songs in suggestion history.

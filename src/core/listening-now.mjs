@@ -3,7 +3,30 @@
 // or NetEase through ncm-cli, with the playlist, album or queue it plays from.
 // A playing source comes first. In silence, prefer the song just requested over an older paused one.
 // For equal states, prefer Moondog's own player, then the listener's chosen service.
+import { appleMusicSongId } from "../integrations/apple-music/song-id.mjs";
+import { foldedWords } from "./track-title.mjs";
+
 export const LISTENING_ORDER = Object.freeze(["moondog", "apple_music", "spotify", "netease"]);
+
+// Only a complete request to replay this recording. A condition, negation or request for another
+// version leaves the choice with the host. These words alone never identify the recording.
+const currentSong = "(?:it|(?:this|that|the same)(?: (?:one|song|track|recording))?)";
+const again = "(?:again|one more time|once more)";
+const replayRequests = [
+  new RegExp(`^(?:please )?(?:(?:can|could|would) you (?:please )?)?(?:play ${currentSong} ${again}|(?:replay|repeat|restart) ${currentSong}|(?:let me|i want to|i d like to|can i) hear ${currentSong} ${again})(?: please)?$`, "u"),
+  /^(?:请|請)?(?:再(?:放|播|播放|听|聽)(?:一遍|一次)?[这這那]首(?:歌|曲)?(?:一遍|一次)?|(?:把)?[这這那]首(?:歌|曲)?再(?:放|播|播放|听|聽)(?:一遍|一次)?)吧?$/u,
+  /^(?:この曲|その曲|これ|それ)をもう一(?:度|回)(?:かけて|流して|再生して)(?:ください)?$/u,
+  /^(?:이|그) (?:곡|노래)(?:을|를)? (?:다시|한 번 더) (?:틀어|들려) ?(?:줘|주세요)$/u,
+  /^(?:vuelve a (?:poner|reproducir) (?:esta|esa) cancion|(?:ponla|ponlo|pon (?:esta|esa) cancion) (?:otra vez|de nuevo))(?: por favor)?$/u,
+  /^(?:toque|toca) (?:essa|esta) (?:musica|faixa) (?:de novo|outra vez)(?: por favor)?$/u,
+  /^(?:rejoue (?:ce morceau|cette chanson)|remets (?:ce morceau|cette chanson|la))$/u,
+  /^(?:spiel|spiele) (?:das|das lied|diesen song|dieses lied) (?:nochmal|noch einmal)(?: bitte)?$/u,
+  /^(?:rimetti|risuona) (?:questa|quella) canzone(?: per favore)?$/u,
+];
+export function requestsCurrentReplay(text) {
+  const words = foldedWords(text);
+  return replayRequests.some(pattern => pattern.test(words));
+}
 
 export function activeListening(sources, chosen) {
   const order = [...new Set(["moondog", chosen, ...LISTENING_ORDER])];
@@ -66,6 +89,7 @@ async function spotify(application, { signal }) {
           : null;
   return {
     state: player.is_playing === true ? "playing" : "paused",
+    recording: player.item.track_ref_id,
     player: player.device?.name ? `Spotify on ${player.device.name}` : "Spotify",
     ...(player.device ? { device: { name: player.device.name ?? null, type: player.device.type ?? null } } : {}),
     song: songOf(player.item),
@@ -86,6 +110,8 @@ function moondogPlayer(application) {
   const kind = !now.song.generated ? "moondog_queue" : application.streamView?.() ? "moondog_stream" : "moondog_made";
   return {
     state: now.state,
+    recording: now.song.generated ? (now.song.id && `moondog:generated:${now.song.id}`) :
+      (now.song.catalog_id && `apple_music:${now.song.catalog_id}`),
     player: "Moondog's own player",
     song: madeBy(now.song),
     from: { kind, name: null, tracks_total: now.count, position: now.position },
@@ -98,6 +124,7 @@ async function netease(application) {
   if (now.state === "stopped" || !now.song) return { state: "stopped" };
   return {
     state: now.state,
+    recording: now.song.id && `netease:${now.song.id}`,
     player: "NetEase Music through ncm-cli on this Mac",
     song: songOf(now.song),
     position_ms: now.position_ms ?? 0,
@@ -107,7 +134,7 @@ async function netease(application) {
 }
 
 /** Every player Moondog can read, with the playing or pending selection first. */
-export async function readListeningNow(application, { signal } = {}) {
+export async function readListeningNow(application, { signal, onPlayingRecording } = {}) {
   const readers = [
     typeof application.musicPreviewPlayer?.nowPlaying === "function" ? ["moondog", () => moondogPlayer(application)] : null,
     application.musicApp?.available ? ["apple_music", () => musicApp(application)] : null,
@@ -123,18 +150,21 @@ export async function readListeningNow(application, { signal } = {}) {
     }
   }));
   const active = activeListening(sources, application.playbackService);
-  return { active: active?.service ?? null, sources: active ? [active, ...sources.filter((source) => source !== active)] : sources };
+  if (active?.state === "playing" && active.recording) onPlayingRecording?.(active.service, active.recording);
+  const ordered = active ? [active, ...sources.filter((source) => source !== active)] : sources;
+  return { active: active?.service ?? null, sources: ordered.map(({ recording, ...source }) => source) };
 }
 
 // What Moondog's own player plays: the queue it was sent last, and where in it the player's own
 // events put it. The window and the terminal players keep one each, so the agent can read the songs
 // it played or queued, and the tracks it made, as it reads the Music app or Spotify.
 
-const entry = (track) => ({
-  title: String(track?.title ?? "").trim(),
-  artist_credit: String(track?.artist_credit ?? "").trim(),
-  ...(track?.generated === true ? { generated: true, ...(typeof track.id === "string" && track.id ? { id: track.id } : {}) } : {}),
-});
+const entry = (track) => {
+  const song = { title: String(track?.title ?? "").trim(), artist_credit: String(track?.artist_credit ?? "").trim() };
+  if (track?.generated === true) return { ...song, generated: true, ...(typeof track.id === "string" && track.id ? { id: track.id } : {}) };
+  const id = appleMusicSongId(track);
+  return id ? { ...song, catalog_id: id } : song;
+};
 
 export function createPlayerNow() {
   // null, or { tracks, index, state } where state is "loading", "playing" or "paused".
