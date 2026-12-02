@@ -35,6 +35,25 @@ function fixture(options = {}) {
 
 function screen(view, width = 80) { return view.render(width).map(stripVTControlCharacters).join("\n"); }
 
+test("a Spotify archive with a follow and no plays describes collection evidence", () => {
+  const { view } = fixture();
+  view.setState({ page: "preview", preview: { kind: "history", source: "spotify-account", fileName: "Account Data.zip",
+    tracks: 0, listeningEvents: 0, eventsWithPlayedMs: 0, profileEvidence: 1 } });
+  const content = view.pageContent().paragraphs.join("\n");
+  assert.match(content, /Collection entries read 1/u);
+  assert.match(content, /This shows what you keep, so no plays will be added\./u);
+  assert.doesNotMatch(content, /Listening time is known for every play|0 plays|0 tracks|No dates in this file/u);
+});
+
+test("a Takeout library does not acquire a source date from the day its file was opened", () => {
+  const { view } = fixture();
+  const data = { kind: "collection", tracks: 3, listeningEvents: 0, capturedAt: "2026-09-15T08:00:00Z" };
+  view.setState({ page: "preview", preview: { ...data, source: "youtube-music", fileName: "Library.csv" } });
+  assert.doesNotMatch(view.pageContent().paragraphs.join("\n"), /As of|2026-09-15/u);
+  view.setState({ page: "preview", preview: { ...data, source: "qq_music" } });
+  assert.match(view.pageContent().paragraphs.join("\n"), /Source read 2026-09-15 \(UTC\)/u);
+});
+
 test("import actions remain host-owned and the profile shortcut follows readiness", () => {
   const { view, actions } = fixture();
   assert.doesNotMatch(screen(view), /View my profile/u);

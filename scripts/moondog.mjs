@@ -20,6 +20,7 @@ import { createModelSettings } from "../src/runtime/pi/model-settings.mjs";
 import { createToolTrace } from "../src/runtime/pi/tool-trace.mjs";
 import { watchRuntimeSettings, writePiRuntimeSelection } from "../src/runtime/pi/runtime-settings.mjs";
 import {
+  collectionCoverageLines,
   formatLocalResult,
   formatDemoResult,
   formatMemoryReflection,
@@ -389,11 +390,16 @@ async function openImportHelp(destination) {
 }
 
 function tasteCoverage(profile) {
+  const coverage = profile.coverage ?? {};
   return {
-    effective_listening_events:
-      profile.coverage?.effective_listening_events ?? null,
-    listening_hours: profile.coverage?.listening_hours ?? null,
-    distinct_tracks: profile.coverage?.listening_tracks ?? null,
+    effective_listening_events: coverage.effective_listening_events ?? null,
+    listening_hours: coverage.effective_listening_events === 0 || coverage.events_with_played_duration === 0
+      ? null : coverage.listening_hours ?? null,
+    distinct_tracks: coverage.listening_tracks ?? null,
+    ...(coverage.tracks_observed > 0 ? { apple_library_tracks: coverage.tracks_observed } : {}),
+    ...(coverage.collection_tracks > 0 ? { collection_tracks: coverage.collection_tracks } : {}),
+    ...(coverage.collection_sources?.length ? { collection_sources: coverage.collection_sources } : {}),
+    ...(coverage.profile_evidence_records > 0 ? { profile_evidence_records: coverage.profile_evidence_records } : {}),
   };
 }
 
@@ -427,12 +433,24 @@ async function emitTasteprintArtifact(
   if (json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
+    const { effective_listening_events: plays, distinct_tracks: tracks, listening_hours: hours } = result.coverage;
+    const collections = collectionCoverageLines(profile.coverage);
+    const counts = [];
+    if (plays > 0) {
+      counts.push(`${plays.toLocaleString("en-US")} ${plays === 1 ? "play" : "plays"}`);
+      if (hours !== null) {
+        const amount = hours === 0 && profile.coverage?.events_with_played_duration > 0 ? "<0.1" : hours.toLocaleString("en-US");
+        counts.push(`${amount} ${hours === 1 ? "hour" : "hours"}`);
+      }
+      if (tracks !== null) counts.push(`${tracks.toLocaleString("en-US")} ${tracks === 1 ? "track" : "tracks"}`);
+    }
     const lines = [
       format === "card"
         ? "Your recap card is ready."
-        : "Your listening report is ready.",
+        : plays === 0 && collections.length ? "Your collection report is ready." : "Your listening report is ready.",
       `Saved to ${artifact.path}`,
-      `Read from ${(result.coverage.effective_listening_events ?? 0).toLocaleString("en-US")} plays, ${(result.coverage.listening_hours ?? 0).toLocaleString("en-US")} hours, ${(result.coverage.distinct_tracks ?? 0).toLocaleString("en-US")} tracks.`,
+      ...(counts.length ? [`Read from ${counts.join(", ")}.`] : []),
+      ...collections,
     ];
     if (source?.persistent_import === false) {
       lines.push(

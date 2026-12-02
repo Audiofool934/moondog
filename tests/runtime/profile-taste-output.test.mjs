@@ -16,6 +16,41 @@ test("music imports retain platform labels and do not display missing duration o
   assert.doesNotMatch(output, /0 min|How you listen|unknown|skip/u);
 });
 
+test("taste shows an Apple library snapshot separately from dated listening", () => {
+  const profile = {
+    coverage: { tracks_observed: 3, loved_or_favorited: 1, effective_listening_events: 0, listening_hours: 0, listening_tracks: 0 },
+    source: { kind: "provider_library_snapshot", captured_at: "2026-08-24T21:37:31-07:00" },
+    familiarity: [{ label: "Synthetic Alpha", play_count: 99 }],
+  };
+  const library = formatLocalResult("taste", profile);
+  assert.match(library, /- Apple Music library: 3 tracks · 1 loved\n- Library as of 2026-08-25/u);
+  assert.match(library, /A library shows what you keep, not every play/u);
+  assert.doesNotMatch(library, /0 plays|0 h|0 tracks|99 plays|on repeat/u);
+
+  const mixed = formatLocalResult("taste", { ...profile,
+    coverage: { ...profile.coverage, effective_listening_events: 1, events_with_played_duration: 1, listening_tracks: 1 },
+    listening_source: { listening_range: { earliest: "2024-01-01T03:00:00Z", latest: "2024-01-01T03:00:00Z" } },
+  });
+  assert.match(mixed, /- 1 play · <0\.1 h · 1 track\n- 2024-01-01 to 2024-01-01\n- Apple Music library: 3 tracks · 1 loved\n- Library as of 2026-08-25/u);
+  assert.match(mixed, /Plays show attention, not love/u);
+
+  const legacy = formatLocalResult("taste", { coverage: { listening_hours: 0, effective_listening_events: 1 } });
+  assert.match(legacy, /- 1 play · 0 h\n/u);
+});
+
+test("taste labels saved songs, playlist entries and non-track collections without inventing a listening total", () => {
+  const coverage = { effective_listening_events: 0, listening_hours: 0, listening_tracks: 0 };
+  const collections = formatLocalResult("taste", { coverage: { ...coverage, collection_tracks: 2, saved_tracks: 1, playlist_memberships: 2,
+    collection_sources: [{ label: "YouTube Music", tracks: 1 }, { label: "QQ\nMusic", tracks: 2 }] } });
+  assert.match(collections, /2 songs across 2 services\n- YouTube Music: 1 track\n- QQ Music: 2 tracks\n- 1 saved track\n- 2 songs on your playlists/u);
+  assert.doesNotMatch(collections, /0 plays|0 h|0 tracks|Apple Music|Library as of/u);
+  const follows = formatLocalResult("taste", { coverage: { ...coverage, collection_sources: [
+    { label: "Spotify", tracks: 0, saved_albums: 1, followed_artists: 2 },
+  ] } });
+  assert.match(follows, /- Spotify: 1 saved album · 2 followed artists/u);
+  assert.doesNotMatch(follows, /0 plays|0 tracks|0 h/u);
+});
+
 test("taste output makes behavioral evidence readable without provider prose", () => {
   const evidenceId = "11111111-2222-4333-8444-555555555555";
   const output = formatLocalResult("taste", {

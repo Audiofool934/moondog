@@ -569,6 +569,9 @@ The accepted envelope and identity boundary follow ListenBrainz's official [JSON
 Choose `/import > Apple Music > Quick start with library XML`.
 In Music on Mac, use **File > Library > Export Library**, save the XML somewhere easy to find, then choose that file in Moondog.
 After preview and confirmation, Moondog saves the library snapshot, rebuilds its local profile and opens Profile immediately.
+For a library-only import, Taste reports the number of tracks in the collection.
+A play count in the XML describes that track's history in Apple Music.
+Moondog needs dated listening records to report a listening span.
 The direct `/import "/path/to/Library.xml"` shortcut also works.
 
 For older detailed activity, choose **Apple Music > Past listening history guide**.

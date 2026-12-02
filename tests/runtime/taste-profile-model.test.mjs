@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { screenTranslator } from "../../src/i18n/index.mjs";
 import { createAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
+import { mergeSpotifyAccountProfile, projectSpotifyAccountDataProfile } from "../../src/integrations/spotify/account-data-profile.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { buildTasteProfileModel } from "../../src/surfaces/cli/taste-profile-model.mjs";
@@ -17,9 +20,35 @@ test("collection-only profile reports useful coverage and preserves the actual p
     curated_preferences: { playlist_anchors: [{ label: "Song", artist_credit: "Artist", source_label: "QQ Music", evidence_id: evidence(1) }] },
   });
   const text = JSON.stringify(model);
-  assert.match(text, /QQ Music: 1 song/u);
+  assert.match(text, /QQ Music: 1 track/u);
   assert.match(text, /On your QQ Music playlists/u);
   assert.doesNotMatch(text, /Spotify|0 plays/u);
+});
+
+test("a followed artist is the first profile fact after importing an archive with no played tracks", async (t) => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const archive = { subjectId, capturedAt: "2026-08-01T12:00:00.000Z", archiveSha256: "a".repeat(64), archiveSizeBytes: 340 };
+  const history = projectSpotifyAccountDataHistory({ ...archive, memberNames: ["StreamingHistory_music_0.json"], records: [] });
+  const library = projectSpotifyAccountDataProfile({ ...archive, documents: {
+    "YourLibrary.json": { tracks: [], albums: [], artists: [{ name: "Juniper Static", uri: "spotify:artist:1234567890123456789012" }] },
+  } });
+  store.ingestImport(mergeSpotifyAccountProfile(history, library));
+  const services = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const profile = await services.getProfileSummary({ maxItems: 10 });
+  const model = buildTasteProfileModel(profile);
+  const artist = model.subjects.find(subject => subject.label === "Juniper Static");
+  assert.deepEqual(artist?.detailLines, ["Followed on Spotify"]);
+  assert.equal(model.summaryLines[0], "Spotify: 1 followed artist");
+  assert.doesNotMatch(model.summaryLines.join(" "), /0 plays|0 h|0 tracks/u);
+});
+
+test("a short timed session shows a localized upper bound on rounded listening hours", () => {
+  const coverage = { effective_listening_events: 1, listening_hours: 0, listening_tracks: 1 };
+  const measured = { coverage: { ...coverage, events_with_played_duration: 1 } };
+  assert.equal(buildTasteProfileModel(measured).summaryLines[0], "1 play · <0.1 h · 1 track");
+  assert.match(buildTasteProfileModel(measured, screenTranslator("pt")).summaryLines[0], /<0,1 h/u);
+  assert.equal(buildTasteProfileModel({ coverage }).summaryLines[0], "1 play · 0 h · 1 track");
 });
 
 test("taste review merges structured identities and retains every evidence source", () => {

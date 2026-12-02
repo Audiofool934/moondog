@@ -77,6 +77,16 @@ function scriptedRuntime(investigate = async session => (session.phase === "chec
   return async () => ({ publicStatus: () => modelStatus, investigate, abort() {} });
 }
 
+test("a saved reading from an Apple collection names the library that supplied its evidence", async () => {
+  const coverage = { effective_listening_events: 0, apple_library_tracks: 3, apple_aggregate_plays: 99 };
+  const application = { getListenerProfile: () => ({ state: "current", sequence: 1, built_at: "2026-09-01T10:00:00Z",
+    coverage: { coverage }, verification: { state: "passed" }, summary: "Three tracks in the library.", claims: [], total_claims: 0 }) };
+  let rendered = "";
+  await runListenerProfileCommand({ application, args: ["saved"], output: { write(text) { rendered += text; } } });
+  assert.match(rendered, /Built 2026-09-01 · Apple Music library: 3 tracks · checked/u);
+  assert.doesNotMatch(rendered, /from 0 plays|99 plays/u);
+});
+
 test("a first build keeps mixed-source play counts, observed skips and saved-only interests distinct", async t => {
   const capturedAt = "2026-11-30T00:00:00.000Z";
   const timed = projectSpotifyExtendedStreamingHistory({

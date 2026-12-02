@@ -1,4 +1,4 @@
-import { sanitizeTerminalText } from "./format-output.mjs";
+import { collectionCoverageLines, sanitizeTerminalText } from "./format-output.mjs";
 import { N_, screenTranslator } from "../../i18n/index.mjs";
 
 export const savedProfileActions = new Set(["build", "saved", "explain"]);
@@ -10,13 +10,15 @@ function builtLine(value, tr) {
   const concerns = value.verification?.state === "flagged" ? value.verification.checks.at(-1).issues.length : 0;
   const check = value.verification?.state === "revised" ? tr("checked and revised once")
     : concerns ? tr.n(concerns, "checked; one concern remains", "checked; {count} concerns remain") : tr("checked");
-  const built = [
-    tr("Built {date}", { date: value.built_at.slice(0, 10) }),
-    ...(Number.isInteger(coverage.effective_listening_events) ? [tr.n(coverage.effective_listening_events, "from {count} play", "from {count} plays")] : []),
-  ].join(" ");
+  const built = tr("Built {date}", { date: value.built_at.slice(0, 10) });
+  const plays = coverage.effective_listening_events;
+  if (!Number.isSafeInteger(plays) || plays < 1) {
+    const collections = collectionCoverageLines({ ...coverage, tracks_observed: coverage.apple_library_tracks }, tr);
+    return [built, ...collections, check].join(" · ");
+  }
   const span = coverage.earliest_played_at && coverage.latest_played_at
     ? `, ${tr("{first} to {last}", { first: coverage.earliest_played_at.slice(0, 10), last: coverage.latest_played_at.slice(0, 10) })}` : "";
-  return `${built}${span} · ${check}`;
+  return `${built} ${tr.n(plays, "from {count} play", "from {count} plays")}${span} · ${check}`;
 }
 
 function formatSaved(value, prefix, allFindings = false, tr) {

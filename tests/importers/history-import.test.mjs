@@ -206,6 +206,7 @@ test("Apple XML preview retains the exact snapshot, merges with existing history
   const profile = await services.getProfileSummary({ maxItems: 10 });
   assert.ok(profile.coverage.tracks_observed > 0);
   assert.equal(profile.coverage.effective_listening_events, 52);
+  assert.equal(profile.coverage.events_with_played_duration, 52);
   assert.equal(store.localSubjectId(), subjectId);
   const checkedAt = "2026-09-21T19:00:00.000Z";
   t.mock.timers.setTime(Date.parse(checkedAt));
@@ -220,6 +221,28 @@ test("Apple XML preview retains the exact snapshot, merges with existing history
   }]);
   assert.equal((await readdir(environment.MOONDOG_APPLE_IMPORTS_ROOT, { withFileTypes: true })).filter(entry => entry.isDirectory()).length, 1);
   assert.equal(await readFile(file, "utf8"), "replaced after preview");
+});
+
+test("a saved Apple library export reports collection coverage in the shell and JSON receipts", async t => {
+  const { root } = await fixture(t);
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "state"), MOONDOG_CONFIG_HOME: path.join(root, "config"),
+    MOONDOG_APPLE_IMPORTS_ROOT: path.join(root, "imports"), MOONDOG_APPLE_PROJECTION_PATH: path.join(root, "projection", "apple.sqlite"),
+    MOONDOG_SYSTEM_MUSIC: "off" };
+  const filePath = fileURLToPath(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url));
+  const prepared = await prepareHistoryImport({ filePath, subjectId, capturedAt, provider: "apple" });
+  await persistAppleLibraryImport(prepared.bundle, { environment });
+  await refreshAppleLibraryImport({ environment });
+  const cli = fileURLToPath(new URL("../../scripts/moondog.mjs", import.meta.url));
+  const run = args => exec(process.execPath, [cli, "taste", ...args], { cwd: root, env: { ...process.env, ...environment } });
+  const full = await run(["--html", "--output", path.join(root, "report.html")]);
+  assert.match(full.stdout, /Your collection report is ready\./u);
+  assert.match(full.stdout, /Apple Music library: 3 tracks/u);
+  assert.doesNotMatch(full.stdout, /0 plays|0 hours|0 tracks/u);
+  const card = await run(["--card", "--json", "--output", path.join(root, "card.html")]);
+  const { coverage } = JSON.parse(card.stdout);
+  assert.equal(coverage.apple_library_tracks, 3);
+  assert.equal(coverage.effective_listening_events, 0);
+  assert.equal(coverage.listening_hours, null);
 });
 
 test("sources after restart shows each Spotify Quick confirmation once and excludes automatic sync", async (t) => {

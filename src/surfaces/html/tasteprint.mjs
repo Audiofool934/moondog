@@ -1,4 +1,5 @@
 import { recentListeningPeriod } from "../cli/taste-period.mjs";
+import { musicProviderLabel } from "../../profile/music-providers.mjs";
 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/gu;
 const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/gu;
@@ -839,6 +840,9 @@ export function createTasteprintView(
     throw new TypeError("Tasteprint generatedAt must be an ISO timestamp.");
   }
   const coverage = isPlainObject(profile.coverage) ? profile.coverage : {};
+  const metrics = collectionMetrics(coverage);
+  const appleExportDate = metrics.length && coverage.tracks_observed > 0 && profile.source?.kind === "provider_library_snapshot"
+    ? dateValue(profile.source.captured_at) : null;
   const behavior = isPlainObject(profile.listening_behavior)
     ? profile.listening_behavior
     : {};
@@ -878,6 +882,10 @@ export function createTasteprintView(
       network_requests: "none",
     },
     profile_version: cleanText(profile.profile_version, 80) || "unknown",
+    ...(metrics.length ? { collection: {
+      metrics,
+      apple_export_day: appleExportDate ? new Date(appleExportDate).toISOString().slice(0, 10) : null,
+    } } : {}),
     coverage: compactObject({
       effective_listening_events: optionalNumber(
         coverage.effective_listening_events,
@@ -1184,9 +1192,11 @@ export function createTasteprintView(
       highlights: list(provider.highlights, 6, highlight),
       metrics: list(provider.metrics, 10, metric),
     },
-    limitations: list(profile.limitations, 8, (item) => cleanText(item, 500)).filter(
-      Boolean,
-    ),
+    limitations: metrics.length ? [
+      "The collection shows what the source held when it was read. Listening dates and time require individual play records.",
+      ...(coverage.aggregate_play_count > 0 ? ["An Apple Music play count is a cumulative total for one track. It gives no date or duration for an individual play."] : []),
+      ...(coverage.loved_or_favorited > 0 ? ["Apple Music shows which tracks were marked as favorites when the library was exported. The export has no date for that choice."] : []),
+    ] : list(profile.limitations, 8, (item) => cleanText(item, 500)).filter(Boolean),
   };
 }
 
@@ -1233,6 +1243,44 @@ function durationMetric(coverage) {
   }
   // Profiles report hours to the nearest tenth, including zero for a short listening session.
   return { value: coverage.listening_hours === 0 && timed > 0 ? "<0.1" : number(coverage.listening_hours, 1), label: "listening hours" };
+}
+
+// Library snapshots describe saved music. Only individual plays measure listening time.
+function collectionMetrics(coverage) {
+  if (!isPlainObject(coverage) || coverage.effective_listening_events > 0 || coverage.profiled_listening_events > 0 ||
+    coverage.listening_tracks > 0 || coverage.listening_hours > 0) return [];
+  const metrics = [];
+  const add = (count, singular, plural) => {
+    if (Number.isSafeInteger(count) && count >= 0) metrics.push({ value: number(count), label: count === 1 ? singular : plural });
+  };
+  const sources = Array.isArray(coverage.collection_sources) ? coverage.collection_sources.slice(0, 12).filter(isPlainObject) : [];
+  const serviceName = source => cleanText(musicProviderLabel(source.system), 60) || "Imported music";
+  if (coverage.tracks_observed > 0) add(coverage.tracks_observed, "Apple Music library track", "Apple Music library tracks");
+  if (coverage.collection_tracks > 0) {
+    const names = new Set(sources.filter(source => source.tracks > 0).map(serviceName));
+    const [name] = names;
+    const collection = names.size === 1 && name && name !== "Imported music" ? `${name} collection` : "imported collection";
+    add(coverage.collection_tracks, `track in your ${collection}`, `tracks in your ${collection}`);
+  } else {
+    for (const source of sources.filter(source => source.tracks > 0)) {
+      add(source.tracks, `track in your ${serviceName(source)} collection`, `tracks in your ${serviceName(source)} collection`);
+    }
+  }
+  if (coverage.tracks_observed > 0) {
+    add(coverage.loved_or_favorited, "loved or favorited Apple Music track", "loved or favorited Apple Music tracks");
+    // This coverage field counts tracks with a counter, regardless of what each counter reported.
+    add(coverage.aggregate_play_count, "Apple Music track with a play count", "Apple Music tracks with play counts");
+  }
+  const saved = coverage.saved_tracks ?? coverage.spotify_saved_tracks;
+  const memberships = coverage.playlist_memberships ?? coverage.spotify_playlist_memberships;
+  if (saved > 0) add(saved, "saved track", "saved tracks");
+  if (memberships > 0) add(memberships, "playlist entry", "playlist entries");
+  for (const source of sources) {
+    const service = serviceName(source);
+    if (source.saved_albums > 0) add(source.saved_albums, `saved ${service} album`, `saved ${service} albums`);
+    if (source.followed_artists > 0) add(source.followed_artists, `followed ${service} artist`, `followed ${service} artists`);
+  }
+  return metrics;
 }
 
 function percentage(value, total) {
@@ -1848,6 +1896,7 @@ function crossFormatIdentityCoverage(coverage) {
 export function renderTasteprintHtml(profile, options = {}) {
   const view = createTasteprintView(profile, options);
   const coverage = view.coverage;
+  const collection = view.collection?.metrics ?? [];
   const duration = durationMetric(coverage);
   const context = view.behavior.context;
   const profiledEvents =
@@ -1907,8 +1956,9 @@ export function renderTasteprintHtml(profile, options = {}) {
       : null,
     hasProviderSnapshot ? "what Spotify says about you" : null,
   ].filter(Boolean);
-  const heroCopy = `A reading of ${naturalList(heroDimensions)}. No single number gets to define your taste.`;
-  const sectionLinks = [
+  const heroCopy = collection.length ? "A snapshot of the music you keep. Measuring listening time requires individual play records."
+    : `A reading of ${naturalList(heroDimensions)}. No single number gets to define your taste.`;
+  const listeningSectionLinks = collection.length ? [] : [
     { href: "#taste-shape", label: "Shine On" },
     ...(view.behavior.monthly_activity
       ? [{ href: "#listening-pulse", label: "Months" }]
@@ -1925,13 +1975,16 @@ export function renderTasteprintHtml(profile, options = {}) {
       ? [{ href: "#listening-patterns", label: "Stretches" }]
       : []),
     { href: "#tracks-that-stay", label: "Quiet and back" },
+  ];
+  const sectionLinks = [
+    ...listeningSectionLinks,
     ...(listenerCorrectionCount > 0
       ? [{ href: "#listener-corrections", label: "What you told me" }]
       : []),
     ...(hasProfileChoiceSignals || hasFacetSignals
       ? [{ href: "#profile-evidence", label: hasProfileChoiceSignals ? "Kept on purpose" : "Artists and genres" }]
       : []),
-    { href: "#playback-flow", label: "How you listen" },
+    ...(collection.length ? [] : [{ href: "#playback-flow", label: "How you listen" }]),
     ...(hasProviderSnapshot
       ? [{ href: "#provider-snapshot", label: "Spotify's view" }]
       : []),
@@ -1970,12 +2023,10 @@ export function renderTasteprintHtml(profile, options = {}) {
       ? `<div class="facet-block"><h3>Genres</h3>${tagCloud(view.facets.genres)}</div>`
       : "",
   ].filter(Boolean);
-  const profileEvidenceHeading = hasProfileChoiceSignals
-    ? hasFacetSignals
-      ? "Kept on purpose"
-      : "Kept on purpose"
-    : "Artists and genres";
-  const profileEvidenceCopy = hasProfileChoiceSignals
+  const profileEvidenceHeading = hasProfileChoiceSignals ? "Kept on purpose" : "Artists and genres";
+  const profileEvidenceCopy = collection.length
+    ? (hasProfileChoiceSignals ? "Choices recorded in your music collection." : "Artists and genres in your music collection.")
+    : hasProfileChoiceSignals
     ? hasFacetSignals
       ? "Songs you saved, loved, followed, put on playlists, or searched for. These are choices you made, kept apart from what you only played. The artist and genre summary sits apart too, because it is a summary, not a choice."
       : "Songs you saved, loved, followed, put on playlists, or searched for. These are choices you made, kept apart from what you only played."
@@ -2206,7 +2257,7 @@ export function renderTasteprintHtml(profile, options = {}) {
 
     .overview {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(var(--metric-columns, 4), minmax(0, 1fr));
       gap: 14px;
       margin: 24px 0;
     }
@@ -2969,11 +3020,13 @@ export function renderTasteprintHtml(profile, options = {}) {
 <body>
   <main class="shell">
     <header class="hero">
-      <p class="eyebrow">Moondog listening report, private</p>
-      <h1>${escapeHtml(spanLabel(view.timeline.days))}</h1>
+      <p class="eyebrow">Moondog ${collection.length ? "collection" : "listening"} report, private</p>
+      <h1>${collection.length ? "Your music collection" : escapeHtml(spanLabel(view.timeline.days))}</h1>
       <p class="hero-copy">${escapeHtml(heroCopy)}</p>
       <div class="hero-meta" aria-label="Tasteprint snapshot metadata">
-        <div><span>Your history</span><strong>${escapeHtml(rangeLabel)}</strong></div>
+        ${view.collection?.apple_export_day ? `<div><span>Apple Music library export</span><strong>${escapeHtml(dateLabel(view.collection.apple_export_day))}</strong></div>`
+          : collection.length ? '<div><span>Source</span><strong>Music collection</strong></div>'
+          : `<div><span>Your history</span><strong>${escapeHtml(rangeLabel)}</strong></div>`}
         <div><span>Made</span><strong>${escapeHtml(generatedLabel)}</strong></div>
         <div><span>Version</span><strong>${escapeHtml(view.profile_version)}</strong></div>
       </div>
@@ -2984,18 +3037,19 @@ export function renderTasteprintHtml(profile, options = {}) {
       <div><strong>Private, made on this machine</strong><p>This page is about you. It loads nothing from the internet. Share it only if you are happy for others to see the artists, tracks, and numbers on it.</p></div>
     </aside>
 
-    <section class="overview" aria-label="Listening coverage">
+    <section class="overview" aria-label="${collection.length ? "Collection coverage" : "Listening coverage"}"${collection.length ? ` style="--metric-columns: ${Math.min(collection.length, 4)}"` : ""}>
+      ${collection.length ? collection.map(({ value, label }) => metricCard(value, label)).join("") : `
       ${metricCard(number(coverage.effective_listening_events), "plays", `${number(coverage.profiled_listening_events)} counted in rankings`)}
       ${metricCard(duration.value, duration.label, rangeLabel)}
       ${metricCard(number(coverage.listening_tracks), "tracks", resolvedShare === null ? "matching unknown" : `${number(resolvedShare, 1)}% matched to a known song`)}
-      ${metricCard(number(coverage.spotify_playlist_memberships), "songs on playlists", `${number(coverage.spotify_saved_tracks)} saved songs`)}
+      ${metricCard(number(coverage.spotify_playlist_memberships), "songs on playlists", `${number(coverage.spotify_saved_tracks)} saved songs`)}`}
     </section>
 
     ${crossFormatIdentityCoverage(coverage)}
 
     ${sectionNavigator}
 
-    <section class="section dark" id="taste-shape">
+    ${collection.length ? "" : `<section class="section dark" id="taste-shape">
       <div class="section-heading"><h2>Shine On</h2><p>Your top artists over the full history and near its end. Bars compare within each list only.</p></div>
       <div class="two-column">
         <article class="panel"><span class="panel-label">All of your history</span><h3>Top artists overall</h3>${artistRows(view.behavior.enduring_artists)}</article>
@@ -3036,7 +3090,7 @@ export function renderTasteprintHtml(profile, options = {}) {
         <article class="panel"><span class="panel-label">All of your history</span><h3>Most played</h3>${trackRows(view.behavior.repeat_tracks)}</article>
         <article class="panel"><span class="panel-label">${escapeHtml(recentPeriod)}</span><h3>Recently</h3>${trackRows(view.behavior.recent_tracks)}</article>
       </div>
-    </section>
+    </section>`}
 
     ${listenerCorrectionCount > 0 ? `<section class="section" id="listener-corrections">
       <div class="section-heading"><h2>What you told me</h2><p>Your own choices. They count for more than play counts, you can undo them any time, and they never rewrite your history.</p></div>
@@ -3048,7 +3102,7 @@ export function renderTasteprintHtml(profile, options = {}) {
 
     ${profileEvidenceSection}
 
-    <section class="section dark" id="playback-flow">
+    ${collection.length ? "" : `<section class="section dark" id="playback-flow">
       <div class="section-heading"><h2>How you listen</h2><p>How songs started, ended, and played. These overlap, and none of them says what you like.</p></div>
       <div class="behavior-grid">
         ${behaviorCard(context.direct_selection_starts, context.start_reason_events, "Picked yourself", "Songs you started directly. A choice in the moment, not a measure of how much you cared.", "plays with a start reason")}
@@ -3059,7 +3113,7 @@ export function renderTasteprintHtml(profile, options = {}) {
         ${behaviorCard(context.offline_events, context.offline_state_events, "Offline", "Played without a connection. Nothing more than that.", "plays with offline data")}
       </div>
       <p class="context-note">Percentages only count plays where Spotify recorded that detail. ${escapeHtml(number(context.incognito_events_excluded))} private-session plays were left out of the rankings.</p>
-    </section>
+    </section>`}
 
     ${providerSection}
 
@@ -3068,7 +3122,7 @@ export function renderTasteprintHtml(profile, options = {}) {
       <div class="limitations">${view.limitations.map((item) => `<p>${escapeHtml(item)}</p>`).join("")}</div>
     </section>
 
-    <footer><span>Moondog listening report / private, made on this machine / works offline</span><span>Generated ${escapeHtml(view.generated_at)}</span></footer>
+    <footer><span>Moondog ${collection.length ? "collection" : "listening"} report / private, made on this machine / works offline</span><span>Generated ${escapeHtml(view.generated_at)}</span></footer>
   </main>
 </body>
 </html>
@@ -3079,6 +3133,7 @@ export function renderTasteprintCardHtml(profile, options = {}) {
   const view = createTasteprintView(profile, options);
   const coverage = view.coverage;
   const duration = durationMetric(coverage);
+  const collection = view.collection?.metrics ?? [];
   const recentPeriod = recentListeningPeriod(profile);
   const enduringArtists = view.behavior.enduring_artists.slice(0, 3);
   const recentArtists = view.behavior.recent_artists.slice(0, 2);
@@ -3090,7 +3145,7 @@ export function renderTasteprintCardHtml(profile, options = {}) {
     ? `${dateLabel(view.timeline.earliest)} to ${dateLabel(view.timeline.latest)}`
     : "Bounded local profile range";
   const topArtist = enduringArtists[0]?.name;
-  const headline = topArtist
+  const headline = collection.length ? "Your music collection." : topArtist
     ? `${topArtist}, shining on.`
     : "Your listening, so far.";
   const boundary =
@@ -3261,7 +3316,7 @@ export function renderTasteprintCardHtml(profile, options = {}) {
 
     .metrics {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(var(--metric-columns, 3), minmax(0, 1fr));
       gap: 1px;
       margin-top: auto;
       border: 1px solid #42413d;
@@ -3475,6 +3530,12 @@ export function renderTasteprintCardHtml(profile, options = {}) {
 
     .empty-card { margin: 0; color: #68625a; font-size: 11px; font-style: italic; }
 
+    .collection-card { width: min(680px, 100%); min-height: 0; grid-template-columns: 1fr; }
+    .collection-card .identity { min-height: 0; }
+    .collection-card .card-kicker { margin-top: 36px; }
+    .collection-card .metrics { margin-top: 26px; }
+    .collection-card .content { grid-template-rows: auto auto; }
+
     @media (max-width: 820px) {
       body { padding: 10px; place-items: start center; }
       .taste-card { min-height: 0; grid-template-columns: 1fr; border-radius: 22px; }
@@ -3501,26 +3562,28 @@ export function renderTasteprintCardHtml(profile, options = {}) {
   </style>
 </head>
 <body>
-  <main class="taste-card" data-artifact="moondog-tasteprint-card/1">
+  <main class="taste-card${collection.length ? " collection-card" : ""}" data-artifact="moondog-tasteprint-card/1">
     <section class="identity" aria-labelledby="card-title">
       <div class="brand-row"><span>Moondog</span><span>Private recap</span></div>
-      <p class="card-kicker">Tasteprint card / listening history</p>
+      <p class="card-kicker">Tasteprint card / ${collection.length ? "music collection" : "listening history"}</p>
       <h1 id="card-title">${escapeHtml(headline)}</h1>
-      <p class="span">${escapeHtml(spanLabel(view.timeline.days))}.</p>
-      <div class="metrics" aria-label="Listening coverage">
-        <div class="metric"><strong>${escapeHtml(duration.value)}</strong><span>${escapeHtml(duration.label)}</span></div>
-        <div class="metric"><strong>${escapeHtml(number(coverage.listening_tracks))}</strong><span>tracks</span></div>
-        <div class="metric"><strong>${escapeHtml(number(coverage.effective_listening_events))}</strong><span>plays</span></div>
+      <p class="span">${collection.length ? "Measuring listening time requires individual play records." : `${escapeHtml(spanLabel(view.timeline.days))}.`}</p>
+      <div class="metrics" aria-label="${collection.length ? "Collection coverage" : "Listening coverage"}"${collection.length ? ` style="--metric-columns: ${Math.min(collection.length, 3)}"` : ""}>
+        ${(collection.length ? collection.slice(0, 3) : [duration,
+          { value: number(coverage.listening_tracks), label: "tracks" }, { value: number(coverage.effective_listening_events), label: "plays" },
+        ]).map(({ value, label }) => `<div class="metric"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div>`).join("")}
       </div>
     </section>
 
     <section class="content" aria-label="Tasteprint recap">
       <header class="content-header">
-        <p class="content-title">Private listening recap</p>
-        <p class="content-range">${escapeHtml(rangeLabel)}</p>
+        <p class="content-title">Private ${collection.length ? "collection" : "listening"} recap</p>
+        ${view.collection?.apple_export_day
+          ? `<p class="content-range">Apple Music library export · ${escapeHtml(dateLabel(view.collection.apple_export_day))}</p>`
+          : collection.length ? "" : `<p class="content-range">${escapeHtml(rangeLabel)}</p>`}
       </header>
 
-      <section class="long-arc" aria-labelledby="long-arc-title">
+      ${collection.length ? "" : `<section class="long-arc" aria-labelledby="long-arc-title">
         <h2 id="long-arc-title">Shine On</h2>
         ${artistItems(enduringArtists)}
       </section>
@@ -3536,15 +3599,15 @@ export function renderTasteprintCardHtml(profile, options = {}) {
           <h2 id="tracks-title">Most played</h2>
           ${trackItems}
         </section>
-      </div>
+      </div>`}
 
       <div>
         <aside class="boundary" aria-label="Interpretation and privacy boundary">
           <span class="boundary-mark" aria-hidden="true">L</span>
           <div>
             <strong>Read it before you share it</strong>
-            <p>This card is about you. Check every artist, track, date, and number on it before you share it.</p>
-            <p>${escapeHtml(boundary)}</p>
+            <p>${collection.length ? "Check the collection details before sharing your card." : "This card is about you. Check every artist, track, date, and number on it before you share it."}</p>
+            ${collection.length ? "" : `<p>${escapeHtml(boundary)}</p>`}
             ${correctionCount > 0 ? `<span class="direct-signal">${escapeHtml(number(correctionCount))} of your own ${correctionCount === 1 ? "choice" : "choices"} applied</span>` : ""}
           </div>
         </aside>

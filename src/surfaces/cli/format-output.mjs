@@ -129,8 +129,46 @@ export function formatListeningTime(minutes, tr) {
   return tr("{hours} h", { hours: tr.number(Math.round((minutes / 60) * 10) / 10) });
 }
 
+export function formatListeningHours(coverage, tr) {
+  const hours = coverage.listening_hours;
+  if (!Number.isFinite(hours) || hours < 0) return null;
+  // The profile rounds hours to tenths even when it has a recorded duration.
+  const amount = hours === 0 && coverage.events_with_played_duration > 0 ? `<${tr.number(0.1)}` : tr.number(hours);
+  return tr("{hours} h", { hours: amount });
+}
+
 function plays(value, tr) { return tr.n(value, "{count} play", "{count} plays"); }
 function tracks(value, tr) { return tr.n(value, "{count} track", "{count} tracks"); }
+
+export function collectionCoverageLines(coverage = {}, tr = screenTranslator("en")) {
+  const positive = value => Number.isSafeInteger(value) && value > 0;
+  const lines = [];
+  if (positive(coverage.tracks_observed)) {
+    const count = tracks(coverage.tracks_observed, tr);
+    const loved = coverage.loved_or_favorited;
+    lines.push(Number.isSafeInteger(loved) && loved >= 0
+      ? tr("Apple Music library: {tracks} · {loved} loved", { tracks: count, loved: tr.number(loved) })
+      : tr("Apple Music library: {tracks}", { tracks: count }));
+  }
+  const sources = coverage.collection_sources ?? [];
+  const services = new Set(sources.filter(source => positive(source.tracks)).map(source => source.label));
+  if (services.size > 1 && positive(coverage.collection_tracks)) {
+    lines.push(tr("{songs} across {count} services", { songs: tr.n(coverage.collection_tracks, "{count} song", "{count} songs"), count: services.size }));
+  }
+  for (const source of sources) {
+    const details = [];
+    if (positive(source.tracks)) details.push(tracks(source.tracks, tr));
+    if (positive(source.saved_albums)) details.push(tr.n(source.saved_albums, "{count} saved album", "{count} saved albums"));
+    if (positive(source.followed_artists)) details.push(tr.n(source.followed_artists, "{count} followed artist", "{count} followed artists"));
+    if (details.length) lines.push(`${safeInlineText(source.label)}: ${details.join(" · ")}`);
+  }
+  const saved = coverage.saved_tracks ?? coverage.spotify_saved_tracks;
+  if (positive(saved)) lines.push(tr.n(saved, "{count} saved track", "{count} saved tracks"));
+  const memberships = coverage.playlist_memberships ?? coverage.spotify_playlist_memberships;
+  if (positive(memberships)) lines.push(tr.n(memberships, "{count} song on your playlists", "{count} songs on your playlists"));
+  if (!lines.length && positive(coverage.collection_tracks)) lines.push(tracks(coverage.collection_tracks, tr));
+  return lines;
+}
 
 function formatArtistSignal(item, tr) {
   const details = [];
@@ -274,9 +312,7 @@ function formatTaste(profile, tr) {
       ? tr("{first} to {last}", { first: listeningRange.earliest.slice(0, 10), last: listeningRange.latest.slice(0, 10) })
       : null;
   const oneOff = profile.preview_source?.persistent_import === false;
-  const hours = !durationUnavailable && Number.isFinite(coverage.listening_hours)
-    ? tr("{hours} h", { hours: tr.number(coverage.listening_hours) })
-    : null;
+  const hours = durationUnavailable ? null : formatListeningHours(coverage, tr);
   const lines = [
     `# ${tr("Your listening, so far")}`,
     "",
@@ -292,15 +328,13 @@ function formatTaste(profile, tr) {
     hours,
     Number.isInteger(coverage.listening_tracks) ? tracks(coverage.listening_tracks, tr) : null,
   ].filter(Boolean);
-  if (summary.length > 0) lines.push(`- ${summary.join(" · ")}`);
+  const collection = collectionCoverageLines(coverage, tr);
+  const collectionOnly = coverage.effective_listening_events === 0 && collection.length > 0;
+  if (summary.length > 0 && !collectionOnly) lines.push(`- ${summary.join(" · ")}`);
   if (range) lines.push(`- ${range}`);
-  const saved = coverage.saved_tracks ?? coverage.spotify_saved_tracks;
-  if (Number.isInteger(saved) && saved > 0) lines.push(`- ${tr.n(saved, "{count} saved track", "{count} saved tracks")}`);
-  const memberships = coverage.playlist_memberships ?? coverage.spotify_playlist_memberships;
-  if (Number.isInteger(memberships) && memberships > 0) lines.push(`- ${tr.n(memberships, "{count} song on your playlists", "{count} songs on your playlists")}`);
-  for (const source of coverage.collection_sources ?? []) {
-    if (source.tracks > 0) lines.push(`- ${safeInlineText(source.label)}: ${tracks(source.tracks, tr)}`);
-  }
+  lines.push(...collection.map(line => `- ${line}`));
+  const snapshotDate = coverage.tracks_observed > 0 && utcDay(profile.source?.captured_at);
+  if (snapshotDate) lines.push(`- ${tr("Library as of {date}", { date: snapshotDate })}`);
   if (!durationUnavailable && Number.isInteger(coverage.events_with_played_duration) &&
     Number.isInteger(coverage.effective_listening_events) &&
     coverage.events_with_played_duration < coverage.effective_listening_events) {
@@ -362,7 +396,8 @@ function formatTaste(profile, tr) {
     "",
     `*${tr("What this reading can't see")}*`,
     "",
-    `- ${tr("Plays show attention, not love. A song can be on repeat because it was stuck in your head.")}`,
+    `- ${collectionOnly ? tr("A library shows what you keep, not every play")
+      : tr("Plays show attention, not love. A song can be on repeat because it was stuck in your head.")}`,
     ...(behaviorContextLines.length > 0 ? [`- ${tr("A skip is a moment, not a verdict.")}`] : []),
     ...((behavior.history_arc ?? []).length > 0 || (listeningSeasons ?? []).length > 0
       ? [`- ${tr("Years and seasons follow UTC, so a late night can land on the next day.")}`,

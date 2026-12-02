@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   createTasteprintView,
@@ -11,8 +12,80 @@ import {
 } from "../../src/surfaces/html/tasteprint.mjs";
 import { writeTasteprintArtifact } from "../../src/surfaces/html/tasteprint-artifact.mjs";
 import { projectListeningProfile } from "../../src/profile/listening-profile-projection.mjs";
+import { prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
+import { refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
+import { resolveAppleMusicImportsRoot } from "../../src/core/apple-library-source-status.mjs";
+import { openAppleProjectionDomainServices, resolveAppleMusicProjectionPath } from "../../src/core/apple-projection-domain-services.mjs";
+import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
 
 const privateEvidenceId = "11111111-2222-4333-8444-555555555555";
+
+test("the saved report and recap show what the Apple XML counted before individual plays are imported", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-collection-tasteprint-"));
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "state") };
+  const subjectId = privateEvidenceId;
+  let store, services;
+  t.after(async () => { services?.close(); store?.close(); await rm(root, { recursive: true, force: true }); });
+  const filePath = fileURLToPath(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url));
+  const prepared = await prepareLocalFileImport({ filePath, subjectId, environment });
+  try { await prepared.commit(); } finally { await prepared.close(); }
+  await refreshAppleLibraryImport({ environment });
+  store = await openListeningHistoryStore({ environment });
+  services = await openAppleProjectionDomainServices({ listeningHistoryStore: store, subjectId,
+    databasePath: resolveAppleMusicProjectionPath(environment), importsRoot: resolveAppleMusicImportsRoot(environment) });
+  const library = await services.getProfileSummary({ maxItems: 10 });
+  assert.deepEqual([library.coverage.effective_listening_events, library.coverage.tracks_observed, library.coverage.loved_or_favorited,
+    library.coverage.aggregate_play_count, library.familiarity[0].play_count], [0, 3, 1, 1, 99]);
+  for (const format of ["full", "card"]) {
+    const artifact = await writeTasteprintArtifact(library, { outputPath: path.join(root, `${format}.html`), format });
+    const html = await readFile(artifact.path, "utf8");
+    const coverage = html.match(/aria-label="Collection coverage"[^>]*>([\s\S]*?)<\/section>/u)?.[1];
+    assert.ok(coverage);
+    assert.match(coverage, /<strong>3<\/strong>\s*<span>Apple Music library tracks<\/span>/u);
+    assert.match(coverage, /<strong>1<\/strong>\s*<span>loved or favorited Apple Music track<\/span>/u);
+    assert.match(coverage, /<strong>1<\/strong>\s*<span>Apple Music track with a play count<\/span>/u);
+    assert.doesNotMatch(coverage, /99|listening hours|<span>plays<\/span>/u);
+    assert.match(html, /Apple Music library export[\s\S]{0,36}Aug 25, 2026/u);
+    assert.doesNotMatch(html, /<h[23][^>]*>(?:Shine On|Lately|Most played|How you listen|Year by year)<|final 90 days|Plays show attention, not love/u);
+    if (format === "full") {
+      assert.match(html, /<h3>Favorites<\/h3>[\s\S]*?Synthetic Alpha/u);
+      assert.match(html, /cumulative total for one track/u);
+      assert.doesNotMatch(html, /last 90 days|Years follow UTC|Songs that came back/u);
+      assert.doesNotMatch(html, /(?:href="#|id=")(?:taste-shape|listening-arc|tracks-that-stay|playback-flow)"/u);
+    } else {
+      assert.match(html, /Read it before you share it/u);
+      assert.doesNotMatch(html, /Synthetic Alpha|Example Artist|Private Synthetic Playlist|Nothing here yet/u);
+    }
+  }
+  store.ingestImport(projectSpotifyAccountDataHistory({ subjectId, capturedAt: "2026-08-29T12:00:00.000Z",
+    archiveSha256: "a".repeat(64), archiveSizeBytes: 600, memberNames: ["StreamingHistory_music_0.json"],
+    records: [{ endTime: "2026-08-27 16:22", artistName: "Fictional Tide", trackName: "The Two Ferries", msPlayed: 120_000 }] }));
+  const mixed = await services.getProfileSummary({ maxItems: 10 });
+  for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+    const html = render(mixed);
+    assert.match(html, /aria-label="Listening coverage"/u);
+    assert.match(html, /<h2[^>]*>Shine On<\/h2>/u);
+    assert.match(html, /<h[23][^>]*>Most played<\/h[23]>/u);
+    assert.match(html, /<strong>1<\/strong>\s*<span>plays<\/span>/u);
+    assert.match(html, /&lt;0\.1<\/strong>\s*<span>listening hours<\/span>/u);
+  }
+});
+
+test("a collection-only export can describe saved songs or followed artists without giving them play units", () => {
+  for (const [coverage, metric] of [
+    [{ collection_tracks: 2, saved_tracks: 2, collection_sources: [{ system: "youtube_music", tracks: 2 }] },
+      /<strong>2<\/strong>\s*<span>tracks in your YouTube Music collection<\/span>/u],
+    [{ collection_tracks: 0, saved_tracks: 0, collection_sources: [{ system: "spotify_web_api", tracks: 0, followed_artists: 1 }] },
+      /<strong>1<\/strong>\s*<span>followed Spotify artist<\/span>/u],
+  ]) {
+    for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+      const html = render({ coverage: { effective_listening_events: 0, listening_hours: 0, ...coverage } });
+      assert.match(html, metric);
+      assert.doesNotMatch(html, /<strong>0<\/strong>\s*<span>listening hours<\/span>/u);
+    }
+  }
+});
 
 test("the monthly pulse counts untimed plays and labels recorded minutes when duration coverage is partial", () => {
   const plays = (month, durations) => durations.map((duration, i) => ({

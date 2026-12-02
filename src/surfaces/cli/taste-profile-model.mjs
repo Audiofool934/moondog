@@ -1,6 +1,6 @@
 import { recentListeningPeriod } from "./taste-period.mjs";
 import { utcDay } from "../import-source-history.mjs";
-import { sanitizeTerminalText } from "./format-output.mjs";
+import { collectionCoverageLines, formatListeningHours, sanitizeTerminalText } from "./format-output.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 
 const MAX_ITEMS_PER_SOURCE = 10;
@@ -98,28 +98,19 @@ function overview(profile, tr) {
   const coverage = profile?.coverage ?? {};
   const lines = [];
   const durationUnavailable = coverage.effective_listening_events > 0 && coverage.events_with_played_duration === 0;
-  const hours = durationUnavailable ? undefined : amount(coverage.listening_hours, tr.locale);
+  const hours = durationUnavailable ? null : formatListeningHours(coverage, tr);
   const listening = [
     ...(count(coverage.effective_listening_events) !== undefined ? [tr.n(coverage.effective_listening_events, "{count} play", "{count} plays")] : []),
-    ...(hours !== undefined ? [tr("{hours} h", { hours })] : []),
+    ...(hours ? [hours] : []),
     ...(count(coverage.listening_tracks) !== undefined ? [tr.n(coverage.listening_tracks, "{count} track", "{count} tracks")] : []),
   ];
   if (durationUnavailable) listening.push(tr("listening time unknown"));
-  if (listening.length && !(coverage.effective_listening_events === 0 && (coverage.tracks_observed > 0 || coverage.collection_tracks > 0))) {
+  const collections = collectionCoverageLines(coverage, tr);
+  if (listening.length && !(coverage.effective_listening_events === 0 && collections.length)) {
     lines.push(listening.join(" · "));
   }
-  if (Number.isSafeInteger(coverage.tracks_observed) && coverage.tracks_observed > 0) {
-    const loved = count(coverage.loved_or_favorited);
-    const tracks = tr.n(coverage.tracks_observed, "{count} track", "{count} tracks");
-    lines.push(loved === undefined ? tr("Apple Music library: {tracks}", { tracks })
-      : tr("Apple Music library: {tracks} · {loved} loved", { tracks, loved: tr.number(coverage.loved_or_favorited) }));
-  }
+  lines.push(...collections);
   const source = profile?.listening_source ?? {};
-  const collections = items(coverage.collection_sources).filter((collection) => collection.tracks > 0);
-  if (collections.length > 1) lines.push(tr("{songs} across {count} services", { songs: tr.n(coverage.collection_tracks, "{count} song", "{count} songs"), count: collections.length }));
-  for (const collection of collections) {
-    if (collection.tracks > 0) lines.push(`${inline(collection.label)}: ${tr.n(collection.tracks, "{count} song", "{count} songs")}`);
-  }
   const providers = items(source.providers).map(inline).filter(Boolean).map((provider) => ({
     spotify: "Spotify",
     listenbrainz: "ListenBrainz",

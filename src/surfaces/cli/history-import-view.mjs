@@ -490,23 +490,38 @@ export class HistoryImportView {
         if (preview.kind === "spotify-quick") return this.spotifyQuickPreview(preview);
         const library = preview.kind === "library";
         const collection = preview.kind === "collection";
+        const evidenceOnly = !library && !collection && preview.listeningEvents === 0 && preview.profileEvidence > 0;
+        const collectionOnly = library || collection || evidenceOnly;
         const compareSnapshots = preview.impact?.state === "apple-library" && preview.impact.status === "changed";
         const first = day(preview.earliestListeningAt);
         const last = day(preview.latestListeningAt);
+        const observed = day(preview.capturedAt);
+        let dates = first && last ? tr("{first} to {last}", { first, last }) : tr("No dates in this file.");
+        if (library) dates = tr("As of {date}", { date: observed ?? tr("an unknown date") });
+        else if (collection) {
+          // Takeout library CSVs have no source date. A live playlist read has a retrieval date.
+          dates = preview.source !== "youtube-music" && observed ? `${importHistoryStrings(this.getLocale()).readAt} ${observed} (UTC)` : null;
+        }
         const [label, note] = this.previewSource(preview);
         const known = value => Number.isFinite(value) && value >= 0;
+        let counts;
+        if (evidenceOnly) counts = `${importHistoryStrings(this.getLocale()).collectionRead} ${tr.number(preview.profileEvidence)}`;
+        else if (library || collection) counts = known(preview.tracks) ? tr.n(preview.tracks, "{count} song", "{count} songs") : tr("Unknown number of songs");
+        else {
+          const plays = known(preview.listeningEvents) ? tr.n(preview.listeningEvents, "{count} play", "{count} plays") : tr("Unknown number of plays");
+          const tracks = known(preview.tracks) ? tr.n(preview.tracks, "{count} track", "{count} tracks") : tr("Unknown number of tracks");
+          counts = `${plays} · ${tracks}`;
+        }
         return {
           title: library ? tr("Review your Apple Music library") : recent ? tr("Review recent listening") : tr("Review this import"),
           notice: tr("Nothing is added until you import it."),
           paragraphs: [
             label || tr("Your history"),
             clean(preview.fileName),
-            compareSnapshots ? null : library || collection
-              ? known(preview.tracks) ? tr.n(preview.tracks, "{count} song", "{count} songs") : tr("Unknown number of songs")
-              : `${known(preview.listeningEvents) ? tr.n(preview.listeningEvents, "{count} play", "{count} plays") : tr("Unknown number of plays")} · ${known(preview.tracks) ? tr.n(preview.tracks, "{count} track", "{count} tracks") : tr("Unknown number of tracks")}`,
-            compareSnapshots ? null : library || collection ? tr("As of {date}", { date: day(preview.capturedAt) ?? tr("an unknown date") }) : first && last ? tr("{first} to {last}", { first, last }) : tr("No dates in this file."),
+            compareSnapshots ? null : counts,
+            compareSnapshots || evidenceOnly ? null : dates,
             ...previewImpact(preview, this.getLocale()),
-            library || collection ? tr("This shows what you keep, so no plays will be added.") : recent
+            collectionOnly ? tr("This shows what you keep, so no plays will be added.") : recent
               ? tr("Spotify doesn't say how long you listened to recent plays.")
               : preview.source === "lastfm"
                 ? tr("Last.fm counts a play after half a song or four minutes. It doesn't say how long you listened.")
@@ -515,7 +530,7 @@ export class HistoryImportView {
                 : tr("Listening time is known for {known} of {total} plays.", { known: tr.number(preview.eventsWithPlayedMs), total: tr.number(preview.listeningEvents) }),
             ...(preview.source === "lastfm" && preview.lovedTracks > 0
               ? [tr.n(preview.lovedTracks, "Also {count} loved track", "Also {count} loved tracks")]
-              : preview.profileEvidence > 0 ? [tr.n(preview.profileEvidence, "Also {count} saved song, follow, or playlist entry", "Also {count} saved songs, follows, or playlist entries")] : []),
+              : !evidenceOnly && preview.profileEvidence > 0 ? [tr.n(preview.profileEvidence, "Also {count} saved song, follow, or playlist entry", "Also {count} saved songs, follows, or playlist entries")] : []),
             ...(preview.skippedRecords > 0 ? [tr.n(preview.skippedRecords, "Left out {count} podcast, video, or incomplete entry", "Left out {count} podcasts, videos, or incomplete entries")] : []),
             note,
             ...(preview.sampleTracks ?? []).map((track) => `  ${clean(track)}`),

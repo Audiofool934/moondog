@@ -2265,6 +2265,7 @@ export class AppleProjectionDomainServices {
                 listening.coverage.effective_listening_events,
               profiled_listening_events:
                 listening.coverage.profiled_listening_events,
+              events_with_played_duration: listening.coverage.events_with_played_duration,
               listening_hours: listening.coverage.listening_hours,
               listening_tracks: listening.coverage.distinct_tracks,
               resolved_listening_tracks: listening.coverage.resolved_tracks,
