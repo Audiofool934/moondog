@@ -58,7 +58,7 @@ async function windowState() {
       sidebar: document.querySelector("[data-toggle-sidebar]")?.getAttribute("aria-pressed"),
       search: document.querySelector(".taste-search")?.getClientRects().length ?? null,
       turns: document.querySelectorAll("[data-column] > *").length,
-      text: document.querySelector("[data-column]")?.innerText.slice(0, 120), focusLog: window.__focusLog })`, 2_000);
+      text: document.querySelector("[data-column]")?.innerText.slice(0, 120) })`, 2_000);
     const { data } = await cdp("Page.captureScreenshot", { format: "png" }, 5_000);
     await writeFile(path.join(out, `${process.platform}-timeout.png`), Buffer.from(data, "base64"));
     return state;
@@ -146,11 +146,6 @@ try {
   await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]")) && document.querySelector("[data-column]").innerText.includes("Midnight Lines")'), "the imported listening profile");
   const { data: profile } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-profile.png`), Buffer.from(profile, "base64"));
-  await evaluate(`window.__focusLog = []; (() => { const focus = HTMLElement.prototype.focus;
-    HTMLElement.prototype.focus = function (...args) { const before = document.activeElement?.className || document.activeElement?.tagName;
-      focus.apply(this, args);
-      window.__focusLog.push([this.className || this.tagName, "rects " + this.getClientRects().length, "connected " + this.isConnected, "page focus " + document.hasFocus(),
-        before + " -> " + (document.activeElement?.className || document.activeElement?.tagName), getComputedStyle(this).visibility].join(" | ")); }; })(); true`);
   await evaluate('document.querySelector("[data-input]").focus()');
   await cdp("Input.insertText", { text: "/taste" });
   await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });

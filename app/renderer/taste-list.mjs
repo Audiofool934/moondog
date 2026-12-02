@@ -217,14 +217,23 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
     }
     root.scrollTop = top;
     if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-    if (focusOnLoad && search.isConnected && state.taste) { focusOnLoad = false; search.focus(); }
+    if (focusOnLoad) focusWhenShown();
+  }
+  // The sidebar can still be folded or sliding open when Taste asks for the search, and a hidden field
+  // takes no focus. Try again for a moment, until the field has it.
+  function focusWhenShown(until = performance.now() + 600) {
+    if (!focusOnLoad) return;
+    if (!state.taste) { focusOnLoad = false; return; }
+    if (search.isConnected) search.focus();
+    if (document.activeElement === search) focusOnLoad = false;
+    else if (performance.now() < until) requestAnimationFrame(() => focusWhenShown(until));
   }
 
   return {
     render,
     focusSearch() {
-      if (search.isConnected) search.focus();
-      else focusOnLoad = true;
+      focusOnLoad = true;
+      focusWhenShown();
     },
     receive(data) {
       if (data.type === "taste-why") {
