@@ -2805,7 +2805,7 @@ window.moondogApp?.onInvite?.((code) => {
   settings.useInvite(code);
 });
 document.addEventListener("visibilitychange", () => send({ type: "visible", visible: !document.hidden }));
-window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !document.activeElement?.closest?.(".rename, .edit")) input.focus(); });
+window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !document.activeElement?.closest?.(".rename, .edit, .taste-search")) input.focus(); });
 
 // ── Messages from the core ───────────────────────────────────────────────────────────────────
 // Why Moondog's own model refused a turn, in the words Settings uses for the same reasons.
@@ -3008,7 +3008,8 @@ function receive({ data }) {
     renderSessions();
     renderConversation({ redraw: true });
     syncMenu();
-    if (!settings.open) input.focus();
+    // A session that only reloads, as after a saved draft, leaves the Taste search its focus.
+    if (!settings.open && !document.activeElement?.matches?.(".taste-search")) input.focus();
   }
   if (data.type === "ready") {
     state.ready = true;
