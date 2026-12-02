@@ -641,9 +641,9 @@ export async function runMoondogTui({
                 : tr("enter queues the next one · waiting for command")
           : editor.isShowingAutocomplete() ? tr("↑↓ choose · tab/enter complete · esc dismiss") : homeFocused
           ? tr("↑ ↓ choose · enter open · esc type")
+          : queuePaused && messageQueue.length ? tr("queued drafts paused · up edits the last")
           : homeVisible && !editor.getText()
             ? width >= 60 ? tr("tab explore · ctrl+p commands       enter send · shift+enter newline") : tr("tab explore · ctrl+p commands")
-            : queuePaused && messageQueue.length ? tr("queued drafts paused · up edits the last")
             : width >= 72 ? tr("enter send · shift+enter newline · alt+r rewind") : tr("enter send · /rewind");
         lines.push(paintBrandLine(` ${theme.faint(keys)}`, width, theme));
       }

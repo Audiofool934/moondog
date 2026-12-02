@@ -2709,6 +2709,14 @@ test('rewinding an active turn waits for cancellation and keeps queued drafts pa
   f.terminal.send('\x15');
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(f.runtime.prompts.length, 0);
+  await f.submit('/new', 'A fresh start.');
+  await f.stop();
+  await f.launch();
+  await f.submit('/resume', 'Pick up where you left off');
+  f.terminal.send('Queued fictional'); f.terminal.send('\r');
+  await f.outputIncludes('queued drafts paused · up edits the last');
+  assert.equal(f.application.ensureMemorySession().session_id, originalId);
+  assert.equal(f.runtime.prompts.length, 0);
   f.terminal.send('\x1b[A');
   f.terminal.send('\r');
   await waitFor(() => f.runtime.prompts.length === 1);
