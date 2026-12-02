@@ -288,6 +288,25 @@ test("a failed desktop build offers model settings only for the default model co
   assert.equal(last("taste").subjects.some(row => row.label === "The Hollow Pines"), true);
 });
 
+test("the reopened Taste page reports the saved listening cutoff and the cause of a failed first reading", async t => {
+  const { application, ask, last } = await openTasteRoom(t);
+  application.getListenerProfile = async () => ({
+    state: "stale", newer_listening_only: true, sequence: 1, built_at: "2026-12-02T12:00:00Z",
+    coverage: { coverage: { latest_played_at: "2021-06-10T12:00:00Z" } },
+  });
+  await ask({ type: "taste" });
+  const reading = last("taste").reading;
+  assert.equal(reading.state, "current_through");
+  assert.equal(reading.listeningThrough, "2021-06-10");
+  assert.equal(reading.builtAt, "2026-12-02");
+
+  application.getListenerProfile = async () => ({ state: "missing",
+    last_build_failure: { at: "2026-12-01T08:00:00Z", message: "The model stopped during its check." } });
+  await ask({ type: "taste" });
+  assert.deepEqual(last("taste").reading, { state: "missing", failedOn: "2026-12-01", failureReason: "The model stopped during its check." });
+  assert.equal(last("taste").build.state, "idle");
+});
+
 test("a saved build clears the running indicator even if its Taste refresh fails", async t => {
   const { application, ask, last } = await openTasteRoom(t);
   application.buildListenerProfile = async () => ({ state: "ready" });

@@ -1307,12 +1307,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   async function savedReading() {
     if (base.profileBuildReady?.() !== true) return null;
     const value = await base.getListenerProfile?.();
-    if (!value || value.state === "missing") return { state: "missing" };
+    const failure = value?.last_build_failure;
+    const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
+    if (!value || value.state === "missing") return { state: "missing", ...lastFailure };
     const findings = [...new Map([...(value.highlights ?? []), ...(value.listener_assertions ?? [])]
       .map((claim) => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
       version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
-      failedOn: String(value.last_build_failure?.at ?? "").slice(0, 10) || null,
+      listeningThrough: value.coverage?.coverage?.latest_played_at?.slice(0, 10), ...lastFailure,
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };
   }
   // A Like, an Avoid or its undoing, saved as /profile correct saves it, so the agent, the Avoid check and the

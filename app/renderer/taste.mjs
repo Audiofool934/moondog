@@ -100,7 +100,8 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
 
   function updateBuild() {
     const build = state.tasteBuild ?? {};
-    const readingState = page()?.reading?.state;
+    const reading = page()?.reading;
+    const readingState = reading?.state;
     const running = build.state === "running";
     const needsModel = build.state === "error" && build.reason === "model_required";
     let message = "", action = "";
@@ -116,6 +117,9 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
         message = needsModel ? say("tasteBuildModelRequired") : [say("tasteBuildError"), build.error].filter(Boolean).join(" ");
         action = "tasteBuildRetry";
       }
+    } else if (reading?.failedOn) {
+      message = [say("tasteReadingFailed", { date: reading.failedOn }), reading.failureReason].filter(Boolean).join(" ");
+      action = "tasteBuildRetry";
     } else if (readingState === "missing") action = "tasteBuildStart";
     else if (readingState === "stale" || readingState === "current_through") action = "tasteBuildUpdate";
 
@@ -165,6 +169,10 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
       node.append(controls);
       return node;
     }
+    const built = { version: value.version ?? "", date: value.builtAt ?? "", through: value.listeningThrough ?? "" };
+    const dateLabel = value.state === "stale" ? "tasteReadingStale"
+      : value.state === "current_through" && value.listeningThrough ? "tasteReadingThrough" : "tasteReadingBuilt";
+    node.append(make("p", "taste-note", say(dateLabel, built)));
     if (value.summary) node.append(make("p", "taste-summary", value.summary));
     if (value.findings?.length) {
       const list = make("ol", "taste-findings");
@@ -182,10 +190,6 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
       }
       node.append(list);
     }
-    const built = { version: value.version ?? "", date: value.builtAt ?? "" };
-    node.append(make("p", "taste-note", value.state === "stale" ? say("tasteReadingStale", built)
-      : value.state === "current_through" ? say("tasteReadingThrough", built) : say("tasteReadingBuilt", built)));
-    if (value.failedOn && value.state !== "current") node.append(make("p", "taste-note", say("tasteReadingFailed", { date: value.failedOn })));
     node.append(controls);
     return node;
   }
