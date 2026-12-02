@@ -1225,7 +1225,7 @@ export async function runMoondogTui({
       : tr("{service} returned {songs} without a total.", { service: source, songs: tr.n(preview.read, "{count} song", "{count} songs") });
     const method = preview.partial
       ? tr("The source is incomplete. Only new songs will be added. Your current songs, their order, and tracks Moondog made stay.")
-      : tr("The source replaces the songs in this copy. Songs you added only here will be removed. Tracks Moondog made stay.");
+      : tr("The source sets its songs in this copy. Songs you added here and tracks Moondog made stay.");
     if (!preview.changed) {
       addMoondogMessage([`**${name}**`, scope, ...(preview.partial ? [method] : []), tr("No changes to apply.")].join("\n\n"));
       setFooter(tr("No changes to apply."));

@@ -197,7 +197,7 @@ test("NetEase starting ends a stream past starting", async () => {
   }
 });
 
-test("a completed Spotify move quiets the room only when it starts playing on this Mac", async () => {
+test("a completed Spotify move tells the room that Spotify started", async () => {
   for (const [name, type, quiets] of [[THIS_MAC.name, "Computer", true], ["Pixel 9", "Smartphone", false]]) {
     const order = [];
     const { app } = base();

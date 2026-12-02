@@ -731,7 +731,7 @@ test("the native confirmation explains the source changes and applies only an ac
   await confirmPlaylistRefresh(full, native);
   assert.deepEqual(sent, []);
   assert.match(questions[0].detail, /Add 2 · Remove 1\nThe song order will change/u);
-  assert.match(questions[0].detail, /Songs added only here are removed\. Tracks made in Moondog stay/u);
+  assert.match(questions[0].detail, /Songs added here and tracks made in Moondog stay/u);
   await confirmPlaylistRefresh({ ...full, added: 0, removed: 0, reordered: false }, native);
   assert.match(questions.at(-1).detail, /track information or artwork/u);
   assert.deepEqual(sent, []);
