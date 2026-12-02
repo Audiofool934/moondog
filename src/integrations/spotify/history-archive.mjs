@@ -2,11 +2,10 @@ import path from "node:path";
 import { listZipMembers } from "../../importers/zip-reader.mjs";
 
 import { readSpotifyAccountDataHistoryArchive } from "./account-data-history.mjs";
-import { readSpotifyExtendedStreamingHistoryArchive } from "./extended-streaming-history.mjs";
+import { readSpotifyExtendedStreamingHistoryArchive, spotifyExtendedHistoryArchiveMember } from "./extended-streaming-history.mjs";
 
 const accountMember = /^Spotify Account Data\/StreamingHistory_music_[0-9]+\.json$/u;
-const extendedMember = /^Spotify Extended Streaming History\/Streaming_History_(?:Audio|Video)_[0-9]{4}(?:_[0-9]+)?\.json$/u;
-export const isSpotifyHistoryMember = name => accountMember.test(name) || extendedMember.test(name);
+export const isSpotifyHistoryMember = name => accountMember.test(name) || Boolean(spotifyExtendedHistoryArchiveMember(name));
 
 function fail(message, code = "spotify_history_archive_invalid") {
   const error = new Error(message);
@@ -28,7 +27,7 @@ export async function readSpotifyHistoryArchive(options = {}, members) {
     );
   }
   const hasAccountData = members.some(name => accountMember.test(name));
-  const hasExtendedHistory = members.some(name => extendedMember.test(name));
+  const hasExtendedHistory = members.some(spotifyExtendedHistoryArchiveMember);
   if (hasAccountData === hasExtendedHistory) {
     fail("The ZIP does not contain one unambiguous Spotify history format.");
   }

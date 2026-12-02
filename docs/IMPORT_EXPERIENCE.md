@@ -137,7 +137,12 @@ An active read or save step is not interruptible in this slice.
 Before saving, the listener can return to the file step or leave the guide.
 
 The desktop conversation and the terminal show what each import changed before the cumulative listening profile.
-Their receipt reports newly stored records, already-present records, and reconciled overlaps when applicable.
+Their receipt reports newly stored records, duplicates, and reconciled overlaps, including the duplicate count on a repeated file.
+For dated listening history, the receipt gives the UTC listening dates separately from the date of import.
+When the store recognizes a previously saved archive, its receipt also shows the date on the first import record.
+Older versions recorded that date when the file was prepared for import.
+New imports record the save date.
+An Apple Music library XML is a collection snapshot and supplies no listening date range.
 Newly stored records are not presented as an equal increase in effective plays, because a richer record can replace an overlapping observation.
 When overlaps are reconciled, the receipt separates newly stored records from the actual change in the profile's play count, including an unchanged or reduced count.
 A previously imported history archive can still contribute new collection evidence; the receipt reports that evidence instead of claiming nothing changed.

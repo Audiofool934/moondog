@@ -79,8 +79,14 @@ test("Apple XML preview retains the exact snapshot, merges with existing history
   assert.equal((await readdir(root)).includes("apple-imports"), false);
   // A subsequent file edit must not change what the listener confirmed.
   await writeFile(file, "replaced after preview");
+  const savedAt = "2026-09-17T13:15:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(savedAt) });
   const receipt = await persistAppleLibraryImport(prepared.bundle, { environment });
   assert.equal(receipt.already_imported, false);
+  assert.equal(prepared.preview.capturedAt, "2026-08-25T04:37:31.000Z");
+  assert.equal(receipt.imported_at, savedAt);
+  assert.equal(receipt.first_imported_at, savedAt);
+  assert.deepEqual([receipt.earliest_occurred_at, receipt.latest_occurred_at], [null, null]);
   await refreshAppleLibraryImport({ environment });
   const services = await openAppleProjectionDomainServices({
     databasePath: environment.MOONDOG_APPLE_PROJECTION_PATH,
@@ -92,7 +98,13 @@ test("Apple XML preview retains the exact snapshot, merges with existing history
   assert.ok(profile.coverage.tracks_observed > 0);
   assert.equal(profile.coverage.effective_listening_events, 52);
   assert.equal(store.localSubjectId(), subjectId);
-  assert.equal((await persistAppleLibraryImport(prepared.bundle, { environment })).already_imported, true);
+  const checkedAt = "2026-09-21T19:00:00.000Z";
+  t.mock.timers.setTime(Date.parse(checkedAt));
+  const repeated = await persistAppleLibraryImport(prepared.bundle, { environment });
+  assert.equal(repeated.already_imported, true);
+  assert.equal(repeated.imported_at, checkedAt);
+  assert.equal(Object.hasOwn(repeated, "first_imported_at"), false);
+  assert.deepEqual([repeated.earliest_occurred_at, repeated.latest_occurred_at], [null, null]);
   assert.equal((await readdir(environment.MOONDOG_APPLE_IMPORTS_ROOT)).length, 1);
   assert.equal(await readFile(file, "utf8"), "replaced after preview");
 });
@@ -219,7 +231,7 @@ test("Spotify Account Data distinguishes listening dates from saved-library evid
   assert.equal(result.preview.tracks, 2);
   assert.equal(result.preview.earliestListeningAt, "2025-10-01T12:00:00.000Z");
   assert.equal(result.preview.latestListeningAt, "2025-10-01T12:00:00.000Z");
-  assert.match(result.preview.scopeNote, /plus your library and playlists/u);
+  assert.match(result.preview.scopeNote, /can include saved music and playlists/u);
 });
 
 test("missing paths, folders, malformed Apple snapshots, unsupported files and ambiguous archives explain the boundary", async (t) => {

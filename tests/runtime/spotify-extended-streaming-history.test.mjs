@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 
@@ -12,7 +13,8 @@ import {
   SPOTIFY_EXTENDED_HISTORY_SOURCE,
   projectSpotifyExtendedStreamingHistory,
 } from "../../src/integrations/spotify/extended-streaming-history.mjs";
-import { readSpotifyHistoryArchive } from "../../src/integrations/spotify/history-archive.mjs";
+import { isSpotifyHistoryMember, readSpotifyHistoryArchive } from "../../src/integrations/spotify/history-archive.mjs";
+import { prepareHistoryImport } from "../../src/profile/history-import.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import {
   contractSchemaIds,
@@ -157,6 +159,49 @@ test("Extended History rejects invalid track identities and behavior fields", ()
     () => project([musicRecord({ skipped: "yes" })]),
     /invalid skipped/iu,
   );
+});
+
+test("guided and command-line imports read Spotify year ranges alongside individual years", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-spotify-year-ranges-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const folder = "Spotify Extended Streaming History";
+  const rangedAudio = "Streaming_History_Audio_2023-2024_0.json";
+  const rangedVideo = "Streaming_History_Video_2024-2025.json";
+  const files = [
+    [rangedVideo, "2025-03-07"], ["Streaming_History_Video_2022_2.json", "2022-07-04"],
+    [rangedAudio, "2023-02-01"], ["Streaming_History_Audio_2020.json", "2020-11-05"],
+  ];
+  await mkdir(path.join(root, folder));
+  for (const [name, date] of files) {
+    await writeFile(path.join(root, folder, name), JSON.stringify([musicRecord({ ts: `${date}T13:05:00Z` })]));
+  }
+  const members = files.map(([name]) => `${folder}/${name}`);
+  const mixed = path.join(root, "mixed.zip");
+  const rangeOnly = path.join(root, "range-only.zip");
+  await execFileAsync("/usr/bin/zip", ["-q", mixed, ...members], { cwd: root });
+  await execFileAsync("/usr/bin/zip", ["-q", rangeOnly, `${folder}/${rangedAudio}`], { cwd: root });
+
+  assert.equal((await prepareHistoryImport({ filePath: rangeOnly, subjectId, capturedAt })).preview.listeningEvents, 1);
+  const prepared = await prepareHistoryImport({ filePath: mixed, subjectId, capturedAt });
+  assert.deepEqual(prepared.bundle.import_batch.member_names, files.map(([name]) => name).sort());
+  assert.equal(prepared.preview.listeningEvents, 4);
+  assert.equal(prepared.preview.earliestListeningAt, "2020-11-05T13:05:00.000Z");
+  assert.equal(prepared.preview.latestListeningAt, "2025-03-07T13:05:00.000Z");
+
+  const cli = fileURLToPath(new URL("../../scripts/moondog.mjs", import.meta.url));
+  const { stdout } = await execFileAsync(process.execPath, [cli, "spotify", "import-history", mixed, "--json"], {
+    env: { ...process.env, MOONDOG_STATE_HOME: path.join(root, "state"), MOONDOG_CONFIG_HOME: path.join(root, "config") },
+  });
+  const receipt = JSON.parse(stdout);
+  assert.equal(receipt.inserted_events, 4);
+  assert.equal(receipt.earliest_occurred_at, prepared.preview.earliestListeningAt);
+  assert.equal(receipt.latest_occurred_at, prepared.preview.latestListeningAt);
+
+  for (const name of [rangedAudio, `other/${rangedAudio}`, `${folder}/nested/${rangedAudio}`,
+    `${folder}/Streaming_History_Audio_2024-2023_0.json`, `${folder}/Streaming_History_Video_2023-24_0.json`,
+    `${folder}/Streaming_History_Audio_2023-2024_A.json`]) {
+    assert.equal(isSpotifyHistoryMember(name), false, name);
+  }
 });
 
 test("history archive router reads music in audio and video members and can extend an older import", async (context) => {

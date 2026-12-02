@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  openEphemeralListeningHistoryStore,
   openListeningHistoryStore,
   resolveListeningHistoryPath,
 } from "../../src/profile/listening-history-store.mjs";
@@ -191,9 +192,8 @@ test("a failed first ingestion does not bind the local music subject", async (co
 test("listening history imports are atomic, manifested, and idempotent", async (context) => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-history-import-"));
   context.after(() => rm(root, { recursive: true, force: true }));
-  const store = await openListeningHistoryStore({
-    databasePath: path.join(root, "listening-history.sqlite"),
-  });
+  const databasePath = path.join(root, "listening-history.sqlite");
+  let store = await openListeningHistoryStore({ databasePath });
   context.after(() => store.close());
   const bundle = projectSpotifyAccountDataHistory({
     subjectId,
@@ -217,9 +217,23 @@ test("listening history imports are atomic, manifested, and idempotent", async (
     ],
   });
 
+  const savedAt = "2026-09-01T10:00:00.000Z";
+  const repeatedAt = "2026-09-11T12:00:00.000Z";
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse(savedAt) });
   const first = store.ingestImport(bundle);
+  store.close();
+  store = await openListeningHistoryStore({ databasePath });
+  context.mock.timers.setTime(Date.parse(repeatedAt));
   const second = store.ingestImport(bundle);
 
+  assert.equal(first.imported_at, savedAt);
+  assert.equal(first.first_imported_at, savedAt);
+  assert.equal(second.imported_at, repeatedAt);
+  assert.equal(second.first_imported_at, savedAt);
+  for (const receipt of [first, second]) {
+    assert.equal(receipt.earliest_occurred_at, "2026-08-29T04:00:00.000Z");
+    assert.equal(receipt.latest_occurred_at, "2026-08-29T04:01:00.000Z");
+  }
   assert.equal(first.input_records, 2);
   assert.equal(first.inserted_events, 2);
   assert.equal(first.duplicate_events, 0);
@@ -242,6 +256,37 @@ test("listening history imports are atomic, manifested, and idempotent", async (
     taste_assertions: 0,
     active_taste_assertions: 0,
   });
+});
+
+test("reimporting a partial Spotify archive recovers range members and keeps the original plays and import date", async (t) => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const single = "Streaming_History_Audio_2022_3.json";
+  const expandedNames = [single, "Streaming_History_Audio_2023-2024_0.json", "Streaming_History_Video_2023-2024.json"];
+  const bundle = (memberNames, years) => projectSpotifyExtendedStreamingHistory({
+    subjectId, capturedAt, memberNames, archiveSha256: "a".repeat(64), archiveSizeBytes: 2_048,
+    records: years.map(year => ({
+      ts: `${year}-02-07T10:00:00Z`, ms_played: 90_000, master_metadata_track_name: "First Light",
+      master_metadata_album_artist_name: "Glass Crossing", spotify_track_uri: "spotify:track:1234567890123456789012",
+      shuffle: null, skipped: null, offline: null, incognito_mode: null,
+    })),
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-09-01T10:00:00Z") });
+  const first = store.ingestImport(bundle([single], [2022]));
+  t.mock.timers.setTime(Date.parse("2026-10-01T10:00:00Z"));
+
+  assert.throws(() => store.ingestImport(bundle(expandedNames, [2023, 2024])), /preserve every previously imported event/u);
+  assert.equal(store.status().effective_listening_events, 1);
+  const full = bundle(expandedNames, [2022, 2023, 2024]);
+  const recovered = store.ingestImport(full);
+  assert.equal(recovered.already_imported, true);
+  assert.equal(recovered.first_imported_at, first.imported_at);
+  assert.equal(recovered.imported_at, "2026-10-01T10:00:00.000Z");
+  assert.deepEqual([recovered.inserted_events, recovered.duplicate_events, recovered.effective_event_delta], [2, 1, 2]);
+  assert.equal(recovered.earliest_occurred_at, "2022-02-07T10:00:00.000Z");
+  assert.equal(recovered.latest_occurred_at, "2024-02-07T10:00:00.000Z");
+  assert.equal(store.ingestImport(full).inserted_events, 0);
+  assert.equal(store.status().effective_listening_events, 3);
 });
 
 test("Extended History supersedes exact standard events without deleting evidence", async (context) => {
@@ -905,10 +950,14 @@ test("private profile projection combines listening, curation, and verified sear
       },
     },
   });
-  const first = store.ingestImport(
-    mergeSpotifyAccountProfile(standard, profile),
-  );
-  assert.equal(first.inserted_profile_evidence, 8);
+  const earlier = store.ingestImport(standard);
+  const withProfile = store.ingestImport(mergeSpotifyAccountProfile(standard, profile));
+  assert.equal(withProfile.already_imported, true);
+  assert.equal(withProfile.first_imported_at, earlier.imported_at);
+  assert.equal(withProfile.earliest_occurred_at, null);
+  assert.equal(withProfile.latest_occurred_at, null);
+  assert.equal(withProfile.effective_event_delta, 0);
+  assert.equal(withProfile.inserted_profile_evidence, 8);
 
   const extended = projectSpotifyExtendedStreamingHistory({
     subjectId,

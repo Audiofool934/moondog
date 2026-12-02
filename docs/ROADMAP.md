@@ -175,6 +175,7 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
 - [ ] Add a type boundary at the profile edge, for listening measures, evidence rows, and tool results that reach the agent runtime, without a repository-wide TypeScript migration.
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
 - [ ] Show what each import changed: the dates it covers, when it arrived, and which plays were new, duplicate, or richer replacements.
+  The saved receipt now separates listening dates from import dates and reports duplicates and replacements, including on a repeat.
   The [import experience](IMPORT_EXPERIENCE.md) describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.

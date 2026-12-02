@@ -352,6 +352,8 @@ The built-in listener-profile workflow starts with full source coverage and uses
 Whole-library Apple artist and genre aggregates include every imported track before selecting the displayed facets.
 Exploration separates retained Spotify events, export overlap removal, private-session exclusions, saved and playlist evidence, direct choices, and Apple library snapshot counts.
 Extended Spotify imports include music records in both `Streaming_History_Audio` and `Streaming_History_Video` members; non-music rows remain excluded.
+Moondog reads sections named for a single year or a range, such as `Streaming_History_Audio_2023-2024_0.json`.
+If an older version imported only the single-year sections, import the same ZIP again to recover the missing plays.
 Re-import the original ZIP to add video-member music omitted by an older importer; existing events and corrections are preserved and repeated imports remain idempotent.
 The overview lists each available section and its complete item count; `query`, `offset`, and `next_offset` reach beyond the compact profile examples.
 Search also matches playlist names and provider descriptions; playlist results retain their names and latest observed addition date as curation context.

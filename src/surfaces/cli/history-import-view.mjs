@@ -172,7 +172,7 @@ export class HistoryImportView {
       case "spotify-extended": return [tr("Spotify Extended Streaming History"),
         tr("Every play in this file, with how long you listened and how each song started and ended.")];
       case "spotify-account": return [tr("Spotify Account Data"),
-        tr("Your plays from the past year, plus your library and playlists. For older plays and listening time, use Extended streaming history.")];
+        tr("Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.")];
       case "youtube-music": return [clean(preview.sourceLabel),
         tr("Your library songs and YouTube Music plays, read in English or Chinese. Regular YouTube videos are left out. Google doesn't say how long you listened, and history you deleted or paused can't come back.")];
       case "lastfm": return [tr("Last.fm scrobbles"), preview.truncated

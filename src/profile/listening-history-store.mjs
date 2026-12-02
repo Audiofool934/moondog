@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { resolveMoondogStateDirectory } from "../core/state-directory.mjs";
 import { isUuid } from "../core/uuid-v5.mjs";
+import { isPreviouslySkippedSpotifyHistoryMember } from "../integrations/spotify/extended-streaming-history.mjs";
 import {
   createListenerCorrection,
   createListenerCorrectionRetraction,
@@ -454,7 +455,6 @@ function normalizedProfileInput(value, batch) {
       archiveSizeBytes: profileImport.archive_size_bytes,
       memberNames: [...profileImport.member_names],
       inputRecords: profileImport.input_records,
-      importedAt,
     },
     profileEvidence: records,
   };
@@ -848,7 +848,7 @@ function preserveExtendedHistoryMatches(bundle, retainedMatch) {
     retained.get(candidate.supersedingEventId) !== candidate.supersededEventId)) return candidates;
 
   // Account Data cannot distinguish equal-duration plays of the same title and
-  // artist within one minute. Added video plays can reorder those ordinals.
+  // artist within one minute. Newly recovered plays can reorder those ordinals.
   // A narrower export may omit an established counterpart's ordinal entirely.
   // Keep those pairs too; only new plays use this archive's remaining candidates.
   // The store's conflict checks still reject a new play claiming an absent play's
@@ -1502,13 +1502,15 @@ export class ListeningHistoryStore {
     let supersededEvents = 0;
     let mirroredEvents = 0;
     let insertedProfileEvidence = 0;
-    let alreadyImported = false;
+    let importedAt;
+    let previousBatch;
     let profileAlreadyImported = bundle.profileImport === undefined;
     try {
       this.localSubjectId({ preferredSubjectId: batch.subjectId });
-      const previousBatch = existingBatch.get(batch.importBatchId);
-      alreadyImported = Boolean(previousBatch);
-      if (!alreadyImported) {
+      previousBatch = existingBatch.get(batch.importBatchId);
+      // A listener may confirm long after the source was captured for preview.
+      importedAt = new Date().toISOString();
+      if (!previousBatch) {
         ({ insertedTracks, insertedEvents } = insertBundleRecords(
           bundle,
           statements,
@@ -1525,13 +1527,13 @@ export class ListeningHistoryStore {
           batch.inputRecords,
           batch.earliestOccurredAt,
           batch.latestOccurredAt,
-          batch.importedAt,
+          importedAt,
           insertedEvents,
           batch.inputRecords - insertedEvents,
           insertedTracks,
         );
       } else {
-        // Earlier readers skipped video members, even when they contained music.
+        // Earlier readers skipped year ranges, and some skipped video members.
         // Extend that same archive's receipt without replacing its existing rows.
         const previousMembers = JSON.parse(previousBatch.member_names_json);
         const addedMembers = batch.memberNames.filter((name) => !previousMembers.includes(name));
@@ -1540,7 +1542,7 @@ export class ListeningHistoryStore {
           previousBatch.source_format === batch.sourceFormat && previousBatch.data_scope === batch.dataScope &&
           previousBatch.archive_sha256 === batch.archiveSha256 && previousBatch.archive_size_bytes === batch.archiveSizeBytes &&
           previousMembers.every((name) => batch.memberNames.includes(name)) && addedMembers.length > 0 &&
-          addedMembers.every((name) => /^Streaming_History_Video_\d{4}(?:_\d+)?\.json$/u.test(name));
+          addedMembers.every(isPreviouslySkippedSpotifyHistoryMember);
         if (expandsExtendedArchive) {
           const incomingIds = new Set(bundle.listeningEvents.map((event) => event.listening_event_id));
           const previousEvents = this.#database.prepare(`SELECT listening_event_id FROM listening_events
@@ -1642,7 +1644,7 @@ export class ListeningHistoryStore {
           existingProfileBatch.get(profile.profileImportId),
         );
         if (!profileAlreadyImported) {
-          if (alreadyImported) {
+          if (previousBatch) {
             for (const record of bundle.trackRefs) {
               insertedTracks += statements.insertTrack.run(
                 record.track_ref_id,
@@ -1660,7 +1662,7 @@ export class ListeningHistoryStore {
             profile.archiveSizeBytes,
             JSON.stringify(profile.memberNames),
             profile.inputRecords,
-            profile.importedAt,
+            importedAt,
           );
           for (const record of bundle.profileEvidence) {
             insertedProfileEvidence += insertProfileEvidence.run(
@@ -1709,7 +1711,9 @@ export class ListeningHistoryStore {
       cursor_after_ms: this.sourceCursor(bundle.sourceKey),
       earliest_occurred_at: batch.earliestOccurredAt,
       latest_occurred_at: batch.latestOccurredAt,
-      already_imported: alreadyImported,
+      imported_at: importedAt,
+      first_imported_at: previousBatch?.imported_at ?? importedAt,
+      already_imported: Boolean(previousBatch),
       ...(bundle.profileImport
         ? {
             profile_input_records: bundle.profileImport.inputRecords,

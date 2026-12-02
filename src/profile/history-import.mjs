@@ -50,7 +50,13 @@ export function prepareSpotifyQuickImport({ page, librarySnapshot = null, librar
 export function commitSpotifyQuickImport(store, prepared) {
   const library = prepared.libraryBundle ? store.ingestImport(prepared.libraryBundle) : null;
   const recent = store.ingest(prepared.bundle);
-  const plays = { ...recent, provider: "spotify-quick", effective_event_delta: recent.inserted_events - (recent.mirrored_events ?? 0) };
+  const dates = prepared.bundle.listening_events.map((event) => event.occurred_at).sort();
+  const plays = {
+    ...recent, provider: "spotify-quick", effective_event_delta: recent.inserted_events - (recent.mirrored_events ?? 0),
+    imported_at: new Date().toISOString(),
+    earliest_occurred_at: dates[0] ?? null,
+    latest_occurred_at: dates.at(-1) ?? null,
+  };
   if (!library) return plays;
   return {
     ...plays,
@@ -223,7 +229,7 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
         ? "Your saved listens. Some don't say how long you listened, so they count as plays without minutes."
         : extended
           ? "Every play in this file, with how long you listened and how each song started and ended."
-          : "Your plays from the past year, plus your library and playlists. For older plays and listening time, use Extended streaming history.",
+          : "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.",
     },
   };
 }
