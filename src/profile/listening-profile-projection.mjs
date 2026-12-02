@@ -1631,6 +1631,56 @@ function persistedExplanation(record) {
   });
 }
 
+function playlistAddedAt(record) {
+  const { attributes, observed_at: observed, provenance } = record;
+  if (provenance.source_system !== "spotify_web_api" && provenance.source_system !== "spotify_account_data") return null;
+  if (attributes.playlist_added_at === observed) return observed;
+  // Older Spotify rows used the playlist modification or capture time when no item date was supplied.
+  return observed === provenance.captured_at || observed === attributes.playlist_modified_at ? null : observed;
+}
+
+function playlistAnchor(records) {
+  const byScope = new Map();
+  const namesWithoutIds = new Set();
+  const observedNamesWithIds = new Set();
+  let latest = records[0];
+  let addition;
+  for (const record of records) {
+    if (record.observed_at > latest.observed_at) latest = record;
+    const added = playlistAddedAt(record);
+    if (added && (!addition || added > addition.observed_at)) addition = record;
+    const { playlist_id, playlist_ref_id, playlist_name } = record.attributes;
+    const id = playlist_id || playlist_ref_id;
+    if (!id) { namesWithoutIds.add(playlist_name); continue; }
+    observedNamesWithIds.add(playlist_name);
+    // Spotify's Account Data export identifies playlists by position and name within that export.
+    // Live Spotify and playlist links retain service IDs. A repeated position within a playlist is one membership.
+    const scope = record.provenance.source_system === "spotify_account_data"
+      ? record.provenance.profile_import_id : record.provenance.source_system;
+    const playlists = byScope.get(scope) ?? new Map();
+    const previous = playlists.get(id);
+    if (!previous || record.provenance.captured_at > previous.provenance.captured_at) playlists.set(id, record);
+    byScope.set(scope, playlists);
+  }
+  const counts = new Map();
+  for (const playlists of byScope.values()) {
+    const named = new Map();
+    for (const { attributes: { playlist_name: name } } of playlists.values()) named.set(name, (named.get(name) ?? 0) + 1);
+    // Unrelated IDs from an export and a live read cannot prove additional playlists with the same name.
+    for (const [name, count] of named) counts.set(name, Math.max(counts.get(name) ?? 0, count));
+  }
+  for (const name of namesWithoutIds) if (!observedNamesWithIds.has(name)) counts.set(name, 1);
+  const { entity, provenance } = latest;
+  return {
+    track_ref_id: entity.track_ref_id, source_label: musicProviderLabel(provenance.source_system),
+    label: entity.label, artist_credit: entity.artist_credit, ...(entity.release ? { release: entity.release } : {}),
+    playlist_count: [...counts.values()].reduce((sum, count) => sum + count, 0),
+    playlist_names: [...counts.keys()].sort(lexicalCompare),
+    ...(addition ? { last_added_at: addition.observed_at } : {}),
+    evidence_id: (addition ?? latest).profile_evidence_id,
+  };
+}
+
 function evidenceGroups(records, eventAnalysis, explanations) {
   const byKind = new Map();
   for (const record of records) {
@@ -1643,23 +1693,14 @@ function evidenceGroups(records, eventAnalysis, explanations) {
   const trackMetrics = eventAnalysis.lifetime.tracks;
   const artistMetrics = eventAnalysis.lifetime.artists;
 
-  const playlistGroups = new Map();
+  const membershipsByTrack = new Map();
   for (const record of kind("playlist_track_added")) {
     const trackRefId = record.entity.track_ref_id;
-    const group = playlistGroups.get(trackRefId) ?? {
-      entity: record.entity,
-      evidenceId: record.profile_evidence_id,
-      playlists: new Set(),
-      lastAddedAt: record.observed_at,
-      sourceLabel: musicProviderLabel(record.provenance.source_system),
-    };
-    group.playlists.add(record.attributes.playlist_name);
-    if (record.observed_at > group.lastAddedAt) {
-      group.lastAddedAt = record.observed_at;
-      group.evidenceId = record.profile_evidence_id;
-    }
-    playlistGroups.set(trackRefId, group);
+    const memberships = membershipsByTrack.get(trackRefId) ?? [];
+    memberships.push(record);
+    membershipsByTrack.set(trackRefId, memberships);
   }
+  const anchors = new Map([...membershipsByTrack].map(([id, memberships]) => [id, playlistAnchor(memberships)]));
 
   const savedTracks = kind("library_track_saved")
     .map((record) => ({
@@ -1670,8 +1711,8 @@ function evidenceGroups(records, eventAnalysis, explanations) {
       const duration = (right.metric?.playedMs ?? 0) - (left.metric?.playedMs ?? 0);
       if (duration) return duration;
       const playlists =
-        (playlistGroups.get(right.record.entity.track_ref_id)?.playlists.size ?? 0) -
-        (playlistGroups.get(left.record.entity.track_ref_id)?.playlists.size ?? 0);
+        (anchors.get(right.record.entity.track_ref_id)?.playlist_count ?? 0) -
+        (anchors.get(left.record.entity.track_ref_id)?.playlist_count ?? 0);
       if (playlists) return playlists;
       return lexicalCompare(left.record.entity.label, right.record.entity.label);
     })
@@ -1685,28 +1726,10 @@ function evidenceGroups(records, eventAnalysis, explanations) {
       evidence_id: record.profile_evidence_id,
     }));
 
-  const playlistAnchors = [...playlistGroups.values()]
-    .sort((left, right) => {
-      if (right.playlists.size !== left.playlists.size) {
-        return right.playlists.size - left.playlists.size;
-      }
-      const duration =
-        (trackMetrics.get(right.entity.track_ref_id)?.playedMs ?? 0) -
-        (trackMetrics.get(left.entity.track_ref_id)?.playedMs ?? 0);
-      if (duration) return duration;
-      return lexicalCompare(left.entity.label, right.entity.label);
-    })
-    .map((group) => ({
-      track_ref_id: group.entity.track_ref_id,
-      source_label: group.sourceLabel,
-      label: group.entity.label,
-      artist_credit: group.entity.artist_credit,
-      ...(group.entity.release ? { release: group.entity.release } : {}),
-      playlist_count: group.playlists.size,
-      playlist_names: [...group.playlists].sort(lexicalCompare),
-      last_added_at: group.lastAddedAt,
-      evidence_id: group.evidenceId,
-    }));
+  const playlistAnchors = [...anchors.values()].sort((left, right) =>
+    right.playlist_count - left.playlist_count ||
+    (trackMetrics.get(right.track_ref_id)?.playedMs ?? 0) - (trackMetrics.get(left.track_ref_id)?.playedMs ?? 0) ||
+    lexicalCompare(left.label, right.label));
 
   const followedArtists = kind("library_artist_followed")
     .map((record) => ({

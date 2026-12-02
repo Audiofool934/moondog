@@ -2101,11 +2101,8 @@ function projectCuratedTrack(value, kind) {
       512,
       "curated_playlist_name",
     );
-    result.last_added_at = cleanOutputText(
-      value.last_added_at,
-      64,
-      "curated_last_added_at",
-    );
+    const addedAt = optionalTimestamp(value.last_added_at, "curated_last_added_at");
+    if (addedAt) result.last_added_at = addedAt;
   }
   return result;
 }
