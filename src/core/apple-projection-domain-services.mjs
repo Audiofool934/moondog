@@ -8,6 +8,7 @@ import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
 import { normalizedTrackTitle } from "./track-title.mjs";
 import { collectionCoverage } from "../profile/music-providers.mjs";
+import { curatedPreferenceItems, preferenceIdentity } from "../profile/spotify-archive-taste.mjs";
 import { isHeardMixSlot } from "../profile/moondog-suggestions.mjs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
@@ -1086,6 +1087,16 @@ function interleaveUnique(lists, maximum, field) {
   return result;
 }
 
+// Keep the source mix and use the strongest signal when several sources name the same recording.
+function interleavePreferences(sources, maximum) {
+  const strongest = new Map();
+  for (const item of sources.flat()) {
+    const key = preferenceIdentity(item);
+    if (!strongest.has(key)) strongest.set(key, item);
+  }
+  return interleaveUnique(sources, maximum, preferenceIdentity).map(item => strongest.get(preferenceIdentity(item)));
+}
+
 function basisSummaryText(explanation) {
   const basis = explanation.basis_summary ?? {};
   const details = [];
@@ -2152,26 +2163,7 @@ export class AppleProjectionDomainServices {
       signal: `You explicitly said you like this ${item.entity_type}`,
       evidence_id: item.evidence_id,
     }));
-    const spotifyStrongPreferences = listening
-      ? listening.curated_preferences.saved_tracks
-          .filter(
-            (item) =>
-              !listenerAssertionAvoids(
-                listening,
-                "track",
-                item.label,
-                item.artist_credit,
-              ),
-          )
-          .map((item) => ({
-            label: item.label,
-            entity_type: "track",
-            artist_credit: item.artist_credit,
-            track_ref_id: item.track_ref_id,
-            signal: `Saved in ${item.source_label ?? "Spotify"} library`,
-            evidence_id: item.evidence_id,
-          }))
-      : [];
+    const curatedStrongPreferences = curatedPreferenceItems(listening, listenerAssertionAvoids);
     const appleFamiliarity = familiarityItems.map((item) => {
       const playCount = item.observation_summary?.play_count;
       const result = {
@@ -2233,15 +2225,7 @@ export class AppleProjectionDomainServices {
     return {
       profile_version: listening ? "profile-projection/1" : raw.schema_version,
       max_items_applied: bounded,
-      strong_preferences: interleaveUnique(
-        [
-          listenerStrongPreferences,
-          appleStrongPreferences,
-          spotifyStrongPreferences,
-        ],
-        bounded,
-        (item) => JSON.stringify([item.entity_type, item.label, item.artist_credit ?? ""]),
-      ),
+      strong_preferences: interleavePreferences([listenerStrongPreferences, appleStrongPreferences, curatedStrongPreferences], bounded),
       familiarity: interleaveUnique(
         [appleFamiliarity, spotifyFamiliarity],
         bounded,

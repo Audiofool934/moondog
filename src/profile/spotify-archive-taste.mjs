@@ -8,13 +8,17 @@ import { openEphemeralListeningHistoryStore } from "./listening-history-store.mj
 
 export const SPOTIFY_ARCHIVE_SET_MAXIMUM = 2;
 
+export function preferenceIdentity(item) {
+  return JSON.stringify([item.entity_type, normalizedLabel(item.label), normalizedLabel(item.artist_credit)]);
+}
+
 function uniquePreferences(items, maximum) {
   const seen = new Set();
   const values = [];
   for (const item of items) {
-    const label = normalizedLabel(item.label);
-    const key = JSON.stringify([item.entity_type, label, normalizedLabel(item.artist_credit)]);
-    if (!label || seen.has(key)) continue;
+    if (!normalizedLabel(item.label)) continue;
+    const key = preferenceIdentity(item);
+    if (seen.has(key)) continue;
     seen.add(key);
     values.push(item);
     if (values.length === maximum) break;
@@ -70,72 +74,31 @@ function uniqueArtistFacets(listening, maximum) {
   return values;
 }
 
+export function curatedPreferenceItems(listening, isAvoided = assertionAvoids) {
+  const curated = listening?.curated_preferences ?? {};
+  return [
+    ...(curated.saved_tracks ?? []).map(item => ({
+      ...item, entity_type: "track", signal: `Saved in ${item.source_label ?? "Spotify"} library`,
+    })),
+    ...(curated.followed_artists ?? []).map(item => ({
+      ...item, entity_type: "artist", label: item.name, signal: "Followed artist",
+    })),
+    ...(curated.saved_albums ?? []).map(item => ({
+      ...item, entity_type: "album", signal: "Saved album",
+    })),
+    ...(curated.playlist_anchors ?? []).map(item => ({
+      ...item, entity_type: "track", signal: `${item.source_label ?? "Spotify"} playlist anchor`,
+    })),
+  ].filter(item => item.entity_type === "album"
+    ? !isAvoided(listening, "artist", item.artist_credit)
+    : !isAvoided(listening, item.entity_type, item.label, item.artist_credit));
+}
+
 function strongPreferences(listening, maximum) {
-  const curated = listening.curated_preferences ?? {};
-  return uniquePreferences(
-    [
-      ...(listening.listener_assertions?.preferences ?? []).map((item) => ({
-        ...item,
-        signal: `You explicitly said you like this ${item.entity_type}`,
-      })),
-      ...(curated.saved_tracks ?? [])
-        .filter(
-          (item) =>
-            !assertionAvoids(
-              listening,
-              "track",
-              item.label,
-              item.artist_credit,
-            ),
-        )
-        .map((item) => ({
-          ...item,
-          entity_type: "track",
-          signal: `Saved in ${item.source_label ?? "Spotify"} library`,
-        })),
-      ...(curated.followed_artists ?? [])
-        .filter(
-          (item) => !assertionAvoids(listening, "artist", item.name),
-        )
-        .map((item) => ({
-          ...item,
-          entity_type: "artist",
-          label: item.name,
-          signal: "Followed artist",
-        })),
-      ...(curated.saved_albums ?? [])
-        .filter(
-          (item) =>
-            !assertionAvoids(
-              listening,
-              "album",
-              item.label,
-              item.artist_credit,
-            ),
-        )
-        .map((item) => ({
-          ...item,
-          entity_type: "album",
-          signal: "Saved album",
-        })),
-      ...(curated.playlist_anchors ?? [])
-        .filter(
-          (item) =>
-            !assertionAvoids(
-              listening,
-              "track",
-              item.label,
-              item.artist_credit,
-            ),
-        )
-        .map((item) => ({
-          ...item,
-          entity_type: "track",
-          signal: `${item.source_label ?? "Spotify"} playlist anchor`,
-        })),
-    ],
-    maximum,
-  );
+  const stated = (listening.listener_assertions?.preferences ?? []).map(item => ({
+    ...item, signal: `You explicitly said you like this ${item.entity_type}`,
+  }));
+  return uniquePreferences([...stated, ...curatedPreferenceItems(listening)], maximum);
 }
 
 function createListeningProfileProjection(
