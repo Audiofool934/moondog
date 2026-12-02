@@ -99,6 +99,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // Only stable session IDs cross the bridge for an unsent photo. A deletion
   // in another client can then release the corresponding window-local draft.
   const photoSessions = new Set();
+  const rejectedSessions = new Set();
   const queuedOf = (session) => messageQueues.get(session) ?? [];
   const setQueued = (session, items) => {
     if (items.length) messageQueues.set(session, items);
@@ -163,6 +164,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     observeComposer(data.session, draft);
     if (edit !== null) send({ type: "composer-draft", session: data.session, edit, accepted, pending: draft });
     if (!accepted) return;
+    rejectedSessions.delete(data.session);
     // Draft-only conversations use their first words in the sidebar. Update the list after typing settles.
     clearTimeout(draftListTimer);
     draftListTimer = setTimeout(() => { if (!closed) sendSessions(); }, 200);
@@ -187,9 +189,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         seen = version;
         const session = sessionOf(current), pending = composerOf(current);
         if (observeComposer(session, pending)) send({ type: "composer-draft", session, pending });
-        const deleted = [...photoSessions].filter(id => base.memoryStore?.sessionExists?.(id) === false);
+        const deleted = [...new Set([...photoSessions, ...rejectedSessions])].filter(id => base.memoryStore?.sessionExists?.(id) === false);
         if (deleted.length) {
-          for (const id of deleted) photoSessions.delete(id);
+          for (const id of deleted) { photoSessions.delete(id); rejectedSessions.delete(id); }
           send({ type: "sessions-deleted", ids: deleted });
         }
         if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
@@ -1580,7 +1582,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     prompt: async (data) => {
       const text = String(data.text ?? "");
       if (data.session && data.session !== sessionOf(current)) {
-        if (data.images?.length && data.key) send({ type: "notice", code: "message_busy", session: data.session, key: data.key, text });
+        const gone = base.memoryStore?.sessionExists?.(data.session) === false;
+        if (data.recovery && text && !gone) rejectedSessions.add(data.session);
+        send({ type: "notice", code: "message_session_changed", session: data.session, key: data.key, text,
+          ...(gone ? { gone: true } : data.recovery ? { recovery: data.recovery } : {}) });
         return;
       }
       const pending = (data.tasteDraft === true || data.libraryDraft === true) && data.session ? composerOf(current) : null;

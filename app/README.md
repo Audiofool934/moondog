@@ -69,6 +69,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   If you are typing in the terminal when the window switches, your message goes to the conversation where you started it.
   If two clients edit the same desktop conversation draft, the composer shows both versions.
   Choose **Keep my draft** or **Use the other version** to keep the words and Library selection that belong together.
+  If another client switches chats just as you press Send, the window tells you where to find your unsent message.
+  Open its original conversation to edit it or send it.
   An edit made in either, with Edit here or `/rewind` there, shows in the other.
   A branch carries its place in the conversation's lineage until it is renamed, "Late night #2"; the number stays in sight when the title is cut short.
   A message sent in the terminal appears here, and its reply grows here as it is written; the other way round too.

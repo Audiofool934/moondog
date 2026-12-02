@@ -176,6 +176,12 @@ function applyLanguage(next) {
 // Conversations
 function renderSessions() {
   state.sessions = photos.rows(savedSessionRows);
+  // A first message can be returned before this conversation had a saved sidebar row.
+  for (const [id, edit] of draftEdits) {
+    if (edit.rejectedAt && !state.sessions.some(row => row.id === id)) {
+      state.sessions.push({ id, title: edit.local.draft.trim().split("\n")[0], updatedAt: edit.rejectedAt });
+    }
+  }
   sidebar.render();
   renderTitle();
 }
@@ -384,7 +390,11 @@ function renderDraftChoice() {
 function sendDraft(local, previous, previousLibraryRef, submitted = false) {
   const edit = ++editNumber;
   const prior = draftEdits.get(composerSession);
-  draftEdits.set(composerSession, { edit, local, previous, previousLibraryRef, submitted, resolving: prior?.conflict || prior?.resolving });
+  // Several keystrokes can reach the window before the first edit reaches the core.
+  // Recover against the last confirmed version, while each ordinary write still follows its predecessor.
+  draftEdits.set(composerSession, { edit, local, previous: prior && !prior.conflict ? prior.previous : previous,
+    previousLibraryRef: prior && !prior.conflict ? prior.previousLibraryRef : previousLibraryRef,
+    submitted, resolving: prior?.conflict || prior?.resolving, rejectedAt: prior?.rejectedAt });
   send({ type: "draft", session: composerSession, text: local.draft, edit, previous,
     previousLibraryRef, ...(local.libraryLocation ? { libraryLocation: local.libraryLocation } : {}),
     ...(local.profileSeed ? { profileSeed: local.profileSeed } : {}) });
@@ -408,7 +418,13 @@ function receiveDraft(data) {
   const edit = draftEdits.get(data.session);
   const here = data.session === composerSession;
   if (data.edit !== undefined) {
-    if (edit?.edit !== data.edit) return;
+    if (edit?.edit !== data.edit) {
+      if (data.accepted && edit?.edit > data.edit && !edit.conflict) {
+        edit.previous = data.pending?.draft ?? "";
+        edit.previousLibraryRef = data.pending?.libraryLocation?.ref ?? null;
+      }
+      return;
+    }
     if (data.accepted || (edit.submitted && !data.inactive)) {
       draftEdits.delete(data.session);
       if (here && !data.accepted) showDraft(data.pending);
@@ -481,6 +497,7 @@ function notice(text) {
   if (text) noticeTimer = setTimeout(() => { node.hidden = true; }, 5000);
 }
 const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModelUnknown", waiting_for_import: "noticeWaitingForImport", message_busy: "noticeMessageBusy",
+  message_session_changed: "noticeSendRoomChanged",
   delete_running: "noticeDeleteRunning", delete_open_elsewhere: "noticeDeleteElsewhere", delete_failed: "noticeDeleteFailed", transfer_failed: "noticeTransferFailed",
   rewind_busy: "waitForReply", rewind_failed: "noticeFailed",
   library_nothing_playing: "noticeNothingToSave", library_too_deep: "noticeTooDeep", library_folder_cycle: "noticeFailed", library_full: "noticePlaylistFull",
@@ -1688,7 +1705,7 @@ function clearComposer(sentLibraryDraft = false) {
 }
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = images => images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })) } : {};
-function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false } = {}) {
+function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null } = {}) {
   if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
@@ -1717,6 +1734,7 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
   // Otherwise the words show at once; the core's start of the turn adopts them.
   if (!state.streaming) { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
   send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
+    ...(recovery ? { recovery } : {}),
     ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
@@ -1766,9 +1784,13 @@ function submit({ stop = true } = {}) {
   if (command && !COMMANDS.some((entry) => entry.name === command.toLowerCase())) { notice(t("unknownCommand", { name: command })); return; }
   rest();
   const where = draftPlace === undefined ? (returnedLocation && hasLibraryDraftHeader(text, returnedLocation) ? returnedLocation : libraryLocation()) : draftPlace;
-  const said = where ? libraryDraftText(input.value, where).trim() : text;
+  const draft = where ? libraryDraftText(input.value, where) : input.value;
+  const said = draft.trim();
   const libraryDraft = Boolean(where && savedLibraryRef === where.ref && savedDraft.trim() === said);
-  if (submitText(said, attachments, where?.ref, { composer: true, tasteDraft: Boolean(draftSeed), libraryDraft })) {
+  const edit = draftEdits.get(composerSession);
+  const recovery = said ? { previous: edit ? edit.previous : savedDraft, previousLibraryRef: edit ? edit.previousLibraryRef : savedLibraryRef,
+    ...(draft !== said ? { draft } : {}), ...(where ? { libraryLocation: where } : {}), ...(draftSeed ? { profileSeed: draftSeed } : {}) } : null;
+  if (submitText(said, attachments, where?.ref, { composer: true, tasteDraft: Boolean(draftSeed), libraryDraft, recovery })) {
     returnedLocation = null;
     clearComposer(libraryDraft);
   }
@@ -2963,6 +2985,17 @@ function receive({ data }) {
   if (data.type === "notice") {
     // The core did not take this message. Put it back so the listener can send it again.
     if (data.key) libraryRequests.delete(data.key);
+    if (data.code === "message_session_changed") {
+      const images = photos.take(data.session, data.key);
+      if (!data.gone) photos.restore(data.session, images);
+      if (data.recovery) {
+        const { draft = data.text, libraryLocation, profileSeed, previous, previousLibraryRef } = data.recovery;
+        const local = { draft, ...(libraryLocation ? { libraryLocation } : {}), ...(profileSeed ? { profileSeed } : {}) };
+        draftEdits.set(data.session, { local, previous, previousLibraryRef, conflict: true, inactive: true, rejectedAt: new Date().toISOString() });
+        reportDraftConflict();
+        renderSessions();
+      }
+    }
     const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key ? turn.key === data.key : !data.text || turn.text === data.text));
     if (data.code === "message_busy" || data.code === "prompt") photos.restore(data.session, photos.take(data.session, data.key));
     if ((data.code === "message_busy" || data.code === "prompt") && onScreen(data) && pending >= 0) {
@@ -3020,10 +3053,12 @@ function receive({ data }) {
       let edit = draftEdits.get(composerSession);
       if (edit?.inactive) {
         const text = data.pending?.draft ?? "", ref = data.pending?.libraryLocation?.ref ?? null;
-        if (edit.submitted || (text === edit.local.draft && ref === (edit.local.libraryLocation?.ref ?? null))) {
+        const samePick = edit.local.profileSeed?.label === data.pending?.profileSeed?.label &&
+          edit.local.profileSeed?.artistCredit === data.pending?.profileSeed?.artistCredit;
+        if (edit.submitted || (text === edit.local.draft && ref === (edit.local.libraryLocation?.ref ?? null) && samePick)) {
           draftEdits.delete(composerSession);
           edit = null;
-        } else if (text === edit.previous && ref === edit.previousLibraryRef) {
+        } else if (text === edit.previous && ref === edit.previousLibraryRef && edit.local.draft.length <= 8_000) {
           sendDraft(edit.local, text, ref);
           edit = draftEdits.get(composerSession);
         } else edit.inactive = false;

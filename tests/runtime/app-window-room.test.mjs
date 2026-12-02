@@ -176,7 +176,7 @@ test("a quit that arrived while the core was starting still stops the room", asy
   ]);
 });
 
-test("the room returns a stale photo request to its original window draft and reports an external deletion", async () => {
+test("the room returns an unsent message and its exact draft to the original conversation", async () => {
   const base = application("A");
   let version = 1;
   const sessions = new Set(["A", "B"]);
@@ -188,10 +188,17 @@ test("the room returns a stale photo request to its original window draft and re
     await harness.post({ type: "open", id: "B" });
     const image = { name: "fictional-cover.png", mimeType: "image/png", data: "AAAA" };
     await harness.post({ type: "prompt", session: "A", key: "photo-A", text: "", images: [image] });
-    assert.deepEqual(held.calls, []);
     assert.deepEqual(harness.messages.findLast(message => message.type === "notice"), {
-      type: "notice", code: "message_busy", session: "A", key: "photo-A", text: "",
+      type: "notice", code: "message_session_changed", session: "A", key: "photo-A", text: "",
     });
+    await harness.post({ type: "photo-draft", session: "A", kept: false });
+    const text = "@Evening\nWhich recording should come next?";
+    const recovery = { previous: "", previousLibraryRef: null, libraryLocation: { ref: "playlist-A", label: "Evening" } };
+    await harness.post({ type: "prompt", session: "A", key: "text-A", text, recovery, libraryRef: "playlist-A" });
+    assert.deepEqual(harness.messages.findLast(message => message.type === "notice"), {
+      type: "notice", code: "message_session_changed", session: "A", key: "text-A", text, recovery,
+    });
+    assert.deepEqual(held.calls, []);
     sessions.delete("A");
     version += 1;
     await harness.post({ type: "visible", visible: true });

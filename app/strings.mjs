@@ -2,6 +2,7 @@
 // them; the conversation itself comes from the core. English is the source and the fallback.
 const STRINGS = {
   en: {
+    noticeSendRoomChanged: "The conversation changed before your message was sent.",
     draftQuitQuestion: "Quit with unresolved draft changes?",
     draftQuitDetail: "Quitting discards the unsaved version in this window. Return to the draft to choose which version to keep.",
     draftQuitReturn: "Return to draft",
@@ -148,6 +149,7 @@ const STRINGS = {
     firstRunService: "Where do you listen?", firstRunModel: "Which model should Moondog use?", skipSetup: "Skip setup",
   },
   zh: {
+    noticeSendRoomChanged: "对话已切换，消息未发送。",
     draftQuitQuestion: "草稿仍有冲突，确定退出吗？",
     draftQuitDetail: "退出会丢弃此窗口中尚未保存的版本。返回草稿可选择要保留的版本。",
     draftQuitReturn: "返回草稿",
@@ -286,6 +288,7 @@ const STRINGS = {
     firstRunService: "你在哪里听歌？", firstRunModel: "Moondog 用哪个模型？", skipSetup: "跳过设置",
   },
   "zh-Hant": {
+    noticeSendRoomChanged: "對話已切換，訊息未送出。",
     draftQuitQuestion: "草稿仍有衝突，確定要結束嗎？",
     draftQuitDetail: "結束會捨棄此視窗中尚未儲存的版本。返回草稿即可選擇要保留的版本。",
     draftQuitReturn: "返回草稿",
@@ -424,6 +427,7 @@ const STRINGS = {
     firstRunService: "你在哪裡聽歌？", firstRunModel: "Moondog 要用哪個模型？", skipSetup: "略過設定",
   },
   ja: {
+    noticeSendRoomChanged: "会話が切り替わったため、メッセージは送信されませんでした。",
     draftQuitQuestion: "下書きの変更を解決せずに終了しますか？",
     draftQuitDetail: "終了すると、このウインドウで未保存の内容は破棄されます。下書きに戻って、残す内容を選べます。",
     draftQuitReturn: "下書きに戻る",
@@ -562,6 +566,7 @@ const STRINGS = {
     firstRunService: "どこで音楽を聴きますか？", firstRunModel: "Moondog が使うモデルは？", skipSetup: "設定をスキップ",
   },
   ko: {
+    noticeSendRoomChanged: "대화가 바뀌어 메시지를 보내지 못했어요.",
     draftQuitQuestion: "초안 변경 사항을 정리하지 않고 종료할까요?",
     draftQuitDetail: "종료하면 이 창에 저장하지 않은 내용이 사라집니다. 초안으로 돌아가서 보관할 버전을 선택할 수 있습니다.",
     draftQuitReturn: "초안으로 돌아가기",
@@ -700,6 +705,7 @@ const STRINGS = {
     firstRunService: "어디에서 음악을 듣나요?", firstRunModel: "Moondog이 어떤 모델을 쓸까요?", skipSetup: "설정 건너뛰기",
   },
   es: {
+    noticeSendRoomChanged: "La conversación cambió antes de que se enviara tu mensaje.",
     draftQuitQuestion: "¿Salir sin resolver los cambios del borrador?",
     draftQuitDetail: "Al salir se descartará la versión sin guardar de esta ventana. Vuelve al borrador para elegir cuál conservar.",
     draftQuitReturn: "Volver al borrador",
@@ -838,6 +844,7 @@ const STRINGS = {
     firstRunService: "¿Dónde escuchas música?", firstRunModel: "¿Qué modelo debe usar Moondog?", skipSetup: "Omitir la configuración",
   },
   fr: {
+    noticeSendRoomChanged: "La conversation a changé avant l’envoi de votre message.",
     draftQuitQuestion: "Quitter sans résoudre les modifications du brouillon ?",
     draftQuitDetail: "Quitter supprimera la version non enregistrée dans cette fenêtre. Revenez au brouillon pour choisir la version à garder.",
     draftQuitReturn: "Revenir au brouillon",
@@ -976,6 +983,7 @@ const STRINGS = {
     firstRunService: "Où écoutez-vous de la musique ?", firstRunModel: "Quel modèle Moondog doit-il utiliser ?", skipSetup: "Passer la configuration",
   },
   de: {
+    noticeSendRoomChanged: "Die Unterhaltung hat gewechselt, bevor deine Nachricht gesendet wurde.",
     draftQuitQuestion: "Mit ungeklärten Entwurfsänderungen beenden?",
     draftQuitDetail: "Beim Beenden wird die ungespeicherte Version in diesem Fenster verworfen. Kehre zum Entwurf zurück, um die gewünschte Version auszuwählen.",
     draftQuitReturn: "Zurück zum Entwurf",
@@ -1114,6 +1122,7 @@ const STRINGS = {
     firstRunService: "Wo hörst du Musik?", firstRunModel: "Welches Modell soll Moondog nutzen?", skipSetup: "Einrichtung überspringen",
   },
   pt: {
+    noticeSendRoomChanged: "A conversa mudou antes do envio da sua mensagem.",
     draftQuitQuestion: "Sair sem resolver as alterações do rascunho?",
     draftQuitDetail: "Ao sair, a versão não salva nesta janela será descartada. Volte ao rascunho para escolher qual versão manter.",
     draftQuitReturn: "Voltar ao rascunho",
@@ -1252,6 +1261,7 @@ const STRINGS = {
     firstRunService: "Onde você ouve música?", firstRunModel: "Qual modelo o Moondog deve usar?", skipSetup: "Pular a configuração",
   },
   it: {
+    noticeSendRoomChanged: "La conversazione è cambiata prima dell’invio del messaggio.",
     draftQuitQuestion: "Uscire senza risolvere le modifiche alla bozza?",
     draftQuitDetail: "Uscendo perderai la versione non salvata in questa finestra. Torna alla bozza per scegliere quale versione conservare.",
     draftQuitReturn: "Torna alla bozza",
