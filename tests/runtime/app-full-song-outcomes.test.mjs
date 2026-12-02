@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
 import { createPreviews } from "../../app/renderer/previews.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 
 const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide Glass" };
 const song = (id, onFullSongOutcome) => ({
@@ -49,7 +53,11 @@ async function desktop(t, { checked = true, helper = true, failCheck = false } =
     fromNative({ type: "state", token: run.token, status, index, positionMs,
       ...(id ? { song: { id, title: "Paper Moons", artist: "The Rivers", durationMs: duration } } : {}) });
   }
-  return { host, view, loads, audioSources, native, nativeCommands, media: type => audio.dispatchEvent(new Event(type)),
+  const media = type => {
+    if (type === "playing" || type === "pause") audio.paused = type === "pause";
+    audio.dispatchEvent(new Event(type));
+  };
+  return { host, view, loads, audioSources, native, nativeCommands, media,
     hostCapability: canPlay => port.emit("message", { data: { type: "whole-songs", canPlay } }),
     iso: () => new Date(clock).toISOString(), exited: () => fromNative({ type: "exited" }),
     previewsOnly: async () => { canPlay = false; await view.check(); }, failPlay: () => { failedPlay = true; } };
@@ -66,6 +74,67 @@ test("the host can check a cold native player without asking for permission or t
     assert.deepEqual(nativeCommands, commands);
     assert.deepEqual(audioSources, []);
     assert.equal(view.active(), false);
+  });
+});
+
+test("a more-like-this turn sees a Library selection loading until the desktop player starts it", async t => {
+  for (const mode of ["preview", "full song", "fallback preview"]) await t.test(mode, async child => {
+    const { host, view, native, media, failPlay } = await desktop(child, { helper: mode !== "preview" });
+    const track = song("71");
+    let phonePlaying = true;
+    const phone = { type: "track", name: "Remote Signal", artists: ["Phone Choir"], uri: "spotify:track:phone1" };
+    const spotify = { currentPlayer: async () => ({ state: "available", is_playing: phonePlaying, item: phone,
+      device: { type: "Smartphone", name: "Fictional phone" } }), queue: async () => ({ queue: [] }) };
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const app = new MoondogApplication({ importsRoot: "/moondog-fictional-missing-source", libraryStore,
+      playbackService: "spotify", musicPreviewPlayer: host, musicCatalog: { findPreview: async () => ({ state: "resolved", track }) },
+      spotifyConnection: { service: spotify, ready: () => true, missingScopes: () => [] } });
+    child.after(() => app.close());
+    const faux = fauxProvider(), models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+    const read = async () => {
+      let result;
+      faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_listening_now", {})], { stopReason: "toolUse" }), context => {
+        const message = context.messages.findLast(item => item.role === "toolResult" && item.toolName === "moondog_listening_now");
+        result = JSON.parse(message.content[0].text);
+        return fauxAssistantMessage([fauxText("Here is the listening reference.")]);
+      }]);
+      await runtime.prompt("More like this, please.");
+      return result;
+    };
+    const { id } = libraryStore.savePlaylist({ name: "Night notes", entries: [{ title: track.title, artist: track.artist_credit }] });
+    if (mode === "full song") { host.playGenerated(made); media("playing"); }
+    if (mode === "fallback preview") failPlay();
+    const receipt = await app.playLibrary({ playlistId: id, entryId: libraryStore.playlist(id).entries[0].id, withAppleMusic: true });
+    assert.equal(receipt.playing, 1);
+    assert.equal(view.state().full === true, mode === "full song");
+    assert.equal(view.state().playing, false);
+    // The outgoing audio element can dispatch its pause after MusicKit has begun loading the new queue.
+    if (mode === "full song") media("pause");
+    let snapshot = await read();
+    assert.equal(snapshot.active, "spotify");
+    assert.deepEqual(snapshot.sources.map(row => [row.state, row.song.title, ...row.song.artists]),
+      [["playing", "Remote Signal", "Phone Choir"], ["loading", track.title, track.artist_credit]]);
+    assert.equal(snapshot.sources[1].from.loading_position, 1);
+    phonePlaying = false;
+    snapshot = await read();
+    assert.equal(snapshot.active, "moondog");
+    assert.equal(snapshot.sources[0].state, "loading");
+    phonePlaying = true;
+    if (mode === "full song") native(0, 0);
+    else media("playing");
+    assert.equal(view.state().playing, true);
+    snapshot = await read();
+    assert.equal(snapshot.active, "moondog");
+    assert.deepEqual([snapshot.sources[0].state, snapshot.sources[0].song.title], ["playing", track.title]);
+    if (mode === "preview") {
+      media("waiting");
+      assert.equal(view.state().playing, false);
+      assert.equal((await read()).active, "spotify");
+      media("playing");
+      assert.equal(view.state().playing, true);
+    }
   });
 });
 

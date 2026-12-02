@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { restoreListeningMoment } from "../core/listening-moment.mjs";
 
 export const MOONDOG_MEMORY_SCHEMA_VERSION = 3;
 export const LISTENING_MOMENT_TTL_MS = 3 * 60 * 60 * 1_000;
@@ -1464,24 +1465,38 @@ export class LocalMemoryStore {
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
-  finishConversationEntry(sessionId, entryId, { text = '', status = 'failed', transient = false, listeningMoment } = {}) {
+  #saveListeningMoment(sessionId, entryId, status, snapshot, now) {
+    // Anchor expiry to when the listener spoke, even if playback or the reply took a long time.
+    const oldest = new Date(Date.parse(now) - LISTENING_MOMENT_TTL_MS).toISOString();
+    this.#database.prepare(`INSERT INTO conversation_listening_moments(entry_id, expires_at, snapshot_json)
+      SELECT entry_id, strftime('%Y-%m-%dT%H:%M:%fZ', created_at, ?), ? FROM conversation_entries
+      WHERE session_id = ? AND entry_id = ? AND outcome = ? AND created_at > ?
+      ON CONFLICT(entry_id) DO UPDATE SET snapshot_json = excluded.snapshot_json`)
+      .run(`+${LISTENING_MOMENT_TTL_MS / 1000} seconds`, snapshot, sessionId, entryId, status, oldest);
+  }
+
+  recordListeningAction(sessionId, entryId, action) {
+    this.#assertOpen();
+    const snapshot = listeningMomentJson({ queue_action: action });
+    if (snapshot) this.#saveListeningMoment(sessionId, entryId, "running", snapshot, isoTimestamp(this.#clock));
+  }
+
+  finishConversationEntry(sessionId, entryId, { text = '', status = 'failed', transient = false, listeningMoment, confirmedAction } = {}) {
     this.#assertOpen();
     if (!['completed', 'aborted', 'interrupted', 'failed'].includes(status) || typeof text !== 'string' || text.length > 40_000) {
       throw new TypeError("Conversation outcome is invalid");
     }
-    const snapshot = status === "completed" ? listeningMomentJson(listeningMoment) : null;
+    const snapshot = listeningMomentJson(status === "completed" ? listeningMoment : confirmedAction && { queue_action: confirmedAction });
     const now = isoTimestamp(this.#clock);
     this.#database.exec("BEGIN IMMEDIATE");
     try {
-      const entry = this.#database.prepare(`UPDATE conversation_entries SET assistant_text = ?, outcome = ?, transient = ?
-        WHERE session_id = ? AND entry_id = ? AND outcome = 'running' RETURNING created_at`).get(text, status, transient ? 1 : 0, sessionId, entryId);
-      if (!entry) throw new Error("Conversation turn is no longer active");
+      const update = this.#database.prepare(`UPDATE conversation_entries SET assistant_text = ?, outcome = ?, transient = ?
+        WHERE session_id = ? AND entry_id = ? AND outcome = 'running'`).run(text, status, transient ? 1 : 0, sessionId, entryId);
+      if (!update.changes) throw new Error("Conversation turn is no longer active");
       this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entryId);
       this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(now);
-      if (snapshot) {
-        const expires = new Date(Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS).toISOString();
-        if (expires > now) this.#database.prepare("INSERT INTO conversation_listening_moments(entry_id, expires_at, snapshot_json) VALUES (?, ?, ?)").run(entryId, expires, snapshot);
-      }
+      if (snapshot) this.#saveListeningMoment(sessionId, entryId, status, snapshot, now);
+      else if (status === "completed") this.#database.prepare("DELETE FROM conversation_listening_moments WHERE entry_id = ?").run(entryId);
       this.#database.exec("COMMIT");
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
@@ -1490,15 +1505,21 @@ export class LocalMemoryStore {
     this.#assertOpen();
     const at = cleanTimestamp(now, "Listening moment time");
     if (!at) return null;
-    // Start from the latest completed entry. A clear or a completion from an older core has no snapshot.
-    const row = this.#database.prepare(`SELECT expires_at, snapshot_json FROM conversation_listening_moments
-      WHERE entry_id = (SELECT entry_id FROM conversation_entries WHERE session_id = ? AND outcome = 'completed'
-        ORDER BY position DESC LIMIT 1)`).get(cleanSessionId(sessionId));
-    if (!row) return null;
-    if (row.expires_at > at) return JSON.parse(row.snapshot_json);
+    // A completed entry with no snapshot is a clear, including a completion from an older core.
+    const entries = this.#database.prepare(`SELECT e.outcome, m.expires_at, m.snapshot_json FROM conversation_entries e
+      LEFT JOIN conversation_listening_moments m USING (entry_id)
+      WHERE e.session_id = ? AND (e.outcome = 'completed' OR m.entry_id IS NOT NULL)
+      ORDER BY e.position DESC`).iterate(cleanSessionId(sessionId));
+    let expired = false;
+    const moment = restoreListeningMoment(entries, row => {
+      if (!row.snapshot_json) return null;
+      if (row.expires_at > at) return JSON.parse(row.snapshot_json);
+      expired = true;
+      return null;
+    });
     // A caller may check another time. Prune only what has expired on the store's own clock.
-    this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(isoTimestamp(this.#clock));
-    return null;
+    if (expired) this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(isoTimestamp(this.#clock));
+    return moment;
   }
 
   // The reply so far, so another Moondog window or terminal can show it while it grows.

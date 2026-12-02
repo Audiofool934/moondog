@@ -96,10 +96,15 @@ In a Spotify experiment with 15 million users, moving a session from no discover
 People also tend to pick familiar music more than their stated wish for novelty predicts, more so when busy.
 Studies of calibrated recommendation found that people seldom notice a balanced list unless the system says so.
 
-So the host classifies each queued or planned song from the listener's own plays: one they know well, one back after a while, one they heard once or twice, a new song from an artist they know, or new to them.
+So the host classifies each queued or planned song from the listener's own plays: one they know well, one back after a while, one they have heard before, a new song from an artist they know, or new to them.
 It writes the blend in one plain line under the receipt, for example "The mix: 4 you know well, 2 back after a while, 6 new to you."
 The line appears under Spotify queues and plans, and under Apple Music and NetEase plays of more than one song.
-Knownness ignores version suffixes, so a remaster is not new music.
+Imported listening history groups versions of the same song, including remasters.
+A confirmed full play of a host pick also counts as heard, even before a history import.
+The host matches the recording by provider ID or ISRC where possible and otherwise uses its full title and primary artist.
+It leaves completed recordings out of a request for unheard music and can include them on an ordinary request.
+A queued song, a saved song, and a preview alone supply no evidence of a full listen.
+The host's completed plays add no weight to the listener's own artist or song rankings.
 The model still chooses the songs; the host makes the blend visible and true.
 
 ### The moment shapes a request without becoming taste
@@ -108,6 +113,9 @@ A listener can ask for quiet music for work and follow up with “another” in 
 Both clients read the current conversation's listening directions, in the listener's own words.
 The local day and hour can shape an open request.
 A completed turn keeps the directions for three hours from when the listener spoke.
+If a reply stops partway, the provisional directions from that turn fall away.
+Playback already acknowledged by the player keeps its receipt for the same three-hour window.
+Reopening the conversation on either client recovers the unexpired moment and receipt.
 Opening a new conversation or branch starts a fresh moment, and rewinding restores the earlier turn's unexpired directions.
 The listener can still read the original exchange in the conversation history.
 

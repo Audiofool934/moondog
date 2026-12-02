@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 
 import { runWindowRoom } from "../../app/window-room.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { prepareSpotifyQuickImport, commitSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 
@@ -418,8 +421,52 @@ async function outcomeFixture(t, run = (daemon, args) => daemon.run(args)) {
     }
   };
   const songs = await app.searchNetease({ query: "fictional songs" });
-  return { app, player, daemon, records, songs, rows, hear };
+  return { app, player, daemon, records, songs, rows, hear, store, subjectId };
 }
+
+test("an unheard request leaves out a completed host pick but can play a saved or queued-only song", async t => {
+  const { app, daemon, songs: [first, second, third], rows, hear, store, subjectId } = await outcomeFixture(t);
+  const capturedAt = "2026-07-10T11:00:00.000Z";
+  commitSpotifyQuickImport(store, prepareSpotifyQuickImport({ subjectId, capturedAt,
+    page: { provider: "spotify", items: [{ played_at: "2026-07-10T09:00:00.000Z", context_type: "album",
+      track: { id: "existing", name: "Birch Lines", artists: ["Tern Shade"], album: "Sleepy Eye", duration_ms: 180000 } }] },
+    librarySnapshot: { saved_tracks: [{ id: "1111111111111111111111", name: third.title, artists: third.artists,
+      album: third.album, added_at: capturedAt }], followed_artists: [], saved_albums: [], playlists: [], top_tracks: {}, top_artists: {} } }));
+  app.beginPrompt({ text: "Play me two songs." });
+  assert.equal((await app.playNetease({ items: [first, second] })).mix.new, 2);
+  await hear(18);
+  assert.deepEqual(rows(), [[first.title, "completed", 18000], [second.title, null, null]]);
+  app.endPrompt();
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const call = (tool, input) => fauxAssistantMessage([fauxToolCall(tool, input)], { stopReason: "toolUse" });
+  const result = context => JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+  let candidates, fresh;
+  faux.setResponses([call("moondog_netease_search", { query: "fictional songs", user_intent: "unheard songs" }), context => {
+    candidates = result(context);
+    return call("moondog_netease_play", { songs: [{ id: first.id }, { title: first.title, artist: first.artists[0] },
+      { id: third.id }, { id: second.id }], user_intent: "unheard songs" });
+  }, context => {
+    fresh = result(context);
+    return fauxAssistantMessage([fauxText("Two songs.")]);
+  }]);
+  const turn = await runtime.prompt("Play two songs I haven't heard before.");
+  assert.equal(turn.status, "completed", turn.text);
+  assert.deepEqual(candidates.songs.map(song => song.id), [second.id, third.id]);
+  assert.deepEqual(fresh.songs.map(song => song.id), [third.id, second.id]);
+  assert.equal(fresh.skipped_known_count, 2);
+  assert.equal(fresh.skipped_avoided_count, undefined);
+  assert.equal(fresh.mix.new, 2);
+  assert.deepEqual(plays(daemon.calls), [first.id, second.id, third.id]);
+  assert.deepEqual(store.profileCatalog({ subjectId }).sections.history_tracks.map(track => track.label), ["Birch Lines"]);
+  app.beginPrompt({ text: "Play me two songs." });
+  const repeat = await app.playNetease({ items: [first, second] });
+  assert.deepEqual(repeat.songs.map(song => song.id), [first.id, second.id]);
+  assert.equal(repeat.mix.heard, 1);
+  assert.equal(repeat.mix.new, 1);
+});
 
 test("selected NetEase transport advances its playing queue and can stop it while parked", async t => {
   const { app, player, daemon, songs: [first, second], rows, hear } = await outcomeFixture(t);

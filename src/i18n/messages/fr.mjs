@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `voisins d'écoute ListenBrainz de ${seed}` : "voisins d'écoute ListenBrainz",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor} (identité Wikidata, CC0, consultée le ${date} ; ce n'est pas une similarité audio)`,
   "external.appleMusic": ({ date }) => `correspondances de titres Apple Music US (consultées le ${date})`,
-  "external.limit": "Seuls les titres déjà présents dans votre bibliothèque importée, avec le même artiste, sont exclus : cela ne veut pas dire que vous ne les avez jamais entendus. Ce sont des suggestions d'écoute.",
+  "external.limit": "Votre bibliothèque et votre historique couvrent une partie de vos écoutes. Vous connaissez peut-être déjà certains de ces morceaux.",
   "external.from": ({ parts, limit }) => `D'après ${parts.join(", et ")}. ${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `Le nom d'appareil ${noMatch ? "ne correspond à aucun appareil" : "correspond à plusieurs appareils"}. Spotify affiche actuellement : ${names}. Dites « joue-le sur » suivi du nom affiché ; le morceau choisi est conservé. Aucune demande de lecture n'a été envoyée. (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `Laissés de côté, comme vous me l'avez demandé : ${titles}.`,
   "queue.skippedKnown": ({ count }) => `${count} morceaux déjà présents dans votre historique ignorés, comme demandé.`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `D'après votre historique : ${[familiar && `${familiar} que vous connaissez bien`, returning && `${returning} ${returning === 1 ? "qui revient" : "qui reviennent"} après un moment`, heard && `${heard} ${heard === 1 ? "entendu" : "entendus"} une ou deux fois`, knownArtist && `${knownArtist} ${knownArtist === 1 ? "nouveau d'un artiste" : "nouveaux d'artistes"} que vous connaissez`, fresh && `${fresh} ${fresh === 1 ? "nouveau" : "nouveaux"} pour vous`].filter(Boolean).join(", ")}.`,
+    `D'après votre historique : ${[familiar && `${familiar} que vous connaissez bien`, returning && `${returning} ${returning === 1 ? "qui revient" : "qui reviennent"} après un moment`, heard && `${heard} déjà ${heard === 1 ? "entendu" : "entendus"}`, knownArtist && `${knownArtist} ${knownArtist === 1 ? "nouveau d'un artiste" : "nouveaux d'artistes"} que vous connaissez`, fresh && `${fresh} ${fresh === 1 ? "nouveau" : "nouveaux"} pour vous`].filter(Boolean).join(", ")}.`,
   "queue.observationTruncated": "Le dédoublonnage ne couvre que l'extrait limité de la file que Spotify renvoie ; des entrées non visibles peuvent encore faire doublon.",
   "queue.notAddedHeading": "Non ajoutés :",
   "queue.earlierReceipt": "Voici le reçu de l'ajout précédent ; cette précision n'a pas ajouté les morceaux une seconde fois.",

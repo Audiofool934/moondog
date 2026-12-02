@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ListenBrainz 聽眾相鄰，從 ${seed} 出發` : "ListenBrainz 聽眾相鄰",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor}（Wikidata 身分，CC0，檢索於 ${date}；這不是音訊相似度）`,
   "external.appleMusic": ({ date }) => `Apple Music 美國曲名比對（檢索於 ${date}）`,
-  "external.limit": "唯一排除的是匯入曲庫裡同名同藝人的歌，所以這不代表你從沒聽過。這些是供試聽的建議。",
+  "external.limit": "曲庫和播放記錄只涵蓋你聽過的一部分音樂。這些推薦裡可能有你已經熟悉的歌。",
   "external.from": ({ parts, limit }) => `來源：${parts.join("，以及")}。${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `裝置名稱${noMatch ? "沒有符合" : "符合多個裝置"}。Spotify 目前列出：${names}。請用顯示的名稱說「在這台裝置上播放」，選好的歌曲會保留。尚未送出歌曲播放請求。(${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `依你的要求略過了：${titles}。`,
   "queue.skippedKnown": ({ count }) => `依你的要求，略過 ${count} 首聆聽紀錄裡已有的曲目。`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `根據你的聆聽紀錄：${[familiar && `熟悉的 ${familiar} 首`, returning && `久違的 ${returning} 首`, heard && `聽過一兩次的 ${heard} 首`, knownArtist && `熟悉歌手的新歌 ${knownArtist} 首`, fresh && `沒聽過的 ${fresh} 首`].filter(Boolean).join("，")}。`,
+    `根據你的聆聽紀錄：${[familiar && `熟悉的 ${familiar} 首`, returning && `久違的 ${returning} 首`, heard && `以前聽過的 ${heard} 首`, knownArtist && `熟悉歌手的新歌 ${knownArtist} 首`, fresh && `沒聽過的 ${fresh} 首`].filter(Boolean).join("，")}。`,
   "queue.observationTruncated": "只檢查了 Spotify 回傳的有限佇列片段，沒顯示的部分仍可能重複。",
   "queue.notAddedHeading": "沒有加入：",
   "queue.earlierReceipt": "這是上一次佇列操作的結果；這次說明沒有再次加入歌曲。",

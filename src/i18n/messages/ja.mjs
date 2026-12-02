@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ListenBrainz で ${seed} を聴く人たちに近いアーティスト` : "ListenBrainz で近いリスナーが聴くアーティスト",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor}（Wikidata の識別情報、CC0、${date} に取得。音が似ているという意味ではありません）`,
   "external.appleMusic": ({ date }) => `Apple Music US の曲名一致（${date} に取得）`,
-  "external.limit": "取り込んだライブラリと曲名・アーティストが完全に一致するものだけを除いています。まだ聴いたことがない曲という意味ではありません。聴いてみるための提案です。",
+  "external.limit": "ライブラリと再生履歴でわかるのは、これまでに聴いた曲の一部です。この中には、すでに知っている曲もあるかもしれません。",
   "external.from": ({ parts, limit }) => `出典: ${parts.join("、および")}。${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `デバイス名が${noMatch ? "一致しませんでした" : "複数のデバイスに一致しました"}。Spotify に現在表示されているのは: ${names}。表示された名前で「〜で再生して」と伝えてください。選んだ曲はそのまま保持されます。再生リクエストは送っていません。 (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `流さないように言われていた曲は外しました：${titles}。`,
   "queue.skippedKnown": ({ count }) => `ご希望どおり、再生履歴にある ${count} 曲を飛ばしました。`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `再生履歴では: ${[familiar && `よく知っている曲 ${familiar} 曲`, returning && `久しぶりの曲 ${returning} 曲`, heard && `1、2 回聴いた曲 ${heard} 曲`, knownArtist && `知っているアーティストの新しい曲 ${knownArtist} 曲`, fresh && `初めての曲 ${fresh} 曲`].filter(Boolean).join("、")}。`,
+    `再生履歴では: ${[familiar && `よく知っている曲 ${familiar} 曲`, returning && `久しぶりの曲 ${returning} 曲`, heard && `以前聴いた曲 ${heard} 曲`, knownArtist && `知っているアーティストの新しい曲 ${knownArtist} 曲`, fresh && `初めての曲 ${fresh} 曲`].filter(Boolean).join("、")}。`,
   "queue.observationTruncated": "重複の確認は Spotify が表示するキューの範囲だけです。表示されていない部分と重なる可能性があります。",
   "queue.notAddedHeading": "まだ追加していない曲:",
   "queue.earlierReceipt": "これは前回のキュー操作の結果です。今回の補足では曲を再度追加していません。",

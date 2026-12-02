@@ -67,6 +67,7 @@ function sampleHearing(play, message, at) {
 export function createPreviews({ send, onChange }) {
   const audio = new Audio();
   audio.preload = "auto";
+  let audioPlaying = false;
   const session = "mediaSession" in navigator ? navigator.mediaSession : null;
   let queue = [];
   let index = 0;
@@ -167,6 +168,7 @@ export function createPreviews({ send, onChange }) {
   };
   const load = (position) => {
     index = Math.max(0, Math.min(queue.length - 1, position));
+    audioPlaying = false;
     current().observeOutcome = false;
     if (!current().preview_url) {
       report("failed");
@@ -240,6 +242,7 @@ export function createPreviews({ send, onChange }) {
     mode = "preview";
     full.state = null;
     full.token = null;
+    audioPlaying = false;
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -247,16 +250,26 @@ export function createPreviews({ send, onChange }) {
     onChange();
   };
 
-  audio.addEventListener("playing", () => { failures = 0; report("playing"); describe(); });
-  audio.addEventListener("pause", () => { if (!audio.ended && queue.length) { report("paused"); describe(); } });
+  // An event from the outgoing preview can arrive after MusicKit takes over.
+  const onAudio = (type, handler) => audio.addEventListener(type, () => {
+    if (mode === "preview" && current()) handler();
+  });
+  const reportAudio = state => {
+    audioPlaying = state === "playing";
+    if (audioPlaying) failures = 0;
+    report(state);
+    describe();
+  };
+  onAudio("playing", () => { if (!audio.paused) reportAudio("playing"); });
+  onAudio("waiting", () => { if (!audio.paused) reportAudio("loading"); });
+  onAudio("pause", () => { if (audio.paused && !audio.ended) reportAudio("paused"); });
   audio.addEventListener("timeupdate", onChange);
   // A made track that played to its end is reported as finished, for the loop back from listening.
-  audio.addEventListener("ended", () => {
+  onAudio("ended", () => {
     if (current()?.generated) report("finished");
     return following(index) < queue.length ? playAt(following(index)) : stop();
   });
-  audio.addEventListener("error", () => {
-    if (!queue.length) return;
+  onAudio("error", () => {
     report("failed");
     // A preview that won't load is skipped; three in a row end the queue.
     if (++failures < 3 && following(index) < queue.length) playAt(following(index));
@@ -317,7 +330,7 @@ export function createPreviews({ send, onChange }) {
       }
       if (message.type === "preview") {
         const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map(track => playable(track, message.album?.artwork_url, true)).filter(Boolean);
-        // The core believes a queue plays once it sends one, so a queue this window cannot play says so.
+        // Tell the core when the window cannot load the queue it sent.
         if (!tracks.length) { send({ type: "preview-event", id: message.id, event: { type: "stopped" } }); return; }
         if (queue.length) stop();
         queue = tracks;
@@ -455,7 +468,7 @@ export function createPreviews({ send, onChange }) {
       }
       return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url,
         ...(track.generated ? { generated: true } : {}),
-        playing: !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
+        playing: audioPlaying && !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
         durationMs: Math.round((Number.isFinite(audio.duration) ? audio.duration : track.duration_seconds ?? 30) * 1000),
         next: upNext() };
     },

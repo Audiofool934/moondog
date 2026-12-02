@@ -12,7 +12,7 @@ import {
 } from "./listener-corrections.mjs";
 import { projectListeningProfile } from "./listening-profile-projection.mjs";
 import {
-  listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
+  listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, sameCompletedRecording, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
 } from "./moondog-suggestions.mjs";
 import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-store.mjs";
 
@@ -282,6 +282,21 @@ function isPlainObject(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
+}
+
+function suggestionsByIdentity(suggestions) {
+  const byIdentity = new Map();
+  for (const suggestion of suggestions) {
+    for (const identity of suggestionIdentities(suggestion)) {
+      if (!byIdentity.has(identity)) byIdentity.set(identity, []);
+      byIdentity.get(identity).push(suggestion);
+    }
+  }
+  return byIdentity;
+}
+
+function lookupSuggestion(track) {
+  return suggestionEntry({ service: "spotify", action: "lookup", ...track, artistCredit: track?.artistCredit ?? track?.artist_credit });
 }
 
 function cleanSourceKey(value) {
@@ -2119,12 +2134,7 @@ export class ListeningHistoryStore {
     const suggestions = this.#suggestionsForMatching();
     if (!suggestions.length) return tracks.map(() => null);
     const { adopted } = this.#listeningSnapshot(subjectId);
-    const byIdentity = new Map();
-    for (const suggestion of suggestions) {
-      for (const identity of suggestionIdentities(suggestion)) {
-        byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), suggestion]);
-      }
-    }
+    const byIdentity = suggestionsByIdentity(suggestions);
     const outcomes = new Map();
     // Older readers could count later replays again or attach an outcome to a playlist save.
     for (const row of this.#database.prepare(`SELECT suggestion_id, outcome FROM moondog_suggestion_outcomes
@@ -2132,14 +2142,14 @@ export class ListeningHistoryStore {
       if (!outcomes.has(row.suggestion_id)) outcomes.set(row.suggestion_id, row.outcome);
     }
     return tracks.map((track) => {
-      const entry = suggestionEntry({ service: "spotify", action: "lookup", ...track });
+      const entry = lookupSuggestion(track);
       const matches = new Set(entry ? suggestionIdentities(entry).flatMap((identity) => byIdentity.get(identity) ?? []) : []);
       if (!matches.size) return null;
       const last = [...matches].reduce((latest, item) => item.requested_at > latest ? item.requested_at : latest, "");
       const heard = { completed: 0, skipped: 0, partial: 0 };
       for (const item of matches) {
         const outcome = outcomes.get(item.suggestion_id);
-        if (outcome) heard[outcome] += 1;
+        if (outcome && (outcome !== "completed" || sameCompletedRecording(entry, item))) heard[outcome] += 1;
       }
       return { times: matches.size, last_suggested_at: last.slice(0, 10),
         adopted: [...matches].some((item) => adopted.has(item.suggestion_id)),
@@ -2151,7 +2161,19 @@ export class ListeningHistoryStore {
   listeningMix({ subjectId, tracks } = {}) {
     if (!Array.isArray(tracks)) throw new TypeError("Listening mix tracks are invalid");
     const { familiarity } = this.#listeningSnapshot(subjectId);
-    return tracks.map((track) => mixSlot(track, familiarity));
+    // Outcomes change independently of the taste projection. The underlying SQLite change counters
+    // invalidate this small index even when the projection's evidence fingerprint stays the same.
+    this.#evidence.completedRecordings ??= suggestionsByIdentity(this.#database.prepare(`SELECT s.provider_track_id, s.isrc,
+      s.track_key, s.title, s.artist_credit FROM moondog_suggestion_outcomes o JOIN moondog_suggestions s USING (suggestion_id)
+      WHERE o.outcome = 'completed' AND s.track_key IS NOT NULL AND s.action NOT IN (?, 'apple_music.preview')
+        AND NOT EXISTS (SELECT 1 FROM moondog_suggestion_outcomes first WHERE first.suggestion_id = o.suggestion_id
+          AND first.observed_at < o.observed_at)`).all(PLAYLIST_SAVE_ACTION));
+    return tracks.map(track => {
+      const entry = this.#evidence.completedRecordings.size ? lookupSuggestion(track) : null;
+      const completed = entry && suggestionIdentities(entry).some(identity =>
+        this.#evidence.completedRecordings.get(identity)?.some(heard => sameCompletedRecording(entry, heard)));
+      return mixSlot(track, familiarity, completed);
+    });
   }
 
   // One projection with a single item per list serves the status, the Avoids, the catalog, the

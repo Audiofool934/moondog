@@ -118,13 +118,14 @@ export async function createTerminalPreviewPlayer({
 
   // Resolves "ended" when the song played to its end, "stopped" when /skip or /stop ended it, and
   // "failed" when the player could not play it (no audio device, an unreadable file).
-  const playFile = (file) => new Promise((resolve) => {
+  const playFile = (file, onStart) => new Promise((resolve) => {
     const playing = spawn(player.command, [...player.args, file], { stdio: "ignore" });
     child = playing;
     const finish = (how) => {
       if (child === playing) child = null;
       resolve(how);
     };
+    playing.once("spawn", () => { if (child === playing && !playing.killed) onStart(); });
     playing.once("error", () => finish("failed"));
     playing.once("exit", (code, signal) => finish(code === 0 ? "ended" : signal ? "stopped" : "failed"));
   });
@@ -155,7 +156,9 @@ export async function createTerminalPreviewPlayer({
           const pending = tracks[index].file
             ? { ready: true, file: Promise.resolve(tracks[index].file), abort: () => {}, skipped: () => false }
             : fetchFile(index);
-          if (!pending.ready) emit({ type: "loading", ...song });
+          // Even a prefetched or local file waits for its player process to start.
+          if (pending.ready) now.observe({ type: "loading", position: index + 1 });
+          else emit({ type: "loading", ...song });
           current.skipDownload = pending.abort;
           const file = await pending.file;
           current.skipDownload = null;
@@ -167,13 +170,13 @@ export async function createTerminalPreviewPlayer({
             if (!pending.skipped()) emit({ type: "failed", ...song });
             continue;
           }
-          emit({ type: "playing", ...song });
-          // A listener may stop the queue as the song starts, as Moondog's stream does past its time limit.
-          if (controller.signal.aborted) break;
-          const how = await playFile(file);
+          const how = await playFile(file, () => emit({ type: "playing", ...song }));
           // A made track that played to its end, that /skip ended, or that could not play, as the loop
           // back from listening and Moondog's stream count it; /stop aborts the queue first.
-          if (generated && !controller.signal.aborted) emit({ type: { ended: "finished", stopped: "skipped", failed: "failed" }[how], ...song });
+          if (!controller.signal.aborted) {
+            if (how === "failed") emit({ type: "failed", ...song });
+            else if (generated) emit({ type: how === "ended" ? "finished" : "skipped", ...song });
+          }
           if (!tracks[index].file) await rm(file, { force: true });
           if (controller.signal.aborted) break;
         }

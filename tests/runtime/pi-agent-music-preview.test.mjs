@@ -79,6 +79,30 @@ function runtimeFor(app) {
   return { faux, runtime: new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" }) };
 }
 
+test("an unheard Apple Music request checks the resolved recording before playing", async t => {
+  const played = [];
+  const app = application({ played });
+  t.after(() => app.close());
+  app.domainServices = { filterDiscoveryTracks: tracks => tracks, isKnownDiscoveryTrack: track => track.providerTrackId === "apple_music:2" };
+  const { runtime, faux } = runtimeFor(app);
+  const play = fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+    tracks: [{ title: "Wind of Change", artist: "Scorpions" }],
+  })], { stopReason: "toolUse" });
+  let receipt;
+  faux.setResponses([play, context => {
+    receipt = JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+    return fauxAssistantMessage([fauxText("I’ll choose another recording.")]);
+  }]);
+  await runtime.prompt("Play something I haven't heard before.");
+  assert.equal(receipt.result, "none");
+  assert.equal(receipt.skipped_known_count, 1);
+  assert.equal(receipt.skipped_avoided_count, undefined);
+  assert.deepEqual(played, []);
+  faux.setResponses([play, fauxAssistantMessage([fauxText("Playing.")])]);
+  await runtime.prompt("Play Wind of Change by Scorpions.");
+  assert.deepEqual(played.map(({ tracks }) => tracks.map(track => track.preview_url)), [["https://audio-ssl.itunes.apple.com/itunes-assets/original.m4a"]]);
+});
+
 test("a model retry after Stop stays silent until the listener makes a fresh request", async () => {
   const played = [];
   const app = application({ played });
@@ -355,6 +379,84 @@ test("an album request queues the album's previews in order", async () => {
   assert.equal(played.length, 1);
   assert.deepEqual(played[0].tracks.map((track) => track.title), ["Tease Me Please Me", "Wind of Change"]);
   assert.equal(played[0].options.album.title, "Crazy World");
+});
+
+test("a named song and album reach the desktop's available Apple player with the requested recording and exclusions", async t => {
+  const recordings = [
+    [71, "Quiet Water", "North Room Tribute", true], [72, "Quiet Water", "North Room", false],
+    [73, "Quiet Waterfalls", "North Room", true], [74, "Pier (feat. Glass)", "North Room", true],
+    [75, "Second Pier", "Glass Harbor", true], [76, "Duet", "North Room", true],
+    [77, "Duet", "North Room & Glass Harbor", true],
+  ].map(([id, title, artist, preview]) => ({
+    ...song(id, title, preview ? `https://audio-ssl.itunes.apple.com/fixture/${id}.m4a` : null),
+    artistName: artist, trackViewUrl: `https://music.apple.com/us/album/harbor/70?i=${id}`,
+    collectionName: "Harbor", trackNumber: id,
+  }));
+  const albums = ["North Room Tribute", "North Room"].map((artistName, i) => ({
+    wrapperType: "collection", collectionId: 69 + i, collectionName: i === 0 ? "Harbor" : "Harbor (Expanded Edition)", artistName,
+    collectionViewUrl: `https://music.apple.com/us/album/harbor/${69 + i}`,
+  }));
+  const catalog = createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async input => {
+    const url = new URL(input);
+    const results = url.pathname === "/lookup"
+      ? (url.searchParams.get("id") === "70" ? [recordings[1], recordings[3], recordings[4]] : [recordings[0]])
+      : url.searchParams.get("entity") === "album" ? albums : url.searchParams.get("entity") === "song" ? recordings : [];
+    return new Response(JSON.stringify({ results }));
+  } }) });
+  const originalAudio = globalThis.Audio;
+  const originalWindow = globalThis.window;
+  t.after(() => { globalThis.Audio = originalAudio; globalThis.window = originalWindow; });
+  for (const whole of [true, false]) {
+    const port = new EventEmitter();
+    const nativeLoads = [];
+    const samples = [];
+    let nativeState;
+    globalThis.Audio = class extends EventTarget {
+      async play() { samples.push(this.src); }
+      pause() {}
+      load() {}
+      removeAttribute() {}
+    };
+    globalThis.window = { moondogApp: {
+      onAppleMusic: listen => { nativeState = listen; },
+      appleMusic: async command => {
+        if (command.type === "play") nativeLoads.push(command);
+        return { canPlay: whole };
+      },
+    } };
+    const player = createWindowPreviewPlayer(port);
+    const windowPlayer = createPreviews({ onChange() {}, send: data => port.emit("message", { data: structuredClone(data) }) });
+    port.postMessage = message => windowPlayer.receive(structuredClone(message));
+    const app = new MoondogApplication({ musicCatalog: catalog, musicPreviewPlayer: player, playbackService: "apple_music",
+      importsRoot: "/private/moondog-synthetic-missing-source" });
+    const { runtime, faux } = runtimeFor(app);
+    t.after(() => { app.close(); player.close(); });
+    async function play(prompt, selection) {
+      let receipt;
+      faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", selection)], { stopReason: "toolUse" }), context => {
+        receipt = JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+        return fauxAssistantMessage([fauxText("Done.")]);
+      }]);
+      await runtime.prompt(prompt);
+      return receipt;
+    }
+    const track = await play("Play Quiet Water by North Room.", { tracks: [{ title: "Quiet Water", artist: "North Room" }] });
+    assert.deepEqual(track.playing_in_order, whole ? [{ title: "Quiet Water", artist_credit: "North Room" }] : []);
+    assert.deepEqual(nativeLoads.map(load => load.ids), whole ? [["72"]] : []);
+    assert.deepEqual(samples, []);
+    const duet = await catalog.findPreview({ title: "Duet", artist: "North Room & Glass Harbor", allowCatalogOnly: whole });
+    assert.equal(duet.track.artist_credit, "North Room & Glass Harbor");
+    const album = await play("Play Harbor by North Room, but leave Glass off this time.", {
+      album: { title: "Harbor", artist: "North Room" }, exclude_artists: ["Glass"],
+    });
+    assert.equal(album.album.artist_credit, "North Room");
+    assert.equal(album.album.title, "Harbor (Expanded Edition)");
+    assert.equal(album.left_out_by_excluded_artist, 1);
+    assert.deepEqual(album.playing_in_order.map(song => song.title), whole ? ["Quiet Water", "Second Pier"] : ["Second Pier"]);
+    if (whole) nativeState({ type: "state", status: "ended", token: nativeLoads.at(-1).token });
+    assert.deepEqual(nativeLoads.map(load => load.ids), whole ? [["72"], ["72"], ["75"]] : []);
+    assert.deepEqual(samples, whole ? [] : [recordings[4].previewUrl]);
+  }
 });
 
 test("with Spotify connected, the prompt keeps its Spotify playback rules", async () => {

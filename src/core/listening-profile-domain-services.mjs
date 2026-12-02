@@ -6,12 +6,12 @@ import { lyricSeedsFromProfile } from "./lyric-profile.mjs";
 import { cachedAvoidGate, listeningVersion } from "./listener-avoids.mjs";
 import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
+import { isHeardMixSlot } from "../profile/moondog-suggestions.mjs";
 
 import { isUuid } from "./uuid-v5.mjs";
 import { createListeningHistoryProfileProjection } from "../profile/spotify-archive-taste.mjs";
 import {
   assertExternalPlanDiversity,
-  exactTitleArtistMatch,
   safeExternalSource,
   safeExternalTrack,
 } from "./apple-projection-domain-services.mjs";
@@ -612,7 +612,7 @@ export class ListeningProfileDomainServices {
   }
 
   isKnownDiscoveryTrack(track) {
-    return (this.#store.listenedTracks?.({ subjectId: this.#subjectId }) ?? []).some(heard => exactTitleArtistMatch(track, heard));
+    return isHeardMixSlot(this.listeningMix([track])?.[0]);
   }
 
   // Every Avoid in force, imported bans included, as the play paths read them.
@@ -639,14 +639,12 @@ export class ListeningProfileDomainServices {
       throw new TypeError("External catalog candidates are duplicated");
     }
     // Familiarity is useful evidence, not an automatic discovery exclusion.
-    const listened = typeof this.#store.listenedTracks === "function"
-      ? this.#store.listenedTracks({ subjectId: this.#subjectId })
-      : [];
     const accepted = [];
     let excludedHistoryMatches = 0;
     const allowed = this.filterDiscoveryTracks(prepared);
-    for (const track of allowed) {
-      const heard = listened.some((heard) => exactTitleArtistMatch(track, heard));
+    const slots = this.listeningMix(allowed);
+    for (const [index, track] of allowed.entries()) {
+      const heard = isHeardMixSlot(slots?.[index]);
       if (excludeKnown && heard) {
         excludedHistoryMatches += 1;
         continue;

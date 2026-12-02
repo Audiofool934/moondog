@@ -75,6 +75,18 @@ export function suggestionIdentities(suggestion) {
   ].filter(Boolean))];
 }
 
+// Suggestion history can also match versions of the same song. A completed play is narrower:
+// known recording IDs take priority, then the full title and primary artist when IDs cannot compare.
+export function sameCompletedRecording(left, right) {
+  if (left.provider_track_id && left.provider_track_id === right.provider_track_id) return true;
+  if (left.isrc && right.isrc) return left.isrc === right.isrc;
+  if (left.provider_track_id && right.provider_track_id &&
+      left.provider_track_id.split(":", 1)[0] === right.provider_track_id.split(":", 1)[0]) return false;
+  if (normalizedArtistName(left.title) !== normalizedArtistName(right.title)) return false;
+  const names = primaryArtists(left).map(normalizedArtistName);
+  return primaryArtists(right).some(name => names.includes(normalizedArtistName(name)));
+}
+
 /**
  * The ledger entry for one accepted host write, or null when it names no song. An album Moondog
  * started names its release instead, so every song of it that plays matches.
@@ -165,9 +177,11 @@ export const MIX_SLOTS = Object.freeze(["familiar", "returning", "heard", "known
 /** What the listener's own plays say about songs and artists, or null with no plays at all. */
 export function listeningFamiliarity(catalog, referenceDate) {
   const referenceMs = Date.parse(referenceDate ?? "");
-  if (!Number.isFinite(referenceMs) || !catalog?.history_tracks?.length) return null;
+  const personal = Number.isFinite(referenceMs) ? catalog?.history_tracks ?? [] : [];
+  const moondogHeard = new Set((catalog?.moondog_suggestions ?? []).map(row => trackMatchKey(row.label, row.artist_credit)).filter(Boolean));
+  if (!personal.length && !moondogHeard.size) return null;
   const tracks = new Map();
-  for (const row of catalog.history_tracks) {
+  for (const row of personal) {
     const key = trackMatchKey(row.label, row.artist_credit);
     if (!key) continue;
     const known = tracks.get(key) ?? { plays: 0, lastMs: 0 };
@@ -176,12 +190,13 @@ export function listeningFamiliarity(catalog, referenceDate) {
     tracks.set(key, known);
   }
   const artists = new Set((catalog.history_artists ?? []).map((row) => normalizedArtistName(row.name)).filter(Boolean));
-  const moondogHeard = new Set((catalog.moondog_suggestions ?? []).map((row) => trackMatchKey(row.label, row.artist_credit)).filter(Boolean));
   return { referenceMs, tracks, artists, moondogHeard };
 }
 
-export function mixSlot(track, familiarity) {
-  if (!familiarity) return "unknown";
+export const isHeardMixSlot = (slot) => slot === "familiar" || slot === "returning" || slot === "heard";
+
+export function mixSlot(track, familiarity, completed = false) {
+  if (!familiarity) return completed ? "heard" : "unknown";
   const names = Array.isArray(track?.artists) && track.artists.length ? track.artists : creditNames(track?.artist_credit);
   let plays = 0;
   let lastMs = 0;
@@ -195,7 +210,8 @@ export function mixSlot(track, familiarity) {
     lastMs = Math.max(lastMs, known.lastMs);
   }
   if (plays >= 3) return familiarity.referenceMs - lastMs <= 365 * DAY_MS ? "familiar" : "returning";
-  if (plays > 0 || moondogHeard) return "heard";
+  if (plays > 0 || moondogHeard || completed) return "heard";
+  if (!familiarity.tracks.size) return "unknown";
   return names.some((name) => familiarity.artists.has(normalizedArtistName(name))) ? "known_artist" : "new";
 }
 

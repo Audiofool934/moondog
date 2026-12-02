@@ -8,6 +8,7 @@ import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
 import { normalizedTrackTitle } from "./track-title.mjs";
 import { collectionCoverage } from "../profile/music-providers.mjs";
+import { isHeardMixSlot } from "../profile/moondog-suggestions.mjs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 
@@ -1324,7 +1325,7 @@ export class AppleProjectionDomainServices {
     const slots = this.#listeningHistoryStore?.listeningMix?.({ subjectId: this.#subjectId, tracks }) ??
       tracks.map(() => "unknown");
     return slots.map((slot, index) => {
-      if (!["new", "known_artist", "unknown"].includes(slot)) return slot;
+      if (slot === "familiar" || slot === "returning") return slot;
       const plays = this.#libraryPlayCount(tracks[index]);
       return plays >= 3 ? "familiar" : plays > 0 ? "heard" : slot;
     });
@@ -1859,7 +1860,7 @@ export class AppleProjectionDomainServices {
   }
 
   isKnownDiscoveryTrack(track) {
-    return (this.#listeningHistoryStore?.listenedTracks?.({ subjectId: this.#subjectId }) ?? []).some(heard => exactTitleArtistMatch(track, heard));
+    return isHeardMixSlot(this.listeningMix([track])[0]);
   }
 
   // Every Avoid in force, imported bans included, as the play paths read them.
@@ -1897,7 +1898,8 @@ export class AppleProjectionDomainServices {
     const accepted = [];
     let excludedLibraryMatches = 0;
     const allowed = this.filterDiscoveryTracks(prepared);
-    for (const track of allowed) {
+    const historySlots = this.#listeningHistoryStore?.listeningMix?.({ subjectId: this.#subjectId, tracks: allowed });
+    for (const [index, track] of allowed.entries()) {
       const query = Array.from(track.title).slice(0, 256).join("");
       const libraryResults = this.#projection.searchLibrary({
         query,
@@ -1913,7 +1915,8 @@ export class AppleProjectionDomainServices {
       const libraryMatch = libraryResults.tracks
         .map(safeTrack)
         .some((candidate) => exactTitleArtistMatch(track, candidate));
-      if (excludeKnown && libraryMatch) {
+      const heard = isHeardMixSlot(historySlots?.[index]);
+      if (excludeKnown && (libraryMatch || heard)) {
         excludedLibraryMatches += 1;
         continue;
       }
@@ -1921,7 +1924,7 @@ export class AppleProjectionDomainServices {
         ...track,
         knownness: {
           imported_library: libraryMatch ? "found_by_exact_title_artist" : "not_found_by_exact_title_artist",
-          listening_history: "not_checked",
+          listening_history: historySlots ? (heard ? "found_by_exact_title_artist" : "not_found_by_exact_title_artist") : "not_checked",
         },
       });
     }

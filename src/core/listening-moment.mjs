@@ -3,6 +3,22 @@ export function emptyListeningMoment() {
   return { situation: null, likes: [], avoids: [], queue_action: null };
 }
 
+// Newest entry first. Only a completed turn commits directions; an earlier playback
+// receipt remains true when the listener interrupts the words that followed it.
+export function restoreListeningMoment(entries, readSnapshot) {
+  let action = null;
+  let directions = null;
+  for (const entry of entries) {
+    const snapshot = readSnapshot(entry);
+    action ??= snapshot?.queue_action;
+    if (entry.outcome === "completed") {
+      directions = snapshot;
+      break;
+    }
+  }
+  return directions || action ? { ...(directions ?? emptyListeningMoment()), queue_action: action ?? null } : null;
+}
+
 export function momentQuotes(moment) {
   return moment ? [moment.situation, ...moment.likes, ...moment.avoids].filter(Boolean) : [];
 }

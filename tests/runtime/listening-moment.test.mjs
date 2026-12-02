@@ -38,6 +38,7 @@ test("Pi keeps a quoted listening moment in its own conversation across clients 
   const clock = () => new Date(time);
   const local = { selected: { title: "Window Signal", artist: "Mara Vale" }, next: [{ title: "Dusk Note" }] };
   const plays = [];
+  let decline = false;
   async function openClient({ sessionId, player } = {}) {
     const memoryStore = await openLocalMemoryStore({ databasePath: path.join(dir, "memory.sqlite"), clock });
     const app = new MoondogApplication({
@@ -46,8 +47,9 @@ test("Pi keeps a quoted listening moment in its own conversation across clients 
       neteasePlayer: {
         ready: () => true,
         async play({ items, mode }) {
+          if (decline) return { mode: "none", reason: "external_playback", songs: [] };
           plays.push({ items, mode });
-          return { mode: "queued", songs: [{ title: "Envelope Study", artists: ["Signal Drawer"], playable: true }] };
+          return { mode: "queued", songs: items.map(item => ({ title: item.title, artists: [item.artist], playable: true })) };
         },
       },
     });
@@ -117,24 +119,63 @@ test("Pi keeps a quoted listening moment in its own conversation across clients 
   b.app.resumeSession(session);
   b.runtime.restoreSession();
   time = start + 2 * 60 * 60_000;
-  const interruptedRequest = "For this session only, favor paper bells.";
-  let staged;
+  const directionOnly = "For this session only, favor paper bells.";
   b.faux.setResponses([
-    tool("moondog_listening_moment", { source_text: interruptedRequest, likes: ["paper bells"] }),
-    context => { staged = observed(context); b.runtime.abort(); return say("Changing it."); },
+    tool("moondog_listening_moment", { source_text: directionOnly, likes: ["paper bells"] }),
+    context => {
+      assert.deepEqual(observed(context).moment.likes, ["paper bells"]);
+      b.runtime.abort();
+      return say("Changing it.");
+    },
   ]);
-  const interrupted = await b.runtime.prompt(interruptedRequest);
-  assert.notEqual(interrupted.status, "completed");
-  assert.equal(staged.lastTool.isError, false);
-  assert.deepEqual(staged.moment.likes, ["paper bells"]);
-  assert.deepEqual(b.app.memoryStore.readListeningMoment(session).likes, choices.likes);
+  assert.equal((await b.runtime.prompt(directionOnly)).status, "aborted");
+  assert.deepEqual(b.app.memoryStore.readListeningMoment(session), { ...choices, queue_action: accepted });
+
+  const interruptedRequest = "Something different. Keep it instrumental this time and queue two songs.";
+  const queueTwo = { service: "netease", action: "queued", count: 2 };
+  b.faux.setResponses([
+    tool("moondog_listening_moment", { source_text: interruptedRequest, likes: ["instrumental"] }),
+    tool("moondog_netease_play", { songs: [
+      { title: "Soft Pulse", artist: "Gray Clock" }, { title: "Cedar Run", artist: "Canal Trio" },
+    ], mode: "queue", user_intent: "queue two songs" }),
+    context => {
+      assert.deepEqual(observed(context).moment.likes, ["instrumental"]);
+      assert.deepEqual(observed(context).moment.last_playback_action, queueTwo);
+      // Another client can already see the accepted playback if this writer exits now.
+      assert.deepEqual(a.app.memoryStore.readListeningMoment(session), { ...choices, queue_action: queueTwo });
+      b.runtime.abort();
+      return say("Changing it.");
+    },
+  ]);
+  assert.equal((await b.runtime.prompt(interruptedRequest)).status, "aborted");
+  assert.equal(plays.length, 2);
+
+  const reopened = await openClient({ sessionId: session });
+  decline = true;
+  reopened.faux.setResponses([
+    context => {
+      const view = observed(context).moment;
+      assert.deepEqual([view.likes, view.last_playback_action], [choices.likes, queueTwo]);
+      return tool("moondog_netease_play", { songs: [{ title: "Cold Rain", artist: "Bluff Lane" }], mode: "queue", user_intent: "Queue another." });
+    },
+    context => {
+      assert.deepEqual(observed(context).moment.last_playback_action, queueTwo);
+      reopened.runtime.abort();
+      return say("The outside player has the queue.");
+    },
+  ]);
+  assert.equal((await reopened.runtime.prompt("Queue another.")).status, "aborted");
+  assert.equal(plays.length, 2);
+  reopened.app.startNewSession();
+  reopened.runtime.restoreSession();
+  assert.equal((await answer(reopened, "What did you queue?")).moment.last_playback_action, null);
   time = start + 4 * 60 * 60_000;
-  assert.equal(b.app.memoryStore.readListeningMoment(session), null);
+  assert.deepEqual(b.app.memoryStore.readListeningMoment(session), { situation: null, likes: [], avoids: [], queue_action: queueTwo });
   time = start + 6 * 60 * 60_000;
   const laterRequest = "What fits this morning?";
   const later = await answer(b, laterRequest);
   assert.deepEqual(later.moment, { request: laterRequest, ...empty, local_player: null });
-  assert.doesNotMatch(JSON.stringify(later.memory), /Alder workshop|felt piano|glass chimes|paper bells|cobalt velvet/iu);
+  assert.doesNotMatch(JSON.stringify(later.memory), /Alder workshop|felt piano|glass chimes|paper bells|instrumental|cobalt velvet/iu);
   assert.deepEqual(b.app.memoryStore.listMemories(), []);
   assert.equal(b.app.conversationEntries()[0].user_text, request);
 });

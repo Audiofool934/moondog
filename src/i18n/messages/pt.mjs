@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ouvintes próximos de ${seed} no ListenBrainz` : "ouvintes próximos no ListenBrainz",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor} (identidade do Wikidata, CC0, consultado em ${date}; isto não é semelhança de som)`,
   "external.appleMusic": ({ date }) => `títulos correspondentes no Apple Music US (consultado em ${date})`,
-  "external.limit": "Só fica de fora o que coincide em título e artista com a sua biblioteca importada, então isso não quer dizer que você nunca ouviu essas músicas. São sugestões para ouvir.",
+  "external.limit": "Sua biblioteca e seu histórico registram parte do que você já ouviu. Talvez você já conheça algumas dessas músicas.",
   "external.from": ({ parts, limit }) => `A partir de ${parts.join(" e ")}. ${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `O nome do dispositivo ${noMatch ? "não corresponde a nenhum" : "corresponde a vários dispositivos"}. O Spotify mostra agora: ${names}. Diga "toca no" seguido do nome que aparece; a música escolhida fica guardada. Nenhum pedido de reprodução foi enviado. (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `Deixei de fora o que você pediu para evitar: ${titles}.`,
   "queue.skippedKnown": ({ count }) => `Pulei ${count} músicas que já aparecem no seu histórico, como você pediu.`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `Pelo seu histórico: ${[familiar && `${familiar} que você conhece bem`, returning && `${returning} ${returning === 1 ? "que volta" : "que voltam"} depois de um tempo`, heard && `${heard} que você ouviu uma ou duas vezes`, knownArtist && `${knownArtist} ${knownArtist === 1 ? "nova de um artista" : "novas de artistas"} que você conhece`, fresh && `${fresh} ${fresh === 1 ? "nova" : "novas"} para você`].filter(Boolean).join(", ")}.`,
+    `Pelo seu histórico: ${[familiar && `${familiar} que você conhece bem`, returning && `${returning} ${returning === 1 ? "que volta" : "que voltam"} depois de um tempo`, heard && `${heard} que você já ouviu`, knownArtist && `${knownArtist} ${knownArtist === 1 ? "nova de um artista" : "novas de artistas"} que você conhece`, fresh && `${fresh} ${fresh === 1 ? "nova" : "novas"} para você`].filter(Boolean).join(", ")}.`,
   "queue.observationTruncated": "A checagem de repetidas só cobre a parte da fila que o Spotify mostra; o que não aparece ainda pode repetir alguma.",
   "queue.notAddedHeading": "Não adicionadas:",
   "queue.earlierReceipt": "Este é o resultado da fila anterior; este esclarecimento não adicionou as músicas de novo.",

@@ -392,26 +392,32 @@ export function createNeteasePlayer({
      * before a song starts, which a queue with nothing loaded does too. A Library item must
      * match the saved title, credit and any retained original or encrypted recordingId.
      */
-    async play({ items = [], mode = "play", intent, allow = () => true, beforePlay, startIfIdle = true, library = false } = {}) {
+    async play({ items = [], mode = "play", intent, allow = () => true, knownTrack, beforePlay, startIfIdle = true, library = false } = {}) {
       const found = [];
       const unplayable = [];
       const notFound = [];
       let avoided = 0;
+      let skippedKnown = 0;
+      const accept = (song) => {
+        if (!allow(song)) { avoided += 1; return false; }
+        if (knownTrack?.(song)) { skippedKnown += 1; return false; }
+        return true;
+      };
       for (const item of items.slice(0, 20)) {
         if (item?.id) {
           const song = known.get(String(item.id));
           if (!song || (library && !matchesSavedRecording(song, item))) notFound.push({ id: String(item.id) });
           else if (!song.playable) unplayable.push(song);
-          else if (!allow(song)) avoided += 1;
-          else found.push({ song, other_artist: false });
+          else if (accept(song)) found.push({ song, other_artist: false });
           continue;
         }
         const wanted = { title: String(item?.title ?? ""), artist: String(item?.artist ?? "") };
         if (!allow({ title: wanted.title, artist_credit: wanted.artist })) { avoided += 1; continue; }
         const songs = await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent });
         const result = pick(songs, wanted, library ? item : null);
-        if (result.song && !allow(result.song)) avoided += 1;
-        else if (result.song) found.push(result);
+        if (result.song) {
+          if (accept(result.song)) found.push(result);
+        }
         else if (result.unplayable) unplayable.push({ title: wanted.title, artists: [wanted.artist].filter(Boolean) });
         else notFound.push(wanted);
       }
@@ -428,8 +434,7 @@ export function createNeteasePlayer({
           if (!loaded) await beforePlay?.();
           // An Avoid or the chosen service can change during those reads. The receipt
           // lists exactly what entered the queue, including each recording's match.
-          accepted = found.filter(({ song }) => allow(song));
-          avoided += found.length - accepted.length;
+          accepted = found.filter(({ song }) => accept(song));
           entries = accepted.map(({ song }) => new NeteaseQueueOccurrence(song, keepAliveMs));
           if (entries.length) {
             const oldQueue = queue, oldIndex = index;
@@ -456,6 +461,7 @@ export function createNeteasePlayer({
         unplayable,
         not_found: notFound,
         ...(avoided ? { skipped_avoided_count: avoided } : {}),
+        ...(skippedKnown ? { skipped_known_count: skippedKnown } : {}),
       };
       if (entries.length) receiptEntries.set(receipt, entries);
       return receipt;

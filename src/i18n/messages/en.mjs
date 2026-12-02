@@ -18,7 +18,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ListenBrainz listener-neighbors of ${seed}` : "ListenBrainz listener-neighbors",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor} (Wikidata identity, CC0, retrieved ${date}; this is not audio similarity)`,
   "external.appleMusic": ({ date }) => `Apple Music US title matches (retrieved ${date})`,
-  "external.limit": "A title-and-artist match in your imported library is the only thing excluded, so this does not mean you have never heard them. These are suggestions for listening.",
+  "external.limit": "Your library and listening records cover part of what you've heard. You may already know some of these suggestions.",
   "external.from": ({ parts, limit }) => `From ${parts.join(", and ")}. ${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `The device name ${noMatch ? "did not match" : "matched several devices"}. Spotify currently lists: ${names}. Say “play it on” followed by the displayed device name; the selected song is retained. No song play request was sent. (${code})`,
@@ -66,7 +66,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `Left out because you asked me to keep them out: ${titles}.`,
   "queue.skippedKnown": ({ count }) => `Skipped ${count} tracks matched in retained history, as requested.`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `The mix: ${[familiar && `${familiar} you know well`, returning && `${returning} back after a while`, heard && `${heard} you've heard once or twice`, knownArtist && `${knownArtist} new from ${knownArtist === 1 ? "an artist" : "artists"} you know`, fresh && `${fresh} new to you`].filter(Boolean).join(", ")}.`,
+    `The mix: ${[familiar && `${familiar} you know well`, returning && `${returning} back after a while`, heard && `${heard} you've heard before`, knownArtist && `${knownArtist} new from ${knownArtist === 1 ? "an artist" : "artists"} you know`, fresh && `${fresh} new to you`].filter(Boolean).join(", ")}.`,
   "queue.observationTruncated": "Deduplication covers Spotify's bounded queue snapshot; unseen entries may still duplicate a selection.",
   "queue.notAddedHeading": "Not added:",
   "queue.earlierReceipt": "This is the earlier queue receipt; this clarification did not add the songs again.",

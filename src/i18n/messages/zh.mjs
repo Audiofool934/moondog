@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ListenBrainz 听友相邻，从 ${seed} 出发` : "ListenBrainz 听友相邻",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor}（Wikidata 身份，CC0，检索于 ${date}；这不是音频相似）`,
   "external.appleMusic": ({ date }) => `Apple Music US 曲名匹配（检索于 ${date}）`,
-  "external.limit": "导入曲库里的精确同名同艺人是唯一排除项，所以这不代表你从未听过。这些是供试听的建议。",
+  "external.limit": "曲库和播放记录只涵盖你听过的一部分音乐。这些推荐里可能有你已经熟悉的歌。",
   "external.from": ({ parts, limit }) => `来源：${parts.join("，以及")}。${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `设备名称${noMatch ? "没有匹配成功" : "匹配到多个设备"}。Spotify 当前可见：${names}。请用显示的名称说“在该设备上播放它”，所选歌曲会保留。尚未发送歌曲播放请求。 (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `按你的要求略过了：${titles}。`,
   "queue.skippedKnown": ({ count }) => `按你的要求跳过 ${count} 首有保留听歌记录的曲目。`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `根据你的听歌记录：${[familiar && `熟悉的 ${familiar} 首`, returning && `久违的 ${returning} 首`, heard && `听过一两次的 ${heard} 首`, knownArtist && `熟悉歌手的新歌 ${knownArtist} 首`, fresh && `没听过的 ${fresh} 首`].filter(Boolean).join("，")}。`,
+    `根据你的听歌记录：${[familiar && `熟悉的 ${familiar} 首`, returning && `久违的 ${returning} 首`, heard && `以前听过的 ${heard} 首`, knownArtist && `熟悉歌手的新歌 ${knownArtist} 首`, fresh && `没听过的 ${fresh} 首`].filter(Boolean).join("，")}。`,
   "queue.observationTruncated": "仅检查了 Spotify 返回的有限队列片段，无法保证未显示部分没有重复。",
   "queue.notAddedHeading": "还没加入：",
   "queue.earlierReceipt": "这是上次队列操作的结果；这次澄清没有再次添加歌曲。",

@@ -1,15 +1,15 @@
 // What the listener plays right now, wherever it plays: Moondog's own player (the songs it played or
 // queued, the tracks it made, its stream), the Music app on this Mac, Spotify on its active device,
 // or NetEase through ncm-cli, with the playlist, album or queue it plays from.
-// Two players rarely play at once. When they do, one that plays wins over a paused one, then
-// Moondog's own player, which pauses the others when it starts, then the listener's chosen service,
-// then this order.
+// A playing source comes first. In silence, prefer the song just requested over an older paused one.
+// For equal states, prefer Moondog's own player, then the listener's chosen service.
 export const LISTENING_ORDER = Object.freeze(["moondog", "apple_music", "spotify", "netease"]);
 
 export function activeListening(sources, chosen) {
   const order = [...new Set(["moondog", chosen, ...LISTENING_ORDER])];
-  const heard = sources.filter((source) => source.song && (source.state === "playing" || source.state === "paused"));
-  return heard.sort((a, b) => (a.state === "playing" ? 0 : 1) - (b.state === "playing" ? 0 : 1) ||
+  const states = ["playing", "loading", "paused"];
+  const visible = sources.filter(source => source.song && states.includes(source.state));
+  return visible.sort((a, b) => states.indexOf(a.state) - states.indexOf(b.state) ||
     order.indexOf(a.service) - order.indexOf(b.service))[0] ?? null;
 }
 
@@ -106,7 +106,7 @@ async function netease(application) {
   };
 }
 
-/** Every player Moondog can read, the one the listener hears first: { active, sources }. */
+/** Every player Moondog can read, with the playing or pending selection first. */
 export async function readListeningNow(application, { signal } = {}) {
   const readers = [
     typeof application.musicPreviewPlayer?.nowPlaying === "function" ? ["moondog", () => moondogPlayer(application)] : null,
@@ -180,8 +180,7 @@ export function createPlayerNow() {
     read() {
       if (!queue) return null;
       return {
-        // A song still loading is the one the listener is about to hear.
-        state: queue.state === "paused" ? "paused" : "playing",
+        state: queue.state,
         song: { ...queue.tracks[queue.index] },
         position: queue.index + 1,
         count: queue.tracks.length,

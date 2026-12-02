@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `${seed}에서 이어지는 ListenBrainz 청취자 이웃` : "ListenBrainz 청취자 이웃",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor} (Wikidata 식별 정보, CC0, ${date}에 확인. 오디오 유사도가 아닙니다)`,
   "external.appleMusic": ({ date }) => `Apple Music 미국 스토어 제목 일치 (${date}에 확인)`,
-  "external.limit": "가져온 라이브러리에서 제목과 아티스트가 같은 곡만 제외했기 때문에, 한 번도 들어 본 적 없는 곡이라는 뜻은 아닙니다. 들어 볼 만한 제안입니다.",
+  "external.limit": "보관함과 재생 기록에는 지금까지 들은 음악의 일부가 담겨 있어요. 추천곡 중에는 이미 아는 곡도 있을 수 있어요.",
   "external.from": ({ parts, limit }) => `출처: ${parts.join(", 그리고 ")}. ${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `기기 이름이 ${noMatch ? "일치하지 않았습니다" : "여러 기기와 일치했습니다"}. 현재 Spotify에 보이는 기기: ${names}. 표시된 기기 이름으로 "이 기기에서 재생해"라고 말해 주세요. 고른 곡은 그대로 남아 있습니다. 곡 재생 요청은 보내지 않았습니다. (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `틀지 말라고 하신 곡은 뺐습니다: ${titles}.`,
   "queue.skippedKnown": ({ count }) => `요청대로 청취 기록에 있는 곡 ${count}곡을 건너뛰었습니다.`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `청취 기록 기준: ${[familiar && `잘 아는 곡 ${familiar}곡`, returning && `오랜만인 곡 ${returning}곡`, heard && `한두 번 들은 곡 ${heard}곡`, knownArtist && `아는 아티스트의 새 곡 ${knownArtist}곡`, fresh && `처음 듣는 곡 ${fresh}곡`].filter(Boolean).join(", ")}.`,
+    `청취 기록 기준: ${[familiar && `잘 아는 곡 ${familiar}곡`, returning && `오랜만인 곡 ${returning}곡`, heard && `전에 들은 곡 ${heard}곡`, knownArtist && `아는 아티스트의 새 곡 ${knownArtist}곡`, fresh && `처음 듣는 곡 ${fresh}곡`].filter(Boolean).join(", ")}.`,
   "queue.observationTruncated": "Spotify가 돌려준 대기열의 일부만 확인했습니다. 보이지 않는 부분에 같은 곡이 있을 수 있습니다.",
   "queue.notAddedHeading": "추가하지 않은 곡:",
   "queue.earlierReceipt": "이것은 앞선 대기열 작업의 결과입니다. 이번 설명으로 곡을 다시 넣지는 않았습니다.",

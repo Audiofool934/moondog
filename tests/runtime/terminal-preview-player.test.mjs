@@ -192,11 +192,25 @@ test("skip while a preview is still loading moves on to the next song", async (t
   const events = record(player);
   player.play([song("slow"), song("two")]);
   assert.deepEqual(summary(events), ["queue", "loading 1/2 Song slow"]);
+  assert.deepEqual([player.nowPlaying().state, player.nowPlaying().song.title], ["loading", "Song slow"]);
   assert.equal(player.skip(), true);
   await until(() => events.at(-1)?.type === "stopped");
   assert.deepEqual(summary(events), ["queue", "loading 1/2 Song slow", "loading 2/2 Song two", "2/2 Song two", "stopped"],
     "a download the listener skipped is not reported as a failure");
   assert.deepEqual((await players.played()).map(({ bytes }) => bytes), ["audio of two"]);
+});
+
+test("a preview whose system player cannot start is never reported as playing", async t => {
+  const players = await silentPlayers(t, ["afplay"]);
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
+    fetchImpl: fakeApple().fetchImpl, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  await rm(path.join(players.bin, "afplay"));
+  player.play([song("one")]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.deepEqual(events.map(event => event.type), ["queue", "loading", "failed", "stopped"]);
+  assert.equal(player.nowPlaying(), null);
 });
 
 test("appending previews keeps the terminal player process and plays existing and new songs in order", async (t) => {

@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { compactListenerProfile, readListenerProfile } from "../profile/listener-profile-build.mjs";
 import { mixCounts, PLAYLIST_SAVE_ACTION, songKeys } from "../profile/moondog-suggestions.mjs";
-import { ARTIST_CREDIT_SEPARATORS } from "./listener-avoids.mjs";
+import { ARTIST_CREDIT_SEPARATORS, createAvoidGate } from "./listener-avoids.mjs";
 import { foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist, textNamesSong } from "./track-title.mjs";
 import { acceptableRecordTitle, compileTaste, tasteSources } from "../profile/taste-compiler.mjs";
 import { retainedTrackFile, stableAudioPrompt } from "../integrations/stable-audio/local-generator.mjs";
@@ -24,7 +24,7 @@ import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store
 import { matchLibraryNames } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
-import { emptyListeningMoment, localPlayerSelection, momentQuotes, updateListeningMoment } from "./listening-moment.mjs";
+import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
 import { listenerWordsForMemory } from "./listening-scope.mjs";
 import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
@@ -113,6 +113,9 @@ const creditedArtists = (track) => Array.isArray(track.artists) && track.artists
 
 // Apple supplies one credit string. Spotify and NetEase supply individual artist names.
 const upNextRecording = (song) => song.track ?? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists };
+
+const neteaseRecording = song => ({ ...song, providerTrackId: song.id ? `netease:${song.id}` : null });
+const appleRecording = track => ({ ...track, providerTrackId: track.catalog_id ? `apple_music:${track.catalog_id}` : null });
 
 // The trusted songs of a pending plan that are still in it.
 const keptTrusted = (draft, kept) => {
@@ -1590,26 +1593,37 @@ export class MoondogApplication {
     } catch { /* The track still plays; only its origin goes unrecorded. The receipt stays. */ }
   }
 
+  // An explicit request for unheard music can still name a song to include alongside the host's picks.
+  #unheardFilter() {
+    const text = this.pendingPlaylistPromptTransaction?.userText;
+    if (!unheardRequested(text)) return null;
+    return track => !textNamesSong(text, track.title, track.artists ?? [track.artist_credit]) &&
+      this.domainServices?.isKnownDiscoveryTrack?.(track) === true;
+  }
+
   async searchNetease({ query, limit, intent } = {}) {
+    const known = this.#unheardFilter();
     const songs = await this.requireNetease().search({ query, limit, intent });
-    return Array.isArray(songs) ? this.#withSuggestedBefore(songs, song => ({ service: "netease",
-      providerTrackId: song.id ? `netease:${song.id}` : null, title: song.title, artists: song.artists })) : songs;
+    if (!Array.isArray(songs)) return songs;
+    return this.#withSuggestedBefore(known ? songs.filter(song => !known(neteaseRecording(song))) : songs, neteaseRecording);
   }
 
   async playNetease({ items, mode, intent, startIfIdle = true } = {}) {
     const player = this.requireNetease();
     this.requireListenerAvoids();
     const quiet = () => this.quietOtherPlayers("netease");
-    if (mode !== "queue") await quiet();
+    const known = startIfIdle ? this.#unheardFilter() : null;
+    if (mode !== "queue" && !known) await quiet();
     const requestedAt = new Date(this.spotifyContextClock()).toISOString();
     // A found song lists its artists; a song asked for by name has only the name it was asked by.
     // A conversational queue can start when idle. An Up next click only appends to an owned queue.
-    const receipt = await player.play({ items, mode, intent, ...(mode === "queue" ? { beforePlay: quiet, startIfIdle } : {}),
+    const receipt = await player.play({ items, mode, intent, ...(mode === "queue" || known ? { beforePlay: quiet, startIfIdle } : {}),
+      ...(known ? { knownTrack: song => known(neteaseRecording(song)) } : {}),
       allow: (song) => this.avoidAllows(Array.isArray(song.artists)
         ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
     if (["playing", "queued"].includes(receipt?.mode)) {
       const songs = receipt.songs ?? [];
-      const slots = this.#mixSlots(songs.map((song) => ({ title: song.title, artists: song.artists })));
+      const slots = this.#mixSlots(songs.map(neteaseRecording));
       const tracks = songs.map((song, index) => ({ action: receipt.mode === "queued" ? "netease.queue" : "netease.play",
         providerTrackId: song.id ? `netease:${song.id}` : null, title: song.title, artists: song.artists, mixSlot: slots[index], requestedAt }));
       const ids = this.#noteSuggestions("netease", tracks, true);
@@ -1931,40 +1945,53 @@ export class MoondogApplication {
   }
 
   async #playMusicPreview({ tracks, album, excludeArtists, mode }, player, signal, release) {
-    const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    const excluded = (Array.isArray(excludeArtists) ? excludeArtists : []).map(fold).filter(Boolean);
-    const byExcluded = (artist) => excluded.some((name) => ` ${fold(artist)} `.includes(` ${name} `));
+    if (player.checkWholeSongs) await player.checkWholeSongs({ signal });
+    signal.throwIfAborted();
+    const allowCatalogOnly = player.wholeSongs?.() === true;
+    const excluded = createAvoidGate((Array.isArray(excludeArtists) ? excludeArtists : [])
+      .map(label => ({ entity_type: "artist", label })));
     let found;
     let avoided = 0;
     if (album) {
-      const result = await this.musicCatalog.findAlbumPreviews({ title: album.title, artist: album.artist }, { signal });
+      const result = await this.musicCatalog.findAlbumPreviews({ title: album.title, artist: album.artist, allowCatalogOnly }, { signal });
       signal.throwIfAborted();
       const songs = result.tracks ?? [];
-      const played = songs.filter((track) => this.avoidAllows(track));
-      avoided = songs.length - played.length;
-      found = { kind: "album", album: result.album, played, not_found: result.state === "resolved" ? [] : [album] };
+      const leftOut = [];
+      const played = [];
+      for (const track of songs) {
+        if (excluded.avoidsTrack(track)) leftOut.push({ title: track.title, artist: track.artist_credit });
+        else if (!this.avoidAllows(track)) avoided += 1;
+        else played.push(track);
+      }
+      found = { kind: "album", album: result.album, played, left_out: leftOut, not_found: result.state === "resolved" ? [] : [album] };
     } else {
       const played = [];
       const notFound = [];
       const leftOut = [];
       for (const wanted of tracks.slice(0, 6)) {
-        if (byExcluded(wanted.artist)) { leftOut.push(wanted); continue; }
+        if (excluded.avoidsTrack({ title: wanted.title, artist_credit: wanted.artist })) { leftOut.push(wanted); continue; }
         if (!this.avoidAllows({ title: wanted.title, artist_credit: wanted.artist })) { avoided += 1; continue; }
-        const result = await this.musicCatalog.findPreview({ title: wanted.title, artist: wanted.artist }, { signal });
+        const result = await this.musicCatalog.findPreview({ title: wanted.title, artist: wanted.artist, allowCatalogOnly }, { signal });
         signal.throwIfAborted();
         if (result.state !== "resolved") notFound.push(wanted);
-        else if (byExcluded(result.track.artist_credit)) leftOut.push(wanted);
+        else if (excluded.avoidsTrack(result.track)) leftOut.push(wanted);
         else if (!this.avoidAllows(result.track)) avoided += 1;
         else played.push(result.track);
       }
       found = { kind: "tracks", played, not_found: notFound, left_out: leftOut };
     }
     let result = "none";
+    let skippedKnown = 0;
+    const known = album && textNamesSong(this.pendingPlaylistPromptTransaction?.userText, album.title, [album.artist])
+      ? null : this.#unheardFilter();
     // The listener may set an Avoid while the catalog responds or the other players quiet down.
     const allowedNow = (songs) => {
       const allowed = songs.filter(track => this.avoidAllows(track));
       avoided += songs.length - allowed.length;
-      return allowed;
+      if (!known) return allowed;
+      const unheard = allowed.filter(track => !known(appleRecording(track)));
+      skippedKnown += allowed.length - unheard.length;
+      return unheard;
     };
     found.played = allowedNow(found.played);
     const observers = new Map();
@@ -2004,9 +2031,10 @@ export class MoondogApplication {
     signal.throwIfAborted();
     release();
     if (avoided) found.skipped_avoided_count = avoided;
+    if (skippedKnown) found.skipped_known_count = skippedKnown;
     // The desktop window plays whole songs where the listener's Apple Music allows it; a terminal plays previews.
     const whole = player.wholeSongs?.() === true;
-    const slots = this.#mixSlots(found.played.map((track) => ({ title: track.title, artist_credit: track.artist_credit })));
+    const slots = this.#mixSlots(found.played.map(appleRecording));
     // An album the listener named is theirs, every song of it.
     const albumArtists = [found.album?.artist_credit, album?.artist].filter((name) => typeof name === "string");
     let ids;
@@ -2625,7 +2653,17 @@ export class MoondogApplication {
   }
 
   recordListeningAction(action) {
-    if (action && this.conversationEntry) this.conversationEntry.moment.queue_action = action;
+    const turn = this.conversationEntry;
+    if (!action || !turn) return;
+    turn.confirmedAction = action;
+    turn.moment.queue_action = action;
+    if (this.memoryStore) {
+      // Playback already happened. Finalization retries the receipt if this save fails.
+      try { this.memoryStore.recordListeningAction(turn.sessionId, turn.entryId, action); } catch {}
+    } else {
+      const entry = this.localConversations.get(turn.sessionId).entries.at(-1);
+      this.#localListeningMoments.set(entry, { queue_action: action });
+    }
   }
 
   beginConversationEntry(text, libraryRef = null, listenerText = text) {
@@ -2643,10 +2681,9 @@ export class MoondogApplication {
       }
     } else {
       const row = this.localConversations.get(sessionId);
-      const last = row.entries.findLast(entry => entry.outcome === "completed");
-      if (last && Date.parse(last.created_at) + LISTENING_MOMENT_TTL_MS > this.spotifyContextClock()) {
-        moment = this.#localListeningMoments.get(last);
-      }
+      const now = this.spotifyContextClock();
+      moment = restoreListeningMoment(row.entries.toReversed(), entry =>
+        Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS > now ? this.#localListeningMoments.get(entry) : null);
       row.entries.push({ entry_id: entryId, user_text: text, ...(libraryRef ? { library_ref: libraryRef } : {}), assistant_text: '', outcome: 'running', transient: false, created_at: new Date(this.spotifyContextClock()).toISOString() });
       row.pending.draft = '';
     }
@@ -2665,7 +2702,8 @@ export class MoondogApplication {
           active.request.length <= 240 && !listenerWordsForMemory(active.request)) {
         active.moment.situation = active.request;
       }
-      const result = { ...outcome, listeningMoment: active.moment, transient: this.transientSpotifyContext || outcome.transient === true };
+      const result = { ...outcome, listeningMoment: active.moment, confirmedAction: active.confirmedAction,
+        transient: this.transientSpotifyContext || outcome.transient === true };
       if (this.memoryStore) this.memoryStore.finishConversationEntry(active.sessionId, active.entryId, result);
       else {
         const entry = this.localConversations.get(active.sessionId).entries.find(row => row.entry_id === active.entryId);
@@ -3338,7 +3376,7 @@ export class MoondogApplication {
       for (const item of this.spotifyReadSelections.get("discovery_next")) {
         if (!item.uri || item.type !== "track" || !item.name || !item.artists.length || seen.has(item.uri)) continue;
         if (!this.spotifyDiscoveryAllowed(item)) { skippedAvoids++; continue; }
-        if (transaction?.queueIntent?.excludeKnown && this.domainServices?.isKnownDiscoveryTrack?.({ title: item.name, artist_credit: item.artists.join(", ") })) { skippedKnown++; continue; }
+        if (transaction?.queueIntent?.excludeKnown && this.domainServices?.isKnownDiscoveryTrack?.({ providerTrackId: item.uri, isrc: item.isrc, title: item.name, artists: item.artists, artist_credit: item.artists.join(", ") })) { skippedKnown++; continue; }
         if (pool.length >= 36) { truncated = true; break; }
         seen.add(item.uri); pool.push(item);
       }
@@ -3446,7 +3484,7 @@ export class MoondogApplication {
     if (!entries.length || typeof this.domainServices?.recordMoondogSuggestions !== "function") return;
     const requestedAt = new Date(this.spotifyContextClock()).toISOString();
     const slots = entries.some((track) => track.mixSlot === undefined)
-      ? this.#mixSlots(entries.map((track) => ({ title: track.title, artists: track.artists, artist_credit: track.artistCredit })))
+      ? this.#mixSlots(entries.map(track => ({ ...track, artist_credit: track.artistCredit })))
       : [];
     try {
       const result = this.domainServices.recordMoondogSuggestions(
@@ -3670,7 +3708,8 @@ export class MoondogApplication {
     const resolvedByRef = new Map((resolution.resolutions ?? [])
       .filter((entry) => entry.status === "resolved" && /^spotify:track:[A-Za-z0-9]{1,128}$/u.test(entry.spotify?.uri ?? ""))
       .map((entry) => [entry.track_ref_id, entry.spotify.uri]));
-    const receipt = await this.#queueSpotifyTracks(tracks, resolvedByRef, { signal, seenUris, limit: count, domainServices, ledgerAction: "queue.similar" });
+    const receipt = await this.#queueSpotifyTracks(tracks, resolvedByRef, { signal, seenUris, limit: count, domainServices, ledgerAction: "queue.similar",
+      knownTrack: queueIntent?.excludeKnown ? track => domainServices.isKnownDiscoveryTrack?.(track) === true : null });
     this.recordPromptDiscoverySource(registered.source);
     const result = { ...receipt, action: "queue.similar", requested: count, queued_count: receipt.queued.length,
       shortfall: count - receipt.queued.length, seed_artist: seedArtist, queue_observation_truncated: observed.truncated === true };
@@ -4629,7 +4668,7 @@ export class MoondogApplication {
       let dispatching = false;
       try {
         if (domainServices?.filterDiscoveryTracks?.([track]).length === 0) { skippedAvoids++; continue; }
-        if (knownTrack?.(track)) { skippedKnown++; continue; }
+        if (knownTrack?.({ ...track, providerTrackId: uri })) { skippedKnown++; continue; }
         const service = this.requireSpotifyService();
         target ??= await service.queueTarget({ ...(deviceId ? { deviceId } : {}) }, { signal });
         const device = target.deviceId ? { deviceId: target.deviceId } : {};
@@ -4695,7 +4734,7 @@ export class MoondogApplication {
     const state = stopped ? (queued.length ? "partial" : outcomeUnknown ? "unknown" : "failed")
       : queued.length ? "accepted" : "no_candidates";
     // Each song is placed in the listener's own history before it lands in the ledger.
-    const slots = this.#mixSlots(accepted.map(({ track }) => track));
+    const slots = this.#mixSlots(accepted.map(({ track, uri }) => ({ ...track, providerTrackId: uri })));
     this.#noteSuggestions("spotify", accepted.map(({ track, uri, requestedAt }, index) => ({
       action: uri === startedUri ? "play" : ledgerAction, providerTrackId: uri, isrc: track.isrc, requestedAt,
       title: track.title, artists: track.artists, artistCredit: track.artist_credit, mixSlot: slots[index],

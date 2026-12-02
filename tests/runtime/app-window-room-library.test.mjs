@@ -353,7 +353,10 @@ test("the local Stop cancels another conversation's Apple lookup and leaves a la
     return conversation.playMusicPreview({ tracks: [{ title, artist: "Glass Harbor" }] });
   };
   const packets = new EventEmitter();
-  port2.on("message", data => packets.emit(data.type, data));
+  port2.on("message", data => {
+    if (data.type === "preview-capability") port2.postMessage({ type: "whole-songs", request: data.request, canPlay: false });
+    packets.emit(data.type, data);
+  });
   const startLocal = async (title, state) => {
     const packet = once(packets, "preview");
     player.play([song(title)]);

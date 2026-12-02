@@ -187,6 +187,44 @@ test("saving a local playlist keeps its suggestions without claiming independent
   assert.deepEqual(suggestion().outcomes, { completed: 1, skipped: 0, partial: 0 });
 });
 
+test("a confirmed host recording is heard across discovery clients without becoming the listener's own play", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-heard-"));
+  const databasePath = path.join(directory, "history.sqlite");
+  const writer = await openListeningHistoryStore({ databasePath });
+  const reader = await openListeningHistoryStore({ databasePath });
+  t.after(async () => { reader.close(); writer.close(); await rm(directory, { recursive: true, force: true }); });
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: reader, subjectId });
+  const apple = new AppleProjectionDomainServices({ projection: { searchLibrary: () => ({ tracks: [] }) }, listeningHistoryStore: reader, subjectId });
+  const song = { service: "apple_music", action: "apple_music.play", title: "Harbor Wire", artists: ["Glass House"],
+    providerTrackId: "apple_music:2201", isrc: "QLAAA2600001", requestedAt: "2026-07-14T08:00:00Z" };
+  const saved = writer.profileEvidenceRevision({ subjectId });
+  const { suggestionIds } = writer.recordMoondogSuggestions({ entries: [song], includeIds: true });
+  assert.deepEqual(domain.listeningMix([song]), ["unknown"]);
+  assert.equal(writer.recordSuggestionOutcome({ ...song, suggestionId: suggestionIds[0], outcome: "completed", heardMs: 180000,
+    at: "2026-07-14T08:03:00Z" }).recorded, true);
+  const tracks = [song, { ...song, title: "Renamed song" }, { title: "Another label", artists: ["Different credit"], isrc: song.isrc },
+    { title: song.title, artist_credit: "Glass House" }, { ...song, providerTrackId: "apple_music:2202", isrc: null },
+    { title: "Harbor Wire (Live)", artists: song.artists }, { title: song.title, artists: ["Other band"] },
+    { title: "Another song", artists: song.artists }];
+  assert.deepEqual(domain.listeningMix(tracks), ["heard", "heard", "heard", "heard", "unknown", "unknown", "unknown", "unknown"]);
+  for (const client of [domain, apple]) {
+    assert.deepEqual(tracks.map(track => client.isKnownDiscoveryTrack(track)), [true, true, true, true, false, false, false, false]);
+  }
+  assert.equal(domain.moondogSuggestionHistory([tracks[4]])[0]?.outcomes, undefined);
+  assert.equal(writer.profileEvidenceRevision({ subjectId }), saved);
+  assert.deepEqual(reader.profileCatalog({ subjectId }).sections.history_artists, []);
+  for (const [index, outcome] of ["partial", "skipped"].entries()) {
+    const pick = { ...song, title: outcome, isrc: null, providerTrackId: `apple_music:23${index}` };
+    const { suggestionIds: [id] } = writer.recordMoondogSuggestions({ entries: [pick], includeIds: true });
+    writer.recordSuggestionOutcome({ ...pick, suggestionId: id, outcome, heardMs: 5000, at: "2026-07-14T08:05:00Z" });
+    assert.deepEqual(domain.listeningMix([pick]), ["unknown"]);
+  }
+  // An imported play linked to another host request is also evidence of hearing, even as the only imported play.
+  writer.recordMoondogSuggestions({ entries: [queued("Cloud Measure", "High Water", "cw1", "2026-07-15T08:00:00.000Z")] });
+  syncPlays(writer, [["cw1", "Cloud Measure", "High Water", "2026-07-15T08:03:00.000Z"]]);
+  assert.deepEqual(domain.listeningMix([{ title: "Cloud Measure", artists: ["High Water"] }, tracks.at(-1)]), ["heard", "unknown"]);
+});
+
 test("the mix places songs by the listener's own plays, remasters included", async () => {
   const store = await openEphemeralListeningHistoryStore();
   try {

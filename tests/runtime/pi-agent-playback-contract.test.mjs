@@ -386,7 +386,7 @@ test("a fill keeps an unheard-only request: a known song is not queued", async t
   let qianGua, tuRan;
   await f.prompt("搜一下伍佰", [f.call("moondog_spotify_search", { query: "伍佰", limit: 10 }),
     c => { qianGua = ref(c, "牽掛"); tuRan = ref(c, "突然的自我"); return f.say("找到了。"); }]);
-  f.application.domainServices = { ...(f.application.domainServices ?? {}), isKnownDiscoveryTrack: (track) => track.title === "突然的自我" };
+  f.application.domainServices = { ...(f.application.domainServices ?? {}), isKnownDiscoveryTrack: track => track.providerTrackId === "spotify:track:simTuRanDeZiWo" };
   let refused;
   await f.prompt("把两首我没听过的伍佰的歌加到队列里", [
     f.call("moondog_spotify_queue_batch", { item_refs: [qianGua], count: 2 }),
