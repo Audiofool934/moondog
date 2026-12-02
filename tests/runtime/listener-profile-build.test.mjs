@@ -17,7 +17,7 @@ import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify
 import { mergeSpotifyAccountProfile, projectSpotifyAccountDataProfile } from "../../src/integrations/spotify/account-data-profile.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { compactListenerProfile, listenerProfileDossier, smallContextProfileDossier } from "../../src/profile/listener-profile-build.mjs";
-import { ProfileBuildRuntime } from "../../src/runtime/pi/profile-build-runtime.mjs";
+import { PROFILE_REPLY_ROOM, ProfileBuildRuntime } from "../../src/runtime/pi/profile-build-runtime.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
 
@@ -742,7 +742,7 @@ test("the Pi runtime writes with the dossier and checks in a fresh session throu
   assert.equal(runtime.activeAgent, null);
 });
 
-test("an 8K profile with many Likes keeps its Avoid, finds omitted evidence and leaves room to write and check", async t => {
+test("an 8K profile with many Likes keeps its Avoid and finds omitted evidence, and a cut reply there names the context window", async t => {
   const state = await fixture(t);
   for (let index = 0; index < 105; index++) {
     state.store.recordListenerCorrection({ subjectId, entityType: "artist", label: `Workshop Group ${index}`, stance: "like" });
@@ -890,7 +890,7 @@ test("a profile above 8K selects evidence using the full Pi request, including i
   const prompt = context => JSON.parse(context.messages.find(message => message.role === "user").content[0].text);
   const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
   let fullWriter;
-  for (const contextWindow of [65536, 12288]) {
+  for (const contextWindow of [65536, 14336]) {
     const model = { ...faux.getModel(), contextWindow, maxTokens: 8192 };
     const runtime = new ProfileBuildRuntime({ models, model, provider: model.provider, modelId: model.id });
     faux.setResponses([context => {
@@ -900,20 +900,45 @@ test("a profile above 8K selects evidence using the full Pi request, including i
         assert.deepEqual(dossier, JSON.parse(JSON.stringify(full)));
       } else {
         const room = messages => clampMaxTokensToContext(model, messages, model.maxTokens);
-        assert.ok(room(fullWriter.filter(message => message.role === "user")) >= 1536);
-        assert.ok(room(fullWriter) < 1536);
-        assert.ok(room(context.messages) >= 1536);
+        assert.ok(room(fullWriter.filter(message => message.role === "user")) >= PROFILE_REPLY_ROOM.write);
+        assert.ok(room(fullWriter) < PROFILE_REPLY_ROOM.write);
+        assert.ok(room(context.messages) >= PROFILE_REPLY_ROOM.write);
         assert.ok(dossier.lifetime_tracks.length < full.lifetime_tracks.length);
       }
       assert.equal(dossier.lifetime_artists[0].ref, full.lifetime_artists[0].ref);
       return call("moondog_submit_listener_profile", { summary: "One artist recurs throughout the imported history.",
         insights: [insight(dossier.lifetime_artists[0].ref, "Dominant artist leads your listening.")] });
     }, context => {
-      assert.ok(clampMaxTokensToContext(model, context, model.maxTokens) >= 512);
+      assert.ok(clampMaxTokensToContext(model, context, model.maxTokens) >= PROFILE_REPLY_ROOM.check);
       return call("moondog_record_profile_check", { candidate_id: prompt(context).candidate.candidate_id, verdict: "pass", issues: [] });
     }]);
     const result = await state.application.buildListenerProfile({ force: true, runtimeFactory: async () => runtime });
     assert.equal(result.revision.verification.state, "passed");
+  }
+});
+
+test("a mid-size window gets the compact dossier when the full one leaves too little reply room, and a cut reply names the window", async t => {
+  const state = await fixture(t);
+  const full = listenerProfileDossier(state.application.getProfileBuildContext().input);
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  // This fixture's full dossier leaves about 3.3K tokens of reply room at 14,336 and 5.3K at 16,384.
+  for (const [contextWindow, maxTokens, compact, code] of [
+    [14336, 8192, true, "profile_model_context_limit"],
+    [16384, 8192, false, "profile_model_context_limit"],
+    [65536, 4096, false, "profile_model_output_limit"],
+  ]) {
+    const model = { ...faux.getModel(), contextWindow, maxTokens };
+    faux.setResponses([context => {
+      const { dossier } = JSON.parse(context.messages.find(message => message.role === "user").content[0].text);
+      assert.equal(dossier.lifetime_tracks.length < full.lifetime_tracks.length, compact, `compact at ${contextWindow}`);
+      assert.ok(clampMaxTokensToContext(model, context, model.maxTokens) >= PROFILE_REPLY_ROOM.write);
+      return fauxAssistantMessage([fauxText("An unfinished profile")], { stopReason: "length" });
+    }]);
+    const runtime = new ProfileBuildRuntime({ models, model, provider: model.provider, modelId: model.id });
+    await assert.rejects(state.application.buildListenerProfile({ force: true, runtimeFactory: async () => runtime }), { code });
+    assert.equal(faux.getPendingResponseCount(), 0);
   }
 });
 

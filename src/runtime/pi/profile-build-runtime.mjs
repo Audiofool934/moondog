@@ -71,6 +71,9 @@ function tool(name, description, parameters, action) {
   };
 }
 
+// Reply room to keep before sending the full dossier.
+export const PROFILE_REPLY_ROOM = { write: 4096, check: 1024 };
+
 export class ProfileBuildRuntime {
   constructor({ models, model, provider, modelId, thinkingLevel, agentFactory = options => new Agent(options), maxTurns = 32,
     modelFetch, modelRetryDelay }) {
@@ -88,7 +91,7 @@ export class ProfileBuildRuntime {
     const check = session.phase === "check";
     const revision = session.phase === "revision";
     const knownWindow = this.model?.contextWindow > 0 && this.model.contextWindowKnown !== false;
-    const wanted = Math.min(this.model?.maxTokens, check ? 512 : 1536);
+    const wanted = Math.min(this.model?.maxTokens, check ? PROFILE_REPLY_ROOM.check : PROFILE_REPLY_ROOM.write);
     let compact = false;
     let finished = false;
     let outputLimitReached = false;
@@ -129,7 +132,8 @@ export class ProfileBuildRuntime {
       streamFn: (model, context, options) => {
         if (knownWindow) {
           const room = clampMaxTokensToContext(model, context, model.maxTokens);
-          replyLimitedByContext = room < model.maxTokens && (compact || room < wanted);
+          // A reply the window bounds is cut by the context.
+          replyLimitedByContext = room < model.maxTokens;
           if (replyLimitedByContext && room === 1) {
             contextFailure = profileContextError("This model's context window leaves no room for a profile reply.");
             throw contextFailure;
