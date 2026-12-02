@@ -2102,11 +2102,11 @@ export class AppleProjectionDomainServices {
     return this.#listeningHistoryStore.listenerProfileStorage({ subjectId: this.#subjectId });
   }
 
-  getProfileBuildContext() {
+  getProfileBuildContext(readingThrough = null) {
     const appleDigest = this.#projection.logicalDigest();
     const version = `${appleDigest}:${listeningVersion(this.#listeningHistoryStore)}`;
-    if (this.#profileBuildInput?.version !== version) {
-      const listening = this.#listeningHistoryStore.profileCatalog({ subjectId: this.#subjectId });
+    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
+      const listening = this.#listeningHistoryStore.profileCatalog({ subjectId: this.#subjectId, readingThrough });
       const normalized = normalizeAppleCorrectionLabels({ listener_assertions: {
         preferences: listening.sections.listener_preferences, avoids: listening.sections.listener_avoids,
       } }, this.#projection).listener_assertions;
@@ -2116,7 +2116,7 @@ export class AppleProjectionDomainServices {
         subjectId: this.#subjectId,
         evidenceRevision: [appleDigest,
           this.#listeningHistoryStore.profileEvidenceRevision({ subjectId: this.#subjectId })],
-        listening, apple: this.#appleProfileCatalog(listening.sections.listener_avoids),
+        listening, apple: this.#appleProfileCatalog(listening.sections.listener_avoids), appleRevision: appleDigest,
       }) };
     }
     return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };

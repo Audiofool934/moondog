@@ -435,6 +435,63 @@ test("plays synced during a build do not stop it, and the reading stays usable u
   assert.ok(compact.summary);
 });
 
+test("a reading holds through its last play only when all additional evidence is later listening", async t => {
+  const state = await fixture(t, bundle(3));
+  const build = () => state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  const read = async () => compactListenerProfile(await state.application.getListenerProfile());
+  await build();
+  syncOnePlay(state, "2026-08-01T00:03:00.000Z");
+  const catalog = t.mock.method(state.store, "profileCatalog");
+  const forward = await read();
+  assert.equal((await read()).state, "current_through");
+  assert.equal(catalog.mock.callCount(), 1, "unchanged host reads reuse the verified cutoff");
+  assert.equal(forward.state, "current_through");
+  assert.equal(forward.coverage.last_played_at, "2026-08-01T00:02:00.000Z");
+
+  syncOnePlay(state, "2026-08-01T00:01:30.000Z");
+  const mixed = await read();
+  assert.equal(mixed.previous_reading, true, "a backfill inside the old span matters even when the latest play advanced");
+  assert.equal(mixed.coverage.listening_events, 3);
+  await build();
+  syncOnePlay(state, "2026-08-01T00:01:45.000Z");
+  assert.equal((await read()).previous_reading, true, "a backfill alone changes the earlier reading");
+
+  const current = await build();
+  const { store } = state.application.getProfileBuildContext();
+  store.database.prepare("UPDATE listener_profile_revisions SET record_json = json_remove(record_json, '$.history_through_digest') WHERE revision_id = ?")
+    .run(current.revision.revision_id);
+  assert.equal((await read()).state, "current", "a previous format can still exactly match");
+  syncOnePlay(state, "2026-08-01T00:04:00.000Z");
+  assert.equal((await read()).previous_reading, true, "a previous format cannot prove that only later plays changed");
+});
+
+test("a new saved collection changes a reading with or without dated listening", async t => {
+  const library = songs => prepareSpotifyQuickImport({
+    subjectId, capturedAt: "2026-09-01T00:00:00.000Z", page: { provider: "spotify", items: [] },
+    librarySnapshot: { saved_tracks: songs.map((name, i) => ({
+      id: String(500 + i).padStart(22, "0"), name, artists: ["Paper Stars"], album: "Maps",
+      added_at: "2026-08-01T00:00:00.000Z",
+    })), saved_albums: [], followed_artists: [], playlists: [], top_artists: {}, top_tracks: {} },
+  });
+  const state = await fixture(t, library(["Plume"]).libraryBundle);
+  const runtimeFactory = scriptedRuntime(async session => {
+    if (session.phase === "check") return verdict(session);
+    return session.submit({ summary: "Paper Stars appears in the saved library.",
+      insights: [insight(session.search({ query: "Plume" }).items[0].reference_id, "Plume is on the shelf.")] });
+  });
+  await state.application.buildListenerProfile({ runtimeFactory });
+  commitSpotifyQuickImport(state.store, library(["Plume", "Ridge"]));
+  const read = async () => compactListenerProfile(await state.application.getListenerProfile());
+  const collection = await read();
+  assert.equal(collection.coverage.listening_events, 0);
+  assert.equal(collection.previous_reading, true);
+  syncOnePlay(state, "2026-08-01T12:00:00.000Z");
+  await state.application.buildListenerProfile({ runtimeFactory });
+  syncOnePlay(state, "2026-09-02T12:00:00.000Z");
+  commitSpotifyQuickImport(state.store, library(["Plume", "Ridge", "Cove"]));
+  assert.equal((await read()).previous_reading, true, "simultaneous later plays do not hide changed curation");
+});
+
 test("after a choice changes, the reading stays in view as the previous one, with the current choices and what changed", async t => {
   const state = await fixture(t);
   state.store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Smaller artist", stance: "avoid",

@@ -439,9 +439,9 @@ export class MoondogApplication {
     return this.profileExplorationReady() && this.domainServices.profileBuildReady?.() === true;
   }
 
-  getProfileBuildContext() {
+  getProfileBuildContext(readingThrough) {
     if (!this.profileBuildReady()) throw new Error("Saved profile building is unavailable without imported evidence");
-    return this.domainServices.getProfileBuildContext();
+    return this.domainServices.getProfileBuildContext(readingThrough);
   }
 
   async getListenerProfile(input) {
@@ -452,7 +452,7 @@ export class MoondogApplication {
     }
     return readListenerProfile({
       store: this.domainServices.getListenerProfileStore(),
-      getInput: () => this.getProfileBuildContext().input,
+      getInput: readingThrough => this.getProfileBuildContext(readingThrough).input,
       getChoices,
     }, input);
   }

@@ -36,6 +36,27 @@ const APPENDED_EVIDENCE_TABLES = Object.freeze([
 ]);
 const UPDATED_EVIDENCE_TABLES = Object.freeze(["import_batches", "profile_import_batches"]);
 
+// Hash the actual collection, choices, and projected play rows held by each dated reading.
+// The query orders plays by timestamp and ID, so all saved cutoffs share one pass through the history.
+function historyDigestsThrough(cutoffs, rows, profileEvidence, tasteEvents) {
+  const dates = [...new Set(cutoffs.filter(Boolean))].sort();
+  const digests = {};
+  if (!dates.length) return digests;
+  const digest = createHash("sha256");
+  for (const group of [profileEvidence, tasteEvents]) {
+    for (const row of group) digest.update(JSON.stringify(row)).update("\n");
+    digest.update("\0");
+  }
+  let index = 0;
+  for (const through of dates) {
+    while (index < rows.length && rows[index].event.occurred_at <= through) {
+      digest.update(JSON.stringify(rows[index++])).update("\n");
+    }
+    digests[through] = digest.copy().digest("hex");
+  }
+  return digests;
+}
+
 export function resolveListeningHistoryPath(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "listening-history.sqlite");
 }
@@ -2062,7 +2083,7 @@ export class ListeningHistoryStore {
       .map((row) => JSON.parse(row.record_json));
   }
 
-  #profileProjection({ subjectId, maxItems }) {
+  #profileProjection({ subjectId, maxItems, readingThrough }) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) {
       throw new TypeError("A valid listening profile subject ID is required");
@@ -2192,16 +2213,19 @@ export class ListeningHistoryStore {
       .all(normalizedSubjectId)
       .map((row) => JSON.parse(row.record_json));
     const { rows, adopted } = markMoondogStartedPlays(eventRows, this.#suggestionsForMatching());
-    return {
-      ...projectListeningProfile({
-        subjectId: normalizedSubjectId,
-        eventRows: rows,
-        profileEvidence,
-        tasteEvents,
-        maxItems,
-        adoptedSuggestionIds: adopted,
-      }),
+    const projected = projectListeningProfile({
+      subjectId: normalizedSubjectId,
+      eventRows: rows,
+      profileEvidence,
+      tasteEvents,
+      maxItems,
       adoptedSuggestionIds: adopted,
+    });
+    return {
+      ...projected, adoptedSuggestionIds: adopted,
+      ...(readingThrough !== undefined ? { historyDigests: historyDigestsThrough(
+        [readingThrough, projected.summary.coverage.latest_played_at], rows, profileEvidence, tasteEvents,
+      ) } : {}),
     };
   }
 
@@ -2345,10 +2369,14 @@ export class ListeningHistoryStore {
 
   // One projection with a single item per list serves the status, the Avoids, the catalog, the
   // mix and the suggestion history until the listening data changes. Callers copy what they return.
-  #sharedProjection(subjectId) {
+  #sharedProjection(subjectId, readingThrough) {
     const version = `${subjectId}:${this.listeningDataVersion()}`;
-    if (this.#projection?.version !== version) {
-      this.#projection = { version, value: this.#profileProjection({ subjectId, maxItems: 1 }) };
+    const digests = this.#projection?.value.historyDigests;
+    if (this.#projection?.version !== version || (readingThrough && !digests?.[readingThrough])) {
+      // Status and the mix may open the current reading's source data before the host asks for it.
+      const cutoff = readingThrough ?? this.#database.prepare(`SELECT json_extract(record_json, '$.coverage.coverage.latest_played_at') AS through
+        FROM listener_profile_revisions WHERE subject_id = ? ORDER BY sequence DESC LIMIT 1`).get(subjectId.toLowerCase())?.through ?? null;
+      this.#projection = { version, value: this.#profileProjection({ subjectId, maxItems: 1, readingThrough: cutoff }) };
     }
     return this.#projection.value;
   }
@@ -2426,8 +2454,8 @@ export class ListeningHistoryStore {
       : this.#profileProjection({ subjectId, maxItems })).summary);
   }
 
-  profileCatalog({ subjectId } = {}) {
-    const projected = this.#sharedProjection(subjectId);
+  profileCatalog({ subjectId, readingThrough } = {}) {
+    const projected = this.#sharedProjection(subjectId, readingThrough);
     const normalizedSubjectId = subjectId.toLowerCase();
     const imports = this.#database.prepare(`SELECT source_format AS format, data_scope AS scope,
       SUM(input_records) AS input_records, MIN(earliest_occurred_at) AS earliest,
@@ -2441,6 +2469,7 @@ export class ListeningHistoryStore {
         stored_listening_events: stored,
         superseded_listening_events: stored - projected.summary.coverage.effective_listening_events },
       sources: imports,
+      ...(readingThrough !== undefined ? { historyDigests: projected.historyDigests } : {}),
       rankingWindows: projected.rankingWindows,
       context: {
         reference_date: projected.summary.listening_behavior.context.reference_date,

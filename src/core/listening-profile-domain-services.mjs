@@ -718,13 +718,13 @@ export class ListeningProfileDomainServices {
     return this.#store.listenerProfileStorage({ subjectId: this.#subjectId });
   }
 
-  getProfileBuildContext() {
+  getProfileBuildContext(readingThrough = null) {
     const version = listeningVersion(this.#store);
-    if (this.#profileBuildInput?.version !== version) {
+    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
       this.#profileBuildInput = { version, input: createListenerProfileInput({
         subjectId: this.#subjectId,
         evidenceRevision: this.#store.profileEvidenceRevision({ subjectId: this.#subjectId }),
-        listening: this.#store.profileCatalog({ subjectId: this.#subjectId }),
+        listening: this.#store.profileCatalog({ subjectId: this.#subjectId, readingThrough }),
       }) };
     }
     return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };

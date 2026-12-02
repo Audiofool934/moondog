@@ -846,14 +846,16 @@ A finding is a measured observation, an interpretation, or one of your own choic
 The normal listening agent receives the compact current reading in a fresh conversation and can retrieve further saved evidence.
 
 A new import, correction, or synthesis version can mark the saved reading as needing an update.
-Run `/profile build` again to update it; an identical input reuses the current reading without calling a model.
+Run `/profile build` again to update it.
+When the evidence is the same, Moondog reuses the current reading or continues an interrupted rebuild.
 Use `/profile build --force` to start a fresh interpretation with the current model.
 
 Ctrl+C stops the build and keeps the saved draft and the previous version.
 The terminal shows whether the build is writing, checking or revising the profile.
 One `/profile build` continues across model sessions as needed, up to eight per build.
 If you cancel, a model request fails, or the model stops making progress, the previous profile stays available and the unfinished build keeps its draft.
-Run `/profile build` again to continue from that draft rather than starting over.
+Run `/profile build` again with the same model to continue from that draft.
+If you stop before the build starts, press Up and Enter to retry the original command.
 For DeepSeek, transient connection failures before a response starts receive up to two short retries of the same model request, with progress shown in the terminal.
 Saved draft and check tools are not replayed by these retries.
 Authentication, quota, HTTP errors, and broken response streams stop with a diagnostic.
@@ -1355,8 +1357,9 @@ It treats the saved reading as enduring taste and recent attention as the presen
 The upkeep also rebuilds a saved reading that newer evidence has overtaken, with the configured model and without being asked.
 New plays alone make a rebuild due after a week or 300 plays; a changed Like, Avoid or analysis version makes it due at once.
 Any build attempt holds off the next background one for 12 hours, and it never writes a listener's first reading.
-Until then, a reading that only new plays have overtaken still reaches the agent, marked as current through its last listening date.
-A reading that a newer Like or Avoid has overtaken reaches it as a previous reading, with the choices made since then listed apart and marked as winning.
+When every added play comes after the saved listening period and its evidence still matches, the agent can use the reading through that date.
+An import that changes the earlier history or the collection makes the saved reading historical.
+The saved reading also shows which Likes or Avoids the listener changed and which choices apply now.
 Plays synced during a build no longer stop it; a changed Like or Avoid still does.
 
 Read your Spotify library into the same store with:

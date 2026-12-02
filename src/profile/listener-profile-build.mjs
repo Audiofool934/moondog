@@ -109,7 +109,7 @@ function text(value, maximum, field) {
   return value.trim();
 }
 
-export function createListenerProfileInput({ subjectId, evidenceRevision, listening, apple }) {
+export function createListenerProfileInput({ subjectId, evidenceRevision, listening, apple, appleRevision }) {
   const measured = measurement(listening);
   const withheld = new Set();
   const sectionTime = section => section.startsWith("recent_") ? measured.recentTime : measured.time;
@@ -144,7 +144,10 @@ export function createListenerProfileInput({ subjectId, evidenceRevision, listen
   // Rows are content-addressed, so the ordered references cover every evidence value.
   const input_digest = profileDigest({ subjectId, evidenceRevision, manifest, evidence: [...evidence.keys()] });
   // Unrecorded measures change the evidence rows, so the digest already covers this set.
-  return { subjectId, input_digest, manifest, evidence, unrecorded };
+  // The Apple snapshot is undated collection evidence across every listening cutoff.
+  const historyDigests = Object.fromEntries(Object.entries(listening?.historyDigests ?? {}).map(([through, digest]) =>
+    [through, profileDigest([digest, appleRevision ?? null])]));
+  return { subjectId, input_digest, manifest, evidence, unrecorded, historyDigests };
 }
 
 export function modelEvidence(entry, offset = 0, limit = 12) {
@@ -367,10 +370,12 @@ export function compileListenerProfile(input, submission) {
   const insights = submission.insights.map(raw => validateClaim(input, raw));
   const claims = [...new Map([...insights, ...listenerAssertionClaims(input)].map(claim => [claim.claim_id, claim])).values()];
   const referenced = new Set(claims.flatMap(claim => [...claim.supporting_refs, ...claim.contradicting_refs]));
+  const historyDigest = input.historyDigests?.[input.manifest.coverage.latest_played_at];
   return {
     analysis_version: LISTENER_PROFILE_ANALYSIS_VERSION,
     synthesis_version: LISTENER_PROFILE_SYNTHESIS_VERSION,
     input_digest: input.input_digest,
+    ...(historyDigest ? { history_through_digest: historyDigest } : {}),
     summary: text(submission.summary, 1_600, "summary"),
     coverage: input.manifest,
     claims, highlight_claim_ids: [...new Set(insights.map(claim => claim.claim_id))],
@@ -429,6 +434,15 @@ export function savedListenerChoices(corrections, total) {
   };
 }
 
+function onlyLaterListening(revision, input) {
+  const previous = revision.coverage?.coverage;
+  const current = input.manifest?.coverage;
+  return Boolean(revision.history_through_digest && previous?.latest_played_at &&
+    current?.latest_played_at > previous.latest_played_at &&
+    current.effective_listening_events > previous.effective_listening_events &&
+    input.historyDigests?.[previous.latest_played_at] === revision.history_through_digest);
+}
+
 export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId, includeBuildStatus = false } = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new TypeError("Saved profile page is invalid");
@@ -445,16 +459,13 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
   }
   // Most new listeners have no saved reading. Do not scan their source archive
   // merely to tell an ordinary conversation that the reading is missing.
-  input ??= getInput();
+  input ??= getInput(revision.history_through_digest ? revision.coverage?.coverage?.latest_played_at : null);
   const analysisHolds = revision.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION &&
     CHECKED_PROFILE_STATES.has(revision.verification?.state);
   const state = analysisHolds && revision.input_digest === input.input_digest ? "current" : "stale";
   const result = {
     state,
-    // New plays alone change the input. A reading whose analysis and listener choices
-    // still hold stays usable as taste up to the listening it was built from.
-    ...(state === "stale" && analysisHolds && sameListenerChoices(new Map(Object.entries(revision.evidence ?? {})), input.evidence)
-      ? { newer_listening_only: true } : {}),
+    ...(state === "stale" && analysisHolds && onlyLaterListening(revision, input) ? { newer_listening_only: true } : {}),
     revision_id: revision.revision_id, sequence: revision.sequence,
     parent_revision_id: revision.parent_revision_id, built_at: revision.built_at, model: revision.model,
     synthesis_version: revision.synthesis_version,
@@ -503,7 +514,7 @@ export function compactListenerProfile(value) {
     ...(value.state === "current" || behind || previous ? {
       ...(behind ? { note: "Built from listening up to coverage.last_played_at. Plays stored since then are not in this reading; listening coverage shows them. Listener choices and analysis are unchanged." } : {}),
       ...(previous ? { previous_reading: true,
-        note: "The previous reading. It predates listener_choices and choices_since_reading, or the analysis has changed since. Use it only as background: where they differ, the listener's choices win. Update the reading before treating it as current taste." } : {}),
+        note: "This is a previous reading. Its listening history, collection evidence, listener choices or analysis has changed. Use current evidence for recommendations. Where it differs from listener_choices, the listener's choices win. The saved summary and findings are historical." } : {}),
       summary: value.summary,
       claims: value.highlights,
       // A previous reading's own choices may be out of date; listener_choices holds the current ones.

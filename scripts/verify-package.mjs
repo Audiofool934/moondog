@@ -64,7 +64,8 @@ const maximumPackedBytes = 2_600_000;
 // ListenBrainz imports preserve occurrence identity and reconcile verified older records.
 // Taste keeps distinct playlist evidence and dates. Import previews explain excluded media in each language.
 // Both clients load the full choice list for review. The private report retains song credits and source signals.
-const maximumUnpackedBytes = 5_525_000;
+// Saved readings keep dated evidence and enough build state for both clients to resume an interrupted check.
+const maximumUnpackedBytes = 5_536_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
