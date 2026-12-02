@@ -13,6 +13,8 @@ import { createListeningProfileDomainServices } from "../../src/core/listening-p
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
+import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
+import { mergeSpotifyAccountProfile, projectSpotifyAccountDataProfile } from "../../src/integrations/spotify/account-data-profile.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { compactListenerProfile, listenerProfileDossier, smallContextProfileDossier } from "../../src/profile/listener-profile-build.mjs";
 import { ProfileBuildRuntime } from "../../src/runtime/pi/profile-build-runtime.mjs";
@@ -740,6 +742,69 @@ test("an 8K profile with many Likes keeps its Avoid, finds omitted evidence and 
     faux.setResponses([fauxAssistantMessage([fauxText("An unfinished reply")], { stopReason: "length" })]);
     await assert.rejects(state.application.buildListenerProfile({ force: true, runtimeFactory: async () => limited }), { code });
   }
+});
+
+test("the compact profile writer and checker find omitted named choices with their original source", async t => {
+  const state = await fixture(t);
+  const title = "Drift by Night";
+  for (const artistCredit of ["Línen Harbor", "Linen Harbor Tribute"]) {
+    state.store.recordListenerCorrection({ subjectId, entityType: "track", label: title, artistCredit,
+      stance: "like", occurredAt: "2021-01-01T00:00:00.000Z" });
+  }
+  for (let i = 0; i < 16; i++) {
+    state.store.recordListenerCorrection({ subjectId, entityType: "artist", label: `Newer choice ${i}`,
+      stance: i % 2 ? "like" : "avoid", occurredAt: "2025-01-01T00:00:00.000Z" });
+  }
+  const source = { subjectId, capturedAt: "2026-09-01T00:00:00.000Z", archiveSha256: "b".repeat(64), archiveSizeBytes: 4096 };
+  const library = { tracks: [], albums: [], artists: [],
+    bannedTracks: [{ track: title, artist: "Sált Glade", uri: "spotify:track:0000000000000000000240" }] };
+  const history = projectSpotifyAccountDataHistory({ ...source, records: [], memberNames: ["StreamingHistory_music_0.json"] });
+  state.store.ingestImport(mergeSpotifyAccountProfile(history,
+    projectSpotifyAccountDataProfile({ ...source, documents: { "YourLibrary.json": library } })));
+
+  const faux = fauxProvider({ models: [{ id: "fictional-8k", contextWindow: 8192, maxTokens: 8192 }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const model = faux.getModel();
+  const runtime = new ProfileBuildRuntime({ models, model, provider: "faux", modelId: model.id });
+  const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+  const request = context => JSON.parse(context.messages.find(message => message.role === "user").content[0].text);
+  const response = context => JSON.parse(context.messages.at(-1).content[0].text);
+  function findOmitted(context, args) {
+    const choices = request(context).dossier.explicit_choices;
+    assert.equal(choices.length, 6);
+    assert.ok(choices.every(choice => choice.label !== title));
+    return call("moondog_search_profile_evidence", args);
+  }
+  function readChoice(context, artist, stance, imported) {
+    const page = response(context);
+    assert.equal(page.total, 1);
+    const row = page.items[0];
+    assert.equal(row.section, stance === "like" ? "listener_preferences" : "listener_avoids");
+    assert.deepEqual([row.data.label, row.data.artist_credit, row.data.stance, !!row.data.from_import], [title, artist, stance, imported]);
+    assert.doesNotMatch(JSON.stringify(page), /spotify:track:|subject_id|correction_id|evidence_id/u);
+    return call("moondog_read_profile_evidence", { reference_id: row.reference_id });
+  }
+  faux.setResponses([
+    ctx => findOmitted(ctx, { section: "listener_preferences", query: "Drift by Night by Linen Harbor" }),
+    ctx => readChoice(ctx, "Línen Harbor", "like", false),
+    ctx => {
+      assert.match(response(ctx).explanation.basis, /You said you like.*Línen Harbor/u);
+      const leader = request(ctx).dossier.lifetime_artists[0];
+      return call("moondog_submit_listener_profile", { summary: "One artist leads the imported listening.",
+        insights: [insight(leader.ref, `${leader.name} leads the imported plays.`)] });
+    },
+    ctx => findOmitted(ctx, { query: "Drift by Night by Salt Glade" }),
+    ctx => readChoice(ctx, "Sált Glade", "avoid", true),
+    ctx => {
+      assert.match(response(ctx).explanation.basis, /banned-tracks snapshot captured at 2026-09-01/u);
+      return call("moondog_record_profile_check", { candidate_id: request(ctx).candidate.candidate_id, verdict: "pass", issues: [] });
+    },
+  ]);
+  const built = await runListenerProfileCommand({ application: state.application, args: ["build"], runtimeFactory: async () => runtime,
+    output: { write() {} } });
+  assert.equal(built.revision.verification.state, "passed");
+  assert.equal(faux.getPendingResponseCount(), 0);
 });
 
 test("a profile above 8K selects evidence using the full Pi request, including its tools", async t => {

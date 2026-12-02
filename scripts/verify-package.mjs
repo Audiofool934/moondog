@@ -65,7 +65,8 @@ const maximumPackedBytes = 2_600_000;
 // Taste keeps distinct playlist evidence and dates. Import previews explain excluded media in each language.
 // Both clients load the full choice list for review. The private report retains song credits and source signals.
 // Saved readings keep dated evidence and enough build state for both clients to resume an interrupted check.
-const maximumUnpackedBytes = 5_536_000;
+// The host matches recording credits and listener replays, and both profile searches share named choice lookup.
+const maximumUnpackedBytes = 5_547_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

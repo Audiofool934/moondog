@@ -24,6 +24,20 @@ function matchesTrackCredit(row, needle, resolveChoice) {
   return false;
 }
 
+function matchesField(row, needle, key) {
+  return [
+    row.name, row.label, row.artist_credit, row.release, row.genre, row.year, row.evidence_kind,
+    row.source_label, row.period, row.text, row.playlist_name, ...(row.playlist_names ?? []),
+  ].some(text => key(text).includes(needle));
+}
+
+export const isListenerChoiceSection = section => section === "listener_preferences" || section === "listener_avoids";
+
+export function listenerChoiceMatcher(query, resolveChoice = row => row) {
+  const needle = choiceKey(query) || normalize(query);
+  return row => Boolean(needle) && (matchesField(row, needle, choiceKey) || matchesTrackCredit(row, needle, resolveChoice));
+}
+
 export function profileExplorationInput(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
     Object.keys(value).some((key) => !["section", "query", "offset", "limit", "sort", "trajectory"].includes(key))) {
@@ -52,18 +66,12 @@ export function exploreProfileCatalog({ listening, apple, input, resolveChoice =
   const { section, query, offset, limit, sort, trajectory } = profileExplorationInput(input);
   const catalog = { ...listening?.sections, ...apple?.sections };
   const all = catalog[section] ?? [];
-  const choiceSection = section === "listener_preferences" || section === "listener_avoids";
-  const searchKey = choiceSection ? choiceKey : normalize;
-  const needle = searchKey(query) || normalize(query);
+  const choiceMatch = isListenerChoiceSection(section) ? listenerChoiceMatcher(query, resolveChoice) : null;
+  const needle = normalize(query);
   let matches = all.filter((row) => {
     if (trajectory && row.trajectory !== trajectory) return false;
     if (!needle) return true;
-    const fields = [
-      row.name, row.label, row.artist_credit, row.release, row.genre, row.year, row.evidence_kind,
-      row.source_label, row.period, row.text, row.playlist_name, ...(row.playlist_names ?? []),
-    ];
-    return fields.some((text) => searchKey(text).includes(needle)) ||
-      (choiceSection && matchesTrackCredit(row, needle, resolveChoice));
+    return choiceMatch ? choiceMatch(row) : matchesField(row, needle, normalize);
   });
   if (sort !== "ranked") {
     matches = matches.map((row, index) => ({ row, index })).sort((left, right) => {
@@ -74,7 +82,7 @@ export function exploreProfileCatalog({ listening, apple, input, resolveChoice =
     }).map(({ row }) => row);
   }
   const items = matches.slice(offset, offset + limit).map((row) => {
-    if (choiceSection) return resolveChoice(row);
+    if (choiceMatch) return resolveChoice(row);
     if (!needle || !row.playlist_names) return row;
     // Search every membership, and keep matching names in the bounded display.
     return { ...row, playlist_names: [...row.playlist_names].sort((left, right) =>
