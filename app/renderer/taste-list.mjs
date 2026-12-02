@@ -224,7 +224,7 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
     render,
     focusSearch() {
       if (search.isConnected) search.focus();
-      else focusOnLoad = !page();
+      else focusOnLoad = true;
     },
     receive(data) {
       if (data.type === "taste-why") {
