@@ -48,7 +48,16 @@ async function until(fn, label) {
     if (result) return result;
     await delay(150);
   }
-  throw new Error(`Timed out waiting for ${label}.\n${log}`);
+  throw new Error(`Timed out waiting for ${label}.\n${await windowState()}\n${log}`);
+}
+// What the window showed when a wait ran out, so a failure on another system can be read from its log.
+async function windowState() {
+  try {
+    return await evaluate(`JSON.stringify({ width: innerWidth, layout: document.getElementById("window")?.className,
+      focus: document.activeElement?.outerHTML.slice(0, 160),
+      sidebar: document.querySelector("[data-toggle-sidebar]")?.getAttribute("aria-pressed"),
+      search: Boolean(document.querySelector(".taste-search")) })`, 2_000);
+  } catch { return ""; }
 }
 function cdp(method, params = {}, timeoutMs = 10_000) {
   const id = ++sequence;
