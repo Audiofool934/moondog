@@ -153,7 +153,8 @@ const forbiddenBasenames = new Set([
 // The profile track chooser and saved draft share one helper.
 // The window and terminal share the Library draft location.
 // The desktop keeps each conversation's unsent photos in one window-local module.
-export const maximumReleaseEntries = 605;
+// The desktop players share the recording selection for Keep.
+export const maximumReleaseEntries = 606;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

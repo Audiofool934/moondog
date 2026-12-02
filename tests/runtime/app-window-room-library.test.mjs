@@ -754,7 +754,7 @@ test("Keep saves the selected recording after playback advances, using only obse
   const app = new MoondogApplication({ libraryStore: store, musicPreviewPlayer: player, playbackService: "apple_music",
     musicApp: { available: true, cover: async () => null, nowPlaying: async () => ({ state: "playing",
       song: { id: ids[index], title: "Shared horizon", artists: ["Glass Harbor"], album: ["Studio", "Concert"][index] } }) },
-    musicCatalog: { findPreview: async () => ({ state: "resolved", track: { catalog_id: "99999", artwork_url: "https://is1-ssl.mzstatic.com/fixture.jpg" } }) },
+    musicCatalog: { findPreview: async () => ({ state: "resolved", track: { catalog_id: "99999", release: "Studio", artwork_url: "https://is1-ssl.mzstatic.com/fixture.jpg" } }) },
     localGenerator: { receipt: async id => id === made.id ? made : null, trackFile: async () => retained ? "fictional.wav" : null } });
   const quit = new AbortController();
   const room = runWindowRoom({ application: app, runtime }, {
@@ -781,7 +781,7 @@ test("Keep saves the selected recording after playback advances, using only obse
   await app.libraryPlaylist("saved");
   await tick();
   for (const entry of store.playlist("saved").entries) {
-    assert.ok(entry.refs.artwork_url);
+    assert.equal(Boolean(entry.refs.artwork_url), entry.album === "Studio");
     assert.equal(entry.refs.apple_music_id, undefined, "finding artwork by name cannot assign a catalog ID to this local edition");
   }
   await post({ type: "library-save", selection: `apple_music_id:${ids[0]}` });

@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { compactListenerProfile, readListenerProfile } from "../profile/listener-profile-build.mjs";
 import { mixCounts, PLAYLIST_SAVE_ACTION, songKeys } from "../profile/moondog-suggestions.mjs";
 import { ARTIST_CREDIT_SEPARATORS, createAvoidGate } from "./listener-avoids.mjs";
-import { foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist, textNamesSong } from "./track-title.mjs";
+import { catalogNameKey, foldedWords, matchesLibrarySong, normalizedTrackTitle, sameCreditedArtist, textNamesSong } from "./track-title.mjs";
 import { acceptableRecordTitle, compileTaste, tasteSources } from "../profile/taste-compiler.mjs";
 import { retainedTrackFile, stableAudioPrompt } from "../integrations/stable-audio/local-generator.mjs";
 
@@ -765,12 +765,14 @@ export class MoondogApplication {
     if (!missing.length) return;
     for (const entry of missing) this.#coverAsked.add(entry.id);
     void mapLimited(missing, 4, async (entry) => {
-      const result = await this.musicCatalog.findPreview({ title: entry.title, artist: entry.artist_credit }).catch(() => null);
+      const catalogId = entry.refs?.apple_music_id;
+      const result = await this.musicCatalog.findPreview({ title: entry.title, artist: entry.artist_credit,
+        ...(catalogId ? { catalogId } : {}), exactRecording: true, allowCatalogOnly: true }).catch(() => null);
       const track = result?.state === "resolved" ? result.track : null;
       if (!track?.artwork_url) return null;
-      // A cover found by name cannot identify a specific local Music app edition.
-      const catalogId = !entry.refs?.music_app_persistent_id && !entry.refs?.apple_music_id && track.catalog_id;
-      return { entryId: entry.id, refs: { artwork_url: track.artwork_url, ...(catalogId ? { apple_music_id: String(catalogId) } : {}) } };
+      if (!catalogId && entry.album && catalogNameKey(entry.album) !== catalogNameKey(track.release)) return null;
+      // Reading a playlist can fill its sleeve. Playback resolves and keeps recording IDs.
+      return { entryId: entry.id, refs: { artwork_url: track.artwork_url } };
     }).then((found) => { if (this.libraryReady()) this.libraryStore.rememberRefs(found.filter(Boolean)); }).catch(() => {});
   }
 

@@ -433,13 +433,35 @@ test("a song Moondog keeps by name gets its cover once the playlist is read", as
   await changed;
   const read = await application.libraryPlaylist(made.id);
   assert.equal(read.entries[0].refs.artwork_url, "https://is1-ssl.mzstatic.com/a/100x100bb.jpg");
-  assert.equal(read.entries[0].refs.apple_music_id, "id-Space Song");
+  assert.equal(read.entries[0].refs.apple_music_id, undefined);
   assert.equal(read.entries[1].refs?.artwork_url, undefined);
   // The sidebar's sleeve takes the first cover in the playlist.
   assert.equal(libraryStore.view().playlists.find((each) => each.id === made.id).cover.artwork_url, "https://is1-ssl.mzstatic.com/a/100x100bb.jpg");
   // A song the catalog doesn't know is not asked about again on every read.
   assert.equal(asked, 2);
   application.close();
+});
+
+test("opening Saved keeps the cover and playback identity of each edition separate", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const song = { title: "Low Water", artist_credit: "North Frame" };
+  for (const edition of [{ album: "Studio", refs: { apple_music_id: "200" } }, { album: "Live in March", refs: { netease_id: "501" } }]) {
+    libraryStore.addEntries("saved", { ...song, ...edition });
+  }
+  const art = "https://is1-ssl.mzstatic.com/image/200.jpg";
+  const lookups = [];
+  const app = new MoondogApplication({ libraryStore, musicCatalog: { async findPreview(input) {
+    lookups.push(input);
+    return { state: "resolved", track: { ...song, release: "Studio", catalog_id: "200", artwork_url: art } };
+  } } });
+  t.after(() => app.close());
+  const changed = new Promise(resolve => { const stop = libraryStore.subscribe(() => { stop(); resolve(); }); });
+  await app.libraryPlaylist("saved");
+  await changed;
+  assert.deepEqual(lookups.map(input => input.catalogId), [undefined, "200"]);
+  assert.deepEqual(libraryStore.playlist("saved").entries.map(entry => entry.refs), [
+    { netease_id: "501" }, { apple_music_id: "200", artwork_url: art },
+  ]);
 });
 
 test("the agent's library tools appear only with a library", async () => {
