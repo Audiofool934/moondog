@@ -1,3 +1,4 @@
+import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { LOCALES, N_, intlLocale, liveScreenTranslator, normalizeLocale, translator } from "../../i18n/index.mjs";
@@ -710,7 +711,7 @@ export async function runMoondogTui({
   // The report's seasons draw as a chart in place of their list; the heading and note stay.
   // `before` and `after` are Markdown that frames the report in the same message.
   const addTasteReport = (value, { before, after } = {}) => {
-    const markdown = [before, formatLocalResult("taste", value, tr), after].filter(Boolean).join("\n\n");
+    const markdown = [before, formatLocalResult("taste", value, tr), after, importHistoryStrings(tr.locale).hint].filter(Boolean).join("\n\n");
     const seasons = value?.listening_behavior?.listening_seasons?.seasons ?? [];
     const heading = `\n## ${tr("Seasons")}\n`;
     const start = markdown.indexOf(heading);
@@ -2941,8 +2942,16 @@ export async function runMoondogTui({
       setFooter(tr("A fresh start. /resume brings back the last one."), success);
       return;
     }
-    const result = await application.runLocalCommand(command, runtimeStatus);
-    addMoondogMessage(formatLocalResult(command, result, tr));
+    let options;
+    if (command === "sources") {
+      const offset = Number(args[0] ?? 0);
+      if (args.length > 1 || (args.length && !/^\d+$/u.test(args[0])) || !Number.isSafeInteger(offset)) {
+        throw new Error(importHistoryStrings(tr.locale).usage);
+      }
+      options = { offset };
+    }
+    const result = await application.runLocalCommand(command, runtimeStatus, options);
+    addMoondogMessage(formatLocalResult(command, result, tr, { sourcesCommand: "/sources" }));
     setFooter(tr("Ready."));
   };
 

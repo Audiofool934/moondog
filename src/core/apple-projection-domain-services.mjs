@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readImportSourceHistory } from "./import-source-history.mjs";
 import { exploreProfileCatalog, profileExplorationInput } from "../profile/profile-exploration.mjs";
 import { createListenerProfileInput, savedListenerChoices } from "../profile/listener-profile-build.mjs";
 import { lyricSeedsFromProfile } from "./lyric-profile.mjs";
@@ -1290,6 +1291,10 @@ export class AppleProjectionDomainServices {
 
   listeningCoverage() {
     return this.#listeningHistoryStore?.listeningCoverage?.({ subjectId: this.#subjectId }) ?? null;
+  }
+
+  importSourceHistory(options) {
+    return readImportSourceHistory({ ...options, listeningHistoryStore: this.#listeningHistoryStore, subjectId: this.#subjectId });
   }
 
   recentAttention() {

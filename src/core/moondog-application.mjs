@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readImportSourceHistory } from "./import-source-history.mjs";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { compactListenerProfile, readListenerProfile } from "../profile/listener-profile-build.mjs";
@@ -1949,6 +1950,11 @@ export class MoondogApplication {
   // and when Spotify's recent plays were last read.
   listeningCoverage() {
     return this.domainServices?.listeningCoverage?.() ?? null;
+  }
+
+  importSourceHistory({ offset, limit } = {}) {
+    const page = { importsRoot: this.importsRoot, offset, limit };
+    return this.domainServices?.importSourceHistory?.(page) ?? readImportSourceHistory(page);
   }
 
   // The listener's own plays a day at a time, with the most played artists' and Moondog's own kept
@@ -5179,11 +5185,12 @@ export class MoondogApplication {
     };
   }
 
-  async runLocalCommand(command, runtime = { state: "offline" }) {
+  async runLocalCommand(command, runtime = { state: "offline" }, options = {}) {
     switch (command) {
       case "status":
-      case "sources":
         return this.status(runtime);
+      case "sources":
+        return { ...await this.status(runtime), importSourceHistory: await this.importSourceHistory(options) };
       case "profile":
         return this.profileStatus();
       case "taste":

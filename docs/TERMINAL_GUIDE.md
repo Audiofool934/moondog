@@ -382,8 +382,15 @@ Every successful import keeps its receipt and full cumulative report in the conv
 This also happens for a repeated archive, without adding duplicate listening events.
 Review or correct the reading there, or continue the conversation without a confirmation step.
 `/taste` remains available when you want to revisit the profile later.
-This explicitly imports into the cumulative local profile and works without Spotify OAuth.
+The archive import works without Spotify OAuth.
 For a temporary preview without importing, use `npm run moondog -- taste --from "/path/to/spotify-history.zip"` from the shell.
+
+`/sources` shows the saved import history, including after you close and reopen Moondog.
+You can also open **Import history** in the desktop Taste view or run `moondog sources --json` from the shell.
+Each listening receipt separates the dates in the file from the day you saved it and reports the change in effective plays.
+For Spotify quick import, one receipt includes the recent plays and any library entries you confirmed together.
+An Apple Music XML entry shows when the library was exported and how many tracks it contained.
+Older imports show the information recorded at the time.
 
 ## Try fictional history
 

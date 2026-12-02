@@ -24,6 +24,7 @@ export function prepareSpotifyQuickImport({ page, librarySnapshot = null, librar
   const dates = bundle.listening_events.map((event) => event.occurred_at).sort();
   return {
     provider: "spotify-quick",
+    subjectId: subjectId.toLowerCase(),
     bundle,
     libraryBundle: library?.bundle ?? null,
     preview: {
@@ -45,25 +46,9 @@ export function prepareSpotifyQuickImport({ page, librarySnapshot = null, librar
   };
 }
 
-/** Save both parts of an inspected quick import; returns one combined receipt. */
-// Both writes are idempotent, so retrying after a partial failure is safe.
-export function commitSpotifyQuickImport(store, prepared) {
-  const library = prepared.libraryBundle ? store.ingestImport(prepared.libraryBundle) : null;
-  const recent = store.ingest(prepared.bundle);
-  const dates = prepared.bundle.listening_events.map((event) => event.occurred_at).sort();
-  const plays = {
-    ...recent, provider: "spotify-quick", effective_event_delta: recent.inserted_events - (recent.mirrored_events ?? 0),
-    imported_at: new Date().toISOString(),
-    earliest_occurred_at: dates[0] ?? null,
-    latest_occurred_at: dates.at(-1) ?? null,
-  };
-  if (!library) return plays;
-  return {
-    ...plays,
-    inserted_track_refs: (recent.inserted_track_refs ?? 0) + (library.inserted_track_refs ?? 0),
-    inserted_profile_evidence: library.inserted_profile_evidence ?? 0,
-    library_already_imported: library.already_imported === true,
-  };
+/** Save the inspected recent plays and optional collection with one receipt for this confirmation. */
+export function commitSpotifyQuickImport(store, { bundle, libraryBundle, subjectId }) {
+  return store.ingestSpotifyQuick({ recentBundle: bundle, libraryBundle, subjectId });
 }
 
 function fail(code, message) {

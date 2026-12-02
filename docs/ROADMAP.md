@@ -174,8 +174,9 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
 - [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: playback evaluations, outcome signals, an open descriptor layer, and a taste eval.
 - [ ] Add a type boundary at the profile edge, for listening measures, evidence rows, and tool results that reach the agent runtime, without a repository-wide TypeScript migration.
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
-- [ ] Show what each import changed: the dates it covers, when it arrived, and which plays were new, duplicate, or richer replacements.
-  The saved receipt now separates listening dates from import dates and reports duplicates and replacements, including on a repeat.
+- [x] Keep listening archive receipts available after restart, with listening dates, save dates, added plays, duplicates and richer replacements.
+  Open **Import history** in Taste or run `/sources` to see the receipts and saved collection snapshots.
+- [ ] Compare incoming archives with the current profile before saving, including richer replacements and newly covered dates.
   The [import experience](IMPORT_EXPERIENCE.md) describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.

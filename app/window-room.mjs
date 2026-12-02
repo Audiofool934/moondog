@@ -1145,12 +1145,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   async function taste() {
     const tr = screenTranslator(base.locale);
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
-    if (base.profileServicesReady?.() !== true) return send({ type: "taste", state: "empty", lines: empty });
+    const importSourceHistory = await base.importSourceHistory?.();
+    if (base.profileServicesReady?.() !== true) return send({ type: "taste", state: "empty", lines: empty, importSourceHistory });
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
     const { listener_model: _saved, ...profile } = (await base.getProfileSummary({ maxItems: 10 })) ?? {};
     const model = buildTasteProfileModel(profile, tr);
     send({ type: "taste", state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
-      overview: model.summaryLines, lines: empty, reading: await savedReading(),
+      overview: model.summaryLines, lines: empty, reading: await savedReading(), importSourceHistory,
       subjects: model.subjects.map(({ key, label, subtitle, kind, stance, correctionId, detailLines, evidence, target }) =>
         ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), details: detailLines, evidence, target })),
       canChoose: base.tasteChoicesReady?.() === true,
@@ -1567,6 +1568,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
+    "taste-imports": async ({ offset }) => send({ type: "taste-imports", importSourceHistory: await base.importSourceHistory({ offset }) }),
     "taste-choice": (data) => tasteChoice(data),
     "taste-why": (data) => tasteWhy(data),
     "taste-report": () => tasteReport(),

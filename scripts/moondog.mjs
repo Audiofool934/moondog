@@ -771,6 +771,13 @@ async function main() {
     );
   }
 
+  if (options.command === "sources") {
+    const [offset = "0", ...extra] = options.rest;
+    if (extra.length || !/^\d+$/u.test(offset) || !Number.isSafeInteger(Number(offset))) {
+      throw new Error("Usage: moondog sources [offset] [--json].");
+    }
+  }
+
   if (options.command === "auth") {
     await runAuthCommand({
       args: options.rest,
@@ -1076,6 +1083,7 @@ async function main() {
       const value = await application.runLocalCommand(
         options.command,
         runtimeStatus,
+        options.command === "sources" ? { offset: Number(options.rest[0] ?? 0) } : undefined,
       );
       process.stdout.write(
         `${options.json ? JSON.stringify(value, null, 2) : formatLocalResult(options.command, value)}\n`,

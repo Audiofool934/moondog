@@ -150,11 +150,19 @@ The receipt is kept before profile refresh, so a display failure cannot conceal 
 The cumulative profile then opens immediately for evidence inspection and Like, Avoid, or retraction.
 Repeated imports preserve existing history and explicit corrections.
 
-## Next slice: understand each update
+## Revisit an import
 
-A source-history view should separate **listening through**, **imported on**, and **what this file changed**.
-It should show which sources and date ranges contribute to the profile, including unknown actual played durations.
-Corrections or a new import must not make older listening appear current.
+Open **Import history** on the desktop Taste page or run `/sources` in the terminal, including after a restart.
+Listening archive receipts keep the file's listening span, the confirmation time, records with a known played duration, and the net change in effective plays.
+Repeat confirmations have their own receipts.
+Confirming a Spotify quick import saves the recent plays, optional library observations, and one receipt in the same transaction.
+An automatic recent-play sync updates listening coverage separately.
+For archives saved before receipts were introduced, Moondog shows the retained batch totals and first recorded date.
+The old database did not record the net effect of each save.
+An Apple Music XML entry represents one retained snapshot and shows the source export date, track count, and first save time when known.
+The source tool can read a page of receipts when the listener asks what an import changed.
+
+## Next slice: compare before saving
 
 An incremental preview should compare against the current profile and distinguish new effective plays, duplicate records, richer replacements, and newly covered dates.
 A repeated file should explain that the profile is already up to date with that file rather than celebrate an empty import.

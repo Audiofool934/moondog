@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { readAppleMusicSourceStatus } from "../../src/core/apple-library-source-status.mjs";
+import { readImportSourceHistory } from "../../src/core/import-source-history.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createSyntheticDomainServices } from "../../src/core/synthetic-domain-services.mjs";
 import { formatLocalResult } from "../../src/surfaces/cli/format-output.mjs";
@@ -96,6 +97,35 @@ test("source status returns aggregate readiness without personal identifiers", a
     assert.equal(serialized.includes(batchId), false);
     assert.equal(serialized.includes("aaaaaaaa-bbbb"), false);
     assert.equal(serialized.includes("f".repeat(64)), false);
+  });
+});
+
+test("source pages keep undated Apple snapshots accessible after dated listening receipts", async () => {
+  await withSyntheticImports(async (importsRoot) => {
+    const listening = Array.from({ length: 27 }, (_, i) => ({
+      kind: "listening", importedAt: new Date(Date.UTC(2026, 7, 28 - i)).toISOString(),
+    }));
+    const subjectId = syntheticManifest().subject_id;
+    const store = { importSourceHistory: ({ offset, limit, subjectId: scope }) => {
+      assert.equal(scope, subjectId);
+      assert.ok(limit <= 13, "a late page only reads the overlapping SQLite window");
+      return { total: listening.length, items: listening.slice(offset, offset + limit) };
+    } };
+    const options = { importsRoot, subjectId, listeningHistoryStore: store };
+    const all = [];
+    let offset = 0;
+    do {
+      const page = await readImportSourceHistory({ ...options, offset });
+      assert.equal(page.total, 28);
+      all.push(...page.items);
+      offset = page.nextOffset;
+    } while (offset !== null);
+    assert.deepEqual(all.slice(0, -1), listening);
+    assert.equal(all.at(-1).kind, "collection");
+    assert.equal(all.at(-1).importedAt, null);
+    assert.equal(all.at(-1).observedAt, syntheticManifest().source.captured_at);
+    assert.deepEqual((await readImportSourceHistory({ ...options, offset: 100 })).items, []);
+    await assert.rejects(readImportSourceHistory({ ...options, offset: -1 }), /page/);
   });
 });
 

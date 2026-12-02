@@ -10,14 +10,13 @@ export async function persistAppleLibraryImport(bundle, { environment = process.
   const boundaryRoot = path.dirname(outputRoot);
   await mkdir(boundaryRoot, { recursive: true, mode: 0o700 });
   const result = await writeAppleMusicImportBatch(bundle, { outputRoot, boundaryRoot });
-  const importedAt = new Date().toISOString();
+  const importedAt = result.status === "written" ? result.firstImportedAt : new Date().toISOString();
   return {
     provider: "apple-music-library",
     already_imported: result.status === "unchanged",
     library_tracks: result.manifest.counts.track_refs,
     imported_at: importedAt,
-    // The XML records its export time. Existing snapshot files do not record their first save.
-    ...(result.status === "written" ? { first_imported_at: importedAt } : {}),
+    ...(result.firstImportedAt ? { first_imported_at: result.firstImportedAt } : {}),
     earliest_occurred_at: null,
     latest_occurred_at: null,
   };

@@ -702,6 +702,30 @@ test("Pi adapter executes a trusted read-only diagnostic tool", async () => {
   assert.equal(runtime.publicStatus().external_effects, "disabled");
 });
 
+test("the source tool reads a bounded receipt page when the listener asks about imports", async () => {
+  const application = fakeApplication();
+  const requests = [];
+  const item = { kind: "listening", sourceFormat: "spotify_extended_streaming_history",
+    earliestOccurredAt: "2023-09-01T21:12:00.000Z", importedAt: "2026-11-30T12:00:00.000Z", effectiveEventDelta: 0 };
+  application.importSourceHistory = async (page) => {
+    requests.push(page);
+    return { offset: 2, items: [item], total: 3, nextOffset: null };
+  };
+  const faux = fauxProvider();
+  const { runtime } = configuredRuntime(application, faux);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_source_status", { view: "imports", offset: 2, limit: 1 })], { stopReason: "toolUse" }),
+    (context) => {
+      const [result] = toolResults(context, "moondog_source_status");
+      assert.deepEqual(result.items, [item]);
+      return fauxAssistantMessage([fauxText("That import added no plays.")]);
+    },
+  ]);
+  const result = await runtime.prompt("What changed when I imported that file?");
+  assert.equal(result.text, "That import added no plays.");
+  assert.deepEqual(requests, [{ offset: 2, limit: 1 }]);
+});
+
 test("Pi adapter exposes bounded useful Spotify status and one-shot controls when connected", async () => {
   const calls = [];
   const application = new MoondogApplication({

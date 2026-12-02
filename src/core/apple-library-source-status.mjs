@@ -2,6 +2,7 @@ import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
+import { readAppleImportSaveTime } from "../importers/apple-music-library/save-time.mjs";
 
 export function defaultAppleMusicImportsRootFor(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "apple-music-library", "imports");
@@ -119,45 +120,44 @@ async function readPrivateManifest(batchDirectory) {
     throw new Error("manifest_file_invalid");
   }
 
-  return sanitizeManifest(JSON.parse(await readFile(manifestPath, "utf8")));
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (manifest.import_batch_id !== undefined && manifest.import_batch_id !== path.basename(batchDirectory)) {
+    throw new Error("manifest_identity_invalid");
+  }
+  return sanitizeManifest(manifest);
 }
 
-export async function readAppleMusicSourceStatus(
-  importsRoot = resolveAppleMusicImportsRoot(),
-  operations = { lstat, readdir },
-) {
+async function scanAppleMusicManifests(importsRoot, operations, { includeSaveTimes = false } = {}) {
+  const valid = [];
+  let invalidBatches = 0;
   let rootMetadata;
   try {
     rootMetadata = await operations.lstat(importsRoot);
   } catch (error) {
-    if (error?.code === "ENOENT") return missingStatus();
-    return { ...missingStatus(), state: "invalid", error: "source_unreadable" };
+    return { valid, invalidBatches, error: error?.code === "ENOENT" ? null : "source_unreadable" };
   }
 
   if (!rootMetadata.isDirectory() || rootMetadata.isSymbolicLink()) {
-    return { ...missingStatus(), state: "invalid", error: "source_root_invalid" };
+    return { valid, invalidBatches, error: "source_root_invalid" };
   }
 
   let entries;
   try {
     entries = await operations.readdir(importsRoot, { withFileTypes: true });
   } catch (error) {
-    if (error?.code === "ENOENT") return missingStatus();
-    return { ...missingStatus(), state: "invalid", error: "source_unreadable" };
+    return { valid, invalidBatches, error: error?.code === "ENOENT" ? null : "source_unreadable" };
   }
   const candidateNames = entries
     .filter((entry) => uuidDirectoryPattern.test(entry.name))
     .map((entry) => entry.name)
     .sort();
 
-  const valid = [];
-  let invalidBatches = 0;
-
   for (const candidateName of candidateNames) {
     try {
-      valid.push(
-        await readPrivateManifest(path.join(importsRoot, candidateName)),
-      );
+      const directory = path.join(importsRoot, candidateName);
+      const manifest = await readPrivateManifest(directory);
+      if (includeSaveTimes) manifest.first_imported_at = await readAppleImportSaveTime(directory);
+      valid.push(manifest);
     } catch {
       invalidBatches += 1;
     }
@@ -166,6 +166,33 @@ export async function readAppleMusicSourceStatus(
   valid.sort((left, right) =>
     left.captured_at.localeCompare(right.captured_at),
   );
+  return { valid, invalidBatches };
+}
+
+export async function listAppleLibraryImportHistory({ importsRoot = resolveAppleMusicImportsRoot(), subjectId } = {}) {
+  if (subjectId != null && (typeof subjectId !== "string" || !uuidDirectoryPattern.test(subjectId))) {
+    throw new TypeError("An Apple library subject must be a UUID.");
+  }
+  const { valid, invalidBatches, error } = await scanAppleMusicManifests(importsRoot, { lstat, readdir }, { includeSaveTimes: true });
+  const selected = subjectId == null ? valid : valid.filter(manifest => manifest.subject_id === subjectId.toLowerCase());
+  if (error || (!selected.length && invalidBatches)) {
+    throw Object.assign(new Error("Apple library import history could not be read."), { code: "apple_library_history_unavailable" });
+  }
+  if (subjectId == null && new Set(valid.map(manifest => manifest.subject_id)).size > 1) {
+    throw Object.assign(new Error("Choose a local listening subject to read Apple library imports."), { code: "apple_library_multiple_subjects" });
+  }
+  return selected.map(manifest => ({
+      kind: "collection", sourceKey: "apple_music_library_xml", sourceFormat: "apple-music-library",
+      observedAt: manifest.captured_at, importedAt: manifest.first_imported_at, trackCount: manifest.aggregate_track_snapshots,
+  })).sort((left, right) => (right.importedAt ?? right.observedAt).localeCompare(left.importedAt ?? left.observedAt));
+}
+
+export async function readAppleMusicSourceStatus(
+  importsRoot = resolveAppleMusicImportsRoot(),
+  operations = { lstat, readdir },
+) {
+  const { valid, invalidBatches, error } = await scanAppleMusicManifests(importsRoot, operations);
+  if (error) return { ...missingStatus(), state: "invalid", error };
   const latest = valid.at(-1) ?? null;
 
   if (new Set(valid.map((manifest) => manifest.subject_id)).size > 1) {

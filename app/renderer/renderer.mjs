@@ -2791,6 +2791,7 @@ function receive({ data }) {
   if (data.type === "sign-in" && data.state === "error" && !(settings.open && data.code !== "sign_in_busy")) notice(SIGN_IN_ERRORS[data.code] ? t(SIGN_IN_ERRORS[data.code]) : t("signInFailed"));
   if (data.type === "import" && data.stage === "refresh-failed") notice(t("importRefreshFailed"));
   // The taste view and page show the core's profile; they ask again after an import or a reply, which can change it.
+  if (data.type === "taste-imports" && state.taste) taste.importPage(data.importSourceHistory);
   if (data.type === "taste") { state.tasteData = data; tasteList.render(); if (state.taste) taste.render(); }
   if (data.type === "taste-why" || (data.type === "notice" && String(data.code).startsWith("taste"))) tasteList.receive(data);
   if ((state.taste || views.showing("taste")) && ((data.type === "import" && data.stage === "done") || (data.type === "turn" && data.state !== "start"))) send({ type: "taste" });

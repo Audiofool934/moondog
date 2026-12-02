@@ -39,7 +39,7 @@ const catalog = [
     version: "1",
     state: "enabled",
     effect: "read_local",
-    description: "Inspect aggregate Apple Music import readiness.",
+    description: "Inspect Apple Music readiness or read saved import receipts.",
     agent_tool: {
       name: "moondog_source_status",
       label: N_("Check your music sources"),

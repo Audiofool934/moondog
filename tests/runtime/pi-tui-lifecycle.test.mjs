@@ -3146,3 +3146,30 @@ test("linked playlist refresh disambiguates a copy, reviews its scope, and appli
   await fixture.outputIncludes("Cancelled.");
   assert.deepEqual(applied, ["preview-2"]);
 });
+
+test("the native sources command pages without a model and rejects an invalid offset", async (context) => {
+  const terminal = new FakeTerminal(), offsets = [];
+  terminal.columns = 120;
+  terminal.rows = 72;
+  const application = {
+    ...fakeApplication(),
+    async runLocalCommand(command, _runtime, { offset }) {
+      assert.equal(command, "sources");
+      offsets.push(offset);
+      const items = [{ kind: "collection", sourceFormat: "apple-music-library", trackCount: offset ? 4 : 9 }];
+      return { source: {}, profile: {}, memory: {}, importSourceHistory: { total: 13, items, offset, nextOffset: offset ? null : 12 } };
+    },
+  };
+  const running = runMoondogTui({ application, runtime: fakeRuntime(), terminal, signalTarget: new EventEmitter() });
+  await waitForStart(terminal);
+  context.after(async () => { if (!terminal.stopCount) { terminal.send("/quit"); terminal.send("\r"); await running; } });
+  terminal.send("/sources"); terminal.send("\r");
+  await waitFor(() => terminal.output.includes("/sources 12"));
+  terminal.send("/sources 12"); terminal.send("\r");
+  await waitFor(() => stripVTControlCharacters(terminal.output).includes("Songs in library 4"));
+  terminal.send("/sources -1"); terminal.send("\r");
+  await waitFor(() => terminal.output.includes("nonnegative whole number"));
+  assert.deepEqual(offsets, [0, 12]);
+  terminal.send("/quit"); terminal.send("\r");
+  await running;
+});

@@ -3,15 +3,16 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 
 import { createFictionalSpotifyHistoryArchive } from "../../src/demo/fictional-spotify-history.mjs";
-import { prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
+import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { persistAppleLibraryImport, refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
 import { openAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
+import { listAppleLibraryImportHistory } from "../../src/core/apple-library-source-status.mjs";
 import { runSpotifyCommand } from "../../src/surfaces/cli/spotify-command.mjs";
 
 const exec = promisify(execFile);
@@ -103,29 +104,62 @@ test("Apple XML preview retains the exact snapshot, merges with existing history
   const repeated = await persistAppleLibraryImport(prepared.bundle, { environment });
   assert.equal(repeated.already_imported, true);
   assert.equal(repeated.imported_at, checkedAt);
-  assert.equal(Object.hasOwn(repeated, "first_imported_at"), false);
+  assert.equal(repeated.first_imported_at, savedAt);
   assert.deepEqual([repeated.earliest_occurred_at, repeated.latest_occurred_at], [null, null]);
-  assert.equal((await readdir(environment.MOONDOG_APPLE_IMPORTS_ROOT)).length, 1);
+  assert.deepEqual(await listAppleLibraryImportHistory({ importsRoot: environment.MOONDOG_APPLE_IMPORTS_ROOT }), [{
+    kind: "collection", sourceKey: "apple_music_library_xml", sourceFormat: "apple-music-library",
+    observedAt: prepared.preview.capturedAt, importedAt: savedAt, trackCount: prepared.preview.tracks,
+  }]);
+  assert.equal((await readdir(environment.MOONDOG_APPLE_IMPORTS_ROOT, { withFileTypes: true })).filter(entry => entry.isDirectory()).length, 1);
   assert.equal(await readFile(file, "utf8"), "replaced after preview");
 });
 
-test("recent listening preview keeps unknown durations and repeated saves add no duplicate events", async (t) => {
+test("sources after restart shows each Spotify Quick confirmation once and excludes automatic sync", async (t) => {
   const { root } = await fixture(t);
-  const store = await openListeningHistoryStore({ environment: { MOONDOG_STATE_HOME: root } });
+  const environment = { MOONDOG_STATE_HOME: root, MOONDOG_CONFIG_HOME: path.join(root, "config"), MOONDOG_SYSTEM_MUSIC: "off" };
+  const store = await openListeningHistoryStore({ environment });
   t.after(() => store.close());
   store.localSubjectId({ preferredSubjectId: subjectId, create: true });
-  const prepared = prepareSpotifyQuickImport({ subjectId, capturedAt, page: {
-    provider: "spotify", items: [{ played_at: "2026-09-01T10:00:00.000Z", track: {
-      id: "synthetic-track", name: "Synthetic song", artists: ["Synthetic artist"], album: "Synthetic album", duration_ms: 240000,
-    } }],
-  } });
+  const track = { id: "synthetic-track", name: "Synthetic song", artists: ["Synthetic artist"], album: "Synthetic album", duration_ms: 240000 };
+  const playedAt = "2026-09-01T10:00:00.000Z", newerPlay = "2026-09-02T10:00:00.000Z";
+  const preparePage = (times, librarySnapshot) => prepareSpotifyQuickImport({ subjectId, capturedAt, librarySnapshot,
+    page: { provider: "spotify", items: times.map(played_at => ({ played_at, track })) } });
+  const prepared = preparePage([playedAt]);
   assert.equal(prepared.preview.listeningEvents, 1);
   assert.equal(prepared.preview.eventsWithPlayedMs, 0);
   assert.equal(prepared.bundle.listening_events[0].played_ms, undefined);
-  assert.equal(store.status().listening_events, 0);
-  assert.equal(store.ingest(prepared.bundle).inserted_events, 1);
-  assert.equal(store.ingest(prepared.bundle).duplicate_events, 1);
-  assert.equal(store.status().listening_events, 1);
+  assert.equal(Object.hasOwn(prepared.preview, "subjectId"), false);
+  assert.equal(store.ingest(preparePage([newerPlay]).bundle).inserted_events, 1);
+  assert.equal(store.importSourceHistory({ subjectId }).total, 0);
+
+  const savedAt = "2026-09-17T12:00:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(savedAt) });
+  const first = commitSpotifyQuickImport(store, prepared);
+  assert.equal(first.provider, "spotify-quick");
+  assert.deepEqual([first.inserted_events, first.duplicate_events, first.cursor_after_ms], [1, 0, Date.parse(newerPlay)]);
+  const library = { saved_tracks: [], saved_albums: [], playlists: [], top_tracks: {}, top_artists: {},
+    followed_artists: [{ id: "1111111111111111111111", name: "Fictional Choir" }] };
+  t.mock.timers.tick(1_000);
+  const combined = commitSpotifyQuickImport(store, preparePage([playedAt], library));
+  assert.deepEqual([combined.inserted_events, combined.duplicate_events, combined.inserted_profile_evidence], [0, 1, 1]);
+  t.mock.timers.tick(1_000);
+  const collectionOnly = commitSpotifyQuickImport(store, preparePage([], library));
+  assert.equal(collectionOnly.library_already_imported, true);
+  assert.equal(store.status().listening_events, 2);
+  store.close();
+
+  const cli = fileURLToPath(new URL("../../scripts/moondog.mjs", import.meta.url));
+  const { stdout } = await exec(process.execPath, [cli, "sources", "--json"], { cwd: root, env: { ...process.env, ...environment } });
+  const { total, items } = JSON.parse(stdout).importSourceHistory;
+  assert.equal(total, 3);
+  assert.deepEqual(items.map(row => [row.dataScope, row.inputRecords, row.insertedEvents, row.duplicateEvents, row.insertedProfileEvidence]), [
+    ["recent_listening_and_library", 0, 0, 0, 0],
+    ["recent_listening_and_library", 1, 0, 1, 1],
+    ["recent_listening", 1, 1, 0, 0],
+  ]);
+  assert.ok(items.every(row => row.sourceFormat === "spotify_quick_import_v1" && row.observedAt === capturedAt));
+  assert.deepEqual([items[0].kind, items[0].earliestOccurredAt, items[0].latestOccurredAt], ["collection", null, null]);
+  assert.deepEqual([items[2].importedAt, items[2].earliestOccurredAt, items[2].latestOccurredAt], [savedAt, playedAt, playedAt]);
 });
 
 test("Spotify preparation describes the retained bundle and leaves source/state untouched", async (t) => {

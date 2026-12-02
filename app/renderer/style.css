@@ -462,6 +462,15 @@ img { -webkit-user-drag: none; }
 .taste-title { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
 .taste-name { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; color: var(--text); }
 .taste-overview { max-width: var(--column); margin: 8px 0 0; font-size: var(--t-small); line-height: 1.6; color: var(--text-3); font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.taste-imports { max-width: var(--column); margin: -12px 0 24px; font-size: var(--t-small); color: var(--text-2); }
+.taste-imports summary { cursor: pointer; width: fit-content; padding: 3px 0; font-weight: 500; }
+.taste-import-nav { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.taste-import-nav[hidden] { display: none; }
+.taste-import-nav .button:disabled { opacity: 0.45; cursor: default; }
+.taste-import-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 12px; }
+.taste-import-list strong { font-weight: 550; }
+.taste-import-list .taste-note { font-variant-numeric: tabular-nums; }
+.taste-imports > .taste-note { margin-top: 8px; }
 .taste-heading { margin: 0 0 10px; font-size: var(--t-small); font-weight: 600; color: var(--text-2); }
 .taste-reading { margin-bottom: 34px; }
 .taste-summary { margin: 0 0 16px; font-family: var(--serif); font-size: var(--t-reply); line-height: 1.7; color: var(--text); text-wrap: pretty; }

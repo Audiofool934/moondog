@@ -5045,11 +5045,15 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Read aggregate, privacy-safe readiness information for Moondog data sources.",
-        parameters: emptyParameters,
+          "Check Apple Music source readiness. When the listener asks what they imported or what changed, use view imports for dated receipts across providers. Use nextOffset to read older entries. A collection snapshot is evidence of library contents. Only listening records establish a listening span. Null counts or timestamps are unknown.",
+        parameters: Type.Object({
+          view: Type.Optional(Type.Union([Type.Literal("status"), Type.Literal("imports")])),
+          offset: Type.Optional(Type.Integer({ minimum: 0 })),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+        }, { additionalProperties: false }),
         executionMode: "parallel",
-        execute: async () =>
-          jsonToolResult(structuredClone(await application.sourceStatus())),
+        execute: async (_id, { view, offset, limit } = {}) => jsonToolResult(structuredClone(view === "imports"
+          ? await application.importSourceHistory({ offset, limit }) : await application.sourceStatus())),
       }),
     ],
     [

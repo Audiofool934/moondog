@@ -18,6 +18,7 @@ import {
 } from "../../../scripts/contract-semantics.mjs";
 import { validateAppleMusicImportRecords } from "./normalize.mjs";
 import { AppleMusicImportError } from "./parse-plist.mjs";
+import { appleImportSaveTimePath, readAppleImportSaveTime } from "./save-time.mjs";
 import { isUuid } from "./stable-ids.mjs";
 
 const dataFileNames = [
@@ -238,15 +239,11 @@ export async function writeAppleMusicImportBatch(
 
   const batchDirectoryName = records.manifest.import_batch_id;
   const batchDirectory = path.join(resolvedOutputRoot, batchDirectoryName);
-  const existing = await pathType(batchDirectory);
-  if (existing) {
+  const unchanged = async () => {
     await verifyExistingBatch(batchDirectory, manifestBuffer, files);
-    return {
-      status: "unchanged",
-      batchDirectoryName,
-      manifest,
-    };
-  }
+    return { status: "unchanged", batchDirectoryName, manifest, firstImportedAt: await readAppleImportSaveTime(batchDirectory) };
+  };
+  if (await pathType(batchDirectory)) return unchanged();
 
   const temporaryDirectory = path.join(
     resolvedOutputRoot,
@@ -268,13 +265,9 @@ export async function writeAppleMusicImportBatch(
     await rename(temporaryDirectory, batchDirectory);
   } catch (cause) {
     await rm(temporaryDirectory, { recursive: true, force: true });
-    if (cause?.code === "EEXIST" || cause?.code === "ENOTEMPTY") {
-      await verifyExistingBatch(batchDirectory, manifestBuffer, files);
-      return {
-        status: "unchanged",
-        batchDirectoryName,
-        manifest,
-      };
+    if (cause?.code === "EEXIST" || cause?.code === "ENOTEMPTY" ||
+        (process.platform === "win32" && cause?.code === "EPERM" && await pathType(batchDirectory))) {
+      return unchanged();
     }
     if (cause instanceof AppleMusicImportError) throw cause;
     fail("batch_write_failed", "Private import batch could not be written", {
@@ -282,9 +275,23 @@ export async function writeAppleMusicImportBatch(
     });
   }
 
+  // Only the process that installed the canonical batch publishes its first save time.
+  const firstImportedAt = new Date().toISOString();
+  const receipt = appleImportSaveTimePath(batchDirectory);
+  const temporaryReceipt = appleImportSaveTimePath(temporaryDirectory);
+  try {
+    await writePrivateFile(temporaryReceipt, Buffer.from(firstImportedAt + "\n", "utf8"));
+    await rename(temporaryReceipt, receipt);
+  } catch {
+    // A missing date must not turn an already saved library into a failed import.
+    await rm(temporaryReceipt, { force: true }).catch(() => {});
+    // A previously removed batch may have left its receipt here.
+    await rm(receipt, { force: true }).catch(() => {});
+  }
   return {
     status: "written",
     batchDirectoryName,
     manifest,
+    firstImportedAt,
   };
 }

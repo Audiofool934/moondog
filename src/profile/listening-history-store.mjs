@@ -16,6 +16,7 @@ import {
 import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-store.mjs";
 
 export const LISTENING_HISTORY_SCHEMA_VERSION = 7;
+const SPOTIFY_QUICK_FORMAT = "spotify_quick_import_v1";
 
 // The tables a cached projection, build input, Avoid gate or status reads, apart from the
 // suggestions ledger (listeningDataVersion). Rows are only added to the first ones: the one
@@ -103,6 +104,31 @@ const schema = `
     inserted_track_refs INTEGER NOT NULL,
     UNIQUE (source_key, subject_id, archive_sha256)
   ) STRICT;
+
+  -- A repeat is another confirmed import even when it adds no listening evidence.
+  CREATE TABLE IF NOT EXISTS listening_import_receipts (
+    receipt_id INTEGER PRIMARY KEY,
+    import_batch_id TEXT REFERENCES import_batches(import_batch_id) ON DELETE CASCADE,
+    subject_id TEXT NOT NULL,
+    source_key TEXT NOT NULL,
+    source_format TEXT NOT NULL,
+    data_scope TEXT NOT NULL,
+    imported_at TEXT NOT NULL,
+    earliest_occurred_at TEXT,
+    latest_occurred_at TEXT,
+    input_records INTEGER NOT NULL,
+    inserted_events INTEGER NOT NULL,
+    duplicate_events INTEGER NOT NULL,
+    captured_at TEXT,
+    input_profile_evidence INTEGER,
+    superseded_events INTEGER,
+    mirrored_events INTEGER,
+    inserted_profile_evidence INTEGER,
+    events_with_played_ms INTEGER,
+    already_imported INTEGER CHECK (already_imported IN (0, 1))
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS listening_import_receipts_batch ON listening_import_receipts(import_batch_id);
+  CREATE INDEX IF NOT EXISTS listening_import_receipts_time ON listening_import_receipts(subject_id, imported_at DESC, receipt_id DESC);
 
   CREATE TABLE IF NOT EXISTS listening_event_supersessions (
     superseded_event_id TEXT PRIMARY KEY NOT NULL,
@@ -1357,9 +1383,25 @@ export class ListeningHistoryStore {
       .get(subjectId.toLowerCase()).count;
   }
 
+  #ingestTransaction(work) {
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.#database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   ingest(value) {
     if (this.#closed) throw new Error("Listening history store is closed");
     const bundle = normalizedBundle(value);
+    return this.#ingestTransaction(() => this.#saveRecent(bundle));
+  }
+
+  #saveRecent(bundle) {
     const subjects = new Set(
       bundle.listeningEvents.map((record) => record.subject_id?.toLowerCase()),
     );
@@ -1369,32 +1411,17 @@ export class ListeningHistoryStore {
     const subjectId = [...subjects][0];
     const statements = ingestionStatements(this.#database);
 
-    this.#database.exec("BEGIN IMMEDIATE");
-    let insertedTracks;
-    let insertedEvents;
-    let mirroredEvents = 0;
-    try {
-      if (subjectId !== undefined) {
-        this.localSubjectId({ preferredSubjectId: subjectId });
-      }
-      const times = bundle.listeningEvents.map((record) => record.occurred_at).sort();
-      // A read that overlaps a stored play joins up with it.
-      const overlaps = bundle.listeningEvents.some((record) => statements.hasEvent.get(record.deduplication_key));
-      if (bundle.windowFull && subjectId !== undefined && !overlaps) {
-        recordCoverageGap(this.#database, { subjectId, sourceKey: bundle.sourceKey, before: times[0], detectedAt: bundle.capturedAt });
-      }
-      ({ insertedTracks, insertedEvents } = insertBundleRecords(
-        bundle,
-        statements,
-      ));
-      // A read that finds nothing new still moves the source's checked time.
-      statements.touchCursor.run(bundle.capturedAt, bundle.sourceKey);
-      mirroredEvents = reconcileScrobbleMirrors(this.#database, subjectId, times[0], times.at(-1), bundle.capturedAt);
-      this.#database.exec("COMMIT");
-    } catch (error) {
-      this.#database.exec("ROLLBACK");
-      throw error;
+    if (subjectId !== undefined) this.localSubjectId({ preferredSubjectId: subjectId });
+    const times = bundle.listeningEvents.map((record) => record.occurred_at).sort();
+    // A read that overlaps a stored play joins up with it.
+    const overlaps = bundle.listeningEvents.some((record) => statements.hasEvent.get(record.deduplication_key));
+    if (bundle.windowFull && subjectId !== undefined && !overlaps) {
+      recordCoverageGap(this.#database, { subjectId, sourceKey: bundle.sourceKey, before: times[0], detectedAt: bundle.capturedAt });
     }
+    const { insertedTracks, insertedEvents } = insertBundleRecords(bundle, statements);
+    // A read that finds nothing new still moves the source's checked time.
+    statements.touchCursor.run(bundle.capturedAt, bundle.sourceKey);
+    const mirroredEvents = reconcileScrobbleMirrors(this.#database, subjectId, times[0], times.at(-1), bundle.capturedAt);
 
     return {
       state: "ready",
@@ -1412,7 +1439,18 @@ export class ListeningHistoryStore {
   ingestImport(value) {
     if (this.#closed) throw new Error("Listening history store is closed");
     const bundle = normalizedImportBundle(value);
+    return this.#ingestTransaction(() => {
+      const receipt = this.#saveArchive(bundle, new Date().toISOString());
+      this.#recordImportReceipt(bundle.importBatch.subjectId, bundle.capturedAt, receipt);
+      return receipt;
+    });
+  }
+
+  #saveArchive(bundle, importedAt) {
     const batch = bundle.importBatch;
+    const eventsWithPlayedMs = bundle.listeningEvents.reduce(
+      (count, event) => Number.isSafeInteger(event.played_ms) ? count + 1 : count, 0,
+    );
     const existingBatch = this.#database.prepare(
       `SELECT * FROM import_batches
       WHERE import_batch_id = ?`,
@@ -1496,203 +1534,193 @@ export class ListeningHistoryStore {
     );
     const statements = ingestionStatements(this.#database);
 
-    this.#database.exec("BEGIN IMMEDIATE");
     let insertedTracks = 0;
     let insertedEvents = 0;
     let supersededEvents = 0;
-    let mirroredEvents = 0;
     let insertedProfileEvidence = 0;
-    let importedAt;
-    let previousBatch;
     let profileAlreadyImported = bundle.profileImport === undefined;
-    try {
-      this.localSubjectId({ preferredSubjectId: batch.subjectId });
-      previousBatch = existingBatch.get(batch.importBatchId);
-      // A listener may confirm long after the source was captured for preview.
-      importedAt = new Date().toISOString();
-      if (!previousBatch) {
-        ({ insertedTracks, insertedEvents } = insertBundleRecords(
-          bundle,
-          statements,
-        ));
-        insertBatch.run(
+    this.localSubjectId({ preferredSubjectId: batch.subjectId });
+    const previousBatch = existingBatch.get(batch.importBatchId);
+    // An older open client can add a batch since this store last checked for missing receipts.
+    if (previousBatch) recordEarlierImportReceipts(this.#database, batch.importBatchId);
+    if (!previousBatch) {
+      ({ insertedTracks, insertedEvents } = insertBundleRecords(
+        bundle,
+        statements,
+      ));
+      insertBatch.run(
+        batch.importBatchId,
+        batch.subjectId,
+        bundle.sourceKey,
+        batch.sourceFormat,
+        batch.dataScope,
+        batch.archiveSha256,
+        batch.archiveSizeBytes,
+        JSON.stringify(batch.memberNames),
+        batch.inputRecords,
+        batch.earliestOccurredAt,
+        batch.latestOccurredAt,
+        importedAt,
+        insertedEvents,
+        batch.inputRecords - insertedEvents,
+        insertedTracks,
+      );
+    } else {
+      // Earlier readers skipped year ranges, and some skipped video members.
+      // Extend that same archive's receipt without replacing its existing rows.
+      const previousMembers = JSON.parse(previousBatch.member_names_json);
+      const addedMembers = batch.memberNames.filter((name) => !previousMembers.includes(name));
+      const expandsExtendedArchive = batch.sourceFormat === "spotify_extended_streaming_history_music_v1" &&
+        previousBatch.subject_id === batch.subjectId && previousBatch.source_key === bundle.sourceKey &&
+        previousBatch.source_format === batch.sourceFormat && previousBatch.data_scope === batch.dataScope &&
+        previousBatch.archive_sha256 === batch.archiveSha256 && previousBatch.archive_size_bytes === batch.archiveSizeBytes &&
+        previousMembers.every((name) => batch.memberNames.includes(name)) && addedMembers.length > 0 &&
+        addedMembers.every(isPreviouslySkippedSpotifyHistoryMember);
+      if (expandsExtendedArchive) {
+        const incomingIds = new Set(bundle.listeningEvents.map((event) => event.listening_event_id));
+        const previousEvents = this.#database.prepare(`SELECT listening_event_id FROM listening_events
+          WHERE subject_id = ? AND json_extract(record_json, '$.provenance.import_batch_id') = ?`)
+          .all(batch.subjectId, batch.importBatchId);
+        if (batch.inputRecords < previousBatch.input_records || previousEvents.some((event) => !incomingIds.has(event.listening_event_id))) {
+          throw new Error("Extended archive expansion must preserve every previously imported event");
+        }
+        ({ insertedTracks, insertedEvents } = insertBundleRecords(bundle, statements));
+        this.#database.prepare(`UPDATE import_batches SET member_names_json = ?, input_records = ?,
+          earliest_occurred_at = ?, latest_occurred_at = ?,
+          inserted_events = inserted_events + ?, duplicate_events = ? - inserted_events - ?,
+          inserted_track_refs = inserted_track_refs + ? WHERE import_batch_id = ?`)
+          .run(JSON.stringify(batch.memberNames), batch.inputRecords, batch.earliestOccurredAt, batch.latestOccurredAt,
+            insertedEvents, batch.inputRecords, insertedEvents, insertedTracks, batch.importBatchId);
+      }
+    }
+    const reconciliationCandidates = preserveExtendedHistoryMatches(bundle, (eventId) =>
+      selectCandidateBySuperseding.get(eventId)?.superseded_event_id ??
+      selectBySuperseding.get(eventId)?.superseded_event_id);
+    for (const candidate of reconciliationCandidates) {
+      const existingBySuperseded = selectCandidateBySuperseded.get(
+        candidate.supersededEventId,
+      )?.superseding_event_id;
+      const existingBySuperseding = selectCandidateBySuperseding.get(
+        candidate.supersedingEventId,
+      )?.superseded_event_id;
+      const resolvedSuperseding = selectBySuperseded.get(
+        candidate.supersededEventId,
+      )?.superseding_event_id;
+      const resolvedSuperseded = selectBySuperseding.get(
+        candidate.supersedingEventId,
+      )?.superseded_event_id;
+      if (
+        (existingBySuperseded &&
+          existingBySuperseded !== candidate.supersedingEventId) ||
+        (existingBySuperseding &&
+          existingBySuperseding !== candidate.supersededEventId) ||
+        (resolvedSuperseding &&
+          resolvedSuperseding !== candidate.supersedingEventId) ||
+        (resolvedSuperseded &&
+          resolvedSuperseded !== candidate.supersededEventId)
+      ) {
+        throw new Error("Listening history reconciliation conflict");
+      }
+      if (!existingBySuperseded && !existingBySuperseding) {
+        insertCandidate.run(
+          candidate.supersededEventId,
+          candidate.supersedingEventId,
           batch.importBatchId,
-          batch.subjectId,
-          bundle.sourceKey,
-          batch.sourceFormat,
-          batch.dataScope,
-          batch.archiveSha256,
-          batch.archiveSizeBytes,
-          JSON.stringify(batch.memberNames),
-          batch.inputRecords,
-          batch.earliestOccurredAt,
-          batch.latestOccurredAt,
-          importedAt,
-          insertedEvents,
-          batch.inputRecords - insertedEvents,
-          insertedTracks,
+          batch.importedAt,
         );
-      } else {
-        // Earlier readers skipped year ranges, and some skipped video members.
-        // Extend that same archive's receipt without replacing its existing rows.
-        const previousMembers = JSON.parse(previousBatch.member_names_json);
-        const addedMembers = batch.memberNames.filter((name) => !previousMembers.includes(name));
-        const expandsExtendedArchive = batch.sourceFormat === "spotify_extended_streaming_history_music_v1" &&
-          previousBatch.subject_id === batch.subjectId && previousBatch.source_key === bundle.sourceKey &&
-          previousBatch.source_format === batch.sourceFormat && previousBatch.data_scope === batch.dataScope &&
-          previousBatch.archive_sha256 === batch.archiveSha256 && previousBatch.archive_size_bytes === batch.archiveSizeBytes &&
-          previousMembers.every((name) => batch.memberNames.includes(name)) && addedMembers.length > 0 &&
-          addedMembers.every(isPreviouslySkippedSpotifyHistoryMember);
-        if (expandsExtendedArchive) {
-          const incomingIds = new Set(bundle.listeningEvents.map((event) => event.listening_event_id));
-          const previousEvents = this.#database.prepare(`SELECT listening_event_id FROM listening_events
-            WHERE subject_id = ? AND json_extract(record_json, '$.provenance.import_batch_id') = ?`)
-            .all(batch.subjectId, batch.importBatchId);
-          if (batch.inputRecords < previousBatch.input_records || previousEvents.some((event) => !incomingIds.has(event.listening_event_id))) {
-            throw new Error("Extended archive expansion must preserve every previously imported event");
-          }
-          ({ insertedTracks, insertedEvents } = insertBundleRecords(bundle, statements));
-          this.#database.prepare(`UPDATE import_batches SET member_names_json = ?, input_records = ?,
-            earliest_occurred_at = ?, latest_occurred_at = ?,
-            inserted_events = inserted_events + ?, duplicate_events = ? - inserted_events - ?,
-            inserted_track_refs = inserted_track_refs + ? WHERE import_batch_id = ?`)
-            .run(JSON.stringify(batch.memberNames), batch.inputRecords, batch.earliestOccurredAt, batch.latestOccurredAt,
-              insertedEvents, batch.inputRecords, insertedEvents, insertedTracks, batch.importBatchId);
-        }
       }
-      const reconciliationCandidates = preserveExtendedHistoryMatches(bundle, (eventId) =>
-        selectCandidateBySuperseding.get(eventId)?.superseded_event_id ??
-        selectBySuperseding.get(eventId)?.superseded_event_id);
-      for (const candidate of reconciliationCandidates) {
-        const existingBySuperseded = selectCandidateBySuperseded.get(
-          candidate.supersededEventId,
-        )?.superseding_event_id;
-        const existingBySuperseding = selectCandidateBySuperseding.get(
-          candidate.supersedingEventId,
-        )?.superseded_event_id;
-        const resolvedSuperseding = selectBySuperseded.get(
-          candidate.supersededEventId,
-        )?.superseding_event_id;
-        const resolvedSuperseded = selectBySuperseding.get(
-          candidate.supersedingEventId,
-        )?.superseded_event_id;
-        if (
-          (existingBySuperseded &&
-            existingBySuperseded !== candidate.supersedingEventId) ||
-          (existingBySuperseding &&
-            existingBySuperseding !== candidate.supersededEventId) ||
-          (resolvedSuperseding &&
-            resolvedSuperseding !== candidate.supersedingEventId) ||
-          (resolvedSuperseded &&
-            resolvedSuperseded !== candidate.supersededEventId)
-        ) {
-          throw new Error("Listening history reconciliation conflict");
-        }
-        if (!existingBySuperseded && !existingBySuperseding) {
-          insertCandidate.run(
-            candidate.supersededEventId,
-            candidate.supersedingEventId,
-            batch.importBatchId,
-            batch.importedAt,
-          );
-        }
+    }
+    for (const candidate of selectResolvableCandidates.all()) {
+      const supersededEventId = candidate.superseded_event_id;
+      const supersedingEventId = candidate.superseding_event_id;
+      const existingSuperseding = selectBySuperseded.get(
+        supersededEventId,
+      )?.superseding_event_id;
+      const existingSuperseded = selectBySuperseding.get(
+        supersedingEventId,
+      )?.superseded_event_id;
+      if (
+        (existingSuperseding && existingSuperseding !== supersedingEventId) ||
+        (existingSuperseded && existingSuperseded !== supersededEventId)
+      ) {
+        throw new Error("Listening history reconciliation conflict");
       }
-      for (const candidate of selectResolvableCandidates.all()) {
-        const supersededEventId = candidate.superseded_event_id;
-        const supersedingEventId = candidate.superseding_event_id;
-        const existingSuperseding = selectBySuperseded.get(
-          supersededEventId,
-        )?.superseding_event_id;
-        const existingSuperseded = selectBySuperseding.get(
+      const eventRow = selectEventRecord.get(supersedingEventId);
+      const event = JSON.parse(eventRow.record_json);
+      if (
+        event.supersedes_listening_event_id !== undefined &&
+        event.supersedes_listening_event_id.toLowerCase() !== supersededEventId
+      ) {
+        throw new Error("Listening history reconciliation conflict");
+      }
+      if (event.supersedes_listening_event_id === undefined) {
+        updateEventRecord.run(
+          JSON.stringify({
+            ...event,
+            supersedes_listening_event_id: supersededEventId,
+          }),
           supersedingEventId,
-        )?.superseded_event_id;
-        if (
-          (existingSuperseding && existingSuperseding !== supersedingEventId) ||
-          (existingSuperseded && existingSuperseded !== supersededEventId)
-        ) {
-          throw new Error("Listening history reconciliation conflict");
-        }
-        const eventRow = selectEventRecord.get(supersedingEventId);
-        const event = JSON.parse(eventRow.record_json);
-        if (
-          event.supersedes_listening_event_id !== undefined &&
-          event.supersedes_listening_event_id.toLowerCase() !== supersededEventId
-        ) {
-          throw new Error("Listening history reconciliation conflict");
-        }
-        if (event.supersedes_listening_event_id === undefined) {
-          updateEventRecord.run(
-            JSON.stringify({
-              ...event,
-              supersedes_listening_event_id: supersededEventId,
-            }),
-            supersedingEventId,
-          );
-        }
-        if (!existingSuperseding && !existingSuperseded) {
-          supersededEvents += insertSupersession.run(
-            supersededEventId,
-            supersedingEventId,
-            candidate.import_batch_id,
-            batch.importedAt,
-          ).changes;
-        }
-      }
-      if (bundle.profileImport) {
-        const profile = bundle.profileImport;
-        profileAlreadyImported = Boolean(
-          existingProfileBatch.get(profile.profileImportId),
         );
-        if (!profileAlreadyImported) {
-          if (previousBatch) {
-            for (const record of bundle.trackRefs) {
-              insertedTracks += statements.insertTrack.run(
-                record.track_ref_id,
-                record.revision,
-                JSON.stringify(record),
-              ).changes;
-            }
-          }
-          insertProfileBatch.run(
-            profile.profileImportId,
-            profile.subjectId,
-            profile.sourceKey,
-            profile.sourceFormat,
-            profile.archiveSha256,
-            profile.archiveSizeBytes,
-            JSON.stringify(profile.memberNames),
-            profile.inputRecords,
-            importedAt,
-          );
-          for (const record of bundle.profileEvidence) {
-            insertedProfileEvidence += insertProfileEvidence.run(
-              record.profile_evidence_id,
-              record.evidence_key,
-              record.subject_id,
-              record.evidence_kind,
-              profile.profileImportId,
-              record.observed_at,
-              record.provenance.captured_at,
+      }
+      if (!existingSuperseding && !existingSuperseded) {
+        supersededEvents += insertSupersession.run(
+          supersededEventId,
+          supersedingEventId,
+          candidate.import_batch_id,
+          batch.importedAt,
+        ).changes;
+      }
+    }
+    if (bundle.profileImport) {
+      const profile = bundle.profileImport;
+      profileAlreadyImported = Boolean(
+        existingProfileBatch.get(profile.profileImportId),
+      );
+      if (!profileAlreadyImported) {
+        if (previousBatch) {
+          for (const record of bundle.trackRefs) {
+            insertedTracks += statements.insertTrack.run(
+              record.track_ref_id,
+              record.revision,
               JSON.stringify(record),
             ).changes;
           }
-          if (insertedProfileEvidence !== profile.inputRecords) {
-            throw new Error("Spotify profile evidence import was incomplete");
-          }
-          updateProfileBatch.run(
-            insertedProfileEvidence,
-            profile.profileImportId,
-          );
         }
+        insertProfileBatch.run(
+          profile.profileImportId,
+          profile.subjectId,
+          profile.sourceKey,
+          profile.sourceFormat,
+          profile.archiveSha256,
+          profile.archiveSizeBytes,
+          JSON.stringify(profile.memberNames),
+          profile.inputRecords,
+          importedAt,
+        );
+        for (const record of bundle.profileEvidence) {
+          insertedProfileEvidence += insertProfileEvidence.run(
+            record.profile_evidence_id,
+            record.evidence_key,
+            record.subject_id,
+            record.evidence_kind,
+            profile.profileImportId,
+            record.observed_at,
+            record.provenance.captured_at,
+            JSON.stringify(record),
+          ).changes;
+        }
+        if (insertedProfileEvidence !== profile.inputRecords) {
+          throw new Error("Spotify profile evidence import was incomplete");
+        }
+        updateProfileBatch.run(
+          insertedProfileEvidence,
+          profile.profileImportId,
+        );
       }
-      mirroredEvents = reconcileScrobbleMirrors(
-        this.#database, batch.subjectId, batch.earliestOccurredAt, batch.latestOccurredAt, batch.importedAt,
-      );
-      this.#database.exec("COMMIT");
-    } catch (error) {
-      this.#database.exec("ROLLBACK");
-      throw error;
     }
+    const mirroredEvents = reconcileScrobbleMirrors(
+      this.#database, batch.subjectId, batch.earliestOccurredAt, batch.latestOccurredAt, batch.importedAt,
+    );
 
     return {
       state: "ready",
@@ -1702,6 +1730,7 @@ export class ListeningHistoryStore {
       import_batch_id: batch.importBatchId,
       archive_sha256: batch.archiveSha256,
       input_records: batch.inputRecords,
+      events_with_played_ms: eventsWithPlayedMs,
       inserted_events: insertedEvents,
       duplicate_events: batch.inputRecords - insertedEvents,
       inserted_track_refs: insertedTracks,
@@ -1736,6 +1765,108 @@ export class ListeningHistoryStore {
           ? "updated"
           : "unchanged",
     };
+  }
+
+  #recordImportReceipt(subjectId, capturedAt, receipt) {
+    this.#database.prepare(`INSERT INTO listening_import_receipts (
+      subject_id, source_key, source_format, data_scope, import_batch_id, imported_at,
+      earliest_occurred_at, latest_occurred_at, input_records, inserted_events, duplicate_events,
+      superseded_events, mirrored_events, inserted_profile_evidence, events_with_played_ms,
+      already_imported, captured_at, input_profile_evidence
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      subjectId, receipt.source_key, receipt.source_format, receipt.data_scope, receipt.import_batch_id ?? null,
+      receipt.imported_at, receipt.earliest_occurred_at, receipt.latest_occurred_at, receipt.input_records,
+      receipt.inserted_events, receipt.duplicate_events, receipt.superseded_events ?? 0, receipt.mirrored_events ?? 0,
+      receipt.inserted_profile_evidence ?? 0, receipt.events_with_played_ms,
+      receipt.already_imported == null ? null : Number(receipt.already_imported), capturedAt, receipt.profile_input_records ?? 0,
+    );
+  }
+
+  ingestSpotifyQuick({ recentBundle, libraryBundle, subjectId } = {}) {
+    if (this.#closed) throw new Error("Listening history store is closed");
+    if (!isUuid(subjectId)) throw new TypeError("A valid Spotify Quick import subject is required");
+    const subject = subjectId.toLowerCase();
+    const recent = normalizedBundle(recentBundle);
+    const library = libraryBundle ? normalizedImportBundle(libraryBundle) : null;
+    if (recent.sourceKey !== "spotify.recently_played" ||
+      recent.listeningEvents.some(event => event?.subject_id?.toLowerCase() !== subject) ||
+      (library && (library.sourceKey !== "spotify.web_api_library" || library.importBatch.subjectId !== subject ||
+        library.importBatch.dataScope !== "account_library_snapshot" || library.listeningEvents.length))) {
+      throw new TypeError("Spotify Quick import sources do not match the selected listener");
+    }
+    return this.#ingestTransaction(() => {
+      this.localSubjectId({ preferredSubjectId: subject });
+      const importedAt = new Date().toISOString();
+      const savedLibrary = library ? this.#saveArchive(library, importedAt) : null;
+      const savedRecent = this.#saveRecent(recent);
+      const times = recent.listeningEvents.map(event => event.occurred_at).sort();
+      const superseded = savedLibrary?.superseded_events ?? 0;
+      const mirrored = (savedRecent.mirrored_events ?? 0) + (savedLibrary?.mirrored_events ?? 0);
+      const receipt = {
+        ...savedRecent, provider: "spotify-quick", imported_at: importedAt,
+        earliest_occurred_at: times[0] ?? null, latest_occurred_at: times.at(-1) ?? null,
+        events_with_played_ms: 0, effective_event_delta: savedRecent.inserted_events - superseded - mirrored,
+        ...(superseded ? { superseded_events: superseded } : {}),
+        ...(mirrored ? { mirrored_events: mirrored } : {}),
+        ...(savedLibrary ? {
+          inserted_track_refs: savedRecent.inserted_track_refs + savedLibrary.inserted_track_refs,
+          profile_input_records: savedLibrary.profile_input_records ?? 0,
+          inserted_profile_evidence: savedLibrary.inserted_profile_evidence ?? 0,
+          library_already_imported: savedLibrary.already_imported,
+        } : {}),
+        profile_effects: savedRecent.profile_effects === "updated" || savedLibrary?.profile_effects === "updated" || mirrored
+          ? "updated" : "unchanged",
+      };
+      // This rolling read has no archive identity. The optional batch link accounts for the collection part on later opens.
+      this.#recordImportReceipt(subject, library?.capturedAt ?? recent.capturedAt, {
+        ...receipt, source_key: "spotify.quick_import", source_format: SPOTIFY_QUICK_FORMAT,
+        data_scope: library ? "recent_listening_and_library" : "recent_listening",
+        import_batch_id: savedLibrary?.import_batch_id, input_records: savedRecent.fetched_events,
+      });
+      return receipt;
+    });
+  }
+
+  importSourceHistory({ subjectId, limit = 20, offset = 0 } = {}) {
+    if (this.#closed) throw new Error("Listening history store is closed");
+    if (!isUuid(subjectId)) throw new TypeError("A valid import history subject is required");
+    if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(offset) || offset < 0) {
+      throw new TypeError("Import history pagination is invalid");
+    }
+    const subject = subjectId.toLowerCase();
+    const source = `FROM listening_import_receipts r LEFT JOIN import_batches b USING (import_batch_id)
+      WHERE r.subject_id = ?`;
+    this.#database.exec("BEGIN");
+    try {
+      const { total } = this.#database.prepare(`SELECT COUNT(*) AS total ${source}`).get(subject);
+      // These live reads timestamp the collection itself. File reads and saved playlist copies do not.
+      const rows = this.#database.prepare(`SELECT r.source_key AS sourceKey, r.source_format AS sourceFormat,
+        r.data_scope AS dataScope, r.imported_at AS importedAt,
+        CASE WHEN r.source_format <> '${SPOTIFY_QUICK_FORMAT}' THEN b.imported_at END AS firstImportedAt,
+        r.earliest_occurred_at AS earliestOccurredAt, r.latest_occurred_at AS latestOccurredAt,
+        r.input_records AS inputRecords, r.inserted_events AS insertedEvents, r.duplicate_events AS duplicateEvents,
+        r.superseded_events AS supersededEvents, r.mirrored_events AS mirroredEvents,
+        r.inserted_events - r.superseded_events - r.mirrored_events AS effectiveEventDelta,
+        r.input_profile_evidence AS inputProfileEvidence, r.inserted_profile_evidence AS insertedProfileEvidence,
+        r.events_with_played_ms AS eventsWithPlayedMs,
+        CASE WHEN r.source_format = '${SPOTIFY_QUICK_FORMAT}' THEN r.captured_at
+          WHEN r.input_profile_evidence > 0 AND (b.source_key = 'spotify.web_api_library' OR
+          (b.source_key IN ('qq_music.music_import', 'netease.music_import') AND
+            EXISTS (SELECT 1 FROM json_each(b.member_names_json) WHERE value = 'public-playlist.json')))
+          THEN r.captured_at END AS observedAt,
+        r.already_imported AS alreadyImported ${source} ORDER BY r.imported_at DESC, r.receipt_id DESC LIMIT ? OFFSET ?`)
+        .all(subject, limit, offset);
+      const items = rows.map(row => ({
+        ...row, kind: row.inputRecords === 0 && row.inputProfileEvidence > 0 ? "collection" : "listening",
+        legacy: row.sourceFormat !== SPOTIFY_QUICK_FORMAT && row.alreadyImported === null,
+        alreadyImported: row.alreadyImported === null ? null : Boolean(row.alreadyImported),
+      }));
+      this.#database.exec("COMMIT");
+      return { total, items };
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   recentEvents({ subjectId, limit = 20 } = {}) {
@@ -2773,6 +2904,29 @@ function databaseConstructor() {
   return databaseConstructorPromise;
 }
 
+// Older versions kept one cumulative row per archive. They did not record which
+// confirmation caused a reconciliation, or when unchanged repeats happened.
+function recordEarlierImportReceipts(database, batchId) {
+  const parameters = batchId ? [batchId] : [];
+  const missing = `${batchId ? "b.import_batch_id = ? AND " : ""}NOT EXISTS (
+    SELECT 1 FROM listening_import_receipts r WHERE r.import_batch_id = b.import_batch_id)`;
+  if (!database.prepare(`SELECT 1 FROM import_batches b WHERE ${missing} LIMIT 1`).get(...parameters)) return;
+  database.prepare(`INSERT INTO listening_import_receipts (
+      subject_id, source_key, source_format, data_scope, import_batch_id, imported_at, earliest_occurred_at, latest_occurred_at,
+      input_records, inserted_events, duplicate_events, input_profile_evidence, inserted_profile_evidence, captured_at,
+      events_with_played_ms
+    ) SELECT b.subject_id, b.source_key, b.source_format, b.data_scope, b.import_batch_id, b.imported_at,
+      b.earliest_occurred_at, b.latest_occurred_at,
+      b.input_records, b.inserted_events, b.duplicate_events, p.input_records, p.inserted_evidence,
+      (SELECT e.captured_at FROM spotify_profile_evidence e WHERE e.profile_import_id = p.profile_import_id LIMIT 1),
+      CASE WHEN b.input_records = 0 THEN 0 END
+    FROM import_batches b LEFT JOIN profile_import_batches p
+      ON p.subject_id = b.subject_id AND p.archive_sha256 = b.archive_sha256 AND p.archive_size_bytes = b.archive_size_bytes
+        AND p.source_key = CASE b.source_key WHEN 'spotify.account_data.streaming_history'
+          THEN 'spotify.account_data.music_profile' ELSE b.source_key END
+    WHERE ${missing} ORDER BY b.imported_at, b.rowid`).run(...parameters);
+}
+
 async function initializeListeningHistoryDatabase(
   database,
   { journalMode, filePath = null },
@@ -2796,6 +2950,7 @@ async function initializeListeningHistoryDatabase(
   database.exec(schema);
   if (!recordsGaps) recordEarlierRecentSyncGaps(database);
   repairEarlierMusicAppMirrors(database);
+  recordEarlierImportReceipts(database);
   if (currentVersion < LISTENING_HISTORY_SCHEMA_VERSION) {
     database.exec(
       `PRAGMA user_version = ${LISTENING_HISTORY_SCHEMA_VERSION}`,

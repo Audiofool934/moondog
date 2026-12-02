@@ -46,7 +46,8 @@ const maximumPackedBytes = 2_600_000;
 // Fitting the profile dossier to a reported small context adds about 7 KB.
 // A marked macOS helper can complete a public Apple Music playlist import.
 // Mixed Library playback adds terminal messages and checks for the selected recording.
-const maximumUnpackedBytes = 5_355_000;
+// Import history adds a paged reader, a shared presenter, a small translation catalog, and the Apple save-date reader.
+const maximumUnpackedBytes = 5_395_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -67,7 +68,7 @@ const maximumUnpackedBytes = 5_355_000;
 // Three shared core modules track and validate the listening moment.
 // The runtime selects playback instructions from one service rule module.
 // The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
-const maximumEntries = 193;
+const maximumEntries = 197;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
@@ -681,6 +682,13 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     );
   }
   assert((await stat(path.join(stateRoot, "listening-history.sqlite"))).isFile(), "The installed CLI did not persist listening history.");
+  const sources = await execFileAsync(binaryPath, ["sources", "--json"], {
+    cwd: consumerRoot, env: environment, encoding: "utf8", timeout: 30_000,
+  });
+  const history = JSON.parse(sources.stdout).importSourceHistory;
+  assert(history.total === 2 && history.items[0].supersededEvents === 2 &&
+    history.items.reduce((plays, item) => plays + item.effectiveEventDelta, 0) === 3,
+    "A new CLI process did not recover the two imports and their actual play-count changes.");
 
   const correction = JSON.parse((await execFileAsync(
     binaryPath,
