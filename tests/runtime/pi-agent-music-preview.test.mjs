@@ -98,9 +98,20 @@ test("an unheard Apple Music request checks the resolved recording before playin
   assert.equal(receipt.skipped_known_count, 1);
   assert.equal(receipt.skipped_avoided_count, undefined);
   assert.deepEqual(played, []);
-  faux.setResponses([play, fauxAssistantMessage([fauxText("Playing.")])]);
+  const remembered = context => JSON.parse(context.messages.findLast(message => message.role === "toolResult" &&
+    message.toolName === "moondog_music_preview").content[0].text);
+  faux.setResponses([context => {
+    assert.deepEqual(remembered(context), { result: "none", accepted_count: 0, skipped_known_count: 1 });
+    return play;
+  }, fauxAssistantMessage([fauxText("Playing.")])]);
   await runtime.prompt("Play Wind of Change by Scorpions.");
   assert.deepEqual(played.map(({ tracks }) => tracks.map(track => track.preview_url)), [["https://audio-ssl.itunes.apple.com/itunes-assets/original.m4a"]]);
+  faux.setResponses([context => {
+    assert.deepEqual(remembered(context), { result: "playing", accepted_count: 1, plays: "30_second_previews",
+      songs: [{ position: 1, title: "Wind of Change", artist_credit: "Scorpions" }] });
+    return fauxAssistantMessage([fauxText("A preview of Wind of Change.")]);
+  }]);
+  await runtime.prompt("What did you start?");
 });
 
 test("a model retry after Stop stays silent until the listener makes a fresh request", async () => {

@@ -197,7 +197,13 @@ test("a single add after an uncertain batch item sends and records no new queue 
   let acknowledgement;
   let retryAction;
   const retry = await f.prompt(`Add ${catalogue[2].uri} next.`, [
-    call("moondog_spotify_queue_add", { uri: catalogue[2].uri }),
+    context => {
+      const earlier = context.messages.findLast(message => message.role === "toolResult" && message.toolName === "moondog_spotify_queue_batch");
+      assert.deepEqual(JSON.parse(earlier.content[0].text), {
+        state: "partial", accepted_count: 2, shortfall: 1, confirmed_count: 2, started_playback: true, outcome_unknown: true,
+      });
+      return call("moondog_spotify_queue_add", { uri: catalogue[2].uri });
+    },
     context => {
       const tool = context.messages.findLast(message => message.role === "toolResult" && message.toolName === "moondog_spotify_queue_add");
       acknowledgement = tool.content[0].text;

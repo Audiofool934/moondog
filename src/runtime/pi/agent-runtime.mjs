@@ -4800,6 +4800,52 @@ function extractMessageText(message) {
   return joinTextBlocks(message.content);
 }
 
+// Keep only facts from the host's validated receipt in the next turn. In particular a
+// completed search can accept no songs, and an accepted cover can have a different performer.
+function compactActionResult(message) {
+  if (!message) return "No result.";
+  if (message.isError) return "Failed.";
+  const { toolName, details } = message;
+  if (toolName === "moondog_spotify_queue_batch") {
+    if (!details || !Array.isArray(details.queued)) return "No result.";
+    // Spotify's provider metadata and actionable references stay out of the retained result.
+    const summary = { state: details.state, accepted_count: details.queued.length, shortfall: details.shortfall };
+    if (details.verification?.checked) summary.confirmed_count = details.verification.confirmed_count;
+    if (details.started_playback) summary.started_playback = true;
+    if (details.outcome_unknown) summary.outcome_unknown = true;
+    if (details.cancelled) summary.cancelled = true;
+    return JSON.stringify(summary);
+  }
+  if (toolName !== "moondog_netease_play" && toolName !== "moondog_music_preview") return "Done.";
+  if (!details) return "No result.";
+  const songs = details.songs ?? details.queued_in_order ?? details.playing_in_order ?? [];
+  const summary = { result: details.result, accepted_count: songs.length, ...playbackExclusions(details) };
+  if (details.reason === "external_playback") summary.reason = details.reason;
+  if (details.not_found?.length) summary.not_found_count = details.not_found.length;
+  if (details.unplayable?.length) summary.unplayable_count = details.unplayable.length;
+  if (details.left_out_by_excluded_artist > 0) summary.left_out_by_excluded_artist = details.left_out_by_excluded_artist;
+  if (songs.length) {
+    if (details.plays) summary.plays = details.plays;
+    const label = value => {
+      const chars = Array.from(value);
+      return chars.length <= 80 ? value : chars.slice(0, 79).join("") + "…";
+    };
+    // Keep the start of the set and identify alternate performers first. Positions and the
+    // total show exactly which recordings are known when a long sequence does not fit.
+    const [first, ...rest] = songs.map((song, i) => ({ song, position: i + 1 }));
+    const alternate = rest.filter(({ song }) => song.other_artist);
+    const remaining = rest.filter(({ song }) => !song.other_artist);
+    const shown = [first, ...alternate, ...remaining].slice(0, 3).sort((a, b) => a.position - b.position);
+    summary.songs = shown.map(({ song, position }) => ({
+      position,
+      title: label(song.title),
+      artist_credit: label(song.artist_credit ?? song.artists.join(", ")),
+      ...(song.other_artist ? { other_artist: true } : {}),
+    }));
+  }
+  return JSON.stringify(summary);
+}
+
 function compactCompletedPromptHistory(agent, startIndex, responseText, { changesSomething = () => false } = {}) {
   const retained = agent.state.messages.slice(0, startIndex);
   const promptMessages = agent.state.messages.slice(startIndex);
@@ -4823,7 +4869,7 @@ function compactCompletedPromptHistory(agent, startIndex, responseText, { change
     for (const block of blocks) {
       const result = promptMessages.find((entry) => entry.role === "toolResult" && entry.toolCallId === block.id);
       calls.push({ role: "toolResult", toolCallId: block.id, toolName: block.name, isError: result?.isError === true,
-        content: [{ type: "text", text: !result ? "No result." : result.isError ? "Failed." : "Done." }], timestamp: result?.timestamp ?? message.timestamp });
+        content: [{ type: "text", text: compactActionResult(result) }], timestamp: result?.timestamp ?? message.timestamp });
     }
   }
   agent.state.messages = [

@@ -85,6 +85,48 @@ test("a request to play goes to NetEase, which plays only a playable recording a
   assert.ok(calls.some((args) => args[0] === "search" && args.at(-1) === "想听稻香"), "only the short intent goes to NetEase");
 });
 
+test("the next host turn retains missed, started and queued NetEase recordings with the actual cover artist", async t => {
+  const { player, calls } = netease();
+  await player.check();
+  const app = new MoondogApplication({ importsRoot: "/moondog-fictional-no-imports", neteasePlayer: player, playbackService: "netease" });
+  t.after(async () => { await player.stop(); app.close(); });
+  const { faux, runtime } = runtimeFor(app);
+  const play = (songs, mode = "play") => fauxAssistantMessage([fauxToolCall("moondog_netease_play",
+    { songs, mode, user_intent: "Play the requested songs." })], { stopReason: "toolUse" });
+  const say = text => fauxAssistantMessage([fauxText(text)]);
+  const retained = context => {
+    const previous = context.messages.findLast(message => message.role === "toolResult" && message.toolName === "moondog_netease_play");
+    // Historical results keep neither the raw provider receipt nor any IDs for another write.
+    assert.equal(previous.details, undefined);
+    return JSON.parse(previous.content[0].text);
+  };
+  const original = { title: "稻香", artist: "周杰伦" };
+  const singer = { title: "稻香", artist: "Jay" };
+  const song = (position, cover = false) => ({ position, title: "稻香", artist_credit: "Jay", ...(cover ? { other_artist: true } : {}) });
+  faux.setResponses([play([{ title: "Missing Song", artist: "Fictional Artist" }]), say("I could not find that song.")]);
+  assert.equal((await runtime.prompt("Play Missing Song by Fictional Artist.")).status, "completed");
+  assert.equal(calls.some(args => args[0] === "play"), false);
+
+  faux.setResponses([context => {
+    assert.deepEqual(retained(context), { result: "none", accepted_count: 0, not_found_count: 1 });
+    return play([original]);
+  }, say("The cover by Jay is playing.")]);
+  assert.equal((await runtime.prompt("Play 稻香 by 周杰伦.")).status, "completed");
+
+  faux.setResponses([context => {
+    assert.deepEqual(retained(context), { result: "playing", accepted_count: 1, songs: [song(1, true)] });
+    return play([singer, singer, singer, original, original], "queue");
+  }, say("Added to the queue.")]);
+  assert.equal((await runtime.prompt("Queue another set.")).status, "completed");
+
+  faux.setResponses([context => {
+    assert.deepEqual(retained(context), { result: "queued", accepted_count: 5, songs: [song(1), song(4, true), song(5, true)] });
+    return say("Five were queued.");
+  }]);
+  assert.equal((await runtime.prompt("Which recordings went in the queue?")).status, "completed");
+  assert.equal(calls.filter(args => args[0] === "play").length, 1);
+});
+
 test("a new conversation can explain why it left another NetEase queue playing", async () => {
   const { player, calls } = netease();
   await player.check();
