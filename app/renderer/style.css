@@ -551,6 +551,7 @@ img { -webkit-user-drag: none; }
 .pressing-platter canvas.pressing-out { opacity: 0; scale: 0.97; transition-duration: 140ms; }
 .pressing-label { position: absolute; translate: -50% -50%; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums; }
 .pressing-label strong { display: block; font-size: var(--t-small); font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.pressing-label strong:only-child { translate: 0 -1.25em; }
 .pressing-label span { display: block; margin-top: 18px; font-size: var(--t-caption); color: var(--text-4); white-space: nowrap; }
 .pressing-readout { min-height: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .pressing-readout strong { display: block; font-size: var(--t-ui); font-weight: 500; color: var(--text); }
