@@ -67,6 +67,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   While the window shows, a conversation or folder saved in the terminal appears within about two seconds; the core asks SQLite whether another process wrote to the memory store, so nothing is sent when nothing changed.
   The window and the terminal show the same conversation: the one either opened last, with `/new`, `/resume`, `/branch`, Branch, the sidebar or a launch.
   If you are typing in the terminal when the window switches, your message goes to the conversation where you started it.
+  If two clients edit the same desktop conversation draft, the composer shows both versions.
+  Choose **Keep my draft** or **Use the other version** to keep the words and Library selection that belong together.
   An edit made in either, with Edit here or `/rewind` there, shows in the other.
   A branch carries its place in the conversation's lineage until it is renamed, "Late night #2"; the number stays in sight when the title is cut short.
   A message sent in the terminal appears here, and its reply grows here as it is written; the other way round too.
