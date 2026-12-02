@@ -1092,6 +1092,7 @@ test("the terminal and the App share one conversation and answer in it one at a 
       assert.equal(app.replyElsewhere(shown.session_id).user_text, "play something calm");
       assert.equal(terminal.replyElsewhere(shown.session_id), null);
       assert.throws(() => app.beginConversationEntry(shown.session_id, "and louder"), { code: "conversation_busy" });
+      assert.throws(() => app.branchConversation(shown.session_id, running), /wait for the reply/iu);
       terminal.showConversationProgress(shown.session_id, running, "Here is a calm");
       assert.equal(app.replyElsewhere(shown.session_id).assistant_text, "Here is a calm");
       terminal.finishConversationEntry(shown.session_id, running, { text: "Here is a calm set.", status: "completed" });
@@ -1113,6 +1114,57 @@ test("the terminal and the App share one conversation and answer in it one at a 
     } finally {
       terminal.close();
     }
+  });
+});
+
+test("an exited writer's last reply keeps its partial text and playback receipt and can be branched", async () => {
+  await withMemoryStore(async ({ store, databasePath, reopen }) => {
+    const id = store.startSession().session_id;
+    const module = new URL("../../src/memory/local-memory-store.mjs", import.meta.url).href;
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      const { openLocalMemoryStore } = await import(process.argv[1]);
+      const store = await openLocalMemoryStore({ databasePath: process.argv[2] });
+      const entry = store.beginConversationEntry(process.argv[3], "Play something for this ferry ride.");
+      store.showConversationProgress(process.argv[3], entry, "I found Glass Harbor.");
+      store.recordListeningAction(process.argv[3], entry, { service: "spotify", action: "queued", count: 1 });
+      process.stdout.write(entry);
+      process.exit(0);
+    `, module, databasePath, id], { encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr);
+    const branch = store.branchConversation(id, child.stdout);
+    const [original] = store.readConversationEntries(id);
+    assert.equal(original.outcome, "interrupted");
+    assert.match(original.assistant_text, /^I found Glass Harbor\.\n\nThis turn did not finish\./u);
+    assert.equal(store.readListeningMoment(id).queue_action.count, 1);
+    assert.equal(store.readListeningMoment(branch.session_id), null);
+    store = await reopen();
+    const [copied] = store.readConversationEntries(branch.session_id);
+    assert.equal(copied.assistant_text, original.assistant_text);
+    assert.equal(copied.outcome, "interrupted");
+    assert.notEqual(copied.entry_id, original.entry_id);
+    assert.deepEqual(store.readConversationEntries(id), [original]);
+    const next = store.beginConversationEntry(branch.session_id, "Pick up where we left off.");
+    store.finishConversationEntry(branch.session_id, next, { status: "completed", text: "Ready." });
+  });
+});
+
+test("a branch snapshots a partial reply from an older journal without taking ownership of its original", async () => {
+  await withMemoryStore(async ({ store, databasePath }) => {
+    const id = store.startSession().session_id;
+    const entry = store.beginConversationEntry(id, "An older conversation.");
+    store.showConversationProgress(id, entry, "First notes");
+    // Older clients recorded a running reply without a writer row.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(databasePath);
+    try { db.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entry); }
+    finally { db.close(); }
+    const branch = store.branchConversation(id, entry);
+    const [copy] = store.readConversationEntries(branch.session_id);
+    assert.equal(copy.outcome, "interrupted");
+    assert.match(copy.assistant_text, /^First notes\n\nThis turn did not finish\./u);
+    assert.equal(store.readConversationEntries(id)[0].outcome, "running");
+    store.finishConversationEntry(id, entry, { status: "completed", text: "First notes and the full answer." });
+    assert.deepEqual(store.readConversationEntries(branch.session_id), [copy]);
   });
 });
 

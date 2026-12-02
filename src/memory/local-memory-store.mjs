@@ -6,6 +6,17 @@ import { restoreListeningMoment } from "../core/listening-moment.mjs";
 
 export const MOONDOG_MEMORY_SCHEMA_VERSION = 3;
 export const LISTENING_MOMENT_TTL_MS = 3 * 60 * 60 * 1_000;
+
+export function unfinishedConversationReply(partial) {
+  const notice = "This turn did not finish. External actions may have occurred. Check their state before repeating them.";
+  return [partial, notice].filter(Boolean).join("\n\n");
+}
+
+function writerIsAlive(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code !== "ESRCH"; }
+}
+
 export function resolveMoondogMemoryPath(environment = process.env) {
   const configuredState = environment.MOONDOG_STATE_HOME?.trim();
   if (configuredState) {
@@ -697,13 +708,10 @@ export class LocalMemoryStore {
 
   // The reply another running Moondog process is writing in this conversation, if any.
   #replyElsewhere(sessionId) {
-    const running = (pid) => {
-      try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
-    };
     const row = this.#database.prepare(`SELECT e.entry_id, e.user_text, e.assistant_text, w.pid
       FROM conversation_entries e JOIN conversation_writers w ON w.entry_id = e.entry_id
       WHERE e.session_id = ? AND e.outcome = 'running' AND w.pid != ?`).all(sessionId, this.#processId)
-      .find((candidate) => running(candidate.pid));
+      .find((candidate) => writerIsAlive(candidate.pid));
     return row ? { entry_id: row.entry_id, user_text: row.user_text, assistant_text: row.assistant_text } : null;
   }
 
@@ -1449,7 +1457,19 @@ export class LocalMemoryStore {
 
   #ensureConversation(sessionId) {
     const exists = this.#database.prepare("SELECT 1 FROM conversation_branches WHERE session_id = ?").get(sessionId);
-    if (exists) return;
+    if (exists) {
+      // A process can exit after saving part of its answer. Preserve the last text and any
+      // confirmed playback action. All callers hold a transaction while recovering the entry.
+      const writers = this.#database.prepare(`SELECT e.entry_id, e.assistant_text, w.pid FROM conversation_writers w
+        JOIN conversation_entries e USING (entry_id) WHERE w.session_id = ? AND w.pid != ? AND e.outcome = 'running'`).all(sessionId, this.#processId);
+      for (const { entry_id, assistant_text, pid } of writers) {
+        if (writerIsAlive(pid)) continue;
+        this.#database.prepare("UPDATE conversation_entries SET outcome = 'interrupted', assistant_text = ? WHERE entry_id = ?")
+          .run(unfinishedConversationReply(assistant_text), entry_id);
+        this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entry_id);
+      }
+      return;
+    }
     this.#database.prepare(`INSERT INTO conversation_branches(session_id, root_session_id) VALUES (?, ?)`).run(sessionId, sessionId);
     // Import only an old session's rendered text, never tool messages or plans.
     const legacy = this.#database.prepare("SELECT * FROM turns WHERE session_id = ? ORDER BY position").all(sessionId);
@@ -1650,7 +1670,9 @@ export class LocalMemoryStore {
       this.#ensureConversation(sessionId);
       const selected = this.#database.prepare("SELECT * FROM conversation_entries WHERE session_id = ? AND entry_id = ?").get(sessionId, entryId);
       if (!selected) throw new Error("The selected turn is no longer available");
-      if (selected.outcome === 'running') throw new Error("Wait for the reply to finish before branching");
+      if (selected.outcome === 'running' && this.#database.prepare("SELECT 1 FROM conversation_writers WHERE entry_id = ?").get(entryId)) {
+        throw new Error("Wait for the reply to finish before branching");
+      }
       const root = this.#database.prepare("SELECT root_session_id FROM conversation_branches WHERE session_id = ?").get(sessionId).root_session_id;
       const createdAt = isoTimestamp(this.#clock);
       const nextId = randomUUID();
@@ -1665,7 +1687,11 @@ export class LocalMemoryStore {
       const keepRef = this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)");
       for (const row of prefix) {
         const id = randomUUID();
-        insert.run(id, nextId, row.position, row.user_text, row.assistant_text, row.outcome, row.transient, row.created_at);
+        // Older journals can have partial replies without a writer ID. Only snapshot their saved
+        // text: an older client may still finish its own original, but cannot finish this copy.
+        const partial = row.outcome === "running";
+        insert.run(id, nextId, row.position, row.user_text, partial ? unfinishedConversationReply(row.assistant_text) : row.assistant_text,
+          partial ? "interrupted" : row.outcome, row.transient, row.created_at);
         if (row.ref) keepRef.run(id, row.ref);
       }
       this.#database.exec("COMMIT");

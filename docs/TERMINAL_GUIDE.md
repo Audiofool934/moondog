@@ -1610,7 +1610,11 @@ Listening-profile state and durable memories remain available across conversatio
 
 Use `/rewind` (or Alt+R) to choose one of the latest 200 messages submitted to the agent, or `/rewind latest` for the last message. Moondog removes that message and every message after it from the conversation and puts the message's text in the editor. Edit it, then press Enter. The replaced messages are not kept; run `/branch` first to keep the conversation as it is. The conversation restores up to 40 recent user/assistant messages as model context.
 
-Use `/branch` to go on in a new conversation from this one as it stands. The new conversation starts with a copy of every message so far, and the original stays unchanged in `/resume`. In the App, Branch under one of Moondog's replies does the same from that reply.
+Use `/branch` to go on in a new conversation from this one as it stands.
+The new conversation starts with a copy of every message so far, and the original stays in `/resume`.
+In the app, Branch under a reply does the same from that reply.
+If a client quits unexpectedly during an answer, reopening the chat keeps the saved portion of that answer.
+You can branch from it or send a follow-up.
 
 Rewind waits for active work to stop. If a provider ignores cancellation for more than five seconds, nothing is rewound; try again once the turn finishes. The rewound message replaces an unsent draft. Queued messages stay with the conversation and are paused: press Up with an empty editor to retrieve one, then explicitly send it. Old tool calls, selections, playlist previews and confirmation authority are cleared. No Spotify action is undone or replayed, and explicit preferences/profile corrections remain in place.
 

@@ -28,7 +28,7 @@ import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListen
 import { cleanProfileTrack, profileSeedForDraft } from "./profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "./library-draft.mjs";
 import { listenerWordsForMemory } from "./listening-scope.mjs";
-import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle } from "../memory/local-memory-store.mjs";
+import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle, unfinishedConversationReply } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
 import { DEFAULT_LOCALE, LOCALES, messageLocale, normalizeLocale } from "../i18n/index.mjs";
 
@@ -2818,12 +2818,11 @@ export class MoondogApplication {
 
   // One saved message and its reply as the screen shows them.
   conversationEntryTurns(entry) {
-    const unfinished = 'This turn did not finish. External actions may have occurred; inspect their state before repeating them.';
     return [
       { role: 'user', text: entry.user_text, ...(entry.library_ref ? { libraryRef: entry.library_ref } : {}), created_at: entry.created_at, transient: entry.transient },
       // A reply still running holds only what it had shown so far.
-      { role: 'assistant', text: entry.outcome === 'running' ? [entry.assistant_text, unfinished].filter(Boolean).join('\n\n')
-        : entry.assistant_text || (entry.outcome === 'completed' ? '' : unfinished),
+      { role: 'assistant', text: entry.outcome === 'running' ? unfinishedConversationReply(entry.assistant_text)
+        : entry.assistant_text || (entry.outcome === 'completed' ? '' : unfinishedConversationReply()),
       created_at: entry.created_at, transient: entry.transient },
     ].filter(turn => turn.text);
   }
