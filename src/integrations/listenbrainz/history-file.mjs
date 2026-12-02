@@ -278,17 +278,20 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
       normalizedIdentityText(title),
       normalizedIdentityText(release ?? ""),
     );
-    const identityKey = recordingMbid
-      ? `musicbrainz:${recordingMbid}`
-      : recordingMsid
-        ? `listenbrainz-msid:${recordingMsid}`
+    // The server may resolve this same MSID to a MusicBrainz recording on
+    // its next export. That enriches the recording, not the listening event.
+    const listenRecordingKey = recordingMsid
+      ? `listenbrainz-msid:${recordingMsid}`
+      : recordingMbid
+        ? `musicbrainz:${recordingMbid}`
         : `label:${labelFingerprint}`;
     const tuple = [
       occurredAt,
-      identityKey,
+      listenRecordingKey,
       durations.playedMs === undefined ? "unknown" : durations.playedMs,
     ].join("\0");
     return {
+      sourceIndex: index,
       title,
       artist,
       release,
@@ -296,12 +299,46 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
       recordingMsid,
       recordingMbid,
       labelFingerprint,
-      identityKey,
       tuple,
       ...durations,
     };
   });
-  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple));
+  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple) ||
+    lexicalCompare(right.recordingMbid ?? "", left.recordingMbid ?? ""));
+}
+
+export function listenBrainzMsidTrackRefId(msid) {
+  return uuidV5(msid, LISTENBRAINZ_MSID_TRACK_NAMESPACE);
+}
+
+// Older exports keyed a mapped listen on the MusicBrainz recording, and assigned
+// ordinals to equal tuples in file order. Reconstruct those IDs only on replay.
+export function* legacyListenBrainzOccurrences({ sourceOrder, listeningEvents, trackRefs }) {
+  if (sourceOrder.length !== listeningEvents.length) throw new TypeError("ListenBrainz source order is invalid");
+  const ordered = new Array(sourceOrder.length);
+  for (const [index, position] of sourceOrder.entries()) {
+    if (!Number.isSafeInteger(position) || position < 0 || position >= ordered.length || ordered[position]) {
+      throw new TypeError("ListenBrainz source order is invalid");
+    }
+    ordered[position] = listeningEvents[index];
+  }
+  const mbids = new Map(trackRefs.filter(track => track.identity_status === "resolved").map(track => [
+    track.track_ref_id, track.external_refs?.find(ref => ref.system === "musicbrainz" && ref.entity_type === "musicbrainz.recording")?.external_id,
+  ]));
+  const ordinals = new Map();
+  for (const event of ordered) {
+    const mbid = mbids.get(event.track_ref_id);
+    const source = event.provenance?.external_ref;
+    if (!isUuid(mbid) || source?.system !== "listenbrainz" || source.entity_type !== "listenbrainz.listen" ||
+        !Object.hasOwn(event.extensions ?? {}, "listenbrainz.recording_msid")) continue;
+    const msid = event.extensions["listenbrainz.recording_msid"];
+    if (msid !== null && !isUuid(msid)) continue;
+    const tuple = [event.occurred_at, `musicbrainz:${mbid}`, event.played_ms ?? "unknown"].join("\0");
+    const ordinal = (ordinals.get(tuple) ?? 0) + 1;
+    ordinals.set(tuple, ordinal);
+    const fingerprint = hashParts("listenbrainz-listen-v1", event.subject_id, tuple, ordinal);
+    yield { id: uuidV5(fingerprint, LISTENBRAINZ_EVENT_NAMESPACE), event, msid };
+  }
 }
 
 function trackIdentity(row) {
@@ -332,10 +369,7 @@ function trackIdentity(row) {
   }
   if (row.recordingMsid) {
     return {
-      trackRefId: uuidV5(
-        row.recordingMsid,
-        LISTENBRAINZ_MSID_TRACK_NAMESPACE,
-      ),
+      trackRefId: listenBrainzMsidTrackRefId(row.recordingMsid),
       identityStatus: "provisional",
       externalRefs: [
         {
@@ -455,6 +489,9 @@ export function projectListenBrainzHistory({
       ingested_at: normalizedCapturedAt,
       interaction_mode: "unknown",
       ...(row.playedMs !== undefined ? { played_ms: row.playedMs } : {}),
+      // A shared MusicBrainz recording can have several source MSIDs. Keep the
+      // one this listen actually supplied, including an explicitly absent ID.
+      ...(row.recordingMbid ? { extensions: { "listenbrainz.recording_msid": row.recordingMsid } } : {}),
       context: { context_type: "unknown" },
       provenance: {
         source_kind: "import",
@@ -479,6 +516,8 @@ export function projectListenBrainzHistory({
       latestOccurredAt === null ? null : Date.parse(latestOccurredAt),
     track_refs: [...trackRefs.values()],
     listening_events: listeningEvents,
+    // Ephemeral file order is needed only to identify old same-second occurrences.
+    ...(rows.some(row => row.recordingMbid) ? { listenbrainz_source_order: rows.map(row => row.sourceIndex) } : {}),
     import_batch: {
       import_batch_id: importBatchId,
       subject_id: normalizedSubjectId,

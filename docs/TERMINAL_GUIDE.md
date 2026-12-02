@@ -560,6 +560,12 @@ ListenBrainz documents `listened_at` as playback start time and `duration_played
 Listens without `duration_played` still support play-count and recency evidence but do not add invented minutes to the listening-time total.
 
 Only the read-only `track_metadata.mbid_mapping.recording_mbid` returned by the ListenBrainz server is treated as a resolved MusicBrainz recording.
+When a later export resolves the same ListenBrainz recording MSID, Moondog counts matching listens once in either import order.
+It matches the exact start time and played duration, keeps repeated listens, and uses the resolved recording for the profile.
+Older versions sometimes kept only one ListenBrainz source ID for several listens mapped to the same MusicBrainz recording.
+If those imports still count an overlap twice, import the original mapped JSON file again.
+Moondog checks its saved fingerprint and uses each source row to identify the matching listen.
+The preview shows how many overlapping plays the correction would remove.
 Client-submitted MBIDs inside `additional_info` remain unvalidated source context and are not promoted into Moondog's canonical track identity.
 
 The accepted envelope and identity boundary follow ListenBrainz's official [JSON documentation](https://github.com/metabrainz/listenbrainz-server/blob/master/docs/users/json.rst) and [GET-listens API](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html#get-1-user-user-name-listens).

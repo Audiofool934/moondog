@@ -61,7 +61,8 @@ const maximumPackedBytes = 2_600_000;
 // Named NetEase requests resolve recordings before handing off playback.
 // Follow-up turns retain playback outcomes and the accepted recording credits.
 // Library drafts keep their selected playlist or folder across clients.
-const maximumUnpackedBytes = 5_500_000;
+// ListenBrainz imports preserve occurrence identity and reconcile verified older records.
+const maximumUnpackedBytes = 5_517_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

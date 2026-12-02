@@ -91,8 +91,8 @@ function previewImpact(preview, locale) {
   }
   if (impact.state !== "exact") return [labels.previewUnavailable];
 
-  const { insertedEvents, duplicateEvents, supersededEvents, mirroredEvents, insertedProfileEvidence, effectiveEventDelta } = impact;
-  const changed = [insertedEvents, supersededEvents, mirroredEvents, insertedProfileEvidence, effectiveEventDelta].some(value => value !== 0);
+  const { insertedEvents, duplicateEvents, supersededEvents, mirroredEvents, insertedProfileEvidence, effectiveEventDelta, upgradedRecordingEvents = 0 } = impact;
+  const changed = [insertedEvents, supersededEvents, mirroredEvents, insertedProfileEvidence, effectiveEventDelta, upgradedRecordingEvents].some(value => value !== 0);
   const prior = impact.alreadyImported && (changed ? labels.repeatChanged : labels.repeatSame);
   const hasPlays = preview.listeningEvents > 0 || insertedEvents > 0 || duplicateEvents > 0;
   const delta = Number.isSafeInteger(effectiveEventDelta)
@@ -100,6 +100,7 @@ function previewImpact(preview, locale) {
   const summary = [delta, hasPlays && count(labels.inserted, insertedEvents), hasPlays && count(labels.duplicates, duplicateEvents)].filter(Boolean).join(" · ");
   const details = [supersededEvents > 0 && count(labels.reconciled, supersededEvents),
     mirroredEvents > 0 && count(labels.mirrored, mirroredEvents),
+    upgradedRecordingEvents > 0 && count(labels.recordingMatches, upgradedRecordingEvents),
     (insertedProfileEvidence > 0 || preview.profileEvidence > 0 || preview.library) && count(labels.collectionAdded, insertedProfileEvidence)].filter(Boolean).join(" · ");
   const after = listeningDates(impact.after);
   let dates;
@@ -235,8 +236,8 @@ export class HistoryImportView {
         tr("Your latest plays, up to 50. Spotify doesn't say how long you listened here. A history ZIP can add the older ones later.")];
       case "apple-library": return [tr("Apple Music library"),
         tr("Your library with loves, ratings, play counts and when you last played each song. It doesn't list every play.")];
-      case "listenbrainz": return [tr("ListenBrainz history"),
-        tr("Your saved listens. Some don't say how long you listened, so they count as plays without minutes.")];
+      case "listenbrainz": return [tr("ListenBrainz history"), preview.eventsWithPlayedMs < preview.listeningEvents
+        ? tr("Your saved listens. Some don't say how long you listened, so they count as plays without minutes.") : ""];
       case "spotify-extended": return [tr("Spotify Extended Streaming History"),
         tr("Every play in this file, with how long you listened and how each song started and ended.")];
       case "spotify-account": return [tr("Spotify Account Data"),

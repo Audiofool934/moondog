@@ -201,6 +201,7 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
     throw error;
   }
   const extended = bundle.import_batch.data_scope === "lifetime_extended_streaming_history";
+  const eventsWithPlayedMs = bundle.listening_events.filter(event => Number.isSafeInteger(event.played_ms)).length;
   return {
     provider,
     bundle,
@@ -214,10 +215,11 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
       tracks: bundle.track_refs.length,
       earliestListeningAt: bundle.import_batch.earliest_occurred_at,
       latestListeningAt: bundle.import_batch.latest_occurred_at,
-      eventsWithPlayedMs: bundle.listening_events.filter((event) => Number.isSafeInteger(event.played_ms)).length,
+      eventsWithPlayedMs,
       profileEvidence: bundle.profile_evidence?.length ?? 0,
       scopeNote: provider === "listenbrainz"
-        ? "Your saved listens. Some don't say how long you listened, so they count as plays without minutes."
+        ? (eventsWithPlayedMs < bundle.listening_events.length
+          ? "Your saved listens. Some don't say how long you listened, so they count as plays without minutes." : "")
         : extended
           ? "Every play in this file, with how long you listened and how each song started and ended."
           : "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.",

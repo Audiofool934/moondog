@@ -6,6 +6,9 @@ import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
 import { CURSOR_MARKER, renderFakeCursor, visibleWidth } from "@earendil-works/pi-tui";
 
+import { LOCALES, screenTranslator } from "../../src/i18n/index.mjs";
+import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
+import { formatImportReceipt } from "../../src/surfaces/cli/format-output.mjs";
 import { prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
 import { createMoondogTheme } from "../../src/surfaces/cli/brand-theme.mjs";
 import { HistoryImportView } from "../../src/surfaces/cli/history-import-view.mjs";
@@ -318,4 +321,26 @@ test("short guides scroll while actions remain visible and external text cannot 
   view.handleInput("\r");
   view.handleInput("\x1b[201~");
   assert.deepEqual(actions, []);
+});
+
+
+test("a ListenBrainz recording match appears in the guided preview and receipt in every room language", () => {
+  const impact = { state: "exact", alreadyImported: true, insertedEvents: 0, duplicateEvents: 7, supersededEvents: 0,
+    mirroredEvents: 0, insertedProfileEvidence: 0, effectiveEventDelta: 0, upgradedRecordingEvents: 3 };
+  const file = { ...preview, source: "listenbrainz", listeningEvents: 7, tracks: 2, profileEvidence: 0, impact };
+  const receipt = { duplicate_events: 7, effective_event_delta: 0, upgraded_recording_events: 3 };
+  for (const locale of Object.keys(LOCALES)) {
+    const { view } = fixture({ locale, rows: 28 });
+    const labels = importHistoryStrings(locale);
+    const counts = `${labels.recordingMatches} 3`;
+    view.setState({ page: "preview", preview: file });
+    const review = screen(view, 160);
+    assert.ok(review.includes(counts) && review.includes(labels.repeatChanged), locale);
+    const result = formatImportReceipt(file, receipt, screenTranslator(locale), locale);
+    assert.ok(result.includes(counts) && result.includes(`${labels.playChange} 0`) && result.includes(`${labels.duplicates} 7`), locale);
+    view.setState({ page: "preview", preview: { ...file, impact: { ...impact, upgradedRecordingEvents: 0 } } });
+    assert.ok(screen(view, 160).includes(labels.repeatSame), locale);
+    assert.ok(!screen(view, 160).includes(labels.recordingMatches), locale);
+    assert.ok(!formatImportReceipt(file, { duplicate_events: 7 }, screenTranslator(locale), locale).includes(labels.recordingMatches), locale);
+  }
 });

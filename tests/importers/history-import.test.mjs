@@ -353,10 +353,15 @@ test("ListenBrainz preview preserves unknown actual durations and rejects raw Sp
   assert.equal(result.provider, "listenbrainz");
   assert.equal(result.preview.listeningEvents, 2);
   assert.equal(result.preview.eventsWithPlayedMs, 1);
+  assert.match(result.preview.scopeNote, /plays without minutes/u);
   assert.equal(result.preview.tracks, 2);
   const preparedFromGuide = await prepareHistoryImport({ filePath: file, provider: "other", subjectId, capturedAt });
   assert.deepEqual(preparedFromGuide.bundle, result.bundle);
   await assert.rejects(prepareHistoryImport({ filePath: file, provider: "youtube_music", subjectId, capturedAt }), /watch-history\.json array/u);
+  await writeFile(file, JSON.stringify({ listen_type: "single", payload: [
+    { listened_at: 1735725600, track_metadata: { artist_name: "Example Artist", track_name: "Measured", additional_info: { duration_played: 120 } } },
+  ] }));
+  assert.equal((await prepare(file)).preview.scopeNote, "");
   await writeFile(file, JSON.stringify([{ endTime: "2026-01-01 12:00", artistName: "Example", trackName: "Song", msPlayed: 1000 }]));
   await assert.rejects(prepare(file), { code: "history_import_json_unsupported", message: /Spotify.*original ZIP/iu });
   await assert.rejects(prepareHistoryImport({ filePath: file, provider: "spotify", subjectId, capturedAt }),

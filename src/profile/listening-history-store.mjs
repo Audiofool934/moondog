@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { resolveMoondogStateDirectory } from "../core/state-directory.mjs";
 import { isUuid } from "../core/uuid-v5.mjs";
+import { LISTENBRAINZ_HISTORY_SOURCE, legacyListenBrainzOccurrences, listenBrainzMsidTrackRefId } from "../integrations/listenbrainz/history-file.mjs";
 import { isPreviouslySkippedSpotifyHistoryMember } from "../integrations/spotify/extended-streaming-history.mjs";
 import {
   createListenerCorrection,
@@ -26,12 +27,11 @@ const attentionEvents = `e.subject_id = ?
   AND json_type(e.record_json, '$.extensions."spotify.incognito_mode"') IS NOT 'true'`;
 
 // The tables a cached projection, build input, Avoid gate or status reads, apart from the
-// suggestions ledger (listeningDataVersion). Rows are only added to the first ones: the one
-// update to a stored play, which records the play that supersedes it, is made with its row in
-// listening_event_supersessions. Imports update their batch rows, so those are read in full.
+// suggestions ledger (listeningDataVersion). Changes to a stored play also append a
+// supersession, an import batch or a repair marker. Import batch rows are read in full.
 // A new table those caches read, or a new update or delete, belongs here.
 const APPENDED_EVIDENCE_TABLES = Object.freeze([
-  "track_refs", "listening_events", "listening_event_supersessions", "listening_event_mirrors",
+  "track_refs", "listening_events", "listening_event_supersessions", "listening_event_mirrors", "listening_history_repairs",
   "spotify_profile_evidence", "taste_events",
 ]);
 const UPDATED_EVIDENCE_TABLES = Object.freeze(["import_batches", "profile_import_batches"]);
@@ -619,6 +619,7 @@ function normalizedImportBundle(value) {
   }
   const normalized = {
     ...bundle,
+    ...(bundle.sourceKey === LISTENBRAINZ_HISTORY_SOURCE ? { sourceOrder: value.listenbrainz_source_order } : {}),
     importBatch: {
       importBatchId: batch.import_batch_id.toLowerCase(),
       subjectId,
@@ -885,6 +886,163 @@ function repairEarlierMusicAppMirrors(database, maxPairs = Infinity) {
     database.exec("ROLLBACK");
     throw error;
   }
+}
+
+const uncheckedListenBrainzBatch = `b.source_key = ? AND NOT EXISTS (
+  SELECT 1 FROM listening_history_repairs WHERE repair_key = 'listenbrainz_recording_mapping:' || b.import_batch_id)`;
+const listenBrainzMsid = `CASE WHEN json_type(e.record_json, '$.extensions."listenbrainz.recording_msid"') IS NOT NULL
+  THEN json_extract(e.record_json, '$.extensions."listenbrainz.recording_msid"')
+  WHEN json_type(e.record_json, '$.extensions."listenbrainz.legacy_recording_msid"') IS NOT NULL
+  THEN json_extract(e.record_json, '$.extensions."listenbrainz.legacy_recording_msid"')
+  -- A resolved TrackRef is shared by every MSID mapped to its MBID. Only use
+  -- its MSID for an old listen when each row created its own new TrackRef.
+  WHEN json_extract(t.record_json, '$.identity_status') = 'provisional' OR EXISTS (
+    SELECT 1 FROM import_batches b WHERE b.import_batch_id = json_extract(e.record_json, '$.provenance.import_batch_id')
+      AND b.subject_id = e.subject_id AND b.source_key = '${LISTENBRAINZ_HISTORY_SOURCE}' AND b.input_records = b.inserted_track_refs)
+  THEN (SELECT json_extract(value, '$.external_id') FROM json_each(t.record_json, '$.external_refs')
+    WHERE json_extract(value, '$.system') = 'listenbrainz'
+      AND json_extract(value, '$.entity_type') = 'listenbrainz.recording_msid') END`;
+const isListenBrainzEvent = `json_extract(e.record_json, '$.provenance.external_ref.system') = 'listenbrainz'
+  AND json_extract(e.record_json, '$.provenance.external_ref.entity_type') = 'listenbrainz.listen'`;
+
+function recoverListenBrainzSource(database, bundle, previous) {
+  const batch = bundle.importBatch;
+  const key = "listenbrainz_source_msids:" + batch.importBatchId;
+  if (!Array.isArray(bundle.sourceOrder)) return false;
+  if (previous && (previous.archive_sha256 !== batch.archiveSha256 || previous.archive_size_bytes !== batch.archiveSizeBytes ||
+      previous.subject_id !== batch.subjectId || previous.source_key !== bundle.sourceKey || previous.source_format !== batch.sourceFormat ||
+      previous.data_scope !== batch.dataScope || previous.input_records !== batch.inputRecords)) return false;
+  if (!database.prepare("INSERT OR IGNORE INTO listening_history_repairs (repair_key) VALUES (?)").run(key).changes || !previous) return false;
+  const record = database.prepare(`UPDATE listening_events AS e SET record_json =
+    json_set(record_json, '$.extensions."listenbrainz.legacy_recording_msid"', ?)
+    WHERE e.listening_event_id = ? AND e.subject_id = ? AND e.track_ref_id = ? AND e.occurred_at = ?
+      AND json_extract(e.record_json, '$.played_ms') IS ?
+      AND json_extract(e.record_json, '$.provenance.import_batch_id') = ? AND ${isListenBrainzEvent}
+      AND json_type(e.record_json, '$.extensions."listenbrainz.recording_msid"') IS NULL
+      AND json_type(e.record_json, '$.extensions."listenbrainz.legacy_recording_msid"') IS NULL`);
+  let restored = 0;
+  for (const { id, event, msid } of legacyListenBrainzOccurrences(bundle)) {
+    restored += record.run(msid, id, batch.subjectId, event.track_ref_id, event.occurred_at, event.played_ms ?? null, batch.importBatchId).changes;
+  }
+  if (restored) database.prepare("DELETE FROM listening_history_repairs WHERE repair_key = ?")
+    .run("listenbrainz_recording_mapping:" + batch.importBatchId);
+  return restored > 0;
+}
+
+// Earlier GET-listens imports derived a second occurrence ID when the server
+// resolved a recording. Keep both original records and count the resolved one.
+// Labels cannot establish this match. Two listens reported together stay distinct.
+function reconcileListenBrainzMappings(database, createdAt) {
+  const windows = database.prepare(`SELECT b.subject_id, MIN(b.earliest_occurred_at) AS first,
+      MAX(b.latest_occurred_at) AS last FROM import_batches b WHERE ${uncheckedListenBrainzBatch}
+      AND EXISTS (SELECT 1 FROM import_batches other WHERE other.subject_id = b.subject_id
+        AND other.source_key = b.source_key AND other.import_batch_id <> b.import_batch_id
+        AND other.latest_occurred_at >= b.earliest_occurred_at AND other.earliest_occurred_at <= b.latest_occurred_at)
+    GROUP BY b.subject_id`).all(LISTENBRAINZ_HISTORY_SOURCE);
+  const pairs = database.prepare(`WITH source AS MATERIALIZED (
+    SELECT e.listening_event_id AS id, e.occurred_at AS at, e.track_ref_id AS track,
+      json_extract(e.record_json, '$.played_ms') AS played,
+      json_extract(e.record_json, '$.provenance.import_batch_id') AS batch,
+      -- Older builds derived the listen ID from its resolved MusicBrainz ID.
+      -- New builds keep the MSID-derived listen ID even when the track is resolved.
+      (json_extract(t.record_json, '$.identity_status') = 'resolved'
+        AND json_type(e.record_json, '$.extensions."listenbrainz.recording_msid"') IS NULL) AS mapped,
+      ${listenBrainzMsid} AS msid
+    FROM listening_events e JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
+    WHERE e.subject_id = ? AND e.occurred_at BETWEEN ? AND ?
+      AND ${isListenBrainzEvent}
+  ), comparable AS (
+    SELECT at, played, msid FROM source WHERE msid IS NOT NULL GROUP BY at, played, msid
+    HAVING COUNT(DISTINCT CASE WHEN mapped THEN track END) = 1
+      AND COUNT(DISTINCT CASE WHEN NOT mapped THEN track END) = 1
+      AND COUNT(DISTINCT batch) = COUNT(DISTINCT CASE WHEN mapped THEN batch END)
+        + COUNT(DISTINCT CASE WHEN NOT mapped THEN batch END)
+  ), remaining AS (
+    SELECT s.*, ROW_NUMBER() OVER (PARTITION BY s.at, s.played, s.msid, mapped ORDER BY id) AS ordinal
+    FROM source s JOIN comparable c ON c.at = s.at AND c.played IS s.played AND c.msid = s.msid
+    WHERE NOT EXISTS (SELECT 1 FROM listening_event_supersessions WHERE superseded_event_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions WHERE superseding_event_id = s.id)
+  ) SELECT p.id AS provisional, r.id AS resolved, r.batch FROM remaining p JOIN remaining r
+    ON p.at = r.at AND p.played IS r.played AND p.msid = r.msid AND p.ordinal = r.ordinal
+    WHERE NOT p.mapped AND r.mapped
+      AND NOT (EXISTS (SELECT 1 FROM listening_event_mirrors WHERE original_event_id = p.id)
+        AND EXISTS (SELECT 1 FROM listening_event_mirrors WHERE original_event_id = r.id))`);
+  const link = database.prepare(`INSERT INTO listening_event_supersessions
+    (superseded_event_id, superseding_event_id, import_batch_id, created_at) VALUES (?, ?, ?, ?)`);
+  const record = database.prepare(`UPDATE listening_events SET record_json =
+    json_set(record_json, '$.supersedes_listening_event_id', ?) WHERE listening_event_id = ?`);
+  let linked = 0;
+  for (const window of windows) {
+    for (const pair of pairs.all(window.subject_id, window.first, window.last)) {
+      link.run(pair.provisional, pair.resolved, pair.batch, createdAt);
+      record.run(pair.provisional, pair.resolved);
+      linked += 1;
+    }
+  }
+  database.prepare(`INSERT INTO listening_history_repairs (repair_key)
+    SELECT 'listenbrainz_recording_mapping:' || b.import_batch_id FROM import_batches b
+    WHERE ${uncheckedListenBrainzBatch}`).run(LISTENBRAINZ_HISTORY_SOURCE);
+  return linked;
+}
+
+function repairEarlierListenBrainzMappings(database) {
+  const subjects = database.prepare(`SELECT DISTINCT b.subject_id FROM import_batches b WHERE ${uncheckedListenBrainzBatch}`)
+    .all(LISTENBRAINZ_HISTORY_SOURCE);
+  if (!subjects.length) return;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    reconcileListenBrainzMappings(database, new Date().toISOString());
+    for (const { subject_id } of subjects) upgradeListenBrainzRecordings(database, subject_id);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function upgradeListenBrainzRecordings(database, subjectId, bundle) {
+  const provisional = database.prepare("SELECT 1 FROM listening_events WHERE subject_id = ? AND track_ref_id = ? LIMIT 1");
+  const involved = new Map();
+  if (!bundle) {
+    const older = database.prepare(`SELECT DISTINCT ${listenBrainzMsid} AS msid, e.track_ref_id
+      FROM listening_events e JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
+      WHERE e.subject_id = ? AND json_extract(t.record_json, '$.identity_status') = 'provisional' AND ${isListenBrainzEvent}`);
+    for (const row of older.iterate(subjectId)) if (row.msid) involved.set(row.msid, row.track_ref_id);
+  }
+  const resolvedTracks = new Set();
+  for (const track of bundle?.trackRefs ?? []) {
+    if (track.identity_status === "resolved") resolvedTracks.add(track.track_ref_id);
+    const msid = track.external_refs?.find(ref => ref.system === "listenbrainz" && ref.entity_type === "listenbrainz.recording_msid")?.external_id;
+    if (msid) involved.set(msid, listenBrainzMsidTrackRefId(msid));
+  }
+  for (const event of bundle?.listeningEvents ?? []) {
+    const msid = event.extensions?.["listenbrainz.recording_msid"];
+    if (msid && !involved.has(msid)) involved.set(msid, listenBrainzMsidTrackRefId(msid));
+  }
+  for (const [msid, trackId] of involved) {
+    if (!provisional.get(subjectId, trackId)) involved.delete(msid);
+  }
+  if (!involved.size) return 0;
+  const mappings = new Map();
+  const observe = (msid, trackId) => {
+    if (involved.has(msid)) mappings.set(msid, !mappings.has(msid) || mappings.get(msid) === trackId ? trackId : null);
+  };
+  for (const event of bundle?.listeningEvents ?? []) {
+    if (resolvedTracks.has(event.track_ref_id)) observe(event.extensions?.["listenbrainz.recording_msid"], event.track_ref_id);
+  }
+  const known = database.prepare(`SELECT DISTINCT ${listenBrainzMsid} AS msid, e.track_ref_id
+    FROM listening_events e JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
+    WHERE e.subject_id = ? AND json_extract(t.record_json, '$.identity_status') = 'resolved' AND ${isListenBrainzEvent}`);
+  for (const row of known.iterate(subjectId)) observe(row.msid, row.track_ref_id);
+  const upgrade = database.prepare(`UPDATE listening_events AS e SET track_ref_id = ?,
+      record_json = json_set(record_json, '$.track_ref_id', ?, '$.extensions."listenbrainz.recording_msid"', ?)
+    WHERE e.subject_id = ? AND e.track_ref_id = ? AND e.track_ref_revision = 1 AND ${isListenBrainzEvent}
+      AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions WHERE superseded_event_id = e.listening_event_id)`);
+  let upgraded = 0;
+  for (const [msid, trackId] of mappings) {
+    if (trackId) upgraded += upgrade.run(trackId, trackId, msid, subjectId, involved.get(msid)).changes;
+  }
+  return upgraded;
 }
 
 function preserveExtendedHistoryMatches(bundle, retainedMatch) {
@@ -1535,6 +1693,7 @@ export class ListeningHistoryStore {
     let insertedTracks = 0;
     let insertedEvents = 0;
     let supersededEvents = 0;
+    let upgradedListens = 0;
     let insertedProfileEvidence = 0;
     let profileAlreadyImported = bundle.profileImport === undefined;
     this.localSubjectId({ preferredSubjectId: batch.subjectId });
@@ -1716,6 +1875,11 @@ export class ListeningHistoryStore {
         );
       }
     }
+    if (bundle.sourceKey === LISTENBRAINZ_HISTORY_SOURCE) {
+      const restored = recoverListenBrainzSource(this.#database, bundle, previousBatch);
+      if (restored || !previousBatch) upgradedListens = upgradeListenBrainzRecordings(this.#database, batch.subjectId, bundle);
+      supersededEvents += reconcileListenBrainzMappings(this.#database, importedAt);
+    }
     const mirroredEvents = reconcileScrobbleMirrors(
       this.#database, batch.subjectId, batch.earliestOccurredAt, batch.latestOccurredAt, batch.importedAt,
       { maxPairs: this.#maxMirrorPairs },
@@ -1734,6 +1898,7 @@ export class ListeningHistoryStore {
       duplicate_events: batch.inputRecords - insertedEvents,
       inserted_track_refs: insertedTracks,
       superseded_events: supersededEvents,
+      ...(upgradedListens ? { upgraded_recording_events: upgradedListens } : {}),
       ...(mirroredEvents ? { mirrored_events: mirroredEvents } : {}),
       effective_event_delta: insertedEvents - supersededEvents - mirroredEvents,
       cursor_after_ms: this.sourceCursor(bundle.sourceKey),
@@ -1760,7 +1925,7 @@ export class ListeningHistoryStore {
           }
         : {}),
       profile_effects:
-        insertedEvents > 0 || supersededEvents > 0 || insertedProfileEvidence > 0
+        insertedEvents > 0 || supersededEvents > 0 || insertedProfileEvidence > 0 || upgradedListens > 0
           ? "updated"
           : "unchanged",
     };
@@ -2971,6 +3136,7 @@ async function initializeListeningHistoryDatabase(
   database.exec(schema);
   if (!recordsGaps) recordEarlierRecentSyncGaps(database);
   repairEarlierMusicAppMirrors(database);
+  repairEarlierListenBrainzMappings(database);
   recordEarlierImportReceipts(database);
   if (currentVersion < LISTENING_HISTORY_SCHEMA_VERSION) {
     database.exec(
@@ -3157,6 +3323,7 @@ async function comparePreparedListening({ bundle, libraryBundle, subjectId, quic
     // A legacy database can still need the same one-shot repair as the normal
     // writer. Apply it only to the snapshot before predicting its receipt.
     repairEarlierMusicAppMirrors(database, comparisonPairLimit);
+    repairEarlierListenBrainzMappings(database);
     const store = new ListeningHistoryStore(database, { maxMirrorPairs: comparisonPairLimit });
     const receipt = quick
       ? store.ingestSpotifyQuick({ recentBundle: bundle, libraryBundle, subjectId })
@@ -3167,6 +3334,7 @@ async function comparePreparedListening({ bundle, libraryBundle, subjectId, quic
       newListeningDays: listeningDays.all(subjectId).filter(row => !priorDays.has(row.day)).length,
       insertedEvents: receipt.inserted_events,
       duplicateEvents: receipt.duplicate_events,
+      ...(receipt.upgraded_recording_events ? { upgradedRecordingEvents: receipt.upgraded_recording_events } : {}),
       supersededEvents: receipt.superseded_events ?? 0,
       mirroredEvents: receipt.mirrored_events ?? 0,
       effectiveEventDelta: receipt.effective_event_delta,

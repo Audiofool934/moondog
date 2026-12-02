@@ -2340,7 +2340,7 @@ export async function runMoondogTui({
         preview.kind === "library" ? tr("## Your Apple Music library is in") : preview.kind === "collection" ? tr("## Your collection is in")
           : preview.library ? tr("## Your Spotify is in") : tr("## Your history is in"),
         [view?.previewSource(preview)[0] ?? preview.sourceLabel, preview.fileName].filter(Boolean).join(" · "),
-        formatImportReceipt(preview, receipt, tr),
+        formatImportReceipt(preview, receipt, tr, application.locale),
         tr("Everything from before is still here, including your choices. `/import` adds another source any time."),
       ].join("\n\n"));
       setImportPage("working", { message: tr("Saved. Reading it...") });

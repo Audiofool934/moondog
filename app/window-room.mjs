@@ -1134,7 +1134,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       writingImport = null;
       if (closed) return;
       const tr = screenTranslator(base.locale);
-      const summary = formatImportReceipt(preview, receipt, tr);
+      const summary = formatImportReceipt(preview, receipt, tr, base.locale);
       let report = null;
       try {
         await priorBuild;

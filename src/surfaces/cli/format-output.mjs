@@ -1,4 +1,5 @@
-import { N_, screenTranslator } from "../../i18n/index.mjs";
+import { N_, intlLocale, screenTranslator } from "../../i18n/index.mjs";
+import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { recentListeningPeriod } from "./taste-period.mjs";
 import { importSourcePage, utcDay } from "../import-source-history.mjs";
 
@@ -14,7 +15,7 @@ function words(value) {
   return String(value ?? "unknown").replaceAll("_", " ");
 }
 
-function importChanges(preview, receipt, tr) {
+function importChanges(preview, receipt, tr, locale) {
   if (preview.kind === "library") {
     if (receipt.already_imported) return tr("You've imported this library before, so nothing changed.");
     return tr.n(receipt.library_tracks ?? preview.tracks,
@@ -23,11 +24,12 @@ function importChanges(preview, receipt, tr) {
   }
   const inserted = receipt.inserted_events ?? 0;
   const duplicates = receipt.duplicate_events ?? 0;
+  const upgraded = receipt.upgraded_recording_events ?? 0;
   const superseded = receipt.superseded_events ?? 0;
   const mirrored = receipt.mirrored_events ?? 0;
   const evidence = receipt.inserted_profile_evidence ?? 0;
   const counts = [];
-  if (!inserted && !superseded && !mirrored && !evidence) counts.push(tr("Already up to date. There was nothing new in this one."));
+  if (!inserted && !superseded && !mirrored && !evidence && !upgraded) counts.push(tr("Already up to date. There was nothing new in this one."));
   if (superseded || mirrored) {
     const delta = receipt.effective_event_delta ?? inserted - superseded - mirrored;
     if (inserted) counts.push(tr.n(inserted, "Saved {count} new listening record.", "Saved {count} new listening records."));
@@ -37,12 +39,19 @@ function importChanges(preview, receipt, tr) {
   } else if (inserted) {
     counts.push(tr.n(inserted, "{count} new play.", "{count} new plays."));
   }
-  if (duplicates) counts.push(tr.n(duplicates, "Skipped {count} duplicate record.", "Skipped {count} duplicate records."));
+  if (duplicates && !upgraded) counts.push(tr.n(duplicates, "Skipped {count} duplicate record.", "Skipped {count} duplicate records."));
   if (evidence) {
     const items = preview.library
       ? tr.n(evidence, "{count} saved song, album, follow, playlist entry, or Spotify top pick.", "{count} saved songs, albums, follows, playlist entries, and Spotify top picks.")
       : tr.n(evidence, "{count} saved song, follow, or playlist entry.", "{count} saved songs, follows, or playlist entries.");
     counts.push(counts.length ? tr("Also {items}", { items }) : items);
+  }
+  if (upgraded) {
+    const labels = importHistoryStrings(locale);
+    const numbers = new Intl.NumberFormat(intlLocale(locale));
+    counts.push([!inserted && !superseded && !mirrored && `${labels.playChange} ${numbers.format(0)}`,
+      duplicates && `${labels.duplicates} ${numbers.format(duplicates)}`,
+      `${labels.recordingMatches} ${numbers.format(upgraded)}`].filter(Boolean).join(" · "));
   }
   const paragraphs = [counts.join(" ")];
   if (superseded) paragraphs.push(tr.n(superseded, "Reconciled {count} overlapping record, keeping the more detailed listening evidence.",
@@ -53,7 +62,7 @@ function importChanges(preview, receipt, tr) {
 }
 
 /** The result of one confirmed import, in the listener's language. The caller supplies its own heading. */
-export function formatImportReceipt(preview, receipt, tr = screenTranslator("en")) {
+export function formatImportReceipt(preview, receipt, tr = screenTranslator("en"), locale = tr.locale) {
   const dates = [];
   if (preview.kind !== "library" && preview.kind !== "collection") {
     const { earliest_occurred_at = preview.earliestListeningAt, latest_occurred_at = preview.latestListeningAt } = receipt;
@@ -66,7 +75,7 @@ export function formatImportReceipt(preview, receipt, tr = screenTranslator("en"
   if (original) dates.push(tr("First import recorded on {date} (UTC).", { date: original }));
   if (imported && imported !== original) dates.push(receipt.already_imported
     ? tr("Checked on {date} (UTC).", { date: imported }) : tr("Imported on {date} (UTC).", { date: imported }));
-  return [importChanges(preview, receipt, tr), dates.join(" ")].filter(Boolean).join("\n\n");
+  return [importChanges(preview, receipt, tr, locale), dates.join(" ")].filter(Boolean).join("\n\n");
 }
 
 function formatSource(source, tr) {
