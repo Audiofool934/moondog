@@ -5,6 +5,8 @@ import { appleMusicSongId } from "../src/integrations/apple-music/song-id.mjs";
 
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const windowTrack = ({ id: _id, ...track }) => track;
+const startStopped = () => Object.assign(new Error("Playback was stopped before a recording started."),
+  { name: "AbortError", code: "apple_music_playback_stopped" });
 
 export function createWindowPreviewPlayer(port) {
   const listeners = new Set();
@@ -13,6 +15,7 @@ export function createWindowPreviewPlayer(port) {
   let nextAppend = 0;
   let sequence = 0;
   let queueId = null;
+  let pendingStart = null;
   let active = false;
   // Whether the queue sent last holds Apple Music songs, rather than only tracks Moondog made.
   let catalog = false;
@@ -48,6 +51,7 @@ export function createWindowPreviewPlayer(port) {
     if (!source.generated && typeof source.onFullSongOutcome === "function") outcomeAt.set(position, source.onFullSongOutcome);
   };
   const beginQueue = () => {
+    pendingStart?.cancel(startStopped());
     outcomeAt.clear();
     queueId = ++sequence;
     active = true;
@@ -90,6 +94,56 @@ export function createWindowPreviewPlayer(port) {
     }
     return result;
   }
+  // Wait only for the first audible recording in this submitted queue. Later tracks keep their
+  // original positions, including duplicate recordings and rows removed while the first loads.
+  function waitForStart(rows, signal) {
+    const id = queueId;
+    const promise = Promise.withResolvers();
+    const failed = new Set();
+    const removed = new Set();
+    let current = 0;
+    let received = false;
+    const dispose = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      pendingStart = null;
+    };
+    const finish = (state, startedAs) => {
+      const hasCurrent = current < rows.length && !failed.has(current) && !removed.has(current);
+      const receipt = { started: state === "playing" && hasCurrent ? rows[current] : null,
+        queued: state !== "stopped" && hasCurrent && received ? rows.filter((_, i) => i > current && !removed.has(i) && !failed.has(i)) : [],
+        failed: rows.filter((_, i) => failed.has(i)) };
+      if (receipt.started && ["full_song", "preview", "made"].includes(startedAs)) receipt.startedAs = startedAs;
+      if (state === "pending" && hasCurrent) receipt.pending = rows[current];
+      dispose();
+      promise.resolve(receipt);
+    };
+    const cancel = reason => { dispose(); promise.reject(reason); };
+    const abort = () => { if (queueId === id) stop(signal.reason); };
+    const timer = setTimeout(() => finish("pending"), 5000);
+    signal?.addEventListener("abort", abort, { once: true });
+    pendingStart = {
+      cancel,
+      observe(event) {
+        if (event.type === "stopped") {
+          if (failed.has(current)) finish("stopped");
+          else cancel(startStopped());
+          return;
+        }
+        const i = event.position - 1;
+        if (!Number.isInteger(i) || i < 0) return;
+        // If the first song heard is a later append, none of these original rows is still queued.
+        if (i >= rows.length) { if (event.type === "playing") finish("stopped"); return; }
+        received = true;
+        if (event.type === "removed") { removed.add(i); return; }
+        if (event.type === "failed") { failed.add(i); current = i; return; }
+        if (event.type === "loading" || event.type === "paused" || event.type === "playing") current = i;
+        if (event.type === "playing" && !removed.has(i)) { failed.delete(i); finish("playing", event.startedAs); }
+      },
+    };
+    return promise.promise;
+  }
+
   const receive = ({ data }) => {
     if (data?.type === "preview-appended") {
       const pending = pendingAppends.get(data.request);
@@ -117,6 +171,7 @@ export function createWindowPreviewPlayer(port) {
       catch { /* Recording an outcome must not interrupt the next song. */ }
       return;
     }
+    if (event && ["queue", "loading", "playing", "paused", "failed", "removed", "stopped"].includes(event.type)) pendingStart?.observe(event);
     if (event?.type === "removed" || event?.type === "failed") outcomeAt.delete(event.position);
     // A song taken out of Up next changes only what the room reads as queued; the stream hears nothing of it.
     if (event?.type === "removed") { now.observe(event); return; }
@@ -128,8 +183,9 @@ export function createWindowPreviewPlayer(port) {
   };
   port.on("message", receive);
 
-  const stop = () => {
+  const stop = (reason = startStopped()) => {
     if (!active || closed) return false;
+    pendingStart?.cancel(reason);
     port.postMessage({ type: "preview-control", action: "stop", id: queueId });
     // Ignore events already in transit from the queue that was just stopped.
     queueId = null;
@@ -177,40 +233,42 @@ export function createWindowPreviewPlayer(port) {
     }
   }
 
+  function playQueue(items, { album, confirmStart = false, signal } = {}) {
+    if (confirmStart && signal?.aborted) return Promise.reject(signal.reason);
+    if (closed || !items.length) return confirmStart ? Promise.resolve({ started: null, queued: [], failed: [] }) : [];
+    const rows = items.map(item => item.source);
+    const songs = items.map(item => item.song);
+    beginQueue();
+    items.forEach((item, index) => rememberOutcome(item.source, index + 1));
+    catalog = songs.some(track => !track.generated);
+    now.queued(songs);
+    const receipt = confirmStart ? waitForStart(rows, signal) : rows;
+    try {
+      port.postMessage({ type: "preview", id: queueId, tracks: songs.map(windowTrack), album: album?.title ? {
+        title: String(album.title), artist_credit: String(album.artist_credit ?? ""),
+        catalog_url: https(album.catalog_url, "music.apple.com"), artwork_url: album.artwork_url,
+      } : null });
+    } catch (error) {
+      queueId = null;
+      active = false;
+      outcomeAt.clear();
+      now.clear();
+      if (!confirmStart) throw error;
+      pendingStart?.cancel(error);
+    }
+    return receipt;
+  }
   return {
     supportsFullSongOutcomes: true,
-    play(tracks, { album } = {}) {
-      if (closed) return [];
-      const accepted = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) }))
+    play(tracks, options) {
+      const items = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) }))
         .filter(item => item.song && !item.song.generated).slice(0, 30);
-      if (!accepted.length) return [];
-      const previews = accepted.map(item => item.song);
-      beginQueue();
-      accepted.forEach((item, index) => rememberOutcome(item.source, index + 1));
-      catalog = true;
-      now.queued(previews);
-      port.postMessage({
-        type: "preview", id: queueId, tracks: previews,
-        album: album?.title ? {
-          title: String(album.title), artist_credit: String(album.artist_credit ?? ""),
-          catalog_url: https(album.catalog_url, "music.apple.com"), artwork_url: album.artwork_url,
-        } : null,
-      });
-      return accepted.map(item => item.source);
+      return playQueue(items, options);
     },
-    // A playlist from the listener's library: Apple Music songs and tracks Moondog made, in one queue. The
-    // window plays whole songs through MusicKit and the made tracks itself, one after another.
-    playList(tracks) {
-      if (closed) return [];
+    // A Library playlist can mix catalog recordings and tracks Moondog made.
+    playList(tracks, options) {
       const items = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) })).filter(item => item.song).slice(0, 50);
-      if (!items.length) return [];
-      beginQueue();
-      items.forEach((item, index) => rememberOutcome(item.source, index + 1));
-      const accepted = items.map(item => item.song);
-      catalog = accepted.some((track) => !track.generated);
-      now.queued(accepted);
-      port.postMessage({ type: "preview", id: queueId, tracks: accepted.map(windowTrack), album: null });
-      return items.map(item => item.source);
+      return playQueue(items, options);
     },
     // A track Moondog made on this Mac. The window asks main for it by id through moondog-media:,
     // so its path never reaches the page.

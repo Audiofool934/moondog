@@ -202,6 +202,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Stop also cancels Apple Music songs that Moondog is still looking up for playback in another conversation in the same window.
   Whole songs come from a small helper beside the app's executable (`native/music.swift`) that plays the Apple Music catalog through MusicKit, so they need an Apple Music subscription and the listener's permission, which Settings › Playback asks for once.
   Until the helper can play, the window plays previews in itself, with media keys and the system's Now Playing.
+  If a song falls back to a preview, the host reports the format that actually started.
+  A song still loading stays unconfirmed, and later songs stay in Up next.
 - NetEase Music (网易云音乐) plays through NetEase's own command line tool, for listeners in mainland China.
   Settings › Playback always lists it; until `npm install -g @music163/ncm-cli`, `brew install mpv` and `ncm-cli login` are done, its row says what is missing and unfolds the setup, whose Check again says why a check still fails.
   ncm-cli keeps its own key and sign-in, and Moondog never reads them.

@@ -57,7 +57,7 @@ async function desktop(t, { checked = true, helper = true, failCheck = false } =
     if (type === "playing" || type === "pause") audio.paused = type === "pause";
     audio.dispatchEvent(new Event(type));
   };
-  return { host, view, loads, audioSources, native, nativeCommands, media,
+  return { host, view, loads, audioSources, native, nativeCommands, media, audioElement: () => audio,
     hostCapability: canPlay => port.emit("message", { data: { type: "whole-songs", canPlay } }),
     iso: () => new Date(clock).toISOString(), exited: () => fromNative({ type: "exited" }),
     previewsOnly: async () => { canPlay = false; await view.check(); }, failPlay: () => { failedPlay = true; } };
@@ -106,8 +106,12 @@ test("a more-like-this turn sees a Library selection loading until the desktop p
     const { id } = libraryStore.savePlaylist({ name: "Night notes", entries: [{ title: track.title, artist: track.artist_credit }] });
     if (mode === "full song") { host.playGenerated(made); media("playing"); }
     if (mode === "fallback preview") failPlay();
-    const receipt = await app.playLibrary({ playlistId: id, entryId: libraryStore.playlist(id).entries[0].id, withAppleMusic: true });
-    assert.equal(receipt.playing, 1);
+    const loading = Promise.withResolvers();
+    const unsubscribe = host.subscribe(event => { if (event.type === "loading") loading.resolve(); });
+    const receipt = app.playLibrary({ playlistId: id, entryId: libraryStore.playlist(id).entries[0].id, withAppleMusic: true });
+    await loading.promise;
+    unsubscribe();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(view.state().full === true, mode === "full song");
     assert.equal(view.state().playing, false);
     // The outgoing audio element can dispatch its pause after MusicKit has begun loading the new queue.
@@ -124,6 +128,7 @@ test("a more-like-this turn sees a Library selection loading until the desktop p
     phonePlaying = true;
     if (mode === "full song") native(0, 0);
     else media("playing");
+    assert.equal((await receipt).playing, 1);
     assert.equal(view.state().playing, true);
     snapshot = await read();
     assert.equal(snapshot.active, "moondog");
@@ -208,6 +213,86 @@ test("a native play failure passes over a previewless song and keeps an ordinary
   assert.deepEqual(failed, [1, 1]);
   assert.deepEqual(audioSources, [`moondog-media://generated/${made.id}`, `moondog-media://generated/${made.id}`, preview.preview_url]);
   assert.deepEqual(outcomes, []);
+});
+
+test("a fresh desktop preview queue recovers after failures in previous queues", async t => {
+  const { host, view, media, audioElement } = await desktop(t, { helper: false });
+  const rows = [song("31"), song("32"), song("33")];
+  for (let i = 0; i < 2; i++) {
+    const single = host.play([rows[0]], { confirmStart: true });
+    media("error");
+    assert.deepEqual(await single, { started: null, queued: [], failed: [rows[0]] });
+  }
+  const oldAudio = audioElement();
+  const receipt = host.play(rows, { confirmStart: true });
+  oldAudio.paused = false;
+  oldAudio.dispatchEvent(new Event("playing"));
+  oldAudio.dispatchEvent(new Event("error"));
+  assert.equal(host.nowPlaying().state, "loading");
+  assert.equal(host.nowPlaying().position, 1);
+  media("error");
+  assert.equal(host.nowPlaying().position, 2);
+  assert.equal(view.state().playing, false);
+  media("playing");
+  const confirmed = await receipt;
+  assert.equal(confirmed.started, rows[1]);
+  assert.equal(confirmed.startedAs, "preview");
+  assert.equal(confirmed.failed[0], rows[0]);
+  assert.equal(confirmed.queued[0], rows[2]);
+  view.next();
+  media("playing");
+  assert.equal(host.nowPlaying().position, 3);
+  assert.equal(view.state().playing, true);
+});
+
+test("only a matching MusicKit playing report confirms the desktop recording", async t => {
+  const { host, view, native } = await desktop(t);
+  const rows = [song("41"), song("42")];
+  const receipt = host.play(rows, { confirmStart: true });
+  native(0, 0, "playing", { id: "999" });
+  assert.equal(host.nowPlaying().state, "loading");
+  native(0, 0, "paused");
+  view.toggle();
+  native(0, 0, "paused");
+  assert.equal(view.state().playing, false);
+  native(1, 0, "playing");
+  assert.deepEqual(await receipt, { started: rows[1], startedAs: "full_song", queued: [], failed: [] });
+});
+
+test("native song fallback and a helper exit before the first song preserve the actual playback mode", async t => {
+  const { host, view, exited, native, nativeCommands, media, failPlay, audioSources } = await desktop(t);
+  const rows = [song("51"), song("52")];
+  const first = host.play(rows, { confirmStart: true });
+  exited();
+  assert.equal(host.wholeSongs(), false);
+  assert.equal(view.state().playing, false);
+  assert.equal(audioSources.at(-1), rows[0].preview_url);
+  assert.equal(nativeCommands.at(-1), "play");
+  media("playing");
+  assert.deepEqual(await first, { started: rows[0], startedAs: "preview", queued: [rows[1]], failed: [] });
+
+  await view.check();
+  const full = host.play(rows, { confirmStart: true });
+  native(0, 0);
+  assert.equal((await full).startedAs, "full_song");
+  exited();
+  assert.equal(host.wholeSongs(), false);
+  assert.equal(view.state(), null);
+  assert.equal(nativeCommands.at(-1), "play");
+
+  await view.check();
+  failPlay();
+  const fallback = host.play(rows, { confirmStart: true });
+  await Promise.resolve();
+  media("playing");
+  assert.equal(host.wholeSongs(), true);
+  assert.equal((await fallback).startedAs, "preview");
+  exited();
+  assert.equal(host.wholeSongs(), false);
+  assert.equal(view.state().playing, true);
+  const mix = host.playList([made, ...rows], { confirmStart: true });
+  media("playing");
+  assert.deepEqual(await mix, { started: made, startedAs: "made", queued: rows, failed: [] });
 });
 
 test("the desktop attributes full-song progress across matching titles, repeated IDs, and mixed appends", async t => {

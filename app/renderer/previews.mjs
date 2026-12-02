@@ -65,8 +65,7 @@ function sampleHearing(play, message, at) {
 }
 
 export function createPreviews({ send, onChange }) {
-  const audio = new Audio();
-  audio.preload = "auto";
+  let audio = new Audio();
   let audioPlaying = false;
   const session = "mediaSession" in navigator ? navigator.mediaSession : null;
   let queue = [];
@@ -154,7 +153,9 @@ export function createPreviews({ send, onChange }) {
   const report = (type) => {
     const track = current();
     if (id === null || !track) return;
-    send({ type: "preview-event", id, event: { type, track: track.generated ? { title: track.title, artist_credit: "", generated: true, id: track.generated_id }
+    send({ type: "preview-event", id, event: { type,
+      ...(type === "playing" ? { startedAs: track.generated ? "made" : mode === "full" ? "full_song" : "preview" } : {}),
+      track: track.generated ? { title: track.title, artist_credit: "", generated: true, id: track.generated_id }
       : { title: track.title, artist_credit: track.artist_credit, catalog_url: track.catalog_url }, position: index + 1, count: queue.length } });
   };
   const describe = () => {
@@ -162,7 +163,7 @@ export function createPreviews({ send, onChange }) {
     if (session && track) {
       session.metadata = new MediaMetadata({ title: track.title, artist: track.generated ? "Moondog" : track.artist_credit,
         artwork: track.image && !track.generated ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
-      session.playbackState = audio.paused ? "paused" : "playing";
+      session.playbackState = audioPlaying && !audio.paused ? "playing" : "paused";
     }
     onChange();
   };
@@ -174,6 +175,13 @@ export function createPreviews({ send, onChange }) {
       report("failed");
       return following(index) < queue.length ? playAt(following(index)) : stop();
     }
+    // Events already queued by the previous file belong to its occurrence, even if the same
+    // URL is requested again. Give the next file its own element before retiring the old one.
+    const previous = audio;
+    audio = new Audio();
+    audio.preload = "auto";
+    observeAudio(audio);
+    if (previous.src) { previous.pause(); previous.removeAttribute("src"); previous.load(); }
     audio.src = current().preview_url;
     report("loading");
     void audio.play().catch(() => {});
@@ -220,7 +228,10 @@ export function createPreviews({ send, onChange }) {
       report("loading");
       // A helper that can't play this run stops whatever it began and hands the run to the previews.
       void bridge({ type: "play", ids: queue.slice(run.start, run.end).map(each => each.catalog_id), start: 0, token })
-        .then(answer => { if (answer?.error) fallBack(token); }, () => fallBack(token));
+        .then(answer => {
+          if (answer?.error === "helperExited" && full.token === token) helperExited();
+          else if (answer?.error) fallBack(token);
+        }, () => fallBack(token));
       onChange();
       return;
     }
@@ -250,43 +261,58 @@ export function createPreviews({ send, onChange }) {
     onChange();
   };
 
-  // An event from the outgoing preview can arrive after MusicKit takes over.
-  const onAudio = (type, handler) => audio.addEventListener(type, () => {
-    if (mode === "preview" && current()) handler();
-  });
-  const reportAudio = state => {
-    audioPlaying = state === "playing";
-    if (audioPlaying) failures = 0;
-    report(state);
-    describe();
-  };
-  onAudio("playing", () => { if (!audio.paused) reportAudio("playing"); });
-  onAudio("waiting", () => { if (!audio.paused) reportAudio("loading"); });
-  onAudio("pause", () => { if (audio.paused && !audio.ended) reportAudio("paused"); });
-  audio.addEventListener("timeupdate", onChange);
-  // A made track that played to its end is reported as finished, for the loop back from listening.
-  onAudio("ended", () => {
-    if (current()?.generated) report("finished");
-    return following(index) < queue.length ? playAt(following(index)) : stop();
-  });
-  onAudio("error", () => {
-    report("failed");
-    // A preview that won't load is skipped; three in a row end the queue.
-    if (++failures < 3 && following(index) < queue.length) playAt(following(index));
-    else stop();
-  });
-  // The helper reports its player; the core hears it as it hears previews. A report about another
-  // queue (one stopped or replaced while it loaded) is not this one's.
+  function observeAudio(element) {
+    const on = (type, handler) => element.addEventListener(type, () => {
+      if (element === audio && mode === "preview" && current()) handler();
+    });
+    const reportAudio = state => {
+      audioPlaying = state === "playing";
+      if (audioPlaying) failures = 0;
+      report(state);
+      describe();
+    };
+    on("playing", () => { if (!element.paused) reportAudio("playing"); });
+    on("waiting", () => { if (!element.paused) reportAudio("loading"); });
+    on("pause", () => { if (element.paused && !element.ended) reportAudio("paused"); });
+    on("timeupdate", onChange);
+    on("ended", () => {
+      if (current()?.generated) report("finished");
+      return following(index) < queue.length ? playAt(following(index)) : stop();
+    });
+    on("error", () => {
+      report("failed");
+      // Three consecutive load failures end this queue.
+      if (++failures < 3 && following(index) < queue.length) playAt(following(index));
+      else stop();
+    });
+  }
+  function helperExited() {
+    lastCapabilityCheck++;
+    full.status = null;
+    send({ type: "whole-songs", canPlay: false });
+    if (mode !== "full" || !queue.length) { onChange(); return; }
+    if (full.started && current()?.preview_url) {
+      // Do not restart an already heard recording from its preview, or relaunch the exited
+      // helper just to stop it.
+      mode = "preview";
+      stop();
+    } else fallBack(full.token, false);
+  }
+  // Native capability also changes when the helper exits during a preview or between queues.
   window.moondogApp?.onAppleMusic?.((message) => {
+    if (message?.type === "exited") { helperExited(); return; }
     if (mode !== "full" || !queue.length) return;
-    if (message?.type === "exited") {
-      if (current()?.preview_url) { stop(); return; }
-      full.status = null;
-      send({ type: "whole-songs", canPlay: false });
-      fallBack(full.token, false);
-      return;
-    }
     if (message?.type !== "state" || message.token !== full.token) return;
+    if (["playing", "paused"].includes(message.status)) {
+      const at = run.start + message.index;
+      // The helper reports its index in the submitted catalog IDs. If it also supplies
+      // an ID, the two must agree before this native state can identify our recording.
+      if (!Number.isInteger(message.index) || at < run.start || at >= run.end ||
+          (message.song?.id && message.song.id !== queue[at]?.catalog_id)) {
+        hearing = null;
+        return;
+      }
+    }
     // A report the helper sent before a pause or resume took hold still has the old status, so for a
     // moment after the listener's own press the window keeps what they chose.
     const held = full.hold && Date.now() < full.hold.until && ["playing", "paused"].includes(message.status) && message.status !== full.hold.status;
@@ -301,7 +327,7 @@ export function createPreviews({ send, onChange }) {
     const key = `${message.status}|${index}`;
     if (key !== full.reported) {
       full.reported = key;
-      if (message.status === "playing") { full.started = true; report("playing"); }
+      if (message.status === "playing") { full.started = true; failures = 0; report("playing"); }
       else if (message.status === "paused") report("paused");
       // Stopped after it started is the end of the queue.
       else if (message.status === "stopped" && full.started) { afterRun(); return; }
@@ -334,6 +360,7 @@ export function createPreviews({ send, onChange }) {
         if (!tracks.length) { send({ type: "preview-event", id: message.id, event: { type: "stopped" } }); return; }
         if (queue.length) stop();
         queue = tracks;
+        failures = 0;
         id = message.id;
         index = 0;
         report("queue");
@@ -390,6 +417,8 @@ export function createPreviews({ send, onChange }) {
       if (mode === "full") {
         const playing = fullPlaying();
         void bridge({ type: playing ? "pause" : "resume" });
+        // A requested resume cannot confirm that an as-yet-unheard recording has started.
+        if (!full.started) return;
         full.hold = { status: playing ? "paused" : "playing", until: Date.now() + HOLD_MS };
         if (full.state) full.state = { ...full.state, status: playing ? "paused" : "playing", positionMs: api.state()?.progressMs ?? 0 };
         full.observedAt = Date.now();

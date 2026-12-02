@@ -147,6 +147,80 @@ test("replacing a queue ignores old events and preserves the current queue on in
   assert.equal(sent.at(-1).id, second);
 });
 
+test("a confirmed start returns original occurrences, the failed rows, and the remaining queue", async t => {
+  const { player, sent, receive } = fixture(t);
+  const rows = Array.from({ length: 4 }, () => ({ ...tracks[0] }));
+  const confirmation = player.play(rows, { confirmStart: true });
+  const id = sent.at(-1).id;
+  receive(id, { type: "failed", position: 1 });
+  receive(id, { type: "loading", position: 2 });
+  receive(id, { type: "removed", position: 3 });
+  receive(id, { type: "playing", position: 2 });
+  const result = await confirmation;
+  assert.equal(result.started, rows[1]);
+  assert.deepEqual([result.failed.length, result.queued.length], [1, 1]);
+  assert.equal(result.failed[0], rows[0]);
+  assert.equal(result.queued[0], rows[3]);
+
+  const retry = player.play(rows, { confirmStart: true });
+  const next = sent.at(-1).id;
+  for (const position of [1, 2, 3]) receive(next, { type: "failed", position });
+  receive(next, { type: "stopped", position: 3 });
+  assert.deepEqual(await retry, { started: null, queued: [], failed: rows.slice(0, 3) });
+});
+
+test("replacing or stopping an unconfirmed desktop queue leaves later playback alone", async t => {
+  const { player, sent, receive } = fixture(t);
+  const previous = new AbortController();
+  const old = player.play(tracks, { confirmStart: true, signal: previous.signal });
+  const oldId = sent.at(-1).id;
+  const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide glass" };
+  const live = player.playList([made, ...tracks], { confirmStart: true });
+  const current = sent.at(-1).id;
+  await assert.rejects(old, { name: "AbortError", code: "apple_music_playback_stopped" });
+  previous.abort();
+  receive(oldId, { type: "playing", position: 2 });
+  receive(oldId, { type: "stopped", position: 1 });
+  assert.equal(player.nowPlaying().state, "loading");
+  assert.equal(sent.length, 2);
+  receive(current, { type: "playing", position: 1 });
+  const result = await live;
+  assert.equal(result.started, made);
+  assert.equal(result.queued[0], tracks[0]);
+
+  const interrupt = new AbortController();
+  const cancelled = player.play(tracks, { confirmStart: true, signal: interrupt.signal });
+  const interruptedId = sent.at(-1).id;
+  interrupt.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  assert.deepEqual(sent.at(-1), { type: "preview-control", action: "stop", id: interruptedId });
+  receive(interruptedId, { type: "playing", position: 1 });
+  assert.equal(player.nowPlaying(), null);
+  const closed = player.play(tracks, { confirmStart: true });
+  player.close();
+  await assert.rejects(closed, { code: "apple_music_playback_stopped" });
+});
+
+test("a bounded desktop check reports which recording is pending without stopping its queue", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { player, sent, receive } = fixture(t);
+  const rows = ["Earlier", "Loading", "Later"].map(title => ({ ...tracks[0], title }));
+  const controller = new AbortController();
+  const confirmation = player.play(rows, { confirmStart: true, signal: controller.signal });
+  const id = sent.at(-1).id;
+  receive(id, { type: "failed", position: 1 });
+  receive(id, { type: "loading", position: 2 });
+  t.mock.timers.tick(5000);
+  assert.deepEqual(await confirmation, { started: null, pending: rows[1], queued: [rows[2]], failed: [rows[0]] });
+  controller.abort();
+  assert.equal(sent.at(-1).type, "preview");
+  receive(id, { type: "playing", position: 2 });
+  assert.equal(player.nowPlaying().state, "playing");
+  const unread = player.play(rows, { confirmStart: true });
+  t.mock.timers.tick(5000);
+  assert.deepEqual(await unread, { started: null, pending: rows[0], queued: [], failed: [] });
+});
+
 test("a confirmed batch keeps its place before a Library row added while its reply was in transit", async (t) => {
   const { player, port, sent } = fixture(t);
   player.play(tracks);
