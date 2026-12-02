@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { collectionCoverage } from "./music-providers.mjs";
 
+import { importHistoryStrings } from "../i18n/import-history.mjs";
+import { SPOTIFY_EXTENDED_HISTORY_SCOPE } from "../integrations/spotify/extended-streaming-history.mjs";
 import { readSpotifyHistoryArchive } from "../integrations/spotify/history-archive.mjs";
 import { openEphemeralListeningHistoryStore } from "./listening-history-store.mjs";
 
@@ -331,6 +333,7 @@ async function ingestSpotifyArchiveSet({
   store,
   capturedAt,
   historyArchiveImporter,
+  persistent = false,
 }) {
   const archiveHashes = new Set();
   const receipts = [];
@@ -340,6 +343,9 @@ async function ingestSpotifyArchiveSet({
       subjectId,
       capturedAt,
     });
+    if (persistent && bundle.import_batch.data_scope === SPOTIFY_EXTENDED_HISTORY_SCOPE && !bundle.listening_events.length) {
+      throw new Error(importHistoryStrings("en").noExtendedMusic);
+    }
     const archiveSha256 = bundle?.import_batch?.archive_sha256;
     if (
       typeof archiveSha256 === "string" &&
@@ -470,6 +476,7 @@ async function persistTasteFromSpotifyArchives({
     store,
     capturedAt: normalizedCapturedAt,
     historyArchiveImporter,
+    persistent: true,
   });
   const listening = store.profileSummary({ subjectId, maxItems });
   return {
