@@ -5632,7 +5632,7 @@ function createToolFactories(
           ),
           executionMode: "sequential",
           execute: executeDomain(
-            async (_toolCallId, parameters) => application.playNetease({ items: parameters.songs, mode: parameters.mode ?? "play", intent: parameters.user_intent }),
+            async (_toolCallId, parameters, signal) => application.playNetease({ items: parameters.songs, mode: parameters.mode ?? "play", intent: parameters.user_intent }, { signal }),
             projectNeteasePlay,
             onMusicPlayback,
             () => onMusicPlayback?.({ state: "failed" }),

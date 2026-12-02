@@ -8,7 +8,8 @@ import { access, constants, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { environmentPathKey } from "../../core/host.mjs";
-import { matchesLibrarySong } from "../../core/track-title.mjs";
+import { ARTIST_CREDIT_SEPARATORS } from "../../core/listener-avoids.mjs";
+import { foldedWords, matchesLibrarySong, normalizedTrackTitle } from "../../core/track-title.mjs";
 import { NeteaseQueueOccurrence } from "./queue-occurrence.mjs";
 
 const COMMAND_TIMEOUT_MS = 20_000;
@@ -138,6 +139,23 @@ function matchesSavedRecording(song, item) {
     matchesLibrarySong({ title: item.title, artist_credit: item.artist }, song.title, song.artists);
 }
 
+// A title such as "Pine Mountain" is a different song. Only a labeled recording can extend
+// the requested title, including NetEase's covers, remixes and Chinese versions such as (治愈版).
+const catalogKey = name => foldedWords(name) || String(name ?? "").normalize("NFKC").trim();
+const lastLabel = /(?:\([^()]+\)|\[[^\]]+\]|\s+[-\u2013\u2014]\s+[^-\u2013\u2014]+)$/u;
+const neteaseEdition = /(?:\b(?:cover|remix|mix|instrumental|karaoke|ver\.?)|版(?:本)?|翻唱|伴奏|[现現][场場]|混音)\s*[)\]]?$|\b(?:cover|remix) by\s/iu;
+
+function isRecordingVersion(title, wanted) {
+  let name = title.normalize("NFKC").replaceAll("【", "[").replaceAll("】", "]").trim();
+  let suffix;
+  while ((suffix = name.match(lastLabel))) {
+    if (catalogKey(normalizedTrackTitle(name)) === catalogKey(name) && !neteaseEdition.test(suffix[0])) break;
+    name = name.slice(0, suffix.index).trimEnd();
+    if (catalogKey(name) === wanted) return true;
+  }
+  return false;
+}
+
 // The best playable recording of a named song: by the named artist before another artist's, and
 // the exact title before a longer one such as "稻香(治愈版)".
 function pick(songs, { title, artist }, savedItem) {
@@ -146,11 +164,17 @@ function pick(songs, { title, artist }, savedItem) {
     const song = matches.find(song => song.playable);
     return song ? { song, other_artist: false } : { song: null, unplayable: matches.length > 0 };
   }
-  const wantTitle = fold(title);
-  const wantArtist = fold(artist);
-  const exactTitle = (song) => fold(song.title) === wantTitle;
-  const titled = songs.filter((song) => exactTitle(song) || fold(song.title).startsWith(wantTitle));
-  const byArtist = (song) => !wantArtist || song.artists.some((name) => fold(name) === wantArtist);
+  const wantTitle = catalogKey(title);
+  if (!wantTitle) return { song: null, unplayable: false };
+  const exactTitle = song => catalogKey(song.title) === wantTitle;
+  const titled = songs.filter(song => exactTitle(song) || isRecordingVersion(song.title, wantTitle));
+  const wantArtist = catalogKey(artist);
+  const requestedArtists = artist.normalize("NFKC").split(ARTIST_CREDIT_SEPARATORS)
+    .flatMap(name => name.split(/\s+(?:and|x|×)\s+/iu)).map(catalogKey).filter(Boolean);
+  const byArtist = song => {
+    const credits = song.artists.map(catalogKey);
+    return !wantArtist || credits.includes(wantArtist) || (requestedArtists.length > 1 && requestedArtists.every(name => credits.includes(name)));
+  };
   const playable = titled.filter((song) => song.playable);
   const own = playable.filter(byArtist);
   const found = own.find(exactTitle) ?? own[0];
@@ -194,6 +218,7 @@ export function createNeteasePlayer({
   const receiptEntries = new WeakMap();
   let active = null;
   let playAttempt = 0;
+  let untilStop = new AbortController();
   let starting = false;
   let readRevision = 0;
   // The last state read while a song played, to tell the end of a song from a pause.
@@ -278,6 +303,8 @@ export function createNeteasePlayer({
     keepAlive = null;
   }
   function clearQueue() {
+    untilStop.abort();
+    untilStop = new AbortController();
     ++playAttempt;
     ++readRevision;
     starting = false;
@@ -392,7 +419,9 @@ export function createNeteasePlayer({
      * before a song starts, which a queue with nothing loaded does too. A Library item must
      * match the saved title, credit and any retained original or encrypted recordingId.
      */
-    async play({ items = [], mode = "play", intent, allow = () => true, knownTrack, beforePlay, startIfIdle = true, library = false } = {}) {
+    async play({ items = [], mode = "play", intent, allow = () => true, knownTrack, beforePlay, startIfIdle = true, library = false, signal: callerSignal } = {}) {
+      const signal = callerSignal ? AbortSignal.any([callerSignal, untilStop.signal]) : untilStop.signal;
+      signal.throwIfAborted();
       const found = [];
       const unplayable = [];
       const notFound = [];
@@ -404,6 +433,7 @@ export function createNeteasePlayer({
         return true;
       };
       for (const item of items.slice(0, 20)) {
+        signal.throwIfAborted();
         if (item?.id) {
           const song = known.get(String(item.id));
           if (!song || (library && !matchesSavedRecording(song, item))) notFound.push({ id: String(item.id) });
@@ -414,6 +444,7 @@ export function createNeteasePlayer({
         const wanted = { title: String(item?.title ?? ""), artist: String(item?.artist ?? "") };
         if (!allow({ title: wanted.title, artist_credit: wanted.artist })) { avoided += 1; continue; }
         const songs = await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent });
+        signal.throwIfAborted();
         const result = pick(songs, wanted, library ? item : null);
         if (result.song) {
           if (accept(result.song)) found.push(result);
@@ -428,19 +459,22 @@ export function createNeteasePlayer({
       if (found.length) {
         // An owned, paused song keeps its queue. A song started elsewhere stays with its player.
         const current = mode === "queue" ? await state() : null;
+        signal.throwIfAborted();
         const loaded = isSong(current, queue[index]?.song);
         const canStart = mode !== "queue" || (startIfIdle && current.status !== "playing" && !titleOf(current));
         if (loaded || canStart) {
-          if (!loaded) await beforePlay?.();
-          // An Avoid or the chosen service can change during those reads. The receipt
-          // lists exactly what entered the queue, including each recording's match.
           accepted = found.filter(({ song }) => accept(song));
+          if (!loaded && accepted.length && beforePlay) {
+            await beforePlay(signal);
+            signal.throwIfAborted();
+            accepted = accepted.filter(({ song }) => accept(song));
+          }
           entries = accepted.map(({ song }) => new NeteaseQueueOccurrence(song, keepAliveMs));
           if (entries.length) {
             const oldQueue = queue, oldIndex = index;
             queue = loaded ? [...queue, ...entries] : entries;
             if (!loaded) {
-              try { await playAt(0); }
+              try { await playAt(0, true, { beforeDispatch: () => signal.throwIfAborted() }); }
               catch (error) {
                 // A refused play command left the previous occurrence playing.
                 if (queue === entries && active && active === oldQueue[oldIndex]) { queue = oldQueue; index = oldIndex; }

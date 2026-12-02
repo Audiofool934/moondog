@@ -1609,19 +1609,25 @@ export class MoondogApplication {
     return this.#withSuggestedBefore(known ? songs.filter(song => !known(neteaseRecording(song))) : songs, neteaseRecording);
   }
 
-  async playNetease({ items, mode, intent, startIfIdle = true } = {}) {
+  async playNetease({ items, mode, intent, startIfIdle = true } = {}, { signal } = {}) {
     const player = this.requireNetease();
     this.requireListenerAvoids();
-    const quiet = () => this.quietOtherPlayers("netease");
     const known = startIfIdle ? this.#unheardFilter() : null;
-    if (mode !== "queue" && !known) await quiet();
     const requestedAt = new Date(this.spotifyContextClock()).toISOString();
-    // A found song lists its artists; a song asked for by name has only the name it was asked by.
-    // A conversational queue can start when idle. An Up next click only appends to an owned queue.
-    const receipt = await player.play({ items, mode, intent, ...(mode === "queue" || known ? { beforePlay: quiet, startIfIdle } : {}),
-      ...(known ? { knownTrack: song => known(neteaseRecording(song)) } : {}),
-      allow: (song) => this.avoidAllows(Array.isArray(song.artists)
-        ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
+    const selection = new AbortController();
+    const active = signal ? AbortSignal.any([signal, selection.signal]) : selection.signal;
+    const unsubscribe = this.onPlaybackServiceChange(service => { if (service !== "netease") selection.abort(); });
+    let receipt;
+    try {
+      active.throwIfAborted();
+      // Only a confirmed match that actually starts should quiet the other players.
+      // Appending to an owned queue and an unsuccessful lookup both leave them alone.
+      receipt = await player.play({ items, mode, intent, startIfIdle, signal: active,
+        beforePlay: (playSignal = active) => this.quietOtherPlayers("netease", { signal: playSignal }),
+        ...(known ? { knownTrack: song => known(neteaseRecording(song)) } : {}),
+        allow: song => this.avoidAllows(Array.isArray(song.artists)
+          ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
+    } finally { unsubscribe(); }
     if (["playing", "queued"].includes(receipt?.mode)) {
       const songs = receipt.songs ?? [];
       const slots = this.#mixSlots(songs.map(neteaseRecording));

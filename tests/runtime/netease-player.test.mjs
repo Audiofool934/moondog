@@ -74,6 +74,150 @@ test("play picks the exact title by another artist over a longer title, and neve
   player.stop();
 });
 
+test("a named NetEase follow-up keeps the playing song when only an unrelated title shares its prefix", async t => {
+  const name = "Nila Vale";
+  const rows = [
+    record("FA10", "Warm Lamps", name, true),
+    record("FA11", "Pineapple Radio", name, true),
+    record("FA12", "Pine Mountain", name, true),
+    record("FA13", "Pine (Another Story)", name, true),
+    record("FA14", "Quiet Brick", "Willow Bell", true),
+    record("FA15", "Quiet Brick", name, true),
+    { ...record("FA16", "Quiet Brick", name, true), artists: [{ name }, { name: "Briar Key" }] },
+  ];
+  const { run, calls } = fakeCli({ search: rows });
+  const order = [];
+  let systemPlaying = true;
+  const player = createNeteasePlayer({ run: async args => {
+    if (["search", "play"].includes(args[0])) order.push(args[0]);
+    return run(args);
+  }, wait: async () => {} });
+  await player.check();
+  const app = new MoondogApplication({ importsRoot: "/moondog-synthetic-missing-source", neteasePlayer: player, playbackService: "netease",
+    musicApp: { nowPlaying: async () => ({ state: systemPlaying ? "playing" : "paused" }),
+      pause: async () => { systemPlaying = false; order.push("pause other player"); } },
+  });
+  const faux = fauxProvider(), models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  t.after(async () => { await player.stop(); app.close(); });
+  const ask = async (request, title, artist) => {
+    let receipt;
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("moondog_netease_play", { songs: [{ title, artist }], user_intent: "Play the requested song." })], { stopReason: "toolUse" }),
+      context => {
+        const tool = context.messages.findLast(message => message.role === "toolResult");
+        assert.equal(tool.isError, false, tool.content[0].text);
+        receipt = JSON.parse(tool.content[0].text);
+        return fauxAssistantMessage([fauxText("Fictional reply.")]);
+      },
+    ]);
+    assert.equal((await runtime.prompt(request)).status, "completed");
+    return receipt;
+  };
+
+  await ask("Play Warm Lamps by Nila Vale.", "Warm Lamps", name);
+  assert.deepEqual(order, ["search", "pause other player", "play"]);
+  order.length = 0;
+  systemPlaying = true;
+  const missing = await ask("Now play Pine by Nila Vale.", "Pine", name);
+  assert.equal(missing.result, "none");
+  assert.deepEqual(missing.not_found, [{ title: "Pine", artist: name }]);
+  assert.deepEqual(missing.songs, []);
+  assert.equal(systemPlaying, true);
+  assert.deepEqual(order, ["search"]);
+  assert.deepEqual(plays(calls), ["FA10"]);
+  assert.equal((await player.nowPlaying()).song.title, "Warm Lamps");
+
+  order.length = 0;
+  const joint = await ask("Try Quiet Brick by Nila Vale and Briar Key.", "Quiet Brick", "Nila Vale & Briar Key");
+  assert.deepEqual(joint.songs[0].artists, [name, "Briar Key"]);
+  assert.equal(joint.songs[0].other_artist, undefined);
+  assert.deepEqual(plays(calls), ["FA10", "FA16"]);
+  assert.deepEqual(order, ["search", "pause other player", "play"]);
+});
+
+test("stopping a reply, clearing NetEase or choosing another service during lookup never starts a late handoff", async t => {
+  const { run, calls } = fakeCli({ search: queueSongs });
+  let lookup;
+  let playerRead;
+  let pauses = 0;
+  const player = createNeteasePlayer({ run: async args => {
+    if (lookup && args[0] === "search") { lookup.entered.resolve(); await lookup.release.promise; }
+    return run(args);
+  }, wait: async () => {} });
+  await player.check();
+  const app = new MoondogApplication({ importsRoot: "/moondog-synthetic-missing-source", neteasePlayer: player, playbackService: "netease",
+    musicApp: { nowPlaying: async () => {
+      if (playerRead) { playerRead.entered.resolve(); await playerRead.release.promise; }
+      return { state: "playing" };
+    }, pause: async () => { pauses++; } },
+  });
+  t.after(async () => { lookup?.release.resolve(); playerRead?.release.resolve(); await player.stop(); app.close(); });
+  const items = [{ title: "Slipway", artist: "Harbor Wrens" }];
+  const faux = fauxProvider(), models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_netease_play", {
+    songs: items, user_intent: "Play the requested song.",
+  })], { stopReason: "toolUse" })]);
+  lookup = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+  const reply = runtime.prompt("Play Slipway by Harbor Wrens.");
+  await lookup.entered.promise;
+  runtime.abort();
+  lookup.release.resolve();
+  assert.equal((await reply).status, "aborted");
+
+  for (const cancel of [() => player.stop(), () => app.playbackSelection.set("apple_music")]) {
+    lookup = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+    const pending = assert.rejects(app.playNetease({ items }), { name: "AbortError" });
+    await lookup.entered.promise;
+    const stopping = cancel();
+    lookup.release.resolve();
+    await stopping;
+    await pending;
+  }
+  lookup = null;
+  app.playbackSelection.set("netease");
+  // Cancellation during the other player's status read must also get there before its pause.
+  playerRead = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+  const controller = new AbortController();
+  const handoff = assert.rejects(app.playNetease({ items }, { signal: controller.signal }), { name: "AbortError" });
+  await playerRead.entered.promise;
+  controller.abort();
+  playerRead.release.resolve();
+  await handoff;
+  playerRead = null;
+  assert.equal(pauses, 0);
+  assert.deepEqual(plays(calls), []);
+  assert.equal((await app.playNetease({ items })).mode, "playing");
+  assert.equal(pauses, 1);
+  assert.deepEqual(plays(calls), [queueSongs[0].id]);
+});
+
+test("NetEase recognizes a labeled edition or cover while keeping unrelated and unavailable titles distinct", async t => {
+  const rows = [
+    record("FB01", "月桥来信", "云窗", true), record("FB02", "月桥（治愈版）", "云窗", true),
+    record("FB03", "Reed Line", "Nila Vale", true), record("FB04", "Reed", "Nila Vale", false), record("FB05", "Reed", "Willow Bell", true),
+    record("FB06", "Keys", "Nila Vale", false), record("FB07", "Keys and Stars", "Nila Vale", true),
+    record("FB08", "North Pier (Live) - 2020 Remaster", "Briar Key", true),
+    record("FB09", "Signal【Rooftop Remix】", "Willow Bell", true),
+  ];
+  const { run, calls } = fakeCli({ search: rows });
+  const player = createNeteasePlayer({ run, wait: async () => {} });
+  t.after(() => player.stop());
+  const result = await player.play({ items: [
+    { title: "月桥", artist: "云窗" }, { title: "Reed", artist: "Nila Vale" }, { title: "Keys", artist: "Nila Vale" },
+  ] });
+  assert.deepEqual(result.songs.map(song => [song.id, song.other_artist]), [["FB02", false], ["FB05", true]]);
+  assert.deepEqual(result.unplayable, [{ title: "Keys", artists: ["Nila Vale"] }]);
+  assert.deepEqual(result.not_found, []);
+  assert.deepEqual(plays(calls), ["FB02"]);
+  assert.equal((await player.find({ title: "North Pier (Live)", artist: "Briar Key" })).id, "FB08");
+  assert.equal(await player.find({ title: "North Pier (Acoustic)", artist: "Briar Key" }), null);
+  assert.equal((await player.find({ title: "Signal", artist: "Willow Bell" })).id, "FB09");
+});
+
 test("an unavailable Library recording never starts its playable cover or disturbs the current player", async () => {
   const { run, calls, player: current } = fakeCli();
   const player = createNeteasePlayer({ run, wait: async () => {} });
