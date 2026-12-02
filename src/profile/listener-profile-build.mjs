@@ -429,7 +429,7 @@ export function savedListenerChoices(corrections, total) {
   };
 }
 
-export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId } = {}) {
+export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId, includeBuildStatus = false } = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new TypeError("Saved profile page is invalid");
   }
@@ -472,6 +472,10 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
       ? [{ ...claim, finding_number: index + 1 }] : []),
     ...listenerChoices(input.evidence ?? new Map(), new Map(Object.entries(revision.evidence ?? {}))),
   };
+  if (includeBuildStatus === true && !revisionId && state === "current") {
+    const pending = store.interruptedRebuild(input.input_digest, revision.revision_id);
+    if (pending) result.resumable_build = pending;
+  }
   if (claimId !== undefined) {
     const claim = revision.claims.find(item => item.claim_id === claimId);
     if (!claim) throw new Error("That finding is not part of this saved profile");

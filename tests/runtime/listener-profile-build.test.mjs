@@ -261,6 +261,91 @@ test("an interrupted build resumes from its saved draft and keeps the previous r
   assert.equal(final.revision.parent_revision_id, first.revision.revision_id);
 });
 
+test("a plain build resumes a stopped forced reading on unchanged evidence after restart", async t => {
+  const state = await fixture(t, bundle(3));
+  const first = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  const controller = new AbortController();
+  const summary = "A second reading of the same listening.";
+  await assert.rejects(state.application.buildListenerProfile({ force: true, signal: controller.signal,
+    runtimeFactory: scriptedRuntime(async session => {
+      if (session.phase === "synthesis") return write(session, summary);
+      controller.abort();
+    }) }), { name: "AbortError" });
+  await state.application.close();
+  await state.open();
+
+  const reading = await state.application.getListenerProfile({ includeBuildStatus: true });
+  assert.equal(reading.state, "current");
+  assert.equal(reading.revision_id, first.revision.revision_id);
+  assert.equal(reading.resumable_build.model.model, modelStatus.model);
+  assert.equal(reading.resumable_build.failure, undefined);
+  assert.equal((await state.application.getListenerProfile()).resumable_build, undefined);
+  assert.equal(compactListenerProfile(reading).resumable_build, undefined);
+  const { build_id: resumeBuildId } = reading.resumable_build;
+  await assert.rejects(state.application.buildListenerProfile({ resumeBuildId, runtimeFactory: async () => ({
+    publicStatus: () => ({ ...modelStatus, model: "another-model" }), investigate: () => assert.fail("incompatible draft"),
+  }) }), { code: "profile_resume_model_changed" });
+
+  const final = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime(async session => {
+    assert.equal(session.phase, "check");
+    return verdict(session);
+  }) });
+  assert.equal(final.resumed, true);
+  assert.equal(final.revision.summary, summary);
+  assert.equal(final.revision.parent_revision_id, first.revision.revision_id);
+  assert.equal(final.revision.sequence, 2);
+  assert.equal((await state.application.getListenerProfile({ includeBuildStatus: true })).resumable_build, undefined);
+  const rejectModel = () => assert.fail("no model needed");
+  assert.equal((await state.application.buildListenerProfile({ runtimeFactory: rejectModel })).state, "unchanged");
+  await assert.rejects(state.application.buildListenerProfile({ resumeBuildId, runtimeFactory: rejectModel }), { code: "profile_resume_unavailable" });
+});
+
+test("a second window cannot take an active rebuild lease or show an old failure after stopping it", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 10, 30) });
+  const state = await fixture(t, bundle(3));
+  const first = await state.application.buildListenerProfile({ runtimeFactory: scriptedRuntime() });
+  const failure = Object.assign(new Error("The fictional checker stopped."), { code: "fictional_check" });
+  await assert.rejects(state.application.buildListenerProfile({ force: true, runtimeFactory: scriptedRuntime(async session => {
+    if (session.phase === "synthesis") return write(session, "A second draft.");
+    throw failure;
+  }) }), failure);
+  const saved = () => state.application.getListenerProfile({ includeBuildStatus: true });
+  const pending = (await saved()).resumable_build;
+  assert.equal(pending.failure.code, failure.code);
+  assert.equal(pending.failure.message, failure.message);
+
+  const otherStore = await openListeningHistoryStore({ databasePath: path.join(state.root, "listening-history.sqlite") });
+  const other = new MoondogApplication({ domainServices: createListeningProfileDomainServices({ listeningHistoryStore: otherStore, subjectId }),
+    importsRoot: path.join(state.root, "no-imports") });
+  t.after(() => other.close());
+  const resumeBuildId = pending.build_id;
+  const started = Promise.withResolvers(), finish = Promise.withResolvers(), stop = new AbortController();
+  let active;
+  try {
+    await assert.rejects(state.application.buildListenerProfile({ resumeBuildId, runtimeFactory: async () => {
+      active = other.buildListenerProfile({ resumeBuildId, signal: stop.signal, runtimeFactory: scriptedRuntime(async session => {
+        assert.equal(session.phase, "check");
+        started.resolve();
+        await finish.promise;
+      }) });
+      await started.promise;
+      return scriptedRuntime(() => assert.fail("a live draft cannot be claimed again"))();
+    } }), { code: "profile_resume_unavailable" });
+    assert.equal((await saved()).resumable_build, undefined);
+  } finally {
+    stop.abort();
+    finish.resolve();
+    if (active) await assert.rejects(active, { name: "AbortError" });
+  }
+  const stopped = await saved();
+  assert.equal(stopped.revision_id, first.revision.revision_id);
+  assert.equal(stopped.resumable_build.build_id, resumeBuildId);
+  assert.equal(stopped.resumable_build.failure, undefined);
+  const resumed = await other.buildListenerProfile({ resumeBuildId, runtimeFactory: scriptedRuntime(session => verdict(session)) });
+  assert.equal(resumed.revision.sequence, 2);
+  assert.equal(resumed.revision.summary, "A second draft.");
+});
+
 test("a cut reply runs its stage again, and a failed build says why until a reading is saved", async t => {
   const state = await fixture(t, bundle(3));
   const cut = () => Object.assign(new Error("moondog: Stream ended without finish_reason"), { code: "profile_model_reply_cut" });
