@@ -212,6 +212,43 @@ test("a conversation deleted by another process moves this one to a new conversa
   }
 });
 
+test("resume lists a conversation whose only remaining words are queued", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-queued-resume-"));
+  try {
+    for (const persistent of [false, true]) {
+      const open = async () => new MoondogApplication(persistent
+        ? { memoryStore: await openLocalMemoryStore({ databasePath: path.join(root, "memory.sqlite") }) } : {});
+      let application = await open();
+      try {
+        const id = application.ensureMemorySession().session_id;
+        application.beginConversationEntry("One song for the walk.");
+        application.finishConversationEntry({ status: "completed", text: "Here it is." });
+        const queued = ["Try the slower take.", "Then the live version."];
+        application.conversationPending({ draft: "", queued });
+        application.rewindConversation(application.latestConversationEntryId());
+        application.conversationPending({ draft: "" });
+        application.startNewSession();
+        if (persistent) {
+          application.close();
+          application = await open();
+        }
+        const [saved] = application.listSavedSessions();
+        assert.equal(saved?.session_id, id);
+        assert.equal(saved.title, queued[0]);
+        assert.equal(saved.turn_count, 0);
+        application.resumeSession(id);
+        assert.deepEqual(application.conversationPending(), { draft: "", queued });
+        application.conversationPending({ draft: "", queued: [] });
+        assert.deepEqual(application.listSavedSessions(), []);
+      } finally {
+        application.close();
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("conversation labels, folders and deletes work without persistent memory", () => {
   const application = new MoondogApplication();
   try {

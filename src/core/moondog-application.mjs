@@ -2501,12 +2501,12 @@ export class MoondogApplication {
   }
 
   listSavedSessions({ limit = 200 } = {}) {
-    if (!this.memoryStore) return [...this.localConversations.values()].filter(row => row.entries.length || row.pending.draft)
+    if (!this.memoryStore) return [...this.localConversations.values()].filter(row => row.entries.length || row.pending.draft || row.pending.queued.length)
       .reverse().sort((left, right) => Number(!left.label.pinned_at) - Number(!right.label.pinned_at))
       .slice(0, limit).map(row => ({ session_id: row.session_id, started_at: row.started_at,
         updated_at: row.entries.at(-1)?.created_at ?? row.started_at, turn_count: row.entries.length * 2,
         title: row.label.title ?? shortConversationTitle(row.entries[0]?.user_text ?? (row.pending.profileSeed
-          ? `${row.pending.profileSeed.label} · ${row.pending.profileSeed.artistCredit}` : row.pending.draft)),
+          ? `${row.pending.profileSeed.label} · ${row.pending.profileSeed.artistCredit}` : row.pending.draft || row.pending.queued[0])),
         custom_title: row.label.title !== null,
         pinned_at: row.label.pinned_at, folder_id: row.label.folder_id,
         ...(row.parent_session_id ? { parent_session_id: row.parent_session_id, last_message: row.pending.draft || row.entries.at(-1)?.user_text || '' } : {}) }));

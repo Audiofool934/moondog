@@ -1066,7 +1066,7 @@ export class LocalMemoryStore {
         l.title AS label_title,
         COALESCE((SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position LIMIT 1),
           (SELECT content FROM turns WHERE session_id = s.session_id AND role = 'user' ORDER BY position LIMIT 1),
-          picked.title || ' · ' || picked.artist, b.draft, '') AS first_text,
+          picked.title || ' · ' || picked.artist, NULLIF(b.draft, ''), json_extract(b.queued_json, '$[0]'), '') AS first_text,
         l.title IS NOT NULL AS custom_title, l.pinned_at, l.folder_id,
         b.parent_session_id,
         CASE WHEN b.parent_session_id IS NOT NULL AND l.title IS NULL THEN
@@ -1083,7 +1083,7 @@ export class LocalMemoryStore {
         LEFT JOIN conversation_labels l ON l.session_id = s.session_id
       WHERE s.route_key = ? AND (
         EXISTS (SELECT 1 FROM conversation_entries WHERE session_id = s.session_id) OR
-        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '')
+        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '' OR json_array_length(b.queued_json) > 0)
       ORDER BY l.pinned_at IS NULL, updated_at DESC, s.started_at DESC, s.rowid DESC LIMIT ?
     `).all(route, bounded).map(row => {
       // An unnamed conversation shows its first message, cut short.
