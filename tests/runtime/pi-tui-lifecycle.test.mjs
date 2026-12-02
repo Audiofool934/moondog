@@ -2984,6 +2984,25 @@ test("a draft stays with its conversation through Send while unedited mirrored d
   assert.equal(other.conversationPending(next).draft, "An untouched parade draft");
 });
 
+test("a mirrored draft sent from the other window leaves the terminal editor", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });
+  context.after(() => other.close());
+  const shown = text => waitFor(() => stripVTControlCharacters(f.terminal.output).includes(text), 3_000);
+  await f.launch();
+  const next = other.rotateSession("local:main", "user_new").session_id;
+  other.conversationPending(next, { draft: "A harbor song at dusk" });
+  await shown("A harbor song at dusk");
+  other.conversationPending(next, { draft: "" });
+  const sent = other.beginConversationEntry(next, "A harbor song at dusk");
+  other.finishConversationEntry(next, sent, { text: "Here is a harbor song.", status: "completed" });
+  await shown("Here is a harbor song.");
+  f.terminal.send("\r");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual(f.runtime.prompts, []);
+  assert.equal(other.readConversationEntries(next).length, 1);
+});
+
 test("a local command cannot hide a fast outside reply and Enter waits for a writer before the next poll", async context => {
   const f = await createSavedConversationFixture(context);
   const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });

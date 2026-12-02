@@ -3523,6 +3523,12 @@ export async function runMoondogTui({
     if (version !== seenVersion || elsewhere) {
       seenVersion = version;
       showElsewhere();
+      // A draft only mirrored here follows the saved one, so a draft sent or cleared in another window leaves this editor too.
+      if (!composingDraft && JSON.stringify(messageQueue) === JSON.stringify(savedPending.queued) &&
+        application.conversationPending?.()?.draft !== savedPending.draft) {
+        restorePendingConversation();
+        tui.requestRender();
+      }
     }
   };
   const lookElsewhere = () => {
