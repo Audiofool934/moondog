@@ -6,12 +6,12 @@ import { openEphemeralListeningHistoryStore } from "./listening-history-store.mj
 
 export const SPOTIFY_ARCHIVE_SET_MAXIMUM = 2;
 
-function uniqueByLabel(items, maximum) {
+function uniquePreferences(items, maximum) {
   const seen = new Set();
   const values = [];
   for (const item of items) {
-    const label = typeof item?.label === "string" ? item.label.trim() : "";
-    const key = label.normalize("NFKC").toLocaleLowerCase("und");
+    const label = normalizedLabel(item.label);
+    const key = JSON.stringify([item.entity_type, label, normalizedLabel(item.artist_credit)]);
     if (!label || seen.has(key)) continue;
     seen.add(key);
     values.push(item);
@@ -70,7 +70,7 @@ function uniqueArtistFacets(listening, maximum) {
 
 function strongPreferences(listening, maximum) {
   const curated = listening.curated_preferences ?? {};
-  return uniqueByLabel(
+  return uniquePreferences(
     [
       ...(listening.listener_assertions?.preferences ?? []).map((item) => ({
         ...item,
@@ -88,6 +88,7 @@ function strongPreferences(listening, maximum) {
         )
         .map((item) => ({
           ...item,
+          entity_type: "track",
           signal: `Saved in ${item.source_label ?? "Spotify"} library`,
         })),
       ...(curated.followed_artists ?? [])
@@ -96,6 +97,7 @@ function strongPreferences(listening, maximum) {
         )
         .map((item) => ({
           ...item,
+          entity_type: "artist",
           label: item.name,
           signal: "Followed artist",
         })),
@@ -111,6 +113,7 @@ function strongPreferences(listening, maximum) {
         )
         .map((item) => ({
           ...item,
+          entity_type: "album",
           signal: "Saved album",
         })),
       ...(curated.playlist_anchors ?? [])
@@ -125,6 +128,7 @@ function strongPreferences(listening, maximum) {
         )
         .map((item) => ({
           ...item,
+          entity_type: "track",
           signal: `${item.source_label ?? "Spotify"} playlist anchor`,
         })),
     ],
@@ -164,6 +168,8 @@ function createListeningProfileProjection(
       .slice(0, maxItems)
       .map((item) => ({
         label: item.label,
+        entity_type: "track",
+        ...(item.artist_credit ? { artist_credit: item.artist_credit } : {}),
         level:
           Number.isInteger(item.play_count) && item.play_count >= 20
             ? "high"

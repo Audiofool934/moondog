@@ -14,12 +14,15 @@ import {
 } from "@earendil-works/pi-ai";
 
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import {
   createSyntheticDomainServices,
   DomainServiceError,
 } from "../../src/core/synthetic-domain-services.mjs";
 import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { musicHash, prepareMusicBundle } from "../../src/profile/music-import-bundle.mjs";
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
 import { listenerClock, PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { OfflineAgentRuntime } from "../../src/runtime/pi/configured-runtime.mjs";
@@ -1573,6 +1576,39 @@ test("Time Machine tool creates a chronological private-history plan", async () 
   assert.match(result.text, /尚未写入 Spotify/u);
   assert.doesNotMatch(result.text, /PRIVATE_|\/private\//u);
   application.close();
+});
+
+test("a playlist-only profile gives the host each same-title recording and the collection counts", async (t) => {
+  const subjectId = "11111111-1111-4111-8111-111111111111";
+  const store = await openEphemeralListeningHistoryStore();
+  const domainServices = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const application = new MoondogApplication({ domainServices, importsRoot: "/private/moondog-synthetic-missing-source" });
+  t.after(() => application.close());
+  const entries = [
+    ["1", "Night Ferry", "Mira Vale", "A"], ["2", "Night Ferry", "Lena Kestrel", "A"],
+    ["3", "Copper Wake", "North Room", "A"], ["3", "Copper Wake", "North Room", "B"],
+  ];
+  store.ingestImport(prepareMusicBundle({ provider: "netease", subjectId, capturedAt: "2025-07-01T00:00:00.000Z",
+    digest: musicHash(JSON.stringify(entries)), size: 400, members: ["fictional.json"],
+    rows: entries.map(([id, title, artist, playlistId], i) => ({
+      id, title, artist, playlistId, playlistName: `Mix ${playlistId}`, position: i + 1, member: "fictional.json",
+    })),
+  }).bundle);
+  const { faux, runtime } = configuredRuntime(application);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_profile_summary", { max_items: 10 })], { stopReason: "toolUse" }),
+    (context) => {
+      const [profile] = toolResults(context, "moondog_profile_summary");
+      assert.deepEqual(profile.strong_preferences.filter(item => item.label === "Night Ferry")
+        .map(item => [item.entity_type, item.artist_credit]).sort(), [["track", "Lena Kestrel"], ["track", "Mira Vale"]]);
+      assert.equal(profile.strong_preferences.filter(item => item.label === "Copper Wake").length, 1);
+      assert.deepEqual([profile.coverage.collection_tracks, profile.coverage.playlist_memberships,
+        profile.coverage.profiled_listening_events], [3, 4, 0]);
+      assert.deepEqual(profile.listener_assertions.active, []);
+      return fauxAssistantMessage([fauxText("Both recordings are in the collection.")]);
+    },
+  ]);
+  await runtime.prompt("Which recordings of Night Ferry are in my collection?");
 });
 
 test("profile tool projects private Spotify behavior and curation into model context", async () => {

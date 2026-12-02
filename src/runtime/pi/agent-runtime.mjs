@@ -1042,37 +1042,24 @@ function projectEvidenceItem(value, kind) {
     throw new Error("domain_result_invalid:profile_item");
   }
   const evidenceId = cleanOutputText(value.evidence_id, 128, "evidence_id");
-  if (kind === "preference") {
-    return {
-      label: cleanOutputText(value.label, 256, "profile_label"),
-      signal: cleanOutputText(value.signal, 256, "profile_signal"),
-      evidence_id: evidenceId,
-    };
+  if (kind === "facet") {
+    return { name: cleanOutputText(value.name, 256, "facet_name"), evidence_id: evidenceId };
   }
-  if (kind === "familiarity") {
-    const level = cleanOutputText(
-      value.level,
-      32,
-      "profile_familiarity",
-    );
-    if (!new Set(["low", "medium", "high", "unknown"]).has(level)) {
-      throw new Error("domain_result_invalid:profile_familiarity");
-    }
-    const item = {
-      label: cleanOutputText(value.label, 256, "profile_label"),
-      level,
-      evidence_id: evidenceId,
-    };
-    const playCount = safeNonnegativeInteger(value.play_count, "play_count", {
-      optional: true,
-    });
-    if (playCount !== undefined) item.play_count = playCount;
-    return item;
-  }
-  return {
-    name: cleanOutputText(value.name, 256, "facet_name"),
+  const item = {
+    label: cleanOutputText(value.label, 256, "profile_label"),
+    ...(["track", "artist", "album"].includes(value.entity_type) ? { entity_type: value.entity_type } : {}),
+    ...(value.artist_credit ? { artist_credit: cleanOutputText(value.artist_credit, 512, "profile_artist_credit") } : {}),
     evidence_id: evidenceId,
   };
+  if (kind === "preference") {
+    return { ...item, signal: cleanOutputText(value.signal, 256, "profile_signal") };
+  }
+  const level = cleanOutputText(value.level, 32, "profile_familiarity");
+  if (!["low", "medium", "high", "unknown"].includes(level)) {
+    throw new Error("domain_result_invalid:profile_familiarity");
+  }
+  const playCount = safeNonnegativeInteger(value.play_count, "play_count", { optional: true });
+  return { ...item, level, ...(playCount !== undefined ? { play_count: playCount } : {}) };
 }
 
 function projectEvidenceId(value) {
@@ -2689,6 +2676,9 @@ function projectProfileSummary(value) {
   };
   // Library play counts and ratings come only from an Apple Music library.
   const optionalIntegerCoverage = [
+    ["collection_tracks", "coverage_collection_tracks"],
+    ["saved_tracks", "coverage_collection_saved_tracks"],
+    ["playlist_memberships", "coverage_collection_playlist_memberships"],
     ["aggregate_play_count", "coverage_play_count"],
     ["non_computed_rating", "coverage_rating"],
     ["effective_listening_events", "coverage_listening_events"],
@@ -2720,7 +2710,7 @@ function projectProfileSummary(value) {
     projectedCoverage.listening_hours = listeningHours;
   }
   const result = {
-    selection_note: "Compact examples only. Use moondog_profile_explore for complete coverage, full-library facets, search, and pages beyond these examples.",
+    selection_note: "Compact examples only. tracks_observed counts tracks in the Apple Music library snapshot. collection_tracks counts distinct tracks from imported collection evidence. Use moondog_profile_explore for complete coverage, full-library facets, search, and pages beyond these examples.",
     profile_version: cleanOutputText(
       value.profile_version,
       128,
