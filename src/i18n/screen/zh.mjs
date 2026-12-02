@@ -1,6 +1,7 @@
 // Screen text in Simplified Chinese.
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Type `/library ` and press Tab for more.": "输入 `/library ` 后按 Tab 查看更多操作。",
   "Choose a playlist to play": "选择要播放的歌单",
   "Write a playlist to disk": "将歌单导出为本地文件",
   "Use /library export-files <destination folder>.": "请使用 /library export-files <目标文件夹>。",
@@ -9,7 +10,6 @@ export default {
   "Exported {name}.": "已导出{name}。",
   "Entries {entries} · songs with links {linked} · made tracks with audio {copied}": "共 {entries} 项 · 有链接的歌曲 {linked} 首 · 有音频的 Moondog 创作 {copied} 首",
   "Missing audio {missing} · songs without links {unlinked}": "音频缺失 {missing} 首 · 无链接歌曲 {unlinked} 首",
-  "Write a playlist to disk with `/library export-files <destination folder>`.": "用 `/library export-files <目标文件夹>` 将歌单导出为本地文件。",
   "Song details or playlist artwork will be updated.": "将更新歌曲信息或歌单封面。",
   "Updated song details or playlist artwork.": "已更新歌曲信息或歌单封面。",
   "Refresh a linked playlist": "从来源刷新歌单",
@@ -30,7 +30,6 @@ export default {
   "Refreshed {name}.": "已刷新 {name}。",
   "Added {added} · removed {removed}.": "新增 {added} 首 · 移除 {removed} 首。",
   "Existing songs were reordered.": "已调整现有歌曲的顺序。",
-  "Read a linked playlist again with `/library refresh [name]`.": "用 `/library refresh [name]` 重新读取关联歌单。",
   "your listening room": "你的聆听室",
   "profile ready": "资料就绪",
   "local profile": "本地资料",
@@ -1195,7 +1194,6 @@ export default {
   "Stable Audio 3's Python environment couldn't be set up. Check your connection, then use /generation download to try again.": "没能准备好 Stable Audio 3 的 Python 环境。检查网络连接，再用 /generation download 重试。",
   "The library isn't available here.": "这里用不了资料库。",
   "Saved": "收藏",
-  "Play one with `/library play <name>`, or keep the song playing now with `/library save`.": "用 `/library play <名字>` 播放一个，或者用 `/library save` 收藏正在播放的歌。",
   "No playlist is called “{name}”.": "没有叫“{name}”的播放列表。",
   "{name} has nothing in it yet.": "{name} 里还是空的。",
   "None of its songs could be found.": "里面的歌都没有找到。",

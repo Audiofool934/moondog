@@ -1,6 +1,7 @@
 // Screen text in Brazilian Portuguese (informal você).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Type `/library ` and press Tab for more.": "Digite `/library ` e aperte Tab para ver mais.",
   "Choose a playlist to play": "Escolha a playlist que quer tocar",
   "Write a playlist to disk": "Salvar uma playlist no disco",
   "Use /library export-files <destination folder>.": "Use /library export-files <pasta de destino>.",
@@ -9,7 +10,6 @@ export default {
   "Exported {name}.": "{name} foi exportada.",
   "Entries {entries} · songs with links {linked} · made tracks with audio {copied}": "Itens {entries} · músicas com link {linked} · faixas criadas com áudio {copied}",
   "Missing audio {missing} · songs without links {unlinked}": "Áudios indisponíveis {missing} · músicas sem link {unlinked}",
-  "Write a playlist to disk with `/library export-files <destination folder>`.": "Salve uma playlist no disco com `/library export-files <pasta de destino>`.",
   "Song details or playlist artwork will be updated.": "Os detalhes das músicas ou a capa da playlist serão atualizados.",
   "Updated song details or playlist artwork.": "Os detalhes das músicas ou a capa da playlist foram atualizados.",
   "Refresh a linked playlist": "Atualizar uma playlist vinculada",
@@ -30,7 +30,6 @@ export default {
   "Refreshed {name}.": "{name} foi atualizada.",
   "Added {added} · removed {removed}.": "Adicionadas {added} · removidas {removed}.",
   "Existing songs were reordered.": "As músicas existentes foram reordenadas.",
-  "Read a linked playlist again with `/library refresh [name]`.": "Use `/library refresh [name]` para ler a playlist vinculada de novo.",
   "your listening room": "sua sala de escuta",
   "profile ready": "perfil pronto",
   "local profile": "perfil local",
@@ -1195,7 +1194,6 @@ export default {
   "Stable Audio 3's Python environment couldn't be set up. Check your connection, then use /generation download to try again.": "Não foi possível preparar o ambiente Python do Stable Audio 3. Verifique sua conexão e use /generation download para tentar de novo.",
   "The library isn't available here.": "A biblioteca não está disponível aqui.",
   "Saved": "Salvas",
-  "Play one with `/library play <name>`, or keep the song playing now with `/library save`.": "Toque uma com `/library play <nome>` ou salve o que está tocando com `/library save`.",
   "No playlist is called “{name}”.": "Nenhuma playlist se chama “{name}”.",
   "{name} has nothing in it yet.": "{name} ainda não tem nada.",
   "None of its songs could be found.": "Nenhuma das músicas foi encontrada.",

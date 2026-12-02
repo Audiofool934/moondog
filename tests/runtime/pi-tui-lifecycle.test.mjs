@@ -237,7 +237,7 @@ test("/library play-mix queues Apple previews and local tracks in order for one 
     song("Missing song"), { kind: "made", made_id: "1b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Missing WAV" },
     ...Array.from({ length: 48 }, (_, index) => song(`Later ${index + 1}`))] });
   await fixture.launch();
-  await fixture.submit("/library", "/library play-mix");
+  await fixture.submit("/library", "press Tab for more");
   await fixture.submit("/library play-mix Night mix", "30-second previews");
   const text = stripVTControlCharacters(terminal.output).replace(/\s+/gu, " ");
   assert.match(text, /Moondog's tracks play in full/u);

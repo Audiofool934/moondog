@@ -63,7 +63,6 @@ const messages = {
     previous: "Previous",
     next: "Next",
     usage: "Use /sources or /sources followed by a nonnegative whole number.",
-    hint: "/sources shows your import history.",
   },
   "es": {
     appleNonMusic: "Elementos no musicales excluidos",
@@ -128,7 +127,6 @@ const messages = {
     previous: "Anterior",
     next: "Siguiente",
     usage: "Usa /sources o /sources seguido de un entero mayor o igual que cero.",
-    hint: "/sources muestra tu historial de importaciones.",
   },
   "ja": {
     appleNonMusic: "除外した音楽以外の項目",
@@ -193,7 +191,6 @@ const messages = {
     previous: "前へ",
     next: "次へ",
     usage: "/sources または /sources の後に 0 以上の整数を入力してください。",
-    hint: "/sources でインポート履歴を確認できます。",
   },
   "pt": {
     appleNonMusic: "Itens que não são música excluídos",
@@ -258,7 +255,6 @@ const messages = {
     previous: "Anterior",
     next: "Próxima",
     usage: "Use /sources ou /sources seguido de um número inteiro maior ou igual a zero.",
-    hint: "/sources mostra o histórico de importações.",
   },
   "zh": {
     appleNonMusic: "已排除的非音乐项目",
@@ -323,7 +319,6 @@ const messages = {
     previous: "上一页",
     next: "下一页",
     usage: "请输入 /sources，或在 /sources 后加上一个非负整数。",
-    hint: "输入 /sources 查看导入记录。",
   },
   "zh-Hant": {
     appleNonMusic: "已排除的非音樂項目",
@@ -388,7 +383,6 @@ const messages = {
     previous: "上一頁",
     next: "下一頁",
     usage: "請輸入 /sources，或在 /sources 後加上一個非負整數。",
-    hint: "輸入 /sources 查看匯入紀錄。",
   },
   "ko": {
     appleNonMusic: "제외한 음악 이외의 항목",
@@ -453,7 +447,6 @@ const messages = {
     previous: "이전",
     next: "다음",
     usage: "/sources를 입력하거나 /sources 뒤에 0 이상의 정수를 입력하세요.",
-    hint: "/sources로 가져오기 기록을 확인할 수 있습니다.",
   },
   "fr": {
     appleNonMusic: "Éléments non musicaux exclus",
@@ -518,7 +511,6 @@ const messages = {
     previous: "Précédent",
     next: "Suivant",
     usage: "Utilisez /sources ou /sources suivi d’un nombre entier positif ou nul.",
-    hint: "/sources affiche votre historique des imports.",
   },
   "de": {
     appleNonMusic: "Ausgelassene Einträge ohne Musik",
@@ -583,7 +575,6 @@ const messages = {
     previous: "Zurück",
     next: "Weiter",
     usage: "Verwende /sources oder /sources mit einer ganzen Zahl ab null.",
-    hint: "/sources zeigt deinen Importverlauf.",
   },
   "it": {
     appleNonMusic: "Elementi non musicali esclusi",
@@ -648,7 +639,6 @@ const messages = {
     previous: "Indietro",
     next: "Avanti",
     usage: "Usa /sources oppure /sources seguito da un intero maggiore o uguale a zero.",
-    hint: "/sources mostra la cronologia delle importazioni.",
   },
 };
 

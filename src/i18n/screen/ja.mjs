@@ -1,6 +1,7 @@
 // Screen text in Japanese (polite です・ます).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Type `/library ` and press Tab for more.": "`/library ` と入力して Tab キーを押すと、ほかの操作が表示されます。",
   "Choose a playlist to play": "再生するプレイリストを選択",
   "Write a playlist to disk": "プレイリストをファイルに書き出す",
   "Use /library export-files <destination folder>.": "/library export-files <保存先フォルダ> を使ってください。",
@@ -9,7 +10,6 @@ export default {
   "Exported {name}.": "{name} を書き出しました。",
   "Entries {entries} · songs with links {linked} · made tracks with audio {copied}": "全 {entries} 件 · リンクのある曲 {linked} 曲 · 音声のある Moondog の曲 {copied} 曲",
   "Missing audio {missing} · songs without links {unlinked}": "音声が見つからない曲 {missing} 曲 · リンクのない曲 {unlinked} 曲",
-  "Write a playlist to disk with `/library export-files <destination folder>`.": "`/library export-files <保存先フォルダ>` でプレイリストをファイルに書き出せます。",
   "Song details or playlist artwork will be updated.": "曲の情報またはプレイリストのアートワークを更新します。",
   "Updated song details or playlist artwork.": "曲の情報またはプレイリストのアートワークを更新しました。",
   "Refresh a linked playlist": "リンク元からプレイリストを更新",
@@ -30,7 +30,6 @@ export default {
   "Refreshed {name}.": "{name} を更新しました。",
   "Added {added} · removed {removed}.": "追加 {added} 曲 · 削除 {removed} 曲。",
   "Existing songs were reordered.": "既存の曲を並べ替えました。",
-  "Read a linked playlist again with `/library refresh [name]`.": "`/library refresh [name]` でリンク元のプレイリストを読み直せます。",
   "your listening room": "あなたのリスニングルーム",
   "profile ready": "プロフィール準備完了",
   "local profile": "ローカルのプロフィール",
@@ -1195,7 +1194,6 @@ export default {
   "Stable Audio 3's Python environment couldn't be set up. Check your connection, then use /generation download to try again.": "Stable Audio 3 の Python 環境を準備できませんでした。接続を確かめてから、/generation download でやり直してください。",
   "The library isn't available here.": "ここではライブラリを使えません。",
   "Saved": "保存済み",
-  "Play one with `/library play <name>`, or keep the song playing now with `/library save`.": "`/library play <名前>` で再生するか、`/library save` で再生中の曲を保存してください。",
   "No playlist is called “{name}”.": "「{name}」というプレイリストはありません。",
   "{name} has nothing in it yet.": "{name} にはまだ何もありません。",
   "None of its songs could be found.": "曲がひとつも見つかりませんでした。",

@@ -730,7 +730,7 @@ export async function runMoondogTui({
   // The report's seasons draw as a chart in place of their list; the heading and note stay.
   // `before` and `after` are Markdown that frames the report in the same message.
   const addTasteReport = (value, { before, after } = {}) => {
-    const markdown = [before, formatLocalResult("taste", value, tr), after, importHistoryStrings(tr.locale).hint].filter(Boolean).join("\n\n");
+    const markdown = [before, formatLocalResult("taste", value, tr), after].filter(Boolean).join("\n\n");
     const seasons = value?.listening_behavior?.listening_seasons?.seasons ?? [];
     const heading = `\n## ${tr("Seasons")}\n`;
     const start = markdown.indexOf(heading);
@@ -1310,10 +1310,7 @@ export async function runMoondogTui({
         }
       };
       walk(null, 0);
-      lines.push("", "`/library albums` · `/library artists` · `/library playlists`");
-      lines.push("", tr("Read a linked playlist again with `/library refresh [name]`."));
-      lines.push("", tr("Write a playlist to disk with `/library export-files <destination folder>`."));
-      lines.push("", tr("Play one with `/library play <name>`, or keep the song playing now with `/library save`."), "", mixHelp);
+      lines.push("", tr("Type `/library ` and press Tab for more."));
       addMoondogMessage(lines.join("\n"));
       return;
     }
