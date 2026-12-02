@@ -244,6 +244,30 @@ test("a reopened room binds a pointing choice to the observed recording and leav
   assert.ok(final.store.listListenerCorrections({ subjectId }).some(row => row.label === crown.title && row.artist_credit === crown.artist && row.stance === "like"));
 });
 
+test("bare this keeps an Avoid on the recording, and a personal pronoun can still name its artist", async t => {
+  const { application, faux, runtime, open } = await fixture(t, { musicPreviewPlayer: { nowPlaying: () => playerView("Copper Skiff", "Harbor Bell") } });
+  const artist = { subject: "artist", artist: "Harbor Bell" };
+  const track = { subject: "track", artist: "Harbor Bell", title: "Copper Skiff" };
+  const reply = () => fauxAssistantMessage([fauxText("Okay.")]);
+  for (const source_text of ["Never play this again.", "Never play this one again."]) {
+    faux.setResponses([readPlaying(), choose({ ...artist, stance: "avoid", source_text }), context => {
+      assert.match(refusal(context), /taste_choice_quote_unbound/u);
+      return choose({ ...track, stance: "avoid", source_text });
+    }, reply()]);
+    assert.match((await runtime.prompt(source_text)).text, /Saved:.*Copper Skiff.*Harbor Bell/u);
+  }
+  const reopened = await open(application.ensureMemorySession().session_id);
+  assert.deepEqual(reopened.store.listListenerCorrections({ subjectId }).map(row => [row.entity_type, row.label, row.stance]),
+    [["track", track.title, "avoid"]]);
+  for (const source_text of ["I love this artist’s song Copper Skiff by Harbor Bell.", "I love this artist’s Copper Skiff by Harbor Bell."]) {
+    reopened.faux.setResponses([choose({ ...track, stance: "like", source_text }), reply()]);
+    assert.match((await reopened.runtime.prompt(source_text)).text, /Saved:.*Copper Skiff.*Harbor Bell/u);
+  }
+  const source_text = "Never play him again.";
+  reopened.faux.setResponses([readPlaying(), choose({ ...artist, stance: "avoid", source_text }), reply()]);
+  assert.match((await reopened.runtime.prompt(source_text)).text, /Saved: I'll keep Harbor Bell out/u);
+});
+
 test("an ambiguous previous turn needs a name, while a track selected in Taste identifies this song", async (t) => {
   const { faux, runtime, store } = await fixture(t);
   const reply = () => fauxAssistantMessage([fauxText("Okay.")]);

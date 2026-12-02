@@ -4913,12 +4913,14 @@ function quoteIsDeictic(quote) {
 }
 
 // "This song" identifies one recording. Turning it into an artist-wide Avoid has a wider effect.
-function pointedChoiceSubject(quote) {
+function pointedChoiceSubject(quote, namesArtist) {
   const words = foldedWords(quote);
   const track = /\b(?:songs?|tracks?|recordings?|chansons?|morceaux?|lied(?:er)?|titel|canciones|cancion|canzon[ei]|bran[oi]|musicas?|faixas?)\b/u.test(words) ||
     /[这這那]首|(?:この|その|あの)(?:曲|歌(?!手))|(?:이|그|저)\s*(?:곡|노래)/u.test(words);
   const artist = /\b(?:artists?|bands?|singers?|artistes?|chanteurs?|artistas?|cantantes?|kunstler(?:in)?|sanger(?:in)?|artist[ai]|cantant[ei]|cantor(?:a|es)?|bandas?)\b/u.test(words) ||
     /歌手|[艺藝]人|[乐樂][队隊团團]|アーティスト|バンド|가수|아티스트|밴드/u.test(words);
+  if (!track && !artist && !namesArtist && /\bthis one\b|\bthis(?: (?:ever|again|anymore|any more|forever|please))*$/u.test(words) &&
+      !/\b(?:him|her|them|his|their)\b/u.test(words)) return "track";
   if (track === artist) return null;
   return track ? "track" : "artist";
 }
@@ -8158,7 +8160,7 @@ export class PiAgentRuntime {
           refuse("taste_choice_statement_required", "Nothing was saved. source_text must quote the listener's words stating the choice, not only the name.");
         }
         const named = namesArtist && (!track || namesTitle);
-        const pointedSubject = points && pointedChoiceSubject(quote);
+        const pointedSubject = points && !(track && named) && pointedChoiceSubject(quote, namesArtist);
         if (pointedSubject && pointedSubject !== parameters.subject) {
           refuse("taste_choice_quote_unbound", `Nothing was saved. The listener referred to the ${pointedSubject}. Keep the choice on that subject.`);
         }
