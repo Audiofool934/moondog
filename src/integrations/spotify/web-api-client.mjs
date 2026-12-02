@@ -1042,10 +1042,10 @@ export function createSpotifyWebApiClient({
       });
     },
 
-    async addToQueue({ uri, deviceId }, { signal } = {}) {
+    async addToQueue({ uri, deviceId }, { signal, beforeDispatch } = {}) {
       await request(
         `/me/player/queue${queryString({ uri, device_id: deviceId })}`,
-        { method: "POST", responseMode: "none", signal },
+        { method: "POST", responseMode: "none", signal, beforeDispatch },
       );
     },
   });

@@ -1447,7 +1447,7 @@ export function createSpotifyService(options = {}) {
       }
     },
 
-    async addToQueue(value, { signal } = {}) {
+    async addToQueue(value, { signal, beforeDispatch } = {}) {
       signal?.throwIfAborted();
       const input = inputObject(value);
       const uri = requiredItemUri(input.uri);
@@ -1455,7 +1455,7 @@ export function createSpotifyService(options = {}) {
       signal?.throwIfAborted();
       // Let a dispatched write settle so cancellation can report accepted effects.
       // Never dispatch the next write after the prompt has been cancelled.
-      await client.addToQueue({ uri, deviceId }, { signal });
+      await client.addToQueue({ uri, deviceId }, { signal, beforeDispatch });
       return actionReceipt("playback.queue.add");
     },
 

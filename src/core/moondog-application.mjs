@@ -1189,9 +1189,9 @@ export class MoondogApplication {
       const stored = this.requireLibrary().playlist(playlistId)?.entries.find((row) => row.id === entryId);
       const refs = stored?.refs;
       if (refs?.spotify_uri !== uris[0] || !matchesLibrarySong(stored, refs.spotify_title, [refs.spotify_credit])) return { state: "not_found" };
-      if (!this.avoidAllows({ title: refs.spotify_title, artist_credit: refs.spotify_credit })) return { state: "avoided" };
-      await service.addToQueue({ uri: uris[0], deviceId: player.device.id });
-      return { state: "queued" };
+      const recording = { title: refs.spotify_title, artist_credit: refs.spotify_credit };
+      return this.#queueSpotifyPick({ uri: uris[0], deviceId: player.device.id },
+        () => this.avoidAllows(entry) && this.avoidAllows(recording));
     }
     if (entry.kind === "made") {
       const file = await this.localGenerator?.trackFile?.(entry.made_id);
@@ -1376,9 +1376,10 @@ export class MoondogApplication {
     }
     if (song.where === "spotify") {
       const requestedAt = new Date(this.spotifyContextClock()).toISOString();
-      await this.requireSpotifyService().addToQueue({ uri: song.uri }, { signal });
+      const result = await this.#queueSpotifyPick({ uri: song.uri }, () => this.avoidAllows(upNextRecording(song)), { signal });
+      if (result.state !== "queued") return result;
       this.#noteSuggestions("spotify", [{ action: "queue.up_next", providerTrackId: song.uri, title: song.title, artists: song.artists, requestedAt }]);
-      return { state: "queued" };
+      return result;
     }
     const receipt = await this.playNetease({ items: [{ id: song.id }], mode: "queue", startIfIdle: false, intent: "加入听者的接下来" });
     if (receipt?.mode === "not_playing") return { state: "not_playing" };
@@ -3382,6 +3383,18 @@ export class MoondogApplication {
     return this.domainServices?.filterDiscoveryTracks?.([track]).length !== 0;
   }
 
+  async #queueSpotifyPick(input, allowed, { signal } = {}) {
+    const beforeDispatch = () => { if (!allowed()) throw listenerAvoidError(); };
+    try {
+      beforeDispatch();
+      await this.requireSpotifyService().addToQueue(input, { signal, beforeDispatch });
+      return { state: "queued" };
+    } catch (error) {
+      if (error?.code === "listener_avoid_blocked") return { state: "avoided" };
+      throw error;
+    }
+  }
+
   // A Like, an Avoid or its retraction that the listener stated, saved as the profile command
   // saves it, so the profile, the Avoid check and the saved reading all see it at once.
   recordTasteChoice({ entityType, label, artistCredit, stance } = {}) {
@@ -3674,7 +3687,7 @@ export class MoondogApplication {
     const missing = batch ? (batch.requested ?? 0) - (batch.queued?.length ?? 0) : 0;
     // Either supported reference names the song: a read's item_ref_id, or a retained or resolved track_ref_id.
     const fillRef = input?.itemRefId ?? input?.trackRefId;
-    const resolved = batch && input?.trackRefId !== undefined ? this.spotifyResolutions.get(input.trackRefId) : null;
+    const resolved = input?.trackRefId !== undefined ? this.spotifyResolutions.get(input.trackRefId) : null;
     const candidate = !batch || fillRef === undefined ? null
       : this.spotifyHostReadItems().find((entry) => entry.item_ref_id === fillRef || entry.track_ref_id === fillRef) ??
         (resolved?.uri ? { type: "track", uri: resolved.uri, name: resolved.matched?.title ?? "", artists: resolved.matched?.artists ?? [] } : null);
@@ -3695,7 +3708,11 @@ export class MoondogApplication {
     if (this.pendingPlaylistPromptTransaction?.queueIntent && this.spotifyQueueRequest) this.spotifyQueueRequest.attempted = true;
     const item = this.spotifyHostReadItems().find(item => item.uri === uri);
     if (item && !this.#spotifyItemAllowed(item)) throw listenerAvoidError();
-    const track = { track_ref_id: "single", title: item?.name ?? "the selected track", artist_credit: item?.artists?.join(", ") ?? "", artists: item?.artists ?? [], ...(item?.isrc ? { isrc: item.isrc } : {}) };
+    const matched = item ? null : (resolved ?? [...this.spotifyResolutions.values()].find(entry => entry.uri === uri))?.matched;
+    if (matched) this.requireListenerAvoids();
+    const artists = item?.artists ?? matched?.artists ?? [];
+    const track = { track_ref_id: "single", title: item?.name ?? matched?.title ?? "the selected track",
+      artist_credit: artists.join(", "), artists, ...(item?.isrc ? { isrc: item.isrc } : {}) };
     // A fill keeps the batch's own rules: nothing already in Spotify's queue or playing, and only
     // unheard songs when the listener asked for those.
     let fillRules = {};
@@ -3709,7 +3726,8 @@ export class MoondogApplication {
     }
     // One entry takes the same path as a batch: one device decision, start
     // playback when nothing is playing, and a check of Spotify's real queue.
-    const receipt = await this.#queueSpotifyTracks([track], new Map([["single", uri]]), { signal, deviceId: input.deviceId, rethrow: true, ...fillRules });
+    const receipt = await this.#queueSpotifyTracks([track], new Map([["single", uri]]), { signal, deviceId: input.deviceId, rethrow: true,
+      domainServices: item?.type === "track" || matched ? this.domainServices : null, ...fillRules });
     if (receipt.skipped_uncertain_count) {
       throw spotifyResolutionError("spotify_queue_previous_unconfirmed", "Spotify did not confirm the earlier addition of this song. Nothing was sent this time. Check the Spotify queue before trying again.");
     }
@@ -4773,7 +4791,7 @@ export class MoondogApplication {
           dispatching = true;
           try {
             requestedAt = new Date(this.spotifyContextClock()).toISOString();
-            const receipt = await service.addToQueue({ uri, ...device }, { signal });
+            const receipt = await service.addToQueue({ uri, ...device }, { signal, beforeDispatch: requireAllowed });
             // A response that does not confirm acceptance is not a success.
             if (receipt?.ok === false) throw Object.assign(new Error("Spotify did not confirm the queue addition."), { code: "spotify_result_unconfirmed", outcomeUnknown: true });
           }
@@ -4795,7 +4813,11 @@ export class MoondogApplication {
           while (this.recentSimilarQueueUris.size > 100) this.recentSimilarQueueUris.delete(this.recentSimilarQueueUris.keys().next().value);
         }
       } catch (error) {
-        if (error?.code === "listener_avoid_blocked") { skippedAvoids.push(label(track)); continue; }
+        if (error?.code === "listener_avoid_blocked") {
+          if (rethrow) throw error;
+          skippedAvoids.push(label(track));
+          continue;
+        }
         stopped = label(track); stopIndex = index;
         failure = { code: /^[a-z][a-z0-9_]{1,63}$/u.test(error?.code ?? "") ? error.code : "spotify_result_unconfirmed",
           status: error?.status, reason: error?.reason, actionNotDispatched: !dispatching || error?.actionNotDispatched === true,
