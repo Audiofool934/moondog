@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("moondogApp", {
   onInvite: (callback) => { inviteListener = callback; for (const code of waitingInvites.splice(0)) callback(code); },
   setLanguage: (locale) => ipcRenderer.send("language", String(locale)),
   setBusy: (busy) => ipcRenderer.send("busy", busy === true),
+  setDraftConflict: (unresolved) => ipcRenderer.send("draft-conflict", unresolved === true),
   // The record alone in the window: whether it shows, whether it floats above other windows, and
   // whether the pointer is over the window, which the page cannot see over its drag region.
   // The mini player enters it with the window shrunk to a small square, kept above the others.

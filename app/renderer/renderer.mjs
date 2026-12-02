@@ -349,6 +349,13 @@ let composerSession = null, savedDraft = "", draftSeed = null;
 let draftPlace, visibleDraftHeader = false, savedLibraryRef = null;
 let editNumber = 0;
 const draftEdits = new Map();
+let reportedDraftConflict;
+function reportDraftConflict() {
+  const unresolved = [...draftEdits.values()].some(edit => edit.conflict || edit.resolving);
+  if (unresolved === reportedDraftConflict) return;
+  reportedDraftConflict = unresolved;
+  window.moondogApp?.setDraftConflict?.(unresolved);
+}
 function restoreDraftPlace(pending) {
   draftPlace = pending?.libraryLocation ?? (pending?.draft ? null : undefined);
   visibleDraftHeader = Boolean(draftPlace);
@@ -363,6 +370,7 @@ function showDraft(pending) {
   renderComposer();
 }
 function renderDraftChoice() {
+  reportDraftConflict();
   const edit = draftEdits.get(composerSession);
   $("draft-choice").hidden = !edit?.conflict || edit.inactive === true;
   if ($("draft-choice").hidden) return;
@@ -375,7 +383,8 @@ function renderDraftChoice() {
 }
 function sendDraft(local, previous, previousLibraryRef, submitted = false) {
   const edit = ++editNumber;
-  draftEdits.set(composerSession, { edit, local, previous, previousLibraryRef, submitted });
+  const prior = draftEdits.get(composerSession);
+  draftEdits.set(composerSession, { edit, local, previous, previousLibraryRef, submitted, resolving: prior?.conflict || prior?.resolving });
   send({ type: "draft", session: composerSession, text: local.draft, edit, previous,
     previousLibraryRef, ...(local.libraryLocation ? { libraryLocation: local.libraryLocation } : {}),
     ...(local.profileSeed ? { profileSeed: local.profileSeed } : {}) });
@@ -414,6 +423,7 @@ function receiveDraft(data) {
     showDraft(data.pending);
   }
   if (here) renderDraftChoice();
+  else reportDraftConflict();
 }
 function saveDraft(picked = null, submitted = false) {
   if (!state.ready || !composerSession || composerSession !== state.current) return;
@@ -2793,6 +2803,16 @@ document.addEventListener("keydown", (event) => {
 });
 // Commands from the menu bar.
 window.moondogApp?.onCommand?.((command) => {
+  if (command === "review-draft") {
+    const unresolved = draftEdits.get(composerSession)?.conflict ? composerSession : [...draftEdits].find(([, edit]) => edit.conflict)?.[0];
+    if (unresolved) {
+      if (settings.open) settings.hide();
+      if (immersed()) immerse(false);
+      openSession(unresolved);
+      if (unresolved === composerSession) $("draft-keep").focus();
+    }
+    return;
+  }
   if (settings.open && !["settings", "stop", "toggle-playback", "next", "previous", "on-air"].includes(command)) return;
   // A command that shows the conversation, a panel or Settings first brings the window back from the record alone.
   if (immersed() && ["new", "settings", "toggle-sidebar", "toggle-library", "toggle-taste", "toggle-inspector", "toggle-record"].includes(command)) immerse(false);
@@ -2837,7 +2857,10 @@ function receive({ data }) {
     else void showDevices(data.devices ?? []);
   }
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
-  if (data.type === "sessions-deleted") { for (const id of data.ids) { photos.forget(id); draftEdits.delete(id); } }
+  if (data.type === "sessions-deleted") {
+    for (const id of data.ids) { photos.forget(id); draftEdits.delete(id); }
+    reportDraftConflict();
+  }
   if (data.type === "composer-draft") receiveDraft(data);
   if (data.type === "library-draft-unavailable") {
     const images = photos.take(data.session, data.key);

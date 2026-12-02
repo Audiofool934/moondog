@@ -2,6 +2,10 @@
 // them; the conversation itself comes from the core. English is the source and the fallback.
 const STRINGS = {
   en: {
+    draftQuitQuestion: "Quit with unresolved draft changes?",
+    draftQuitDetail: "Quitting discards the unsaved version in this window. Return to the draft to choose which version to keep.",
+    draftQuitReturn: "Return to draft",
+    draftQuitDiscard: "Discard and quit",
     draftChangedElsewhere: "Another window or terminal saved this draft.",
     draftClearedElsewhere: "Another window or terminal cleared this draft.",
     draftKeepMine: "Keep my draft",
@@ -144,6 +148,10 @@ const STRINGS = {
     firstRunService: "Where do you listen?", firstRunModel: "Which model should Moondog use?", skipSetup: "Skip setup",
   },
   zh: {
+    draftQuitQuestion: "草稿仍有冲突，确定退出吗？",
+    draftQuitDetail: "退出会丢弃此窗口中尚未保存的版本。返回草稿可选择要保留的版本。",
+    draftQuitReturn: "返回草稿",
+    draftQuitDiscard: "丢弃并退出",
     draftChangedElsewhere: "另一个窗口或终端保存了这份草稿。",
     draftClearedElsewhere: "另一个窗口或终端清空了这份草稿。",
     draftKeepMine: "保留我的草稿",
@@ -278,6 +286,10 @@ const STRINGS = {
     firstRunService: "你在哪里听歌？", firstRunModel: "Moondog 用哪个模型？", skipSetup: "跳过设置",
   },
   "zh-Hant": {
+    draftQuitQuestion: "草稿仍有衝突，確定要結束嗎？",
+    draftQuitDetail: "結束會捨棄此視窗中尚未儲存的版本。返回草稿即可選擇要保留的版本。",
+    draftQuitReturn: "返回草稿",
+    draftQuitDiscard: "捨棄並結束",
     draftChangedElsewhere: "另一個視窗或終端機儲存了這份草稿。",
     draftClearedElsewhere: "另一個視窗或終端機清空了這份草稿。",
     draftKeepMine: "保留我的草稿",
@@ -412,6 +424,10 @@ const STRINGS = {
     firstRunService: "你在哪裡聽歌？", firstRunModel: "Moondog 要用哪個模型？", skipSetup: "略過設定",
   },
   ja: {
+    draftQuitQuestion: "下書きの変更を解決せずに終了しますか？",
+    draftQuitDetail: "終了すると、このウインドウで未保存の内容は破棄されます。下書きに戻って、残す内容を選べます。",
+    draftQuitReturn: "下書きに戻る",
+    draftQuitDiscard: "破棄して終了",
     draftChangedElsewhere: "別のウインドウまたはターミナルでこの下書きが保存されました。",
     draftClearedElsewhere: "別のウインドウまたはターミナルでこの下書きが消去されました。",
     draftKeepMine: "自分の下書きを残す",
@@ -546,6 +562,10 @@ const STRINGS = {
     firstRunService: "どこで音楽を聴きますか？", firstRunModel: "Moondog が使うモデルは？", skipSetup: "設定をスキップ",
   },
   ko: {
+    draftQuitQuestion: "초안 변경 사항을 정리하지 않고 종료할까요?",
+    draftQuitDetail: "종료하면 이 창에 저장하지 않은 내용이 사라집니다. 초안으로 돌아가서 보관할 버전을 선택할 수 있습니다.",
+    draftQuitReturn: "초안으로 돌아가기",
+    draftQuitDiscard: "버리고 종료",
     draftChangedElsewhere: "다른 창이나 터미널에서 이 초안을 저장했습니다.",
     draftClearedElsewhere: "다른 창이나 터미널에서 이 초안을 비웠습니다.",
     draftKeepMine: "내 초안 유지",
@@ -680,6 +700,10 @@ const STRINGS = {
     firstRunService: "어디에서 음악을 듣나요?", firstRunModel: "Moondog이 어떤 모델을 쓸까요?", skipSetup: "설정 건너뛰기",
   },
   es: {
+    draftQuitQuestion: "¿Salir sin resolver los cambios del borrador?",
+    draftQuitDetail: "Al salir se descartará la versión sin guardar de esta ventana. Vuelve al borrador para elegir cuál conservar.",
+    draftQuitReturn: "Volver al borrador",
+    draftQuitDiscard: "Descartar y salir",
     draftChangedElsewhere: "Se guardó este borrador en otra ventana o terminal.",
     draftClearedElsewhere: "Se borró este borrador en otra ventana o terminal.",
     draftKeepMine: "Conservar mi borrador",
@@ -814,6 +838,10 @@ const STRINGS = {
     firstRunService: "¿Dónde escuchas música?", firstRunModel: "¿Qué modelo debe usar Moondog?", skipSetup: "Omitir la configuración",
   },
   fr: {
+    draftQuitQuestion: "Quitter sans résoudre les modifications du brouillon ?",
+    draftQuitDetail: "Quitter supprimera la version non enregistrée dans cette fenêtre. Revenez au brouillon pour choisir la version à garder.",
+    draftQuitReturn: "Revenir au brouillon",
+    draftQuitDiscard: "Abandonner et quitter",
     draftChangedElsewhere: "Ce brouillon a été enregistré dans une autre fenêtre ou un autre terminal.",
     draftClearedElsewhere: "Ce brouillon a été effacé dans une autre fenêtre ou un autre terminal.",
     draftKeepMine: "Garder mon brouillon",
@@ -948,6 +976,10 @@ const STRINGS = {
     firstRunService: "Où écoutez-vous de la musique ?", firstRunModel: "Quel modèle Moondog doit-il utiliser ?", skipSetup: "Passer la configuration",
   },
   de: {
+    draftQuitQuestion: "Mit ungeklärten Entwurfsänderungen beenden?",
+    draftQuitDetail: "Beim Beenden wird die ungespeicherte Version in diesem Fenster verworfen. Kehre zum Entwurf zurück, um die gewünschte Version auszuwählen.",
+    draftQuitReturn: "Zurück zum Entwurf",
+    draftQuitDiscard: "Verwerfen und beenden",
     draftChangedElsewhere: "Dieser Entwurf wurde in einem anderen Fenster oder Terminal gespeichert.",
     draftClearedElsewhere: "Dieser Entwurf wurde in einem anderen Fenster oder Terminal geleert.",
     draftKeepMine: "Meinen Entwurf behalten",
@@ -1082,6 +1114,10 @@ const STRINGS = {
     firstRunService: "Wo hörst du Musik?", firstRunModel: "Welches Modell soll Moondog nutzen?", skipSetup: "Einrichtung überspringen",
   },
   pt: {
+    draftQuitQuestion: "Sair sem resolver as alterações do rascunho?",
+    draftQuitDetail: "Ao sair, a versão não salva nesta janela será descartada. Volte ao rascunho para escolher qual versão manter.",
+    draftQuitReturn: "Voltar ao rascunho",
+    draftQuitDiscard: "Descartar e sair",
     draftChangedElsewhere: "Este rascunho foi salvo em outra janela ou terminal.",
     draftClearedElsewhere: "Este rascunho foi apagado em outra janela ou terminal.",
     draftKeepMine: "Manter meu rascunho",
@@ -1216,6 +1252,10 @@ const STRINGS = {
     firstRunService: "Onde você ouve música?", firstRunModel: "Qual modelo o Moondog deve usar?", skipSetup: "Pular a configuração",
   },
   it: {
+    draftQuitQuestion: "Uscire senza risolvere le modifiche alla bozza?",
+    draftQuitDetail: "Uscendo perderai la versione non salvata in questa finestra. Torna alla bozza per scegliere quale versione conservare.",
+    draftQuitReturn: "Torna alla bozza",
+    draftQuitDiscard: "Scarta ed esci",
     draftChangedElsewhere: "Questa bozza è stata salvata in un’altra finestra o in un altro terminale.",
     draftClearedElsewhere: "Questa bozza è stata cancellata in un’altra finestra o in un altro terminale.",
     draftKeepMine: "Mantieni la mia bozza",
