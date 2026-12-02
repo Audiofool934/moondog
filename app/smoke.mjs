@@ -53,10 +53,15 @@ async function until(fn, label) {
 // What the window showed when a wait ran out, so a failure on another system can be read from its log.
 async function windowState() {
   try {
-    return await evaluate(`JSON.stringify({ width: innerWidth, layout: document.getElementById("window")?.className,
+    const state = await evaluate(`JSON.stringify({ width: innerWidth, layout: document.getElementById("window")?.className,
       focus: document.activeElement?.outerHTML.slice(0, 160),
       sidebar: document.querySelector("[data-toggle-sidebar]")?.getAttribute("aria-pressed"),
-      search: Boolean(document.querySelector(".taste-search")) })`, 2_000);
+      search: document.querySelector(".taste-search")?.getClientRects().length ?? null,
+      turns: document.querySelectorAll("[data-column] > *").length,
+      text: document.querySelector("[data-column]")?.innerText.slice(0, 300) })`, 2_000);
+    const { data } = await cdp("Page.captureScreenshot", { format: "png" }, 5_000);
+    await writeFile(path.join(out, `${process.platform}-timeout.png`), Buffer.from(data, "base64"));
+    return state;
   } catch { return ""; }
 }
 function cdp(method, params = {}, timeoutMs = 10_000) {
