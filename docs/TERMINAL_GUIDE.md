@@ -1608,6 +1608,8 @@ Restoring a conversation loads its recent transcript and model context together.
 Run `/new` to start another conversation while keeping the previous one saved.
 If another window opens a chat while you are typing in the terminal, finish your message and press Enter.
 It goes to the conversation where you started writing.
+If another client saved a different draft, quitting or switching chats shows both versions.
+You can keep editing, keep the saved draft, or replace it with your terminal draft.
 Listening-profile state and durable memories remain available across conversations and model or authentication changes.
 
 Use `/rewind` (or Alt+R) to choose one of the latest 200 messages submitted to the agent, or `/rewind latest` for the last message. Moondog removes that message and every message after it from the conversation and puts the message's text in the editor. Edit it, then press Enter. The replaced messages are not kept; run `/branch` first to keep the conversation as it is. The conversation restores up to 40 recent user/assistant messages as model context.

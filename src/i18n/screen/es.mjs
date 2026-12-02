@@ -1,6 +1,14 @@
 // Screen text in Spanish (neutral, informal tú).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Another window changed this draft.": "Otra ventana ha cambiado este borrador.",
+  "Keep editing here": "Seguir editando aquí",
+  "Keep the saved draft": "Conservar el borrador guardado",
+  "Replace the saved draft with mine": "Reemplazar el borrador guardado con el mío",
+  "This terminal · {draft}": "Esta terminal · {draft}",
+  "Saved · {draft}": "Guardado · {draft}",
+  "Leaving keeps the saved queue. Choose Keep editing here to review your queue changes.": "Al salir se conservará la cola guardada. Elige «Seguir editando aquí» para revisar tus cambios en la cola.",
+  "Empty draft": "Borrador vacío",
   "Choose a playlist to play": "Elige una playlist para reproducir",
   "Write a playlist to disk": "Guardar una playlist en el disco",
   "Use /library export-files <destination folder>.": "Usa /library export-files <carpeta de destino>.",

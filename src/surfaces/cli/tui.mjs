@@ -1424,9 +1424,11 @@ export async function runMoondogTui({
     );
   };
 
-  const cleanup = () => {
+  const cleanup = (draftHandled = false) => {
     if (cleanedUp) return;
-    try { savePendingConversation(); } catch { /* Terminal cleanup must still run when storage is unavailable. */ }
+    if (!draftHandled) {
+      try { savePendingConversation(); } catch { /* Terminal cleanup must still run when storage is unavailable. */ }
+    }
     cleanedUp = true;
     clearTimeout(watchTimer);
     stopWatchingModel?.();
@@ -1464,10 +1466,12 @@ export async function runMoondogTui({
     }
   };
 
-  const shutdown = () => {
+  const shutdown = async (request) => {
+    if (!await saveBeforeLeaving() || cleanedUp) return;
+    exitRequest = request;
     // A reply still running stops with the room, and so does a track it is making.
     try { activeRuntime.abort(); } catch { /* Nothing was running. */ }
-    cleanup();
+    cleanup(true);
     // The spoken line that closes Eclipse, the last thing on The Dark Side of the Moon.
     try {
       terminal.write(`\n ${theme.faint("\"There is no dark side of the moon, really. Matter of fact, it's all dark.\"")}\n\n`);
@@ -2643,19 +2647,60 @@ export async function runMoondogTui({
     if (!state.service && neteaseState() === "unknown") void application.neteasePlayer.check().then(() => refreshFirstRun(), () => {});
   };
 
-  function savePendingConversation(words = editor.getText()) {
+  function savePendingConversation(words = editor.getText(), replacing) {
     const profileSeed = profileSeedForDraft(words, profileDiscoveryDraft);
     const location = words && !words.startsWith("/") && !profileSeed && libraryLocation?.session === sessionId() ? libraryDraftLocation(libraryLocation) : null;
     const draft = location ? libraryDraftText(words, location) : words;
     const pending = { draft, queued: [...messageQueue], ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) };
     // Leaving an untouched editor should not replace a newer draft or queue from the other client.
-    if (JSON.stringify(pending) === JSON.stringify(savedPending)) return;
-    const queueChanged = JSON.stringify(pending.queued) !== JSON.stringify(savedPending.queued);
+    if (!replacing && JSON.stringify(pending) === JSON.stringify(savedPending)) return;
+    // Replacing the draft is a choice about its words and selection. Keep the queue in the store.
+    const queueChanged = !replacing && JSON.stringify(pending.queued) !== JSON.stringify(savedPending.queued);
+    const expected = replacing ?? savedPending;
     const { queued, ...draftFields } = pending;
-    application.conversationPending?.({ ...draftFields, ...(queueChanged ? { queued } : {}) },
-      { expectedDraft: savedPending.draft, expectedLibraryRef: savedPending.libraryLocation?.ref ?? null });
+    const stored = application.conversationPending?.({ ...draftFields, ...(queueChanged ? { queued } : {}) },
+      { expectedDraft: expected.draft, expectedLibraryRef: expected.libraryLocation?.ref ?? null });
+    if (typeof stored?.draft === "string" && (stored.draft !== draft || stored.libraryLocation?.ref !== location?.ref ||
+        (queueChanged && JSON.stringify(stored.queued) !== JSON.stringify(queued)))) return { local: pending, stored };
     savedPending = pending;
   }
+
+  async function saveBeforeLeaving() {
+    let conflict;
+    try { conflict = savePendingConversation(); } catch { /* A deleted conversation can still be left. */ return true; }
+    while (conflict && !cleanedUp) {
+      releaseQueue = false;
+      queuePaused = messageQueue.length > 0;
+      const { local, stored } = conflict;
+      const describe = (draft) => {
+        const words = draft.draft || tr("Empty draft");
+        // Two copies can have the same visible @name and question.
+        return local.draft === stored.draft && local.libraryLocation?.ref !== stored.libraryLocation?.ref && draft.libraryLocation
+          ? `${words} (${draft.libraryLocation.ref})` : words;
+      };
+      const choice = await choose([
+        { value: "edit", label: tr("Keep editing here") },
+        { value: "saved", label: tr("Keep the saved draft") },
+        { value: "replace", label: tr("Replace the saved draft with mine") },
+      ], "edit", tr("Another window changed this draft."), [
+        tr("This terminal · {draft}", { draft: describe(local) }),
+        tr("Saved · {draft}", { draft: describe(stored) }),
+        ...(JSON.stringify(local.queued) !== JSON.stringify(savedPending.queued) && JSON.stringify(local.queued) !== JSON.stringify(stored.queued)
+          ? [tr("Leaving keeps the saved queue. Choose Keep editing here to review your queue changes.")] : []),
+      ]);
+      if (cleanedUp) return false;
+      if (choice?.value === "saved") return true;
+      if (choice?.value !== "replace") {
+        setFooter(tr("Staying here."));
+        return false;
+      }
+      // If it changed during the review, show the new version before replacing anything.
+      try { conflict = savePendingConversation(editor.getText(), stored); }
+      catch (error) { setFooter(tr("Something went wrong: {error}", { error: error.message }), failure); return false; }
+    }
+    return !cleanedUp;
+  }
+
   const restorePendingConversation = ({ rewound = false } = {}) => {
     const pending = application.conversationPending?.();
     profileDiscoveryDraft = profileSeedForDraft(pending?.draft, pending?.profileSeed);
@@ -2691,7 +2736,7 @@ export async function runMoondogTui({
     if (cleanedUp) return;
     if (!selected) { setFooter(tr("Rewind cancelled. Queued drafts stay paused.")); return; }
     storeRecall();
-    savePendingConversation();
+    if (!await saveBeforeLeaving()) return;
     const rewound = typeof activeRuntime.rewindTo === 'function'
       ? await activeRuntime.rewindTo(selected.value)
       : application.rewindConversation(selected.value);
@@ -2727,7 +2772,7 @@ export async function runMoondogTui({
     if (typeof application.branchConversation !== 'function') throw new Error(tr("Branching isn't available in this runtime."));
     if (!application.conversationEntries?.({ limit: 1 }).length) { setFooter(tr("Nothing to branch from yet.")); return; }
     storeRecall();
-    savePendingConversation();
+    if (!await saveBeforeLeaving()) return;
     const branch = application.branchConversation();
     activeRuntime.restoreSession();
     installRecall(branch.session_id, recallFromTurns());
@@ -2776,7 +2821,7 @@ export async function runMoondogTui({
       return;
     }
     storeRecall();
-    try { savePendingConversation(); } catch { /* A conversation deleted elsewhere must not keep the listener in it. */ }
+    if (!await saveBeforeLeaving()) return;
     conversationTitle = "";
     application.resumeSession(selected.value);
     if (!recallBySession.has(selected.value)) {
@@ -2804,7 +2849,7 @@ export async function runMoondogTui({
       localCommandController?.signal.throwIfAborted();
       updateNotice = "";
       addMoondogMessage(result.text);
-      if (result.update) { exitRequest = { update: result.update }; shutdown(); }
+      if (result.update) await shutdown({ update: result.update });
       else setFooter(tr("Update check finished."));
       return;
     }
@@ -3065,7 +3110,7 @@ export async function runMoondogTui({
     if (command === "new") {
       if (args.length) throw new Error(tr("/new doesn't take anything after it."));
       storeRecall();
-      try { savePendingConversation(); } catch { /* A conversation deleted elsewhere must not keep the listener in it. */ }
+      if (!await saveBeforeLeaving()) return;
       application.startNewSession?.("user_new");
       drawn = { session: sessionId(), ids: new Set() };
       seenVersion = null;
@@ -3136,7 +3181,7 @@ export async function runMoondogTui({
       const [rawCommand = "", ...args] = value.slice(1).trim().split(/\s+/u);
       const command = rawCommand.toLowerCase();
       if (command === "quit" || command === "exit") {
-        shutdown();
+        await shutdown();
         return;
       }
       if (transportControls && (command === "skip" || command === "stop")) {
@@ -3382,7 +3427,7 @@ export async function runMoondogTui({
     }
     if (busy || rewindPending) {
       if (pending === "/quit" || pending === "/exit") {
-        shutdown();
+        await shutdown();
         return;
       }
       if (transportControls && (pending === "/skip" || pending === "/stop")) {
@@ -3453,8 +3498,7 @@ export async function runMoondogTui({
     const id = application.activeConversationId?.();
     if (!id || id === sessionId() || composingDraft || (elsewhere && !queuePaused && messageQueue.length)) return;
     storeRecall();
-    savePendingConversation();
-    if (!application.followActiveConversation?.()) return;
+    if (savePendingConversation() || !application.followActiveConversation?.()) return;
     endElsewhere();
     activeRuntime.restoreSession();
     const now = sessionId();
