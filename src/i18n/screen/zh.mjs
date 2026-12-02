@@ -1,6 +1,7 @@
 // Screen text in Simplified Chinese.
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Choose a playlist to play": "选择要播放的歌单",
   "Write a playlist to disk": "将歌单导出为本地文件",
   "Use /library export-files <destination folder>.": "请使用 /library export-files <目标文件夹>。",
   "Choose a playlist to export": "选择要导出的歌单",
@@ -1185,7 +1186,12 @@ export default {
   "{name} has nothing in it yet.": "{name} 里还是空的。",
   "None of its songs could be found.": "里面的歌都没有找到。",
   "Playing {name}.": "正在播放 {name}。",
-  "Moondog's tracks were left out. They play with Apple Music chosen.": "Moondog 做的曲子没有放。选择 Apple Music 时才会播放它们。",
+  "Use `/library play-mix <name>` to play a playlist once with Apple Music previews and full-length Moondog tracks.": "用 `/library play-mix <名字>` 临时播放一次歌单，既能听 Apple Music 试听片段，也能听 Moondog 创作的完整曲目。",
+  "Apple Music songs play as 30-second previews. Moondog's tracks play in full.": "Apple Music 的歌播放 30 秒试听片段，Moondog 创作的曲子会完整播放。",
+  "{count} tracks were unavailable.": "有 {count} 首无法播放。",
+  "{count} later tracks are outside this queue.": "歌单后面还有 {count} 首未加入本次队列。",
+  "No tracks in this batch could play.": "这批曲目都无法播放。",
+  "Moondog's tracks were left out. Use `/library play-mix <name>` to include them.": "这次没播 Moondog 做的曲子。用 `/library play-mix <名字>` 可以一起播放。",
   "Some songs couldn't be found.": "有些歌没有找到。",
   "Already in {name}.": "已经在“{name}”里了。",
   "Saved.": "已收藏。",

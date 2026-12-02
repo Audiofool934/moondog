@@ -1,6 +1,7 @@
 // Screen text in Brazilian Portuguese (informal você).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Choose a playlist to play": "Escolha a playlist que quer tocar",
   "Write a playlist to disk": "Salvar uma playlist no disco",
   "Use /library export-files <destination folder>.": "Use /library export-files <pasta de destino>.",
   "Choose a playlist to export": "Escolha uma playlist para exportar",
@@ -1185,7 +1186,12 @@ export default {
   "{name} has nothing in it yet.": "{name} ainda não tem nada.",
   "None of its songs could be found.": "Nenhuma das músicas foi encontrada.",
   "Playing {name}.": "Tocando {name}.",
-  "Moondog's tracks were left out. They play with Apple Music chosen.": "As faixas do Moondog ficaram de fora. Elas tocam com o Apple Music escolhido.",
+  "Use `/library play-mix <name>` to play a playlist once with Apple Music previews and full-length Moondog tracks.": "Use `/library play-mix <nome>` para tocar a playlist desta vez com prévias do Apple Music e faixas completas do Moondog.",
+  "Apple Music songs play as 30-second previews. Moondog's tracks play in full.": "As músicas do Apple Music tocam em prévias de 30 segundos. As faixas do Moondog tocam por inteiro.",
+  "{count} tracks were unavailable.": { one: "{count} faixa não estava disponível.", other: "{count} faixas não estavam disponíveis." },
+  "{count} later tracks are outside this queue.": { one: "Há mais {count} faixa depois das que estão nesta fila.", other: "Há mais {count} faixas depois das que estão nesta fila." },
+  "No tracks in this batch could play.": "Nenhuma faixa deste grupo pôde ser reproduzida.",
+  "Moondog's tracks were left out. Use `/library play-mix <name>` to include them.": "As faixas do Moondog ficaram de fora. Use `/library play-mix <nome>` para incluí-las.",
   "Some songs couldn't be found.": "Algumas músicas não foram encontradas.",
   "Already in {name}.": "Já está em {name}.",
   "Saved.": "Salva.",

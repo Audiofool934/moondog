@@ -134,6 +134,21 @@ export function playlistImportReceipt(data, t) {
   return data.partial ? `${receipt} ${playlistImportCount(data, t)}` : receipt;
 }
 
+export function playlistPlaybackNotice(data, t) {
+  if (data.withAppleMusic) {
+    const counts = [];
+    if (data.not_found) counts.push(t("mixUnavailable", { count: data.not_found }));
+    if (data.remaining_count) counts.push(t("mixRemaining", { count: data.remaining_count }));
+    if (data.state === "not_found" && data.remaining_count) return counts.join(" · ");
+    if (data.state === "playing" && data.player === "moondog") {
+      return [t(data.whole_songs ? "mixFullSongs" : "mixPreviews"),
+        data.playing === 1 ? t("oneEntry") : t("entries", { count: data.playing }), ...counts].join(" · ");
+    }
+  }
+  if (data.state === "empty" || data.state === "not_found") return t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound");
+  return data.left_out_made ? t("madeLeftOut", { action: t("playAppleMix") }) : data.not_found ? t("notFoundSome") : null;
+}
+
 export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice }) {
   if (!preview.changed) {
     notice(t(preview.partial ? "refreshNothingNew" : "refreshUpToDate", { name: preview.playlist.name }));
@@ -186,7 +201,13 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     walk(null, 0);
     return [{ id: "into:", label: t()("topLevel"), enabled: moving.parentId !== null }, ...(items.length ? [{ type: "separator" }, ...items] : [])];
   }
-  const play = (id, { shuffle = false, entryId = null } = {}) => send({ type: "library-play", playlistId: id, ...(shuffle ? { shuffle: true } : {}), ...(entryId ? { entryId } : {}) });
+  const play = (id, { shuffle = false, entryId = null, withAppleMusic = false } = {}) => send({ type: "library-play", playlistId: id,
+    ...(shuffle ? { shuffle: true } : {}), ...(entryId ? { entryId } : {}), ...(withAppleMusic ? { withAppleMusic: true } : {}) });
+  const canPlayMix = (playlist) => {
+    if (!["spotify", "netease"].includes(state.playbackService)) return false;
+    if (!Array.isArray(playlist.entries)) return playlist.made > 0 && playlist.count > playlist.made;
+    return playlist.entries.some(entry => entry.kind === "song") && playlist.entries.some(entry => entry.kind === "made" && entry.audio_kept !== false);
+  };
   /** Asks, then deletes; answers whether the playlist went. */
   async function deletePlaylist(playlist) {
     const confirmed = await window.moondogApp?.confirm?.({ message: t()("deletePlaylistQuestion", { name: playlist.name }), detail: t()("deletePlaylistDetail"),
@@ -208,7 +229,8 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
   async function playlistMenu(playlist, event, { plays = true, gathered = false, onDeleted = () => {} } = {}) {
     const own = !playlist.saved && !gathered;
     const groups = [
-      plays ? [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }] : [],
+      [...(plays ? [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }] : []),
+        ...(!gathered && canPlayMix(playlist) ? [{ id: "play-apple-mix", label: t()("playAppleMix") }] : [])],
       own ? [{ id: "rename", label: t()("renamePlaylist") },
         { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "playlist", id: playlist.id, parentId: playlist.folderId ?? null }) }] : [],
       own && (playlist.linked ?? Boolean(playlist.source?.url)) ? [{ id: "refresh-link", label: t()("refreshFromLink") }] : [],
@@ -221,6 +243,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     const chosen = await menu(groups.flatMap((group, at) => (at ? [{ type: "separator" }, ...group] : group)), event);
     if (!chosen) return null;
     if (chosen === "play" || chosen === "shuffle") play(playlist.id, { shuffle: chosen === "shuffle" });
+    if (chosen === "play-apple-mix") play(playlist.id, { withAppleMusic: true });
     if (chosen === "export") onExport(playlist);
     if (chosen === "export-files") await native.exportPlaylistFiles(playlist.id);
     if (chosen === "refresh-link") send({ type: "library-refresh-preview", playlistId: playlist.id });
@@ -229,7 +252,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     return chosen;
   }
   /** Whether a playlist's menu would hold anything besides play. */
-  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => !gathered && (!playlist.saved || Boolean(native?.exportPlaylistFiles) || state.spotify === "ready");
+  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => !gathered && (!playlist.saved || Boolean(native?.exportPlaylistFiles) || state.spotify === "ready" || canPlayMix(playlist));
   /** A folder's menu; `rename` and the `new-…` items are the caller's, as each place makes and names its own way. */
   async function folderMenu(folder, event) {
     const deep = depthOf(folder.id) >= MAX_DEPTH;

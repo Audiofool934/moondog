@@ -8,6 +8,7 @@ import { access, constants, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { environmentPathKey } from "../../core/host.mjs";
+import { matchesLibrarySong } from "../../core/track-title.mjs";
 
 const COMMAND_TIMEOUT_MS = 20_000;
 // Where Homebrew and npm put ncm-cli, the node it runs on, and mpv, for a PATH that lacks them.
@@ -131,9 +132,19 @@ function songOf(record) {
 
 const fold = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase("en-US").replace(/[\s\p{P}\p{S}]+/gu, "");
 
+function matchesSavedRecording(song, item) {
+  return (item.recordingId == null || [song.id, song.original_id].includes(String(item.recordingId))) &&
+    matchesLibrarySong({ title: item.title, artist_credit: item.artist }, song.title, song.artists);
+}
+
 // The best playable recording of a named song: by the named artist before another artist's, and
 // the exact title before a longer one such as "稻香(治愈版)".
-function pick(songs, { title, artist }) {
+function pick(songs, { title, artist }, savedItem) {
+  if (savedItem) {
+    const matches = songs.filter(song => matchesSavedRecording(song, savedItem));
+    const song = matches.find(song => song.playable);
+    return song ? { song, other_artist: false } : { song: null, unplayable: matches.length > 0 };
+  }
   const wantTitle = fold(title);
   const wantArtist = fold(artist);
   const exactTitle = (song) => fold(song.title) === wantTitle;
@@ -302,9 +313,10 @@ export function createNeteasePlayer({
      * playing. Songs NetEase marks as not playable are never sent to the player, nor songs
      * allow(song) refuses, such as the listener's Avoids; those are only counted. Before a lookup,
      * allow gets the title and artist asked for, as { title, artist_credit }. beforePlay runs just
-     * before a song starts, which a queue with nothing loaded does too.
+     * before a song starts, which a queue with nothing loaded does too. A Library item must
+     * match the saved title, credit and any retained original or encrypted recordingId.
      */
-    async play({ items = [], mode = "play", intent, allow = () => true, beforePlay, startIfIdle = true } = {}) {
+    async play({ items = [], mode = "play", intent, allow = () => true, beforePlay, startIfIdle = true, library = false } = {}) {
       const found = [];
       const unplayable = [];
       const notFound = [];
@@ -312,7 +324,7 @@ export function createNeteasePlayer({
       for (const item of items.slice(0, 20)) {
         if (item?.id) {
           const song = known.get(String(item.id));
-          if (!song) notFound.push({ id: String(item.id) });
+          if (!song || (library && !matchesSavedRecording(song, item))) notFound.push({ id: String(item.id) });
           else if (!song.playable) unplayable.push(song);
           else if (!allow(song)) avoided += 1;
           else found.push({ song, other_artist: false });
@@ -320,7 +332,8 @@ export function createNeteasePlayer({
         }
         const wanted = { title: String(item?.title ?? ""), artist: String(item?.artist ?? "") };
         if (!allow({ title: wanted.title, artist_credit: wanted.artist })) { avoided += 1; continue; }
-        const result = pick(await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent }), wanted);
+        const songs = await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent });
+        const result = pick(songs, wanted, library ? item : null);
         if (result.song && !allow(result.song)) avoided += 1;
         else if (result.song) found.push(result);
         else if (result.unplayable) unplayable.push({ title: wanted.title, artists: [wanted.artist].filter(Boolean) });

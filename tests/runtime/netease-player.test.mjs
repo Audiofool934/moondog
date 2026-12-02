@@ -68,6 +68,40 @@ test("play picks the exact title by another artist over a longer title, and neve
   player.stop();
 });
 
+test("an unavailable Library recording never starts its playable cover or disturbs the current player", async () => {
+  const { run, calls, player: current } = fakeCli();
+  const player = createNeteasePlayer({ run, wait: async () => {} });
+  Object.assign(current, { song: queueSongs[0], status: "playing", position: 37 });
+  const result = await player.play({ library: true, items: [{ title: "稻香", artist: "周杰伦" }],
+    beforePlay: () => assert.fail("an unavailable recording must leave the current player alone") });
+  assert.deepEqual([result.mode, result.songs, result.unplayable, result.not_found], ["none", [], [{ title: "稻香", artists: ["周杰伦"] }], []]);
+  assert.deepEqual(calls.map(args => args[0]), ["search"]);
+  assert.deepEqual([current.song, current.status, current.position], [queueSongs[0], "playing", 37]);
+});
+
+test("Library matches exact titles and credited artists against retained original or encrypted IDs", async t => {
+  const title = "Paper Current";
+  const artist = "Orchard Bell";
+  const alternate = record("FA10", title, artist, true);
+  const original = { ...record("FA11", title, artist, true), artists: [{ name: artist }, { name: "Lantern Finch" }] };
+  const tribute = record("FA12", title, `${artist} Tribute`, true);
+  const live = record("FA13", `${title} (Live)`, artist, true);
+  const { run, calls } = fakeCli({ search: [alternate, tribute, live, original] });
+  const player = createNeteasePlayer({ run, wait: async () => {} });
+  t.after(() => player.stop());
+  const items = [original.originalId, original.id, tribute.id, live.id].map(recordingId => ({ title, artist, recordingId }));
+  items.push({ title, artist: "Lantern Finch" });
+  const result = await player.play({ library: true, items });
+  assert.deepEqual(result.songs.map(song => [song.id, song.other_artist]), [[original.id, false], [original.id, false], [original.id, false]]);
+  assert.equal(result.not_found.length, 2);
+  assert.deepEqual(result.unplayable, []);
+  assert.equal(calls.filter(args => args[0] === "search").length, items.length);
+  assert.deepEqual(plays(calls), [original.id]);
+  const stale = await player.play({ library: true, items: [{ id: tribute.id, title, artist }],
+    beforePlay: () => assert.fail("a cached cover must not replace the queue") });
+  assert.deepEqual([stale.mode, stale.songs, stale.not_found], ["none", [], [{ id: tribute.id }]]);
+});
+
 test("Moondog keeps the queue: one song plays, next plays the following one, previous goes back", async () => {
   const { run, calls, player: fake } = fakeCli();
   const player = createNeteasePlayer({ run, wait: async () => {} });

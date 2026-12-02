@@ -83,6 +83,46 @@ test("a saved Apple Music recording is resolved by catalog ID without substituti
   assert.deepEqual(requests, [["/lookup", "321"], ["/lookup", "777"]]);
 });
 
+test("an exact Library lookup keeps the saved title and credit even when a tribute or live recording comes first", async () => {
+  const wanted = { title: "Haze", artist: "Harbor", exactRecording: true };
+  const raw = (id, title, artist) => ({ ...trackResult({ trackId: id, trackName: title, artistName: artist, collectionName: "Glass" }),
+    previewUrl: `https://audio-ssl.itunes.apple.com/${id}.m4a` });
+  const rows = [raw(41, "Haze", "Harbor Tribute"), raw(42, "Haze (Live)", "Harbor"), raw(43, "Haze", "Harbor")];
+  const catalog = createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async () => jsonResponse({ results: rows }) }) });
+  for (const allowCatalogOnly of [false, true]) {
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly })).track.preview_url, rows[2].previewUrl);
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "41" })).state, "not_found");
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "42" })).state, "not_found");
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "43" })).state, "resolved");
+  }
+});
+
+test("a full-song lookup keeps a matching recording without requiring a preview", async () => {
+  const wanted = { title: "Copper Wires", artist: "North Room" };
+  const raw = (id, title, artist, url) => ({ ...trackResult({ trackId: id, trackName: title, artistName: artist, collectionName: "Signal" }), trackViewUrl: url });
+  const rows = [
+    raw(701, wanted.title, "North Room Tribute", "https://music.apple.com/us/song/tribute/701"),
+    raw(702, "Copper Wires (Live)", wanted.artist, "https://music.apple.com/us/song/live/702"),
+    raw(703, wanted.title, wanted.artist, "https://music.apple.com/us/album/signal/600?i=999"),
+    raw(704, wanted.title, wanted.artist, "https://music.apple.com/us/album/signal/600"),
+  ];
+  const client = createAppleMusicCatalogClient({ fetchImpl: async input => {
+    const url = new URL(input);
+    return jsonResponse({ results: url.searchParams.get("entity") === "song" ? rows : [] });
+  } });
+  const catalog = createAppleMusicCatalog({ client });
+  assert.equal((await catalog.findPreview(wanted)).state, "not_found");
+  assert.equal((await catalog.findPreview({ catalogId: "704" })).state, "not_found");
+  for (const query of [wanted, { catalogId: "704" }]) {
+    const answer = await catalog.findPreview({ ...query, allowCatalogOnly: true });
+    assert.equal(answer.state, "resolved");
+    assert.equal(answer.track.catalog_id, "704");
+    assert.equal(answer.track.preview_url, undefined);
+  }
+  assert.equal((await catalog.findPreview({ catalogId: "703", allowCatalogOnly: true })).state, "not_found");
+  assert.equal((await catalog.findPreview({ catalogId: "777", allowCatalogOnly: true })).state, "not_found");
+});
+
 function liuSenFixture() {
   const calls = [];
   const fetchImpl = async (input) => {

@@ -115,6 +115,10 @@ The product should feel useful before a model or music-service connection is req
   Each export includes a UTF-8 M3U8, ordered JSON, and available WAV files for tracks made in Moondog.
 - [ ] Export a playlist directly to the Music app.
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
+  The desktop playlist menu and `/library play-mix` can play the mix once using Apple's catalog and local audio.
+  A made row also plays directly from the desktop Library with either service selected.
+  Spotify restricts app-controlled segues between its recordings and other audio. [Spotify Developer Policy](https://developer.spotify.com/policy)
+  The NetEase CLI's stopped state does not say whether playback ended or the listener stopped it.
 - [x] Ground a message from an open playlist in that playlist and keep it in the listener's current conversation.
 
 ### Window layout

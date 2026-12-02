@@ -47,6 +47,67 @@ test("desktop previews share controls and playback events with the room", (conte
   assert.equal(sent.length, 3, "a closed player sends nothing");
 });
 
+test("concurrent callers share a capability probe, and a cancelled caller never resumes", async t => {
+  const { player, port, sent } = fixture(t);
+  const abort = new AbortController();
+  const cancelled = player.checkWholeSongs({ signal: abort.signal });
+  const other = player.checkWholeSongs();
+  assert.deepEqual(sent.map(message => message.type), ["preview-capability"]);
+  const { request } = sent[0];
+  abort.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  port.emit("message", { data: { type: "whole-songs", request: request + 1, canPlay: true } });
+  assert.equal(player.wholeSongs(), false);
+  port.emit("message", { data: { type: "whole-songs", request, canPlay: true } });
+  assert.equal(await other, true);
+  assert.equal(await player.checkWholeSongs(), true);
+  port.emit("message", { data: { type: "whole-songs", canPlay: false } });
+  assert.equal(await player.checkWholeSongs(), false);
+  assert.equal(sent.length, 1);
+});
+
+test("an abandoned, timed-out or closed capability probe releases its callers and ignores late replies", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { player, port, sent } = fixture(t);
+  const abort = new AbortController();
+  const abandoned = player.checkWholeSongs({ signal: abort.signal });
+  abort.abort();
+  await assert.rejects(abandoned, { name: "AbortError" });
+  const timeout = player.checkWholeSongs();
+  port.emit("message", { data: { type: "whole-songs", request: sent[0].request, canPlay: true } });
+  assert.equal(player.wholeSongs(), false);
+  t.mock.timers.tick(21_000);
+  assert.equal(await timeout, false);
+  const closed = player.checkWholeSongs();
+  port.emit("message", { data: { type: "whole-songs", request: sent[1].request, canPlay: true } });
+  assert.equal(player.wholeSongs(), false);
+  player.close();
+  assert.equal(await closed, false);
+  assert.equal(await player.checkWholeSongs(), false);
+  assert.equal(sent.length, 3);
+});
+
+test("a Library play returns the original rows accepted into the window queue", (t) => {
+  const { player, sent, port } = fixture(t);
+  const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide glass" };
+  const noPreview = { ...tracks[0], preview_url: null };
+  const badId = { ...made, id: "missing" };
+  assert.deepEqual(player.playList([noPreview]), []);
+  port.emit("message", { data: { type: "whole-songs", canPlay: true } });
+  assert.deepEqual(player.playList([]), []);
+  const badCatalog = { ...noPreview, catalog_id: "3" };
+  const rows = [noPreview, made, ...Array(51).fill(tracks[0])];
+  const accepted = player.playList([badCatalog, rows[0], badId, ...rows.slice(1)]);
+  assert.deepEqual(accepted, rows.slice(0, 50));
+  assert.equal(accepted[0], rows[0]);
+  assert.equal(accepted[1], made);
+  assert.deepEqual(sent[0].tracks.map(row => row.title), accepted.map(row => row.title));
+  assert.deepEqual(player.playList([badCatalog, badId]), []);
+  assert.equal(sent.length, 1);
+  player.close();
+  assert.deepEqual(player.playList(rows), []);
+});
+
 test("Library enqueues catalog and made tracks after existing songs without playing or resuming the current song", (t) => {
   const { player, sent, receive } = fixture(t);
   const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide glass", seconds: 12 };

@@ -124,14 +124,23 @@ test("a library playlist plays up to fifty entries, songs and made tracks in one
   t.after(() => player.close());
   const made = path.join(players.temporaryRoot, "made.wav");
   await writeFile(made, "made");
-  player.playList(Array.from({ length: 55 }, (_, index) => (index === 1
+  const rows = Array.from({ length: 55 }, (_, index) => (index === 1
     ? { generated: true, id: "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Tide glass", file: made }
-    : song(`s${index}`))));
+    : song(`s${index}`)));
+  const noPreview = song("no-preview", { preview_url: null });
+  const noFile = { ...rows[1], file: "relative.wav" };
+  assert.deepEqual(player.playList([]), []);
+  const accepted = player.playList([noPreview, rows[0], noFile, ...rows.slice(1)]);
+  assert.deepEqual(accepted, rows.slice(0, 50));
+  assert.equal(accepted[1], rows[1]);
+  assert.deepEqual(player.playList([noPreview, noFile]), []);
   const queue = player.remaining();
   assert.equal(queue.length, 50);
+  assert.deepEqual(queue.map(row => row.title), accepted.map(row => row.title));
   assert.deepEqual([queue[1].title, queue[1].generated], ["Tide glass", true]);
   // The first preview is still downloading; the folder goes only once the player has let go of it.
   player.close();
+  assert.deepEqual(player.playList(rows), []);
   await until(async () => (await readdir(players.temporaryRoot)).every((name) => name === "made.wav"), "the player left preview files behind");
 });
 

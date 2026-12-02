@@ -7,6 +7,7 @@ import { libraryMentions, openLibraryStore } from "../../src/core/library-store.
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createPlayerNow } from "../../src/core/listening-now.mjs";
 import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
+import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 
 const MADE = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
 
@@ -17,7 +18,7 @@ function ownPlayer() {
   return {
     played,
     play(tracks) { now.queued(tracks); },
-    playList(tracks) { played.push(tracks); now.queued(tracks); },
+    playList(tracks) { played.push(tracks); now.queued(tracks); return tracks; },
     playGenerated() {},
     nowPlaying: () => now.read(),
     remaining: () => now.remaining(),
@@ -37,6 +38,94 @@ const catalog = {
     preview_url: "https://audio-ssl.itunes.apple.com/a.m4a", catalog_url: `https://music.apple.com/us/song/${encodeURIComponent(title)}?i=1`,
     artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } }),
 };
+
+test("a mixed Library request preserves the selected recording and leaves the default service in place", async t => {
+  for (const playbackService of ["spotify", "netease"]) {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const local = ownPlayer();
+    const requests = [];
+    let file = "/fictional/retained.wav";
+    const app = new MoondogApplication({ libraryStore, playbackService, musicPreviewPlayer: local,
+      localGenerator: { trackFile: async () => file }, musicCatalog: { async findPreview(query) {
+        requests.push(query);
+        return catalog.findPreview(query);
+      } } });
+    t.after(() => app.close());
+    const quiet = [];
+    app.quietOtherPlayers = async source => quiet.push(source);
+    app.avoidAllows = () => true;
+    const { id } = libraryStore.savePlaylist({ name: "Between songs", entries: [
+      { title: "A version", artist: "Group", refs: { apple_music_id: "123", artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } },
+      { kind: "made", id: MADE, title: "Tide glass" },
+      { title: "Last", artist: "Group", refs: { artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } },
+    ] });
+    const made = libraryStore.playlist(id).entries[1];
+    const selected = await app.playLibrary({ playlistId: id, entryId: made.id });
+    assert.equal(selected.player, "moondog");
+    assert.equal(selected.playing, 1);
+    assert.deepEqual(local.played[0].map(row => row.title), ["Tide glass"]);
+    assert.equal(requests.length, 0);
+    const mix = await app.playLibrary({ playlistId: id, withAppleMusic: true });
+    assert.deepEqual([mix.state, mix.player, mix.playing, mix.not_found, mix.whole_songs], ["playing", "moondog", 3, 0, true]);
+    assert.deepEqual(local.played[1].map(row => row.title), ["A version", "Tide glass", "Last"]);
+    assert.equal(requests.find(query => query.title === "A version").catalogId, "123");
+    assert.ok(requests.every(query => query.allowCatalogOnly));
+    assert.equal(app.playbackService, playbackService);
+
+    file = null;
+    assert.equal((await app.playLibrary({ playlistId: id, entryId: made.id })).state, "not_found");
+    assert.equal((await app.playLibrary({ playlistId: id, entryId: "row-removed-since-menu-opened" })).state, "not_found");
+    assert.deepEqual(quiet, ["apple_music", "apple_music"]);
+    assert.equal(local.played.length, 2);
+  }
+});
+
+test("a mixed playlist receipt distinguishes unavailable recordings from rows after the current batch", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, playbackService: "spotify", musicCatalog: catalog,
+    localGenerator: { trackFile: async () => null },
+    musicPreviewPlayer: { playList: tracks => tracks.filter(row => row.title !== "Piece 0"), wholeSongs: () => false } });
+  t.after(() => app.close());
+  app.avoidAllows = () => true;
+  const { id } = libraryStore.savePlaylist({ name: "Long mix", entries: [
+    { kind: "made", id: MADE, title: "Unavailable audio" },
+    ...Array.from({ length: 55 }, (_, index) => ({ title: "Piece " + index, artist: "Group" })),
+  ] });
+  const played = await app.playLibrary({ playlistId: id, withAppleMusic: true });
+  assert.deepEqual([played.playing, played.not_found, played.remaining_count, played.whole_songs], [49, 2, 5, false]);
+});
+
+test("a saved NetEase recording keeps its identity and an unavailable playlist leaves playback alone", async t => {
+  const records = [
+    { id: "A1", originalId: 10, name: "Low tide", artists: [{ name: "The Trio" }], visible: true },
+    { id: "A2", originalId: 11, name: "Low tide", artists: [{ name: "The Trio" }], visible: true },
+    { id: "B1", originalId: 12, name: "Overnight", artists: [{ name: "Other Band" }], visible: true },
+  ];
+  const commands = [];
+  const player = createNeteasePlayer({ run: async args => {
+    commands.push(args);
+    if (args[0] === "search") return { success: true, data: { records } };
+    if (args[0] === "state") return { success: true, state: { status: "playing", title: "Low tide - The Trio", position: 0, duration: 90 } };
+    return { success: true };
+  }, wait: async () => {} });
+  await player.check();
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, neteasePlayer: player, playbackService: "netease" });
+  t.after(() => app.close());
+  app.avoidAllows = () => true;
+  const quiet = [];
+  app.quietOtherPlayers = async service => quiet.push(service);
+  const saved = libraryStore.savePlaylist({ name: "Two editions", entries: [
+    { title: "Overnight", artist: "The Trio" },
+    { title: "Low tide", artist: "The Trio", refs: { netease_id: "11" } },
+  ] });
+  const played = await app.playLibrary({ playlistId: saved.id });
+  assert.deepEqual([played.playing, played.not_found], [1, 1]);
+  const missing = libraryStore.savePlaylist({ name: "Missing", entries: [{ title: "Overnight", artist: "The Trio" }] });
+  assert.equal((await app.playLibrary({ playlistId: missing.id })).state, "not_found");
+  assert.deepEqual(commands.filter(args => args[0] === "play").map(args => args[3]), ["A2"]);
+  assert.deepEqual(quiet, ["netease"]);
+});
 
 test("adding a catalog song from the Library waits for the active player to confirm it", async t => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });

@@ -1207,6 +1207,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let playlistOpen = null;
   let playlistShown = null;
   let libraryTimer = null;
+  let libraryPlay = null;
   async function sendPlaylist(force = false) {
     const id = playlistOpen;
     if (!library || !id) return;
@@ -1329,11 +1330,22 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (result.state === "queued") await refreshPlayer({ queue: true });
     },
     "library-play": async (data) => {
+      if (closed) return;
+      libraryPlay?.abort();
+      const request = new AbortController();
+      libraryPlay = request;
       try {
-        const played = await base.playLibrary({ playlistId: String(data.playlistId ?? ""), ...(data.entryId ? { entryId: String(data.entryId) } : {}), shuffle: data.shuffle === true });
-        send({ type: "library-played", ...played });
+        const mode = data.withAppleMusic === true ? { withAppleMusic: true } : {};
+        const played = await base.playLibrary({ playlistId: String(data.playlistId ?? ""), ...(data.entryId ? { entryId: String(data.entryId) } : {}),
+          shuffle: data.shuffle === true, ...mode }, { signal: request.signal });
+        if (request.signal.aborted) return;
+        send({ type: "library-played", ...played, ...mode });
         await refreshPlayer({ queue: true });
-      } catch (error) { libraryNotice(error); }
+      } catch (error) {
+        if (!request.signal.aborted) libraryNotice(error);
+      } finally {
+        if (libraryPlay === request) libraryPlay = null;
+      }
     },
   };
 
@@ -1348,6 +1360,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const idsOf = (data) => (Array.isArray(data.ids) ? data.ids : [data.id ?? ""]).map(String);
   const handlers = {
     ...libraryHandlers,
+    "library-play-cancel": () => libraryPlay?.abort(),
     prompt: async (data) => {
       const text = String(data.text ?? "");
       return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {
@@ -1635,6 +1648,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     let stopping = null;
     const stop = () => stopping ??= (async () => {
       closed = true;
+      libraryPlay?.abort();
       hostPort?.off("message", hostRequest);
       exportStop.abort();
       unsubscribePlayback?.();

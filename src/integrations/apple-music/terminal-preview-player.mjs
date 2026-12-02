@@ -234,17 +234,21 @@ export async function createTerminalPreviewPlayer({
     // A playlist from the listener's library: Apple Music previews and tracks Moondog made, in one queue.
     // A song is { title, artist_credit, catalog_url, preview_url }; a made track { generated: true, id, title, file }.
     playList(tracks) {
-      if (closed) return;
-      const accepted = (Array.isArray(tracks) ? tracks : []).map((track) => (track?.generated === true
-        ? { title: String(track.title ?? "").trim(), artist_credit: "", generated: true, id: String(track.id ?? ""),
-          file: typeof track.file === "string" && path.isAbsolute(track.file) ? track.file : null }
-        : previewTrack(track)))
-        .filter((track) => track?.title && (!track.generated || track.file)).slice(0, longestPlaylist);
-      if (!accepted.length) return;
+      if (closed) return [];
+      const accepted = (Array.isArray(tracks) ? tracks : []).map(source => {
+        const song = source?.generated === true
+          ? { title: String(source.title ?? "").trim(), artist_credit: "", generated: true, id: String(source.id ?? ""),
+            file: typeof source.file === "string" && path.isAbsolute(source.file) ? source.file : null }
+          : previewTrack(source);
+        return { source, song };
+      }).filter(({ song }) => song?.title && (!song.generated || song.file)).slice(0, longestPlaylist);
+      if (!accepted.length) return [];
+      const songs = accepted.map(item => item.song);
       stop();
-      emit({ type: "queue", tracks: accepted.map(({ title, artist_credit, catalog_url, generated, id }) => (generated
+      emit({ type: "queue", tracks: songs.map(({ title, artist_credit, catalog_url, generated, id }) => (generated
         ? { title, artist_credit: "", generated: true, id } : { title, artist_credit, catalog_url })), album: null });
-      start(accepted);
+      start(songs);
+      return accepted.map(item => item.source);
     },
     // A track Moondog made on this Mac: { id, title, file }, played whole and kept after it ends.
     playGenerated({ id, title, file } = {}) {

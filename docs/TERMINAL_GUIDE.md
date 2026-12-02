@@ -246,7 +246,11 @@ Spotify decides who can see it: the copy can show as a public playlist, and Spot
 The playlist stays yours in the library, and Spotify holds a copy: exporting it again updates that same copy with the songs, order and name it has now.
 If you changed the copy on Spotify since the last export, nothing is sent; add `replace` after the name to overwrite it.
 Tracks Moondog made stay in the library, because Spotify can't hold them.
-With Apple Music, its songs and Moondog's tracks play in one queue in Moondog's player; with Spotify or NetEase, its songs play there and Moondog's tracks are left out.
+Use `/library play-mix Night drive` to hear catalog songs and made tracks in playlist order without changing your selected service.
+The terminal plays Apple Music previews and full local WAVs.
+Moondog can load up to 50 entries at a time and reports unavailable entries and later rows separately.
+`/library play Night drive` uses the selected service as usual.
+Spotify and NetEase play the service songs in that playlist.
 You can also ask in your own words, such as "save this" or "play my rainy-day playlist".
 The desktop app shows the same library in its sidebar, with folders inside folders four levels deep, and as the room's library face (⌥⌘L), with its albums and artists beside the playlists.
 The library is `library.sqlite` in Moondog's state folder, and it stays on this Mac.

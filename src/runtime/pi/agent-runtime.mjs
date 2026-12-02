@@ -6823,17 +6823,19 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Play a playlist from the listener's own library, by its id from moondog_collection_list, on the music service they chose. It is the listener's own music, so say its name and let it play; don't describe it as Moondog's pick. With Apple Music, songs and Moondog's tracks play in one queue in Moondog's player. With Spotify or NetEase its songs play there, and left_out_made says how many of Moondog's tracks in it could not play there. not_found counts songs no service found.",
+          "Play a playlist from the listener's Library by its id from moondog_collection_list. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. not_found counts unavailable rows and remaining_count counts rows beyond the current batch.",
         parameters: Type.Object(
           {
             playlist_id: Type.String({ minLength: 1, maxLength: 2048 }),
             shuffle: Type.Optional(Type.Boolean()),
+            with_apple_music: Type.Optional(Type.Boolean()),
           },
           { additionalProperties: false },
         ),
         executionMode: "sequential",
         execute: executeDomain(
-          async (_toolCallId, parameters, signal) => application.playLibrary({ playlistId: parameters.playlist_id, shuffle: parameters.shuffle === true }, { signal }),
+          async (_toolCallId, parameters, signal) => application.playLibrary({ playlistId: parameters.playlist_id,
+            shuffle: parameters.shuffle === true, withAppleMusic: parameters.with_apple_music === true }, { signal }),
           (value) => structuredClone(value),
         ),
       }),

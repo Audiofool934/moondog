@@ -12,7 +12,7 @@ import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt } from "../../app/renderer/library-parts.mjs";
+import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 
@@ -193,6 +193,143 @@ test("Saved and the listener's playlists offer file export offline in the sideba
   assert.equal(actions.hasPlaylistMenu({ id: "album:fixture" }, { gathered: true }), false);
   await actions.playlistMenu({ id: "album:fixture" }, null, { gathered: true });
   assert.ok(!shown.at(-1).some(item => item.id === "export-files"));
+});
+
+test("the sleeve and its open playlist offer the Apple Music mix only for a known mixed playlist on an external service", async () => {
+  const state = { playbackService: "spotify" };
+  const sent = [];
+  let shown, choice = "play-apple-mix";
+  const t = windowStrings("en");
+  const actions = libraryActions({ state, send: msg => sent.push(msg), t: () => t,
+    menu: async items => { shown = items; return items.find(item => item.id === choice)?.id; } });
+  const tree = { id: "first", name: "Rain", count: 2, made: 1 };
+  const detail = { id: "second", name: "Rain", entries: [{ kind: "song" }, { kind: "made", audio_kept: true }] };
+  await actions.playlistMenu(tree, null);
+  assert.equal(shown.find(item => item.id === choice).label, "Play mix with Apple Music");
+  assert.deepEqual(sent.pop(), { type: "library-play", playlistId: "first", withAppleMusic: true });
+  state.playbackService = "netease";
+  await actions.playlistMenu(detail, null, { plays: false });
+  assert.deepEqual(sent.pop(), { type: "library-play", playlistId: "second", withAppleMusic: true });
+  assert.ok(!shown.some(item => item.id === "play"));
+  for (const playlist of [{ ...tree, made: 0 }, { ...tree, made: 2 }, { ...detail, entries: [{ kind: "made", audio_kept: false }, { kind: "song" }] }]) {
+    await actions.playlistMenu(playlist, null);
+    assert.ok(!shown.some(item => item.id === choice));
+  }
+  state.playbackService = "apple_music";
+  await actions.playlistMenu(detail, null);
+  assert.ok(!shown.some(item => item.id === choice));
+  choice = "play";
+  await actions.playlistMenu(tree, null);
+  assert.deepEqual(sent.pop(), { type: "library-play", playlistId: "first" });
+  assert.deepEqual(sent, []);
+});
+
+test("Stop cancels a cold Apple capability check and the next mix uses the available playback mode", { timeout: 5000 }, async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const { port1, port2 } = new MessageChannel();
+  const port = { on: (type, fn) => port1.addEventListener(type, fn), removeListener: (type, fn) => port1.removeEventListener(type, fn),
+    postMessage: message => port1.postMessage(message), start: () => port1.start() };
+  const originalAudio = globalThis.Audio, originalWindow = globalThis.window;
+  const checking = Promise.withResolvers(), answer = Promise.withResolvers(), nativeCalls = [];
+  globalThis.Audio = class extends EventTarget {};
+  globalThis.window = { moondogApp: { appleMusic({ type }) { nativeCalls.push(type); checking.resolve(); return answer.promise; } } };
+  const host = createWindowPreviewPlayer(port);
+  const send = message => port2.postMessage(message);
+  const view = createPreviews({ send, onChange() {} });
+  port2.on("message", message => { if (message.type === "preview-capability") view.receive(message); });
+  const lookedUp = [];
+  const app = new MoondogApplication({ libraryStore: store, playbackService: "spotify", musicPreviewPlayer: host,
+    musicCatalog: { async findPreview(query) {
+      lookedUp.push([query.title, query.allowCatalogOnly]);
+      return { state: "resolved", track: { title: query.title, artist_credit: query.artist, catalog_id: "12345" } };
+    } } });
+  const save = title => store.savePlaylist({ name: title, entries: [{ title, artist: "Harbor Light", refs: { artwork_url: "https://is1-ssl.mzstatic.com/cover.jpg" } }] }).id;
+  const first = save("Slow ferry"), next = save("Paper current");
+  const quit = new AbortController(), events = new EventEmitter(), receipts = [];
+  const room = runWindowRoom({ application: app, runtime }, { port, quit: quit.signal, send(message) {
+    if (message.type === "library-played") { receipts.push(message); events.emit("played", message); }
+  } });
+  port.on("message", ({ data }) => { if (data.type === "library-play-cancel") events.emit("cancel"); });
+  t.after(async () => {
+    answer.resolve({ canPlay: true }); quit.abort(); await room; await app.close(); host.close(); port1.close(); port2.close();
+    globalThis.Audio = originalAudio; globalThis.window = originalWindow;
+  });
+  send({ type: "library-play", playlistId: first, withAppleMusic: true });
+  await checking.promise;
+  const cancelled = once(events, "cancel");
+  send({ type: "library-play-cancel" });
+  await cancelled;
+  answer.resolve({ canPlay: true });
+  await tick();
+  assert.deepEqual(lookedUp, []);
+  assert.equal(host.nowPlaying(), null);
+  const result = once(events, "played");
+  send({ type: "library-play", playlistId: next, withAppleMusic: true });
+  const [selected] = await result;
+  assert.deepEqual(new Set(nativeCalls), new Set(["check"]));
+  assert.deepEqual(lookedUp, [["Paper current", true]]);
+  assert.equal(app.playbackService, "spotify");
+  assert.deepEqual(receipts, [selected]);
+  assert.deepEqual([selected.playlist.id, selected.playing, selected.whole_songs], [next, 1, true]);
+});
+
+test("a newer Library play, Stop or closing the room cancels an older catalog lookup", { timeout: 5000 }, async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const played = [], notices = [];
+  let catalog;
+  const made = { kind: "made", id: "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Tide glass" };
+  const older = store.savePlaylist({ name: "Old mix", entries: [{ title: "Slow ferry", artist: "Harbor Light",
+    refs: { artwork_url: "https://is1-ssl.mzstatic.com/cover.jpg" } }, made] }).id;
+  const newer = store.savePlaylist({ name: "New choice", entries: [made] }).id;
+  const app = new MoondogApplication({ libraryStore: store, playbackService: "spotify", localGenerator: { trackFile: async () => "/fictional/track.wav" },
+    musicPreviewPlayer: { playList(tracks) { played.push(tracks.map(track => track.title)); return tracks; } },
+    musicCatalog: { async findPreview({ title, artist }) {
+      catalog.entered.resolve(); await catalog.release.promise;
+      return { state: "resolved", track: { title, artist_credit: artist, catalog_id: "12345" } };
+    } } });
+  const play = app.playLibrary.bind(app);
+  let pending;
+  app.playLibrary = (request, options) => {
+    const work = play(request, options);
+    if (request.playlistId === older) pending = { work, signal: options.signal };
+    return work;
+  };
+  const { port1, port2 } = new MessageChannel();
+  const port = { on: (type, fn) => port1.addEventListener(type, fn), start: () => port1.start() };
+  const quit = new AbortController(), events = new EventEmitter();
+  const room = runWindowRoom({ application: app, runtime }, { port, quit: quit.signal, send(message) {
+    if (message.type === "library-played" || message.type === "notice") { notices.push(message); events.emit(message.type, message); }
+  } });
+  t.after(async () => { catalog?.release.resolve(); quit.abort(); await room; await app.close(); port1.close(); port2.close(); });
+  for (const action of ["play", "stop", "close"]) {
+    catalog = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+    port2.postMessage({ type: "library-play", playlistId: older, withAppleMusic: true });
+    await catalog.entered.promise;
+    const aborted = once(pending.signal, "abort");
+    if (action === "play") {
+      const result = once(events, "library-played");
+      port2.postMessage({ type: "library-play", playlistId: newer });
+      assert.equal((await result)[0].playlist.id, newer);
+    } else if (action === "stop") port2.postMessage({ type: "library-play-cancel" });
+    else quit.abort();
+    await aborted;
+    catalog.release.resolve();
+    await assert.rejects(pending.work, { name: "AbortError" });
+  }
+  assert.deepEqual(played, [["Tide glass"]]);
+  assert.deepEqual(notices.map(message => message.playlist?.id), [newer]);
+});
+
+test("Apple mix receipts name the playback mode and report findings only for the rows checked", () => {
+  const t = windowStrings("en");
+  const playing = { state: "playing", player: "moondog", withAppleMusic: true, whole_songs: true, playing: 3, not_found: 1, remaining_count: 2 };
+  assert.equal(playlistPlaybackNotice(playing, t), "Playing here with full Apple Music songs · 3 songs · 1 unavailable · 2 beyond the queue limit");
+  assert.match(playlistPlaybackNotice({ ...playing, whole_songs: false }, t), /Apple Music previews/);
+  assert.equal(playlistPlaybackNotice({ ...playing, withAppleMusic: false, not_found: 0 }, t), null);
+  const receipt = { state: "not_found", withAppleMusic: true, not_found: 50, remaining_count: 1 };
+  assert.equal(playlistPlaybackNotice(receipt, t), "50 unavailable · 1 beyond the queue limit");
+  assert.equal(playlistPlaybackNotice({ ...receipt, remaining_count: 0 }, t), t("noticeNothingFound"));
+  assert.equal(playlistPlaybackNotice({ ...receipt, withAppleMusic: false }, t), t("noticeNothingFound"));
 });
 
 test("only a native folder choice exports files and returns the actual directory and missing counts", async context => {

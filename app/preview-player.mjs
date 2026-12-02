@@ -1,6 +1,7 @@
 // The room uses the same player interface in a terminal and in the desktop app.
 // Audio stays in the window; its events come back so the room can show and control it.
 import { createPlayerNow } from "../src/core/listening-now.mjs";
+import { appleMusicSongId } from "../src/integrations/apple-music/song-id.mjs";
 
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const windowTrack = ({ id: _id, ...track }) => track;
@@ -35,7 +36,9 @@ export function createWindowPreviewPlayer(port) {
     }
     const preview_url = https(track.preview_url, "audio-ssl.itunes.apple.com");
     const catalog_url = https(track.catalog_url, "music.apple.com");
-    return preview_url && catalog_url ? { title, artist_credit: String(track.artist_credit ?? "").trim(), preview_url, catalog_url, artwork_url: track.artwork_url,
+    const nativeId = wholeSongs && appleMusicSongId(track);
+    return (preview_url && catalog_url) || nativeId ? { title, artist_credit: String(track.artist_credit ?? "").trim(), preview_url, catalog_url,
+      ...(nativeId ? { catalog_id: nativeId } : {}), artwork_url: track.artwork_url,
       ...(typeof track.onFullSongOutcome === "function" ? { observeOutcome: true } : {}) } : null;
   };
   const emit = (event) => {
@@ -50,7 +53,43 @@ export function createWindowPreviewPlayer(port) {
     active = true;
   };
   // Whether the window plays whole songs through MusicKit, as its last check found; until then, previews.
-  let wholeSongs = false;
+  let wholeSongs = null;
+  let nextCapability = 0;
+  let capability = null;
+  function finishCapability(canPlay) {
+    const pending = capability;
+    if (!pending) return;
+    capability = null;
+    clearTimeout(pending.timer);
+    for (const finish of pending.waiters) finish(canPlay);
+  }
+  async function checkWholeSongs({ signal } = {}) {
+    signal?.throwIfAborted();
+    if (closed) return false;
+    if (wholeSongs !== null) return wholeSongs;
+    const start = !capability;
+    const pending = capability ??= { request: ++nextCapability, waiters: new Set(), timer: null };
+    const result = new Promise((resolve, reject) => {
+      const finish = canPlay => {
+        signal?.removeEventListener("abort", abort);
+        resolve(canPlay);
+      };
+      const abort = () => {
+        pending.waiters.delete(finish);
+        if (capability === pending && !pending.waiters.size) finishCapability(false);
+        reject(signal.reason);
+      };
+      pending.waiters.add(finish);
+      signal?.addEventListener("abort", abort, { once: true });
+    });
+    if (start) {
+      // The native status command has a 20-second deadline; allow its reply to cross the window port.
+      pending.timer = setTimeout(() => finishCapability(false), 21_000);
+      try { port.postMessage({ type: "preview-capability", request: pending.request }); }
+      catch { finishCapability(false); }
+    }
+    return result;
+  }
   const receive = ({ data }) => {
     if (data?.type === "preview-appended") {
       const pending = pendingAppends.get(data.request);
@@ -60,7 +99,12 @@ export function createWindowPreviewPlayer(port) {
       }
       return;
     }
-    if (data?.type === "whole-songs") { wholeSongs = data.canPlay === true; return; }
+    if (data?.type === "whole-songs") {
+      if (closed || (data.request !== undefined && data.request !== capability?.request)) return;
+      wholeSongs = data.canPlay === true;
+      finishCapability(wholeSongs);
+      return;
+    }
     if (closed || queueId === null || data?.type !== "preview-event" || data.id !== queueId) return;
     const event = data.event;
     if (event?.type === "full-song-outcome") {
@@ -157,15 +201,16 @@ export function createWindowPreviewPlayer(port) {
     // A playlist from the listener's library: Apple Music songs and tracks Moondog made, in one queue. The
     // window plays whole songs through MusicKit and the made tracks itself, one after another.
     playList(tracks) {
-      if (closed) return;
+      if (closed) return [];
       const items = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) })).filter(item => item.song).slice(0, 50);
-      if (!items.length) return;
+      if (!items.length) return [];
       beginQueue();
       items.forEach((item, index) => rememberOutcome(item.source, index + 1));
       const accepted = items.map(item => item.song);
       catalog = accepted.some((track) => !track.generated);
       now.queued(accepted);
       port.postMessage({ type: "preview", id: queueId, tracks: accepted.map(windowTrack), album: null });
+      return items.map(item => item.source);
     },
     // A track Moondog made on this Mac. The window asks main for it by id through moondog-media:,
     // so its path never reaches the page.
@@ -223,13 +268,15 @@ export function createWindowPreviewPlayer(port) {
     remaining: () => (closed ? [] : now.remaining()),
     // Leaving Apple Music stops its songs here, never the tracks Moondog made.
     holdsCatalogSongs: () => active && catalog,
-    wholeSongs: () => wholeSongs,
+    wholeSongs: () => wholeSongs === true,
+    checkWholeSongs,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     close() {
       if (closed) return;
+      finishCapability(false);
       stop();
       closed = true;
       for (const pending of pendingAppends.values()) pending.resolve({ result: "closed" });

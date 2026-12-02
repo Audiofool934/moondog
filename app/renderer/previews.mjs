@@ -4,6 +4,7 @@
 // helper can play the catalog (native/music.swift, through MusicKit), the same queue plays whole
 // songs; until it can, or if it fails, the window plays 30-second previews as before.
 import { COUNTED_PLAY_MS } from "../../src/core/play-follower.mjs";
+import { appleMusicSongId } from "../../src/integrations/apple-music/song-id.mjs";
 
 const allowed = (value, host) => {
   try {
@@ -25,7 +26,7 @@ const generatedMedia = (value) => /^moondog-media:\/\/generated\/[0-9a-f]{8}-[0-
 const coverOf = (media) => (media ? `${media}/cover.svg` : null);
 
 // Decode a track the same way whether it starts a playlist or joins one already playing.
-function readTrack(track, albumArt) {
+function readTrack(track, albumArt, wholeSongs, keepSentPosition) {
   const title = String(track?.title ?? "");
   if (!title) return null;
   if (track.generated === true) {
@@ -34,13 +35,14 @@ function readTrack(track, albumArt) {
       generated_id: media.split("/").at(-1), duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
   }
   const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
-  return preview ? { title, artist_credit: String(track.artist_credit ?? ""), preview_url: preview,
-    catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt),
+  const catalog_id = appleMusicSongId(track);
+  // If capability changed in transit, fail the sent recording at its original position.
+  // New appends are acknowledged individually and may be declined outright.
+  const sentNative = keepSentPosition && track.catalog_id === catalog_id;
+  return preview || (catalog_id && (wholeSongs || sentNative)) ? { title, artist_credit: String(track.artist_credit ?? ""), preview_url: preview,
+    catalog_id, catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt),
     observeOutcome: track.observeOutcome === true } : null;
 }
-
-// A catalog song's id is the i parameter of its music.apple.com link.
-const catalogId = (url) => { try { return new URL(url).searchParams.get("i") || null; } catch { return null; } };
 
 // How long a press of play or pause outranks the helper's reports that were already on their way.
 const HOLD_MS = 1500;
@@ -74,6 +76,8 @@ export function createPreviews({ send, onChange }) {
   let mode = "preview";
   const bridge = window.moondogApp?.appleMusic ?? null;
   const full = { status: null, state: null, observedAt: 0, started: false, reported: "", token: null };
+  let lastCapabilityCheck = 0;
+  const playable = (track, art, keepSentPosition = false) => readTrack(track, art, full.status?.canPlay === true, keepSentPosition);
   let nativeRun = 0;
   let hearing = null;
   // The songs the helper plays now, as positions in the queue: a playlist from the listener's library mixes
@@ -111,7 +115,7 @@ export function createPreviews({ send, onChange }) {
     const at = Date.now();
     const position = run.start + message.index;
     const track = Number.isInteger(message.index) && position >= run.start && position < run.end ? queue[position] : null;
-    const matches = track && !track.removed && message.song?.id === catalogId(track.catalog_url);
+    const matches = track && !track.removed && message.song?.id === track.catalog_id;
     if (message.status === "ended") {
       // MusicKit can report the last item, an empty queue, or the first item wrapped back to zero.
       if (message.song && (!matches || (hearing && position !== hearing.index && (position > hearing.index || message.positionMs >= 1000)))) {
@@ -164,6 +168,10 @@ export function createPreviews({ send, onChange }) {
   const load = (position) => {
     index = Math.max(0, Math.min(queue.length - 1, position));
     current().observeOutcome = false;
+    if (!current().preview_url) {
+      report("failed");
+      return following(index) < queue.length ? playAt(following(index)) : stop();
+    }
     audio.src = current().preview_url;
     report("loading");
     void audio.play().catch(() => {});
@@ -171,17 +179,28 @@ export function createPreviews({ send, onChange }) {
   };
   // The end of the run of catalog songs that starts at a position.
   const runEnd = (position) => {
+    // MusicKit can silently omit an unavailable ID from a batch. Try each previewless recording on its own.
+    if (!queue[position].preview_url) return position + 1;
     const ids = new Set();
     let end = position;
     // The helper returns the first position matching its current catalog ID.
     // Start another run at a repeated ID so each occurrence has an unambiguous position.
-    while (end < queue.length && !queue[end].removed) {
-      const songId = catalogId(queue[end].catalog_url);
+    while (end < queue.length && !queue[end].removed && queue[end].preview_url) {
+      const songId = queue[end].catalog_id;
       if (!songId || ids.has(songId)) break;
       ids.add(songId);
       end += 1;
     }
     return end;
+  };
+  const fallBack = (token, stopHelper = true) => {
+    if (mode !== "full" || full.token !== token) return;
+    hearing = null;
+    mode = "preview";
+    full.state = null;
+    full.token = null;
+    if (stopHelper) void bridge({ type: "stop" }).catch(() => {});
+    load(index);
   };
   // Plays the queue from a position: a catalog song through the helper while it plays whole songs, with the
   // songs after it up to the next made track; anything else in this window.
@@ -190,7 +209,7 @@ export function createPreviews({ send, onChange }) {
     index = Math.max(0, Math.min(queue.length - 1, position));
     if (queue[index].removed) index = following(index) < queue.length ? following(index) : preceding(index);
     const track = current();
-    if (bridge && full.status?.canPlay && !track.generated && catalogId(track.catalog_url)) {
+    if (bridge && full.status?.canPlay === true && track.catalog_id) {
       audio.pause();
       run = { start: index, end: runEnd(index) };
       mode = "full";
@@ -198,14 +217,8 @@ export function createPreviews({ send, onChange }) {
       Object.assign(full, { state: null, started: false, reported: "", hold: null, token });
       report("loading");
       // A helper that can't play this run stops whatever it began and hands the run to the previews.
-      void bridge({ type: "play", ids: queue.slice(run.start, run.end).map((each) => catalogId(each.catalog_url)), start: 0, token }).then((answer) => {
-        if (!answer?.error || full.token !== token) return;
-        void bridge({ type: "stop" });
-        hearing = null;
-        mode = "preview";
-        full.token = null;
-        load(index);
-      });
+      void bridge({ type: "play", ids: queue.slice(run.start, run.end).map(each => each.catalog_id), start: 0, token })
+        .then(answer => { if (answer?.error) fallBack(token); }, () => fallBack(token));
       onChange();
       return;
     }
@@ -253,7 +266,13 @@ export function createPreviews({ send, onChange }) {
   // queue (one stopped or replaced while it loaded) is not this one's.
   window.moondogApp?.onAppleMusic?.((message) => {
     if (mode !== "full" || !queue.length) return;
-    if (message?.type === "exited") { stop(); return; }
+    if (message?.type === "exited") {
+      if (current()?.preview_url) { stop(); return; }
+      full.status = null;
+      send({ type: "whole-songs", canPlay: false });
+      fallBack(full.token, false);
+      return;
+    }
     if (message?.type !== "state" || message.token !== full.token) return;
     // A report the helper sent before a pause or resume took hold still has the old status, so for a
     // moment after the listener's own press the window keeps what they chose.
@@ -292,8 +311,12 @@ export function createPreviews({ send, onChange }) {
 
   const api = {
     receive(message) {
+      if (message.type === "preview-capability") {
+        if (Number.isSafeInteger(message.request) && message.request > 0) void api.check("check", message.request);
+        return;
+      }
       if (message.type === "preview") {
-        const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map((track) => readTrack(track, message.album?.artwork_url)).filter(Boolean);
+        const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map(track => playable(track, message.album?.artwork_url, true)).filter(Boolean);
         // The core believes a queue plays once it sends one, so a queue this window cannot play says so.
         if (!tracks.length) { send({ type: "preview-event", id: message.id, event: { type: "stopped" } }); return; }
         if (queue.length) stop();
@@ -312,7 +335,7 @@ export function createPreviews({ send, onChange }) {
           const position = queue.length + 1;
           if (matches) {
             message.tracks.forEach((value, index) => {
-              const track = readTrack(value);
+              const track = playable(value);
               if (track) { queue.push(track); added.push(index); }
             });
             if (added.length) onChange();
@@ -320,7 +343,7 @@ export function createPreviews({ send, onChange }) {
           send({ type: "preview-appended", request: message.request, id: message.id,
             result: matches ? "queued" : id === null ? "idle" : "changed", position, added });
         } else if (matches) {
-          const track = readTrack(message.track);
+          const track = playable(message.track);
           if (track) { queue.push(track); onChange(); }
         }
       }
@@ -331,13 +354,18 @@ export function createPreviews({ send, onChange }) {
     },
     active: () => queue.length > 0,
     // Whether whole songs can play: asks the helper, or asks the listener first when they chose to.
-    async check(command = "check") {
-      if (!bridge) return null;
-      full.status = await bridge({ type: command }).catch(() => null);
+    async check(command = "check", request) {
+      if (!bridge && request === undefined) return null;
+      const sequence = ++lastCapabilityCheck;
+      let status = null;
+      try { status = await bridge?.({ type: command }) ?? null; } catch { /* The helper is unavailable. */ }
+      if (sequence !== lastCapabilityCheck) return full.status;
+      full.status = status;
       // The core searches the listener's own storefront, so its songs are ones the helper can play.
       if (typeof full.status?.storefront === "string") send({ type: "storefront", code: full.status.storefront });
       // The agent tells the listener what they hear, so the core learns whether whole songs play.
-      send({ type: "whole-songs", canPlay: full.status?.canPlay === true });
+      send({ type: "whole-songs", canPlay: full.status?.canPlay === true, ...(request === undefined ? {} : { request }) });
+      if (mode === "full" && full.status?.canPlay !== true) fallBack(full.token);
       onChange();
       return full.status;
     },

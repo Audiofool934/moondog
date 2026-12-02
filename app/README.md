@@ -170,6 +170,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
   The current song keeps its position, including when paused.
   Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
+  On a mixed playlist, choose **Play mix with Apple Music** to hear the catalog recordings and local tracks in Library order while keeping your usual service selected.
+  The window uses full Apple Music songs when available and previews where supported.
+  Selecting a made track directly plays its retained audio even when Spotify or NetEase is selected.
   A short action confirmation appears above the composer while you browse.
   Click the confirmation to open the exchange.
   A longer reply or a question answered in words opens the conversation as it arrives.

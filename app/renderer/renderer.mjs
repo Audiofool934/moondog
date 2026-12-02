@@ -12,7 +12,7 @@ import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -2382,6 +2382,7 @@ $("mini-next").addEventListener("click", () => control("next"));
 // On air, the stop under a made track, or under the record being cut, takes the stream off the air too.
 // NetEase plays through ncm-cli, which keeps its own queue; stop ends that song and the queue.
 $("stop-previews").addEventListener("click", () => {
+  send({ type: "library-play-cancel" });
   const now = nowPlaying();
   if (!now?.local && now?.service === "netease") {
     send({ type: "control", action: "stop", via: "button" });
@@ -2714,7 +2715,7 @@ const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: 
 const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "notice", "netease-checked", "generation-checked", "generation-setup"]);
 function receive({ data }) {
   if (!data?.type) return;
-  if (data.type === "preview" || data.type === "preview-control" || data.type === "preview-enqueue") { previews.receive(data); renderInspector(); return; }
+  if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
   if (SETTINGS_MESSAGES.has(data.type)) settings.receive(data);
   if (data.type === "model-list" && !data.error) { modelList = { models: data.models ?? [], default: data.default ?? null }; renderComposer(); }
   if (data.type === "devices" && devicePicker) {
@@ -2783,9 +2784,8 @@ function receive({ data }) {
     notice(t(key ?? "noticeAddToUpNextFailed"));
   }
   if (data.type === "library-played") {
-    if (data.state === "not_found" || data.state === "empty") notice(t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound"));
-    else if (data.left_out_made) notice(t("madeLeftOut"));
-    else if (data.not_found) notice(t("notFoundSome"));
+    const text = playlistPlaybackNotice(data, t);
+    if (text) notice(text);
   }
   // The sheet shows its own sign-in errors. sign_in_busy is the exception: the sheet keeps the running panel.
   if (data.type === "sign-in" && data.state === "error" && !(settings.open && data.code !== "sign_in_busy")) notice(SIGN_IN_ERRORS[data.code] ? t(SIGN_IN_ERRORS[data.code]) : t("signInFailed"));

@@ -1225,6 +1225,7 @@ export async function runMoondogTui({
     const [action, ...rest] = args;
     const words = rest.join(" ").trim();
     const nameOf = (playlist) => (playlist.saved ? tr("Saved") : playlist.name);
+    const mixHelp = tr("Use `/library play-mix <name>` to play a playlist once with Apple Music previews and full-length Moondog tracks.");
     if (["albums", "artists", "playlists"].includes(action)) return browseLibrary(action, words);
     if (action === "close" && !words) {
       libraryLocation = null;
@@ -1253,20 +1254,44 @@ export async function runMoondogTui({
       lines.push("", "`/library albums` · `/library artists` · `/library playlists`");
       lines.push("", tr("Read a linked playlist again with `/library refresh [name]`."));
       lines.push("", tr("Write a playlist to disk with `/library export-files <destination folder>`."));
-      addMoondogMessage(`${lines.join("\n")}\n\n${tr("Play one with `/library play <name>`, or keep the song playing now with `/library save`.")}`);
+      lines.push("", tr("Play one with `/library play <name>`, or keep the song playing now with `/library save`."), "", mixHelp);
+      addMoondogMessage(lines.join("\n"));
       return;
     }
-    if (action === "play") {
-      const [playlist] = application.findLibraryPlaylists(words);
+    if (action === "play" || action === "play-mix") {
+      const mix = action === "play-mix";
+      if (mix && !words) throw new Error(mixHelp);
+      let playlist;
+      if (mix) {
+        const { folders, playlists } = application.libraryView();
+        const matches = matchLibraryNames(words);
+        const found = playlists.filter(item => matches(item.name, nameOf(item)));
+        [playlist] = found;
+        if (found.length > 1) {
+          const title = tr("Choose a playlist to play");
+          setFooter(title);
+          const selected = await choose(libraryPlaylistChoices(folders, found), undefined, title);
+          if (!selected || cleanedUp) { setFooter(tr("Cancelled.")); return; }
+          playlist = found.find(item => item.id === selected.value);
+        }
+      } else {
+        [playlist] = application.findLibraryPlaylists(words);
+      }
       if (!playlist || !words) throw new Error(tr("No playlist is called “{name}”.", { name: words }));
-      const played = await application.playLibrary({ playlistId: playlist.id });
+      const played = await application.playLibrary({ playlistId: playlist.id, ...(mix ? { withAppleMusic: true } : {}) });
+      const detail = [];
+      if (mix && played.not_found) detail.push(tr.n(played.not_found, "{count} track was unavailable.", "{count} tracks were unavailable."));
+      if (mix && played.remaining_count) detail.push(tr.n(played.remaining_count, "{count} later track is outside this queue.", "{count} later tracks are outside this queue."));
       if (played.state !== "playing") {
-        addMoondogMessage(played.state === "empty" ? tr("{name} has nothing in it yet.", { name: nameOf(playlist) }) : tr("None of its songs could be found."));
+        const reason = played.state === "empty" ? tr("{name} has nothing in it yet.", { name: nameOf(playlist) })
+          : mix ? tr("No tracks in this batch could play.") : tr("None of its songs could be found.");
+        addMoondogMessage([reason, ...detail].join(" "));
         return;
       }
       addMoondogMessage([tr("Playing {name}.", { name: nameOf(playlist) }),
-        played.left_out_made ? tr("Moondog's tracks were left out. They play with Apple Music chosen.") : "",
-        played.not_found ? tr("Some songs couldn't be found.") : ""].filter(Boolean).join(" "));
+        mix ? tr("Apple Music songs play as 30-second previews. Moondog's tracks play in full.") : "",
+        played.left_out_made ? tr("Moondog's tracks were left out. Use `/library play-mix <name>` to include them.") : "",
+        !mix && played.not_found ? tr("Some songs couldn't be found.") : "", ...detail].filter(Boolean).join(" "));
       setFooter(tr("Playing {name}.", { name: nameOf(playlist) }), success);
       return;
     }

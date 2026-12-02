@@ -11,9 +11,11 @@ const song = (id, onFullSongOutcome) => ({
   catalog_url: `https://music.apple.com/us/album/fixture/1?i=${id}`, onFullSongOutcome,
 });
 
-async function desktop(t) {
+async function desktop(t, { checked = true, helper = true, failCheck = false } = {}) {
   const port = new EventEmitter();
   const loads = [];
+  const audioSources = [];
+  const nativeCommands = [];
   let audio, fromNative, failedPlay = false, canPlay = true;
   let clock = Date.parse("2026-10-03T12:00:00Z");
   t.mock.method(Date, "now", () => clock);
@@ -21,7 +23,7 @@ async function desktop(t) {
   const originalWindow = globalThis.window;
   globalThis.Audio = class extends EventTarget {
     constructor() { super(); audio = this; }
-    async play() {}
+    async play() { audioSources.push(this.src); }
     pause() {}
     load() {}
     removeAttribute() {}
@@ -29,25 +31,115 @@ async function desktop(t) {
   globalThis.window = { moondogApp: {
     onAppleMusic: cb => { fromNative = cb; },
     appleMusic: async cmd => {
+      nativeCommands.push(cmd.type);
+      if (cmd.type === "check" && failCheck) throw new Error("Fixture helper exited");
       if (cmd.type === "play") { loads.push(cmd); if (failedPlay) return { error: "unavailable" }; }
       return { canPlay };
     },
   } };
+  if (!helper) globalThis.window = {};
   const host = createWindowPreviewPlayer(port);
   const view = createPreviews({ onChange() {}, send: data => port.emit("message", { data: structuredClone(data) }) });
   // A host callback crossing the renderer boundary would fail here as it does on Electron's MessagePort.
   port.postMessage = message => view.receive(structuredClone(message));
   t.after(() => { host.close(); globalThis.Audio = originalAudio; globalThis.window = originalWindow; });
-  await view.check();
+  if (checked) await view.check();
   function native(index, positionMs, status = "playing", { duration = 60_000, elapsed = 0, run = loads.at(-1), id = run.ids[index] } = {}) {
     clock += elapsed;
     fromNative({ type: "state", token: run.token, status, index, positionMs,
       ...(id ? { song: { id, title: "Paper Moons", artist: "The Rivers", durationMs: duration } } : {}) });
   }
-  return { host, view, loads, native, media: type => audio.dispatchEvent(new Event(type)),
+  return { host, view, loads, audioSources, native, nativeCommands, media: type => audio.dispatchEvent(new Event(type)),
+    hostCapability: canPlay => port.emit("message", { data: { type: "whole-songs", canPlay } }),
     iso: () => new Date(clock).toISOString(), exited: () => fromNative({ type: "exited" }),
     previewsOnly: async () => { canPlay = false; await view.check(); }, failPlay: () => { failedPlay = true; } };
 }
+
+test("the host can check a cold native player without asking for permission or touching playback", async t => {
+  for (const [name, options, expected, commands] of [
+    ["entitled", {}, true, ["check"]], ["helper failed", { failCheck: true }, false, ["check"]],
+    ["no helper", { helper: false }, false, []],
+  ]) await t.test(name, async child => {
+    const { host, view, nativeCommands, audioSources } = await desktop(child, { checked: false, ...options });
+    assert.equal(view.fullStatus(), null);
+    assert.deepEqual(await Promise.all([host.checkWholeSongs(), host.checkWholeSongs()]), [expected, expected]);
+    assert.deepEqual(nativeCommands, commands);
+    assert.deepEqual(audioSources, []);
+    assert.equal(view.active(), false);
+  });
+});
+
+test("a checked desktop plays a catalog-only song, a made track and a second catalog-only song in order", async t => {
+  const { host, view, loads, native, media, audioSources } = await desktop(t, { checked: false });
+  const first = { ...song("71"), title: "North", preview_url: null, catalog_url: "https://music.apple.com/us/song/north/71" };
+  const last = { ...song("72"), title: "South", preview_url: null, catalog_url: null, catalog_id: "72" };
+  const mixed = [first, made, last];
+  assert.deepEqual(host.playList(mixed), [made]);
+  assert.deepEqual(loads, []);
+  host.stop();
+  audioSources.length = 0;
+  await view.check();
+  assert.deepEqual(host.playList(mixed), mixed);
+  native(0, 0);
+  native(0, 60_000, "ended", { elapsed: 60_000 });
+  assert.equal(view.state().generated, true);
+  media("ended");
+  assert.deepEqual(loads.map(load => load.ids), [["71"], ["72"]]);
+  native(0, 0);
+  native(0, 60_000, "ended", { elapsed: 60_000 });
+  assert.equal(view.active(), false);
+  assert.deepEqual(audioSources, [`moondog-media://generated/${made.id}`]);
+});
+
+test("an unavailable catalog-only recording fails without credit and the next playable recording starts", async t => {
+  const { host, view, native, media, hostCapability, previewsOnly, audioSources } = await desktop(t);
+  const outcomes = [];
+  const fullOnly = { ...song("81", outcome => outcomes.push(outcome)), preview_url: null };
+  const later = { ...fullOnly, catalog_url: song("82").catalog_url };
+  const preview = song("83", outcome => outcomes.push(outcome));
+  const failed = [];
+  host.subscribe(event => { if (event.type === "failed") failed.push(event.position); });
+  host.playList([fullOnly, made, later, preview]);
+  native(0, 0);
+  native(0, 5000, "playing", { elapsed: 5000 });
+  await previewsOnly();
+  assert.deepEqual(failed, [1]);
+  assert.equal(view.state().generated, true);
+  media("ended");
+  assert.deepEqual(failed, [1, 3]);
+  assert.deepEqual(audioSources, [`moondog-media://generated/${made.id}`, preview.preview_url]);
+  assert.deepEqual(outcomes, []);
+  // The window already lost permission, but the core's last report still allowed this starting queue.
+  hostCapability(true);
+  host.playList([fullOnly, made]);
+  assert.deepEqual(failed, [1, 3, 1]);
+  assert.equal(host.nowPlaying().position, 2);
+  assert.equal(view.state().generated, true);
+});
+
+test("a native play failure passes over a previewless song and keeps an ordinary preview fallback", async t => {
+  const { host, view, media, exited, failPlay, audioSources } = await desktop(t);
+  const outcomes = [];
+  const fullOnly = { ...song("91", outcome => outcomes.push(outcome)), preview_url: null };
+  const preview = song("92", outcome => outcomes.push(outcome));
+  const failed = [];
+  host.subscribe(event => { if (event.type === "failed") failed.push(event.position); });
+  host.playList([fullOnly, made]);
+  exited();
+  assert.equal(host.wholeSongs(), false);
+  assert.equal(view.state().generated, true);
+  host.stop();
+  await view.check();
+  failPlay();
+  host.playList([fullOnly, made, preview]);
+  await Promise.resolve();
+  assert.equal(view.state().generated, true);
+  media("ended");
+  await Promise.resolve();
+  assert.deepEqual(failed, [1, 1]);
+  assert.deepEqual(audioSources, [`moondog-media://generated/${made.id}`, `moondog-media://generated/${made.id}`, preview.preview_url]);
+  assert.deepEqual(outcomes, []);
+});
 
 test("the desktop attributes full-song progress across matching titles, repeated IDs, and mixed appends", async t => {
   const { host, view, loads, native, media, iso } = await desktop(t);

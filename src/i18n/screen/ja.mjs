@@ -1,6 +1,7 @@
 // Screen text in Japanese (polite です・ます).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Choose a playlist to play": "再生するプレイリストを選択",
   "Write a playlist to disk": "プレイリストをファイルに書き出す",
   "Use /library export-files <destination folder>.": "/library export-files <保存先フォルダ> を使ってください。",
   "Choose a playlist to export": "書き出すプレイリストを選択",
@@ -1185,7 +1186,12 @@ export default {
   "{name} has nothing in it yet.": "{name} にはまだ何もありません。",
   "None of its songs could be found.": "曲がひとつも見つかりませんでした。",
   "Playing {name}.": "{name} を再生しています。",
-  "Moondog's tracks were left out. They play with Apple Music chosen.": "Moondog の曲は再生されませんでした。Apple Music を選ぶと再生されます。",
+  "Use `/library play-mix <name>` to play a playlist once with Apple Music previews and full-length Moondog tracks.": "`/library play-mix <名前>` を使うと、今回だけ Apple Music の試聴と Moondog の曲のフル再生を組み合わせてプレイリストを再生できます。",
+  "Apple Music songs play as 30-second previews. Moondog's tracks play in full.": "Apple Music の曲は30秒間試聴できます。Moondog の曲は最後まで再生できます。",
+  "{count} tracks were unavailable.": "{count} 曲を再生できませんでした。",
+  "{count} later tracks are outside this queue.": "キューに入っている曲の後に、さらに {count} 曲あります。",
+  "No tracks in this batch could play.": "この範囲には再生できる曲がありません。",
+  "Moondog's tracks were left out. Use `/library play-mix <name>` to include them.": "Moondog の曲は再生対象から外れました。含めるには `/library play-mix <名前>` を使ってください。",
   "Some songs couldn't be found.": "見つからない曲がありました。",
   "Already in {name}.": "すでに「{name}」にあります。",
   "Saved.": "保存しました。",

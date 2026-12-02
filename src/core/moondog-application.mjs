@@ -996,77 +996,108 @@ export class MoondogApplication {
 
   /**
    * Plays a playlist from the library, from its first entry or from one entry. It plays on the listener's
-   * chosen service: Moondog's own player holds Apple Music songs and made tracks in one queue; Spotify and
-   * NetEase play its songs, and its made tracks wait for Moondog's own player (left_out_made says how many).
+   * chosen service unless the listener asks to play this mix with Apple Music. Moondog can hold Apple
+   * songs and made tracks in one queue. Choosing a made row starts its local audio on any service.
    * The listener's own playlist is their pick, so nothing of it goes in the suggestions ledger.
    */
-  async playLibrary({ playlistId, entryId, shuffle = false } = {}, { signal } = {}) {
+  async playLibrary({ playlistId, entryId, shuffle = false, withAppleMusic = false } = {}, { signal } = {}) {
     const playlist = await this.libraryPlaylist(playlistId);
+    signal?.throwIfAborted();
     if (!playlist) throw Object.assign(new Error("That playlist is not in the library."), { code: "library_playlist_not_found" });
     const named = { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name };
-    let entries = playlist.entries;
-    const start = entryId ? entries.findIndex((entry) => entry.id === entryId) : 0;
-    entries = entries.slice(Math.max(0, start));
+    const service = withAppleMusic === true ? "apple_music" : this.playbackService;
+    const start = entryId ? playlist.entries.findIndex((entry) => entry.id === entryId) : 0;
+    if (start < 0) return { state: "not_found", playlist: named, not_found: 1 };
+    let entries = playlist.entries.slice(start);
+    const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
+    if (selectedMade && !entries[0].audio_kept) return { state: "not_found", playlist: named, not_found: 1 };
+    if (selectedMade && service !== "apple_music") {
+      // A double-click on a made track starts here. The local player can continue through
+      // consecutive made tracks without sending a different recording to the selected service.
+      const nextSong = entries.findIndex((entry) => entry.kind === "song");
+      if (nextSong >= 0) entries = entries.slice(0, nextSong);
+    }
     if (shuffle) entries = entries.map((entry) => [Math.random(), entry]).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
     const avoided = entries.filter((entry) => entry.kind === "song" && !this.avoidAllows({ title: entry.title, artist_credit: entry.artist_credit }));
+    const missingMade = entries.filter((entry) => entry.kind === "made" && !entry.audio_kept).length;
     entries = entries.filter((entry) => !avoided.includes(entry) && (entry.kind === "song" || entry.audio_kept));
     const extra = avoided.length ? { skipped_avoided_count: avoided.length } : {};
-    if (!entries.length) return { state: "empty", playlist: named, ...extra };
+    if (!entries.length) return { state: missingMade ? "not_found" : "empty", playlist: named, ...(missingMade ? { not_found: missingMade } : {}), ...extra };
     const songs = entries.filter((entry) => entry.kind === "song");
-    const service = this.playbackService;
     // Only made tracks, or Apple Music chosen: Moondog's own player, with both in one queue.
-    if ((!songs.length || service === "apple_music") && typeof this.musicPreviewPlayer?.playList === "function") {
+    if (!songs.length || service === "apple_music") {
+      if (typeof this.musicPreviewPlayer?.playList !== "function") throw Object.assign(new Error("Moondog's local player is unavailable."), { code: "library_no_player" });
+      if (withAppleMusic === true && songs.length) {
+        await this.musicPreviewPlayer.checkWholeSongs?.({ signal });
+        signal?.throwIfAborted();
+      }
       const refs = [];
       const avoidedFound = [];
       const found = await mapLimited(entries.slice(0, 50), 6, async (entry) => {
-        if (entry.kind === "made") return { generated: true, id: entry.made_id, title: entry.title, file: await this.localGenerator.trackFile(entry.made_id) };
-        if (!this.musicCatalog) return null;
-        const result = await this.musicCatalog.findPreview({ title: entry.title, artist: entry.artist_credit }).catch(() => null);
-        if (result?.state !== "resolved") return null;
+        signal?.throwIfAborted();
+        if (entry.kind === "made") {
+          const file = await this.localGenerator?.trackFile?.(entry.made_id);
+          return file ? { generated: true, id: entry.made_id, title: entry.title, file } : null;
+        }
+        const song = await this.#findUpNext("moondog", { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs }).catch(() => null);
+        if (!song) return null;
         // The catalog's recording can credit more than the entry named (a feature, a longer title); an Avoid still holds.
-        if (!this.avoidAllows(result.track)) { avoidedFound.push(entry.id); return null; }
-        if (result.track.catalog_id) refs.push({ entryId: entry.id, refs: { apple_music_id: String(result.track.catalog_id),
-          ...(entry.refs?.artwork_url || !result.track.artwork_url ? {} : { artwork_url: result.track.artwork_url }) } });
-        return result.track;
+        if (!this.avoidAllows(song.track)) { avoidedFound.push(entry.id); return null; }
+        if (!matchesLibrarySong(entry, song.title, song.artists)) return null;
+        if (song.track.catalog_id) refs.push({ entryId: entry.id, refs: { apple_music_id: String(song.track.catalog_id),
+          ...(entry.refs?.artwork_url || !song.track.artwork_url ? {} : { artwork_url: song.track.artwork_url }) } });
+        return song.track;
       });
       signal?.throwIfAborted();
       const tracks = found.filter(Boolean);
-      const notFound = found.length - tracks.length - avoidedFound.length;
+      const notFound = missingMade + found.length - tracks.length - avoidedFound.length;
       const skipped = avoided.length + avoidedFound.length;
       Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {});
-      if (!tracks.length) return { state: "not_found", playlist: named, not_found: notFound, ...extra };
+      if (entries.length > found.length) extra.remaining_count = entries.length - found.length;
+      if (!tracks.length || (selectedMade && !found[0])) return { state: "not_found", playlist: named, not_found: notFound, ...extra };
       this.libraryStore.rememberRefs(refs);
       // A playlist replaces Moondog's stream and quiets the other players, as any music Moondog starts does.
       await this.#endStream("replaced");
       await this.quietOtherPlayers("apple_music", { signal });
       signal?.throwIfAborted();
-      this.musicPreviewPlayer.playList(tracks);
-      return { state: "playing", player: "moondog", playlist: named, playing: tracks.length, not_found: notFound,
+      const accepted = this.musicPreviewPlayer.playList(tracks);
+      return { state: accepted.length ? "playing" : "not_found", player: "moondog", playlist: named, playing: accepted.length, not_found: notFound + tracks.length - accepted.length,
         whole_songs: this.musicPreviewPlayer.wholeSongs?.() === true, ...extra };
     }
     const leftOut = entries.length - songs.length;
     if (service === "spotify") {
       if (!this.spotifyPlaybackReady()) throw Object.assign(new Error("Spotify is not ready to play here."), { code: "spotify_not_ready" });
       const list = songs.slice(0, 100);
-      const { uris, avoidedFound } = await this.#spotifyUrisOf(list, { signal });
+      if (songs.length > list.length) extra.remaining_count = songs.length - list.length;
+      const { uris, avoidedFound } = await this.#spotifyUrisOf(list, { signal, exactTitle: true });
       const playable = uris.filter(Boolean);
       const skipped = avoided.length + avoidedFound.length;
       Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {});
-      const unfound = list.length - playable.length - avoidedFound.length;
+      const unfound = missingMade + list.length - playable.length - avoidedFound.length;
       if (!playable.length) return { state: "not_found", playlist: named, not_found: unfound, left_out_made: leftOut, ...extra };
       await this.quietOtherPlayers("spotify", { signal });
+      signal?.throwIfAborted();
       const receipt = await this.#resumeSpotifySelection({ uris: playable }, { signal, played: [] });
       return { state: receipt.state === "accepted" ? "playing" : receipt.state, player: "spotify", playlist: named, playing: playable.length,
         not_found: unfound, left_out_made: leftOut, ...extra };
     }
     if (service === "netease" && this.neteaseReady()) {
       const player = this.requireNetease();
-      await this.quietOtherPlayers("netease", { signal });
-      const receipt = await player.play({ items: songs.slice(0, 20).map((entry) => ({ title: entry.title, artist: entry.artist_credit })), mode: "play",
-        intent: "播放听者自己的歌单", allow: (song) => this.avoidAllows(Array.isArray(song.artists)
+      const list = songs.slice(0, 20);
+      if (songs.length > list.length) extra.remaining_count = songs.length - list.length;
+      const receipt = await player.play({ items: list.map((entry) => ({ title: entry.title, artist: entry.artist_credit,
+        ...(entry.refs?.netease_id ? { recordingId: entry.refs.netease_id } : {}) })), mode: "play", library: true,
+        intent: "播放听者自己的歌单", beforePlay: async () => {
+          signal?.throwIfAborted();
+          await this.quietOtherPlayers("netease", { signal });
+          signal?.throwIfAborted();
+        }, allow: (song) => !signal?.aborted && this.avoidAllows(Array.isArray(song.artists)
           ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
+      const skipped = avoided.length + (receipt?.skipped_avoided_count ?? 0);
+      if (skipped) extra.skipped_avoided_count = skipped;
       return { state: receipt?.mode === "playing" ? "playing" : "not_found", player: "netease", playlist: named,
-        playing: receipt?.songs?.length ?? 0, left_out_made: leftOut, ...extra };
+        playing: receipt?.songs?.length ?? 0, not_found: missingMade + (receipt?.not_found?.length ?? 0) + (receipt?.unplayable?.length ?? 0),
+        left_out_made: leftOut, ...extra };
     }
     throw Object.assign(new Error("No player here can play this playlist."), { code: "library_no_player" });
   }
@@ -1258,7 +1289,8 @@ export class MoondogApplication {
 
   async #findUpNext(where, { title, artist }, { signal, refs } = {}) {
     if (where === "moondog") {
-      const result = await this.musicCatalog?.findPreview?.({ title, artist, ...(refs?.apple_music_id ? { catalogId: refs.apple_music_id } : {}) });
+      const result = await this.musicCatalog?.findPreview?.({ title, artist, ...(refs ? { exactRecording: true } : {}), ...(refs?.apple_music_id ? { catalogId: refs.apple_music_id } : {}),
+        ...(this.musicPreviewPlayer?.wholeSongs?.() === true ? { allowCatalogOnly: true } : {}) });
       if (result?.state !== "resolved") return null;
       const track = result.track;
       return { title: track.title, artists: [track.artist_credit].filter(Boolean), image: track.artwork_url ?? null, track };
@@ -1636,18 +1668,23 @@ export class MoondogApplication {
   // the Music app, Spotify when it plays on this Mac, NetEase, and Moondog's own player.
   // starting is "apple_music" (Moondog's own player), "music_app", "spotify" or "netease".
   async quietOtherPlayers(starting, { signal } = {}) {
+    signal?.throwIfAborted();
     await Promise.allSettled([
       (async () => {
-        if (starting !== "music_app" && (await this.musicApp?.nowPlaying?.())?.state === "playing") await this.musicApp.pause();
+        if (starting !== "music_app" && (await this.musicApp?.nowPlaying?.())?.state === "playing" && !signal?.aborted) await this.musicApp.pause();
       })(),
       (async () => {
         if (starting === "spotify" || !this.spotifyReady()) return;
         const service = this.requireSpotifyService();
         const player = await service.currentPlayer({ signal });
-        if (player?.state === "available" && player.is_playing === true && spotifyOnThisMac(player.device)) await service.pause({}, { signal });
+        const device = player?.device;
+        if (player?.state !== "available" || player.is_playing !== true || device?.is_active === false || device?.is_restricted) return;
+        if (!signal?.aborted && typeof device?.id === "string" && device.id.trim() && spotifyOnThisMac(device)) {
+          await service.pause({ deviceId: device.id }, { signal });
+        }
       })(),
       (async () => {
-        if (starting !== "netease" && this.neteaseReady() && (await this.neteasePlayer.nowPlaying()).state === "playing") await this.neteasePlayer.pause();
+        if (starting !== "netease" && this.neteaseReady() && (await this.neteasePlayer.nowPlaying()).state === "playing" && !signal?.aborted) await this.neteasePlayer.pause();
       })(),
       (async () => {
         if (starting === "apple_music") return;

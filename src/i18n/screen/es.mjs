@@ -1,6 +1,7 @@
 // Screen text in Spanish (neutral, informal tú).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Choose a playlist to play": "Elige una playlist para reproducir",
   "Write a playlist to disk": "Guardar una playlist en el disco",
   "Use /library export-files <destination folder>.": "Usa /library export-files <carpeta de destino>.",
   "Choose a playlist to export": "Elige una playlist para exportar",
@@ -1185,7 +1186,12 @@ export default {
   "{name} has nothing in it yet.": "{name} aún no tiene nada.",
   "None of its songs could be found.": "No se encontró ninguna de sus canciones.",
   "Playing {name}.": "Reproduciendo {name}.",
-  "Moondog's tracks were left out. They play with Apple Music chosen.": "Las pistas de Moondog se quedaron fuera. Suenan con Apple Music elegido.",
+  "Use `/library play-mix <name>` to play a playlist once with Apple Music previews and full-length Moondog tracks.": "Usa `/library play-mix <nombre>` para reproducir la lista esta vez con fragmentos de Apple Music y pistas completas de Moondog.",
+  "Apple Music songs play as 30-second previews. Moondog's tracks play in full.": "Las canciones de Apple Music suenan en fragmentos de 30 segundos. Las pistas de Moondog suenan completas.",
+  "{count} tracks were unavailable.": { one: "{count} pista no estaba disponible.", other: "{count} pistas no estaban disponibles." },
+  "{count} later tracks are outside this queue.": { one: "Queda {count} pista después de las que están en esta cola.", other: "Quedan {count} pistas después de las que están en esta cola." },
+  "No tracks in this batch could play.": "No se pudo reproducir ninguna pista de este grupo.",
+  "Moondog's tracks were left out. Use `/library play-mix <name>` to include them.": "Las pistas de Moondog quedaron fuera. Usa `/library play-mix <nombre>` para incluirlas.",
   "Some songs couldn't be found.": "No se encontraron algunas canciones.",
   "Already in {name}.": "Ya está en {name}.",
   "Saved.": "Guardada.",

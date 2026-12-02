@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { CURSOR_MARKER, TuiAltScreen, getCapabilities, getCellDimensions, setCapabilities, setCellDimensions, visibleWidth } from "@earendil-works/pi-tui";
 import { createMoondogTheme } from "../../src/surfaces/cli/brand-theme.mjs";
 import { RecordSleeve, paintBrandLine } from "../../src/surfaces/cli/brand-components.mjs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -211,6 +211,57 @@ async function createSavedConversationFixture(context, histories = [], { configu
     },
   };
 }
+
+test("/library play-mix queues Apple previews and local tracks in order for one play", async (context) => {
+  const fixture = await createSavedConversationFixture(context);
+  const { application, terminal } = fixture;
+  terminal.columns = 150;
+  terminal.rows = 42;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  application.setPlaybackService("netease");
+  const file = path.join(path.dirname(fixture.databasePath), "glass.wav");
+  await writeFile(file, Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex"));
+  const madeId = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
+  application.localGenerator = { trackFile: async id => id === madeId ? file : null };
+  application.musicCatalog = { findPreview: async ({ title, artist }) => title === "Missing song" ? null
+    : { state: "resolved", track: { title, artist_credit: artist, preview_url: "https://audio-ssl.itunes.apple.com/sample.m4a",
+        catalog_url: "https://music.apple.com/us/song/1234" } } };
+  const queues = [];
+  application.musicPreviewPlayer = { playList(tracks) { queues.push(tracks); return tracks; } };
+  const servicePlays = [];
+  application.neteasePlayer = { ready: () => true, nowPlaying: async () => ({ state: "stopped" }),
+    play: async ({ items }) => { servicePlays.push(items); return { mode: "playing", songs: items }; } };
+  const song = title => ({ title, artist: "Harbor Wrens" });
+  library.savePlaylist({ name: "Night mix", entries: [song("Opening"), { kind: "made", made_id: madeId, title: "Glass" },
+    song("Missing song"), { kind: "made", made_id: "1b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Missing WAV" },
+    ...Array.from({ length: 48 }, (_, index) => song(`Later ${index + 1}`))] });
+  await fixture.launch();
+  await fixture.submit("/library", "/library play-mix");
+  await fixture.submit("/library play-mix Night mix", "30-second previews");
+  const text = stripVTControlCharacters(terminal.output).replace(/\s+/gu, " ");
+  assert.match(text, /Moondog's tracks play in full/u);
+  assert.match(text, /2 tracks were unavailable/u);
+  assert.match(text, /1 later track is outside this queue/u);
+  assert.deepEqual(queues[0].slice(0, 3).map(row => row.title), ["Opening", "Glass", "Later 1"]);
+  assert.equal(queues[0][1].file, file);
+  assert.equal(queues[0].at(-1).title, "Later 47");
+  assert.equal(servicePlays.length, 0);
+  assert.equal(application.playbackService, "netease");
+  await fixture.submit("/library play Night mix", "Moondog's tracks were left out.");
+  assert.equal(servicePlays[0][0].title, "Opening");
+  assert.equal(queues.length, 1);
+
+  const folder = library.saveFolder({ name: "Morning room" });
+  library.savePlaylist({ name: "Night mix", folderId: folder.id, entries: [song("Other opening")] });
+  await fixture.submit("/library play-mix Night mix", "Choose a playlist to play");
+  assert.equal(queues.length, 1);
+  await fixture.submit("Morning room", "Playing Night mix.");
+  assert.deepEqual(queues[1].map(row => row.title), ["Other opening"]);
+  const lastReceipt = stripVTControlCharacters(terminal.output).replace(/\s+/gu, " ").split("Apple Music songs play as 30-second previews.").at(-1);
+  assert.match(lastReceipt, /Moondog's tracks play in full/u);
+  assert.doesNotMatch(lastReceipt, /were unavailable|outside this queue/u);
+});
 
 test("the terminal sends the selected album or playlist ID, and leaving the sleeve clears it", async (context) => {
   const fixture = await createSavedConversationFixture(context);

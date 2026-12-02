@@ -1,5 +1,7 @@
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { appleMusicStorefront } from "./storefront.mjs";
+import { appleMusicSongId } from "./song-id.mjs";
+import { matchesLibrarySong } from "../../core/track-title.mjs";
 
 export const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
   "2837a09e-e5f0-5aa5-b271-bb99d8b0de20";
@@ -258,6 +260,8 @@ function normalizeTrack(raw) {
   const artworkUrl = safeArtworkUrl(raw.artworkUrl100);
   if (previewUrl) track.preview_url = previewUrl;
   if (artworkUrl) track.artwork_url = artworkUrl;
+  // Discovery copies public rows with opaque refs. Keep the recording ID for native playback lookup.
+  Object.defineProperty(track, "catalog_id", { value: catalogId });
   return track;
 }
 
@@ -651,18 +655,28 @@ export function createAppleMusicCatalog({
       };
     },
 
-    // One named recording with a playable preview: the exact title first, then a version of it.
-    async findPreview({ title, artist, catalogId } = {}) {
+    // A preview, or an exact catalog recording for a player that can play whole songs.
+    async findPreview({ title, artist, catalogId, allowCatalogOnly = false, exactRecording = false } = {}) {
+      const nativeId = track => allowCatalogOnly === true && appleMusicSongId(track);
+      const matches = track => matchesLibrarySong({ title, artist_credit: artist }, track.title, [track.artist_credit]);
+      const result = track => {
+        const id = nativeId(track);
+        return { state: track ? "resolved" : "not_found", source: sourceMetadata(now, storefront),
+          ...(track ? { track: id ? { ...track, catalog_id: id } : track } : {}) };
+      };
       if (catalogId) {
         const track = await client.trackById?.(catalogId);
-        return { state: track?.preview_url ? "resolved" : "not_found", source: sourceMetadata(now, storefront), ...(track?.preview_url ? { track } : {}) };
+        if (exactRecording && (!track || !matches(track) || appleMusicSongId(track) !== catalogId)) return result(null);
+        return result(track?.preview_url || nativeId(track) === catalogId ? track : null);
       }
       const cleanedTitle = cleanInputText(title, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "track title");
       const cleanedArtist = cleanInputText(artist, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "artist");
       const wantedTitle = normalizeForMatch(cleanedTitle);
       const wantedArtist = normalizeForMatch(cleanedArtist);
       const pick = (tracks) => {
-        const results = tracks.filter((track) => track.preview_url && normalizeForMatch(track.artist_credit).includes(wantedArtist));
+        if (exactRecording) return tracks.find(track => (track.preview_url || nativeId(track)) && matches(track));
+        const results = tracks.filter(track => track.preview_url ? normalizeForMatch(track.artist_credit).includes(wantedArtist)
+          : nativeId(track) && matches(track));
         return results.find((candidate) => normalizeForMatch(candidate.title) === wantedTitle) ??
           results.find((candidate) => normalizeForMatch(candidate.title).startsWith(wantedTitle));
       };
@@ -673,11 +687,7 @@ export function createAppleMusicCatalog({
           if (track) break;
         }
       }
-      return {
-        state: track ? "resolved" : "not_found",
-        source: sourceMetadata(now, storefront),
-        ...(track ? { track } : {}),
-      };
+      return result(track);
     },
 
     // One named album's previews, in order: the exact title first, then an edition of it.
