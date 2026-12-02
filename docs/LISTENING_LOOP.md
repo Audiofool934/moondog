@@ -36,9 +36,9 @@ In PrefEval, models followed a stated preference less than 10% of the time after
 A plain reminder of the preference raised one model from 13% to 99%, which beat self-critique and chain-of-thought ([PrefEval, ICLR 2025](https://arxiv.org/abs/2502.09597)).
 Ramos and colleagues found that editing a natural-language profile to add a preference changed recommendations, but editing it to negate one barely moved them ([Ramos et al., 2024](https://arxiv.org/abs/2402.05810)).
 
-So Moondog restates every active choice in every turn's context, including in the moment just after a correction, when the saved reading is out of date.
-Avoid is not left to the prompt.
-One host function matches it against every credited artist of every song Moondog sends, including collaborations such as "A feat. B".
+Moondog includes the 30 newest active choices and the total in each turn, even immediately after a correction.
+The host can look up an older choice by artist or by song title and artist.
+Before playback, the host checks every active Avoid against each song's title and credited artists, including collaborations such as "A feat. B".
 A listener who says "never play this again" in chat can make that choice in their own words; the host checks that the words are the listener's before it records anything.
 The quote must name the artist or the title, or point to what is playing or was just named, near or far, in each supported language ("this", "that", "him", "这首", "那首", "この", "あの", "그거", "spiel das", "eso", "quella"), and one message saves at most three choices.
 Articles that double as pronouns (das, la, le, lo) count only in pointing phrases such as "spiel das" or "no lo pongas", so "je n'aime pas le jazz" binds nothing.

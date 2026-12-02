@@ -3147,7 +3147,7 @@ export class MoondogApplication {
     return albumUri ? { contextUri: albumUri, offsetUri: uri } : { uris: [uri] };
   }
 
-  #resumeSpotifySelection(parameters, { signal, played = null } = {}) {
+  #resumeSpotifySelection(parameters, { signal, played = null, beforeDispatch } = {}) {
     const transaction = this.pendingPlaylistPromptTransaction;
     // An album started at one song plays that song: it counts as the same selection as
     // the song alone, and its target names the song, not the album.
@@ -3185,7 +3185,10 @@ export class MoondogApplication {
       allowDeviceSwitch: explicitDevice,
       // If Spotify will not start the album at this song, the song plays alone.
       trackFallback: parameters.offsetUri !== undefined,
-      beforeDispatch: () => { if (transaction && attempt) this.#requireCurrentPlaybackAttempt(transaction, attempt); },
+      beforeDispatch: () => {
+        if (transaction && attempt) this.#requireCurrentPlaybackAttempt(transaction, attempt);
+        beforeDispatch?.();
+      },
       onDeviceSelected: deviceId => {
         key = selectionKey(deviceId);
         if (attempt) attempt.parameters.deviceId = deviceId;
@@ -3348,17 +3351,9 @@ export class MoondogApplication {
     return true;
   }
 
-  // A pending plan's songs, checked again when it plays, queues or is saved, and read as the
-  // candidate gate read them: a history candidate names its first credited artist whole, so
-  // "Earth, Wind & Fire" stays one artist. A song avoided since the plan is left out and named
-  // in the receipt; only a plan with nothing left is refused.
-  #withoutAvoidedPlanTracks(tracks) {
-    const avoided = tracks.filter((track) => {
-      if (!track) return false;
-      const artists = Array.isArray(track.artists) ? track.artists
-        : track.candidate_scope === "private_history" ? [track.artist_credit] : null;
-      return !this.avoidAllows({ title: track.title, artist_credit: track.artist_credit, ...(artists ? { artists } : {}) });
-    });
+  // Recheck each trusted plan reference against the current Avoids before sending its song.
+  #withoutAvoidedPlanTracks(tracks, eligible) {
+    const avoided = tracks.filter(track => track && ((eligible && !eligible.includes(track)) || !this.avoidAllows(track)));
     if (avoided.length && avoided.length === tracks.length) throw listenerAvoidError();
     return { kept: tracks.filter((track) => !avoided.includes(track)),
       avoided: avoided.map((track) => ({ title: track.title, artist_credit: track.artist_credit })) };
@@ -4587,13 +4582,14 @@ export class MoondogApplication {
     }
     const playlistName = planPlaylistName(name);
     const library = this.requireLibrary();
-    const { kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks);
+    let { kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks);
     // For the copy, the resolver finds each song's Spotify recording from the plan's own track, which knows more
     // than a title and an artist. A song it can't place is searched by name at the export, and counted there.
     const uris = new Map();
     if (toSpotify && this.spotifyReady() && this.spotifyConnection?.resolver && draft.trustedTracks) {
       const result = await this.requireSpotifyResolver().resolve(keptTrusted(draft, kept), { signal })
         .catch((error) => (signal?.aborted ? Promise.reject(error) : { resolutions: [] }));
+      ({ kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks, kept));
       for (const resolution of result.resolutions ?? []) {
         if (resolution.status === "resolved" && typeof resolution.spotify?.uri === "string") uris.set(resolution.track_ref_id, resolution.spotify.uri);
       }
@@ -4637,9 +4633,10 @@ export class MoondogApplication {
     }
     this.requireSpotifyScopes(["user-read-private"]);
     const draft = this.pendingSpotifyPlaylist;
-    const { kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks);
-    const result = await this.requireSpotifyResolver().resolve(keptTrusted(draft, kept), { signal });
+    const requested = this.#withoutAvoidedPlanTracks(draft.plan.tracks).kept;
+    const result = await this.requireSpotifyResolver().resolve(keptTrusted(draft, requested), { signal });
     signal?.throwIfAborted();
+    const { kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks, requested);
     const resolvedByRef = new Map(
       (result.resolutions ?? [])
         .filter((resolution) => resolution.status === "resolved" && resolution.spotify?.uri)
@@ -4655,7 +4652,8 @@ export class MoondogApplication {
     const receipt = await this.#resumeSpotifySelection({
       uris,
       ...(deviceId ? { deviceId } : {}),
-    }, { signal, played: kept.map((track, index) => ({
+    }, { signal, beforeDispatch: () => { if (kept.some(track => !this.avoidAllows(track))) throw listenerAvoidError(); },
+      played: kept.map((track, index) => ({
       providerTrackId: uris[index], title: track.title, artistCredit: track.artist_credit,
     })) });
     return { ...receipt, track_count: uris.length, ...skippedAvoided(avoided) };
@@ -4672,23 +4670,25 @@ export class MoondogApplication {
     }
     this.requireSpotifyScopes(["user-read-private"]);
     const draft = this.pendingSpotifyPlaylist;
-    const { kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks);
+    const requested = this.#withoutAvoidedPlanTracks(draft.plan.tracks).kept;
     const result = await this.requireSpotifyResolver().resolve(
-      keptTrusted(draft, kept),
+      keptTrusted(draft, requested),
       { signal },
     );
     signal?.throwIfAborted();
+    const { kept, avoided } = this.#withoutAvoidedPlanTracks(draft.plan.tracks, requested);
     const resolvedByRef = new Map();
     for (const resolution of result.resolutions ?? []) {
       if (resolution.status === "resolved" && resolution.spotify?.uri) {
         resolvedByRef.set(resolution.track_ref_id, resolution.spotify.uri);
       }
     }
-    const receipt = await this.#queueSpotifyTracks(kept, resolvedByRef, { signal, deviceId, ledgerAction: "queue.plan" });
+    const receipt = await this.#queueSpotifyTracks(kept, resolvedByRef, { signal, deviceId, ledgerAction: "queue.plan", domainServices: this.domainServices });
     if (receipt.state === "no_candidates") {
+      if (receipt.skipped_avoided_count === kept.length) throw listenerAvoidError();
       throw spotifyResolutionError("spotify_pending_queue_unmatched", "None of the pending tracks matched a Spotify track, so nothing was queued.");
     }
-    return avoided.length ? { ...receipt, skipped_avoided: avoided, skipped_avoided_count: receipt.skipped_avoided_count + avoided.length } : receipt;
+    return { ...receipt, ...skippedAvoided([...avoided, ...(receipt.skipped_avoided ?? [])]) };
   }
 
   async #queueSpotifyTracks(tracks, resolvedByRef, { signal, deviceId, seenUris = null, limit = tracks.length, domainServices = null, knownTrack = null, rethrow = false, ledgerAction = "queue.add" } = {}) {
@@ -4700,7 +4700,7 @@ export class MoondogApplication {
     const queued = [];
     const unmatched = [];
     let skippedDuplicates = 0;
-    let skippedAvoids = 0;
+    const skippedAvoids = [];
     let skippedKnown = 0;
     let stopped = null;
     let skippedUncertain = 0;
@@ -4723,7 +4723,10 @@ export class MoondogApplication {
       if (this.recentUncertainQueueUris.has(uri)) { skippedUncertain++; continue; }
       let dispatching = false;
       try {
-        if (domainServices?.filterDiscoveryTracks?.([track]).length === 0) { skippedAvoids++; continue; }
+        const requireAllowed = () => {
+          if (domainServices?.filterDiscoveryTracks?.([track]).length === 0) throw listenerAvoidError();
+        };
+        requireAllowed();
         if (knownTrack?.({ ...track, providerTrackId: uri })) { skippedKnown++; continue; }
         const service = this.requireSpotifyService();
         target ??= await service.queueTarget({ ...(deviceId ? { deviceId } : {}) }, { signal });
@@ -4734,15 +4737,17 @@ export class MoondogApplication {
         const start = async () => {
           await this.quietOtherPlayers("spotify", { signal });
           signal?.throwIfAborted();
+          requireAllowed();
           dispatching = true;
           requestedAt = new Date(this.spotifyContextClock()).toISOString();
-          const receipt = await service.resume({ uris: [uri], ...device }, { signal });
+          const receipt = await service.resume({ uris: [uri], ...device }, { signal, beforeDispatch: requireAllowed });
           started = label(track);
           startedUri = uri;
           target = { ...target, active: true, ...(receipt?.device ? { device: receipt.device } : {}) };
         };
         if (target.active === false) await start();
         else {
+          requireAllowed();
           dispatching = true;
           try {
             requestedAt = new Date(this.spotifyContextClock()).toISOString();
@@ -4768,6 +4773,7 @@ export class MoondogApplication {
           while (this.recentSimilarQueueUris.size > 100) this.recentSimilarQueueUris.delete(this.recentSimilarQueueUris.keys().next().value);
         }
       } catch (error) {
+        if (error?.code === "listener_avoid_blocked") { skippedAvoids.push(label(track)); continue; }
         stopped = label(track); stopIndex = index;
         failure = { code: /^[a-z][a-z0-9_]{1,63}$/u.test(error?.code ?? "") ? error.code : "spotify_result_unconfirmed",
           status: error?.status, reason: error?.reason, actionNotDispatched: !dispatching || error?.actionNotDispatched === true,
@@ -4802,7 +4808,8 @@ export class MoondogApplication {
       ...(target?.device ? { device: target.device } : {}), ...(started ? { started_playback: started } : {}),
       ...(verification ? { verification } : {}),
       ...(stopIndex >= 0 ? { not_added_count: Math.min(tracks.length - stopIndex - 1, Math.max(0, limit - queued.length - 1)) } : {}),
-      skipped_duplicate_count: skippedDuplicates, skipped_avoided_count: skippedAvoids,
+      skipped_duplicate_count: skippedDuplicates, skipped_avoided_count: skippedAvoids.length,
+      ...(ledgerAction === "queue.plan" && skippedAvoids.length ? { skipped_avoided: skippedAvoids } : {}),
       skipped_known_count: skippedKnown,
       skipped_uncertain_count: skippedUncertain,
       ...(stopped ? { stopped } : {}), ...(outcomeUnknown ? { outcome_unknown: true } : {}),

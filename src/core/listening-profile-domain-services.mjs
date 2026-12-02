@@ -3,7 +3,7 @@ import { readImportSourceHistory } from "./import-source-history.mjs";
 import { exploreProfileCatalog, profileExplorationInput } from "../profile/profile-exploration.mjs";
 import { createListenerProfileInput, savedListenerChoices } from "../profile/listener-profile-build.mjs";
 import { lyricSeedsFromProfile } from "./lyric-profile.mjs";
-import { cachedAvoidGate, listeningVersion } from "./listener-avoids.mjs";
+import { allowedDiscoveryTracks, cachedAvoidGate, listeningVersion } from "./listener-avoids.mjs";
 import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
 import { isHeardMixSlot } from "../profile/moondog-suggestions.mjs";
@@ -597,7 +597,7 @@ export class ListeningProfileDomainServices {
     const gate = cachedAvoidGate(this.#avoids, listeningVersion(this.#store), () =>
       this.#store.activeAvoidances?.({ subjectId: this.#subjectId }) ??
         this.#store.profileSummary({ subjectId: this.#subjectId })?.listener_assertions?.avoids ?? []);
-    return tracks.filter((track) => !gate.avoidsTrack(track));
+    return allowedDiscoveryTracks(gate, tracks, this.#store, this.#subjectId);
   }
 
   recordListenerChoice(choice) {
@@ -1042,10 +1042,9 @@ export class ListeningProfileDomainServices {
     ) {
       throw new TypeError("A playlist plan cannot contain duplicate tracks");
     }
-    const external = selected.map(({ track }) => track)
-      .filter((track) => track.candidate_scope === "external_catalog");
-    if (this.filterDiscoveryTracks(external).length !== external.length) {
-      throw new Error("An external discovery is currently marked Avoid. Choose another track.");
+    const selectedTracks = selected.map(({ track }) => track);
+    if (this.filterDiscoveryTracks(selectedTracks).length !== selectedTracks.length) {
+      throw new Error("A selected song is currently marked Avoid. Choose another track.");
     }
     const tracks = selected.map(({ track, selectionReason }, index) => ({
       position: index + 1,

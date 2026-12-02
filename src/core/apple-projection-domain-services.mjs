@@ -3,7 +3,7 @@ import { readImportSourceHistory } from "./import-source-history.mjs";
 import { exploreProfileCatalog, profileExplorationInput } from "../profile/profile-exploration.mjs";
 import { createListenerProfileInput, savedListenerChoices } from "../profile/listener-profile-build.mjs";
 import { lyricSeedsFromProfile } from "./lyric-profile.mjs";
-import { cachedAvoidGate, createAvoidGate, listeningVersion } from "./listener-avoids.mjs";
+import { allowedDiscoveryTracks, cachedAvoidGate, createAvoidGate, listeningVersion } from "./listener-avoids.mjs";
 import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
 import { normalizedTrackTitle } from "./track-title.mjs";
@@ -1853,7 +1853,7 @@ export class AppleProjectionDomainServices {
       return normalizeAppleCorrectionLabels({ listener_assertions: { avoids } }, this.#projection)
         .listener_assertions.avoids;
     });
-    return tracks.filter((track) => !gate.avoidsTrack(track));
+    return allowedDiscoveryTracks(gate, tracks, this.#listeningHistoryStore, this.#subjectId);
   }
 
   // Choices live with the listening history, so a library alone cannot save them.
@@ -2482,10 +2482,9 @@ export class AppleProjectionDomainServices {
         "The playlist track count does not match the explicit user intent.",
       );
     }
-    const external = selections.map((selection) => trustedTracks.get(selection.trackRefId))
-      .filter((track) => track.candidate_scope === "external_catalog");
-    if (this.filterDiscoveryTracks(external).length !== external.length) {
-      fail("discovery_track_avoided", "An external discovery is currently marked Avoid. Choose another track.");
+    const selectedTracks = selections.map(selection => trustedTracks.get(selection.trackRefId));
+    if (this.filterDiscoveryTracks(selectedTracks).length !== selectedTracks.length) {
+      fail("discovery_track_avoided", "A selected song is currently marked Avoid. Choose another track.");
     }
     const tracks = selections.map((selection, index) => {
       const track = trustedTracks.get(selection.trackRefId);

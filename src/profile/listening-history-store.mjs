@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { resolveMoondogStateDirectory } from "../core/state-directory.mjs";
 import { isUuid } from "../core/uuid-v5.mjs";
+import { historyAvoidArtists } from "../core/listener-avoids.mjs";
 import { LISTENBRAINZ_HISTORY_SOURCE, legacyListenBrainzOccurrences, listenBrainzMsidTrackRefId } from "../integrations/listenbrainz/history-file.mjs";
 import { isPreviouslySkippedSpotifyHistoryMember } from "../integrations/spotify/extended-streaming-history.mjs";
 import {
@@ -2675,6 +2676,17 @@ export class ListeningHistoryStore {
       .all(new Date(latestMs + SUGGESTION_WINDOW.beforeMs).toISOString(), PLAYLIST_SAVE_ACTION) : [];
     if (suggestions.length) digest.update("moondog_suggestions\0").update(JSON.stringify(suggestions));
     return digest.digest("hex");
+  }
+
+  // Resolve a history selection in its original listener scope. Older plans retained its
+  // track reference and primary artist, which by itself cannot identify a featured artist.
+  historyTrackArtists({ subjectId, trackRefId } = {}) {
+    if (!isUuid(subjectId) || !isUuid(trackRefId)) return null;
+    const row = this.#database.prepare(`SELECT t.record_json AS track, json_extract(e.record_json, '$.provenance.external_ref.system') AS source
+      FROM listening_events e JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
+      WHERE e.subject_id = ? AND e.track_ref_id = ? ORDER BY e.track_ref_revision DESC, e.rowid LIMIT 1`)
+      .get(subjectId.toLowerCase(), trackRefId.toLowerCase());
+    return row ? historyAvoidArtists(JSON.parse(row.track), row.source) : null;
   }
 
   rediscoveryCandidates({ subjectId, limit = 6 } = {}) {

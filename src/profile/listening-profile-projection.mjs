@@ -1,4 +1,4 @@
-import { createAvoidGate } from "../core/listener-avoids.mjs";
+import { createAvoidGate, historyAvoidArtists } from "../core/listener-avoids.mjs";
 import { uuidV5 } from "../core/uuid-v5.mjs";
 import { musicProviderLabel } from "./music-providers.mjs";
 import { rankingTimeCoverage, recordedMeasures } from "./recorded-measures.mjs";
@@ -207,7 +207,7 @@ function confidenceForCount(count, floor = 0.55, ceiling = 0.95) {
   return Math.min(ceiling, floor + Math.log10(Math.max(1, count)) * 0.16);
 }
 
-function trackFields(track) {
+function trackFields({ track, event }) {
   const title =
     typeof track?.title === "string" && track.title.trim()
       ? track.title.trim()
@@ -229,9 +229,7 @@ function trackFields(track) {
     title,
     artist,
     // Every credited artist, so an Avoid on a featured artist also keeps the track out.
-    artists: (Array.isArray(track?.artist_credits) ? track.artist_credits : [])
-      .map((credit) => (typeof credit?.name === "string" ? credit.name.trim() : ""))
-      .filter(Boolean),
+    artists: historyAvoidArtists(track, event?.provenance?.external_ref?.system),
     artistKnown: Boolean(track?.artist_credits?.[0]?.name?.trim()),
     release,
   };
@@ -247,7 +245,7 @@ function aggregateHistoryArc(rows) {
     if (!/^\d{4}$/u.test(yearText)) continue;
 
     const year = Number(yearText);
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const currentFirstYear = firstObservedYearByTrack.get(metadata.trackRefId);
     if (currentFirstYear === undefined || year < currentFirstYear) {
       firstObservedYearByTrack.set(metadata.trackRefId, year);
@@ -476,7 +474,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
     );
     if (observedMonthIndex === null) continue;
     const observedSeasonIndex = seasonIndexForMonth(observedMonthIndex);
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const trackKey =
       typeof metadata.trackRefId === "string" && metadata.trackRefId
         ? metadata.trackRefId
@@ -824,7 +822,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     let timed = 0;
     for (const row of rows) {
       if (row.timed) timed += 1;
-      const metadata = trackFields(row.track);
+      const metadata = trackFields(row);
       const trackKey = metadata.trackRefId;
       const artistKey = normalizedText(metadata.artist);
       const occurredAt = row.event.occurred_at;
@@ -1196,7 +1194,7 @@ function yearlyArtistTransitions(subjectId, eventAnalysis, explanations) {
 function releaseDepth(subjectId, eventAnalysis, explanations) {
   const releases = new Map();
   for (const row of eventAnalysis.eligible) {
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     if (!metadata.release || typeof metadata.trackRefId !== "string") continue;
     const key = `${normalizedText(metadata.artist)}\0${normalizedText(metadata.release)}`;
     const occurredAt = row.event?.occurred_at;
@@ -1401,7 +1399,7 @@ function backToBackTracks(
   let current = [];
   for (const row of rows) {
     const occurredAtMs = Date.parse(row.event?.occurred_at ?? "");
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const eligible =
       Number.isFinite(occurredAtMs) &&
       typeof metadata.trackRefId === "string" &&
@@ -1415,7 +1413,7 @@ function backToBackTracks(
     const continues =
       previous &&
       eligible &&
-      metadata.trackRefId === trackFields(previous.track).trackRefId &&
+      metadata.trackRefId === trackFields(previous).trackRefId &&
       gapMs >= 0 &&
       gapMs <= backToBackMaximumGapMinutes * 60_000;
     if (continues) {
@@ -1433,7 +1431,7 @@ function backToBackTracks(
 
   const byTrack = new Map();
   for (const burst of bursts) {
-    const metadata = trackFields(burst[0].track);
+    const metadata = trackFields(burst[0]);
     const burstListeningMs = burst.reduce(
       (sum, row) => sum + row.playedMs,
       0,
@@ -2443,7 +2441,7 @@ function timeCapsuleTracks(
 function moondogSuggestionTracks(rows, adoptedSuggestionIds) {
   const tracks = new Map();
   for (const row of rows) {
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const track = tracks.get(metadata.trackRefId) ?? {
       label: metadata.title, artist_credit: metadata.artist, play_count: 0,
       last_played_at: row.event.occurred_at, adopted: false,

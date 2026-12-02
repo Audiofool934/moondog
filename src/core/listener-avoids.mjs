@@ -51,6 +51,37 @@ function creditKeys(credit, artists = [], featured = []) {
   return keys;
 }
 
+// These history formats supply one artist string, even though their stored track has an
+// artist_credits array. A written feature identifies a guest; punctuation alone can be a band name.
+const textHistoryCredits = new Set(["listenbrainz", "spotify-account-data", "spotify-extended-history", "lastfm", "youtube_music"]);
+const writtenFeature = /(?:\s+[(\[（]?\s*|[(\[（]\s*)(?:featuring|feat\.?|ft\.?)\s+/iu;
+
+export function historyAvoidArtists(track, source) {
+  const artists = (Array.isArray(track?.artist_credits) ? track.artist_credits : [])
+    .map(credit => typeof credit?.name === "string" ? credit.name.trim() : "").filter(Boolean);
+  if (artists.length !== 1 || !textHistoryCredits.has(source)) return artists;
+  const [credit] = artists;
+  const feature = writtenFeature.exec(credit);
+  if (!feature) return artists;
+  const lead = credit.slice(0, feature.index).trim();
+  const guests = credit.slice(feature.index + feature[0].length).replace(/[)\]）]\s*$/u, "");
+  return [credit, lead, ...creditKeys(guests)].filter(Boolean);
+}
+
+// A retained history plan can name only the primary artist. Its own local track reference still
+// identifies the source credits, including on plans made before a collaborator was avoided.
+export function allowedDiscoveryTracks(gate, tracks, store, subjectId) {
+  if (!gate.size) return tracks.slice();
+  return tracks.filter(track => {
+    if (track.candidate_scope === "private_history") {
+      const stored = store?.historyTrackArtists?.({ subjectId, trackRefId: track.track_ref_id });
+      const artists = stored?.length ? stored : track.artists ?? [track.artist_credit];
+      return !gate.avoidsTrack({ ...track, artists });
+    }
+    return !gate.avoidsTrack(track);
+  });
+}
+
 const overlaps = (left, right) => [...left].some((key) => right.has(key));
 
 /**
