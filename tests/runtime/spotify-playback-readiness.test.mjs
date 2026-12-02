@@ -90,7 +90,8 @@ test("a terminal transfer preserves a paused session and hands off an ongoing so
     f.app.musicPreviewPlayer = { stop() { events.push("quiet"); } };
     const move = runSpotifyCommand({ args: ["transfer", mac.id], spotify: { service: f.service }, stdout: { write() {} },
       onPlaybackStarted: f.app.spotifyPlaybackStarted });
-    if (!wasPlaying && transferStatus === 403) await assert.rejects(move);
+    // A refused move of a paused session starts nothing there, and tells the agent to stop trying.
+    if (!wasPlaying && transferStatus === 403) await assert.rejects(move, { code: "spotify_device_refused" });
     else await move;
     assert.deepEqual(events, expected);
   }

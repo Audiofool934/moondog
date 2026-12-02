@@ -1439,9 +1439,10 @@ export function createSpotifyService(options = {}) {
         await client.transfer({ deviceId: device.id, play }, { signal });
       } catch (error) {
         // Spotify sometimes refuses a transfer that it accepts as a play request aimed at
-        // the device. Start the same song there, at the same moment, once.
+        // the device. Start the same song there, at the same moment, once. A paused session is
+        // never started there; the refusal still tells the agent not to try another way.
         const item = player?.item?.uri;
-        if (!willPlay || ![403, 404, 502].includes(error?.status) || error.outcomeUnknown || !item || signal?.aborted) throw error;
+        if (!willPlay || ![403, 404, 502].includes(error?.status) || error.outcomeUnknown || !item || signal?.aborted) throw refusedMove(error, display, player);
         try {
           await client.resume({ deviceId: device.id, uris: [item], ...(Number.isInteger(player.progress_ms) ? { positionMs: player.progress_ms } : {}) }, { signal });
         } catch (fallback) {
