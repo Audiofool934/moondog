@@ -1,4 +1,4 @@
-import { recentListeningPeriod } from "./taste-period.mjs";
+import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
 import { utcDay } from "../import-source-history.mjs";
 import { collectionCoverageLines, profiledListeningMetrics, sanitizeTerminalText } from "./format-output.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
@@ -225,7 +225,7 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
     ["enduring_artists", "artist", tr("All recorded listening")],
     ["recent_tracks", "track", recentSource],
     ["recent_artists", "artist", recentSource],
-    ["rediscovery_tracks", "track", tr("Gone quiet")],
+    ["rediscovery_tracks", "track", `${tr("Gone quiet")} · ${recordedHistoryThrough(profile, tr)}`],
     ["historical_return_tracks", "track", tr("Came back")],
     ["back_to_back_tracks", "track", tr("Played in a row")],
   ]) {

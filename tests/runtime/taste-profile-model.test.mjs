@@ -102,18 +102,22 @@ test("Taste dates its recent evidence and distinguishes overall rank from multi-
         { name: "Sparse Years", yearly_plays: [{ year: 2018, plays: 2 }, { year: 2020, plays: 1 }] },
       ],
       recent_artists: [{ name: "Drift Assembly", play_count: 4 }],
+      rediscovery_tracks: [{ label: "Old Signal", artist_credit: "North Window", quiet_days: 269 }],
     },
   };
-  const [drift, north, untimed, sparse] = buildTasteProfileModel(profile).subjects;
+  const [drift, north, untimed, sparse, quiet] = buildTasteProfileModel(profile).subjects;
   assert.match(drift.detailLines[0], /All recorded listening.*8 plays/u);
   assert.match(drift.detailLines[1], /Lately.*90 days ending 2020-08-24 \(UTC\).*4 plays/u);
   assert.match(north.detailLines[0], /Across the years/u);
   assert.match(untimed.detailLines[0], /All recorded listening/u);
   assert.match(sparse.detailLines[0], /Across the years/u);
+  assert.match(quiet.detailLines[0], /Gone quiet · History through 2020-08-24 \(UTC\): quiet for 269 days/u);
   delete profile.listening_behavior.context.reference_date;
   assert.match(buildTasteProfileModel(profile).subjects[0].detailLines[1], /90 days ending 2020-11-04/u);
+  assert.match(buildTasteProfileModel(profile).subjects.at(-1).detailLines[0], /History through 2020-11-04/u);
   delete profile.listening_source;
   assert.match(buildTasteProfileModel(profile).subjects[0].detailLines[1], /Final 90 days of recorded history/u);
+  assert.match(buildTasteProfileModel(profile).subjects.at(-1).detailLines[0], /Near the end of your recorded history: quiet for 269 days/u);
 });
 
 test("taste review sanitizes display without changing correction targets or parsing delimiters", () => {

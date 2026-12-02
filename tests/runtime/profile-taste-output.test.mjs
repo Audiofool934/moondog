@@ -282,7 +282,7 @@ test("taste output makes behavioral evidence readable without provider prose", (
   assert.match(output, /2026 Q1 · 4.9 h, 126 plays, 55 new, a leading artist was North Window, top song Seasonal Signal - North Window/u);
   assert.match(output, /2026 Q2 · nothing in your history/u);
   assert.match(output, /## Time\n\n\*The years, one track each\*\n\n- 2024  First Light - Early Artist · 8 plays that year/u);
-  assert.match(output, /## Wish You Were Here/u);
+  assert.match(output, /## Wish You Were Here\n\n\*Frequent plays followed by 90\+ days without a recorded play · History through 2026-08-24 \(UTC\)\*/u);
   assert.match(output, /Quiet Coordinates - Sable Arcade · 18 plays, 92 min · quiet for 240 days, biggest in 2024, saved in your library/u);
   assert.match(output, /## Coming Back to Life/u);
   assert.match(output, /Recurring Light - North Window · 8 plays, 32 min · came back 3 times, longest time away 730 days/u);

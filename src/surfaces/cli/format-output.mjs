@@ -1,6 +1,6 @@
 import { N_, intlLocale, screenTranslator } from "../../i18n/index.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
-import { recentListeningPeriod } from "./taste-period.mjs";
+import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
 import { importSourcePage, utcDay } from "../import-source-history.mjs";
 
 export function sanitizeTerminalText(value) {
@@ -394,10 +394,11 @@ function formatTaste(profile, tr) {
     listeningSignal(formatListeningSeason),
     tr("Your last twelve quarters. \"New\" means new to your history, not necessarily new to you."));
   appendTasteSection(lines, "Time", behavior.time_capsule_tracks, signal(formatTimeCapsuleTrack), tr("The years, one track each"));
+  const quietSongs = Number.isInteger(context.rediscovery_quiet_days)
+    ? tr("Frequent plays followed by {count}+ days without a recorded play", { count: context.rediscovery_quiet_days })
+    : tr("Gone quiet");
   appendTasteSection(lines, "Wish You Were Here", behavior.rediscovery_tracks, signal(formatRediscoveryTrack),
-    Number.isInteger(context.rediscovery_quiet_days)
-      ? tr("Songs you used to play a lot that have gone quiet for {count}+ days", { count: context.rediscovery_quiet_days })
-      : tr("Songs you used to play a lot that have gone quiet"));
+    `${quietSongs} · ${recordedHistoryThrough(profile, tr)}`);
   appendTasteSection(lines, "Coming Back to Life", behavior.historical_return_tracks, signal(formatHistoricalReturnTrack),
     Number.isInteger(context.historical_return_minimum_gap_days)
       ? tr("Songs that found their way back after {count}+ days away", { count: context.historical_return_minimum_gap_days })
