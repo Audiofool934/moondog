@@ -2,6 +2,10 @@
 // them; the conversation itself comes from the core. English is the source and the fallback.
 const STRINGS = {
   en: {
+    draftChangedElsewhere: "Another window or terminal saved this draft.",
+    draftClearedElsewhere: "Another window or terminal cleared this draft.",
+    draftKeepMine: "Keep my draft",
+    draftUseOther: "Use the other version",
     exportFiles: "Export playlist files…",
     exportFilesFolder: "Choose where to export the playlist",
     exportFilesDone: "Playlist files exported",
@@ -140,6 +144,10 @@ const STRINGS = {
     firstRunService: "Where do you listen?", firstRunModel: "Which model should Moondog use?", skipSetup: "Skip setup",
   },
   zh: {
+    draftChangedElsewhere: "另一个窗口或终端保存了这份草稿。",
+    draftClearedElsewhere: "另一个窗口或终端清空了这份草稿。",
+    draftKeepMine: "保留我的草稿",
+    draftUseOther: "使用另一版本",
     exportFiles: "导出播放列表文件…",
     exportFilesFolder: "选择播放列表的导出位置",
     exportFilesDone: "已导出播放列表文件",
@@ -270,6 +278,10 @@ const STRINGS = {
     firstRunService: "你在哪里听歌？", firstRunModel: "Moondog 用哪个模型？", skipSetup: "跳过设置",
   },
   "zh-Hant": {
+    draftChangedElsewhere: "另一個視窗或終端機儲存了這份草稿。",
+    draftClearedElsewhere: "另一個視窗或終端機清空了這份草稿。",
+    draftKeepMine: "保留我的草稿",
+    draftUseOther: "使用另一個版本",
     exportFiles: "匯出播放列表檔案…",
     exportFilesFolder: "選擇播放列表的匯出位置",
     exportFilesDone: "已匯出播放列表檔案",
@@ -400,6 +412,10 @@ const STRINGS = {
     firstRunService: "你在哪裡聽歌？", firstRunModel: "Moondog 要用哪個模型？", skipSetup: "略過設定",
   },
   ja: {
+    draftChangedElsewhere: "別のウインドウまたはターミナルでこの下書きが保存されました。",
+    draftClearedElsewhere: "別のウインドウまたはターミナルでこの下書きが消去されました。",
+    draftKeepMine: "自分の下書きを残す",
+    draftUseOther: "もう一方の内容を使う",
     exportFiles: "プレイリストをファイルに書き出す…",
     exportFilesFolder: "プレイリストの書き出し先を選択",
     exportFilesDone: "プレイリストを書き出しました",
@@ -530,6 +546,10 @@ const STRINGS = {
     firstRunService: "どこで音楽を聴きますか？", firstRunModel: "Moondog が使うモデルは？", skipSetup: "設定をスキップ",
   },
   ko: {
+    draftChangedElsewhere: "다른 창이나 터미널에서 이 초안을 저장했습니다.",
+    draftClearedElsewhere: "다른 창이나 터미널에서 이 초안을 비웠습니다.",
+    draftKeepMine: "내 초안 유지",
+    draftUseOther: "다른 버전 사용",
     exportFiles: "재생목록 파일 내보내기…",
     exportFilesFolder: "재생목록을 내보낼 폴더 선택",
     exportFilesDone: "재생목록 파일을 내보냈습니다",
@@ -660,6 +680,10 @@ const STRINGS = {
     firstRunService: "어디에서 음악을 듣나요?", firstRunModel: "Moondog이 어떤 모델을 쓸까요?", skipSetup: "설정 건너뛰기",
   },
   es: {
+    draftChangedElsewhere: "Se guardó este borrador en otra ventana o terminal.",
+    draftClearedElsewhere: "Se borró este borrador en otra ventana o terminal.",
+    draftKeepMine: "Conservar mi borrador",
+    draftUseOther: "Usar la otra versión",
     exportFiles: "Exportar archivos de la lista…",
     exportFilesFolder: "Elige dónde exportar la lista",
     exportFilesDone: "Archivos de la lista exportados",
@@ -790,6 +814,10 @@ const STRINGS = {
     firstRunService: "¿Dónde escuchas música?", firstRunModel: "¿Qué modelo debe usar Moondog?", skipSetup: "Omitir la configuración",
   },
   fr: {
+    draftChangedElsewhere: "Ce brouillon a été enregistré dans une autre fenêtre ou un autre terminal.",
+    draftClearedElsewhere: "Ce brouillon a été effacé dans une autre fenêtre ou un autre terminal.",
+    draftKeepMine: "Garder mon brouillon",
+    draftUseOther: "Utiliser l’autre version",
     exportFiles: "Exporter les fichiers de la playlist…",
     exportFilesFolder: "Choisissez le dossier d’exportation",
     exportFilesDone: "Fichiers de la playlist exportés",
@@ -920,6 +948,10 @@ const STRINGS = {
     firstRunService: "Où écoutez-vous de la musique ?", firstRunModel: "Quel modèle Moondog doit-il utiliser ?", skipSetup: "Passer la configuration",
   },
   de: {
+    draftChangedElsewhere: "Dieser Entwurf wurde in einem anderen Fenster oder Terminal gespeichert.",
+    draftClearedElsewhere: "Dieser Entwurf wurde in einem anderen Fenster oder Terminal geleert.",
+    draftKeepMine: "Meinen Entwurf behalten",
+    draftUseOther: "Andere Version verwenden",
     exportFiles: "Playlist-Dateien exportieren…",
     exportFilesFolder: "Zielordner für die Playlist wählen",
     exportFilesDone: "Playlist-Dateien exportiert",
@@ -1050,6 +1082,10 @@ const STRINGS = {
     firstRunService: "Wo hörst du Musik?", firstRunModel: "Welches Modell soll Moondog nutzen?", skipSetup: "Einrichtung überspringen",
   },
   pt: {
+    draftChangedElsewhere: "Este rascunho foi salvo em outra janela ou terminal.",
+    draftClearedElsewhere: "Este rascunho foi apagado em outra janela ou terminal.",
+    draftKeepMine: "Manter meu rascunho",
+    draftUseOther: "Usar a outra versão",
     exportFiles: "Exportar arquivos da playlist…",
     exportFilesFolder: "Escolha onde exportar a playlist",
     exportFilesDone: "Arquivos da playlist exportados",
@@ -1180,6 +1216,10 @@ const STRINGS = {
     firstRunService: "Onde você ouve música?", firstRunModel: "Qual modelo o Moondog deve usar?", skipSetup: "Pular a configuração",
   },
   it: {
+    draftChangedElsewhere: "Questa bozza è stata salvata in un’altra finestra o in un altro terminale.",
+    draftClearedElsewhere: "Questa bozza è stata cancellata in un’altra finestra o in un altro terminale.",
+    draftKeepMine: "Mantieni la mia bozza",
+    draftUseOther: "Usa l’altra versione",
     exportFiles: "Esporta i file della playlist…",
     exportFilesFolder: "Scegli la cartella di esportazione",
     exportFilesDone: "File della playlist esportati",

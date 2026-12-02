@@ -137,6 +137,7 @@ function applyLanguage(next) {
   t = windowStrings(locale);
   document.documentElement.lang = languageTag(locale);
   renderPlaceholder();
+  renderDraftChoice();
   name($("library-add"), t("libraryAdd"), "@");
   name($("toggle-sidebar"), t("conversations"), shortcuts.sidebar);
   name($("toggle-inspector"), t("player"), shortcuts.player);
@@ -346,12 +347,75 @@ function closeTaste({ quiet = false } = {}) {
 const toggleTaste = () => (state.taste ? closeTaste() : openTaste());
 let composerSession = null, savedDraft = "", draftSeed = null;
 let draftPlace, visibleDraftHeader = false, savedLibraryRef = null;
+let editNumber = 0;
+const draftEdits = new Map();
 function restoreDraftPlace(pending) {
   draftPlace = pending?.libraryLocation ?? (pending?.draft ? null : undefined);
   visibleDraftHeader = Boolean(draftPlace);
   savedLibraryRef = draftPlace?.ref ?? null;
 }
-function saveDraft(picked = null) {
+function showDraft(pending) {
+  savedDraft = pending?.draft ?? "";
+  draftSeed = pending?.profileSeed ?? null;
+  restoreDraftPlace(pending);
+  input.value = savedDraft;
+  renderPlaceholder();
+  renderComposer();
+}
+function renderDraftChoice() {
+  const edit = draftEdits.get(composerSession);
+  $("draft-choice").hidden = !edit?.conflict || edit.inactive === true;
+  if ($("draft-choice").hidden) return;
+  const other = edit.external?.draft ?? "";
+  $("draft-changed").textContent = t(other ? "draftChangedElsewhere" : "draftClearedElsewhere");
+  $("other-draft").textContent = other;
+  $("other-draft").hidden = !other;
+  $("draft-keep").textContent = t("draftKeepMine");
+  $("draft-use").textContent = t("draftUseOther");
+}
+function sendDraft(local, previous, previousLibraryRef, submitted = false) {
+  const edit = ++editNumber;
+  draftEdits.set(composerSession, { edit, local, previous, previousLibraryRef, submitted });
+  send({ type: "draft", session: composerSession, text: local.draft, edit, previous,
+    previousLibraryRef, ...(local.libraryLocation ? { libraryLocation: local.libraryLocation } : {}),
+    ...(local.profileSeed ? { profileSeed: local.profileSeed } : {}) });
+}
+$("draft-keep").addEventListener("click", () => {
+  const edit = draftEdits.get(composerSession);
+  if (!edit?.conflict) return;
+  sendDraft(edit.local, edit.external?.draft ?? "", edit.external?.libraryLocation?.ref ?? null);
+  renderDraftChoice();
+  input.focus();
+});
+$("draft-use").addEventListener("click", () => {
+  const edit = draftEdits.get(composerSession);
+  if (!edit?.conflict) return;
+  draftEdits.delete(composerSession);
+  showDraft(edit.external);
+  renderDraftChoice();
+  input.focus();
+});
+function receiveDraft(data) {
+  const edit = draftEdits.get(data.session);
+  const here = data.session === composerSession;
+  if (data.edit !== undefined) {
+    if (edit?.edit !== data.edit) return;
+    if (data.accepted || (edit.submitted && !data.inactive)) {
+      draftEdits.delete(data.session);
+      if (here && !data.accepted) showDraft(data.pending);
+    } else {
+      edit.conflict = true;
+      edit.inactive = data.inactive === true;
+      if (!edit.inactive) edit.external = data.pending;
+    }
+  } else if (edit?.conflict) {
+    edit.external = data.pending;
+  } else if (!edit && here) {
+    showDraft(data.pending);
+  }
+  if (here) renderDraftChoice();
+}
+function saveDraft(picked = null, submitted = false) {
   if (!state.ready || !composerSession || composerSession !== state.current) return;
   if (picked && draftPlace && hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).trimStart();
   if (!input.value) draftPlace = undefined;
@@ -363,8 +427,10 @@ function saveDraft(picked = null) {
   if (!picked && text === savedDraft && (draftPlace?.ref ?? null) === savedLibraryRef) return;
   if (text.length > 8_000) { draftSeed = null; return; }
   draftSeed = profileSeedForDraft(text, picked ?? draftSeed);
-  send({ type: "draft", session: composerSession, text, previous: savedDraft, previousLibraryRef: savedLibraryRef,
-    ...(draftPlace ? { libraryLocation: draftPlace } : {}), ...(picked && draftSeed ? { profileSeed: draftSeed } : {}) });
+  const local = { draft: text, ...(draftPlace ? { libraryLocation: draftPlace } : {}), ...(draftSeed ? { profileSeed: draftSeed } : {}) };
+  const edit = draftEdits.get(composerSession);
+  if (edit?.conflict && !submitted) edit.local = local;
+  else sendDraft(local, savedDraft, savedLibraryRef, submitted);
   savedDraft = text;
   savedLibraryRef = draftPlace?.ref ?? null;
 }
@@ -1606,7 +1672,7 @@ function renderPicks() {
 function clearComposer(sentLibraryDraft = false) {
   input.value = "";
   if (sentLibraryDraft) { savedDraft = ""; draftSeed = null; restoreDraftPlace(null); }
-  else saveDraft();
+  else saveDraft(null, true);
   // The sent message's bubble keeps its own copy of each picture.
   photos.clear();
 }
@@ -1678,6 +1744,7 @@ function renderQueued() {
 // `stop` is the send button's press: while a reply runs the button stops it. Enter never stops a reply.
 function submit({ stop = true } = {}) {
   if (state.streaming && stop) { send({ type: "cancel" }); return; }
+  if (draftEdits.get(composerSession)?.conflict) { $("draft-keep").focus(); return; }
   if (photos.reading) return;
   const text = input.value.trim();
   const attachments = photos.images;
@@ -2770,7 +2837,8 @@ function receive({ data }) {
     else void showDevices(data.devices ?? []);
   }
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
-  if (data.type === "sessions-deleted") { for (const id of data.ids) photos.forget(id); }
+  if (data.type === "sessions-deleted") { for (const id of data.ids) { photos.forget(id); draftEdits.delete(id); } }
+  if (data.type === "composer-draft") receiveDraft(data);
   if (data.type === "library-draft-unavailable") {
     const images = photos.take(data.session, data.key);
     if (data.gone && data.pending) photos.restore(data.session, images);
@@ -2926,11 +2994,31 @@ function receive({ data }) {
       photos.select(composerSession);
       renderAttachments();
       returnedLocation = null;
-      savedDraft = data.pending?.draft ?? "";
-      draftSeed = earlyText ? null : data.pending?.profileSeed ?? null;
-      restoreDraftPlace(earlyText ? null : data.pending);
+      let edit = draftEdits.get(composerSession);
+      if (edit?.inactive) {
+        const text = data.pending?.draft ?? "", ref = data.pending?.libraryLocation?.ref ?? null;
+        if (edit.submitted || (text === edit.local.draft && ref === (edit.local.libraryLocation?.ref ?? null))) {
+          draftEdits.delete(composerSession);
+          edit = null;
+        } else if (text === edit.previous && ref === edit.previousLibraryRef) {
+          sendDraft(edit.local, text, ref);
+          edit = draftEdits.get(composerSession);
+        } else edit.inactive = false;
+      }
+      if (edit?.conflict) edit.external = data.pending ?? null;
+      const pending = edit?.local ?? data.pending;
+      savedDraft = pending?.draft ?? "";
+      draftSeed = earlyText ? null : pending?.profileSeed ?? null;
+      restoreDraftPlace(earlyText ? null : pending);
       input.value = earlyText || savedDraft;
+      renderDraftChoice();
       renderPlaceholder();
+    } else if (Object.hasOwn(data, "pending")) {
+      const edit = draftEdits.get(composerSession);
+      if (edit?.conflict || (!edit && ((data.pending?.draft ?? "") !== savedDraft ||
+          (data.pending?.libraryLocation?.ref ?? null) !== savedLibraryRef))) {
+        receiveDraft({ session: composerSession, pending: data.pending });
+      }
     }
     // A message waiting for the core stays on screen until the core takes it.
     const waiting = data.type === "ready" ? state.turns.filter((turn) => turn.waiting) : [];
