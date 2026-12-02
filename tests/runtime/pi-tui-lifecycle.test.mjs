@@ -2382,7 +2382,7 @@ test("home, appearance controls, and the import guide never call a model or disc
     }
     assert.ok(terminal.output.includes(expected), terminal.output);
   };
-  await submit("Retained listening request", "Retained listening request");
+  await submit("/help", "Your profile works without a model.");
   await submit("/home", "M O O N D O G");
   await submit("/theme paper", "Paper theme,");
   await submit("/theme charcoal", "Charcoal theme,");
@@ -2393,7 +2393,7 @@ test("home, appearance controls, and the import guide never call a model or disc
   terminal.send("\x1b");
   await waitFor(() => terminal.output.includes("M O O N D O G"));
   await submit("/theme nonexistent", "Use /theme");
-  assert.match(terminal.output, /Retained listening request/u);
+  assert.match(terminal.output, /Your profile works without a model/u);
   assert.equal(modelCalls, 0);
 });
 
@@ -3299,4 +3299,60 @@ test("a Library draft survives terminal restart with the exact sleeve picked on 
   await fixture.outputIncludes("Try one more");
   await fixture.stop();
   assert.deepEqual(application.conversationPending(), { draft: "@Staples\nTry one more", queued: [], libraryLocation: location });
+});
+
+test("a first offline request stays editable through model setup, a new conversation and a full restart", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  const { application, memoryStore, runtime, terminal } = f;
+  const words = "What should I play on the train home?\nKeep the chorus quiet.";
+  async function command(name, expected) {
+    terminal.output = "";
+    terminal.send("\x10"); await f.outputIncludes("Commands");
+    terminal.send(`/${name}`); await f.outputIncludes(`/${name}`);
+    terminal.output = ""; terminal.send("\r"); await f.outputIncludes(expected);
+  }
+  await f.launch();
+  const id = application.ensureMemorySession().session_id;
+  await f.submit(`\x1b[200~${words}\x1b[201~`, "Your request is still here");
+  assert.deepEqual(application.conversationPending(), { draft: words, queued: [] });
+  terminal.send("\r");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(application.conversationPending(), { draft: words, queued: [] });
+  assert.deepEqual(application.conversationEntries(), []);
+  await command("model", "Choose a model provider");
+  terminal.send("\x1b"); await f.outputIncludes("Model unchanged.");
+  assert.equal(application.conversationPending().draft, words);
+  await command("new", "A fresh start.");
+  assert.notEqual(application.ensureMemorySession().session_id, id);
+  await f.submit("/resume", "Pick up where you left off");
+  terminal.send("train home"); terminal.send("\r"); await f.outputIncludes("Back in:");
+  assert.equal(application.ensureMemorySession().session_id, id);
+  assert.deepEqual(application.conversationPending(), { draft: words, queued: [] });
+  await f.stop();
+  assert.deepEqual(memoryStore.conversationPending(id), { draft: words, queued: [] });
+  assert.equal(runtime.prompts.length, 0);
+  runtime.publicStatus = () => ({ state: "configured", provider: "faux", model: "faux-1" });
+  await f.launch(); await f.submit(`/resume ${id}`, "Back in:");
+  await f.submit(" Some piano, please.", "Fixture response:");
+  assert.deepEqual(runtime.prompts.map(call => call.text), [words + " Some piano, please."]);
+  assert.deepEqual(application.conversationPending(), { draft: "", queued: [] });
+  assert.equal(application.conversationEntries().length, 1);
+});
+
+test("saving or closing an offline terminal preserves another client's new draft and queue", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath });
+  context.after(() => other.close());
+  await f.launch();
+  const id = f.application.ensureMemorySession().session_id;
+  const words = "Play something quiet.", queued = ["A later request from the window"];
+  await f.submit(words, "Your request is still here");
+  other.conversationPending(id, { draft: words, queued });
+  f.terminal.send(" For the train."); f.terminal.send("\r");
+  await waitFor(() => other.conversationPending(id).draft === words + " For the train.");
+  assert.deepEqual(other.conversationPending(id).queued, queued);
+  other.conversationPending(id, { draft: "Newer words from the window" });
+  f.terminal.send(" An older terminal edit."); await f.outputIncludes("older terminal edit");
+  await f.stop();
+  assert.deepEqual(other.conversationPending(id), { draft: "Newer words from the window", queued });
 });

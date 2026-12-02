@@ -199,14 +199,13 @@ export function parseTuiArguments(text) {
   return values;
 }
 
-function offlineReply(runtimeStatus, tr) {
-  const provider = runtimeStatus.provider ?? "openai";
-  const [why, next] = runtimeStatus.reason === "provider_authentication_required"
-    ? [tr("you're not signed in to {provider}", { provider }), tr("Sign in with `/auth {provider}`.", { provider })]
-    : runtimeStatus.reason === "model_not_configured" || !runtimeStatus.reason
-      ? [tr("no model is connected"), tr("Type `/model` to pick one.")]
-      : [tr("I can't reach the model (`{reason}`)", { reason: runtimeStatus.reason }), tr("Type `/model` to pick another, or `/reload` to try again.")];
-  return tr("Obscured by clouds. I can't talk yet because {why}.\n\n{next}\n\nYour profile doesn't need a model. `/taste`, `/import`, and `/help` all work right now.", { why, next });
+function offlineDraftHint(status, tr) {
+  if (status.reason === "provider_authentication_required") return tr("Sign in with `/auth {provider}`.", { provider: status.provider ?? "openai" }).replaceAll("`", "");
+  if (status.reason && status.reason !== "model_not_configured") {
+    const reason = tr("I can't reach the model (`{reason}`)", { reason: status.reason });
+    return `${reason}. ${tr("Type `/model` to pick another, or `/reload` to try again.")}`.replaceAll("`", "");
+  }
+  return tr("Your request is still here. Press Ctrl+P, then choose /model.");
 }
 
 function elapsedTime(startedAt) {
@@ -338,7 +337,6 @@ export async function runMoondogTui({
   let profileSnapshot = null;
   let profileNeedsRefresh = false;
   let profileDiscoveryDraft = null;
-  let restoredDraft = false;
   let savedPending = { draft: "", queued: [] };
   let libraryLocation = null;
   let homeFocused = false;
@@ -2623,8 +2621,7 @@ export async function runMoondogTui({
     if (!state.service && neteaseState() === "unknown") void application.neteasePlayer.check().then(() => refreshFirstRun(), () => {});
   };
 
-  function savePendingConversation() {
-    const words = editor.getText();
+  function savePendingConversation(words = editor.getText()) {
     const profileSeed = profileSeedForDraft(words, profileDiscoveryDraft);
     const location = words && !words.startsWith("/") && !profileSeed && libraryLocation?.session === sessionId() ? libraryDraftLocation(libraryLocation) : null;
     const draft = location ? libraryDraftText(words, location) : words;
@@ -2633,14 +2630,13 @@ export async function runMoondogTui({
     if (JSON.stringify(pending) === JSON.stringify(savedPending)) return;
     const queueChanged = JSON.stringify(pending.queued) !== JSON.stringify(savedPending.queued);
     const { queued, ...draftFields } = pending;
-    application.conversationPending?.({ ...draftFields, ...(queueChanged ? { queued } : {}) }, location || savedPending.libraryLocation
-      ? { expectedDraft: savedPending.draft, expectedLibraryRef: savedPending.libraryLocation?.ref ?? null } : {});
+    application.conversationPending?.({ ...draftFields, ...(queueChanged ? { queued } : {}) },
+      { expectedDraft: savedPending.draft, expectedLibraryRef: savedPending.libraryLocation?.ref ?? null });
     savedPending = pending;
   }
   const restorePendingConversation = ({ rewound = false } = {}) => {
     const pending = application.conversationPending?.();
     profileDiscoveryDraft = profileSeedForDraft(pending?.draft, pending?.profileSeed);
-    restoredDraft = Boolean(pending?.draft);
     savedPending = pending ?? { draft: "", queued: [] };
     if (!pending) return;
     const location = libraryDraftLocation(pending.libraryLocation);
@@ -3049,7 +3045,6 @@ export async function runMoondogTui({
       activeRuntime.reset();
       savedPending = { draft: "", queued: [] };
       profileDiscoveryDraft = null;
-      restoredDraft = false;
       libraryLocation = null;
       conversationTitle = "";
       transcript.clear();
@@ -3100,9 +3095,9 @@ export async function runMoondogTui({
   const settleQueue = () => {
     if (busy || cleanedUp || !releaseQueue || messageQueue.length === 0) return;
     const next = messageQueue.shift();
-    void editor.onSubmit(next);
+    void editor.onSubmit(next, { fromQueue: true });
   };
-  const submitListeningTurn = async (rawValue) => {
+  const submitListeningTurn = async (rawValue, { fromQueue = false } = {}) => {
     const value = sanitizeTerminalText(rawValue).trim();
     if (!value) return;
 
@@ -3171,23 +3166,31 @@ export async function runMoondogTui({
       setFooter(`${tr("Nothing matches that.")} · /library close`, warning);
       return;
     }
-    if ((profileSeed || restoredDraft || location) && runtimeStatus.state !== "configured") {
-      releaseQueue = false;
-      editor.setText(rawValue);
-      setFooter(tr("Your request is still here · /model connects a model first."), warning);
+    try {
+      if (runtimeStatus.state !== "configured") {
+        releaseQueue = false;
+        // A queued request must not replace newer words the listener is already editing.
+        if (fromQueue && editor.getText()) messageQueue.unshift(rawValue);
+        else editor.setText(rawValue);
+        queuePaused = messageQueue.length > 0;
+        savePendingConversation();
+        setFooter(offlineDraftHint(runtimeStatus, tr), warning);
+        return;
+      }
+      // Pi clears the editor before calling onSubmit. Persist an edit to a saved draft so the
+      // journal can consume those exact words when the connected runtime starts this turn.
+      if (!fromQueue && savedPending.draft && !editor.getText()) savePendingConversation(rawValue);
+    } catch (error) {
+      if (!editor.getText()) editor.setText(rawValue);
+      setFooter(tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) }), failure);
       return;
     }
-    restoredDraft = false;
     // Retain the binding for history recall, only while its exact metadata is visible.
     if (!profileSeed) profileDiscoveryDraft = null;
     const said = location ? libraryDraftText(value, location) : value;
     editor.addToHistory(value);
     addUserMessage(said);
     enterConversation();
-    if (runtimeStatus.state !== "configured") {
-      addMoondogMessage(offlineReply(runtimeStatus, tr));
-      return;
-    }
 
     setBusy(true, () => activeRuntime.abort());
     // While the model thinks, the host's own line from behind the decks, a new one each time it goes back to thinking.
@@ -3297,14 +3300,14 @@ export async function runMoondogTui({
           : tr("Lost the model. ↑ brings your message back.")
         : tr("The model couldn't answer."), failure);
     } finally {
-      if (location && savedPending.libraryLocation?.ref === location.ref && savedPending.draft.trim() === said &&
+      if (savedPending.libraryLocation?.ref === location?.ref && savedPending.draft.trim() === said &&
         application.conversationPending?.()?.draft === "") savedPending = { draft: "", queued: savedPending.queued };
       if (!cleanedUp && work.calls.length) work.settle(elapsedTime(workStartedAt));
       setBusy(false);
       if (!cleanedUp) tui.requestRender();
     }
   };
-  editor.onSubmit = async (rawValue) => {
+  editor.onSubmit = async (rawValue, options) => {
     const pending = sanitizeTerminalText(rawValue).trim();
     if (/^\/rewind(?:\s|$)/u.test(pending)) {
       if (rewindPending) return;
@@ -3347,7 +3350,7 @@ export async function runMoondogTui({
       return;
     }
     releaseQueue = !queuePaused;
-    const submission = submitListeningTurn(rawValue);
+    const submission = submitListeningTurn(rawValue, options);
     activeSubmission = submission;
     try { await submission; }
     finally {
@@ -3384,7 +3387,6 @@ export async function runMoondogTui({
     const last = reply ? turns.findLastIndex((turn) => turn.role === "user") : -1;
     if (last >= 0 && turns[last].text === reply.user_text) turns.splice(last);
     profileDiscoveryDraft = null;
-    restoredDraft = false;
     transcript.clear();
     homeVisible = turns.length === 0 && !reply;
     homeFocused = false;

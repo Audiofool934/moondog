@@ -73,6 +73,8 @@ A step that is already set is skipped.
    This opens the same picker as `/model`, then the sign-in that the model needs, as [Enable agent conversation](#enable-agent-conversation) describes.
 
 Esc skips the rest, and `/service` and `/model` do the same steps later.
+If you send a question before connecting a model, it stays in the editor.
+Press Ctrl+P and choose `/model` to finish setup, or use `/resume` after a restart to pick up the question.
 The first run ends when you skip it, or once a music service is saved and a model can answer.
 After that it does not come back.
 The desktop app asks the same two questions and keeps the answers in the same files, so a choice made in one reaches the other, and ending the first run in one ends it in both.
