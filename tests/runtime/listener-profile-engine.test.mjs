@@ -4,9 +4,61 @@ import { compileListenerProfile, createListenerProfileInput, listenerProfileDoss
   from "../../src/profile/listener-profile-build.mjs";
 import { listenerProfileCandidate, searchListenerProfileEvidence, validateListenerProfileCheck }
   from "../../src/profile/listener-profile-verification.mjs";
-import { runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
+import { formatReadingChoiceChanges, runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
+
+test("saved and explain show the current choice beside the original numbered finding", async () => {
+  const old = { subject: "track", name: "Shared song", artist: "Copper Window", stance: "like" };
+  const avoid = { ...old, stance: "avoid" };
+  const claim = { claim_id: "first-like", kind: "listener_assertion", stance: "like", statement: "Shared song by Copper Window: explicit positive choice.",
+    finding_number: 2, scope: "track", uncertainty: "The listener's choice." };
+  const finding = { claim_id: "listening", kind: "observation", statement: "Copper Window led the recorded listening.", finding_number: 1,
+    scope: "history", uncertainty: "Attention is measured." };
+  const value = { state: "stale", sequence: 1, summary: "A historical summary.", listener_choices: { total: 1, items: [avoid] },
+    choices_since_reading: { added: [avoid, { ...old, name: "Imported cut", from_import: true }], retracted: [old] },
+    claims: [finding, claim], highlights: [finding], listener_assertions: [claim], total_claims: 2, offset: 0, next_offset: null,
+    claim, supporting_evidence: [{ section: "listener_preferences", data: { entity_type: "track", label: old.name, artist_credit: old.artist } }],
+    contradicting_evidence: [] };
+  const application = { getListenerProfile: async () => value,
+    tasteReviewChoices: () => [{ entity_type: "track", label: old.name, artist_credit: "Other Artist", stance: "like" },
+      { entity_type: "track", label: old.name, artist_credit: old.artist, stance: "avoid" }] };
+  async function rendered(...args) {
+    let text = "";
+    await runListenerProfileCommand({ args, application, output: { write: chunk => { text += chunk; } } });
+    return text;
+  }
+  const saved = await rendered("saved");
+  assert.match(saved, /Current choice · Keep out · Shared song by Copper Window[\s\S]*A historical summary\./u);
+  assert.match(saved, /Choice removed since this reading · Like · Shared song by Copper Window/u);
+  assert.match(saved, /1\. Copper Window led the recorded listening\./u);
+  assert.match(saved, /2\. Shared song by Copper Window: explicit positive choice\.\n   Choice in v1/u);
+  assert.doesNotMatch(saved, /Imported cut/u);
+  // Even when the change list no longer contains this track, explain checks the same title and artist.
+  value.choices_since_reading = { added: [], retracted: [] };
+  assert.match(await rendered("explain", "2"), /Current choice · Keep out · Shared song by Copper Window\nChoice in v1/u);
+  value.listener_choices = { total: 0, items: [] };
+  value.choices_since_reading.retracted = [old];
+  application.tasteReviewChoices = () => [];
+  assert.match(await rendered("saved", "0"), /Choice removed since this reading · Like · Shared song by Copper Window\nNo active Likes or Avoids\./u);
+  assert.match(await rendered("explain", "2"), /No active Likes or Avoids\.\nChoice in v1\nShared song by Copper Window/u);
+  assert.deepEqual(formatReadingChoiceChanges({ ...value, newer_listening_only: true }), []);
+  assert.deepEqual(formatReadingChoiceChanges({ state: "stale", choices_since_reading: {
+    added: [{ subject: "artist", name: "Copper Window", stance: "avoid" }], retracted: [] } }), ["Current choice · Keep out · Copper Window"]);
+});
+
+test("a failed first build has a dated retry message before any reading exists", async () => {
+  const missing = { state: "missing" };
+  const application = { getListenerProfile: async () => missing };
+  const render = async () => {
+    let text = "";
+    await runListenerProfileCommand({ application, args: ["saved"], commandPrefix: "/profile", output: { write: line => { text += line; } } });
+    return text;
+  };
+  assert.match(await render(), /No saved reading yet\. Use \/profile build with a connected model\./u);
+  missing.last_build_failure = { at: "2020-04-15T05:00:00Z", message: "The fictional checker is offline." };
+  assert.match(await render(), /2020-04-15, did not finish: The fictional checker is offline\.\nNo reading was saved\. Use \/profile build to try again\./u);
+});
 
 function input() {
   return createListenerProfileInput({ subjectId, evidenceRevision: "fictional-engine", listening: {
