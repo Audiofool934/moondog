@@ -118,9 +118,9 @@ async function waitForStart(terminal) {
   }
 }
 
-async function waitFor(predicate) {
+async function waitFor(predicate, timeout = 1_000) {
   // Pi schedules renders with timers, so event-loop turns are not a timeout.
-  const deadline = performance.now() + 1_000;
+  const deadline = performance.now() + timeout;
   while (!predicate()) {
     if (performance.now() >= deadline) {
       throw new Error("Timed out waiting for the TUI test condition.");
@@ -2947,6 +2947,53 @@ test("the terminal follows the conversation the App opened and shows the App's r
   await shows("Here is a bright set.");
   assert.doesNotMatch(stripVTControlCharacters(terminal.output), /And louder|calm set/u);
   assert.equal(application.ensureMemorySession().session_id, shown.session_id);
+});
+
+test("a draft stays with its conversation through Send while unedited mirrored drafts follow the active chat", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });
+  context.after(() => other.close());
+  const shown = text => waitFor(() => stripVTControlCharacters(f.terminal.output).includes(text), 3_000);
+  await f.launch();
+  const original = f.application.ensureMemorySession().session_id;
+  await f.submit("Amber music for work", "Fixture response: Amber music for work");
+  f.terminal.send("For the Amber set, ");
+  const next = other.rotateSession("local:main", "user_new").session_id;
+  other.conversationPending(next, { draft: "An untouched parade draft" });
+
+  // A new turn in the original chat proves the watcher looked after the switch.
+  const note = other.beginConversationEntry(original, "Is there a clarinet?");
+  other.finishConversationEntry(original, note, { text: "Yes, after the piano.", status: "completed" });
+  await shown("Yes, after the piano.");
+  assert.equal(f.application.ensureMemorySession().session_id, original);
+  await f.submit("keep the voices low.", "Fixture response: For the Amber set, keep the voices low.");
+  assert.equal(other.readConversationEntries(original).at(-1).user_text, "For the Amber set, keep the voices low.");
+  assert.deepEqual(other.readConversationEntries(next), []);
+  await shown("An untouched parade draft");
+
+  other.resumeSession(original);
+  await waitFor(() => f.application.ensureMemorySession().session_id === original, 3_000);
+  assert.equal(other.conversationPending(next).draft, "An untouched parade draft");
+});
+
+test("a local command cannot hide a fast outside reply and Enter waits for a writer before the next poll", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });
+  context.after(() => other.close());
+  await f.launch();
+  const id = f.application.ensureMemorySession().session_id;
+  const first = other.beginConversationEntry(id, "A fictional piece with celesta");
+  other.finishConversationEntry(id, first, { text: "The celesta comes in first.", status: "completed" });
+  await f.submit("/theme charcoal", "Charcoal theme");
+  await waitFor(() => stripVTControlCharacters(f.terminal.output).includes("The celesta comes in first."), 3_000);
+
+  const second = other.beginConversationEntry(id, "A second piece with a violin");
+  f.terminal.send("Then something quieter."); f.terminal.send("\r");
+  await f.outputIncludes("answering in another window");
+  assert.deepEqual(f.runtime.prompts, []);
+  other.finishConversationEntry(id, second, { text: "The violin plays softly.", status: "completed" });
+  await waitFor(() => other.readConversationEntries(id).length === 3, 3_000);
+  assert.deepEqual(f.runtime.prompts.map(prompt => [prompt.sessionId, prompt.text]), [[id, "Then something quieter."]]);
 });
 
 test("a model saved in the App gives the terminal's agent that model, and the same one again changes nothing", async () => {

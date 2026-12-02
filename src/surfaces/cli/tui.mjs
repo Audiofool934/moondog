@@ -400,6 +400,8 @@ export async function runMoondogTui({
   let resolveStopped;
   const stoppedPromise = new Promise((resolve) => { resolveStopped = resolve; });
   const editor = new ListeningEditor(tui, editorTheme, getTheme, () => ({ busy, homeVisible, homeFocused, libraryLabel: libraryLocation?.label }));
+  let composingDraft = false;
+  editor.onChange = (text) => { composingDraft = Boolean(text); };
   const recallBySession = new Map();
   const sessionId = () => application.ensureMemorySession?.()?.session_id ?? null;
   const storeRecall = () => {
@@ -2667,6 +2669,8 @@ export async function runMoondogTui({
       if (pending.draft && !rewound) libraryLocation = null;
       editor.setText(pending.draft);
     }
+    // A draft merely mirrored from the store should follow the next conversation until edited here.
+    composingDraft = rewound && Boolean(editor.getText());
     messageQueue.splice(0, messageQueue.length, ...pending.queued);
     queuePaused = pending.queued.length > 0;
     releaseQueue = !queuePaused;
@@ -2781,6 +2785,7 @@ export async function runMoondogTui({
     editor.replaceRecall(recallBySession.get(selected.value));
     activeRuntime.restoreSession();
     const turns = drawSavedConversation();
+    markDrawn();
     restorePendingConversation();
     const savedTitle = selected.label ? undefined
       : application.listSavedSessions({ limit: 200 }).find((session) => session.session_id === selected.value)?.title;
@@ -3062,6 +3067,8 @@ export async function runMoondogTui({
       storeRecall();
       try { savePendingConversation(); } catch { /* A conversation deleted elsewhere must not keep the listener in it. */ }
       application.startNewSession?.("user_new");
+      drawn = { session: sessionId(), ids: new Set() };
+      seenVersion = null;
       editor.setText('');
       messageQueue.splice(0);
       queuePaused = false;
@@ -3329,6 +3336,16 @@ export async function runMoondogTui({
           : tr("Lost the model. ↑ brings your message back.")
         : tr("The model couldn't answer."), failure);
     } finally {
+      // The local reply is already drawn. Other entries still belong to the transcript watcher.
+      if (!cleanedUp) {
+        try {
+          if (activeRuntime.syncedEntryId) drawn.ids.add(activeRuntime.syncedEntryId);
+          else {
+            const entry = application.conversationEntries?.({ limit: 1 })?.at(-1);
+            if (entry?.user_text === said) drawn.ids.add(entry.entry_id);
+          }
+        } catch { /* A missing journal must not leave the terminal busy. */ }
+      }
       if (savedPending.libraryLocation?.ref === location?.ref && savedPending.draft.trim() === said &&
         application.conversationPending?.()?.draft === "") savedPending = { draft: "", queued: savedPending.queued };
       if (!cleanedUp && work.calls.length) work.settle(elapsedTime(workStartedAt));
@@ -3359,6 +3376,10 @@ export async function runMoondogTui({
       finally { clearTimeout(timer); rewindPending = false; }
       return;
     }
+    // Enter addresses the conversation on screen. A writer may have appeared since the last poll.
+    if (!busy && !rewindPending && !pending.startsWith("/")) {
+      try { syncShownConversation(); } catch { /* The watcher retries if the store is busy. */ }
+    }
     if (busy || rewindPending) {
       if (pending === "/quit" || pending === "/exit") {
         shutdown();
@@ -3384,8 +3405,6 @@ export async function runMoondogTui({
     try { await submission; }
     finally {
       if (activeSubmission === submission) activeSubmission = null;
-      // This turn's messages are on screen already; the watcher draws only what others add.
-      if (!cleanedUp) { try { markDrawn(); } catch { /* The next look tries again. */ } }
       if (!busy && !cleanedUp && releaseQueue) settleQueue();
     }
   };
@@ -3396,11 +3415,12 @@ export async function runMoondogTui({
   const LOOK_MS = { idle: 1_000, answering: 300 };
   let seenVersion = null;
   // The conversation on screen and the saved messages it shows.
-  let drawn = { session: null, ids: new Set() };
+  let drawn = { session: sessionId(), ids: new Set() };
   const savedEntries = () => application.conversationEntries?.({ limit: 500 }) ?? [];
   const markDrawn = () => {
     const reply = application.replyElsewhere?.() ?? null;
     drawn = { session: sessionId(), ids: new Set(savedEntries().map((entry) => entry.entry_id).filter((id) => id !== reply?.entry_id)) };
+    seenVersion = null;
   };
   const addSavedTurns = (turns) => {
     for (const turn of turns) {
@@ -3431,7 +3451,7 @@ export async function runMoondogTui({
   };
   const followElsewhere = () => {
     const id = application.activeConversationId?.();
-    if (!id || id === sessionId()) return;
+    if (!id || id === sessionId() || composingDraft || (elsewhere && !queuePaused && messageQueue.length)) return;
     storeRecall();
     savePendingConversation();
     if (!application.followActiveConversation?.()) return;
@@ -3490,16 +3510,20 @@ export async function runMoondogTui({
     endElsewhere();
     settleQueue();
   };
-  const lookElsewhere = () => {
-    if (typeof application.memoryStore?.dataVersion !== "function") return null;
-    if ((busy && !elsewhere) || rewindPending || tui.hasOverlay() || profileView || importView || firstRunView) return LOOK_MS.idle;
-    followElsewhere();
+  const syncShownConversation = () => {
+    const version = application.memoryStore?.dataVersion?.();
+    if (version === undefined) return;
     if (drawn.session !== sessionId()) markDrawn();
-    const version = application.memoryStore.dataVersion();
     if (version !== seenVersion || elsewhere) {
       seenVersion = version;
       showElsewhere();
     }
+  };
+  const lookElsewhere = () => {
+    if (typeof application.memoryStore?.dataVersion !== "function") return null;
+    if ((busy && !elsewhere) || rewindPending || tui.hasOverlay() || profileView || importView || firstRunView) return LOOK_MS.idle;
+    followElsewhere();
+    syncShownConversation();
     return elsewhere ? LOOK_MS.answering : LOOK_MS.idle;
   };
   const watchElsewhere = () => {
