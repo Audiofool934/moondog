@@ -67,7 +67,8 @@ const maximumPackedBytes = 2_600_000;
 // Saved readings keep dated evidence and enough build state for both clients to resume an interrupted check.
 // The host matches recording credits and listener replays, and both profile searches share named choice lookup.
 // The terminal verifies decoder playback and shares the recording receipt with the host and Library.
-const maximumUnpackedBytes = 5_563_000;
+// Terminal drafts survive conversation switches and conflicting edits. Taste choices verify their recording.
+const maximumUnpackedBytes = 5_574_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
