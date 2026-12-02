@@ -10,8 +10,10 @@ export async function choosePlaylistExport({ dialog, window, core, playlistId, t
 
 export function playlistExportResult(result, t) {
   if (result.error) return { type: "warning", message: t("exportFilesFailed"), detail: result.error };
+  // As in the terminal, a count of nothing missing is left out.
+  const missing = [result.missingAudio && t("exportFilesMissingAudio", result), result.unlinkedSongs && t("exportFilesUnlinked", result)].filter(Boolean);
   return { type: "info", message: t("exportFilesDone"),
-    detail: [result.directory, t("exportFilesCounts", result), t("exportFilesMissing", result)].join("\n\n") };
+    detail: [result.directory, t("exportFilesCounts", result), ...(missing.length ? [missing.join("\n")] : [])].join("\n\n") };
 }
 
 export function windowChrome(platform) {

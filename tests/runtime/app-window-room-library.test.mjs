@@ -547,7 +547,9 @@ test("only a native folder choice exports files and returns the actual directory
   const dialog = playlistExportResult(result, t);
   assert.equal(dialog.message, "Playlist files exported");
   assert.ok(dialog.detail.includes(result.directory));
-  assert.match(dialog.detail, /Missing audio · 0\nSongs without a link · 1/u);
+  assert.match(dialog.detail, /Songs without a link · 1$/u);
+  assert.doesNotMatch(dialog.detail, /Missing audio/u);
+  assert.doesNotMatch(playlistExportResult({ ...result, unlinkedSongs: 0 }, t).detail, /Songs without a link/u);
 });
 
 test("the first playlist import shows its available songs in the desktop question and receipt", async (context) => {
