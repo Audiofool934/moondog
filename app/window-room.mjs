@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
 import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
-import { buildTasteProfileModel } from "../src/surfaces/cli/taste-profile-model.mjs";
+import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
@@ -1288,12 +1288,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const importSourceHistory = await base.importSourceHistory?.();
     if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
-    const { listener_model: _saved, ...profile } = (await base.getProfileSummary({ maxItems: 10 })) ?? {};
+    const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
     const model = buildTasteProfileModel(profile, tr);
     return show({ state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
       overview: model.summaryLines, lines: empty, reading: await savedReading(), importSourceHistory,
       subjects: model.subjects.map(({ key, label, subtitle, kind, stance, correctionId, detailLines, evidence, target }) =>
-        ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), details: detailLines, evidence, target })),
+        ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), correctionId, details: detailLines, evidence, target })),
       canChoose: base.tasteChoicesReady?.() === true,
       // The record: the listener's own plays a day at a time, and each year's song, as /taste picks it.
       history: base.listeningDays?.() ?? null,
@@ -1321,7 +1321,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const stance = ["like", "avoid", "retract"].includes(data.stance) ? data.stance : null;
     const target = data.target ?? {};
     if (!stance || !["artist", "track"].includes(target.entityType)) return;
-    base.recordTasteChoice({ entityType: target.entityType, label: String(target.label ?? ""),
+    if (stance === "retract" && data.correctionId) base.retractTasteReviewChoice(data.correctionId);
+    else base.recordTasteChoice({ entityType: target.entityType, label: String(target.label ?? ""),
       ...(target.entityType === "track" ? { artistCredit: String(target.artistCredit ?? "") } : {}), stance });
     send({ type: "taste-saved", key: data.key ?? null, stance });
     await taste();

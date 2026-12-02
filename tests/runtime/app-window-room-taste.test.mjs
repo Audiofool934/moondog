@@ -48,8 +48,42 @@ async function openTasteRoom(t, services = {}, memoryStore = null) {
   await settle();
   const last = (type) => messages.findLast((message) => message.type === type);
   const ask = (data) => listener({ data });
-  return { application, ask, last, stop, messages };
+  return { application, ask, last, stop, messages, store };
 }
+
+test("Taste reviews older track and artist choices with their own evidence and exact Undo", async t => {
+  const { application, ask, last, store } = await openTasteRoom(t);
+  const choose = (target, day) => store.recordListenerCorrection({ subjectId, ...target, stance: "like",
+    occurredAt: `2020-10-${String(day).padStart(2, "0")}T12:00:00Z` });
+  const track = choose({ entityType: "track", label: "Slow Static", artistCredit: "The Hollow Pines" }, 1);
+  const artist = choose({ entityType: "artist", label: "Mira Lune" }, 2);
+  for (let day = 3; day <= 14; day++) choose({ entityType: "artist", label: `Band ${day}` }, day);
+  const bounded = await application.getProfileSummary({ maxItems: 10 });
+  assert.equal(bounded.listener_assertions.active.length, 10);
+  assert.ok(!bounded.listener_assertions.active.some(row => row.correction_id === track.correction_id));
+
+  await ask({ type: "taste" });
+  const subjects = last("taste").subjects;
+  assert.equal(subjects.filter(row => row.chosen).length, 14);
+  for (const saved of [track, artist]) {
+    const row = subjects.find(item => item.correctionId === saved.correction_id);
+    assert.equal(row.stance, "like");
+    assert.ok(row.evidence.some(item => item.id === saved.correction_id));
+    await ask({ type: "taste-why", key: row.key, evidenceId: saved.correction_id });
+    assert.match(last("taste-why").basis, /You said you like/u);
+  }
+  const row = subjects.find(item => item.correctionId === track.correction_id);
+  await ask({ type: "taste-choice", key: row.key, target: row.target, stance: "retract", correctionId: row.correctionId });
+  assert.equal(last("taste").subjects.find(item => item.key === row.key).chosen, false);
+  assert.equal(last("taste").subjects.filter(item => item.chosen).length, 13);
+  assert.ok(store.listListenerCorrections({ subjectId, includeInactive: true, limit: null })
+    .some(item => item.correction_id === track.correction_id && item.state === "retracted"));
+
+  const replacement = choose(row.target, 16);
+  await ask({ type: "taste-choice", key: row.key, target: row.target, stance: "retract", correctionId: row.correctionId });
+  assert.equal(last("notice").code, "taste-choice");
+  assert.ok(store.listListenerCorrections({ subjectId, limit: null }).some(item => item.correction_id === replacement.correction_id));
+});
 
 test("a saved Taste request reopens with its chosen track, preserves a terminal queue, and sends through the normal prompt", async t => {
   const dir = await mkdtemp(path.join(tmpdir(), "moondog-room-taste-draft-"));

@@ -604,6 +604,14 @@ export class ListeningProfileDomainServices {
     return recordListenerChoice(this.#store, { ...choice, subjectId: this.#subjectId });
   }
 
+  tasteReviewChoices() {
+    return this.#store.listListenerCorrections?.({ subjectId: this.#subjectId, limit: null }) ?? null;
+  }
+
+  retractTasteReviewChoice(correctionId) {
+    return this.#store.retractListenerCorrection({ subjectId: this.#subjectId, correctionId });
+  }
+
   // The choices in force, cheap enough to read when there is no saved reading.
   listenerChoices() {
     if (typeof this.#store.countActiveListenerCorrections !== "function") return null;

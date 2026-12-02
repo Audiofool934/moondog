@@ -107,7 +107,8 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
       actions.append(ask);
     }
     if (data.canChoose) {
-      const choose = (stance) => send({ type: "taste-choice", key: subject.key, target: subject.target, stance });
+      const choose = (stance) => send({ type: "taste-choice", key: subject.key, target: subject.target, stance,
+        ...(stance === "retract" && subject.correctionId ? { correctionId: subject.correctionId } : {}) });
       if (subject.stance !== "like") actions.append(button(say("tasteLike"), "button small quiet", () => choose("like"), `like:${subject.key}`));
       if (subject.stance !== "avoid") actions.append(button(say("tasteAvoid"), "button small quiet", () => choose("avoid"), `avoid:${subject.key}`));
       if (subject.chosen) actions.append(button(say("tasteUndo"), "button small quiet", () => choose("retract"), `retract:${subject.key}`));

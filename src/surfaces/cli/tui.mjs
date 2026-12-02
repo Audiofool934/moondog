@@ -41,7 +41,7 @@ import {
 import { createMoondogTheme } from "./brand-theme.mjs";
 import { SeasonsChart } from "./seasons-chart.mjs";
 import { LOGO_MOTION_INTERVAL_MS } from "./terminal-art.mjs";
-import { buildTasteProfileModel } from "./taste-profile-model.mjs";
+import { buildTasteProfileModel, readTasteReviewProfile } from "./taste-profile-model.mjs";
 import { TasteProfileView } from "./taste-profile-view.mjs";
 import { lyricTrackKey } from "../../core/lyric-profile.mjs";
 import { matchLibraryNames } from "../../core/library-names.mjs";
@@ -1526,7 +1526,7 @@ export async function runMoondogTui({
   };
 
   const refreshProfile = async () => {
-    const snapshot = await application.getProfileSummary({ maxItems: 10 });
+    const snapshot = await readTasteReviewProfile(application);
     if (cleanedUp || !profileView) return;
     profileSnapshot = snapshot;
     profileView.setModel(buildTasteProfileModel(snapshot, tr));
@@ -1652,7 +1652,7 @@ export async function runMoondogTui({
       addTasteReport(await application.runLocalCommand("taste", runtimeStatus));
       return;
     }
-    const snapshot = await application.getProfileSummary({ maxItems: 10 });
+    const snapshot = await readTasteReviewProfile(application);
     if (cleanedUp) return;
     profileSnapshot = snapshot;
     profileNeedsRefresh = false;

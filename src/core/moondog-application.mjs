@@ -3385,6 +3385,14 @@ export class MoondogApplication {
       this.domainServices.listenerChoicesReady?.() !== false;
   }
 
+  tasteReviewChoices() {
+    return this.domainServices?.tasteReviewChoices?.() ?? null;
+  }
+
+  retractTasteReviewChoice(correctionId) {
+    return this.requireProfileServices().retractTasteReviewChoice(correctionId);
+  }
+
   consumeSpotifyDiscoveryQueries(count) {
     const transaction = this.pendingPlaylistPromptTransaction;
     const used = transaction?.discoveryQueries ?? 0;

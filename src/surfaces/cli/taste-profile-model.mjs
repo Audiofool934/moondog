@@ -5,6 +5,13 @@ import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 
 const MAX_ITEMS_PER_SOURCE = 10;
 
+// The listener can review every choice they've saved. Listening rankings and agent summaries stay bounded.
+export async function readTasteReviewProfile(application) {
+  const profile = await application.getProfileSummary({ maxItems: MAX_ITEMS_PER_SOURCE });
+  const reviewChoices = application.tasteReviewChoices?.();
+  return Array.isArray(reviewChoices) ? { ...profile, reviewChoices } : profile;
+}
+
 function items(value) {
   return Array.isArray(value) ? value.slice(0, MAX_ITEMS_PER_SOURCE) : [];
 }
@@ -183,7 +190,7 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
       subjects.set(key, subject);
       seenDetails.set(key, new Set());
     }
-    const evidenceId = identifier(item?.evidence_id);
+    const evidenceId = identifier(item?.evidence_id ?? (assertion ? item?.correction_id : null));
     if (evidenceId && !subject.evidence.some((evidence) => evidence.id === evidenceId)) {
       subject.evidence.push({ id: evidenceId, source: inline(source) });
       subject.evidenceId ??= evidenceId;
@@ -200,7 +207,7 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
     }
   }
 
-  const activeAssertions = [
+  const activeAssertions = profile?.reviewChoices ?? [
     ...items(assertions.active),
     ...items(assertions.preferences),
     ...items(assertions.avoids),
@@ -213,7 +220,7 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
     const key = subjectKey(target);
     if (seenAssertions.has(key)) continue;
     seenAssertions.add(key);
-    const when = date(item.asserted_at);
+    const when = date(item.asserted_at ?? item.occurred_at);
     const note = inline(item.note);
     add(item, item.entity_type, tr("Your choice"), [item.stance === "like" ? tr("You said: I like this") : tr("You said: keep this out"),
       ...(when ? [when] : []), ...(note ? [`"${note}"`] : [])].join(" · "), { assertion: true });

@@ -1862,6 +1862,16 @@ export class AppleProjectionDomainServices {
     return recordListenerChoice(this.#listeningHistoryStore, { ...choice, subjectId: this.#subjectId });
   }
 
+  tasteReviewChoices() {
+    const active = this.#listeningHistoryStore?.listListenerCorrections?.({ subjectId: this.#subjectId, limit: null });
+    if (!active) return null;
+    return normalizeAppleCorrectionLabels({ listener_assertions: { active } }, this.#projection).listener_assertions.active;
+  }
+
+  retractTasteReviewChoice(correctionId) {
+    return this.#listeningHistoryStore.retractListenerCorrection({ subjectId: this.#subjectId, correctionId });
+  }
+
   // The choices in force, cheap enough to read when there is no saved reading.
   listenerChoices() {
     const store = this.#listeningHistoryStore;

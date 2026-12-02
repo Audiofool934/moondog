@@ -136,7 +136,7 @@ async function createTasteFixture(context, { imported = true, configured = false
   const waitBody = async (text) => waitFor(() => terminal.body.includes(text), `visible ${text}`, terminal);
   const waitOutput = async (text) => waitFor(() => terminal.text.includes(text), text, terminal);
   const fixture = {
-    application, runtime, terminal, profileActions, spotifyActions, prompts, promptOptions,
+    application, runtime, terminal, profileActions, spotifyActions, prompts, promptOptions, store, subjectId,
     waitBody, waitOutput,
     async summary() { return application.getProfileSummary({ maxItems: 10 }); },
     async persistedCorrections({ includeInactive = false } = {}) {
@@ -225,6 +225,28 @@ async function createTasteFixture(context, { imported = true, configured = false
   };
   return fixture;
 }
+
+test("Your choices finds an older Like and undoes it while the song remains in listening history", async context => {
+  const fixture = await createTasteFixture(context);
+  const { store, subjectId, terminal } = fixture;
+  const old = store.recordListenerCorrection({ subjectId, entityType: "track", label: "Midnight Lines",
+    artistCredit: "Mara Vale", stance: "like", occurredAt: "2020-08-01T12:00:00Z" });
+  for (let day = 10; day <= 21; day++) store.recordListenerCorrection({ subjectId, entityType: "artist",
+    label: `Fictional Band ${day}`, stance: "like", occurredAt: `2020-08-${day}T12:00:00Z` });
+  await fixture.launch();
+  await fixture.submit("/taste", "Your listening profile");
+  for (let i = 0; i < 3; i++) terminal.send("\t");
+  await fixture.waitBody("1/13");
+  terminal.send("Midnight Lines");
+  await fixture.waitBody("You like this");
+  await fixture.chooseAction("Undo my choice", "Undone:");
+  assert.deepEqual(fixture.profileActions[0].args, ["retract", old.correction_id]);
+  assert.equal((await fixture.persistedCorrections()).length, 12);
+  await fixture.waitBody("Nothing matches that.");
+  terminal.send("\t");
+  await fixture.waitBody("Midnight Lines");
+  assert.doesNotMatch(terminal.body, /You like this/u);
+});
 
 test("native taste track Avoid persists, remains selectable after refresh, and retracts the exact correction", async (context) => {
   const fixture = await createTasteFixture(context);
