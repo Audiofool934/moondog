@@ -75,6 +75,7 @@ const minimumNodeVersion = [22, 19, 0];
 
 // The room shares one ranking across its conversations. A read belongs to its current Spotify sign-in.
 const spotifyRankingSessions = new WeakMap();
+const SPOTIFY_SHORT_TERM_MS = 28 * 86_400_000;
 const canReadSpotifyRanking = connection => Boolean(connection?.ready?.() && connection.service && !connection.missingScopes?.()?.includes("user-top-read"));
 
 // Spotify names a computer as macOS does; the host name is that name written for the network.
@@ -2161,14 +2162,15 @@ export class MoondogApplication {
   recentAttention() {
     const stored = this.domainServices?.recentAttention?.() ?? null;
     const cache = this.spotifyTopArtists;
-    const spotify = cache?.artists?.length && spotifyRankingSessions.get(cache)?.connection === this.spotifyConnection &&
-      canReadSpotifyRanking(this.spotifyConnection) ? cache : null;
+    const age = this.spotifyContextClock() - Date.parse(cache?.read_at);
+    const spotify = age >= 0 && age < SPOTIFY_SHORT_TERM_MS && cache?.artists?.length &&
+      spotifyRankingSessions.get(cache)?.connection === this.spotifyConnection && canReadSpotifyRanking(this.spotifyConnection) ? cache : null;
     if (!stored && !spotify) return null;
     return {
       ...(stored ? { stored_plays: stored } : {}),
       ...(spotify ? { spotify_top_artists_4_weeks: {
         read_at: spotify.read_at, artists: spotify.artists,
-        basis: "Spotify's affinity ranking over about four weeks, on every device; not play counts. It also counts songs Moondog played or queued, which stored_plays.moondog_started_plays counts apart.",
+        basis: "Spotify ranks artist affinity across devices for about four weeks ending at read_at. The ranking includes music Moondog played or queued. Stored plays count moondog_started_plays separately.",
       } } : {}),
     };
   }

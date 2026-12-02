@@ -729,6 +729,62 @@ test("the source tool reads a bounded receipt page when the listener asks about 
   assert.deepEqual(requests, [{ offset: 2, limit: 1 }]);
 });
 
+test("Pi uses the dated Spotify ranking only within its window and keeps its reply out of general memory", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "moondog-pi-ranking-"));
+  const memoryStore = await openLocalMemoryStore({ databasePath: path.join(dir, "memory.sqlite") });
+  const start = Date.parse("2026-09-01T12:00:00Z");
+  let now = start, artist = "Juniper Room";
+  const stored = { plays: 1, top_artists: [{ name: "Paper Mills", plays: 1 }] };
+  const application = new MoondogApplication({
+    importsRoot: path.join(dir, "no-imports"), now: () => now, memoryStore,
+    domainServices: { recentAttention: () => stored }, spotifyTopArtists: {},
+    spotifyConnection: {
+      ready: () => true, publicStatus: () => ({ provider: "spotify", state: "ready" }),
+      service: { async topItems() {
+        if (!artist) throw new Error("Fictional outage");
+        return { items: [{ name: artist }] };
+      } },
+    },
+  });
+  t.after(async () => {
+    application.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const { faux, runtime } = configuredRuntime(application);
+  async function ask() {
+    let attention;
+    faux.setResponses([context => {
+      const trusted = context.messages.find(message => message.content?.[0]?.text?.startsWith("[Trusted Moondog product context]"));
+      const lines = trusted.content[0].text.split("\n");
+      const index = lines.findIndex(line => line.startsWith("[Trusted Moondog recent attention"));
+      attention = JSON.parse(lines[index + 1]);
+      const name = attention.spotify_top_artists_4_weeks?.artists[0] ?? attention.stored_plays.top_artists[0].name;
+      return fauxAssistantMessage([fauxText(`Your recent listening includes ${name}.`)]);
+    }]);
+    const result = await runtime.prompt("What have I listened to lately?");
+    assert.equal(result.status, "completed", result.text);
+    assert.deepEqual(attention.stored_plays, stored);
+    return attention.spotify_top_artists_4_weeks;
+  }
+  await application.refreshSpotifyTopArtists();
+  now += 3 * 86_400_000;
+  artist = null;
+  await assert.rejects(application.refreshSpotifyTopArtists(), /Fictional outage/u);
+  const fresh = await ask();
+  assert.deepEqual(fresh.artists, ["Juniper Room"]);
+  assert.equal(fresh.read_at, new Date(start).toISOString());
+  assert.match(application.conversationEntries().at(-1).assistant_text, /Juniper Room/u);
+  assert.match(application.currentSessionTurns().at(-1).text, /reply used Spotify data/u);
+  now = start + 28 * 86_400_000;
+  application.startNewSession();
+  runtime.restoreSession();
+  assert.equal(await ask(), undefined);
+  assert.match(application.currentSessionTurns().at(-1).text, /Paper Mills/u);
+  artist = "Canal Keys";
+  await application.refreshSpotifyTopArtists();
+  assert.deepEqual((await ask()).artists, ["Canal Keys"]);
+});
+
 test("Pi adapter exposes bounded useful Spotify status and one-shot controls when connected", async () => {
   const calls = [];
   const application = new MoondogApplication({

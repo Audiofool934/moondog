@@ -1347,12 +1347,15 @@ A history file imported later fills the part of a gap that it covers.
 The agent sees which span each source covers, the gaps, and when recent plays were last read, so it treats plays in a gap as unknown rather than absent.
 
 The same half-hourly upkeep reads Spotify's top artists for about the last four weeks, when the sign-in allows it.
-Beside the saved reading, the agent sees this recent attention: stored plays from the last four weeks by artist, and Spotify's own four-week ranking, which counts every device.
+Beside the saved reading, the agent sees stored plays from the last four weeks by artist.
+Spotify's ranking covers about four weeks across devices ending on the day Moondog read it.
+If the read is 28 days old, the agent uses the stored plays until Spotify supplies a new ranking.
+When the host sees a Spotify ranking, its full reply stays in the conversation, while memory keeps your words and a short receipt.
 The stored plays leave out songs Moondog chose and started for you, and show their count apart; a song you named yourself still counts as yours.
 A song counts as named when one of your last three messages names its title together with one of its artists, as in “play Pink Moon by Nick Drake” or “放周杰伦的晴天”, or puts the title in quotes, as in ‘play "Pink Moon"’ or “放《晴天》”.
 A title alone, as in “play Pink Moon”, does not count, because an open request shares words with titles, such as “a rainy day”; such a song counts as Moondog's pick.
 Spotify's ranking cannot leave them out, so it also counts the songs Moondog played or queued.
-It treats the saved reading as enduring taste and recent attention as the present.
+Moondog uses the saved reading for enduring taste and dated evidence for recent listening.
 
 The upkeep also rebuilds a saved reading that newer evidence has overtaken, with the configured model and without being asked.
 New plays alone make a rebuild due after a week or 300 plays; a changed Like, Avoid or analysis version makes it due at once.
