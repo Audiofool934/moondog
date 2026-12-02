@@ -241,7 +241,6 @@ export default {
   "ListenBrainz history": "ListenBrainz 历史",
   "Your saved listens. Some don't say how long you listened, so they count as plays without minutes.": "你保存的收听记录。有些没有聆听时长，所以只算播放次数、不计分钟。",
   "Spotify Extended Streaming History": "Spotify 完整播放历史",
-  "Every play in this file, with how long you listened and how each song started and ended.": "这个文件里的每一次播放，包括你听了多久、每首歌怎么开始和结束。",
   "Spotify Account Data": "Spotify 账户数据",
   "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.": "账户数据包括最近的播放记录，也可能包含已收藏的音乐和歌单。完整播放历史（Extended streaming history）可能涵盖更早的年份，并提供更详细的播放信息。",
   "Your library songs and YouTube Music plays, read in English or Chinese. Regular YouTube videos are left out. Google doesn't say how long you listened, and history you deleted or paused can't come back.": "你曲库里的歌和 YouTube Music 的播放，支持英文或中文导出。普通 YouTube 视频不计入。Google 不提供聆听时长，删除或暂停记录的历史也无法找回。",

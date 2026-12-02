@@ -241,7 +241,6 @@ export default {
   "ListenBrainz history": "Histórico do ListenBrainz",
   "Your saved listens. Some don't say how long you listened, so they count as plays without minutes.": "Suas escutas salvas. Algumas não informam quanto tempo você ouviu, então contam como reproduções sem minutos.",
   "Spotify Extended Streaming History": "Histórico estendido de streaming do Spotify",
-  "Every play in this file, with how long you listened and how each song started and ended.": "Cada reprodução deste arquivo, com quanto tempo você ouviu e como cada música começou e terminou.",
   "Spotify Account Data": "Dados da conta do Spotify",
   "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.": "Os dados da conta incluem reproduções recentes e podem incluir músicas salvas e playlists. O histórico estendido de streaming pode abranger anos anteriores e traz mais detalhes sobre cada reprodução.",
   "Your library songs and YouTube Music plays, read in English or Chinese. Regular YouTube videos are left out. Google doesn't say how long you listened, and history you deleted or paused can't come back.": "As músicas da sua biblioteca e as reproduções do YouTube Music, lidas em inglês ou chinês. Vídeos comuns do YouTube ficam de fora. O Google não informa quanto tempo você ouviu, e o histórico que você apagou ou pausou não volta.",

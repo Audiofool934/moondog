@@ -1393,9 +1393,9 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   }
   function preview(job) {
     // The words come from the core, written as the terminal writes them.
-    const { title, paragraphs = [], empty } = job.preview ?? {};
+    const { title, paragraphs = [], empty, showEmptyDetails } = job.preview ?? {};
     const parts = [make("h3", "preview-title", title ?? say("importHistory"))];
-    if (empty) parts.push(make("p", "facts-empty", say("importEmpty")));
+    if (empty && !showEmptyDetails) parts.push(make("p", "facts-empty", say("importEmpty")));
     else {
       const facts = make("ul", "facts");
       for (const paragraph of paragraphs) if (paragraph) facts.append(make("li", "", paragraph));

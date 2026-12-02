@@ -218,6 +218,8 @@ test("history archive router reads music in audio and video members and can exte
     path.join(dataRoot, "Streaming_History_Video_2026.json"),
     JSON.stringify([
       { ts: "2026-08-29T04:00:42Z", spotify_track_uri: null, episode_name: "Private video podcast" },
+      { spotify_track_uri: null, audiobook_chapter_uri: "spotify:chapter:1234567890123456789012" },
+      { spotify_track_uri: null, episode_name: " ", spotify_episode_uri: "unknown" },
       musicRecord({ ts: "2026-08-29T04:04:00Z", ms_played: 60_000 }),
     ]),
   );
@@ -227,13 +229,11 @@ test("history archive router reads music in audio and video members and can exte
     { cwd: root },
   );
 
-  const bundle = await readSpotifyHistoryArchive({
-    archivePath,
-    subjectId,
-    capturedAt,
-  });
+  const { bundle, preview } = await prepareHistoryImport({ filePath: archivePath, subjectId, capturedAt });
 
   assert.equal(bundle.source_key, SPOTIFY_EXTENDED_HISTORY_SOURCE);
+  assert.deepEqual([preview.listeningEvents, preview.excludedNonMusic, preview.unidentifiedEntries], [2, 2, 1]);
+  assert.equal(bundle.import_batch.input_records, 2);
   assert.equal(bundle.listening_events.length, 2);
   assert.deepEqual(bundle.import_batch.member_names, [
     "Streaming_History_Audio_2026.json",

@@ -48,6 +48,27 @@ test("a Spotify archive with a follow and no plays describes collection evidence
   assert.doesNotMatch(content, /Listening time is known for every play|0 plays|0 tracks|No dates in this file/u);
 });
 
+test("Spotify Extended previews separate music plays from excluded and unidentified entries", () => {
+  const { view, actions } = fixture();
+  const data = { source: "spotify-extended", fileName: "Streaming History.zip", listeningEvents: 2, tracks: 2,
+    eventsWithPlayedMs: 2, earliestListeningAt: "2026-08-01", latestListeningAt: "2026-08-02" };
+  const review = extra => {
+    view.setState({ page: "preview", preview: { ...data, ...extra } });
+    return view.pageContent().paragraphs.join("\n");
+  };
+  const music = review({});
+  assert.match(music, /2 plays · 2 tracks/u);
+  assert.match(music, /including short listens and skips/u);
+  assert.doesNotMatch(music, /left out/u);
+  assert.match(review({ excludedNonMusic: 1, unidentifiedEntries: 1 }), /Podcast and audiobook entries left out 1 · Unidentified entries left out 1/u);
+  const empty = review({ listeningEvents: 0, tracks: 0, eventsWithPlayedMs: 0, earliestListeningAt: null, latestListeningAt: null,
+    excludedNonMusic: 0, unidentifiedEntries: 2 });
+  assert.match(empty, /0 plays · 0 tracks\nNo identifiable music plays in this file\.\nUnidentified entries left out 2/u);
+  assert.doesNotMatch(empty, /podcast|time is known|dates in this file/iu);
+  view.handleInput("\r");
+  assert.deepEqual(actions.pop(), { type: "file" });
+});
+
 test("a Takeout library does not acquire a source date from the day its file was opened", () => {
   const { view } = fixture();
   const data = { kind: "collection", tracks: 3, listeningEvents: 0, capturedAt: "2026-09-15T08:00:00Z" };

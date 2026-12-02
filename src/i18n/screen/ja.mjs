@@ -241,7 +241,6 @@ export default {
   "ListenBrainz history": "ListenBrainz の履歴",
   "Your saved listens. Some don't say how long you listened, so they count as plays without minutes.": "保存した再生記録です。再生時間のないものは、分数なしの再生として数えます。",
   "Spotify Extended Streaming History": "Spotify の拡張ストリーミング履歴",
-  "Every play in this file, with how long you listened and how each song started and ended.": "このファイルのすべての再生です。どれだけ聴いたか、各曲がどう始まりどう終わったかも含みます。",
   "Spotify Account Data": "Spotify のアカウントデータ",
   "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.": "アカウントデータには最近の再生履歴が含まれ、保存した曲やプレイリストも入っていることがあります。拡張ストリーミング履歴では、さらに前の年の再生までさかのぼれることがあり、各再生の詳細も確認できます。",
   "Your library songs and YouTube Music plays, read in English or Chinese. Regular YouTube videos are left out. Google doesn't say how long you listened, and history you deleted or paused can't come back.": "ライブラリの曲と YouTube Music の再生です（英語または中国語のエクスポートに対応）。通常の YouTube 動画は含みません。Google は再生時間を提供せず、削除や一時停止した履歴は戻りません。",

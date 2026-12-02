@@ -1,6 +1,10 @@
 // Shared native and terminal labels for import comparisons and receipts. The desktop can load this catalog on its own.
 const messages = {
   "en": {
+    extendedMusic: "Music plays with a Spotify track ID count, including short listens and skips.",
+    noExtendedMusic: "No identifiable music plays in this file.",
+    excludedNonMusic: "Podcast and audiobook entries left out",
+    excludedUnidentified: "Unidentified entries left out",
     comparing: "Comparing with your saved music…",
     ifImported: "If imported now · final counts on save",
     previewUnavailable: "This preview could not be compared with your saved music.",
@@ -56,6 +60,10 @@ const messages = {
     hint: "/sources shows your import history.",
   },
   "es": {
+    extendedMusic: "Se cuentan las reproducciones con un identificador de canción de Spotify, aunque sean breves o se haya saltado la canción.",
+    noExtendedMusic: "Este archivo no contiene reproducciones de música identificables.",
+    excludedNonMusic: "Entradas de pódcast y audiolibros excluidas",
+    excludedUnidentified: "Entradas sin identificar excluidas",
     comparing: "Comparando con tu música guardada…",
     ifImported: "Si importas ahora · cifras definitivas al guardar",
     previewUnavailable: "No se pudo comparar esta importación con tu música guardada.",
@@ -111,6 +119,10 @@ const messages = {
     hint: "/sources muestra tu historial de importaciones.",
   },
   "ja": {
+    extendedMusic: "Spotify の楽曲 ID がある再生を数えます。短い再生やスキップも含みます。",
+    noExtendedMusic: "このファイルには、曲を特定できる再生履歴がありません。",
+    excludedNonMusic: "除外したポッドキャスト・オーディオブックの件数",
+    excludedUnidentified: "除外した種類不明の項目数",
     comparing: "保存済みの音楽と比較中…",
     ifImported: "現時点で取り込んだ場合 · 件数は保存時に確定",
     previewUnavailable: "このプレビューは保存済みの音楽と比較できませんでした。",
@@ -166,6 +178,10 @@ const messages = {
     hint: "/sources でインポート履歴を確認できます。",
   },
   "pt": {
+    extendedMusic: "As reproduções com um ID de faixa do Spotify contam, mesmo quando você ouve só um trecho ou pula a música.",
+    noExtendedMusic: "Este arquivo não contém reproduções de música identificáveis.",
+    excludedNonMusic: "Registros de podcasts e audiolivros excluídos",
+    excludedUnidentified: "Registros não identificados excluídos",
     comparing: "Comparando com sua música salva…",
     ifImported: "Se importar agora · totais finais ao salvar",
     previewUnavailable: "Não foi possível comparar esta prévia com sua música salva.",
@@ -221,6 +237,10 @@ const messages = {
     hint: "/sources mostra o histórico de importações.",
   },
   "zh": {
+    extendedMusic: "有 Spotify 曲目 ID 的音乐播放都计入，包括短暂试听和跳过的歌曲。",
+    noExtendedMusic: "这个文件里没有能识别出曲目的音乐播放记录。",
+    excludedNonMusic: "已排除的播客和有声书记录",
+    excludedUnidentified: "已排除的无法识别的记录",
     comparing: "正在与已保存的音乐比对…",
     ifImported: "按当前记录预览 · 最终数量以保存时为准",
     previewUnavailable: "暂时无法将此次导入与已保存的音乐比对。",
@@ -276,6 +296,10 @@ const messages = {
     hint: "输入 /sources 查看导入记录。",
   },
   "zh-Hant": {
+    extendedMusic: "有 Spotify 曲目 ID 的音樂播放都會計入，包括短暫試聽和跳過的歌曲。",
+    noExtendedMusic: "這個檔案裡沒有能辨識出曲目的音樂播放紀錄。",
+    excludedNonMusic: "已排除的 Podcast 和有聲書紀錄",
+    excludedUnidentified: "已排除的無法辨識的紀錄",
     comparing: "正在與已儲存的音樂比對…",
     ifImported: "依目前紀錄預覽 · 實際數量以儲存時為準",
     previewUnavailable: "暫時無法將此次匯入與已儲存的音樂比對。",
@@ -331,6 +355,10 @@ const messages = {
     hint: "輸入 /sources 查看匯入紀錄。",
   },
   "ko": {
+    extendedMusic: "Spotify 곡 ID가 있는 재생을 집계합니다. 잠깐 듣거나 건너뛴 곡도 포함됩니다.",
+    noExtendedMusic: "이 파일에는 곡을 식별할 수 있는 재생 기록이 없습니다.",
+    excludedNonMusic: "제외한 팟캐스트 및 오디오북 기록",
+    excludedUnidentified: "제외한 유형 미상의 기록",
     comparing: "저장된 음악과 비교하는 중…",
     ifImported: "지금 가져올 경우 · 최종 개수는 저장 시 확정",
     previewUnavailable: "이 미리보기를 저장된 음악과 비교할 수 없습니다.",
@@ -386,6 +414,10 @@ const messages = {
     hint: "/sources로 가져오기 기록을 확인할 수 있습니다.",
   },
   "fr": {
+    extendedMusic: "Les écoutes associées à un identifiant de morceau Spotify sont comptées, même si elles sont brèves ou si vous avez passé le morceau.",
+    noExtendedMusic: "Ce fichier ne contient aucune écoute musicale identifiable.",
+    excludedNonMusic: "Entrées de podcasts et de livres audio exclues",
+    excludedUnidentified: "Entrées non identifiées exclues",
     comparing: "Comparaison avec votre musique enregistrée…",
     ifImported: "Si vous importez maintenant · totaux définitifs à l’enregistrement",
     previewUnavailable: "Impossible de comparer cet aperçu avec votre musique enregistrée.",
@@ -441,6 +473,10 @@ const messages = {
     hint: "/sources affiche votre historique des imports.",
   },
   "de": {
+    extendedMusic: "Wiedergaben mit einer Spotify-Titel-ID zählen, auch wenn du nur kurz zugehört oder das Lied übersprungen hast.",
+    noExtendedMusic: "Diese Datei enthält keine identifizierbaren Musikwiedergaben.",
+    excludedNonMusic: "Ausgelassene Podcast- und Hörbucheinträge",
+    excludedUnidentified: "Ausgelassene nicht identifizierbare Einträge",
     comparing: "Abgleich mit deiner gespeicherten Musik…",
     ifImported: "Beim jetzigen Import · endgültige Zahlen beim Speichern",
     previewUnavailable: "Diese Vorschau konnte nicht mit deiner gespeicherten Musik verglichen werden.",
@@ -496,6 +532,10 @@ const messages = {
     hint: "/sources zeigt deinen Importverlauf.",
   },
   "it": {
+    extendedMusic: "Gli ascolti associati a un ID brano di Spotify vengono conteggiati anche se sono brevi o se hai saltato il brano.",
+    noExtendedMusic: "Questo file non contiene ascolti musicali identificabili.",
+    excludedNonMusic: "Voci di podcast e audiolibri escluse",
+    excludedUnidentified: "Voci non identificate escluse",
     comparing: "Confronto con la musica salvata…",
     ifImported: "Se importi ora · conteggi definitivi al salvataggio",
     previewUnavailable: "Non è stato possibile confrontare questa anteprima con la musica salvata.",

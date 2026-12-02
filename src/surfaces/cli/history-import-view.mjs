@@ -239,7 +239,7 @@ export class HistoryImportView {
       case "listenbrainz": return [tr("ListenBrainz history"), preview.eventsWithPlayedMs < preview.listeningEvents
         ? tr("Your saved listens. Some don't say how long you listened, so they count as plays without minutes.") : ""];
       case "spotify-extended": return [tr("Spotify Extended Streaming History"),
-        tr("Every play in this file, with how long you listened and how each song started and ended.")];
+        importHistoryStrings(this.getLocale())[preview.listeningEvents === 0 ? "noExtendedMusic" : "extendedMusic"]];
       case "spotify-account": return [tr("Spotify Account Data"),
         tr("Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.")];
       case "youtube-music": return [clean(preview.sourceLabel),
@@ -513,12 +513,19 @@ export class HistoryImportView {
           const tracks = known(preview.tracks) ? tr.n(preview.tracks, "{count} track", "{count} tracks") : tr("Unknown number of tracks");
           counts = `${plays} · ${tracks}`;
         }
+        const source = [label || tr("Your history"), clean(preview.fileName)];
+        const labels = importHistoryStrings(this.getLocale());
+        const excluded = [preview.excludedNonMusic > 0 && `${labels.excludedNonMusic} ${tr.number(preview.excludedNonMusic)}`,
+          preview.unidentifiedEntries > 0 && `${labels.excludedUnidentified} ${tr.number(preview.unidentifiedEntries)}`].filter(Boolean).join(" · ");
+        const chooseFile = { type: "file", label: tr("Choose a different file") };
+        if (preview.source === "spotify-extended" && preview.listeningEvents === 0) {
+          return { title: tr("Review this import"), paragraphs: [...source, counts, note, excluded].filter(Boolean), actions: [chooseFile, back] };
+        }
         return {
           title: library ? tr("Review your Apple Music library") : recent ? tr("Review recent listening") : tr("Review this import"),
           notice: tr("Nothing is added until you import it."),
           paragraphs: [
-            label || tr("Your history"),
-            clean(preview.fileName),
+            ...source,
             compareSnapshots ? null : counts,
             compareSnapshots || evidenceOnly ? null : dates,
             ...previewImpact(preview, this.getLocale()),
@@ -534,13 +541,14 @@ export class HistoryImportView {
               : !evidenceOnly && preview.profileEvidence > 0 ? [tr.n(preview.profileEvidence, "Also {count} saved song, follow, or playlist entry", "Also {count} saved songs, follows, or playlist entries")] : []),
             ...(preview.skippedRecords > 0 ? [tr.n(preview.skippedRecords, "Left out {count} podcast, video, or incomplete entry", "Left out {count} podcasts, videos, or incomplete entries")] : []),
             note,
+            excluded,
             ...(preview.sampleTracks ?? []).map((track) => `  ${clean(track)}`),
           ].filter(Boolean),
           actions: [
             { type: "commit", label: tr("Add to my profile") },
             recent ? { type: "recent", label: tr("Refresh recent listening") }
               : preview.source === "lastfm" ? { type: "lastfmUser", label: tr("Use a different username") }
-              : { type: "file", label: tr("Choose a different file") }, back,
+              : chooseFile, back,
           ],
         };
       }

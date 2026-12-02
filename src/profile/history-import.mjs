@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { importHistoryStrings } from "../i18n/import-history.mjs";
 import { listZipMembers } from "../importers/zip-reader.mjs";
 import { isSpotifyHistoryMember, readSpotifyHistoryArchive } from "../integrations/spotify/history-archive.mjs";
 import { readHistoryJsonSource, readListenBrainzHistoryFile } from "../integrations/listenbrainz/history-file.mjs";
@@ -216,12 +217,13 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
       earliestListeningAt: bundle.import_batch.earliest_occurred_at,
       latestListeningAt: bundle.import_batch.latest_occurred_at,
       eventsWithPlayedMs,
+      ...(extended ? { excludedNonMusic: bundle.excluded_records.non_music, unidentifiedEntries: bundle.excluded_records.unidentified } : {}),
       profileEvidence: bundle.profile_evidence?.length ?? 0,
       scopeNote: provider === "listenbrainz"
         ? (eventsWithPlayedMs < bundle.listening_events.length
           ? "Your saved listens. Some don't say how long you listened, so they count as plays without minutes." : "")
         : extended
-          ? "Every play in this file, with how long you listened and how each song started and ended."
+          ? importHistoryStrings("en")[bundle.listening_events.length ? "extendedMusic" : "noExtendedMusic"]
           : "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.",
     },
   };

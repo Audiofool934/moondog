@@ -111,12 +111,21 @@ function normalizedMusicRows(records, capturedAt) {
   }
   const capturedMilliseconds = Date.parse(capturedAt);
   const rows = [];
+  const excluded = { non_music: 0, unidentified: 0 };
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index];
     if (!record || typeof record !== "object" || Array.isArray(record)) {
       fail(`Spotify Extended History record ${index + 1} is invalid.`);
     }
-    if (record.spotify_track_uri === null) continue;
+    if (record.spotify_track_uri === null) {
+      const named = [record.episode_name, record.episode_show_name, record.audiobook_title, record.audiobook_chapter_title]
+        .some(value => typeof value === "string" && value.trim());
+      const identified = [record.spotify_episode_uri, record.audiobook_uri, record.audiobook_chapter_uri]
+        .some(value => typeof value === "string" && /^spotify:(?:episode|audiobook|chapter):[A-Za-z0-9]{22}$/u.test(value));
+      if (named || identified) excluded.non_music += 1;
+      else excluded.unidentified += 1;
+      continue;
+    }
     const uri = cleanText(
       record.spotify_track_uri,
       64,
@@ -205,7 +214,7 @@ function normalizedMusicRows(records, capturedAt) {
       tuple,
     });
   }
-  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple));
+  return { rows: rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple)), excluded };
 }
 
 function historyMemberParts(name) {
@@ -270,7 +279,7 @@ export function projectSpotifyExtendedStreamingHistory({
     fail("Spotify Extended History archive size is invalid.");
   }
   const normalizedMembers = normalizedMemberNames(memberNames);
-  const rows = normalizedMusicRows(records, normalizedCapturedAt);
+  const { rows, excluded } = normalizedMusicRows(records, normalizedCapturedAt);
   const importBatchId = uuidV5(
     `${normalizedSubjectId}\0${archiveSha256}`,
     SPOTIFY_EXTENDED_HISTORY_BATCH_NAMESPACE,
@@ -390,6 +399,7 @@ export function projectSpotifyExtendedStreamingHistory({
       latestOccurredAt === null ? null : Date.parse(latestOccurredAt),
     track_refs: [...trackRefs.values()],
     listening_events: listeningEvents,
+    excluded_records: excluded,
     reconciliation_candidates: reconciliationCandidates,
     import_batch: {
       import_batch_id: importBatchId,

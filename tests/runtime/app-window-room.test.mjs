@@ -1178,6 +1178,19 @@ test("transport presses reach NetEase one at a time, and the window's stop ends 
   }
 });
 
+test("the desktop empty Spotify preview keeps its explanation and offers no import", async t => {
+  const room = await openRoom({ services: { prepareImport() { return { preview: {
+    source: "spotify-extended", fileName: "Spoken word.zip", listeningEvents: 0, tracks: 0, eventsWithPlayedMs: 0,
+    excludedNonMusic: 2, unidentifiedEntries: 1,
+  } }; } } });
+  t.after(() => room.stop());
+  await room.post({ type: "import-file", path: "Spoken word.zip" });
+  const { preview } = room.messages.findLast(m => m.stage === "preview");
+  assert.equal(preview.empty, true);
+  assert.equal(preview.showEmptyDetails, true);
+  assert.match(preview.paragraphs.join("\n"), /No identifiable music plays[\s\S]+Podcast and audiobook entries left out 2 · Unidentified entries left out 1/u);
+});
+
 test("a new desktop file or Stop retires the preview and only a current Add can save", async t => {
   const reads = [], closed = [], commits = [];
   const job = name => ({ preview: { fileName: name, listeningEvents: 1, tracks: 1 },
