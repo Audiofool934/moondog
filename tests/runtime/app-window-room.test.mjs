@@ -1004,6 +1004,34 @@ test("music the listener starts in the Music app stops Moondog's own player, and
   }
 });
 
+test("Edit sends the changed words and leaves the composer's own draft, not the old message", async () => {
+  const { openLocalMemoryStore } = await import("../../src/memory/local-memory-store.mjs");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(`${tmpdir()}/moondog-edit-draft-`);
+  const memoryStore = await openLocalMemoryStore({ databasePath: `${directory}/memory.sqlite` });
+  const base = new MoondogApplication({ memoryStore, importsRoot: "/private/moondog-synthetic-missing-source" });
+  const room = { ...runtime(), async prompt(text) {
+    base.beginConversationEntry(text);
+    base.finishConversationEntry({ status: "completed", text: "ok" });
+    return { status: "completed", text: "ok", spotify_write_receipts: [] };
+  } };
+  const harness = await openRoom({ application: base, runtime: room });
+  try {
+    const session = harness.messages.find((message) => message.type === "ready").current;
+    const entry = () => base.conversationEntries({ limit: 1 }).at(-1).entry_id;
+    await harness.post({ type: "prompt", session, text: "play jazz" });
+    await harness.post({ type: "edit", entry: entry(), text: "play quiet jazz" });
+    await tick();
+    assert.equal(base.conversationPending().draft, "");
+    await harness.post({ type: "draft", session, edit: 1, text: "then something warmer" });
+    await harness.post({ type: "edit", entry: entry(), text: "play soft jazz" });
+    await tick();
+    assert.equal(base.conversationPending().draft, "then something warmer");
+    assert.deepEqual(base.conversationEntries({ limit: 5 }).map((row) => row.user_text), ["play soft jazz"]);
+  } finally { await harness.stop(); memoryStore.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test("Edit in the window replaces a saved message in place, and Branch goes on from a reply in a new conversation", async () => {
   const base = application("A");
   let entries = [

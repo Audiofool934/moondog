@@ -1248,9 +1248,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "notice", code: "rewind_busy" });
       return sendSession(slot);
     }
+    // A rewind puts the old message back as the draft, but the window sends the changed words itself,
+    // so the composer's own draft stays.
+    const draft = composerOf(slot) ?? { draft: "" };
     try {
       if (typeof slot.runtime.rewindTo === "function") await slot.runtime.rewindTo(entryId);
       else { slot.application.rewindConversation(entryId); slot.runtime.restoreSession?.(); }
+      slot.application.conversationPending?.(draft);
     } catch (error) {
       send({ type: "notice", code: "rewind_failed", message: errorText(error) });
       return sendSession(slot);
