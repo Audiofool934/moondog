@@ -4,3 +4,9 @@ export function matchLibraryNames(query) {
   const wanted = fold(query);
   return (...names) => !wanted || names.some((name) => fold(name).includes(wanted));
 }
+
+// A player with no recording ID can only identify the displayed title, credit and album.
+export function namedLibraryRecording(entry) {
+  const labels = [entry.title, entry.artist_credit, entry.album].map(text => String(text ?? "").trim().normalize("NFC"));
+  return `named:${JSON.stringify(labels)}`;
+}

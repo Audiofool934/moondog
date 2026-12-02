@@ -11,6 +11,7 @@ import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
+import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { libraryDraftLocation } from "../src/core/library-draft.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
@@ -408,6 +409,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The shared NetEase player follows its queue. Spotify's active device is sampled here.
   const spotifyPicks = createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service: "spotify", ...play,
     providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists, ended_at: play.ended_at }) });
+  const keepRecordings = createKeepRecordings();
   async function readNetease() {
     const spotify = base.spotifyReady?.() === true ? "ready" : "unavailable";
     if (base.neteaseReady?.() !== true) return { type: "player", spotify, now: null, next: [] };
@@ -415,8 +417,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const now = await base.neteasePlayer.nowPlaying();
     heard("netease", now.state === "playing", startedAt);
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image, durationMs: song.duration_ms });
+    const recording = now.song?.original_id ?? now.song?.id;
     return { type: "player", spotify,
-      now: now.song ? { ...track(now.song), service: "netease", canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
+      now: now.song ? { ...track(now.song), service: "netease", keepRef: rememberKeepSong(keepRecordings, now.song, "netease_id", recording),
+        canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
         device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() } : null,
       next: now.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })) };
   }
@@ -460,8 +464,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     spotifyPicks.observe(item ? { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms,
       song: { id: item.uri ?? null, title: item.name ?? "", artists: item.artists ?? [], album: item.album ?? null, duration_ms: item.duration_ms } }
       : { state: "stopped" }, observedAt);
+    const song = trackOf(item);
+    const uri = /^spotify:track:[a-z0-9]+$/iu.test(item?.uri ?? "") ? item.uri : null;
     return { type: "player", spotify: "ready",
-      now: item ? { ...trackOf(item), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
+      now: item ? { ...song, keepRef: rememberKeepSong(keepRecordings, song, "spotify_uri", uri, item.isrc), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
         canQueue: Boolean(player.device?.id && player.device.is_active !== false && !player.device.is_restricted),
         device: player.device?.name ?? null, deviceType: player.device?.type ?? null, repeat: player.repeat_state ?? "off", shuffle: player.shuffle_state === true,
         // What Spotify won't do right now, such as skip on a free account, so the window can say so before a press fails.
@@ -497,8 +503,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       })();
     }
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image ?? null, durationMs: song.duration_ms });
+    const song = { ...track(now.song), image: musicAppSong.image };
+    const persistentId = typeof now.song.id === "string" && /^[0-9a-f]{16}$/iu.test(now.song.id) ? now.song.id.toUpperCase() : null;
     return {
-      now: { ...track(now.song), image: musicAppSong.image, service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
+      now: { ...song, keepRef: rememberKeepSong(keepRecordings, song, "music_app_persistent_id", persistentId), service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
         device: "Apple Music", deviceType: "computer", repeat: now.repeat, shuffle: now.shuffle, disallows: [], observedAt: Date.now() },
       next: musicAppSong.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })),
     };
@@ -1428,7 +1436,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   }
   async function sendLibrary(force = false) {
     if (!library || closed) return;
-    const view = base.libraryView();
+    const view = { ...base.libraryView(), savedRecordings: [...(library.savedKeys?.() ?? [])] };
     const text = JSON.stringify(view);
     if (force || text !== libraryShown) {
       libraryShown = text;
@@ -1498,10 +1506,16 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     // The listener's own save: the song or made track playing now, into Saved or a playlist.
     "library-save": async (data) => {
       try {
-        const saved = await base.saveToLibrary({ from: data.from === "queue" ? "queue" : "now_playing", ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
-          ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {}),
-          ...(typeof data.artwork === "string" ? { artwork: data.artwork } : {}) }, { by: "listener" });
-        send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already });
+        const entry = keepRecordings.get(data.selection) ?? base.musicPreviewPlayer?.recordingForKeep?.(data.selection);
+        const wholeQueue = data.from === "queue" && data.selection == null;
+        if (!entry && !wholeQueue) return libraryNotice({ code: "library_recording_gone" });
+        const saved = await base.saveToLibrary({ from: wholeQueue ? "queue" : "now_playing",
+          ...(entry?.kind === "made" ? { madeTrackId: entry.id } : {}),
+          ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
+          ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {})
+        }, { by: "listener", ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
+        send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already,
+          ...(entry ? { selection: data.selection } : {}) });
       } catch (error) { libraryNotice(error); }
     },
     // A pasted playlist link: read first, so the window can ask before anything is kept.

@@ -134,7 +134,7 @@ test("the desktop Library confirms a retained made track only while the local qu
   const [request] = await arrived;
   assert.deepEqual(view.state().next.map(track => track.title), [made.title]);
   assert.equal(host.nowPlaying().next.length, 0, "the host waits for the renderer's acknowledgement");
-  assert.deepEqual(request.tracks, [{ title: made.title, artist_credit: "", generated: true, media_url: `moondog-media://generated/${made.id}` }]);
+  assert.deepEqual(request.tracks, [{ title: made.title, artist_credit: "", generated: true, media_url: `moondog-media://generated/${made.id}`, keepRef: `made:${made.id}` }]);
   assert.equal(JSON.stringify(request).includes(directory), false);
   port2.postMessage(ack);
   assert.equal(await result, "queued");
@@ -738,6 +738,72 @@ test("the native confirmation explains the source changes and applies only an ac
   assert.match(questions.at(-1).detail, /3 of 7 songs/u);
   assert.match(questions.at(-1).detail, /existing songs, their order, and tracks made in Moondog stay/u);
   assert.deepEqual(sent, [{ type: "library-refresh", token: "part" }]);
+});
+
+test("Keep saves the selected recording after playback advances, using only observed player references", async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const messages = [];
+  let receive;
+  const port = new EventEmitter();
+  port.start = () => {};
+  port.postMessage = message => messages.push(message);
+  const player = createWindowPreviewPlayer(port);
+  const ids = ["1234567890123456", "1234567890123457"];
+  let index = 0, retained = true;
+  const made = { id: "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Pocket rain" };
+  const app = new MoondogApplication({ libraryStore: store, musicPreviewPlayer: player, playbackService: "apple_music",
+    musicApp: { available: true, cover: async () => null, nowPlaying: async () => ({ state: "playing",
+      song: { id: ids[index], title: "Shared horizon", artists: ["Glass Harbor"], album: ["Studio", "Concert"][index] } }) },
+    musicCatalog: { findPreview: async () => ({ state: "resolved", track: { catalog_id: "99999", artwork_url: "https://is1-ssl.mzstatic.com/fixture.jpg" } }) },
+    localGenerator: { receipt: async id => id === made.id ? made : null, trackFile: async () => retained ? "fictional.wav" : null } });
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime }, {
+    port: { on(_type, fn) { receive = fn; }, start() {} }, send: message => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; player.close(); await app.close(); });
+  const post = async data => { await receive({ data }); await tick(); };
+  const last = type => messages.findLast(message => message.type === type);
+  await tick();
+  await post({ type: "visible", visible: true });
+  const first = last("player").now.keepRef;
+  index = 1;
+  await post({ type: "visible", visible: true });
+  const second = last("player").now.keepRef;
+  assert.notEqual(first, second);
+  await post({ type: "library-save", selection: first });
+  assert.equal(last("library-saved").selection, first);
+  assert.ok(store.savedKeys().has(first));
+  assert.ok(!store.savedKeys().has(second));
+  await post({ type: "library-save", selection: second });
+  assert.deepEqual(store.playlist("saved").entries.map(entry => [entry.album, entry.refs]), [
+    ["Concert", { music_app_persistent_id: ids[1] }], ["Studio", { music_app_persistent_id: ids[0] }],
+  ]);
+  await app.libraryPlaylist("saved");
+  await tick();
+  for (const entry of store.playlist("saved").entries) {
+    assert.ok(entry.refs.artwork_url);
+    assert.equal(entry.refs.apple_music_id, undefined, "finding artwork by name cannot assign a catalog ID to this local edition");
+  }
+  await post({ type: "library-save", selection: `apple_music_id:${ids[0]}` });
+  assert.equal(last("notice").code, "library_recording_gone");
+  assert.equal(store.playlist("saved").entries.length, 2);
+
+  const playlist = store.savePlaylist({ name: "Local set" });
+  player.play([{ title: "A different song", artist_credit: "Glass Harbor", preview_url: "https://audio-ssl.itunes.apple.com/fixture.m4a",
+    catalog_url: `https://music.apple.com/us/song/studio/${ids[0]}` }]);
+  const catalog = last("preview").tracks[0].keepRef;
+  player.playGenerated(made);
+  const generated = last("preview").tracks[0].keepRef;
+  await post({ type: "library-save", selection: catalog, playlistId: playlist.id });
+  assert.deepEqual(store.playlist(playlist.id).entries[0].refs, { apple_music_id: ids[0] });
+  await post({ type: "library-save", selection: generated });
+  assert.equal(store.playlist("saved").entries[0].made_id, made.id);
+  retained = false;
+  await post({ type: "library-save", selection: generated, playlistId: playlist.id });
+  assert.equal(last("notice").code, "made_track_audio_not_kept");
+  assert.equal(store.playlist(playlist.id).entries.length, 1);
+  await post({ type: "library-save" });
+  assert.equal(last("notice").code, "library_recording_gone");
 });
 
 test("the window gets the library, edits it, and hears the terminal's changes", async () => {

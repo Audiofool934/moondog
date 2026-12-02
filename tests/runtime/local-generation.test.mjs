@@ -988,10 +988,10 @@ test("the terminal plays a made track from its folder and keeps it; the window a
   window.playGenerated({ id: "6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", title: "Night glass", seconds: 15, file });
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].tracks, [{ title: "Night glass", artist_credit: "", generated: true,
-    media_url: "moondog-media://generated/6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 15 }]);
+    media_url: "moondog-media://generated/6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 15, keepRef: "made:6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b" }]);
   window.enqueueGenerated({ id: "7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", title: "Low tide", seconds: 20, file });
   assert.deepEqual(sent[1], { type: "preview-enqueue", id: sent[0].id, track: { title: "Low tide", artist_credit: "", generated: true,
-    media_url: "moondog-media://generated/7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 20 } });
+    media_url: "moondog-media://generated/7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 20, keepRef: "made:7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b" } });
   assert.doesNotMatch(JSON.stringify(sent), new RegExp(root.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
 });
 

@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
+import { namedLibraryRecording } from "./library-names.mjs";
 import { parsePlaylistLink } from "../integrations/playlist-links.mjs";
 
 export const LIBRARY_SCHEMA_VERSION = 1;
@@ -96,7 +97,9 @@ const madeIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 // The ids a service gave a song, kept so the next play skips the search. Only short plain strings are kept.
 // A cached Spotify recording keeps its own title and credit, so a later Avoid is checked against it.
 const SOURCE_REF = { spotify: "spotify_uri", apple_music: "apple_music_id", netease: "netease_id", qq_music: "qq_music_id" };
-const REF_KEYS = [...Object.values(SOURCE_REF), "spotify_title", "spotify_credit"];
+// The Music app's persistent ID identifies a local track. It cannot resolve a public Apple Music song.
+const providerRefs = [...Object.values(SOURCE_REF), "music_app_persistent_id"];
+const REF_KEYS = [...providerRefs, "spotify_title", "spotify_credit"];
 function cleanRefs(refs) {
   const kept = {};
   if (!refs || typeof refs !== "object") return kept;
@@ -136,7 +139,6 @@ export function normalizeLibraryEntry(entry) {
 const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const nameKey = text => fold(text) || String(text ?? "").normalize("NFKC").trim();
 const songNameKey = entry => JSON.stringify([nameKey(entry.title), nameKey(entry.artist_credit)]);
-const providerRefs = Object.values(SOURCE_REF);
 function recordingIds(entry) {
   if (entry.kind === "made") return [`made:${entry.made_id}`];
   const ids = entry.isrc ? [`isrc:${entry.isrc}`] : [];
@@ -843,7 +845,10 @@ export class LibraryStore {
   /** Which of these entries Saved already holds, by identity, so a surface can show a filled mark. */
   savedKeys() {
     this.#open();
-    return new Set(this.playlist(SAVED_PLAYLIST_ID).entries.map(entryIdentity));
+    return new Set(this.playlist(SAVED_PLAYLIST_ID).entries.flatMap(entry => {
+      const ids = recordingIds(entry);
+      return ids.length ? ids : [entryIdentity(entry), namedLibraryRecording(entry)];
+    }));
   }
 
   /** Calls listener after each write through this connection; returns the unsubscribe. */

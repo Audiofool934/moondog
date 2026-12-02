@@ -31,7 +31,7 @@ function readTrack(track, albumArt, wholeSongs, keepSentPosition) {
   if (!title) return null;
   if (track.generated === true) {
     const media = generatedMedia(track.media_url);
-    return media ? { title, artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media), generated: true,
+    return media ? { title, artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media), generated: true, keepRef: track.keepRef,
       generated_id: media.split("/").at(-1), duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
   }
   const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
@@ -40,7 +40,7 @@ function readTrack(track, albumArt, wholeSongs, keepSentPosition) {
   // New appends are acknowledged individually and may be declined outright.
   const sentNative = keepSentPosition && track.catalog_id === catalog_id;
   return preview || (catalog_id && (wholeSongs || sentNative)) ? { title, artist_credit: String(track.artist_credit ?? ""), preview_url: preview,
-    catalog_id, catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt),
+    catalog_id, catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt), keepRef: track.keepRef,
     observeOutcome: track.observeOutcome === true } : null;
 }
 
@@ -490,12 +490,12 @@ export function createPreviews({ send, onChange }) {
         const song = fullState();
         const playing = fullPlaying();
         const progressMs = (full.state?.positionMs ?? 0) + (playing ? Date.now() - full.observedAt : 0);
-        return { title: song?.title ?? track.title, artists: [song?.artist ?? track.artist_credit].filter(Boolean),
+        return { title: song?.title ?? track.title, artists: [song?.artist ?? track.artist_credit].filter(Boolean), keepRef: track.keepRef,
           image: artwork(song?.artwork) ?? track.image, link: allowed(song?.link, "music.apple.com") ?? track.catalog_url, album: song?.album ?? null, full: true,
           playing, progressMs: song?.durationMs ? Math.min(progressMs, song.durationMs) : progressMs, durationMs: song?.durationMs ?? null,
           next: upNext() };
       }
-      return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url,
+      return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url, keepRef: track.keepRef,
         ...(track.generated ? { generated: true } : {}),
         playing: audioPlaying && !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
         durationMs: Math.round((Number.isFinite(audio.duration) ? audio.duration : track.duration_seconds ?? 30) * 1000),

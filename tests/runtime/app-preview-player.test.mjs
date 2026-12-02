@@ -27,7 +27,7 @@ test("desktop previews share controls and playback events with the room", (conte
   assert.equal(player.stop(), false);
   player.play(tracks);
   const id = sent[0].id;
-  assert.deepEqual(sent[0], { type: "preview", id, tracks: [{ ...tracks[0], artwork_url: undefined }], album: null });
+  assert.deepEqual(sent[0], { type: "preview", id, tracks: [{ ...tracks[0], artwork_url: undefined, keepRef: "apple_music_id:2" }], album: null });
   assert.equal(player.skip(), true, "controls also work while the window is receiving a new queue");
   assert.deepEqual(sent.at(-1), { type: "preview-control", action: "skip", id });
   const song = { track: tracks[0], position: 1, count: 1 };

@@ -525,7 +525,7 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   delete_running: "noticeDeleteRunning", delete_open_elsewhere: "noticeDeleteElsewhere", delete_failed: "noticeDeleteFailed", transfer_failed: "noticeTransferFailed",
   rewind_busy: "waitForReply", rewind_failed: "noticeFailed",
   library_nothing_playing: "noticeNothingToSave", library_too_deep: "noticeTooDeep", library_folder_cycle: "noticeFailed", library_full: "noticePlaylistFull",
-  library_playlist_not_found: "noticePlaylistGone", made_track_audio_not_kept: "receiptOnly", made_track_not_found: "receiptOnly",
+  library_playlist_not_found: "noticePlaylistGone", library_recording_gone: "libraryQueueNotFound", made_track_audio_not_kept: "receiptOnly", made_track_not_found: "receiptOnly",
   spotify_not_ready: "noticeSpotifyNotReady", library_no_player: "noticePlaybackFailed", library_not_ready: "noticeFailed",
   playlist_link_missing: "noticePlaylistLink", playlist_link_unsupported: "noticePlaylistLink", playlist_unavailable: "noticePlaylistUnavailable",
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
@@ -2394,9 +2394,9 @@ async function exported(data) {
   if (data.state !== "created" && data.state !== "updated") { notice(t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound")); return; }
   notice([t(data.state === "updated" ? "exportUpdated" : "exportedPlaylist", { name }), data.not_found ? t("notFoundSome") : ""].filter(Boolean).join(" "));
 }
-// The song the heart last kept, by title and artists, so its heart shows filled while it plays.
-let keptNow = null;
-const songKey = (now) => `${now.title}\u0000${now.generated ? "moondog" : (now.artists ?? []).join(",")}`;
+// The heart reflects Saved for the recording currently displayed in the player.
+let savedRecordings = new Set();
+let displayedKeepRef = null;
 function renderInspector() {
   const now = nowPlaying();
   renderOnAir();
@@ -2421,11 +2421,12 @@ function renderInspector() {
   set($("song"), "textContent", now?.title ?? "");
   set($("artist"), "textContent", now ? (now.generated ? t("madeByMoondog") : now.artists.join(", ")) : "");
   set($("album"), "textContent", now?.album ?? "");
-  // The heart keeps what plays now; it fills once this song is kept, until another one plays.
   const keep = $("keep");
-  set(keep, "hidden", !now || Boolean(now.making) || !state.libraryReady || (!now.generated && !now.artists?.length));
-  setIcon(keep, now && keptNow === songKey(now) ? "saved-fill" : "saved");
-  keep.setAttribute("aria-pressed", String(Boolean(now) && keptNow === songKey(now)));
+  displayedKeepRef = now?.keepRef ?? null;
+  set(keep, "hidden", !displayedKeepRef || Boolean(now.making) || !state.libraryReady);
+  const kept = savedRecordings.has(displayedKeepRef);
+  setIcon(keep, kept ? "saved-fill" : "saved");
+  keep.setAttribute("aria-pressed", String(kept));
   renderProgress(now);
 
   // The record On Air is cutting can't be played, paused or skipped, so it offers no transport.
@@ -2789,16 +2790,20 @@ $("toggle-sidebar").addEventListener("click", () => togglePanel("sidebar"));
 $("toggle-inspector").addEventListener("click", () => togglePanel("inspector"));
 $("new").addEventListener("click", () => openSession(null));
 // The heart beside the song keeps it in Saved; a right-click offers the listener's playlists, or a new one.
-$("keep").addEventListener("click", () => send({ type: "library-save", ...keepArtwork() }));
+$("keep").addEventListener("click", () => {
+  const selection = displayedKeepRef;
+  if (selection) send({ type: "library-save", selection });
+});
 $("keep").addEventListener("contextmenu", async (event) => {
   event.preventDefault();
+  const selection = displayedKeepRef;
+  if (!selection) return;
   const playlists = state.library.playlists.filter((each) => !each.saved).sort((a, b) => a.name.localeCompare(b.name));
   const chosen = await menu([{ id: "saved", label: t("saved") }, ...(playlists.length ? [{ type: "separator" }] : []),
     ...playlists.map((each) => ({ id: `to:${each.id}`, label: each.name }))], event);
-  if (chosen === "saved") send({ type: "library-save", ...keepArtwork() });
-  if (chosen?.startsWith("to:")) send({ type: "library-save", playlistId: chosen.slice(3), ...keepArtwork() });
+  if (chosen === "saved") send({ type: "library-save", selection });
+  if (chosen?.startsWith("to:")) send({ type: "library-save", playlistId: chosen.slice(3), selection });
 });
-const keepArtwork = () => { const image = nowPlaying()?.image; return typeof image === "string" && image.startsWith("https://") ? { artwork: image } : {}; };
 scrollbar($("sessions"), { left: true });
 scrollbar($("library"), { left: true });
 scrollbar($("shelf").querySelector(".shelf-scroll"));
@@ -2948,15 +2953,16 @@ function receive({ data }) {
   }
   if (data.type === "library") {
     state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
+    if (Array.isArray(data.savedRecordings)) savedRecordings = new Set(data.savedRecordings);
     // A message's @ names are drawn from the library, which comes after the conversation at launch.
     if (!state.libraryReady) {
       state.libraryReady = true;
       // The window opens on the face the listener left.
       if (store.get("moondog.room.face") === "library") state.face = "library";
       renderSidebarMode();
-      renderInspector();
       renderShelf();
     }
+    renderInspector();
     set($("library-add"), "hidden", false);
     renderPlaceholder();
     library.render();
@@ -2984,8 +2990,6 @@ function receive({ data }) {
   }
   if (data.type === "notice") library.importDone();
   if (data.type === "library-saved") {
-    const now = nowPlaying();
-    if (now && data.playlist?.saved) keptNow = songKey(now);
     const where = data.playlist?.saved ? t("saved") : data.playlist?.name ?? "";
     notice(data.added ? (data.playlist?.saved ? t("keptInSaved") : t("savedTo", { name: where })) : t("alreadyIn", { name: where }));
     renderInspector();

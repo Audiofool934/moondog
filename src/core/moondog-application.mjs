@@ -768,7 +768,9 @@ export class MoondogApplication {
       const result = await this.musicCatalog.findPreview({ title: entry.title, artist: entry.artist_credit }).catch(() => null);
       const track = result?.state === "resolved" ? result.track : null;
       if (!track?.artwork_url) return null;
-      return { entryId: entry.id, refs: { artwork_url: track.artwork_url, ...(track.catalog_id && !entry.refs?.apple_music_id ? { apple_music_id: String(track.catalog_id) } : {}) } };
+      // A cover found by name cannot identify a specific local Music app edition.
+      const catalogId = !entry.refs?.music_app_persistent_id && !entry.refs?.apple_music_id && track.catalog_id;
+      return { entryId: entry.id, refs: { artwork_url: track.artwork_url, ...(catalogId ? { apple_music_id: String(catalogId) } : {}) } };
     }).then((found) => { if (this.libraryReady()) this.libraryStore.rememberRefs(found.filter(Boolean)); }).catch(() => {});
   }
 
@@ -915,9 +917,10 @@ export class MoondogApplication {
    * Keeps songs or made tracks in the library: in Saved when no playlist is named, in a playlist by id, or
    * in a new playlist by name. by says who chose to keep them: the listener, or Moondog at their request.
    */
-  async saveToLibrary({ from = "now_playing", songs, madeTrackId, playlistId, playlistName, folderId, artwork } = {}, { by = "listener", signal } = {}) {
+  async saveToLibrary({ from = "now_playing", songs, madeTrackId, playlistId, playlistName, folderId, artwork } = {}, { by = "listener", signal, observedSong } = {}) {
     const library = this.requireLibrary();
-    const entries = await this.#entriesToSave({ from, songs, madeTrackId }, { signal });
+    // The window may still be choosing a destination for a song its player already observed.
+    const entries = observedSong ? [observedSong] : await this.#entriesToSave({ from, songs, madeTrackId }, { signal });
     if (!entries.length) throw Object.assign(new Error("There is nothing to save."), { code: "library_nothing_playing" });
     // The window passes the cover it shows for the song playing now.
     if (artwork && from === "now_playing" && !songs?.length && !madeTrackId && entries[0].kind === "song") entries[0].refs = { ...entries[0].refs, artwork_url: artwork };

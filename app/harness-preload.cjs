@@ -84,7 +84,7 @@ const TRACKS = [
   { title: "Pink Moon", artists: ["Nick Drake"], album: "Pink Moon", durationMs: 124_000 },
   { title: "Moonlight Mile", artists: ["The Rolling Stones"], album: "Sticky Fingers", durationMs: 356_000 },
   { title: "Clair de lune", artists: ["Claude Debussy", "Alexis Weissenberg"], album: "Suite bergamasque", durationMs: 301_000 },
-].map((track, index) => ({ ...track, image: COVERS[index], link: `https://open.spotify.com/track/harness${index}` }));
+].map((track, index) => ({ ...track, keepRef: `harness:${index}`, image: COVERS[index], link: `https://open.spotify.com/track/harness${index}` }));
 
 const day = (days, hour) => new Date(new Date().setHours(hour, 0, 0, 0) - days * 86_400_000).toISOString();
 const SESSIONS = [
@@ -239,7 +239,17 @@ const sendRoles = () => send({ type: "model-roles", roles: [
 ] });
 // What Check again finds: NetEase ready, unless a state says otherwise.
 let neteaseCheck = { netease: "ready" };
+const previewKeeps = new Map();
 const send = (message) => {
+  if (message.type === "preview" || message.type === "preview-enqueue") {
+    for (const track of message.tracks ?? [message.track]) {
+      if (!track) continue;
+      const madeId = track.generated && track.media_url.split("/").at(-1);
+      track.keepRef = madeId ? `made:${madeId}` : `preview:${track.title}:${track.artist_credit}`;
+      previewKeeps.set(track.keepRef, { kind: madeId ? "made" : "song", title: track.title, artist_credit: madeId ? "Moondog" : track.artist_credit,
+        ...(madeId ? { made_id: madeId, audio_kept: true } : {}), refs: {} });
+    }
+  }
   if (message.type === "ready" || message.type === "status") status = { ...status, ...Object.fromEntries(Object.keys(STATUS).map((key) => [key, message[key] ?? status[key]])) };
   core.postMessage(message);
 };
@@ -291,7 +301,8 @@ const coverOf = (playlist) => {
   return null;
 };
 function sendLibrary() {
-  send({ type: "library", folders: LIBRARY.folders, playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
+  send({ type: "library", folders: LIBRARY.folders, savedRecordings: LIBRARY.playlists.saved.entries.map(entry =>
+    entry.keepRef ?? (entry.made_id ? `made:${entry.made_id}` : TRACKS.find(track => track.title === entry.title)?.keepRef)).filter(Boolean), playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
   send({ type: "library-collection", ...collection() });
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
@@ -398,8 +409,13 @@ function library(data) {
   }
   if (data.type === "library-save") {
     const target = LIBRARY.playlists[data.playlistId ?? "saved"];
-    target.entries.unshift({ ...song(last.index, `e${entryCount += 1}`) });
-    send({ type: "library-saved", playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: 1, already: 0 });
+    const index = TRACKS.findIndex(track => track.keepRef === data.selection);
+    const selected = index >= 0 ? song(index) : previewKeeps.get(data.selection);
+    if (!target || !selected) return;
+    const already = target.saved && target.entries.some(entry => entry.keepRef === data.selection || (selected.made_id ? selected.made_id === entry.made_id :
+      selected.title === entry.title && selected.artist_credit === entry.artist_credit));
+    if (!already) target.entries.unshift({ ...selected, id: `e${entryCount += 1}`, keepRef: data.selection });
+    send({ type: "library-saved", selection: data.selection, playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: already ? 0 : 1, already: already ? 1 : 0 });
   }
   if (data.type === "library-play") {
     send({ type: "library-played", state: "playing", player: "spotify", playlist: { id: data.playlistId }, playing: 4, left_out_made: 2 });

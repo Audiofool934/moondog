@@ -2,13 +2,21 @@
 // Audio stays in the window; its events come back so the room can show and control it.
 import { createPlayerNow } from "../src/core/listening-now.mjs";
 import { appleMusicSongId } from "../src/integrations/apple-music/song-id.mjs";
+import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-const windowTrack = ({ id: _id, ...track }) => track;
 const startStopped = () => Object.assign(new Error("Playback was stopped before a recording started."),
   { name: "AbortError", code: "apple_music_playback_stopped" });
 
 export function createWindowPreviewPlayer(port) {
+  const keepRecordings = createKeepRecordings();
+  function windowTrack({ id, ...track }) {
+    const catalogId = appleMusicSongId(track);
+    const keepRef = track.generated ? keepRecordings.remember(`made:${id}`, { kind: "made", id, title: track.title })
+      : rememberKeepSong(keepRecordings, { title: track.title, artists: [track.artist_credit], image: track.artwork_url },
+        "apple_music_id", catalogId);
+    return { ...track, keepRef };
+  }
   const listeners = new Set();
   const pendingAppends = new Map();
   const outcomeAt = new Map();
@@ -280,8 +288,8 @@ export function createWindowPreviewPlayer(port) {
       now.queued([{ title: name, generated: true, id }]);
       port.postMessage({
         type: "preview", id: queueId,
-        tracks: [{ title: name, artist_credit: "", generated: true, media_url: `moondog-media://generated/${id}`,
-          ...(Number.isFinite(seconds) && seconds > 0 ? { duration_seconds: seconds } : {}) }],
+        tracks: [windowTrack({ title: name, artist_credit: "", generated: true, id, media_url: `moondog-media://generated/${id}`,
+          ...(Number.isFinite(seconds) && seconds > 0 ? { duration_seconds: seconds } : {}) })],
         album: null,
       });
     },
@@ -322,6 +330,7 @@ export function createWindowPreviewPlayer(port) {
     stop,
     // What plays now, as createPlayerNow reads it: null, or { state, song, position, count, next }.
     nowPlaying: () => (closed ? null : now.read()),
+    recordingForKeep: ref => closed ? null : keepRecordings.get(ref),
     // The song playing and every one after it, for keeping the whole queue in the library.
     remaining: () => (closed ? [] : now.remaining()),
     // Leaving Apple Music stops its songs here, never the tracks Moondog made.
