@@ -11,9 +11,10 @@ export function listeningAction(kind, receipt) {
       if (receipt.result === "playing") return sequence("netease", "started", receipt.songs);
       return null;
     }
-    if (receipt.state !== "resolved") return null;
-    return receipt.result === "queued" ? sequence("apple_music", "queued", receipt.queued_in_order)
-      : sequence("apple_music", "started", receipt.playing_in_order);
+    if (receipt.state === "resolved" && (receipt.playing_in_order?.length || receipt.completed?.length)) {
+      return sequence("apple_music", "started", [...(receipt.completed ?? []), ...(receipt.playing_in_order ?? []), ...(receipt.queued_in_order ?? [])]);
+    }
+    return sequence("apple_music", "queued", receipt.queued_in_order);
   }
   if (kind === "generated" || kind === "replay") {
     const started = receipt.state === "playing" || (kind === "generated" && receipt.state === "streaming");

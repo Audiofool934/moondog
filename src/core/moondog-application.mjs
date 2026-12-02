@@ -73,6 +73,22 @@ import { createPlaybackSelection, DEFAULT_PLAYBACK_SERVICE, normalizePlaybackSer
 
 const minimumNodeVersion = [22, 19, 0];
 
+// Confirming players return original queue occurrences, including when two rows name the same recording.
+// Older host adapters return the accepted list, or finish without a value after accepting it.
+function localPlaybackReceipt(reply, tracks) {
+  if (Array.isArray(reply) || reply === undefined) {
+    const playing = reply ?? tracks;
+    return { result: playing.length ? "playing" : "none", playing, accepted: playing,
+      queued: [], completed: [], failed: [], missing: tracks.filter(track => !playing.includes(track)) };
+  }
+  const { started, startedAs, queued, failed, pending, completed = [] } = reply;
+  const playing = started ? [started] : [];
+  const accepted = tracks.filter(track => track === started || queued.includes(track) || completed.includes(track));
+  const unattempted = tracks.filter(track => !accepted.includes(track) && !failed.includes(track) && track !== pending);
+  const result = started ? "playing" : pending ? "pending" : completed.length ? "completed" : queued.length ? "queued" : "failed";
+  return { result, playing, queued, failed, pending, completed, accepted, unattempted, startedAs, missing: [] };
+}
+
 // The room shares one ranking across its conversations. A read belongs to its current Spotify sign-in.
 const spotifyRankingSessions = new WeakMap();
 const SPOTIFY_SHORT_TERM_MS = 28 * 86_400_000;
@@ -1111,9 +1127,14 @@ export class MoondogApplication {
       await this.#endStream("replaced");
       await this.quietOtherPlayers("apple_music", { signal });
       signal?.throwIfAborted();
-      const accepted = this.musicPreviewPlayer.playList(tracks);
-      return { state: accepted.length ? "playing" : "not_found", player: "moondog", playlist: named, playing: accepted.length, not_found: notFound + tracks.length - accepted.length,
-        whole_songs: this.musicPreviewPlayer.wholeSongs?.() === true, ...extra };
+      const reply = await this.musicPreviewPlayer.playList(tracks, { confirmStart: true, signal });
+      signal?.throwIfAborted();
+      const run = localPlaybackReceipt(reply, tracks);
+      return { state: run.result === "none" ? "not_found" : run.result, player: "moondog", playlist: named,
+        playing: run.playing.length, not_found: notFound + run.missing.length,
+        ...(run.queued.length ? { queued: run.queued.length } : {}), ...(run.failed.length ? { failed_to_play: run.failed.length } : {}),
+        ...(run.completed.length ? { completed: run.completed.length } : {}), ...(run.unattempted?.length ? { not_started: run.unattempted.length } : {}),
+        whole_songs: run.startedAs === "preview" ? false : this.musicPreviewPlayer.wholeSongs?.() === true, ...extra };
     }
     const leftOut = entries.length - songs.length;
     if (service === "spotify") {
@@ -2012,6 +2033,7 @@ export class MoondogApplication {
       found = { kind: "tracks", played, not_found: notFound, left_out: leftOut };
     }
     let result = "none";
+    let run;
     let skippedKnown = 0;
     const known = album && textNamesSong(this.pendingPlaylistPromptTransaction?.userText, album.title, [album.artist])
       ? null : this.#unheardFilter();
@@ -2048,14 +2070,14 @@ export class MoondogApplication {
       if (accepted === null) {
         this.atmosphereStream?.stop?.("other_music");
         signal.throwIfAborted();
-        const started = await player.play(tracks, found.album ? { album: structuredClone(found.album) } : {});
+        const reply = await player.play(tracks, { confirmStart: true, signal, ...(found.album ? { album: structuredClone(found.album) } : {}) });
         signal.throwIfAborted();
-        // Older players signal success by returning normally without a list.
-        accepted = Array.isArray(started) ? started : tracks;
-        if (accepted.length) result = "playing";
+        run = localPlaybackReceipt(reply, tracks);
+        result = run.result;
+        accepted = run.accepted;
       } else if (accepted.length) result = "queued";
-      const kept = new Set(accepted);
-      found.not_found.push(...tracks.filter((song) => !kept.has(song)).map((song) => ({ title: song.title, artist: song.artist_credit })));
+      const missing = run ? run.missing : tracks.filter(song => !accepted.includes(song));
+      found.not_found.push(...missing.map(song => ({ title: song.title, artist: song.artist_credit })));
       found.played = accepted;
     }
     // From here the result and its suggestion records commit together without another await.
@@ -2064,13 +2086,13 @@ export class MoondogApplication {
     if (avoided) found.skipped_avoided_count = avoided;
     if (skippedKnown) found.skipped_known_count = skippedKnown;
     // The desktop window plays whole songs where the listener's Apple Music allows it; a terminal plays previews.
-    const whole = player.wholeSongs?.() === true;
+    const whole = run?.startedAs === "preview" ? false : player.wholeSongs?.() === true;
     const slots = this.#mixSlots(found.played.map(appleRecording));
     // An album the listener named is theirs, every song of it.
     const albumArtists = [found.album?.artist_credit, album?.artist].filter((name) => typeof name === "string");
     let ids;
     if (!(found.album && (this.#listenerNamed(found.album.title, albumArtists) || this.#listenerNamed(album.title, albumArtists)))) {
-      ids = this.#noteSuggestions("apple_music", found.played.map((track, index) => ({ action: result === "queued" ? "apple_music.queue" : whole ? "apple_music.play" : "apple_music.preview",
+      ids = this.#noteSuggestions("apple_music", found.played.map((track, index) => ({ action: result === "queued" || run?.queued.includes(track) ? "apple_music.queue" : whole ? "apple_music.play" : "apple_music.preview",
         providerTrackId: track.catalog_id ? `apple_music:${track.catalog_id}` : null, isrc: track.isrc, title: track.title,
         ...(observers.has(track) ? { requestedAt: observers.get(track).requestedAt } : {}),
         artistCredit: track.artist_credit, mixSlot: slots[index] })), { includeIds: observers.size > 0, replay });
@@ -2080,7 +2102,9 @@ export class MoondogApplication {
       found.played = found.played.map(track => ({ ...track }));
     }
     const mix = found.played.length > 1 ? mixCounts(slots) : null;
-    return { state: found.played.length ? "resolved" : "not_found", result, ...found, ...(mix ? { mix } : {}), whole_songs: whole };
+    const state = result === "failed" || result === "pending" ? result : found.played.length ? "resolved" : "not_found";
+    return { state, result, ...found, ...(run ? { playing: run.playing, queued: run.queued, failed_to_play: run.failed,
+      pending: run.pending, completed: run.completed, not_started: run.unattempted } : {}), ...(mix ? { mix } : {}), whole_songs: whole };
   }
 
   musicDiscoveryReady() {
@@ -3162,7 +3186,7 @@ export class MoondogApplication {
     return albumUri ? { contextUri: albumUri, offsetUri: uri } : { uris: [uri] };
   }
 
-  #resumeSpotifySelection(parameters, { signal, played = null, beforeDispatch } = {}) {
+  async #resumeSpotifySelection(parameters, { signal, played = null, beforeDispatch } = {}) {
     const transaction = this.pendingPlaylistPromptTransaction;
     // An album started at one song plays that song: it counts as the same selection as
     // the song alone, and its target names the song, not the album.

@@ -147,6 +147,50 @@ test("named Apple playback and saved Library rows keep the selected symbols and 
   await saved("Spring", "The Lanterns and the Sea", null);
 });
 
+test("the radio host distinguishes a failed preview, the playing recording and the rest of the queue", async t => {
+  const titles = ["Fog Signal", "North Window", "Bright Morning", "Absent Recording"];
+  const logged = [];
+  let options;
+  let mode = "playing";
+  const play = (rows, request) => {
+    options = request;
+    return { started: mode === "playing" ? rows[1] : null, startedAs: "preview",
+      queued: mode === "failed" ? [] : rows.slice(2), failed: mode === "failed" ? rows : [rows[0]],
+      ...(mode === "pending" ? { pending: rows[1] } : {}) };
+  };
+  const app = new MoondogApplication({ importsRoot: "/fictional/apple-failure", playbackService: "apple_music",
+    musicPreviewPlayer: { play, wholeSongs: () => true }, domainServices: { recordMoondogSuggestions: rows => logged.push(...rows) },
+    musicCatalog: { findArtistReleases: async () => ({}), findPreview: async ({ title }) => title === titles[3]
+      ? { state: "not_found" } : { state: "resolved", track: { title, artist_credit: "Night Crew" } } } });
+  t.after(() => app.close());
+  const { faux, runtime } = runtimeFor(app);
+  const names = rows => rows.map(track => track.title);
+  for (mode of ["playing", "pending", "failed"]) {
+    let receipt;
+    faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+      tracks: titles.map(title => ({ title, artist: "Night Crew" })),
+    })], { stopReason: "toolUse" }), context => {
+      receipt = JSON.parse(context.messages.findLast(message => message.role === "toolResult").content[0].text);
+      return fauxAssistantMessage([fauxText("Thanks.")]);
+    }]);
+    logged.length = 0;
+    await runtime.prompt("Choose a few songs for me and play them.");
+    assert.equal(receipt.result, mode);
+    assert.deepEqual(names(receipt.failed_to_play), mode === "failed" ? titles.slice(0, 3) : titles.slice(0, 1));
+    assert.deepEqual(names(receipt.not_found), titles.slice(3));
+    assert.deepEqual(names(receipt.playing_in_order), mode === "playing" ? [titles[1]] : []);
+    assert.deepEqual(names(receipt.queued_in_order ?? []), mode === "failed" ? [] : [titles[2]]);
+    if (mode === "pending") assert.equal(receipt.pending.title, titles[1]);
+    if (mode === "playing") assert.equal(receipt.plays, "30_second_previews");
+    assert.deepEqual(logged.map(row => [row.title, row.action]), [
+      ...(mode === "playing" ? [[titles[1], "apple_music.preview"]] : []),
+      ...(mode === "failed" ? [] : [[titles[2], "apple_music.queue"]]),
+    ]);
+    assert.equal(options.confirmStart, true);
+    assert.ok(options.signal instanceof AbortSignal);
+  }
+});
+
 test("an unheard Apple Music request checks the resolved recording before playing", async t => {
   const played = [];
   const app = application({ played });
@@ -241,7 +285,7 @@ test("Apple Music appends the accepted songs after the existing desktop queue an
   let reportNative, canPlay = true, delayStop = false, stopped;
   const originalAudio = globalThis.Audio, originalWindow = globalThis.window;
   globalThis.Audio = class extends EventTarget {
-    async play() { this.paused = false; }
+    async play() { this.paused = false; this.dispatchEvent(new Event("playing")); }
     pause() { this.paused = true; }
     load() {}
     removeAttribute() {}
@@ -311,7 +355,8 @@ test("Apple Music appends the accepted songs after the existing desktop queue an
   const idle = await request("Queue something for me.", songs.slice(0, 2), "queue");
   assert.equal(idle.receipt.result, "playing");
   assert.equal(idle.receipt.plays, "30_second_previews");
-  assert.deepEqual(idle.receipt.playing_in_order.map(song => song.title), ["First Ferry", "Hold the Light"]);
+  assert.deepEqual(idle.receipt.playing_in_order.map(song => song.title), ["First Ferry"]);
+  assert.deepEqual(idle.receipt.queued_in_order.map(song => song.title), ["Hold the Light"]);
   assert.deepEqual(idle.moment, { service: "apple_music", action: "started", count: 2 });
   port.emit("message", { data: stopped });
   assert.equal(player.nowPlaying().song.title, "First Ferry");
@@ -496,7 +541,7 @@ test("a named song and album reach the desktop's available Apple player with the
     const samples = [];
     let nativeState;
     globalThis.Audio = class extends EventTarget {
-      async play() { samples.push(this.src); }
+      async play() { samples.push(this.src); this.paused = false; this.dispatchEvent(new Event("playing")); }
       pause() {}
       load() {}
       removeAttribute() {}
@@ -504,7 +549,10 @@ test("a named song and album reach the desktop's available Apple player with the
     globalThis.window = { moondogApp: {
       onAppleMusic: listen => { nativeState = listen; },
       appleMusic: async command => {
-        if (command.type === "play") nativeLoads.push(command);
+        if (command.type === "play") {
+          nativeLoads.push(command);
+          queueMicrotask(() => nativeState({ type: "state", status: "playing", token: command.token, index: 0, song: { id: command.ids[0] } }));
+        }
         return { canPlay: whole };
       },
     } };
@@ -536,7 +584,8 @@ test("a named song and album reach the desktop's available Apple player with the
     assert.equal(album.album.artist_credit, "North Room");
     assert.equal(album.album.title, "Harbor (Expanded Edition)");
     assert.equal(album.left_out_by_excluded_artist, 1);
-    assert.deepEqual(album.playing_in_order.map(song => song.title), whole ? ["Quiet Water", "Second Pier"] : ["Second Pier"]);
+    assert.deepEqual(album.playing_in_order.map(song => song.title), whole ? ["Quiet Water"] : ["Second Pier"]);
+    assert.deepEqual((album.queued_in_order ?? []).map(song => song.title), whole ? ["Second Pier"] : []);
     if (whole) nativeState({ type: "state", status: "ended", token: nativeLoads.at(-1).token });
     assert.deepEqual(nativeLoads.map(load => load.ids), whole ? [["72"], ["72"], ["75"]] : []);
     assert.deepEqual(samples, whole ? [] : [recordings[4].previewUrl]);

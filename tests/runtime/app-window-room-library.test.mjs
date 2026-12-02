@@ -230,21 +230,39 @@ test("Stop cancels a cold Apple capability check and the next mix uses the avail
   const port = { on: (type, fn) => port1.addEventListener(type, fn), removeListener: (type, fn) => port1.removeEventListener(type, fn),
     postMessage: message => port1.postMessage(message), start: () => port1.start() };
   const originalAudio = globalThis.Audio, originalWindow = globalThis.window;
-  const checking = Promise.withResolvers(), answer = Promise.withResolvers(), nativeCalls = [];
-  globalThis.Audio = class extends EventTarget {};
-  globalThis.window = { moondogApp: { appleMusic({ type }) { nativeCalls.push(type); checking.resolve(); return answer.promise; } } };
+  const checking = Promise.withResolvers(), answer = Promise.withResolvers(), playable = Promise.withResolvers();
+  const nativeCalls = [], attempts = [];
+  let publishNativeState;
+  globalThis.Audio = class extends EventTarget { pause() {} removeAttribute() {} load() {} };
+  globalThis.window = { moondogApp: {
+    onAppleMusic(fn) { publishNativeState = fn; },
+    async appleMusic(request) {
+      nativeCalls.push(request.type);
+      if (request.type === "check") { checking.resolve(); return answer.promise; }
+      if (request.type === "play") {
+        attempts.push(request.ids);
+        if (request.ids[0] === "12344") return { error: "unavailable" };
+        playable.resolve(request);
+      }
+      return {};
+    },
+  } };
   const host = createWindowPreviewPlayer(port);
   const send = message => port2.postMessage(message);
   const view = createPreviews({ send, onChange() {} });
-  port2.on("message", message => { if (message.type === "preview-capability") view.receive(message); });
+  port2.on("message", message => view.receive(message));
   const lookedUp = [];
+  const ids = new Map([["Silt signal", "12344"], ["Paper current", "12345"], ["Return ferry", "12346"]]);
   const app = new MoondogApplication({ libraryStore: store, playbackService: "spotify", musicPreviewPlayer: host,
     musicCatalog: { async findPreview(query) {
       lookedUp.push([query.title, query.allowCatalogOnly]);
-      return { state: "resolved", track: { title: query.title, artist_credit: query.artist, catalog_id: "12345" } };
+      if (!ids.has(query.title)) return { state: "not_found" };
+      return { state: "resolved", track: { title: query.title, artist_credit: query.artist, catalog_id: ids.get(query.title) } };
     } } });
-  const save = title => store.savePlaylist({ name: title, entries: [{ title, artist: "Harbor Light", refs: { artwork_url: "https://is1-ssl.mzstatic.com/cover.jpg" } }] }).id;
-  const first = save("Slow ferry"), next = save("Paper current");
+  const save = (...titles) => store.savePlaylist({ name: titles[0], entries: titles.map(title => ({
+    title, artist: "Harbor Light", refs: { artwork_url: "https://is1-ssl.mzstatic.com/cover.jpg" },
+  })) }).id;
+  const first = save("Slow ferry"), next = save(...ids.keys(), "Missing take");
   const quit = new AbortController(), events = new EventEmitter(), receipts = [];
   const room = runWindowRoom({ application: app, runtime }, { port, quit: quit.signal, send(message) {
     if (message.type === "library-played") { receipts.push(message); events.emit("played", message); }
@@ -262,15 +280,23 @@ test("Stop cancels a cold Apple capability check and the next mix uses the avail
   answer.resolve({ canPlay: true });
   await tick();
   assert.deepEqual(lookedUp, []);
+  assert.deepEqual(attempts, []);
   assert.equal(host.nowPlaying(), null);
   const result = once(events, "played");
   send({ type: "library-play", playlistId: next, withAppleMusic: true });
+  const { token } = await playable.promise;
+  assert.deepEqual(receipts, []);
+  publishNativeState({ type: "state", status: "playing", token, index: 0, positionMs: 0, song: { id: "12345" } });
   const [selected] = await result;
-  assert.deepEqual(new Set(nativeCalls), new Set(["check"]));
-  assert.deepEqual(lookedUp, [["Paper current", true]]);
+  assert.deepEqual(new Set(nativeCalls), new Set(["check", "play", "stop"]));
+  assert.deepEqual(attempts, [["12344"], ["12345"]]);
+  assert.deepEqual(lookedUp, [...ids.keys(), "Missing take"].map(title => [title, true]));
   assert.equal(app.playbackService, "spotify");
   assert.deepEqual(receipts, [selected]);
-  assert.deepEqual([selected.playlist.id, selected.playing, selected.whole_songs], [next, 1, true]);
+  assert.deepEqual([selected.playlist.id, selected.playing, selected.queued, selected.failed_to_play, selected.not_found, selected.whole_songs],
+    [next, 1, 1, 1, 1, true]);
+  assert.equal(playlistPlaybackNotice(selected, windowStrings("en")),
+    "Playing here with full Apple Music songs · 2 songs · 1 failed to play · 1 unavailable");
 });
 
 test("a newer Library play, Stop or closing the room cancels an older catalog lookup", { timeout: 5000 }, async t => {
@@ -381,7 +407,10 @@ test("the local Stop cancels another conversation's Apple lookup and leaves a la
   await send({ type: "preview-event", id: ending, event: { type: "stopped" } });
   await send({ type: "library-open", id: null });
   await send({ type: "library-play-cancel" });
+  const fresh = once(packets, "preview");
   lookup.release.resolve();
+  const [{ id: replacement }] = await fresh;
+  await send({ type: "preview-event", id: replacement, event: { type: "playing", position: 1, startedAs: "preview" } });
   assert.equal((await later).result, "playing");
   assert.equal(player.nowPlaying().song.title, "Fresh tide");
 });
@@ -389,7 +418,7 @@ test("the local Stop cancels another conversation's Apple lookup and leaves a la
 test("local Stop also clears a replacement already sent to the window", { timeout: 5000 }, async t => {
   const originalAudio = globalThis.Audio, originalWindow = globalThis.window;
   globalThis.Audio = class extends EventTarget {
-    async play() { this.paused = false; }
+    async play() { this.paused = false; queueMicrotask(() => this.dispatchEvent(new Event("playing"))); }
     pause() { this.paused = true; }
     load() {}
     removeAttribute() {}
@@ -417,7 +446,7 @@ test("local Stop also clears a replacement already sent to the window", { timeou
   port1.on("message", message => { if (message.type === "drain-test-port") port1.postMessage(message); });
   port2.on("message", message => {
     if (message.type === "drain-test-port") received.emit("drained");
-    else if (hold) waiting.push(message);
+    else if (hold) { waiting.push(message); received.emit("held", message); }
     else view.receive(message);
   });
   const drain = async () => {
@@ -425,20 +454,19 @@ test("local Stop also clears a replacement already sent to the window", { timeou
     send({ type: "drain-test-port" });
     await done;
   };
-  const play = async title => {
-    assert.equal((await app.playMusicPreview({ tracks: [{ title, artist: "Glass Harbor" }] })).result, "playing");
-    await drain();
-  };
-  await play("Current song");
+  const play = title => app.playMusicPreview({ tracks: [{ title, artist: "Glass Harbor" }] });
+  assert.equal((await play("Current song")).result, "playing");
   hold = true;
-  await play("Crossing the wire");
+  const inTransit = once(received, "held");
+  const cancelled = assert.rejects(play("Crossing the wire"), { name: "AbortError", code: "apple_music_playback_stopped" });
+  assert.equal((await inTransit)[0].type, "preview");
   assert.equal(player.nowPlaying().song.title, "Crossing the wire");
   assert.equal(view.state().title, "Current song");
-  assert.equal(app.cancelPendingMusicPreviews(), false);
   send({ type: "local-playback-stop" });
   view.stop();
   send({ type: "local-playback-stop" });
   await drain();
+  await cancelled;
   const [queue, control] = waiting;
   assert.deepEqual(waiting.map(message => message.type), ["preview", "preview-control"]);
   assert.equal(control.action, "stop");
@@ -448,7 +476,7 @@ test("local Stop also clears a replacement already sent to the window", { timeou
   await drain();
   assert.equal(view.active(), false);
   assert.equal(player.nowPlaying(), null);
-  await play("After Stop");
+  assert.equal((await play("After Stop")).result, "playing");
   assert.equal(view.state().title, "After Stop");
 });
 
@@ -462,6 +490,21 @@ test("Apple mix receipts name the playback mode and report findings only for the
   assert.equal(playlistPlaybackNotice(receipt, t), "50 unavailable · 1 beyond the queue limit");
   assert.equal(playlistPlaybackNotice({ ...receipt, remaining_count: 0 }, t), t("noticeNothingFound"));
   assert.equal(playlistPlaybackNotice({ ...receipt, withAppleMusic: false }, t), t("noticeNothingFound"));
+});
+
+test("the Library keeps pending, finished and failed songs distinct from catalog misses", () => {
+  const t = windowStrings("en");
+  const local = { player: "moondog", whole_songs: false };
+  assert.equal(playlistPlaybackNotice({ ...local, withAppleMusic: true, state: "playing", playing: 1, queued: 2, failed_to_play: 1 }, t),
+    "Playing here with Apple Music previews · 3 songs · 1 failed to play");
+  assert.equal(playlistPlaybackNotice({ ...local, withAppleMusic: true, state: "pending", playing: 0, queued: 2 }, t),
+    "Waiting for the song to start · 3 songs");
+  assert.equal(playlistPlaybackNotice({ ...local, withAppleMusic: true, state: "completed", completed: 1 }, t),
+    "Playback finished · 1 song");
+  assert.equal(playlistPlaybackNotice({ ...local, state: "failed", failed_to_play: 2, not_started: 1, not_found: 3 }, t),
+    "2 failed to play · 1 not attempted · 3 unavailable");
+  assert.equal(playlistPlaybackNotice({ ...local, state: "failed" }, t), "Playback failed");
+  assert.equal(playlistPlaybackNotice({ ...local, state: "playing", playing: 1, queued: 2 }, t), null);
 });
 
 test("only a native folder choice exports files and returns the actual directory and missing counts", async context => {

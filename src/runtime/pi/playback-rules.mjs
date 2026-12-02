@@ -46,7 +46,7 @@ const NETEASE_PLAYBACK = `- The listener chose NetEase Music (网易云音乐) t
 - If NetEase says today's request limit is used up, tell the listener and stop. If it says it is not signed in, tell them to run ncm-cli login in a terminal.`;
 
 const APPLE_PLAYBACK = `- Apple Music plays in Moondog's own player. Call moondog_music_preview with up to six songs by title and artist in the order to play, or album for a whole album. It checks each recording in the Apple Music catalog and names anything it cannot find.
-- Use mode queue for an addition behind what is playing or paused. The result lists queued_in_order when the queue was extended, or playing_in_order when an idle player started. Use mode play to start a new selection immediately.
+- Use mode queue for an addition behind what is playing or paused. Use mode play to start a new selection. Report the playing recording and the queued songs separately. A pending start is still unconfirmed. Report failed_to_play, not_started and completed as returned. Do not retry pending playback.
 - When you recommend songs here, pass them to moondog_music_preview so the listener can hear them, and pick songs not already played in this conversation. Build a playlist plan only when they ask for a playlist.
 - Each result's plays field says what the listener hears. Only when it is 30_second_previews, say in one short line that they are 30-second previews and that the full songs are on Apple Music. When it is whole_songs, do not call them previews.`;
 

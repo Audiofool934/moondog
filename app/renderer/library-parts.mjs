@@ -135,17 +135,24 @@ export function playlistImportReceipt(data, t) {
 }
 
 export function playlistPlaybackNotice(data, t) {
-  if (data.withAppleMusic) {
-    const counts = [];
-    if (data.not_found) counts.push(t("mixUnavailable", { count: data.not_found }));
-    if (data.remaining_count) counts.push(t("mixRemaining", { count: data.remaining_count }));
-    if (data.state === "not_found" && data.remaining_count) return counts.join(" · ");
-    if (data.state === "playing" && data.player === "moondog") {
-      return [t(data.whole_songs ? "mixFullSongs" : "mixPreviews"),
-        data.playing === 1 ? t("oneEntry") : t("entries", { count: data.playing }), ...counts].join(" · ");
+  if (data.state === "empty") return t("playlistEmpty");
+  if (data.state === "not_found" && !(data.withAppleMusic && data.remaining_count)) return t("noticeNothingFound");
+  const parts = [];
+  if (data.player === "moondog") {
+    if (data.state === "playing" && data.withAppleMusic) parts.push(t(data.whole_songs ? "mixFullSongs" : "mixPreviews"));
+    if (data.state === "pending") parts.push(t("localPlayPending"));
+    if (data.state === "completed") parts.push(t("localPlayCompleted"));
+    if (data.state === "failed" && !data.failed_to_play) parts.push(t("localPlayFailed"));
+    if (data.withAppleMusic) {
+      const count = (data.playing ?? 0) + (data.queued ?? 0) + (data.completed ?? 0) + Number(data.state === "pending");
+      if (count > 0) parts.push(count === 1 ? t("oneEntry") : t("entries", { count }));
     }
+    if (data.failed_to_play) parts.push(t("localPlayFailures", { count: data.failed_to_play }));
+    if (data.not_started) parts.push(t("localPlayUnattempted", { count: data.not_started }));
   }
-  if (data.state === "empty" || data.state === "not_found") return t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound");
+  if ((data.player === "moondog" || data.withAppleMusic) && data.not_found) parts.push(t("mixUnavailable", { count: data.not_found }));
+  if (data.withAppleMusic && data.remaining_count) parts.push(t("mixRemaining", { count: data.remaining_count }));
+  if (parts.length) return parts.join(" · ");
   return data.left_out_made ? t("madeLeftOut", { action: t("playAppleMix") }) : data.not_found ? t("notFoundSome") : null;
 }
 

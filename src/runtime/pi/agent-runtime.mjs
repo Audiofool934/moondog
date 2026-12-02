@@ -4568,23 +4568,29 @@ function projectMusicPreview(value) {
   if (!isPlainObject(value)) throw new Error("domain_result_invalid:music_preview");
   if (value.state === "stopped") return { state: "stopped", result: "stopped" };
   const state = cleanOutputText(value.state, 64, "music_preview_state");
-  if (!["resolved", "not_found"].includes(state)) throw new Error("domain_result_invalid:music_preview_state");
+  if (!["resolved", "not_found", "failed", "pending"].includes(state)) throw new Error("domain_result_invalid:music_preview_state");
   const song = (track) => ({
     title: cleanOutputText(track?.title, 256, "music_preview_title"),
     artist_credit: cleanOutputText(track?.artist_credit, 256, "music_preview_artist"),
   });
   const queued = value.result === "queued";
+  const songs = list => (Array.isArray(list) ? list : []).slice(0, 30).map(song);
   const result = {
     state,
-    result: state === "not_found" ? "none" : queued ? "queued" : "playing",
+    result: value.result,
     // What the listener hears: the desktop window plays whole songs where their Apple Music allows it.
     plays: value.whole_songs === true ? "whole_songs" : "30_second_previews",
-    [queued ? "queued_in_order" : "playing_in_order"]: (Array.isArray(value.played) ? value.played : []).slice(0, 30).map(song),
+    [queued ? "queued_in_order" : "playing_in_order"]: songs(queued ? value.played : value.playing ?? value.played),
     not_found: (Array.isArray(value.not_found) ? value.not_found : []).slice(0, 6).map((wanted) => ({
       title: cleanOutputText(wanted?.title, 256, "music_preview_missing_title"),
       artist: cleanOutputText(wanted?.artist, 256, "music_preview_missing_artist"),
     })),
   };
+  if (!queued && value.queued?.length) result.queued_in_order = songs(value.queued);
+  if (value.failed_to_play?.length) result.failed_to_play = songs(value.failed_to_play);
+  if (value.not_started?.length) result.not_started = songs(value.not_started);
+  if (value.completed?.length) result.completed = songs(value.completed);
+  if (value.pending) result.pending = song(value.pending);
   if (Array.isArray(value.left_out) && value.left_out.length) result.left_out_by_excluded_artist = value.left_out.length;
   Object.assign(result, playbackExclusions(value), projectMix(value));
   if (isPlainObject(value.album)) {
@@ -4804,11 +4810,16 @@ function compactActionResult(message) {
   }
   if (toolName !== "moondog_netease_play" && toolName !== "moondog_music_preview") return "Done.";
   if (!details) return "No result.";
-  const songs = details.songs ?? details.queued_in_order ?? details.playing_in_order ?? [];
+  const songs = details.songs ?? [...(details.completed ?? []), ...(details.playing_in_order ?? []), ...(details.queued_in_order ?? [])];
   const summary = { result: details.result, accepted_count: songs.length, ...playbackExclusions(details) };
   if (details.reason === "external_playback") summary.reason = details.reason;
   if (details.not_found?.length) summary.not_found_count = details.not_found.length;
   if (details.unplayable?.length) summary.unplayable_count = details.unplayable.length;
+  if (details.failed_to_play?.length) summary.failed_to_play_count = details.failed_to_play.length;
+  if (details.not_started?.length) summary.not_started_count = details.not_started.length;
+  if (details.pending) summary.pending = details.pending;
+  if (details.completed?.length) summary.completed_count = details.completed.length;
+  if (details.queued_in_order?.length && details.result !== "queued") summary.queued_count = details.queued_in_order.length;
   if (details.left_out_by_excluded_artist > 0) summary.left_out_by_excluded_artist = details.left_out_by_excluded_artist;
   if (songs.length) {
     if (details.plays) summary.plays = details.plays;
@@ -5362,7 +5373,7 @@ function createToolFactories(
           name: descriptor.tool_name,
           label: descriptor.label,
           description:
-            "Play or queue Apple Music songs in the listener's player. Use mode queue when asked to add songs after what is playing. It appends to the existing queue, even when paused, or starts the first song if the player is idle. Mode play (the default) starts a new queue immediately. Give tracks (up to six named recordings in order) or album (its title and artist). The tool finds the recordings and checks the listener's Avoids and exclude_artists. Report playing_in_order when playback starts or queued_in_order when songs were appended. A stopped result means the listener stopped playback. Wait for another request. plays says whether the player uses whole songs or 30-second previews. skipped_avoided_count counts Avoids. skipped_known_count counts songs already heard on a request for unheard music. Mention missing songs when the listener named them.",
+            "Play or queue Apple Music songs in the listener's player. Use mode queue when asked to add songs after what is playing. It appends to the existing queue, even when paused, or starts the first song if the player is idle. Mode play (the default) starts a new queue immediately. Give tracks (up to six named recordings in order) or album (its title and artist). The tool finds the recordings and checks the listener's Avoids and exclude_artists. playing_in_order identifies confirmed playback. queued_in_order lists waiting songs. A pending start is unconfirmed. failed_to_play and not_started identify player failures and untouched songs. completed lists recordings that already finished. A stopped result means the listener stopped playback. Wait for another request. plays says whether the player uses whole songs or 30-second previews. skipped_avoided_count counts Avoids. skipped_known_count counts songs already heard on a request for unheard music. Mention missing songs when the listener named them.",
           parameters: Type.Object(
             {
               mode: Type.Optional(Type.Union([Type.Literal("play"), Type.Literal("queue")])),
@@ -6877,7 +6888,7 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Play a playlist from the listener's Library by its id from moondog_collection_list. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. not_found counts unavailable rows and remaining_count counts rows beyond the current batch.",
+          "Play a playlist from the listener's Library by its id from moondog_collection_list. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. playing, queued and completed count the recordings in each state. pending means a start is unconfirmed. failed_to_play counts player failures, not_found counts missing rows and remaining_count counts rows beyond the current batch.",
         parameters: Type.Object(
           {
             playlist_id: Type.String({ minLength: 1, maxLength: 2048 }),
