@@ -1,14 +1,6 @@
 // Screen text in Japanese (polite です・ます).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
-  "Another window changed this draft.": "別のウィンドウで下書きが変更されました。",
-  "Keep editing here": "ここで編集を続ける",
-  "Keep the saved draft": "保存済みの下書きを残す",
-  "Replace the saved draft with mine": "保存済みの下書きをこの下書きで置き換える",
-  "This terminal · {draft}": "このターミナル · {draft}",
-  "Saved · {draft}": "保存済み · {draft}",
-  "Leaving keeps the saved queue. Choose Keep editing here to review your queue changes.": "ここを離れると保存済みのキューが残ります。キューの変更を確認するには「ここで編集を続ける」を選んでください。",
-  "Empty draft": "空の下書き",
   "Choose a playlist to play": "再生するプレイリストを選択",
   "Write a playlist to disk": "プレイリストをファイルに書き出す",
   "Use /library export-files <destination folder>.": "/library export-files <保存先フォルダ> を使ってください。",

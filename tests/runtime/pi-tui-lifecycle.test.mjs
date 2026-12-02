@@ -3396,41 +3396,22 @@ test("a first offline request stays editable through model setup, a new conversa
   assert.equal(application.conversationEntries().length, 1);
 });
 
-test("quitting with a conflicting draft keeps both versions available until the listener chooses", async context => {
+test("quitting saves the terminal's edited draft over the saved one and keeps the queue", async context => {
   const f = await createSavedConversationFixture(context, [], { configured: false });
   const other = await openLocalMemoryStore({ databasePath: f.databasePath });
   context.after(() => other.close());
   await f.launch();
   const id = f.application.ensureMemorySession().session_id;
   const local = "A cello duet for the evening train.";
-  const saved = "Soft horns for a harbor crossing.";
   const queued = ["Keep this later request paused."];
-  other.conversationPending(id, { draft: saved, queued });
+  other.conversationPending(id, { draft: "Soft horns for a harbor crossing.", queued });
   f.terminal.send(local);
   f.terminal.send("\x03");
-  await f.outputIncludes("Another window changed this draft.");
-  await f.outputIncludes(local);
-  await f.outputIncludes(saved);
-  f.terminal.send("\x1b");
-  await f.outputIncludes("Staying here.");
-  assert.equal(f.terminal.stopCount, 0);
-  assert.deepEqual(other.conversationPending(id), { draft: saved, queued });
-
-  f.terminal.output = ""; f.terminal.send("\x03"); await f.outputIncludes("Another window changed this draft.");
-  const changed = "The harbor draft changed again.";
-  const changedQueue = [...queued, "A second request from the other window."];
-  other.conversationPending(id, { draft: changed, queued: changedQueue });
-  f.terminal.send("\x1b[A"); f.terminal.send("\r"); // Replace, against the version on screen.
-  await f.outputIncludes(changed);
-  assert.equal(f.terminal.stopCount, 0);
-  assert.equal(other.conversationPending(id).draft, changed);
-  f.terminal.send("\x1b[A"); f.terminal.send("\r");
   await waitFor(() => f.terminal.stopCount === 1);
-  assert.deepEqual(other.conversationPending(id), { draft: local, queued: changedQueue });
-  assert.deepEqual(other.readConversationEntries(id), []);
+  assert.deepEqual(other.conversationPending(id), { draft: local, queued });
 });
 
-test("a deliberate conversation switch can keep a competing Library draft and its paused queue", async context => {
+test("leaving with an untouched editor keeps another window's Library draft and queue", async context => {
   const f = await createSavedConversationFixture(context);
   const other = await openLocalMemoryStore({ databasePath: f.databasePath });
   context.after(() => other.close());
@@ -3439,11 +3420,8 @@ test("a deliberate conversation switch can keep a competing Library draft and it
   const libraryLocation = { ref: "8a88d425-72ae-41b0-aaef-432d959847aa", label: "Harbor" };
   const remote = { draft: "@Harbor\nWhich song comes next?", libraryLocation, queued: ["Unplayed request"] };
   other.conversationPending(id, remote);
-  f.terminal.send("My new piano request.");
   f.terminal.send("\x10"); await f.outputIncludes("Commands");
   f.terminal.send("/new"); f.terminal.send("\r");
-  await f.outputIncludes("Another window changed this draft.");
-  f.terminal.send("\x1b[B"); f.terminal.send("\r"); // Keep the saved version.
   await f.outputIncludes("A fresh start.");
   assert.notEqual(f.application.ensureMemorySession().session_id, id);
   assert.deepEqual(other.conversationPending(id), remote);
@@ -3452,30 +3430,7 @@ test("a deliberate conversation switch can keep a competing Library draft and it
   assert.deepEqual(f.runtime.prompts, []);
 });
 
-test("changing conversations with an edited queued draft can be cancelled without sending it", async context => {
-  const f = await createSavedConversationFixture(context, [
-    { user: "Existing piano discussion", assistant: "A fictional answer." },
-  ]);
-  const other = await openLocalMemoryStore({ databasePath: f.databasePath });
-  context.after(() => other.close());
-  const id = other.rotateSession("local:main", "user_new").session_id;
-  const queued = ["A pause before the horns", "The last queued question"];
-  other.conversationPending(id, { draft: "", queued });
-  await f.launch();
-  await f.submit(`/resume ${id}`, "queued drafts paused");
-  f.terminal.send("\x1b[A"); f.terminal.send(" with cellos.");
-  other.conversationPending(id, { draft: "Different saved words.", queued: [...queued, "Another queued request"] });
-  f.terminal.send("\x10"); await f.outputIncludes("Commands"); f.terminal.send("/resume"); f.terminal.send("\r");
-  await f.outputIncludes("Pick up where you left off");
-  f.terminal.send("Existing piano"); f.terminal.send("\r");
-  await f.outputIncludes("Leaving keeps the saved queue.");
-  f.terminal.send("\x1b"); await f.outputIncludes("Staying here.");
-  assert.equal(f.application.ensureMemorySession().session_id, id);
-  assert.deepEqual(f.runtime.prompts, []);
-  assert.equal(other.conversationPending(id).queued.length, 3);
-});
-
-test("saving or closing an offline terminal preserves another client's new draft and queue", async context => {
+test("saving or closing an offline terminal keeps another client's queue and the last edited draft", async context => {
   const f = await createSavedConversationFixture(context, [], { configured: false });
   const other = await openLocalMemoryStore({ databasePath: f.databasePath });
   context.after(() => other.close());
@@ -3487,8 +3442,8 @@ test("saving or closing an offline terminal preserves another client's new draft
   f.terminal.send(" For the train."); f.terminal.send("\r");
   await waitFor(() => other.conversationPending(id).draft === words + " For the train.");
   assert.deepEqual(other.conversationPending(id).queued, queued);
-  other.conversationPending(id, { draft: "Newer words from the window" });
-  f.terminal.send(" An older terminal edit."); await f.outputIncludes("older terminal edit");
+  other.conversationPending(id, { draft: "Words from the window" });
+  f.terminal.send(" A later terminal edit."); await f.outputIncludes("later terminal edit");
   await f.stop();
-  assert.deepEqual(other.conversationPending(id), { draft: "Newer words from the window", queued });
+  assert.deepEqual(other.conversationPending(id), { draft: words + " For the train. A later terminal edit.", queued });
 });

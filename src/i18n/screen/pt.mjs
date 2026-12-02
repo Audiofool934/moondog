@@ -1,14 +1,6 @@
 // Screen text in Brazilian Portuguese (informal você).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
-  "Another window changed this draft.": "Outra janela alterou este rascunho.",
-  "Keep editing here": "Continuar editando aqui",
-  "Keep the saved draft": "Manter o rascunho salvo",
-  "Replace the saved draft with mine": "Substituir o rascunho salvo pelo meu",
-  "This terminal · {draft}": "Este terminal · {draft}",
-  "Saved · {draft}": "Salvo · {draft}",
-  "Leaving keeps the saved queue. Choose Keep editing here to review your queue changes.": "Ao sair, a fila salva será mantida. Escolha “Continuar editando aqui” para revisar suas alterações na fila.",
-  "Empty draft": "Rascunho vazio",
   "Choose a playlist to play": "Escolha a playlist que quer tocar",
   "Write a playlist to disk": "Salvar uma playlist no disco",
   "Use /library export-files <destination folder>.": "Use /library export-files <pasta de destino>.",

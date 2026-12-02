@@ -1,14 +1,6 @@
 // Screen text in Simplified Chinese.
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
-  "Another window changed this draft.": "另一个窗口修改了这份草稿。",
-  "Keep editing here": "留在这里继续编辑",
-  "Keep the saved draft": "保留已保存的草稿",
-  "Replace the saved draft with mine": "用我的草稿替换已保存的草稿",
-  "This terminal · {draft}": "当前终端 · {draft}",
-  "Saved · {draft}": "已保存 · {draft}",
-  "Leaving keeps the saved queue. Choose Keep editing here to review your queue changes.": "离开后会保留已保存的队列。选择“留在这里继续编辑”可查看你对队列的修改。",
-  "Empty draft": "空草稿",
   "Choose a playlist to play": "选择要播放的歌单",
   "Write a playlist to disk": "将歌单导出为本地文件",
   "Use /library export-files <destination folder>.": "请使用 /library export-files <目标文件夹>。",
