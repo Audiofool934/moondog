@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hostname } from "node:os";
 import test from "node:test";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-api-client.mjs";
@@ -53,6 +54,23 @@ const playTrace = (extra = [], deviceName) => [tool("moondog_spotify_search", { 
   const result = JSON.parse(context.messages.filter(message => message.toolName === "moondog_spotify_search" && message.role === "toolResult").at(-1).content[0].text);
   return tool("moondog_spotify_player_control", { action: "resume", item_ref_id: result.items[0].item_ref_id, ...(deviceName ? { device_name: deviceName } : {}) });
 }, ...extra, say("错误的模型声明：任何操作都没发生")];
+
+test("a Spotify play request keeps music on this Mac until a local playback start is accepted", async t => {
+  const mac = { ...device(), name: hostname().replace(/\.local$/iu, "") };
+  const phone = { ...device("phone"), type: "Smartphone" };
+  const observed = [];
+  const expectedEvents = [];
+  for (const [target, status, expected] of [[null, 204, []], [mac, 403, ["play"]], [phone, 204, ["play"]], [mac, 204, ["play", "quiet"]]]) {
+    const events = [];
+    const f = fixture(t, { devices: target ? [target] : [], playback: target ? { is_playing: false, device: target, item: song } : null,
+      playStatuses: [status], onWrite: write => { if (write.route.endsWith("/play")) events.push("play"); } });
+    f.app.musicPreviewPlayer = { stop() { events.push("quiet"); } };
+    await f.prompt("Play 玫瑰少年 by JOLIN on Spotify.", playTrace());
+    observed.push(events);
+    expectedEvents.push(expected);
+  }
+  assert.deepEqual(observed, expectedEvents);
+});
 
 test("selected Spotify transport pins Next and Pause to the device playing the current item", async t => {
   const { app, state } = fixture(t, { playback: { is_playing: true, device: device("phone"), item: song } });

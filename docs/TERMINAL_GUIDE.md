@@ -1469,6 +1469,9 @@ Spotify track search also works without an imported library. Ask for a song, the
 
 Before playing, Moondog reads available devices and playback state and freezes one device ID along with the requested recording. A paused active device can play directly. An explicit target wins; otherwise Moondog uses the active device, a previously explicitly selected device in this session, or the sole visible device. Multiple inactive devices require a choice, and a disappearing target never silently falls back to another device. An active device takes precedence over an inactive session preference, so a remembered computer does not steal playback from a phone.
 
+Moondog pauses the other players on this Mac once Spotify accepts playback here.
+A play request on a phone or a refused request leaves the Mac playing.
+
 A device name or reference supplied by the model does not create a listener preference. Device overrides must match the listener's current request; same-name devices can be selected by their retained named ordinal. Explicit “don't switch devices” and excluded-device instructions constrain both standalone transfers and playback preparation. Once playback succeeds in a turn, another model-issued resume cannot restart it or replace its retained retry target.
 
 “Play it on” another device keeps the exact selected recording and playback position while changing only the explicitly requested device. The name “Windows” can match a device Spotify labels “PC”; it never means any available computer. If the name does not match or is ambiguous, Moondog shows the actual visible device names and preserves the song for a corrected device request. A current-context `resuming` restriction does not prohibit starting a specified song/album or playing on another device. It still applies to bare resume of that same paused context.

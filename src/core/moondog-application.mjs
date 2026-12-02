@@ -1126,7 +1126,6 @@ export class MoondogApplication {
       Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {});
       const unfound = missingMade + list.length - playable.length - avoidedFound.length;
       if (!playable.length) return { state: "not_found", playlist: named, not_found: unfound, left_out_made: leftOut, ...extra };
-      await this.quietOtherPlayers("spotify", { signal });
       signal?.throwIfAborted();
       const receipt = await this.#resumeSpotifySelection({ uris: playable }, { signal, played: [] });
       return { state: receipt.state === "accepted" ? "playing" : receipt.state, player: "spotify", playlist: named, playing: playable.length,
@@ -1565,6 +1564,11 @@ export class MoondogApplication {
     return spotifyOnThisMac(device);
   }
 
+  // A failed request or a song started on a different device leaves this room's music playing.
+  spotifyPlaybackStarted = (device, { signal } = {}) => {
+    if (!this.closed && !signal?.aborted && this.spotifyOnThisMac(device)) return this.quietOtherPlayers("spotify", { signal });
+  };
+
   // What the compiler may trace a descriptor to. Each cited finding is read from the saved reading.
   async #tasteContext({ descriptors, moment, request }) {
     const choices = this.domainServices?.listenerChoices?.()?.items ?? [];
@@ -1788,8 +1792,7 @@ export class MoondogApplication {
     return { ...this.playbackStatus(), changed: previous !== value };
   }
 
-  // One thing plays at a time on this Mac. Before music starts on one player, the others pause:
-  // the Music app, Spotify when it plays on this Mac, NetEase, and Moondog's own player.
+  // Coordinate playback on this Mac. Spotify calls this once it accepts a start here.
   // starting is "apple_music" (Moondog's own player), "music_app", "spotify" or "netease".
   async quietOtherPlayers(starting, { signal } = {}) {
     signal?.throwIfAborted();
@@ -3194,6 +3197,7 @@ export class MoondogApplication {
     ...(album ? [{ action: "play.album", release: album.type === "album" ? album.name : album.album, artists: album.artists }] : [])];
     const explicitDevice = parameters.deviceId !== undefined;
     return this.requireSpotifyService().resume(parameters, { signal,
+      onPlaybackStarted: this.spotifyPlaybackStarted,
       preferredDeviceId: this.spotifyPreferredPlaybackDevice,
       allowDeviceSwitch: explicitDevice,
       // If Spotify will not start the album at this song, the song plays alone.
@@ -3250,7 +3254,7 @@ export class MoondogApplication {
     }
     if (action !== "resume") this.spotifyPlaybackAttempt = null;
     switch (action) {
-      case "resume": return this.quietOtherPlayers("spotify", { signal }).then(() => this.#resumeSpotifySelection(parameters, { signal }));
+      case "resume": return this.#resumeSpotifySelection(parameters, { signal });
       case "pause":
       case "next":
       case "previous":
@@ -3847,11 +3851,10 @@ export class MoondogApplication {
   async spotifyTransfer(input, { signal } = {}) {
     signal?.throwIfAborted();
     this.requireSpotifyNonRemovalAction();
-    await this.quietOtherPlayers("spotify", { signal });
     this.spotifyPlaybackAttempt = null;
     this.transientSpotifyContext = true;
     let selectedDevice;
-    const options = { signal, onDeviceSelected: id => { selectedDevice = id; } };
+    const options = { signal, onDeviceSelected: id => { selectedDevice = id; }, onPlaybackStarted: this.spotifyPlaybackStarted };
     let receipt;
     if (input.deviceRefId !== undefined) {
       const device = await this.spotifyDeviceTarget(input, { signal });
@@ -4663,7 +4666,6 @@ export class MoondogApplication {
   async spotifyPlayPendingPlan({ deviceId } = {}, { signal } = {}) {
     signal?.throwIfAborted();
     this.requireSpotifyNonRemovalAction();
-    await this.quietOtherPlayers("spotify", { signal });
     if (!this.pendingSpotifyPlaylist?.plan) {
       throw spotifyResolutionError(
         "spotify_pending_playlist_unavailable",
@@ -4775,12 +4777,12 @@ export class MoondogApplication {
         // Nothing is playing, so a queue entry has nowhere to go: start this song instead. That starts
         // music, so the other players go quiet first; a queue behind a song already there starts none.
         const start = async () => {
-          await this.quietOtherPlayers("spotify", { signal });
           signal?.throwIfAborted();
           requireAllowed();
           dispatching = true;
           requestedAt = new Date(this.spotifyContextClock()).toISOString();
-          const receipt = await service.resume({ uris: [uri], ...device }, { signal, beforeDispatch: requireAllowed });
+          const receipt = await service.resume({ uris: [uri], ...device }, { signal, beforeDispatch: requireAllowed,
+            onPlaybackStarted: this.spotifyPlaybackStarted });
           started = label(track);
           startedUri = uri;
           target = { ...target, active: true, ...(receipt?.device ? { device: receipt.device } : {}) };

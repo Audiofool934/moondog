@@ -555,12 +555,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     toolTrace?.record({ source: "window", tool: "player_control", state: "start", args: { action, via: via ?? "button" } });
     hold = { source: shownSource, until: Date.now() + CONTROL_HOLD_MS };
     const act = async () => {
-      if (action === "resume") await base.quietOtherPlayers?.(musicApp ? "music_app" : netease ? "netease" : "spotify");
+      if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
       if (action === "seek") await service.seek({ positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
       else if (action === "remove") service.remove({ ahead });
       else if (action === "jump" && netease) await service.jump({ ahead });
       else if (action === "jump") for (let skip = 0; skip < ahead; skip += 1) await service.next({});
+      else if (action === "resume" && !musicApp && !netease) await service.resume({}, { onPlaybackStarted: base.spotifyPlaybackStarted });
       else await service[action]({});
     };
     const done = controlLine.then(act);
@@ -643,13 +644,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!service || !device?.id) return;
     toolTrace?.record({ source: "window", tool: "device_transfer", state: "start", args: { ref } });
     try {
-      // A move keeps playing what plays, read now rather than at the last poll; moved onto this Mac, it
-      // starts here, so the others go quiet first.
-      // A read that fails leaves it unknown, so the move may still bring music here.
-      const player = await service.currentPlayer?.().catch(() => null);
-      const play = player ? player.state === "available" && player.is_playing === true : undefined;
-      if (play !== false && base.spotifyOnThisMac?.(device) === true) await base.quietOtherPlayers?.("spotify");
-      await service.transfer({ deviceId: device.id, ...(play === undefined ? {} : { play }) });
+      await service.transfer({ deviceId: device.id }, { onPlaybackStarted: base.spotifyPlaybackStarted });
     } catch (error) {
       send({ type: "notice", code: "transfer_failed", message: errorText(error) });
       await devices();

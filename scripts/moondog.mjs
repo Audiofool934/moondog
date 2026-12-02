@@ -38,7 +38,6 @@ import { createWebResearch } from "../src/integrations/web/web-research.mjs";
 import { runModelRolesCommand } from "../src/surfaces/cli/model-roles-command.mjs";
 import { runWebCommand } from "../src/surfaces/cli/web-command.mjs";
 import { openSpotifyConnection } from "../src/integrations/spotify/connection.mjs";
-import { preferredIdleDevice, thisComputerName } from "../src/integrations/spotify/service.mjs";
 import {
   openSpotifyResolutionCache,
 } from "../src/integrations/spotify/resolution-cache.mjs";
@@ -519,29 +518,6 @@ function watchMusicAppForStream(stream, { musicApp, interval = STREAM_MUSIC_APP_
     clearInterval(timer);
     timer = null;
   };
-}
-
-// Whether a /spotify command starts Spotify on this Mac: play on the device it resumes on (the active one,
-// or with none active the one it would pick), or a move onto this Mac with --play or while Spotify plays (a
-// move keeps playing what plays). A command its own checks refuse, or reads that fail, start nothing here.
-async function spotifyStartsHere(application, args, { signal } = {}) {
-  if (!application.spotifyReady?.()) return false;
-  // A trailing --json changes only how the result is written.
-  if (args.at(-1) === "--json") args = args.slice(0, -1);
-  const play = args[0] === "play" && args.length <= 2;
-  const transfer = args[0] === "transfer" && args.length >= 2 && args.length <= 3 && (args.length === 2 || args[2] === "--play");
-  if (!play && !transfer) return false;
-  const service = application.requireSpotifyService();
-  const [listed, player] = await Promise.all([service.devices({ signal }).catch(() => null), service.currentPlayer({ signal }).catch(() => null)]);
-  const devices = listed?.devices ?? [];
-  if (transfer) {
-    const device = devices.find((entry) => entry.id === args[1]);
-    const playing = player?.state === "available" && player.is_playing === true;
-    return Boolean(device) && application.spotifyOnThisMac(device) && (args[2] === "--play" || playing);
-  }
-  const active = player?.device?.is_active === true ? player.device : devices.find((device) => device.is_active === true);
-  const device = active ?? preferredIdleDevice(devices, { thisComputer: await thisComputerName() });
-  return Boolean(device) && application.spotifyOnThisMac(device);
 }
 
 async function main() {
@@ -1315,9 +1291,6 @@ async function main() {
         return json ? `\`\`\`json\n${output.trim()}\n\`\`\`` : output.trim();
       },
       runSpotify: async (args, { signal, stderr } = {}) => {
-        // /spotify play, and a move onto this Mac that plays there, start Spotify here: the other players go
-        // quiet first. A command its own checks will refuse, or a move to another device, quiets nothing.
-        if (await spotifyStartsHere(application, args, { signal })) await application.quietOtherPlayers("spotify", { signal });
         let output = "";
         const capture = {
           write(value) {
@@ -1327,6 +1300,7 @@ async function main() {
         await runSpotifySurface({
           args,
           signal,
+          onPlaybackStarted: application.spotifyPlaybackStarted,
           stdout: capture,
           stderr: stderr ?? (args[0] === "login" ? host?.terminalStreams?.output ?? process.stderr : capture),
           resolutionCache: await spotifyResolutionCacheIfConfigured(),

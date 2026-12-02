@@ -1284,7 +1284,7 @@ export function createSpotifyService(options = {}) {
       };
     },
 
-    async resume(value, { signal, ...preparation } = {}) {
+    async resume(value, { signal, onPlaybackStarted, ...preparation } = {}) {
       signal?.throwIfAborted();
       const input = inputObject(value);
       const contextUri = optionalContextUri(input.contextUri);
@@ -1305,7 +1305,7 @@ export function createSpotifyService(options = {}) {
       if ((offsetPosition !== undefined || offsetUri !== undefined) && contextUri && !/^spotify:(?:album|playlist):/u.test(contextUri)) {
         fail("invalid_spotify_offset", "Spotify can start partway only into an album or a playlist.");
       }
-      return preparedResume({
+      const receipt = await preparedResume({
         deviceId: optionalDeviceId(input.deviceId),
         contextUri,
         uris,
@@ -1313,6 +1313,8 @@ export function createSpotifyService(options = {}) {
         offsetUri,
         positionMs: optionalPosition(input.positionMs, "invalid_position"),
       }, { signal, ...preparation });
+      if (!receipt.already) await onPlaybackStarted?.(receipt.device, { signal });
+      return receipt;
     },
 
     async pause(value, { signal } = {}) {
@@ -1396,7 +1398,7 @@ export function createSpotifyService(options = {}) {
       return actionReceipt("playback.repeat.set");
     },
 
-    async transfer(value, { signal, onDeviceSelected } = {}) {
+    async transfer(value, { signal, onDeviceSelected, onPlaybackStarted } = {}) {
       signal?.throwIfAborted();
       const input = inputObject(value);
       if (input.play !== undefined && typeof input.play !== "boolean") {
@@ -1429,9 +1431,9 @@ export function createSpotifyService(options = {}) {
       if (player?.device?.id === device.id && player.device.is_active !== false && (!play || playing)) {
         return { ...actionReceipt("playback.transfer"), already: true, device: display };
       }
+      let method;
       try {
         await client.transfer({ deviceId: device.id, play }, { signal });
-        return { ...actionReceipt("playback.transfer"), device: display };
       } catch (error) {
         // Spotify sometimes refuses a transfer that it accepts as a play request aimed at
         // the device. Start the same song there, at the same moment, once.
@@ -1443,8 +1445,10 @@ export function createSpotifyService(options = {}) {
           throw refusedMove(fallback, display, player);
         }
         if (!play) await client.pause({ deviceId: device.id }, { signal }).catch(() => {});
-        return { ...actionReceipt("playback.transfer"), device: display, method: "play_on_device" };
+        method = "play_on_device";
       }
+      if (play) await onPlaybackStarted?.(display, { signal });
+      return { ...actionReceipt("playback.transfer"), device: display, ...(method ? { method } : {}) };
     },
 
     async addToQueue(value, { signal, beforeDispatch } = {}) {

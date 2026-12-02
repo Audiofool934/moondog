@@ -528,7 +528,7 @@ async function runReadCommand(action, service, input, { signal, onProgress } = {
   return service.queue();
 }
 
-async function runWriteCommand(action, rest, service) {
+async function runWriteCommand(action, rest, service, playbackOptions) {
   if (["pause", "next", "previous"].includes(action)) {
     exactArguments(action, rest, 0);
     return actionResult(await service[action](), `playback.${action}`);
@@ -536,7 +536,7 @@ async function runWriteCommand(action, rest, service) {
   if (action === "play") {
     if (rest.length > 1) throw commandError("Usage: moondog spotify play [spotify-uri].");
     const input = rest[0] ? { uris: [rest[0]] } : undefined;
-    return actionResult(await service.resume(input), "playback.resume");
+    return actionResult(await service.resume(input, playbackOptions), "playback.resume");
   }
   if (action === "volume") {
     exactArguments(action, rest, 1, "volume <0-100>");
@@ -579,7 +579,7 @@ async function runWriteCommand(action, rest, service) {
       throw commandError("Usage: moondog spotify transfer <device-id> [--play].");
     }
     return actionResult(
-      await service.transfer({ deviceId: rest[0], play: rest[1] === "--play" }),
+      await service.transfer({ deviceId: rest[0], play: rest[1] === "--play" }, playbackOptions),
       "playback.transfer",
     );
   }
@@ -615,6 +615,7 @@ export async function runSpotifyCommand({
   signalTarget = process,
   signal,
   onProgress,
+  onPlaybackStarted,
 } = {}) {
   const options = parseArguments(args, json);
   const action = options.action;
@@ -880,7 +881,7 @@ export async function runSpotifyCommand({
 
   const service = await runtime.service();
   const result = await externalCall(
-    () => runWriteCommand(action, options.rest, service),
+    () => runWriteCommand(action, options.rest, service, { signal, onPlaybackStarted }),
     `Spotify ${action} failed.`,
   );
   emit(stdout, action, result, options.json);
