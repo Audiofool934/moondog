@@ -1606,6 +1606,8 @@ Each launch starts a fresh conversation.
 Use `/resume` to choose a saved conversation or `/resume <session-id>` to restore one directly.
 Restoring a conversation loads its recent transcript and model context together.
 Run `/new` to start another conversation while keeping the previous one saved.
+If another window opens a chat while you are typing in the terminal, finish your message and press Enter.
+It goes to the conversation where you started writing.
 Listening-profile state and durable memories remain available across conversations and model or authentication changes.
 
 Use `/rewind` (or Alt+R) to choose one of the latest 200 messages submitted to the agent, or `/rewind latest` for the last message. Moondog removes that message and every message after it from the conversation and puts the message's text in the editor. Edit it, then press Enter. The replaced messages are not kept; run `/branch` first to keep the conversation as it is. The conversation restores up to 40 recent user/assistant messages as model context.
@@ -1615,6 +1617,9 @@ The new conversation starts with a copy of every message so far, and the origina
 In the app, Branch under a reply does the same from that reply.
 If a client quits unexpectedly during an answer, reopening the chat keeps the saved portion of that answer.
 You can branch from it or send a follow-up.
+
+If a conversation has only queued messages left, it still appears in `/resume`.
+An unnamed conversation uses its first queued message as its title.
 
 Rewind waits for active work to stop. If a provider ignores cancellation for more than five seconds, nothing is rewound; try again once the turn finishes. The rewound message replaces an unsent draft. Queued messages stay with the conversation and are paused: press Up with an empty editor to retrieve one, then explicitly send it. Old tool calls, selections, playlist previews and confirmation authority are cleared. No Spotify action is undone or replayed, and explicit preferences/profile corrections remain in place.
 
