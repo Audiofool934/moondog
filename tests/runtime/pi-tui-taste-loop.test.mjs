@@ -594,10 +594,10 @@ test("TUI builds a saved reading, exposes its evidence, and cancels with a recov
         session.modelRetry(null);
       }
       if (session.phase === "check") {
+        if (cancel) { await new Promise(resolve => { release = resolve; }); return; }
         session.record({ candidate_id: session.candidate.candidate_id, verdict: "pass", issues: [] });
         return;
       }
-      if (cancel) { await new Promise(resolve => { release = resolve; }); return; }
       const entry = session.search({}).items[0];
       session.submit({ summary: "A saved reading of fictional listening.", insights: [{
         kind: "observation", statement: "Retained listening provides evidence of attention.",
@@ -622,9 +622,49 @@ test("TUI builds a saved reading, exposes its evidence, and cancels with a recov
   fixture.terminal.output = "";
   fixture.terminal.send("/profile build --force");
   fixture.terminal.send("\r");
-  await fixture.waitOutput("Reading your music and writing your profile. Ctrl+C cancels.");
+  await waitFor(() => sessions === 4, "check of the second saved draft", fixture.terminal);
+  await fixture.waitBody("Checking the draft for contradictions.");
   fixture.terminal.send("\x03");
   await fixture.waitOutput("Stopped the profile build.");
+  assert.match(fixture.terminal.text, /Saved progress and your previous reading are kept/u);
   assert.equal((await fixture.application.getListenerProfile()).sequence, 1);
   await fixture.submit("/profile saved", "A saved reading of fictional listening.");
+});
+
+test("stopping before a profile build starts recalls the exact forced request for a retry", async t => {
+  const connecting = Promise.withResolvers(), release = Promise.withResolvers();
+  let attempts = 0;
+  const fixture = await createTasteFixture(t, { profileRuntimeFactory: async () => {
+    const attempt = ++attempts;
+    if (attempt === 2) { connecting.resolve(); await release.promise; }
+    return {
+      publicStatus: () => ({ state: "configured", provider: "faux", model: "faux-1", worker_version: "1" }),
+      async investigate(session) {
+        if (session.phase === "check") return session.record({ candidate_id: session.candidate.candidate_id, verdict: "pass", issues: [] });
+        const entry = session.search({}).items[0];
+        return session.submit({ summary: `Fictional reading from request ${attempt}.`, insights: [{
+          kind: "observation", statement: "A recording appears in the import.", scope: entry.section,
+          uncertainty: "Its significance is unknown.", supporting_refs: [entry.reference_id], contradicting_refs: [],
+        }] });
+      },
+    };
+  } });
+  await fixture.launch();
+  await fixture.submit("/profile build", "Saved your new listening profile.");
+  fixture.terminal.send("/profile build --force");
+  fixture.terminal.send("\r");
+  await connecting.promise;
+  fixture.terminal.output = "";
+  fixture.terminal.send("\x03");
+  release.resolve();
+  await fixture.waitOutput("Press ↑ to bring your message back");
+  assert.doesNotMatch(fixture.terminal.text, /Saved progress|to continue/u);
+  assert.equal((await fixture.application.getListenerProfile()).sequence, 1);
+  fixture.terminal.output = "";
+  fixture.terminal.send("\x1b[A");
+  fixture.terminal.send("\r");
+  await fixture.waitOutput("Saved your new listening profile.");
+  const reading = await fixture.application.getListenerProfile();
+  assert.equal(reading.sequence, 2);
+  assert.equal(reading.summary, "Fictional reading from request 3.");
 });

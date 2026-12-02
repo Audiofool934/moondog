@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
 import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
+import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
@@ -1238,7 +1239,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return activeBuild?.settled;
   }
 
-  async function buildTaste() {
+  async function buildTaste({ resumeBuildId } = {}) {
     if (closed || activeBuild) return;
     const controller = new AbortController();
     const done = Promise.withResolvers();
@@ -1254,6 +1255,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       controller.signal.throwIfAborted();
       const result = base.profileBuildReady?.() === true ? await base.buildListenerProfile({
         signal: controller.signal,
+        ...(resumeBuildId ? { resumeBuildId } : {}),
         onProgress({ phase, model_retry: retry }) {
           if (activeBuild?.controller !== controller || controller.signal.aborted || buildState.state !== "running") return;
           update({ state: "running", phase, ...(retry ? { retry: { attempt: retry.attempt, max: retry.maxRetries } } : {}) });
@@ -1261,8 +1263,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }) : { state: "no_evidence" };
       buildState = result.state === "no_evidence" ? { state: "error", reason: "no_evidence" } : { state: "idle" };
     } catch (error) {
-      buildState = controller.signal.aborted ? { state: "cancelled" } : { state: "error", error: errorText(error),
-        ...(error?.code === "profile_model_required" ? { reason: "model_required" } : {}) };
+      buildState = controller.signal.aborted ? { state: "cancelled", ...(!buildState.phase && !resumeBuildId ? { beforeStart: true } : {}) }
+        : { state: "error", error: errorText(error),
+        ...(error?.code === "profile_model_required" ? { reason: "model_required" }
+          : error?.code === "profile_resume_model_changed" ? { reason: "resume_model_changed" } : {}) };
     } finally {
       // A newer Taste request can deliver the final state itself. A failed read still ends the job.
       let publish = true;
@@ -1291,7 +1295,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
     const model = buildTasteProfileModel(profile, tr);
     return show({ state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
-      overview: model.summaryLines, lines: empty, reading: await savedReading(), importSourceHistory,
+      overview: model.summaryLines, lines: empty, reading: await savedReading(tr), importSourceHistory,
       subjects: model.subjects.map(({ key, label, subtitle, kind, stance, correctionId, detailLines, evidence, target }) =>
         ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), correctionId, details: detailLines, evidence, target })),
       canChoose: base.tasteChoicesReady?.() === true,
@@ -1304,10 +1308,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       ask: tr("Find me 3 songs to go to from here, and tell me why each one.") });
   }
   // The reading a connected model wrote with /profile build: its summary and the findings /profile saved shows.
-  async function savedReading() {
+  async function savedReading(tr) {
     if (base.profileBuildReady?.() !== true) return null;
-    const value = await base.getListenerProfile?.();
-    const failure = value?.last_build_failure;
+    const value = await base.getListenerProfile?.({ includeBuildStatus: true });
+    const resumeBuildId = value?.resumable_build?.build_id;
+    const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
     const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
     if (!value || value.state === "missing") return { state: "missing", ...lastFailure };
     const findings = [...new Map([...(value.highlights ?? []), ...(value.listener_assertions ?? [])]
@@ -1315,6 +1320,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
       version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
       listeningThrough: value.coverage?.coverage?.latest_played_at?.slice(0, 10), ...lastFailure,
+      choiceChanges: formatReadingChoiceChanges(value, tr),
+      ...(resumeBuildId ? { resumeBuildId } : {}),
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };
   }
   // A Like, an Avoid or its undoing, saved as /profile correct saves it, so the agent, the Avoid check and the
@@ -1742,7 +1749,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
-    "taste-build": () => buildTaste(),
+    "taste-build": data => buildTaste(data),
     "taste-build-cancel": () => cancelTasteBuild(),
     "taste-imports": async ({ offset }) => send({ type: "taste-imports", importSourceHistory: await base.importSourceHistory({ offset }) }),
     "taste-choice": (data) => tasteChoice(data),

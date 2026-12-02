@@ -88,7 +88,11 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
   choose.type = buildButton.type = "button";
   choose.dataset.key = "taste:choose-model";
   choose.addEventListener("click", onChooseModel);
-  buildButton.addEventListener("click", () => send({ type: state.tasteBuild?.state === "running" ? "taste-build-cancel" : "taste-build" }));
+  buildButton.addEventListener("click", () => {
+    if (state.tasteBuild?.state === "running") return send({ type: "taste-build-cancel" });
+    const resumeBuildId = page()?.reading?.resumeBuildId;
+    send({ type: "taste-build", ...(resumeBuildId ? { resumeBuildId } : {}) });
+  });
   actions.append(choose, buildButton);
   controls.append(status, disclosure, actions);
   let pressed = null;
@@ -110,8 +114,8 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
       if (build.retry) message += " " + say("tasteBuildRetrying", build.retry);
       action = "tasteBuildCancel";
     } else if (build.state === "cancelled") {
-      message = say("tasteBuildCancelled");
-      action = "tasteBuildResume";
+      message = say(build.beforeStart ? "stopped" : "tasteBuildCancelled");
+      action = build.beforeStart ? "tasteBuildRetry" : "tasteBuildResume";
     } else if (build.state === "error") {
       if (build.reason !== "no_evidence") {
         message = needsModel ? say("tasteBuildModelRequired") : [say("tasteBuildError"), build.error].filter(Boolean).join(" ");
@@ -120,7 +124,8 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     } else if (reading?.failedOn) {
       message = [say("tasteReadingFailed", { date: reading.failedOn }), reading.failureReason].filter(Boolean).join(" ");
       action = "tasteBuildRetry";
-    } else if (readingState === "missing") action = "tasteBuildStart";
+    } else if (reading?.resumeBuildId) action = "tasteBuildResume";
+    else if (readingState === "missing") action = "tasteBuildStart";
     else if (readingState === "stale" || readingState === "current_through") action = "tasteBuildUpdate";
 
     const focused = document.activeElement;
@@ -128,7 +133,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     disclosure.textContent = say("tasteBuildDisclosure");
     disclosure.hidden = !action || running;
     choose.textContent = say("tasteBuildChooseModel");
-    choose.hidden = !needsModel;
+    choose.hidden = !needsModel && build.reason !== "resume_model_changed";
     buildButton.dataset.key = running ? "taste:build-cancel" : "taste:build";
     buildButton.textContent = action ? say(action) : "";
     buildButton.hidden = !action;
@@ -173,6 +178,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     const dateLabel = value.state === "stale" ? "tasteReadingStale"
       : value.state === "current_through" && value.listeningThrough ? "tasteReadingThrough" : "tasteReadingBuilt";
     node.append(make("p", "taste-note", say(dateLabel, built)));
+    for (const line of value.choiceChanges ?? []) node.append(make("p", "taste-note", line));
     if (value.summary) node.append(make("p", "taste-summary", value.summary));
     if (value.findings?.length) {
       const list = make("ol", "taste-findings");
@@ -183,8 +189,8 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
         item.addEventListener("mouseenter", () => pressing.focusFrom(finding.statement));
         item.addEventListener("mouseleave", () => pressing.pin(pinned));
         item.append(make("p", "", finding.statement));
-        const kind = KIND_LABELS[finding.kind];
-        const meta = [kind ? say(kind) : "", finding.scope].filter(Boolean).join(" · ");
+        const kind = value.state === "stale" && finding.kind === "listener_assertion" ? "tasteVersionedChoice" : KIND_LABELS[finding.kind];
+        const meta = [kind ? say(kind, built) : "", finding.scope].filter(Boolean).join(" · ");
         if (meta) item.append(make("span", "", meta));
         list.append(item);
       }

@@ -394,6 +394,7 @@ export async function runMoondogTui({
   const updateCheckController = new AbortController();
   let footerColor = dim;
   let localCommandController = null;
+  let profileBuildStarted = false;
   let startAttempted = false;
   let cleanedUp = false;
   let resolveStopped;
@@ -2958,18 +2959,22 @@ export async function runMoondogTui({
       return;
     }
     if (command === "profile" && args.length > 0) {
+      profileBuildStarted = false;
       if (typeof runProfile !== "function") {
         throw new Error(tr("Changing your profile isn't available when Moondog is started this way."));
       }
       addMoondogMessage(await runProfile(args, {
         signal: localCommandController?.signal,
         tr,
-        onProgress: progress => setFooter(progress.model_retry
-          ? tr("Retrying the model, {attempt} of {max}. Ctrl+C cancels and keeps the saved draft.", { attempt: progress.model_retry.attempt, max: progress.model_retry.maxRetries })
-          : progress.phase === "check" ? tr("Checking the draft for contradictions. Ctrl+C keeps the draft.")
-          : progress.phase === "revision" ? tr("Fixing what the check found. Ctrl+C keeps the draft.")
-          : progress.phase === "complete" ? tr("Saving your listening profile.")
-          : tr("Reading your music and writing your profile. Ctrl+C cancels.")),
+        onProgress: progress => {
+          profileBuildStarted = true;
+          setFooter(progress.model_retry
+            ? tr("Retrying the model, {attempt} of {max}. Ctrl+C cancels and keeps the saved draft.", { attempt: progress.model_retry.attempt, max: progress.model_retry.maxRetries })
+            : progress.phase === "check" ? tr("Checking the draft for contradictions. Ctrl+C keeps the draft.")
+            : progress.phase === "revision" ? tr("Fixing what the check found. Ctrl+C keeps the draft.")
+            : progress.phase === "complete" ? tr("Saving your listening profile.")
+            : tr("Reading your music and writing your profile. Ctrl+C cancels."));
+        },
       }));
       void updateHomeLyrics();
       if (["correct", "retract"].includes(args[0])) {
@@ -3148,7 +3153,12 @@ export async function runMoondogTui({
         const cancelled = localCommandController?.signal.aborted;
         // Ctrl+C during a sign-in is the listener's choice, not a failure.
         const signInCancelled = !cancelled && ["auth_login_cancelled", "spotify_auth_aborted"].includes(error?.code);
-        addMoondogMessage(signInCancelled ? tr("Sign-in cancelled.") : cancelled ? command === "library" ? tr("Cancelled.") : command === "web" ? tr("Stopped the lookup.") : command === "model" ? tr("Stopped the catalog check. Model unchanged.") : command === "update" ? tr("Stopped the update check. No update installed.") : command === "profile" ? tr("Stopped the profile build. Saved progress and your previous reading are kept. Use /profile build to continue.") : tr("Stopped the lyric sync.") : tr("That didn't work: {error}", { error: error.message }));
+        if (cancelled && command === "profile" && args[0] === "build" && !profileBuildStarted) {
+          // Connecting to the model does not create a build. Up recalls the original request, including --force.
+          addMoondogMessage(`${tr("Cancelled.")} ${tr("Press ↑ to bring your message back, then Enter to try again.")}`);
+        } else {
+          addMoondogMessage(signInCancelled ? tr("Sign-in cancelled.") : cancelled ? command === "library" ? tr("Cancelled.") : command === "web" ? tr("Stopped the lookup.") : command === "model" ? tr("Stopped the catalog check. Model unchanged.") : command === "update" ? tr("Stopped the update check. No update installed.") : command === "profile" ? tr("Stopped the profile build. Saved progress and your previous reading are kept. Use /profile build to continue.") : tr("Stopped the lyric sync.") : tr("That didn't work: {error}", { error: error.message }));
+        }
         setFooter(cancelled || signInCancelled ? tr("Cancelled.") : tr("/{command} didn't work.", { command }), cancelled || signInCancelled ? dim : failure);
       } finally {
         localCommandController = null;

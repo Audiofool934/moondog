@@ -307,6 +307,24 @@ test("the reopened Taste page reports the saved listening cutoff and the cause o
   assert.equal(last("taste").build.state, "idle");
 });
 
+test("a fresh Taste window can continue the selected draft beside a current reading", async t => {
+  const { application, ask, last } = await openTasteRoom(t);
+  const buildId = "2060d615-041b-47ca-984f-02155e21613d";
+  application.getListenerProfile = async ({ includeBuildStatus } = {}) => ({
+    state: "current", sequence: 1, summary: "The first reading.",
+    ...(includeBuildStatus ? { resumable_build: { build_id: buildId } } : {}),
+  });
+  await ask({ type: "taste" });
+  assert.equal(last("taste").reading.resumeBuildId, buildId);
+  application.buildListenerProfile = async ({ resumeBuildId }) => {
+    assert.equal(resumeBuildId, buildId);
+    throw Object.assign(new Error("Select the model that wrote this draft."), { code: "profile_resume_model_changed" });
+  };
+  await ask({ type: "taste-build", resumeBuildId: last("taste").reading.resumeBuildId });
+  assert.equal(last("taste").build.reason, "resume_model_changed");
+  assert.equal(last("taste").reading.summary, "The first reading.");
+});
+
 test("a saved build clears the running indicator even if its Taste refresh fails", async t => {
   const { application, ask, last } = await openTasteRoom(t);
   application.buildListenerProfile = async () => ({ state: "ready" });
@@ -352,7 +370,7 @@ test("a confirmed Taste import and room shutdown wait for a cancelled profile wo
     if (action === "quit") assert.equal(messages.some(message => message.type === "taste" && message.build.state === "cancelled"), false);
     else {
       assert.equal(swapped, true);
-      assert.equal(last("taste").build.state, "cancelled");
+      assert.deepEqual(last("taste").build, { state: "cancelled", beforeStart: true });
     }
   });
 });
