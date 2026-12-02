@@ -74,8 +74,10 @@ const summary = (events) => events.map((event) => event.type === "playing" ? `${
 test("the room finds a system player on PATH, or none", async (t) => {
   const { bin, environment } = await silentPlayers(t, ["afplay", "ffplay", "mpv"]);
   assert.deepEqual(await findSystemPlayer({ platform: "darwin", environment }), { command: path.join(bin, "afplay"), args: [] });
+  assert.equal((await findSystemPlayer({ platform: "darwin", environment, confirmStart: true })).command, path.join(bin, "ffplay"));
   assert.deepEqual(await findSystemPlayer({ platform: "linux", environment }), { command: path.join(bin, "ffplay"), args: ["-nodisp", "-autoexit", "-loglevel", "quiet"] });
   const onlyMpv = await silentPlayers(t, ["mpv"]);
+  assert.equal((await findSystemPlayer({ platform: "darwin", environment: onlyMpv.environment, confirmStart: true })).command, path.join(onlyMpv.bin, "mpv"));
   assert.deepEqual(await findSystemPlayer({ platform: "linux", environment: onlyMpv.environment }), { command: path.join(onlyMpv.bin, "mpv"), args: ["--no-video", "--no-terminal"] });
   // Relative PATH entries never count: a folder you happen to be in can't supply a player.
   assert.equal(await findSystemPlayer({ platform: "linux", environment: { PATH: `.${path.delimiter}bin` } }), null);
@@ -211,6 +213,65 @@ test("a preview whose system player cannot start is never reported as playing", 
   await until(() => events.at(-1)?.type === "stopped");
   assert.deepEqual(events.map(event => event.type), ["queue", "loading", "failed", "stopped"]);
   assert.equal(player.nowPlaying(), null);
+});
+
+test("a Mac prefers clock evidence for confirmed play, keeping afplay for ordinary starts", async t => {
+  const players = await silentPlayers(t, ["afplay", "ffplay"]);
+  await writeFile(path.join(players.bin, "ffplay"), `#!/bin/sh
+for file; do :; done
+case "$(cat "$file")" in
+  rejected) echo '[error] Invalid data found when processing input' >&2; exit 0 ;;
+  *) printf '[info] 0.02 M-A: 0.000 fd= 0 aq= 3KB\\r[info] 0.06 M-A: 0.000 fd= 0 aq= 1KB\\r' >&2; exec sleep 10 ;;
+esac
+`);
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
+    fetchImpl: fakeApple().fetchImpl, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  const file = path.join(players.temporaryRoot, "fixture.wav");
+  await writeFile(file, "rejected");
+  const missing = song("missing"), rejected = { generated: true, id: "bad", title: "Rejected WAV", file };
+  const start = song("two"), later = song("three");
+  player.play([start]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.equal((await players.played()).length, 1, "ordinary play used the silent afplay fixture");
+  events.length = 0;
+  const input = [missing, rejected, start, later];
+  const receipt = await player.playList(input, { confirmStart: true });
+  assert.equal(receipt.started, start);
+  assert.deepEqual(receipt.queued, [later]);
+  assert.equal(receipt.queued[0], later);
+  assert.deepEqual(receipt.failed, [missing, rejected]);
+  assert.deepEqual(events.filter(event => event.type === "playing").map(event => event.track.title), [start.title]);
+  assert.deepEqual(await player.play([missing], { confirmStart: true }), { started: null, queued: [], failed: [missing] });
+});
+
+test("opaque playback stays unconfirmed until a clean finish, and cancelling or replacing a start cannot touch the next queue", async t => {
+  const players = await silentPlayers(t, ["afplay"]);
+  const slow = Promise.withResolvers();
+  const fetchImpl = async (input, options) => {
+    if (input.endsWith("/slow.m4a")) { await slow.promise; return new Response("late"); }
+    return fakeApple().fetchImpl(input, options);
+  };
+  const script = path.join(players.bin, "afplay");
+  await writeFile(script, '#!/bin/sh\nfor file; do :; done\ncase "$(cat "$file")" in "audio of two") exit 0;; esac\nexec sleep 10\n');
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
+    fetchImpl, temporaryRoot: players.temporaryRoot, startConfirmationMs: 350 });
+  t.after(() => { slow.resolve(); player.close(); });
+  const first = song("one"), later = song("two"), stalled = song("slow");
+  const options = { confirmStart: true };
+  assert.deepEqual(await player.play([first, later], options), { started: null, queued: [later], failed: [], pending: first });
+  assert.equal(player.nowPlaying().state, "loading");
+  const held = player.play([stalled], options);
+  const controller = new AbortController();
+  const replacement = player.play([stalled], { ...options, signal: controller.signal });
+  await assert.rejects(held, { name: "AbortError", code: "apple_music_playback_stopped" });
+  controller.abort();
+  await assert.rejects(replacement, { name: "AbortError" });
+  const finished = player.play([later], options);
+  slow.resolve();
+  assert.deepEqual(await finished, { started: null, queued: [], failed: [], completed: [later] });
+  await until(() => player.nowPlaying() === null);
 });
 
 test("appending previews keeps the terminal player process and plays existing and new songs in order", async (t) => {

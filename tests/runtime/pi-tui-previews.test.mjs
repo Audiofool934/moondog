@@ -202,6 +202,49 @@ test("a preview that cannot load is marked in the note, and the note says when n
   assert.doesNotMatch(fixture.body(), /♪ Wind of Change · Scorpions/u, "nothing is left playing");
 });
 
+test("an appended preview failure stays with its song, and a new mixed queue cannot mark the previous note", async context => {
+  const player = previewPlayer();
+  const fixture = launch(context, { previewPlayer: player, runtime: {
+    async prompt(_text, callbacks) {
+      callbacks.onTextDelta("Here are the previews.");
+      return { status: "completed", text: "Here are the previews." };
+    },
+  } });
+  await until(() => fixture.body().includes("New conversation"));
+  fixture.submit("Play your morning pick");
+  await until(() => fixture.body().includes("Here are the previews."));
+  player.emit({ type: "queue", tracks: [tracks[0]] });
+  player.emit({ type: "append", firstPosition: 2, tracks: [tracks[1]] });
+  player.emit({ type: "failed", position: 2, track: tracks[1] });
+  await until(() => /2\. Teardrop[^]*?couldn't load/u.test(fixture.body()));
+  player.emit({ type: "queue", tracks: [madeTrack] });
+  player.emit({ type: "failed", position: 1, track: madeTrack, reason: "decoder" });
+  await until(() => fixture.body().includes("Night Drive · 1 · couldn't play"));
+  assert.doesNotMatch(fixture.body(), /Wind of Change[^\n]*couldn't load/u);
+});
+
+test("Library play reports unconfirmed, finished and failed starts separately from queued songs", async context => {
+  const playlist = { id: "fixture", name: "Reed beds", count: 4 };
+  let receipt;
+  const fixture = launch(context, { application: { libraryReady: () => true,
+    libraryView: () => ({ playlists: [playlist], folders: [] }), findLibraryPlaylists: () => [playlist],
+    playLibrary: async () => receipt,
+  } });
+  await until(() => fixture.body().includes("New conversation"));
+  receipt = { state: "pending", queued: 2, failed_to_play: 1, completed: 0 };
+  fixture.submit("/library play-mix Reed beds");
+  await until(() => fixture.body().includes("The player hasn't confirmed a start for Reed beds."));
+  assert.match(fixture.body(), /1 track couldn't play\./u);
+  assert.match(fixture.body(), /2 tracks are queued\./u);
+  receipt = { state: "completed", queued: 0, completed: 2 };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("Playback finished. 2 tracks finished."));
+  receipt = { state: "failed", queued: 0, failed_to_play: 2 };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("No tracks in this batch could play. 2 tracks couldn't play."));
+  assert.doesNotMatch(fixture.body(), /Playing Reed beds\./u);
+});
+
 // Stands in for the core's stream: the test moves it along, the room reads it, stops it, and asks for it.
 function stream({ ready = true, locale = "de" } = {}) {
   const listeners = new Set();

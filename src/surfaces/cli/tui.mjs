@@ -745,8 +745,9 @@ export async function runMoondogTui({
   // Each preview sits next to its song on Apple Music. The note joins the reply in progress;
   // terminals that support it show each link as clickable "Apple Music" text.
   // A song that fails to load is marked in the note, so silence is never left unexplained.
-  let previewNote = null;
-  const previewNoteText = ({ tracks, album, failed }) => {
+  let previewNotes = [];
+  const playbackFailureLabel = reason => reason === "decoder" ? tr("couldn't play") : tr("couldn't load");
+  const previewNoteText = ({ tracks, album, failed, firstPosition }) => {
     const link = (url) => `[Apple Music](${String(url).replaceAll("(", "%28").replaceAll(")", "%29")})`;
     const lines = [`${theme.plain ? "" : "♪ "}${tr("30-second previews from Apple Music")}`];
     if (album?.title) {
@@ -755,27 +756,39 @@ export async function runMoondogTui({
     }
     lines.push("", ...tracks.map((track, index) => {
       const artist = track.artist_credit && track.artist_credit !== album?.artist_credit ? ` - ${safeInlineText(track.artist_credit)}` : "";
-      return `${index + 1}. ${safeInlineText(track.title)}${artist} · ${link(track.catalog_url)}${failed.has(index) ? ` · _${tr("couldn't load")}_` : ""}`;
+      const cause = failed.get(index);
+      return `${firstPosition + index}. ${safeInlineText(track.title)}${artist} · ${link(track.catalog_url)}${cause ? ` · _${playbackFailureLabel(cause)}_` : ""}`;
     }));
-    if (tracks.length && failed.size === tracks.length) lines.push("", `_${tr("None of these previews could load. Check your connection, then ask again.")}_`);
+    if (tracks.length && failed.size === tracks.length) lines.push("", `_${[...failed.values()].every(cause => cause === "download")
+      ? tr("None of these previews could load. Check your connection, then ask again.") : tr("No tracks in this batch could play.")}_`);
     return sanitizeTerminalText(lines.join("\n"));
   };
-  const addPreviewNote = ({ tracks = [], album = null } = {}) => {
-    previewNote = { tracks, album, failed: new Set() };
+  const addPreviewNote = ({ tracks = [], album = null, firstPosition = 1 } = {}) => {
+    const previewNote = { tracks, album, firstPosition, failed: new Map() };
+    previewNotes.push(previewNote);
     previewNote.markdown = new Markdown(previewNoteText(previewNote), 1, 1, markdownTheme, textStyle);
     transcript.addChild(previewNote.markdown);
     tui.requestRender();
   };
-  const markPreviewFailed = ({ position } = {}) => {
-    if (!previewNote || !Number.isInteger(position) || position < 1 || position > previewNote.tracks.length) return;
-    previewNote.failed.add(position - 1);
+  const markPreviewFailed = ({ position, track, reason = "download" } = {}) => {
+    const previewNote = previewNotes.find(note => position >= note.firstPosition && position < note.firstPosition + note.tracks.length);
+    if (!previewNote || !transcript.children.includes(previewNote.markdown)) {
+      if (track?.title) transcript.addChild(new Text(sanitizeTerminalText(`${track.title} · ${playbackFailureLabel(reason)}`), 1, 1));
+      return;
+    }
+    previewNote.failed.set(position - previewNote.firstPosition, reason);
     previewNote.markdown.setText(previewNoteText(previewNote));
   };
   const stopWatchingPreviews = previewControls ? previewPlayer.subscribe((event) => {
     if (cleanedUp) return;
     // A track Moondog made needs no preview note: the reply names it, and the host's line says where it was made.
-    if (event?.type === "queue") { if (!event.tracks?.some((track) => track.generated)) addPreviewNote(event); }
-    else if (event?.type === "failed") markPreviewFailed(event);
+    if (event?.type === "queue" || event?.type === "append") {
+      if (event.type === "queue") previewNotes = [];
+      if (event.tracks?.length && !event.tracks.some(track => track.generated)) addPreviewNote(event);
+    } else if (event?.type === "failed") {
+      if (nowPlaying?.position === event.position) nowPlaying = null;
+      markPreviewFailed(event);
+    }
     else if (["loading", "playing", "paused"].includes(event?.type)) nowPlaying = event;
     else if (event?.type === "stopped") nowPlaying = null;
     tui.requestRender();
@@ -1322,18 +1335,24 @@ export async function runMoondogTui({
       if (!playlist || !words) throw new Error(tr("No playlist is called “{name}”.", { name: words }));
       const played = await application.playLibrary({ playlistId: playlist.id, ...(mix ? { withAppleMusic: true } : {}) });
       const detail = [];
-      if (mix && played.not_found) detail.push(tr.n(played.not_found, "{count} track was unavailable.", "{count} tracks were unavailable."));
-      if (mix && played.remaining_count) detail.push(tr.n(played.remaining_count, "{count} later track is outside this queue.", "{count} later tracks are outside this queue."));
+      if (played.failed_to_play) detail.push(tr.n(played.failed_to_play, "{count} track couldn't play.", "{count} tracks couldn't play."));
+      if (played.completed) detail.push(tr.n(played.completed, "{count} track finished.", "{count} tracks finished."));
+      if (played.queued) detail.push(tr.n(played.queued, "{count} track is queued.", "{count} tracks are queued."));
+      if (played.not_found && (mix || played.failed_to_play !== undefined)) detail.push(tr.n(played.not_found, "{count} track was unavailable.", "{count} tracks were unavailable."));
+      if (played.remaining_count) detail.push(tr.n(played.remaining_count, "{count} later track is outside this queue.", "{count} later tracks are outside this queue."));
       if (played.state !== "playing") {
         const reason = played.state === "empty" ? tr("{name} has nothing in it yet.", { name: nameOf(playlist) })
-          : mix ? tr("No tracks in this batch could play.") : tr("None of its songs could be found.");
+          : played.state === "pending" ? tr("The player hasn't confirmed a start for {name}.", { name: nameOf(playlist) })
+          : played.state === "completed" ? tr("Playback finished.")
+          : mix || played.state === "failed" ? tr("No tracks in this batch could play.") : tr("None of its songs could be found.");
+        if (mix && played.state === "pending") detail.push(tr("Apple Music songs play as 30-second previews. Moondog's tracks play in full."));
         addMoondogMessage([reason, ...detail].join(" "));
         return;
       }
       addMoondogMessage([tr("Playing {name}.", { name: nameOf(playlist) }),
         mix ? tr("Apple Music songs play as 30-second previews. Moondog's tracks play in full.") : "",
         played.left_out_made ? tr("Moondog's tracks were left out. Use `/library play-mix <name>` to include them.") : "",
-        !mix && played.not_found ? tr("Some songs couldn't be found.") : "", ...detail].filter(Boolean).join(" "));
+        !mix && played.not_found && played.failed_to_play === undefined ? tr("Some songs couldn't be found.") : "", ...detail].filter(Boolean).join(" "));
       setFooter(tr("Playing {name}.", { name: nameOf(playlist) }), success);
       return;
     }
