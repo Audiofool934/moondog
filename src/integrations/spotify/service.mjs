@@ -1428,6 +1428,9 @@ export function createSpotifyService(options = {}) {
       signal?.throwIfAborted();
       const playing = player?.state === "available" && player.is_playing === true;
       const play = input.play ?? playing;
+      // A false transfer flag preserves an ongoing song. Only a known or requested start
+      // may use a play command as a fallback or quiet the other players on its destination.
+      const willPlay = play || playing;
       if (player?.device?.id === device.id && player.device.is_active !== false && (!play || playing)) {
         return { ...actionReceipt("playback.transfer"), already: true, device: display };
       }
@@ -1438,16 +1441,15 @@ export function createSpotifyService(options = {}) {
         // Spotify sometimes refuses a transfer that it accepts as a play request aimed at
         // the device. Start the same song there, at the same moment, once.
         const item = player?.item?.uri;
-        if (![403, 404, 502].includes(error?.status) || error.outcomeUnknown || !item || signal?.aborted) throw refusedMove(error, display, player);
+        if (!willPlay || ![403, 404, 502].includes(error?.status) || error.outcomeUnknown || !item || signal?.aborted) throw error;
         try {
           await client.resume({ deviceId: device.id, uris: [item], ...(Number.isInteger(player.progress_ms) ? { positionMs: player.progress_ms } : {}) }, { signal });
         } catch (fallback) {
           throw refusedMove(fallback, display, player);
         }
-        if (!play) await client.pause({ deviceId: device.id }, { signal }).catch(() => {});
         method = "play_on_device";
       }
-      if (play) await onPlaybackStarted?.(display, { signal });
+      if (willPlay) await onPlaybackStarted?.(display, { signal });
       return { ...actionReceipt("playback.transfer"), device: display, ...(method ? { method } : {}) };
     },
 

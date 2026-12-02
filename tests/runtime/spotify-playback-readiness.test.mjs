@@ -6,6 +6,7 @@ import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-ap
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
+import { runSpotifyCommand } from "../../src/surfaces/cli/spotify-command.mjs";
 
 const device = (id = "mac", active = true) => ({ id, name: id === "mac" ? "Fictional Mac" : `Fictional ${id}`, type: "Computer", is_active: active, is_restricted: false });
 const song = { id: "rose", uri: "spotify:track:rose", name: "玫瑰少年", type: "track", artists: [{ name: "JOLIN" }] };
@@ -70,6 +71,25 @@ test("a Spotify play request keeps music on this Mac until a local playback star
     expectedEvents.push(expected);
   }
   assert.deepEqual(observed, expectedEvents);
+});
+
+test("a terminal transfer preserves a paused session and hands off an ongoing song on this Mac", async t => {
+  const mac = { ...device("mac", false), name: hostname().replace(/\.local$/iu, "") };
+  const phone = { ...device("phone"), type: "Smartphone" };
+  for (const [wasPlaying, transferStatus, expected] of [
+    [false, 204, ["transfer"]], [false, 403, ["transfer"]],
+    [true, 204, ["transfer", "quiet"]], [true, 403, ["transfer", "play", "quiet"]],
+  ]) {
+    const events = [];
+    const f = fixture(t, { devices: [mac, phone], playback: { is_playing: wasPlaying, device: phone, item: song },
+      transferStatus, onWrite: write => events.push(write.route === "/v1/me/player" ? "transfer" : write.route.split("/").at(-1)) });
+    f.app.musicPreviewPlayer = { stop() { events.push("quiet"); } };
+    const move = runSpotifyCommand({ args: ["transfer", mac.id], spotify: { service: f.service }, stdout: { write() {} },
+      onPlaybackStarted: f.app.spotifyPlaybackStarted });
+    if (!wasPlaying && transferStatus === 403) await assert.rejects(move);
+    else await move;
+    assert.deepEqual(events, expected);
+  }
 });
 
 test("selected Spotify transport pins Next and Pause to the device playing the current item", async t => {

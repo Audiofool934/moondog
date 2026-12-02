@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -1227,7 +1227,7 @@ test("the listener turning the stream off while its first track is made is no fa
   assert.deepEqual(player.calls, [], "nothing played, and the music before it stays");
 });
 
-test("music Moondog starts on Spotify or NetEase ends the stream first, on the queue paths too", async (t) => {
+test("a local Spotify start or NetEase play ends the stream, including idle queue starts", async (t) => {
   const install = await fakeInstall(t);
   const generator = install.generator();
   await generator.save({ enabled: true });
@@ -1245,7 +1245,11 @@ test("music Moondog starts on Spotify or NetEase ends the stream first, on the q
     spotifyConnection: { ready: () => true, service: {
       currentPlayer: async () => ({ state: "inactive" }),
       queueTarget: async () => ({ active: false }),
-      resume: async ({ uris }) => { order.push(`spotify:play ${uris[0]}`); return { ok: true }; },
+      resume: async ({ uris }, { onPlaybackStarted }) => {
+        order.push(`spotify:play ${uris[0]}`);
+        await onPlaybackStarted({ name: hostname().replace(/\.local$/iu, ""), type: "computer" });
+        return { ok: true };
+      },
     } },
     neteasePlayer: { ready: () => true, nowPlaying: async () => ({ state: "paused", song: null, position_ms: 0, next: [] }),
       resume: async () => { order.push("netease:resume"); },
@@ -1263,10 +1267,12 @@ test("music Moondog starts on Spotify or NetEase ends the stream first, on the q
     assert.equal(app.streamView(), null);
   };
 
-  // One Spotify song queued on an idle device starts it: the others go quiet first.
+  // The queue starts the idle Spotify device. Local players quiet once it accepts.
   await onAir();
   await app.spotifyAddToQueue({ uri: "spotify:track:one" });
-  quieted("spotify:play spotify:track:one");
+  assert.equal(order.shift(), "spotify:play spotify:track:one");
+  assert.deepEqual([...new Set(order)].sort(), ["moondog:stop", "music_app:pause", "stream:other_music"]);
+  assert.equal(app.streamView(), null);
   // A NetEase queue with nothing loaded plays its first song.
   await onAir();
   await app.playNetease({ items: [{ title: "稻香", artist: "周杰伦" }], mode: "queue" });
