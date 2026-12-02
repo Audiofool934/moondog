@@ -1010,11 +1010,10 @@ export function listenerAssertionAvoids(
     : gate.avoidsTrack({ title: label, artist_credit: artistCredit });
 }
 
-function normalizeAppleCorrectionLabels(listening, projection) {
-  if (!listening || typeof projection.resolveTrackLabel !== "function") return listening;
+function appleCorrectionLabelResolver(projection) {
   const resolved = new Map();
-  function normalize(item) {
-    if (item?.entity_type !== "track" || !item.correction_id) return item;
+  return (item) => {
+    if (item?.entity_type !== "track" || !item.correction_id || typeof projection.resolveTrackLabel !== "function") return item;
     if (!resolved.has(item.correction_id)) {
       const match = projection.resolveTrackLabel({
         label: item.label,
@@ -1024,7 +1023,12 @@ function normalizeAppleCorrectionLabels(listening, projection) {
     }
     const title = resolved.get(item.correction_id);
     return title === null ? item : { ...item, label: title };
-  }
+  };
+}
+
+function normalizeAppleCorrectionLabels(listening, projection) {
+  if (!listening || typeof projection.resolveTrackLabel !== "function") return listening;
+  const normalize = appleCorrectionLabelResolver(projection);
   return {
     ...listening,
     listener_assertions: {
@@ -2090,6 +2094,7 @@ export class AppleProjectionDomainServices {
     return exploreProfileCatalog({
       listening,
       apple: this.#appleProfileCatalog(listening?.sections.listener_avoids), input,
+      resolveChoice: appleCorrectionLabelResolver(this.#projection),
     });
   }
 
