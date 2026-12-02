@@ -246,7 +246,7 @@ esac
   assert.deepEqual(await player.play([missing], { confirmStart: true }), { started: null, queued: [], failed: [missing] });
 });
 
-test("opaque playback stays unconfirmed until a clean finish, and cancelling or replacing a start cannot touch the next queue", async t => {
+test("afplay confirms a start once it keeps running, a quick exit is no start, and cancelling or replacing a start cannot touch the next queue", async t => {
   const players = await silentPlayers(t, ["afplay"]);
   const slow = Promise.withResolvers();
   const fetchImpl = async (input, options) => {
@@ -256,12 +256,14 @@ test("opaque playback stays unconfirmed until a clean finish, and cancelling or 
   const script = path.join(players.bin, "afplay");
   await writeFile(script, '#!/bin/sh\nfor file; do :; done\ncase "$(cat "$file")" in "audio of two") exit 0;; esac\nexec sleep 10\n');
   const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
-    fetchImpl, temporaryRoot: players.temporaryRoot, startConfirmationMs: 350 });
+    fetchImpl, temporaryRoot: players.temporaryRoot, startConfirmationMs: 3000 });
   t.after(() => { slow.resolve(); player.close(); });
   const first = song("one"), later = song("two"), stalled = song("slow");
   const options = { confirmStart: true };
-  assert.deepEqual(await player.play([first, later], options), { started: null, queued: [later], failed: [], pending: first });
-  assert.equal(player.nowPlaying().state, "loading");
+  const events = record(player);
+  assert.deepEqual(await player.play([first, later], options), { started: first, queued: [later], failed: [] });
+  assert.equal(player.nowPlaying().state, "playing");
+  assert.deepEqual(summary(events), ["queue", "loading 1/2 Song one", "1/2 Song one"]);
   const held = player.play([stalled], options);
   const controller = new AbortController();
   const replacement = player.play([stalled], { ...options, signal: controller.signal });

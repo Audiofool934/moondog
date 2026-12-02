@@ -1237,7 +1237,7 @@ The agent must call the local planner before returning a track list, and the run
 When Spotify is not connected, the agent plays 30-second Apple Music previews instead.
 Ask Moondog to play a song, an album, or a few recommendations.
 The terminal uses an installed `ffplay` or `mpv` to confirm when audio starts.
-On a Mac with only `afplay`, a preview can still play, but its start may stay unconfirmed until it finishes.
+On a Mac with only `afplay`, a preview counts as started once `afplay` has run for a moment without stopping.
 Each set of previews appears in the conversation, with every song next to a link to the full song on Apple Music.
 The line above your draft names the song that is playing now.
 A failed preview is marked beside its song, and playback continues with the next available recording.
