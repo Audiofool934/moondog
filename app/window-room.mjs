@@ -577,15 +577,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!application) return send({ type: "up-next-queued", ref, state: "gone" });
     proposalOwners.delete(ref);
     toolTrace?.record({ source: "window", tool: "up_next_queue", state: "start", args: {} });
+    let queued = false;
     try {
       const receipt = await application.queueUpNextProposal(ref);
+      queued = receipt.state === "queued";
       send({ type: "up-next-queued", ref, state: receipt.state });
     } catch (error) {
       if (noteLimit(error)) { send(limited()); schedulePlayer(); return; }
       send({ type: "up-next-queued", ref, state: "failed", message: errorText(error) });
     }
-    await refreshPlayer();
-    setTimeout(() => void refreshPlayer(), 900);
+    await refreshPlayer({ queue: queued });
+    setTimeout(() => void refreshPlayer({ queue: queued }), 900);
   }
 
   // Devices keep their Spotify ids here; the window sees only a reference.

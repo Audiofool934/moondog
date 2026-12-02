@@ -2178,8 +2178,6 @@ function addProposal(ref) {
   if (!song) return;
   proposals = { ...proposals, songs: proposals.songs.filter((each) => each !== song) };
   send({ type: "up-next-queue", ref });
-  // Spotify and NetEase show it queued at once; the next read confirms it. The window's own player adds it itself.
-  if (!nowPlaying()?.local && state.player) state.player.next = [...(state.player.next ?? []), { title: song.title, artists: song.artists, image: song.image }];
   renderInspector();
 }
 // The record On Air is cutting, after what is queued: a blank sleeve, quieter than a real one.

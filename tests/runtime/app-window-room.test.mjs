@@ -468,6 +468,42 @@ test("a successful device transfer reads the device list after Spotify has caugh
   }
 });
 
+test("a confirmed Up next pick refreshes Spotify's queue even when it reports the add one read late", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const current = { uri: "spotify:track:current", name: "Canal Glass", artists: ["Fictional Harbor"], duration_ms: 120_000 };
+  const picked = { ...current, uri: "spotify:track:picked", name: "Evening Ferry" };
+  const queue = [];
+  let reads = 0;
+  const desk = application("A");
+  desk.ready = true;
+  desk.spotifyConnection = { service: {
+    currentPlayer: async () => ({ state: "available", is_playing: true, item: current }),
+    async queue() { reads += 1; return { queue: [...queue] }; },
+  } };
+  desk.queueUpNextProposal = async ref => ({ state: ref === "expired" ? "not_playing" : "queued" });
+  const agent = runtime();
+  agent.proposeNextSongs = async () => [{ ref: "expired" }, { ref: "accepted" }];
+  const harness = await openRoom({ application: desk, runtime: agent });
+  t.after(async () => { t.mock.timers.reset(); await harness.stop(); });
+  const screenQueue = () => harness.messages.findLast(message => message.type === "player").next.map(song => song.title);
+  assert.deepEqual(screenQueue(), []);
+  const before = reads;
+  await harness.post({ type: "up-next-proposals", key: "current", where: "spotify", playing: { title: current.name } });
+  await harness.post({ type: "up-next-queue", ref: "expired" });
+  t.mock.timers.tick(900);
+  await tick();
+  assert.equal(reads, before);
+  assert.deepEqual(screenQueue(), []);
+  await harness.post({ type: "up-next-queue", ref: "accepted" });
+  assert.equal(reads, before + 1);
+  assert.deepEqual(screenQueue(), []);
+  queue.push(picked);
+  t.mock.timers.tick(900);
+  await tick();
+  assert.deepEqual(screenQueue(), [picked.name]);
+  assert.equal(reads, before + 2);
+});
+
 test("a used-up Spotify quota rests the player and the devices until Spotify's time, and says until when", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const calls = { player: 0, devices: 0, queue: 0 };
