@@ -50,6 +50,25 @@ test("saving a known recording enriches an older name-only entry and keeps a dif
   assert.equal(library.savedKeys().size, 2);
 });
 
+test("same-title recordings from different services need a shared ID to combine in Saved", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  const song = { title: "Low Water", artist_credit: "North Frame" };
+  const studio = { ...song, album: "Studio", refs: { apple_music_id: "200" } };
+  const concert = { ...song, album: "Live in March", refs: { netease_id: "501" } };
+  const add = entry => library.addEntries(SAVED_PLAYLIST_ID, entry);
+  assert.equal(add(studio).added, 1);
+  assert.equal(add(concert).added, 1);
+  assert.equal(add({ ...song, album: studio.album }).already, 1);
+  assert.equal(add(song).added, 1);
+  assert.equal(add(song).already, 1);
+  assert.equal(add({ ...concert, refs: { ...concert.refs, apple_music_id: "300" } }).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => row.refs), [
+    {}, { netease_id: "501", apple_music_id: "300" }, { apple_music_id: "200" },
+  ]);
+  assert.equal(library.collection().albums.length, 2);
+});
+
 test("Saved is fixed, holds each song once, and keeps the made tracks it holds", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "moondog-library-"));
   try {

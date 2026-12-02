@@ -149,30 +149,48 @@ function compatibleRecordings(a, b) {
   return providerRefs.every(key => !a.refs[key] || !b.refs[key] || a.refs[key] === b.refs[key]);
 }
 
+function matchUnidentifiedSong(entry, namesakes, hasId) {
+  const album = nameKey(entry.album);
+  const candidates = namesakes.filter(other => !album || !other.album || nameKey(other.album) === album);
+  const unidentified = candidates.filter(other => !recordingIds(other).length);
+  // Two identified songs need a shared recording ID. A name alone cannot link two service catalogs.
+  const pool = hasId || unidentified.length ? unidentified : candidates;
+  const sameAlbum = pool.filter(other => nameKey(other.album) === album);
+  const matches = sameAlbum.length ? sameAlbum : pool;
+  return matches.length === 1 ? matches[0] : null;
+}
+
 // Saved and its derived collections use the same recording identity. Older rows can have
 // only names. A later observation fills in their missing IDs without moving the row.
 class LibraryRecordings {
   byId = new Map();
   byName = new Map();
 
+  register(entry) {
+    for (const id of recordingIds(entry)) this.byId.set(id, entry);
+    if (entry.kind === "song") {
+      const name = songNameKey(entry);
+      const namesakes = this.byName.get(name) ?? [];
+      namesakes.push(entry);
+      this.byName.set(name, namesakes);
+    }
+    return entry;
+  }
+
   keep(entry) {
     const ids = recordingIds(entry);
-    const name = songNameKey(entry);
-    const namesakes = this.byName.get(name) ?? [];
+    const namesakes = this.byName.get(songNameKey(entry)) ?? [];
     const exact = ids.map(id => this.byId.get(id)).find(Boolean);
-    const existing = exact ?? namesakes.find(other => entry.kind === "song" && compatibleRecordings(entry, other));
-    const kept = existing ?? entry;
+    const kept = exact ?? (entry.kind === "song" && namesakes.length
+      ? matchUnidentifiedSong(entry, namesakes, ids.length > 0) : null);
+    if (!kept) return this.register(entry);
     // Only add missing references. A second release with the same ISRC can have a different catalog ID.
-    if (existing && entry.kind === "song") {
+    if (entry.kind === "song") {
       kept.refs = { ...entry.refs, ...kept.refs };
       kept.isrc ??= entry.isrc;
       kept.album ??= entry.album;
     }
     for (const id of ids) this.byId.set(id, kept);
-    if (!existing && entry.kind === "song") {
-      namesakes.push(entry);
-      this.byName.set(name, namesakes);
-    }
     return kept;
   }
 }
@@ -429,7 +447,8 @@ export class LibraryStore {
     const entries = [];
     for (const row of rows) {
       const entry = { ...entryOf(row), playlist_id: row.playlist_id };
-      if (seen.keep(entry) === entry) entries.push(entry);
+      if (row.playlist_id === SAVED_PLAYLIST_ID) entries.push(seen.register(entry));
+      else if (seen.keep(entry) === entry) entries.push(entry);
     }
     return entries;
   }
@@ -620,7 +639,7 @@ export class LibraryStore {
     const once = playlistId === SAVED_PLAYLIST_ID;
     const rows = this.#database.prepare(`SELECT ${once ? "*" : "entry_id"} FROM library_entries WHERE playlist_id = ? ORDER BY position`).all(playlistId);
     const known = new LibraryRecordings();
-    if (once) for (const row of rows) known.keep(entryOf(row));
+    if (once) for (const row of rows) known.register(entryOf(row));
     const fresh = [];
     let already = 0;
     for (const entry of list) {
