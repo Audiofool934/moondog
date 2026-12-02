@@ -1630,6 +1630,42 @@ export class MoondogApplication {
     return this.requireNetease().nowPlaying();
   }
 
+  // A direct listener gesture controls the selected service at its current output.
+  async controlSelectedPlayback(command, { signal } = {}) {
+    const service = this.playbackService;
+    const result = state => ({ state, service });
+    const current = () => !this.closed && !signal?.aborted && this.playbackService === service;
+    if (!current() || (command !== "skip" && command !== "stop")) return result("unavailable");
+    try {
+      if (service === "apple_music") {
+        const local = this.musicPreviewPlayer;
+        const idle = typeof local?.[command] === "function" && local.nowPlaying?.() === null;
+        return result(idle ? "idle" : "unavailable");
+      }
+      if (service === "netease" && this.neteaseReady()) {
+        const player = this.neteasePlayer;
+        return result(await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player));
+      }
+      if (service !== "spotify" || !this.spotifyPlaybackReady()) return result("unavailable");
+      const spotify = this.requireSpotifyService();
+      const player = await spotify.currentPlayer({ signal });
+      if (!current() || !this.spotifyReady() || this.spotifyConnection.service !== spotify) return result("unavailable");
+      if (player?.state === "inactive" || (player?.state === "available" && player.is_playing === false)) return result("idle");
+      const device = player?.device;
+      const restriction = command === "skip" ? "skipping_next" : "pausing";
+      if (player?.state !== "available" || player.is_playing !== true || !player.item ||
+          !device?.id || device.is_active !== true || device.is_restricted !== false ||
+          player.disallowed_actions?.includes(restriction)) return result("unavailable");
+      const target = { deviceId: device.id };
+      const receipt = command === "skip" ? await spotify.next(target, { signal }) : await spotify.pause(target, { signal });
+      if (receipt?.ok !== true || receipt.state !== "accepted") return result("unavailable");
+      if (receipt.already) return result("idle");
+      return result(command === "skip" ? "skipped" : "paused");
+    } catch {
+      return result("unavailable");
+    }
+  }
+
   // Whether any player the listener uses can be read: Moondog's own, the Music app, Spotify or NetEase.
   listeningReadable() {
     return typeof this.musicPreviewPlayer?.nowPlaying === "function" || this.musicApp?.available === true ||

@@ -180,9 +180,9 @@ export function createNeteasePlayer({
   // so they run one at a time.
   let line = Promise.resolve();
   let running = 0;
-  const run = (args) => {
+  const run = (args, beforeDispatch) => {
     running += 1;
-    const result = line.then(() => runCli(args)).finally(() => { running -= 1; });
+    const result = line.then(() => { beforeDispatch?.(); return runCli(args); }).finally(() => { running -= 1; });
     line = result.catch(() => {});
     return result;
   };
@@ -277,10 +277,21 @@ export function createNeteasePlayer({
     clearInterval(keepAlive);
     keepAlive = null;
   }
+  function clearQueue() {
+    ++playAttempt;
+    ++readRevision;
+    starting = false;
+    active?.discard();
+    active = null;
+    letGo();
+    queue = [];
+    index = -1;
+    last = null;
+  }
 
   // Plays one queued song and waits until the player reports it from its start, so a song of
   // the same title still finishing is not taken for it.
-  async function playAt(position, explicit = true) {
+  async function playAt(position, explicit = true, { currentState, beforeDispatch } = {}) {
     const entry = queue[position], previous = active;
     if (!entry) throw failure("netease_failed", "That song is no longer queued.");
     const song = entry.song;
@@ -294,16 +305,18 @@ export function createNeteasePlayer({
       if (explicit && previous && (previous.tracking || previous.song.title === song.title)) {
         // A different client may have taken the daemon. Only an owned final reading
         // can attach a manual handoff to this occurrence.
-        let before;
-        try { before = checked(await run(["state"]), "read what is playing").state; } catch { /* The new song can still play. */ }
-        checkTarget();
-        if (isSong(before, previous.song)) previous.observe(before);
-        else previous.discard();
+        let before = currentState;
+        if (!before) {
+          try { before = checked(await run(["state"]), "read what is playing").state; } catch { /* The new song can still play. */ }
+          checkTarget();
+          if (isSong(before, previous.song)) previous.observe(before);
+          else previous.discard();
+        }
         if (isSong(before, song) && before.status === "playing" && Number.isFinite(before.position) && before.position < 5) {
           repeatPosition = before.position;
         }
       }
-      checked(await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id]), `play ${song.title}`);
+      checked(await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id], beforeDispatch), `play ${song.title}`);
       checkTarget();
       index = -1;
       last = null;
@@ -467,6 +480,36 @@ export function createNeteasePlayer({
       await beforePlay?.();
       await playAt(index + 1);
     },
+    // The terminal controls only a song this adapter loaded. The state callback runs
+    // only while the same queue and position still own that read.
+    async controlOwnedPlayback(command, isSelected) {
+      const owner = active;
+      if (!owner || starting) return "idle";
+      let result;
+      let busy = false;
+      const act = async now => {
+        if (!isSelected() || active !== owner || !isSong(now, owner.song)) return;
+        // A queued CLI command can delay this write long enough for the daemon to change.
+        if (running) { busy = true; return; }
+        const next = queue[index + 1];
+        const verify = () => {
+          if (!isSelected() || active !== owner || queue[index] !== owner || (command === "skip" && queue[index + 1] !== next)) {
+            throw failure("netease_transport_changed", "The selected queue changed.");
+          }
+        };
+        if (command === "stop" && ["playing", "paused", "stopped"].includes(now.status)) {
+          checked(await run(["stop"], () => { verify(); clearQueue(); }), "stop");
+          result = "stopped";
+        } else if (command === "skip" && now.status === "playing") {
+          if (!next) { result = "no_next"; return; }
+          await playAt(index + 1, true, { currentState: now, beforeDispatch: verify });
+          result = "skipped";
+        }
+      };
+      await state(act);
+      if (busy && isSelected()) { busy = false; await state(act); }
+      return result ?? (isSelected() && !busy ? "idle" : "unavailable");
+    },
     /** One playable song for a title and artist, matched as play() matches, or null. play() takes it back by id. */
     async find({ title, artist, intent, recordingId } = {}) {
       const wanted = { title: String(title ?? ""), artist: String(artist ?? "") };
@@ -508,15 +551,7 @@ export function createNeteasePlayer({
       last = null;
     },
     async stop() {
-      ++playAttempt;
-      ++readRevision;
-      starting = false;
-      active?.discard();
-      active = null;
-      letGo();
-      queue = [];
-      index = -1;
-      last = null;
+      clearQueue();
       checked(await run(["stop"]), "stop");
     },
 

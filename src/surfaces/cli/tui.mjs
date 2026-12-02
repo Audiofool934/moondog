@@ -109,6 +109,15 @@ class ListeningRoom extends TuiAltScreen {
   }
 }
 
+const serviceControlNotices = {
+  skipped: N_("Skipped on {service}."),
+  stopped: N_("Stopped playback on {service}."),
+  paused: N_("Paused playback on {service}."),
+  idle: N_("Nothing is playing on {service}."),
+  no_next: N_("No next track on {service}."),
+  unavailable: N_("Playback controls are unavailable for {service}."),
+};
+
 const slashCommands = [
   { name: "update", description: N_("Check for or install a Moondog release") },
   { name: "home", description: N_("Back to the record sleeve") },
@@ -137,8 +146,8 @@ const slashCommands = [
   { name: "generation", description: process.platform === "darwin" ? N_("Let Moondog make music on this Mac") : N_("Let Moondog make music on this computer") },
   { name: "onair", description: N_("Go on air: Moondog keeps making music from your taste") },
   { name: "spotify", description: N_("Connect and control Spotify") },
-  { name: "skip", description: N_("Skip to the next song preview or stream track") },
-  { name: "stop", description: N_("Stop the song previews or the stream") },
+  { name: "skip", description: N_("Skip to the next track") },
+  { name: "stop", description: N_("Stop playback or pause Spotify") },
   { name: "reload", description: N_("Reload model settings and sign-ins") },
   { name: "remember", description: N_("Ask Moondog to remember something") },
   { name: "forget", description: N_("Forget one memory by ID") },
@@ -255,12 +264,14 @@ export async function runMoondogTui({
   // Screen text follows the listener's language and switches with /language.
   const tr = liveScreenTranslator(() => application.locale);
   setBrandText(tr);
-  // /skip and /stop exist only where the room controls the previews itself.
+  // A terminal can control the selected music service even without a local preview player.
   const previewControls = typeof previewPlayer?.subscribe === "function" &&
     typeof previewPlayer.skip === "function" && typeof previewPlayer.stop === "function";
+  const selectedControls = typeof application.controlSelectedPlayback === "function";
+  const transportControls = previewControls || selectedControls;
   // /onair needs both: the room's own player and music making here.
   const onAirControls = previewControls && typeof generation?.save === "function";
-  const commands = slashCommands.filter(({ name }) => (previewControls || !["skip", "stop"].includes(name)) &&
+  const commands = slashCommands.filter(({ name }) => (transportControls || !["skip", "stop"].includes(name)) &&
     (name !== "generation" || typeof generation?.save === "function") && (name !== "onair" || onAirControls) &&
     (name !== "library" || application.libraryReady?.() === true));
   const localizedCommands = commands.map(({ name, description }) => ({ name, get description() { return tr.marked(description); } }));
@@ -774,19 +785,44 @@ export async function runMoondogTui({
     if (ended === "failed") setFooter(tr("Off air: the next record couldn't be made."), failure);
     tui.requestRender();
   }) ?? null;
-  // These act at once, even while Moondog is answering.
-  const controlPreviews = (command) => {
-    // /stop also ends Moondog's stream while its next track is still being made and nothing plays.
+  const transportController = new AbortController();
+  let remoteControls = Promise.resolve();
+  let latestControl = 0;
+  const controlPlayback = (command) => {
+    const request = ++latestControl;
+    const stream = application.streamView?.() ?? onAir;
+    const isSong = nowPlaying?.track?.generated || previewPlayer?.wholeSongs?.() === true;
+    // Cancel a pending Apple lookup before stopping the local player, including while a reply is running.
     const pendingStopped = command === "stop" && application.cancelPendingMusicPreviews?.() === true;
     const streamStopped = command === "stop" && application.stopStream?.()?.state === "stopped";
-    const acted = command === "stop" ? previewPlayer.stop() || pendingStopped || streamStopped : previewPlayer.skip();
-    const waiting = !acted && command === "skip" && application.streamView?.()?.phase === "waiting";
-    // A pending preview or stream can stop before the player has a row to remove.
-    if (!busy || pendingStopped || streamStopped) {
-      setFooter(waiting ? tr("The next record is still being cut.") : !acted ? tr("No previews are playing.")
-        : streamStopped ? tr("Off air.") : command === "stop" ? tr("Previews stopped.") : tr("Skipped."));
-    }
-    tui.requestRender();
+    const acted = previewControls && previewPlayer[command]();
+    if (streamStopped) return setFooter(tr("Off air."));
+    if (acted || pendingStopped) return setFooter(command === "skip" ? tr("Skipped.")
+      : isSong ? tr("Playback stopped.") : tr("Previews stopped."));
+    if (stream) return setFooter(stream.phase === "starting" ? tr("The first record is still being cut.") : tr("The next record is still being cut."));
+    if (!selectedControls) return setFooter(tr("No previews are playing."));
+
+    // Preserve the order of service writes. A later local command can still act immediately.
+    const intendedService = application.playbackService;
+    remoteControls = remoteControls.then(async () => {
+      if (cleanedUp) return;
+      if (application.playbackService !== intendedService) {
+        if (request === latestControl) setFooter(tr("The playback service changed. Try again."), warning);
+        return;
+      }
+      try {
+        const result = await application.controlSelectedPlayback(command, { signal: transportController.signal });
+        if (request !== latestControl || cleanedUp) return;
+        const selected = result.service ?? application.playbackService;
+        if (result.state === "idle" && selected === "apple_music" && previewControls && previewPlayer.wholeSongs?.() !== true) {
+          return setFooter(tr("No previews are playing."));
+        }
+        const service = ["spotify", "netease", "apple_music"].includes(selected) ? playbackServiceName(selected, tr) : selected;
+        setFooter(tr.marked(serviceControlNotices[result.state] ?? serviceControlNotices.unavailable, { service }));
+      } catch (error) {
+        if (request === latestControl && !cleanedUp) setFooter(tr("That didn't work: {error}", { error: error?.message ?? String(error) }), warning);
+      }
+    });
   };
   // /onair goes off air at once while a stream runs, even while Moondog is answering, and says so
   // when music making is off. Otherwise it returns the request to send, in the reply's language.
@@ -1380,6 +1416,7 @@ export async function runMoondogTui({
     clearInterval(homeMotion);
     homeMotion = null;
     localCommandController?.abort();
+    transportController.abort();
     importAuthController?.abort();
     importReadController?.abort();
     lyricController?.abort();
@@ -3049,8 +3086,8 @@ export async function runMoondogTui({
         shutdown();
         return;
       }
-      if (previewControls && (command === "skip" || command === "stop")) {
-        controlPreviews(command);
+      if (transportControls && (command === "skip" || command === "stop")) {
+        controlPlayback(command);
         return;
       }
       if (!commands.some((entry) => entry.name === command)) {
@@ -3260,8 +3297,8 @@ export async function runMoondogTui({
         shutdown();
         return;
       }
-      if (previewControls && (pending === "/skip" || pending === "/stop")) {
-        controlPreviews(pending.slice(1));
+      if (transportControls && (pending === "/skip" || pending === "/stop")) {
+        controlPlayback(pending.slice(1));
         return;
       }
       // /onair stops a stream at once; the request to go on air waits in the queue like any message.

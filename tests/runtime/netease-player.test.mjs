@@ -421,6 +421,88 @@ async function outcomeFixture(t, run = (daemon, args) => daemon.run(args)) {
   return { app, player, daemon, records, songs, rows, hear };
 }
 
+test("selected NetEase transport advances its playing queue and can stop it while parked", async t => {
+  const { app, player, daemon, songs: [first, second], rows, hear } = await outcomeFixture(t);
+  await app.playNetease({ items: [first, second] });
+  let otherReads = 0;
+  app.musicApp = { async nowPlaying() { otherReads++; return { state: "stopped" }; } };
+  await hear(6);
+  await player.pause();
+  assert.deepEqual(await app.controlSelectedPlayback("skip"), { service: "netease", state: "idle" });
+  assert.deepEqual(plays(daemon.calls), [first.id]);
+  await player.resume();
+  assert.deepEqual(await app.controlSelectedPlayback("skip"), { service: "netease", state: "skipped" });
+  assert.deepEqual(plays(daemon.calls), [first.id, second.id]);
+  assert.deepEqual(rows(), [[first.title, "skipped", 6000], [second.title, null, null]]);
+  assert.deepEqual(await app.controlSelectedPlayback("skip"), { service: "netease", state: "no_next" });
+  await player.pause();
+  assert.deepEqual(await app.controlSelectedPlayback("stop"), { service: "netease", state: "stopped" });
+  assert.deepEqual(await app.controlSelectedPlayback("stop"), { service: "netease", state: "idle" });
+  assert.deepEqual((await player.nowPlaying()).next, []);
+  assert.equal(daemon.calls.filter(args => args[0] === "stop").length, 1);
+  assert.equal(otherReads, 0);
+});
+
+test("selected NetEase transport leaves empty and foreign daemons alone and abandons a stale read", async t => {
+  let changeOnRead;
+  const { app, player, daemon, records, songs: [first, second] } = await outcomeFixture(t, async (cli, args) => {
+    const reading = await cli.run(args);
+    if (args[0] === "state") changeOnRead?.();
+    return reading;
+  });
+  for (const song of [null, records[2]]) {
+    await player.play({ items: [first, second] });
+    Object.assign(daemon.player, { song, status: song ? "playing" : "stopped" });
+    const before = daemon.calls.length;
+    for (const command of ["skip", "stop"]) {
+      assert.deepEqual(await app.controlSelectedPlayback(command), { service: "netease", state: "idle" });
+    }
+    assert.ok(daemon.calls.slice(before).every(args => args[0] === "state"));
+    assert.equal(daemon.player.song, song);
+  }
+  await player.play({ items: [first, second] });
+  const before = daemon.calls.length;
+  changeOnRead = () => app.playbackSelection.set("spotify");
+  assert.deepEqual(await app.controlSelectedPlayback("stop"), { service: "netease", state: "unavailable" });
+  assert.deepEqual(daemon.calls.slice(before), [["state"]]);
+  assert.equal(daemon.player.song.id, first.id);
+});
+
+for (const interruption of ["closed", "external", "none"]) {
+  test(`a busy NetEase transport checks ownership again after an intervening search: ${interruption}`, async t => {
+    const sampled = Promise.withResolvers(), releaseRead = Promise.withResolvers();
+    const searching = Promise.withResolvers(), releaseSearch = Promise.withResolvers();
+    let held = false;
+    const { app, player, daemon, records, songs: [first, second] } = await outcomeFixture(t, async (cli, args) => {
+      const response = await cli.run(args);
+      if (held && args[0] === "state") { sampled.resolve(); await releaseRead.promise; }
+      if (held && args[0] === "search") { searching.resolve(); await releaseSearch.promise; }
+      return response;
+    });
+    await player.play({ items: [first, second] });
+    const room = new AbortController();
+    const before = daemon.calls.length;
+    held = true;
+    try {
+      const action = app.controlSelectedPlayback(interruption === "closed" ? "skip" : "stop", { signal: room.signal });
+      await sampled.promise;
+      const search = player.search({ query: "another fictional song" });
+      releaseRead.resolve();
+      await searching.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      if (interruption === "closed") room.abort();
+      if (interruption === "external") daemon.player.song = records[2];
+      held = false;
+      releaseSearch.resolve();
+      await search;
+      const expected = { closed: "unavailable", external: "idle", none: "stopped" }[interruption];
+      assert.deepEqual(await action, { state: expected, service: "netease" });
+      const writes = daemon.calls.slice(before).filter(args => ["play", "stop"].includes(args[0]));
+      assert.deepEqual(writes, interruption === "none" ? [["stop"]] : []);
+    } finally { releaseRead.resolve(); releaseSearch.resolve(); }
+  });
+}
+
 test("the terminal records a natural NetEase completion, an early Next and a later partial on their exact queue entries", async t => {
   const { app, daemon, songs: [first, second, third], rows, hear } = await outcomeFixture(t);
   assert.equal((await app.playNetease({ items: [first, second, third] })).mode, "playing");

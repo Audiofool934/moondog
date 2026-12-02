@@ -54,6 +54,56 @@ const playTrace = (extra = [], deviceName) => [tool("moondog_spotify_search", { 
   return tool("moondog_spotify_player_control", { action: "resume", item_ref_id: result.items[0].item_ref_id, ...(deviceName ? { device_name: deviceName } : {}) });
 }, ...extra, say("错误的模型声明：任何操作都没发生")];
 
+test("selected Spotify transport pins Next and Pause to the device playing the current item", async t => {
+  const { app, state } = fixture(t, { playback: { is_playing: true, device: device("phone"), item: song } });
+  assert.deepEqual(await app.controlSelectedPlayback("skip"), { service: "spotify", state: "skipped" });
+  assert.deepEqual(await app.controlSelectedPlayback("stop"), { service: "spotify", state: "paused" });
+  assert.deepEqual(state.reads, ["/v1/me/player", "/v1/me/player"]);
+  assert.deepEqual(state.writes, [
+    { route: "/v1/me/player/next", device: "phone", body: null },
+    { route: "/v1/me/player/pause", device: "phone", body: null },
+  ]);
+  state.playStatuses.push(500);
+  assert.deepEqual(await app.controlSelectedPlayback("skip"), { service: "spotify", state: "unavailable" });
+  assert.equal(state.writes.length, 3);
+});
+
+test("selected Spotify transport leaves idle, restricted and unconfirmed playback alone", async t => {
+  const { app, state } = fixture(t);
+  const playing = { is_playing: true, device: device(), item: song };
+  for (const [playback, expected] of [
+    [null, "idle"], [{ ...playing, is_playing: false }, "idle"],
+    [{ ...playing, is_playing: null }, "unavailable"], [{ ...playing, item: null }, "unavailable"],
+    [{ ...playing, device: device("offline", false) }, "unavailable"],
+    [{ ...playing, device: { ...device(), id: null } }, "unavailable"],
+    [{ ...playing, device: { ...device(), is_restricted: true } }, "unavailable"],
+    [{ ...playing, device: { ...device(), is_restricted: null } }, "unavailable"],
+    [{ ...playing, actions: { disallows: { skipping_next: true, pausing: true } } }, "unavailable"],
+  ]) {
+    state.playback = playback;
+    for (const command of ["skip", "stop"]) {
+      assert.deepEqual(await app.controlSelectedPlayback(command), { service: "spotify", state: expected });
+    }
+  }
+  assert.deepEqual(state.writes, []);
+  assert.ok(state.reads.every(route => route === "/v1/me/player"));
+});
+
+test("a Spotify transport read cannot write after switching the selected service or closing the room", async t => {
+  const { app, state } = fixture(t, { playback: { is_playing: true, device: device(), item: song } });
+  state.onRead = () => { app.playbackSelection.set("apple_music"); };
+  assert.deepEqual(await app.controlSelectedPlayback("skip"), { service: "spotify", state: "unavailable" });
+  assert.deepEqual(await app.controlSelectedPlayback("stop"), { service: "apple_music", state: "unavailable" });
+  app.musicPreviewPlayer = { nowPlaying: () => null, stop: () => assert.fail("the terminal already tried its local player") };
+  assert.deepEqual(await app.controlSelectedPlayback("stop"), { service: "apple_music", state: "idle" });
+  app.playbackSelection.set("spotify");
+  const room = new AbortController();
+  state.onRead = () => room.abort();
+  assert.deepEqual(await app.controlSelectedPlayback("stop", { signal: room.signal }), { service: "spotify", state: "unavailable" });
+  assert.deepEqual(state.reads, ["/v1/me/player", "/v1/me/player"]);
+  assert.deepEqual(state.writes, []);
+});
+
 for (const playing of [false, true]) test(`active device plays exact song once, without transfer; playing=${playing}`, async t => {
   const f = fixture(t); f.state.playback.is_playing = playing;
   const receipt = await f.service.resume(source);

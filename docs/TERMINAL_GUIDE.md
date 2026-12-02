@@ -1241,10 +1241,16 @@ Install it with `npm install -g @music163/ncm-cli` and `brew install mpv`, and s
 Moondog never reads its key or sign-in.
 Songs NetEase marks as not playable are not sent, and Moondog says so.
 Each search sends NetEase a short summary of the request.
+During a NetEase set that Moondog queued in this terminal, `/skip` starts the next queued song and `/stop` clears the queue.
+You can also stop a paused queue.
+Music started by a different NetEase player stays under that player's control.
 
 ## Spotify connected actions
 
 Moondog can authorize a Spotify account, control an existing Spotify Connect player, resolve imported library tracks against the Spotify catalog, save tracks, create private playlists, and edit eligible existing private playlists through the official Web API.
+When Spotify is the selected service and a device is playing, `/skip` advances that device and `/stop` pauses it.
+Both commands work during a reply.
+A preview, Apple Music queue or On Air stream playing in Moondog takes priority over the selected service.
 
 Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), then register this exact redirect URI:
 

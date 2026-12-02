@@ -148,7 +148,7 @@ Tab on an empty input steps onto the tracklist, and Ctrl+P searches every comman
 | `/import` | Bring your history. |
 | `/library` | Your saved songs and playlists. |
 | `/onair` | Go on air, or come off it. |
-| `/skip`, `/stop` | Skip to the next song or stream track, or stop. |
+| `/skip`, `/stop` | Skip the current track or stop playback. On Spotify, `/stop` pauses the active device. |
 | `/resume`, `/new` | Pick up a saved conversation, or start a fresh one. |
 | `/rewind`, `/branch` | Change an earlier message, or go on in a new conversation. |
 | `/home` | Back to the sleeve, without clearing the conversation. |
