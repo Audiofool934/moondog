@@ -763,10 +763,6 @@ img { -webkit-user-drag: none; }
    pointer is on it. */
 .queued-messages { max-width: var(--column); margin: 0 auto 6px; padding: 0 8px 0 16px; max-height: 104px; overflow-y: auto; scrollbar-width: none; }
 .queued-messages[hidden] { display: none; }
-.draft-choice { max-width: var(--column); margin: 0 auto 8px; padding: 0 16px; font-size: var(--t-small); }
-.draft-choice p { margin: 0 0 4px; }
-.draft-choice .other-draft { color: var(--text-2); max-height: 4.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
-.draft-choice button { padding: 2px 0; margin-inline-end: 16px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .queued-message { height: 26px; display: flex; align-items: center; gap: 8px; }
 .queued-words { flex: 1; min-width: 0; height: 100%; text-align: start; font-size: var(--t-small); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color var(--quick) var(--soft); }

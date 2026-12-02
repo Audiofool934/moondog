@@ -13,7 +13,7 @@ import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefr
 import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
-import { libraryDraftLocation } from "../src/core/library-draft.mjs";
+import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
 
@@ -100,7 +100,6 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // Only stable session IDs cross the bridge for an unsent photo. A deletion
   // in another client can then release the corresponding window-local draft.
   const photoSessions = new Set();
-  const rejectedSessions = new Set();
   const queuedOf = (session) => messageQueues.get(session) ?? [];
   const setQueued = (session, items) => {
     if (items.length) messageQueues.set(session, items);
@@ -132,9 +131,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     send({ type: "sessions", sessions: listed(saved), folders: folderList, current: sessionOf(current),
       running: slots.filter((slot) => slot.turn).map(sessionOf) });
   };
-  // An edit belongs to the conversation that sent it. A stale window cannot restore a draft
-  // that another client already sent or rewound. Only the selected row supplies a new seed.
+  // The last save of a draft wins, from the window or the terminal. The window numbers its saves, and
+  // a draft sent to it carries the last number the room had, so a draft saved elsewhere cannot replace
+  // words the window typed after it. Only the selected row supplies a new seed.
   let drawnComposer = null;
+  let windowEdit = 0;
   const compactDraft = (pending) => pending?.draft ? { draft: pending.draft, ...(pending.profileSeed ? { profileSeed: pending.profileSeed } : {}),
     ...(pending.libraryLocation ? { libraryLocation: pending.libraryLocation } : {}) } : null;
   const composerOf = (slot) => compactDraft(slot.application.conversationPending?.());
@@ -145,27 +146,15 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return changed;
   }
   function saveDraft(data) {
-    if (!data.session || typeof data.text !== "string" || data.text.length > 8_000) return;
-    const edit = Number.isSafeInteger(data.edit) ? data.edit : null;
-    if (data.session !== sessionOf(current)) {
-      if (edit !== null) send({ type: "composer-draft", session: data.session, edit, inactive: true });
-      return;
-    }
+    if (Number.isSafeInteger(data.edit)) windowEdit = data.edit;
+    if (!data.session || data.session !== sessionOf(current) || typeof data.text !== "string" || data.text.length > 8_000) return;
     const application = current.application;
-    let pending = application.conversationPending?.();
+    const pending = application.conversationPending?.();
     if (!pending) return;
     const location = libraryDraftLocation(data.libraryLocation);
-    if (data.previous === pending.draft) {
-      const profileSeed = !location && profileSeedForDraft(data.text, data.profileSeed ?? pending.profileSeed);
-      pending = application.conversationPending({ draft: data.text, ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) },
-        { expectedDraft: data.previous, expectedLibraryRef: data.previousLibraryRef });
-    }
-    const draft = compactDraft(pending);
-    const accepted = pending.draft === data.text && (pending.libraryLocation?.ref ?? null) === (location?.ref ?? null);
-    observeComposer(data.session, draft);
-    if (edit !== null) send({ type: "composer-draft", session: data.session, edit, accepted, pending: draft });
-    if (!accepted) return;
-    rejectedSessions.delete(data.session);
+    const profileSeed = !location && profileSeedForDraft(data.text, data.profileSeed ?? pending.profileSeed);
+    observeComposer(data.session, compactDraft(application.conversationPending({ draft: data.text,
+      ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) })));
     // Draft-only conversations use their first words in the sidebar. Update the list after typing settles.
     clearTimeout(draftListTimer);
     draftListTimer = setTimeout(() => { if (!closed) sendSessions(); }, 200);
@@ -189,10 +178,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (changed) {
         seen = version;
         const session = sessionOf(current), pending = composerOf(current);
-        if (observeComposer(session, pending)) send({ type: "composer-draft", session, pending });
-        const deleted = [...new Set([...photoSessions, ...rejectedSessions])].filter(id => base.memoryStore?.sessionExists?.(id) === false);
+        if (observeComposer(session, pending)) send({ type: "composer-draft", session, pending, edit: windowEdit });
+        const deleted = [...photoSessions].filter(id => base.memoryStore?.sessionExists?.(id) === false);
         if (deleted.length) {
-          for (const id of deleted) { photoSessions.delete(id); rejectedSessions.delete(id); }
+          for (const id of deleted) photoSessions.delete(id);
           send({ type: "sessions-deleted", ids: deleted });
         }
         if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
@@ -279,7 +268,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const live = liveOf(slot);
     const session = sessionOf(slot), pending = composerOf(slot);
     if (slot === current) observeComposer(session, pending);
-    send({ type: "session", current: session, pending, transcript: turns, live: live ? structuredClone(live) : null, queued: queuedShown(session) });
+    send({ type: "session", current: session, pending, edit: windowEdit, transcript: turns, live: live ? structuredClone(live) : null, queued: queuedShown(session) });
   };
 
   // A model chosen while the shown conversation answers applies when its reply ends; the window shows it already.
@@ -1599,9 +1588,16 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const text = String(data.text ?? "");
       if (data.session && data.session !== sessionOf(current)) {
         const gone = base.memoryStore?.sessionExists?.(data.session) === false;
-        if (data.recovery && text && !gone) rejectedSessions.add(data.session);
-        send({ type: "notice", code: "message_session_changed", session: data.session, key: data.key, text,
-          ...(gone ? { gone: true } : data.recovery ? { recovery: data.recovery } : {}) });
+        // The words go back as the draft of the conversation they were written in, where the sidebar finds them.
+        if (data.recovery && text && !gone && base.memoryStore?.conversationPending) {
+          const draft = typeof data.recovery.draft === "string" ? data.recovery.draft : text;
+          const location = libraryDraftLocation(data.recovery.libraryLocation);
+          if (draft.length <= 8_000) {
+            base.memoryStore.conversationPending(data.session, { draft, ...(location && hasLibraryDraftHeader(draft, location) ? { libraryLocation: location } : {}) });
+            sendSessions();
+          }
+        }
+        send({ type: "notice", code: "message_session_changed", session: data.session, key: data.key, text, ...(gone ? { gone: true } : {}) });
         return;
       }
       const pending = (data.tasteDraft === true || data.libraryDraft === true) && data.session ? composerOf(current) : null;

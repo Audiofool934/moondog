@@ -178,9 +178,10 @@ test("a quit that arrived while the core was starting still stops the room", asy
 
 test("the room returns an unsent message and its exact draft to the original conversation", async () => {
   const base = application("A");
-  let version = 1;
+  const version = 1;
   const sessions = new Set(["A", "B"]);
-  base.memoryStore = { dataVersion: () => version, sessionExists: id => sessions.has(id) };
+  const saved = [];
+  base.memoryStore = { dataVersion: () => version, sessionExists: id => sessions.has(id), conversationPending: (...args) => saved.push(args) };
   const held = gatedRuntime();
   const harness = await openRoom({ application: base, runtime: held });
   try {
@@ -193,16 +194,13 @@ test("the room returns an unsent message and its exact draft to the original con
     });
     await harness.post({ type: "photo-draft", session: "A", kept: false });
     const text = "@Evening\nWhich recording should come next?";
-    const recovery = { previous: "", previousLibraryRef: null, libraryLocation: { ref: "playlist-A", label: "Evening" } };
-    await harness.post({ type: "prompt", session: "A", key: "text-A", text, recovery, libraryRef: "playlist-A" });
+    const libraryLocation = { ref: "playlist-A", label: "Evening" };
+    await harness.post({ type: "prompt", session: "A", key: "text-A", text, recovery: { libraryLocation }, libraryRef: "playlist-A" });
     assert.deepEqual(harness.messages.findLast(message => message.type === "notice"), {
-      type: "notice", code: "message_session_changed", session: "A", key: "text-A", text, recovery,
+      type: "notice", code: "message_session_changed", session: "A", key: "text-A", text,
     });
+    assert.deepEqual(saved, [["A", { draft: text, libraryLocation }]], "the words wait as the draft of their own conversation");
     assert.deepEqual(held.calls, []);
-    sessions.delete("A");
-    version += 1;
-    await harness.post({ type: "visible", visible: true });
-    assert.deepEqual(harness.messages.findLast(message => message.type === "sessions-deleted")?.ids, ["A"]);
   } finally { await harness.stop(); }
 });
 

@@ -98,10 +98,10 @@ test("a saved Taste request reopens with its chosen track, preserves a terminal 
     const page = first.last("taste");
     const song = page.subjects.find(row => row.label === "Paper Boats");
     const draft = `${page.ask}\n\nTrack: "Paper Boats"\nArtist: "Mira Lune"`;
-    await first.ask({ type: "draft", session, previous: "", text: draft, profileSeed: song.target });
+    await first.ask({ type: "draft", session, text: draft, profileSeed: song.target });
     other.conversationPending(session, { ...other.conversationPending(session), queued: ["A separate terminal request"] });
     const edited = `For this afternoon.\n${draft}`;
-    await first.ask({ type: "draft", session, previous: draft, text: edited });
+    await first.ask({ type: "draft", session, text: edited });
     await first.stop();
 
     const second = await openTasteRoom(t, { runtime: { ...runtime,
@@ -111,7 +111,7 @@ test("a saved Taste request reopens with its chosen track, preserves a terminal 
     const fresh = second.last("ready");
     assert.notEqual(fresh.current, session);
     assert.ok(fresh.sessions.some(row => row.id === session));
-    await second.ask({ type: "draft", session, previous: edited, text: "Late edit from the closed window" });
+    await second.ask({ type: "draft", session, text: "Late edit from the closed window" });
     assert.deepEqual(second.application.conversationPending(), { draft: "", queued: [] });
     await second.ask({ type: "open", id: session });
     const target = { entityType: "track", label: "Paper Boats", artistCredit: "Mira Lune" };
@@ -121,13 +121,10 @@ test("a saved Taste request reopens with its chosen track, preserves a terminal 
     assert.deepEqual(calls, [[edited, target]]);
 
     const changed = edited.replace("Mira Lune", "Another Artist");
-    await second.ask({ type: "draft", session, previous: edited, text: changed });
-    const rewind = "Another client rewound a message";
-    firstStore.conversationPending(session, { draft: rewind });
-    await second.ask({ type: "draft", session, previous: changed, text: draft });
-    assert.equal(second.application.conversationPending().draft, rewind);
-    await second.ask({ type: "draft", session, previous: rewind, text: changed });
-    await second.ask({ type: "draft", session, previous: changed, text: edited });
+    await second.ask({ type: "draft", session, text: changed });
+    firstStore.conversationPending(session, { draft: "Another client rewound a message" });
+    await second.ask({ type: "draft", session, text: edited });
+    assert.equal(second.application.conversationPending().draft, edited, "the last save wins");
     await second.ask({ type: "prompt", session, text: edited, tasteDraft: true });
     assert.equal(calls.at(-1)[1], undefined, "typing the same metadata cannot select a track");
     await second.stop();
@@ -154,11 +151,11 @@ test("a Taste request waits for an in-flight reply and leaves newer composer tex
   const first = ask({ type: "prompt", text: "First request" });
   try {
     await started.promise;
-    await ask({ type: "draft", session, previous: "", text: draft, profileSeed: selected });
+    await ask({ type: "draft", session, text: draft, profileSeed: selected });
     await ask({ type: "prompt", session, text: draft, tasteDraft: true });
     assert.deepEqual(last("queued").items.map(item => item.text), [draft]);
-    await ask({ type: "draft", session, previous: draft, text: "" });
-    await ask({ type: "draft", session, previous: "", text: "Later, please." });
+    await ask({ type: "draft", session, text: "" });
+    await ask({ type: "draft", session, text: "Later, please." });
   } finally { release.resolve(); await first; }
   assert.deepEqual(await sent.promise, selected);
   assert.equal(application.conversationPending().draft, "Later, please.");

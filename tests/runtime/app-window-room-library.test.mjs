@@ -945,7 +945,7 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   const location = { ref: b.id, label: "After Hours" };
   const first = await open();
   const session = first.last("ready").current;
-  await first.ask({ type: "draft", session, previous: "", previousLibraryRef: null, text: draft, libraryLocation: location });
+  await first.ask({ type: "draft", session, text: draft, libraryLocation: location });
   // The previous version writes draft and queue together, even when only the queue changed.
   const oldClient = new DatabaseSync(databasePath);
   try { oldClient.prepare("UPDATE conversation_branches SET draft = ?, queued_json = ? WHERE session_id = ?")
@@ -959,18 +959,14 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   assert.match(calls[0], /Quartz Parade/u);
   assert.doesNotMatch(calls[0], /Lantern Arithmetic/u);
   assert.deepEqual(other.conversationPending(session), { draft: "", queued: ["A terminal request"] });
-  await second.ask({ type: "draft", session, previous: "", text: draft, libraryLocation: location });
+  await second.ask({ type: "draft", session, edit: 1, text: draft, libraryLocation: location });
   const namesake = { ref: a.id, label: location.label };
   other.conversationPending(session, { draft, libraryLocation: namesake });
   await second.ask({ type: "visible", visible: true });
-  assert.deepEqual(second.last("composer-draft"), { type: "composer-draft", session, pending: { draft, libraryLocation: namesake } });
-  await second.ask({ type: "draft", session, edit: 2, previous: draft, previousLibraryRef: b.id, text: "An old edit" });
-  assert.deepEqual(second.last("composer-draft"), { type: "composer-draft", session, edit: 2, accepted: false, pending: { draft, libraryLocation: namesake } });
-  assert.deepEqual(other.conversationPending(session).libraryLocation, namesake);
+  assert.deepEqual(second.last("composer-draft"), { type: "composer-draft", session, edit: 1, pending: { draft, libraryLocation: namesake } });
   const mine = draft + " Start with the second one.";
-  await second.ask({ type: "draft", session, edit: 3, previous: draft, previousLibraryRef: namesake.ref, text: mine, libraryLocation: location });
-  assert.deepEqual(second.last("composer-draft"), { type: "composer-draft", session, edit: 3, accepted: true, pending: { draft: mine, libraryLocation: location } });
-  assert.deepEqual(other.conversationPending(session), { draft: mine, libraryLocation: location, queued: ["A terminal request"] });
+  await second.ask({ type: "draft", session, edit: 2, text: mine, libraryLocation: location });
+  assert.deepEqual(other.conversationPending(session), { draft: mine, libraryLocation: location, queued: ["A terminal request"] }, "the last save wins");
   other.conversationPending(session, { draft, libraryLocation: namesake });
   const entry = other.beginConversationEntry(session, draft, b.id);
   other.finishConversationEntry(session, entry, { status: "completed", text: "Earlier queued reply" });

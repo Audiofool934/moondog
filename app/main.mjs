@@ -2,7 +2,7 @@
 // app is to its command line. The core runs in its own Node process (core-process.mjs); the
 // window draws conversations, the conversation, and what is playing. On macOS the music
 // keeps going when the window hides.
-import { app, autoUpdater as squirrel, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, nativeTheme, powerMonitor, protocol, screen, shell, utilityProcess } from "electron";
+import { app, autoUpdater as squirrel, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, nativeTheme, protocol, screen, shell, utilityProcess } from "electron";
 import electronUpdater from "electron-updater";
 import { execFile, spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -110,10 +110,6 @@ function coreEnvironment(shellPath) {
 let window = null;
 let core = null;
 let quitting = false;
-let draftConflict = false;
-let choosingDraftOnQuit = false;
-let discardDrafts = false;
-let systemShutdown = false;
 const shutdownCore = createCoreShutdown({ getCore: () => core, stopMusic: () => musicHelper?.stdin.end() });
 // What the page last said it can do; the menu greys out what would do nothing. onAir is Moondog's own
 // channel: whether it can start, and whether it is on.
@@ -403,14 +399,11 @@ function createWindow() {
   window.on("query-session-end", (event) => {
     if (!core) return;
     event.preventDefault();
-    systemShutdown = true;
     app.quit();
   });
   // Restarting into an update closes the window before the core and the music helper stop, so
   // whatever reports to the window afterwards must find none rather than a destroyed one.
-  window.webContents.on("render-process-gone", () => { draftConflict = false; });
   window.on("closed", () => {
-    draftConflict = false;
     window = null;
     clearInterval(immersed?.timer);
     immersed = null;
@@ -557,9 +550,6 @@ ipcMain.on("language", (_event, value) => {
 // A reply in progress shows in the Dock while the window is away, and keeps the hidden window
 // drawing at full speed until it ends. An idle hidden window is throttled, so its timers rest
 // while the music plays for hours; previews still play, because a window making sound is never throttled.
-ipcMain.on("draft-conflict", (event, unresolved) => {
-  if (event.sender === window?.webContents) draftConflict = unresolved === true;
-});
 ipcMain.on("busy", (_event, busy) => {
   window?.setProgressBar(busy === true ? 2 : -1, { mode: "indeterminate" });
   window?.webContents.setBackgroundThrottling(busy !== true);
@@ -715,22 +705,6 @@ nativeTheme.on("updated", () => window?.setBackgroundColor(background()));
 // saved as it ended; a core that takes too long is stopped.
 let stopping = false;
 app.on("before-quit", (event) => {
-  if (!quitting && !systemShutdown && !discardDrafts && draftConflict && core && window) {
-    event.preventDefault();
-    if (choosingDraftOnQuit) return;
-    choosingDraftOnQuit = true;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    const t = windowStrings(locale);
-    const review = command("review-draft");
-    // The safe default brings the listener back to a draft even when another conversation is open.
-    void dialog.showMessageBox(window, { type: "question", message: t("draftQuitQuestion"), detail: t("draftQuitDetail"),
-      buttons: [t("draftQuitReturn"), t("draftQuitDiscard")], defaultId: 0, cancelId: 0 }).then(({ response }) => {
-      if (response === 1) { discardDrafts = true; app.quit(); }
-      else review();
-    }, review).finally(() => { choosingDraftOnQuit = false; });
-    return;
-  }
   quitting = true;
   if (!core) { void shutdownCore(); return; }
   event.preventDefault();
@@ -739,7 +713,6 @@ app.on("before-quit", (event) => {
   void shutdownCore().then(() => app.quit(), (error) => {
     stopping = false;
     quitting = false;
-    discardDrafts = false;
     dialog.showErrorBox("Moondog could not quit", error.message);
   });
 });
@@ -753,7 +726,6 @@ app.on("second-instance", (_event, argv) => {
 app.on("activate", () => window?.show());
 app.whenReady().then(() => {
   if (!primary) return;
-  powerMonitor.on("shutdown", () => { systemShutdown = true; });
   protocol.handle("moondog-media", generatedTrack);
   // Only an installed Moondog answers moondog:// links; a development run would point them at Electron.
   if (app.isPackaged) app.setAsDefaultProtocolClient("moondog");
