@@ -400,3 +400,31 @@ test("a Latin name inside CJK text, or a band named without its article, binds t
   }
   assert.deepEqual(store.listListenerCorrections({ subjectId }).map((record) => record.label).sort(), ["Mira Vale", "The Lanterns"]);
 });
+
+test("a pointing choice matches one credited artist or a title without its edition, and a named title needs no playback", async (t) => {
+  let song = playerView("Money Trees", "Kendrick Lamar, SZA");
+  const { store, faux, runtime } = await fixture(t, { musicPreviewPlayer: { nowPlaying: () => song } });
+  const saved = (context) => {
+    assert.equal(toolResult(context).isError, false, refusal(context));
+    return fauxAssistantMessage([fauxText("Okay.")]);
+  };
+  faux.setResponses([readPlaying(),
+    choose({ subject: "artist", artist: "Kendrick Lamar", stance: "avoid", source_text: "Never play this artist again" }), saved]);
+  await runtime.prompt("Never play this artist again.");
+
+  song = playerView("Pink Moon - 2000 Remaster", "Nick Drake");
+  faux.setResponses([readPlaying(),
+    choose({ subject: "track", artist: "Nick Drake", title: "Pink Moon (Remastered)", stance: "like", source_text: "I love this song" }), saved]);
+  await runtime.prompt("I love this song.");
+
+  song = playerView("Harvest Moon", "Neil Young");
+  faux.setResponses([readPlaying(),
+    choose({ subject: "track", artist: "Nick Drake", title: "Pink Moon", stance: "avoid", source_text: "Skip this song from here on" }),
+    (context) => {
+      assert.match(refusal(context), /taste_choice_quote_unbound.*"Harvest Moon" by Neil Young/u);
+      return choose({ subject: "track", artist: "Nick Drake", title: "Pink Moon", stance: "avoid", source_text: "never play Pink Moon again" });
+    }, saved]);
+  await runtime.prompt("Skip this song from here on, and never play Pink Moon again.");
+  assert.deepEqual(store.listListenerCorrections({ subjectId }).map(row => [row.label, row.stance]).sort(),
+    [["Kendrick Lamar", "avoid"], ["Pink Moon (Remastered)", "like"], ["Pink Moon", "avoid"]]);
+});

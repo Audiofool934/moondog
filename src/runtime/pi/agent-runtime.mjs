@@ -12,7 +12,7 @@ import { SCORE_DRUM_VOICES, SCORE_LIMITS, SCORE_ROLES, SCORE_SOUNDS, SCORE_STYLE
 import { GENERATION_SECONDS } from "../../integrations/stable-audio/local-generator.mjs";
 import { avoidKey } from "../../core/listener-avoids.mjs";
 import { sessionOnlyWords } from "../../core/listening-scope.mjs";
-import { catalogNameKey, foldedWords, isCjkText, textNames, textNamesArtist } from "../../core/track-title.mjs";
+import { catalogNameKey, foldedWords, isCjkText, normalizedTrackTitle, sameCreditedArtist, textNames, textNamesArtist } from "../../core/track-title.mjs";
 
 import { projectWebResearchResult } from "../../integrations/web/web-result.mjs";
 import { spotifyErrorReason } from "../../integrations/spotify/web-api-client.mjs";
@@ -4925,11 +4925,10 @@ function pointedChoiceSubject(quote, namesArtist) {
   return track ? "track" : "artist";
 }
 
+const titleKey = title => catalogNameKey(normalizedTrackTitle(title));
 function choiceMatchesSong(choice, song) {
-  if (!song) return false;
-  const artist = song.artist_credit ?? song.artists?.join(", ");
-  return Boolean(artist && catalogNameKey(artist) === catalogNameKey(choice.artist) &&
-    (choice.subject === "artist" || catalogNameKey(song.title) === catalogNameKey(choice.title)));
+  return Boolean(song && sameCreditedArtist(choice.artist ?? "", song.artists ?? [song.artist_credit ?? ""]) &&
+    (choice.subject === "artist" || titleKey(song.title) === titleKey(choice.title)));
 }
 
 // Only the immediately preceding exchange in this conversation can supply a missing referent.
@@ -7932,14 +7931,10 @@ export class PiAgentRuntime {
     );
     this.syncedEntryId = application.latestConversationEntryId?.() ?? null;
     // The tools reach this agent's prompt state through these; a rebuilt tool set keeps them.
-    // Only the listener's explicit session words ("tonight", "for now") or the host's own
-    // listening-moment mark keep a quote out of lasting choices and memory.
-    const sessionOnlyReason = (message, quote, lasting) => {
-      const words = sessionOnlyWords(message, quote);
-      const next = `Call moondog_listening_moment for a direction in this listening session. If the listener asked for a lasting ${lasting}, pass source_text quoting only those lasting words.`;
-      if (words) return `Nothing was saved. The words ${words.map((word) => `"${word}"`).join(", ")} make this a direction for the current listening session only. ${next}`;
-      if (application.isListeningMomentQuote?.(quote)) return `Nothing was saved. These words were set as the current listening session's direction with moondog_listening_moment in this turn. ${next}`;
-      return null;
+    const sessionOnlyReason = (quote, lasting) => {
+      const words = sessionOnlyWords(this.activePromptState.listenerText, quote);
+      const why = words ? `"${words.join('", "')}" makes` : application.isListeningMomentQuote?.(quote) && "moondog_listening_moment made";
+      return why && `Nothing was saved: ${why} this for the current listening session. Use moondog_listening_moment, or quote only a lasting ${lasting}.`;
     };
     this.toolCallbacks = {
       onWebResearch: (result) => {
@@ -8115,7 +8110,7 @@ export class PiAgentRuntime {
         const prompt = this.activePromptState.listenerText;
         const quotedByUser = sourceText.length > 0 && prompt.includes(sourceText);
         const scopeQuote = quotedByUser ? sourceText : prompt;
-        const sessionOnly = sessionOnlyReason(prompt, scopeQuote, "fact");
+        const sessionOnly = sessionOnlyReason(scopeQuote, "fact");
         if (sessionOnly) throw Object.assign(new Error(sessionOnly), { code: "memory_session_only" });
         if ((!quotedByUser && parameters.source_text !== undefined) ||
             (!quotedByUser && (this.transientSpotifyContext || application.transientSpotifyContext))) {
@@ -8141,21 +8136,18 @@ export class PiAgentRuntime {
         }
         const track = parameters.subject === "track";
         if (track && !parameters.title) refuse("taste_choice_title_required", "Nothing was saved. A song choice needs its title and artist.");
-        // Moondog's own tracks have no artist, and "Moondog" is also a real composer's name. A choice is
-        // about a track Moondog made when it names one of their titles with Moondog as artist, puts such a
-        // title in place of the artist, or points at "this" while it names no song. Anything else, the
-        // real composer included, is saved as usual.
-        // Titles made in this session, and the newest ones on this Mac, which a replay may be playing.
+        // A choice is about a track Moondog made when it names one with Moondog as artist, puts one
+        // in place of the artist, or says "this" with no song. Moondog the composer saves.
         const madeTitles = new Set([...this.generatedTitles, ...(application.madeTracks?.() ?? []).map((made) => avoidKey(made.title))]);
         const madeHere = (value) => madeTitles.has(avoidKey(value ?? ""));
         const moondog = avoidKey(parameters.artist ?? "") === "moondog";
-        if (madeHere(parameters.artist) || (moondog && (track ? madeHere(parameters.title) : quoteIsDeictic(quote) && madeTitles.size > 0))) {
+        const points = quoteIsDeictic(quote);
+        if (madeHere(parameters.artist) || (moondog && (track ? madeHere(parameters.title) : points && madeTitles.size > 0))) {
           refuse("taste_choice_generated_track", "Nothing was saved. This is a track Moondog made, and choices about Moondog's own tracks are not saved yet. Say so, and offer to make another one like it.");
         }
         const namesArtist = textNamesArtist(quote, parameters.artist);
         const namesTitle = track && textNames(quote, parameters.title);
-        const points = quoteIsDeictic(quote);
-        const sessionOnly = (namesArtist || namesTitle || points) && sessionOnlyReason(this.activePromptState.listenerText, quote, "Like or Avoid");
+        const sessionOnly = (namesArtist || namesTitle || points) && sessionOnlyReason(quote, "Like or Avoid");
         if (sessionOnly) refuse("taste_choice_session_only", sessionOnly);
         if (!quoteLongEnough(quote)) {
           refuse("taste_choice_quote_too_short", "Nothing was saved. source_text must quote the listener's whole statement of the choice, not one word.");
@@ -8166,7 +8158,7 @@ export class PiAgentRuntime {
         if (names.some((name) => bare(name) === bare(quote))) {
           refuse("taste_choice_statement_required", "Nothing was saved. source_text must quote the listener's words stating the choice, not only the name.");
         }
-        const named = namesArtist && (!track || namesTitle);
+        const named = track ? namesTitle : namesArtist;
         const pointedSubject = points && !(track && named) && pointedChoiceSubject(quote, namesArtist);
         if (pointedSubject && pointedSubject !== parameters.subject) {
           refuse("taste_choice_quote_unbound", `Nothing was saved. The listener referred to the ${pointedSubject}. Keep the choice on that subject.`);
@@ -8177,9 +8169,11 @@ export class PiAgentRuntime {
           const read = messages.slice(start).findLast(message => message.role === "toolResult" && message.toolName === "moondog_listening_now");
           const now = read?.isError ? null : read?.details;
           const selected = application.profileDiscoverySeedContext?.() ?? now?.sources?.find(source => source.service === now.active)?.song;
-          if (!(points || namesTitle) || !(selected ? choiceMatchesSong(parameters, selected)
+          if (!points || !(selected ? choiceMatchesSong(parameters, selected)
             : choiceMatchesPrevious(parameters, messages.slice(0, start)))) {
-            refuse("taste_choice_quote_unbound", "Nothing was saved. Read what is playing for a pointing choice, or ask the listener to name the artist and, for a song, its title.");
+            refuse("taste_choice_quote_unbound", `Nothing was saved. ${!points ? `The quote names no ${track ? "title" : "artist"}.` : selected
+              ? `Playing: "${selected.title}" by ${selected.artist_credit ?? selected.artists?.join(", ")}. Use its title and one artist.`
+              : "Read moondog_listening_now first."} Or ask the listener.`);
           }
         }
         const value = application.recordTasteChoice({

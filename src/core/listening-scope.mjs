@@ -1,18 +1,17 @@
-// Only explicit directions for the current listen belong here. A song title, a dated fact,
-// or a recurring habit can contain the same words. Keep the original offsets for exact quotes.
+// Only explicit directions for the current listen belong here, not a title, a dated fact, a habit or
+// a taste said "now". Keep the original offsets for exact quotes.
 const QUOTED = /"[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])|《[^》\n]+》|「[^」\n]+」|『[^』\n]+』|«[^»\n]+»/gu;
 const BREAK = /[.!?;。！？；\n]+|[,，:：]+|\b(?:but|however|pero|mais|aber|and\s+(?=(?:I|remember|always|usually|never|please|no|skip|avoid|play|for now)\b))\b|(?:但是|不过|不過|可是|但|而且)/giu;
 const SOFT_BREAK = /^(?:[,，:：]+|and\s+)$/iu;
 const TIME = [
   /\b(?:for (?:right )?now|this (?:time(?: around)?|once)|(?:(?:for|during) )?(?:this|the current) (?:listening |work )?(?:session|conversation|mix|set)|for the rest of (?:this|the) session)\b/giu,
-  /\b(?:(?:for )?(?:right now|tonight|this (?:morning|afternoon|evening))|for today|while I(?:['’]m| am)? (?:work(?:ing)?|study(?:ing)?|driv(?:e|ing)))\b/giu,
+  /\b(?:(?:for )?(?:right now|tonight|this (?:morning|afternoon|evening))|while I(?:['’]m| am)? (?:work(?:ing)?|study(?:ing)?|driv(?:e|ing)))\b/giu,
   /(?:这次|這次|这回|這回|这轮|這輪|本次)(?:对话|對話)?|(?:今晚|今早|暂时|暫時|今回(?:だけ)?|今だけ|이번만|이번에는)/gu,
   /\b(?:por (?:ahora|hoy|agora|hoje)|esta (?:vez|sesión)|(?:pour|pendant) cette (?:fois|séance)|pour le moment|cette fois|für (?:heute|diese sitzung)|diesmal|per (?:ora|oggi)|questa volta)\b/giu,
 ];
-// A bare "now" or "today" scopes a request ("play something quiet today"), not a stated taste ("I like X now").
 const NOW = /\b(?:now|today)\b|今天|现在|現在/giu;
-const TASTE = /^i(?: (?:really|still|also|just|truly))?(?: (?:do not|don['’]t|really))* (?:like|love|hate|dislike|enjoy|adore|can['’]t stand)\b|^i(?:['’]m| am) (?:really )?into\b|^我(?:也|还|還|真的|很|超)?不?(?:喜欢|喜歡|爱|愛|讨厌|討厭)/iu;
-const LASTING = /\b(?:always|usually|generally|normally|forever|permanently|in general|as a rule|from (?:now|here) on|all[- ]time favou?rite|ever|never|anymore|any more|no longer|nunca|jamais|nie (?:wieder|mehr))\b|\bmai più|(?:一向|一直|平时|平時|总是|總是|永远|永遠|以后都|以後都|以后不|以後不|再也不|いつも|もう二度と|다시는|앞으로)/iu;
+const TASTE = /^i(?: do not| don['’]t)? (?:like|love)\b|^我喜[欢歡]/iu;
+const LASTING = /\b(?:always|usually|generally|normally|forever|permanently|in general|as a rule|from (?:now|here) on|all[- ]time favou?rite|ever|never|any ?more|no longer|nunca|jamais|nie (?:wieder|mehr))\b|\bmai più|(?:一向|一直|平时|平時|总是|總是|永远|永遠|以后都|以後都|以后不|以後不|再也不|いつも|もう二度と|다시는|앞으로)/iu;
 const FILLER = /^(?:(?:just|only|for|during|please|solo|seulement|nur)\s*|[只就仅僅限先是的はだけ\s()（）-])*$/iu;
 const POLITE = /^(?:(?:please|just|only|maybe|something|also|let['’]s|could you|can you|could we|can we)\s+)*/iu;
 const DIRECTION = [
@@ -36,7 +35,7 @@ function clausesFor(message) {
     const clause = masked.slice(start, end).trim();
     if (!clause) return;
     const words = [];
-    const strip = (text, limit) => text.replace(limit, (word) => { words.push(word.trim()); return ""; }).trim();
+    const strip = (text, limit) => text.replace(limit, word => (words.push(word), "")).trim();
     const fixed = TIME.reduce(strip, clause);
     const rest = strip(fixed, NOW);
     const lasting = LASTING.test(clause);
@@ -77,21 +76,13 @@ function occurrences(message, quote) {
 
 const overlaps = (a, b) => a.start < b.end && b.start < a.end;
 
-/**
- * A quote that includes a session direction cannot authorize a lasting write. Returns the
- * listener's words that scoped it ("tonight", "for now"), or null when the quote may be lasting.
- */
+/** The time words that keep a quote out of lasting writes, or null. */
 export function sessionOnlyWords(message, quote) {
   const ranges = occurrences(message, quote);
-  if (!ranges.length) return null;
   const scoped = clausesFor(message).filter((clause) => clause.scoped);
-  if (!ranges.every((range) => scoped.some((clause) => overlaps(range, clause)))) return null;
-  // A qualifier across a comma scopes its neighbour, so name the time words of the whole sentence.
-  const groups = new Set(scoped.filter((clause) => ranges.some((range) => overlaps(range, clause))).map((clause) => clause.group));
-  return [...new Set(scoped.filter((clause) => groups.has(clause.group)).flatMap((clause) => clause.words))];
+  return ranges.length && ranges.every((range) => scoped.some((clause) => overlaps(range, clause)))
+    ? scoped.flatMap(clause => clause.words) : null;
 }
-
-export const isSessionOnlyQuote = (message, quote) => sessionOnlyWords(message, quote) !== null;
 
 /** Keep only the listener's unscoped words in the copy available to memory and reflection. */
 export function listenerWordsForMemory(message, markedQuotes = []) {
