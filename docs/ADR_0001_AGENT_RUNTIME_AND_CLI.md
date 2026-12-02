@@ -187,6 +187,25 @@ They also prevent a forgotten claim from being resurrected and leave an exact-te
 
 Inferred `candidate_memory` proposals and all `candidate_music_profile` proposals advance only to candidate state.
 
+### Implemented learned practices
+
+The same bounded reflection may propose a `candidate_skill`: a reusable Moondog working procedure, not a listener fact or taste claim.
+
+The host activates one automatically only for an explicit proposal with confidence at least `0.9` whose `source_quote` appears exactly in a supplied episode.
+Inferred proposals, weak proposals, and unmatched quotes stay candidates.
+The skill row, immutable revision, evidence links, and episode promotion commit in one SQLite transaction.
+
+Active skills appear in a new agent's instructions as a bounded index of names and descriptions.
+The model loads one full practice through the read-only `moondog_skill` tool when the description applies.
+The agent has no tool that creates, edits, or archives a practice.
+The terminal exposes local inspection with `moondog skills list|show|archive|restore`.
+
+Archiving keeps the practice and its revisions in storage and blocks a later reflection from recreating the same name.
+Removing the only supporting conversation or rewinding past it archives a practice that would otherwise have no evidence.
+The practice instructions remain subordinate to current choices, evidence and privacy rules, safety, and tool permissions.
+
+The runtime, validation, and limits are recorded in [learned practices](LEARNED_PRACTICES.md).
+
 An `ignore` proposal marks transient or non-durable source episodes rejected without creating a claim.
 
 Memory status exposes pending episodes, candidate episodes, the latest reflection run, and a health state of `running`, `stale`, `degraded`, or `ready`.

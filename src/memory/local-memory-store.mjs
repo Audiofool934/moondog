@@ -58,6 +58,7 @@ const reflectionTriggers = new Set([
 const reflectionActions = new Set([
   "candidate_memory",
   "candidate_music_profile",
+  "candidate_skill",
   "ignore",
 ]);
 
@@ -209,6 +210,41 @@ const schema = `
     FOREIGN KEY (episode_id) REFERENCES episodes(episode_id)
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS learned_skills (
+    name TEXT PRIMARY KEY NOT NULL,
+    description TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+    origin TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    archived_at TEXT
+  ) STRICT;
+
+  CREATE INDEX IF NOT EXISTS learned_skills_active
+    ON learned_skills(status, name);
+
+  CREATE TABLE IF NOT EXISTS learned_skill_revisions (
+    name TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (name, revision),
+    FOREIGN KEY (name) REFERENCES learned_skills(name)
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS learned_skill_episode_refs (
+    name TEXT NOT NULL,
+    episode_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (name, episode_id),
+    FOREIGN KEY (name) REFERENCES learned_skills(name),
+    FOREIGN KEY (episode_id) REFERENCES episodes(episode_id)
+  ) STRICT;
+
   CREATE TABLE IF NOT EXISTS reflection_runs (
     run_id TEXT PRIMARY KEY NOT NULL,
     trigger_kind TEXT NOT NULL CHECK (
@@ -263,6 +299,28 @@ function cleanText(value, maximum, label) {
     .trim();
   if (!cleaned) throw new TypeError(`${label} must not be empty`);
   return Array.from(cleaned).slice(0, maximum).join("");
+}
+
+function cleanSkillName(value) {
+  const name = cleanText(value, 64, "Learned skill name");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+){0,5}$/u.test(name)) {
+    throw new TypeError("Learned skill name must be a short lowercase hyphenated identifier");
+  }
+  return name;
+}
+
+function cleanSkillInstructions(value) {
+  if (typeof value !== "string") throw new TypeError("Learned skill instructions must be text");
+  const cleaned = value
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "")
+    .replace(/[\u202a-\u202e\u2066-\u2069]/gu, "")
+    .trim();
+  if (!cleaned) throw new TypeError("Learned skill instructions must not be empty");
+  if (Array.from(cleaned).length > 6_000 || cleaned.split("\n").length > 120) {
+    throw new TypeError("Learned skill instructions exceed their bounds");
+  }
+  return cleaned;
 }
 
 export function normalizeMemoryContent(value) {
@@ -472,6 +530,37 @@ function normalizeReflectionProposal(value) {
         "Music profile proposal rationale",
       ),
       value: cleanText(value.value, 1_000, "Music profile value"),
+    };
+  }
+  if (value.action === "candidate_skill") {
+    exactKeys(
+      value,
+      [
+        "action",
+        "assertion_mode",
+        "confidence",
+        "description",
+        "episode_ids",
+        "instructions",
+        "name",
+        "rationale",
+        "source_quote",
+      ],
+      "Learned skill proposal",
+    );
+    if (!new Set(["explicit", "inferred"]).has(value.assertion_mode)) {
+      throw new TypeError("Learned skill proposal assertion mode is invalid");
+    }
+    return {
+      action: value.action,
+      assertion_mode: value.assertion_mode,
+      confidence: cleanConfidence(value.confidence),
+      description: cleanText(value.description, 240, "Learned skill description"),
+      episode_ids: cleanEpisodeIds(value.episode_ids),
+      instructions: cleanSkillInstructions(value.instructions),
+      name: cleanSkillName(value.name),
+      rationale: cleanText(value.rationale, 500, "Learned skill proposal rationale"),
+      source_quote: cleanText(value.source_quote, 2_000, "Learned skill source quote"),
     };
   }
   exactKeys(value, ["action", "episode_ids", "reason"], "Ignore proposal");
@@ -940,6 +1029,156 @@ export class LocalMemoryStore {
     };
   }
 
+  listLearnedSkills({ includeArchived = false, limit = 64 } = {}) {
+    this.#assertOpen();
+    const boundedLimit = Math.max(1, Math.min(Math.trunc(Number(limit)) || 64, 64));
+    return this.#database.prepare(`
+      SELECT name, description, origin, revision, created_at, updated_at
+      FROM learned_skills
+      WHERE status = 'active' OR ? = 1
+      ORDER BY name ASC
+      LIMIT ?
+    `).all(includeArchived ? 1 : 0, boundedLimit).map((row) => ({ ...row }));
+  }
+
+  readLearnedSkill(name, { includeArchived = false } = {}) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    const row = this.#database.prepare(`
+      SELECT * FROM learned_skills
+      WHERE name = ? AND (status = 'active' OR ? = 1)
+    `).get(cleanedName, includeArchived ? 1 : 0);
+    if (!row) throw new Error(`Learned skill not found: ${cleanedName}`);
+    const evidence = this.#database.prepare(`
+      SELECT episode_id FROM learned_skill_episode_refs
+      WHERE name = ? ORDER BY episode_id ASC
+    `).all(cleanedName).map((entry) => entry.episode_id);
+    return {
+      name: row.name,
+      description: row.description,
+      instructions: row.instructions,
+      status: row.status,
+      origin: row.origin,
+      revision: row.revision,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      archived_at: row.archived_at,
+      evidence_episode_ids: evidence,
+    };
+  }
+
+  readLearnedSkillRevision(name, revision) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new TypeError("Learned skill revision is invalid");
+    }
+    const row = this.#database.prepare(`
+      SELECT name, revision, description, instructions, origin, created_at
+      FROM learned_skill_revisions WHERE name = ? AND revision = ?
+    `).get(cleanedName, revision);
+    if (!row) throw new Error(`Learned skill revision not found: ${cleanedName}@${revision}`);
+    return { ...row };
+  }
+
+  archiveLearnedSkill(name) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    const archivedAt = isoTimestamp(this.#clock);
+    const result = this.#database.prepare(`
+      UPDATE learned_skills
+      SET status = 'archived', archived_at = ?, updated_at = ?
+      WHERE name = ? AND status = 'active'
+    `).run(archivedAt, archivedAt, cleanedName);
+    if (result.changes !== 1) {
+      const archived = this.#database.prepare(
+        "SELECT status FROM learned_skills WHERE name = ?",
+      ).get(cleanedName);
+      if (archived?.status !== "archived") throw new Error(`Learned skill not found: ${cleanedName}`);
+    }
+    return this.readLearnedSkill(cleanedName, { includeArchived: true });
+  }
+
+  restoreLearnedSkill(name) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    const restoredAt = isoTimestamp(this.#clock);
+    const result = this.#database.prepare(`
+      UPDATE learned_skills
+      SET status = 'active', archived_at = NULL, updated_at = ?
+      WHERE name = ? AND status = 'archived'
+    `).run(restoredAt, cleanedName);
+    if (result.changes !== 1) {
+      const current = this.#database.prepare(
+        "SELECT status FROM learned_skills WHERE name = ?",
+      ).get(cleanedName);
+      if (current?.status !== "active") throw new Error(`Learned skill not found: ${cleanedName}`);
+    }
+    return this.readLearnedSkill(cleanedName);
+  }
+
+  #applyReflectionSkillProposal(proposal, timestamp) {
+    const timeBoundedEvidence = this.#database
+      .prepare(`
+        SELECT episode_id FROM episodes
+        WHERE episode_id IN (${proposal.episode_ids.map(() => "?").join(", ")})
+          AND expires_at IS NOT NULL LIMIT 1
+      `)
+      .get(...proposal.episode_ids);
+    if (timeBoundedEvidence) return { blocked: true, reason: "expiry" };
+    if (Array.from(proposal.source_quote).length < 4) {
+      return { blocked: true, reason: "source_quote" };
+    }
+    const exactQuote = this.#database
+      .prepare(`
+        SELECT episode_id FROM episodes
+        WHERE episode_id IN (${proposal.episode_ids.map(() => "?").join(", ")})
+          AND instr(summary, ?) > 0 LIMIT 1
+      `)
+      .get(...proposal.episode_ids, proposal.source_quote);
+    if (!exactQuote) return { blocked: true, reason: "source_quote" };
+
+    const existing = this.#database
+      .prepare("SELECT * FROM learned_skills WHERE name = ?")
+      .get(proposal.name);
+    if (existing?.status === "archived") return { blocked: true, reason: "archived" };
+    const created = !existing;
+    const changed = created || existing.description !== proposal.description ||
+      existing.instructions !== proposal.instructions;
+    const revision = created ? 1 : changed ? existing.revision + 1 : existing.revision;
+    if (created) {
+      this.#database.prepare(`
+        INSERT INTO learned_skills(
+          name, description, instructions, status, origin, revision, created_at, updated_at
+        ) VALUES (?, ?, ?, 'active', 'memory_agent_explicit', 1, ?, ?)
+      `).run(proposal.name, proposal.description, proposal.instructions, timestamp, timestamp);
+    } else if (changed) {
+      this.#database.prepare(`
+        UPDATE learned_skills
+        SET description = ?, instructions = ?, revision = ?, updated_at = ?
+        WHERE name = ? AND status = 'active'
+      `).run(proposal.description, proposal.instructions, revision, timestamp, proposal.name);
+    }
+    if (changed) {
+      this.#database.prepare(`
+        INSERT INTO learned_skill_revisions(
+          name, revision, description, instructions, origin, created_at
+        ) VALUES (?, ?, ?, ?, 'memory_agent_explicit', ?)
+      `).run(proposal.name, revision, proposal.description, proposal.instructions, timestamp);
+    }
+    const link = this.#database.prepare(`
+      INSERT OR IGNORE INTO learned_skill_episode_refs(name, episode_id, created_at)
+      VALUES (?, ?, ?)
+    `);
+    for (const episodeId of proposal.episode_ids) link.run(proposal.name, episodeId, timestamp);
+    return {
+      blocked: false,
+      created,
+      changed,
+      skill: this.readLearnedSkill(proposal.name),
+    };
+  }
+
   startSession({ routeKey = "local:main" } = {}) {
     this.#assertOpen();
     const sessionId = randomUUID();
@@ -1143,6 +1382,30 @@ export class LocalMemoryStore {
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
+  #archiveSkillsWithoutRemainingEvidence(episodePredicate, values, timestamp) {
+    const episodeSet = `SELECT episode_id FROM episodes WHERE ${episodePredicate}`;
+    const affected = this.#database.prepare(`
+      SELECT DISTINCT name FROM learned_skill_episode_refs
+      WHERE episode_id IN (${episodeSet})
+    `).all(...values);
+    const remains = this.#database.prepare(`
+      SELECT 1 FROM learned_skill_episode_refs
+      WHERE name = ? AND episode_id NOT IN (${episodeSet})
+      LIMIT 1
+    `);
+    for (const { name } of affected) {
+      if (remains.get(name, ...values)) continue;
+      this.#database.prepare(`
+        UPDATE learned_skills
+        SET status = 'archived', archived_at = ?, updated_at = ?
+        WHERE name = ? AND status = 'active'
+      `).run(timestamp, timestamp, name);
+    }
+    this.#database.prepare(`
+      DELETE FROM learned_skill_episode_refs WHERE episode_id IN (${episodeSet})
+    `).run(...values);
+  }
+
   // Removes one conversation and its transcript but keeps durable memories, so a
   // preference stated in it still holds. Its branches stay, re-parented and re-rooted.
   deleteConversation(sessionId, { routeKey = "local:main" } = {}) {
@@ -1164,6 +1427,11 @@ export class LocalMemoryStore {
       if (heir) run("UPDATE conversation_branches SET root_session_id = ? WHERE root_session_id = ? AND session_id != ?", heir, id, id);
       // Dialogue episodes hold the raw user text. With no session they would be recalled
       // in every conversation, so they go; explicit memories and retractions stay.
+      this.#archiveSkillsWithoutRemainingEvidence(
+        "session_id = ? AND kind = 'dialogue'",
+        [id],
+        isoTimestamp(this.#clock),
+      );
       run(`DELETE FROM claim_episode_refs WHERE episode_id IN
         (SELECT episode_id FROM episodes WHERE session_id = ? AND kind = 'dialogue')`, id);
       run("DELETE FROM episodes WHERE session_id = ? AND kind = 'dialogue'", id);
@@ -1499,6 +1767,11 @@ export class LocalMemoryStore {
       if (first !== null) {
         const replaced = "SELECT turn_id FROM turns WHERE session_id = ? AND role = 'user' AND position >= ?";
         const dialogue = `SELECT episode_id FROM episodes WHERE kind = 'dialogue' AND source_kind = 'turn' AND source_id IN (${replaced})`;
+        this.#archiveSkillsWithoutRemainingEvidence(
+          `kind = 'dialogue' AND source_kind = 'turn' AND source_id IN (${replaced})`,
+          [sessionId, first],
+          isoTimestamp(this.#clock),
+        );
         this.#database.prepare(`DELETE FROM claim_episode_refs WHERE episode_id IN (${dialogue})`).run(sessionId, first);
         this.#database.prepare(`DELETE FROM episodes WHERE episode_id IN (${dialogue})`).run(sessionId, first);
         this.#database.prepare("DELETE FROM turns WHERE session_id = ? AND position >= ?").run(sessionId, first);
@@ -1778,6 +2051,10 @@ export class LocalMemoryStore {
         lease_token: leaseToken,
         episodes: episodes.map(reflectionEpisode),
         active_memories: this.listMemories({ limit: 12 }),
+        active_skills: this.listLearnedSkills({ limit: 24 }).map((skill) => ({
+          name: skill.name,
+          description: skill.description,
+        })),
       };
     } catch (error) {
       this.#database.exec("ROLLBACK");
@@ -1812,10 +2089,13 @@ export class LocalMemoryStore {
       episodeIds,
     );
     const completedAt = isoTimestamp(this.#clock);
+    const learnedSkills = [];
     const counts = {
       proposals: normalizedProposals.length,
       promoted_memories: 0,
       created_memories: 0,
+      promoted_skills: 0,
+      created_skills: 0,
       candidate_episodes: 0,
       ignored_episodes: 0,
     };
@@ -1857,6 +2137,21 @@ export class LocalMemoryStore {
         if (proposal.action === "ignore") {
           nextState = "rejected";
           counts.ignored_episodes += proposal.episode_ids.length;
+        } else if (
+          proposal.action === "candidate_skill" &&
+          proposal.assertion_mode === "explicit" &&
+          proposal.confidence >= 0.9
+        ) {
+          const learned = this.#applyReflectionSkillProposal(proposal, completedAt);
+          if (learned.blocked) {
+            nextState = "candidate";
+            counts.candidate_episodes += proposal.episode_ids.length;
+          } else {
+            nextState = "promoted";
+            counts.promoted_skills += 1;
+            if (learned.created) counts.created_skills += 1;
+            learnedSkills.push(learned.skill);
+          }
         } else if (
           proposal.action === "candidate_memory" &&
           proposal.assertion_mode === "explicit" &&
@@ -1912,6 +2207,7 @@ export class LocalMemoryStore {
         run_id: cleanedRunId,
         counts,
         proposals: normalizedProposals,
+        learned_skills: learnedSkills,
       };
     } catch (error) {
       this.#database.exec("ROLLBACK");

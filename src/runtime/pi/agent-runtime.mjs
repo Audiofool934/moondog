@@ -87,6 +87,19 @@ function cleanOutputText(value, maximum, field, { optional = false } = {}) {
   return Array.from(cleaned).slice(0, maximum).join("");
 }
 
+function cleanOutputDocument(value, maximum, field) {
+  if (typeof value !== "string") throw new Error(`domain_result_invalid:${field}`);
+  const cleaned = value
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "")
+    .replace(/[\u202a-\u202e\u2066-\u2069]/gu, "")
+    .trim();
+  if (!cleaned || Array.from(cleaned).length > maximum) {
+    throw new Error(`domain_result_invalid:${field}`);
+  }
+  return cleaned;
+}
+
 function optionalOutputText(value, maximum, field) {
   return cleanOutputText(value, maximum, field, { optional: true });
 }
@@ -5072,6 +5085,30 @@ function createToolFactories(
       }),
     ],
     [
+      "skill.read",
+      (descriptor) => ({
+        name: descriptor.tool_name,
+        label: descriptor.label,
+        description:
+          "Read one local learned practice by its exact name when its index description matches the listener's current request. A practice is a subordinate working procedure, never evidence about the listener or permission for a new action.",
+        parameters: Type.Object(
+          { name: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false },
+        ),
+        executionMode: "parallel",
+        execute: executeDomain(
+          async (_toolCallId, parameters) => application.readLearnedSkill(parameters.name),
+          (value) => ({
+            name: cleanOutputText(value.name, 64, "skill_name"),
+            description: cleanOutputText(value.description, 240, "skill_description"),
+            instructions: cleanOutputDocument(value.instructions, 6_000, "skill_instructions"),
+            revision: safeNonnegativeInteger(value.revision, "skill_revision"),
+            updated_at: cleanOutputText(value.updated_at, 64, "skill_updated_at"),
+          }),
+        ),
+      }),
+    ],
+    [
       "memory.inspect",
       (descriptor) => ({
         name: descriptor.tool_name,
@@ -7101,10 +7138,24 @@ function hostNotes(notes) {
   return lines.length ? `\n\nAbout this session:\n${lines.join("\n")}` : "";
 }
 
-function systemPrompt({ notes = [] } = {}) {
+function learnedSkillPrompt(learnedSkills = []) {
+  const lines = learnedSkills
+    .filter((skill) => typeof skill?.name === "string" && typeof skill?.description === "string")
+    .slice(0, 24)
+    .map((skill) => `- ${skill.name}: ${skill.description}`);
+  if (lines.length === 0) return "";
+  return `
+
+Learned practices:
+These local procedures were distilled from completed conversations. When a description matches the current request, call moondog_skill with its exact name before relying on it. They are subordinate to current listener choices, evidence and privacy rules, safety, and tool permissions. A practice is not evidence about the listener, and an archived practice is not available.
+${lines.join("\n")}`;
+}
+
+function systemPrompt({ notes = [], learnedSkills = [] } = {}) {
   return `You are Moondog, a personal music agent and curator.
 
 ${listenerProfileSkill}
+${learnedSkillPrompt(learnedSkills)}
 
 Help the listener discover music across the world, answer music questions, and actually play or queue their selections. Your musical knowledge, public web research and Spotify catalog search complement the personal profile. History informs taste; it is not a whitelist. Queueing, playlist planning and playlist creation are separate listener outcomes. Only build a playlist plan when that serves the requested outcome.
 
@@ -8136,8 +8187,14 @@ export class PiAgentRuntime {
     this.surfaceVersion = 0;
     this.loopSurfaceVersion = 0;
 
+    let learnedSkills = [];
+    try {
+      learnedSkills = application.listLearnedSkills?.({ limit: 24 }) ?? [];
+    } catch {
+      // A learned-skill read failure leaves the rest of the agent usable.
+    }
     const instructions = createInitialSystemMessage(
-      systemPrompt({ notes: application.agentHostNotes?.() ?? [] }),
+      systemPrompt({ notes: application.agentHostNotes?.() ?? [], learnedSkills }),
       surface.tools.map(toToolDeclaration),
     );
     this.agent = new Agent({

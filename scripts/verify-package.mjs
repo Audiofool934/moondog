@@ -37,8 +37,9 @@ const maximumPackedBytes = 2_600_000;
 // adds one entry and about 2 KB. Web search through DeepSeek and Brave adds
 // four entries and about 33 KB. The desktop window's model settings and
 // playback preference add two entries and about 27 KB. The terminal's first
-// run page adds one entry and about 7 KB.
-const maximumUnpackedBytes = 5_230_000;
+// run page adds one entry and about 7 KB. Learned practices add about 20 KB across
+// the memory store, reflection worker, agent runtime and CLI (2026-12-02).
+const maximumUnpackedBytes = 5_300_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

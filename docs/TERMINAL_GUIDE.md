@@ -1562,6 +1562,31 @@ No launchd job is installed, so nothing reflects while the room is closed.
 
 Manual behavior should be evaluated first, and a future scheduler should invoke this same one-shot command rather than introduce a second worker path.
 
+### Learned practices
+
+The same reflection can distill a repeatable working procedure from the listener's own words.
+A practice is different from memory and taste: it tells Moondog how to handle a kind of request, not what the listener likes or who they are.
+
+The host activates a practice only when it is explicit, has confidence of at least `0.9`, and quotes the listener's words exactly from a supplied episode.
+An inferred proposal, a low-confidence proposal, or a quote that does not match stays a reviewable candidate.
+Each revision is kept, and an archived name is not recreated by a later reflection.
+
+A new agent sees an index of active names and descriptions, at most 24.
+The full instructions load only when the agent calls `moondog_skill` for one name.
+A practice is subordinate to current listener choices, evidence and privacy rules, safety, and tool permissions.
+It cannot grant a capability or change Moondog's source, tools, or permissions.
+
+```bash
+moondog skills list
+moondog skills show <name>
+moondog skills archive <name>
+moondog skills restore <name>
+```
+
+Deleting or rewinding the only conversation that supports a practice archives it automatically.
+The active count appears in memory status.
+See [learned practices](LEARNED_PRACTICES.md) for the transaction, revision, and validation rules.
+
 The current slice still has no embedding index, continuously running dreaming process, revision-aware `TasteEvent` promotion, or playlist-draft persistence.
 
 With a valid local projection, A1 exposes bounded tools for profile summary with fixed-quarter Listening Seasons, profile evidence explanation, private-library search, private-history rediscovery, long-gap historical returns, Spotify Extended History played-back-to-back sequences, a chronological Listening Time Machine, and pure in-memory playlist planning.

@@ -859,6 +859,7 @@ export default {
   "Check your music sources": "检查你的音乐来源",
   "Check your profile": "检查你的资料",
   "Check what I remember": "查看我记住的内容",
+  "Read a learned practice": '阅读一条学会的做法',
   "Check what I can do": "查看我能做什么",
   "Check the model connection": "检查模型连接",
   "Search your music library": "搜索你的音乐曲库",

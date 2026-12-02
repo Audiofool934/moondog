@@ -44,6 +44,8 @@ The product should feel useful before a model or music-service connection is req
   The [listening loop](LISTENING_LOOP.md) records the design and its limits.
 - [x] Save the full report or a short recap card as a private page that works offline, with `/taste report`, `moondog taste --html`, or `moondog taste --card`.
 - [x] Talk with an agent through Pi, with bounded profile, evidence, library, and playlist tools, memory kept apart from profile evidence, and `/web` research through DeepSeek, Brave Search, or the Codex CLI.
+- [x] Learn explicit working practices from finished conversations: exact-quote gated, evidence-linked, revisioned, inspectable, archivable, and loaded on demand in later conversations.
+  The [learned practices](LEARNED_PRACTICES.md) note records the transaction, limits, and controls.
 - [x] Play, queue, and build private Spotify playlists after explicit authorization, and edit an existing playlist only after a preview and a later confirmation.
   Without Spotify, play Apple Music, as 30-second previews in the terminal and whole songs through MusicKit in the desktop app, or NetEase Music through `ncm-cli`.
 - [x] Answer an artist's latest released single from public catalogs without a model, with deterministic identity recovery.

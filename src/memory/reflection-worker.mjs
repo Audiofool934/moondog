@@ -69,6 +69,7 @@ export async function runMemoryReflection({
     const reflected = await runtime.reflect({
       episodes: run.episodes,
       activeMemories: run.active_memories,
+      activeSkills: run.active_skills ?? [],
     });
     return application.completeMemoryReflection({
       runId: run.run_id,

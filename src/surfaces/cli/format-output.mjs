@@ -367,6 +367,9 @@ function formatReflectionProposal(proposal) {
   if (proposal.action === "candidate_music_profile") {
     return `- [music-profile/${proposal.direction}/${proposal.confidence}] ${proposal.dimension}: ${proposal.value}\n  Evidence: ${evidence}\n  Why: ${proposal.rationale}`;
   }
+  if (proposal.action === "candidate_skill") {
+    return `- [learned-skill/${proposal.assertion_mode}/${proposal.confidence}] ${proposal.name}: ${proposal.description}\n  Evidence: ${evidence}\n  Why: ${proposal.rationale}`;
+  }
   return `- [ignore] ${proposal.reason}\n  Episodes: ${evidence}`;
 }
 
@@ -386,6 +389,8 @@ export function formatMemoryReflection(value) {
     `- Proposals: ${counts.proposals ?? value.proposals?.length ?? 0}`,
     `- ${dryRun ? "Would promote durable memories" : "Durable memories promoted"}: ${counts.promoted_memories ?? 0}`,
     `- ${dryRun ? "Would create durable memories" : "New durable memories"}: ${counts.created_memories ?? 0}`,
+    `- ${dryRun ? "Would promote learned practices" : "Learned practices promoted"}: ${counts.promoted_skills ?? 0}`,
+    `- ${dryRun ? "Would create learned practices" : "New learned practices"}: ${counts.created_skills ?? 0}`,
     `- ${dryRun ? "Would become candidate episodes" : "Candidate episodes"}: ${counts.candidate_episodes ?? 0}`,
     `- ${dryRun ? "Would ignore episodes" : "Ignored episodes"}: ${counts.ignored_episodes ?? 0}`,
   ];
@@ -397,6 +402,32 @@ export function formatMemoryReflection(value) {
       ...value.proposals.map(formatReflectionProposal),
     );
   }
+  return lines.join("\n");
+}
+
+export function formatLearnedSkills(skills) {
+  if (skills.length === 0) return "No learned practices yet.";
+  return [
+    "# Learned practices",
+    "",
+    ...skills.map((skill) =>
+      `- ${skill.name} (revision ${skill.revision}): ${safeInlineText(skill.description)}`),
+  ].join("\n");
+}
+
+export function formatLearnedSkill(skill) {
+  const lines = [
+    `# ${skill.name}`,
+    "",
+    safeInlineText(skill.description),
+    "",
+    `- Revision: ${skill.revision}`,
+    `- Origin: ${skill.origin}`,
+    `- Updated: ${skill.updated_at}`,
+    `- Evidence episodes: ${skill.evidence_episode_ids.length}`,
+  ];
+  if (skill.status === "archived") lines.push(`- Archived: ${skill.archived_at}`);
+  lines.push("", "## Instructions", "", sanitizeTerminalText(skill.instructions));
   return lines.join("\n");
 }
 

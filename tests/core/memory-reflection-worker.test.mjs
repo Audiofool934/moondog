@@ -22,6 +22,59 @@ async function withApplication(callback) {
   }
 }
 
+test("memory worker shows active practices to the reflection agent and commits a new explicit one", async () => {
+  await withApplication(async (application) => {
+    const seed = application.memoryStore.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: For evening requests, name one quiet song before the others.",
+    });
+    const seedRun = application.beginMemoryReflection({ provider: "faux", model: "faux-1" });
+    application.completeMemoryReflection({
+      runId: seedRun.run_id, leaseToken: seedRun.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.95,
+        description: "Use for open evening music requests.",
+        episode_ids: [seed.episode_id],
+        instructions: "Name one quiet song first, then the rest.",
+        name: "evening-first-pick", rationale: "The listener stated the order.",
+        source_quote: "For evening requests, name one quiet song before the others.",
+      }],
+    });
+    const episode = application.memoryStore.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: When I study, keep vocals out of the first three tracks.",
+    });
+    const runtimeFactory = async () => ({
+      publicStatus: () => ({ state: "configured", provider: "faux", model: "faux-1" }),
+      async reflect({ activeSkills }) {
+        assert.deepEqual(activeSkills, [{
+          name: "evening-first-pick",
+          description: "Use for open evening music requests.",
+        }]);
+        return {
+          proposals: [{
+            action: "candidate_skill", assertion_mode: "explicit", confidence: 0.96,
+            description: "Use when the listener asks for study music.",
+            episode_ids: [episode.episode_id],
+            instructions: "Keep vocals out of the first three candidate tracks.",
+            name: "study-first-three-instrumental", rationale: "The listener stated the rule.",
+            source_quote: "When I study, keep vocals out of the first three tracks.",
+          }],
+        };
+      },
+    });
+
+    const result = await runMemoryReflection({ application, runtimeFactory });
+
+    assert.equal(result.state, "completed");
+    assert.equal(result.counts.promoted_skills, 1);
+    assert.deepEqual(
+      application.listLearnedSkills().map((skill) => skill.name),
+      ["evening-first-pick", "study-first-three-instrumental"],
+    );
+  });
+});
+
 test("memory worker skips runtime creation when there is no work", async () => {
   await withApplication(async (application) => {
     let runtimeCreated = false;

@@ -859,6 +859,7 @@ export default {
   "Check your music sources": "音楽ソースを確認",
   "Check your profile": "プロフィールを確認",
   "Check what I remember": "覚えていることを確認",
+  "Read a learned practice": '学んだやり方を読む',
   "Check what I can do": "できることを確認",
   "Check the model connection": "モデルの接続を確認",
   "Search your music library": "音楽ライブラリを検索",

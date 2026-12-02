@@ -72,6 +72,36 @@ test("dedicated Pi Memory Agent captures one exact structured submission", async
   assert.equal(runtime.publicStatus().adapter, "pi_memory_agent");
 });
 
+test("dedicated Pi Memory Agent can propose an evidence-backed learned skill", async () => {
+  const { faux, runtime } = fixture();
+  const proposal = {
+    action: "candidate_skill",
+    assertion_mode: "explicit",
+    confidence: 0.95,
+    description: "Use when the listener asks for focus music without naming tracks.",
+    episode_ids: ["episode-1"],
+    instructions: "Start with instrumental candidates.\nOffer three tracks before broadening the search.",
+    name: "focus-music-open-request",
+    rationale: "The listener directly stated a reusable sequence.",
+    source_quote: "The user says they prefer concise answers.",
+  };
+  faux.setResponses([
+    fauxAssistantMessage(
+      [fauxToolCall("moondog_submit_memory_reflection", { proposals: [proposal] })],
+      { stopReason: "toolUse" },
+    ),
+  ]);
+
+  const result = await runtime.reflect({
+    episodes: [episode()],
+    activeSkills: [{ name: "existing-practice", description: "Use for an existing case." }],
+  });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.proposals, [proposal]);
+  assert.equal(faux.state.callCount, 1);
+});
+
 test("dedicated Pi Memory Agent fails closed on prose or wrong coverage", async () => {
   const prose = fixture();
   prose.faux.setResponses([

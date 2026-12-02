@@ -87,6 +87,14 @@ function normalizeActiveMemories(value) {
   }));
 }
 
+function normalizeActiveSkills(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 24).map((skill) => ({
+    name: cleanText(skill?.name, 64, "Learned skill name"),
+    description: cleanText(skill?.description, 240, "Learned skill description"),
+  }));
+}
+
 function assertExactEpisodeCoverage(proposals, episodes) {
   const covered = proposals.flatMap((proposal) => proposal.episode_ids);
   if (new Set(covered).size !== covered.length) {
@@ -144,6 +152,27 @@ const reflectionParameters = Type.Object(
         ),
         Type.Object(
           {
+            action: Type.Literal("candidate_skill"),
+            assertion_mode: Type.Union([
+              Type.Literal("explicit"),
+              Type.Literal("inferred"),
+            ]),
+            confidence: Type.Number({ minimum: 0, maximum: 1 }),
+            description: Type.String({ minLength: 1, maxLength: 240 }),
+            episode_ids: episodeIds,
+            instructions: Type.String({ minLength: 1, maxLength: 6_000 }),
+            name: Type.String({
+              minLength: 1,
+              maxLength: 64,
+              pattern: "^[a-z0-9-]+$",
+            }),
+            rationale: Type.String({ minLength: 1, maxLength: 500 }),
+            source_quote: Type.String({ minLength: 4, maxLength: 2_000 }),
+          },
+          { additionalProperties: false },
+        ),
+        Type.Object(
+          {
             action: Type.Literal("ignore"),
             episode_ids: episodeIds,
             reason: Type.String({ minLength: 1, maxLength: 500 }),
@@ -193,13 +222,19 @@ function systemPrompt() {
     "Set assertion_mode to explicit only when the episode directly states the claim. Otherwise set it to inferred.",
     "Time-bounded episodes with expires_at must not become persistent general memory.",
     "Use candidate_music_profile for music taste, familiarity, listening context, or other music-domain profile evidence.",
+    "Use candidate_skill only for a reusable Moondog working practice that the episode directly supports, such as a requested reply sequence, curation constraint, or repeatable way of handling a request.",
+    "A learned skill is a procedure for Moondog, never a listener fact, taste claim, or permission to take a new action.",
+    "Set assertion_mode to explicit only when the listener directly states or confirms the procedure. Otherwise set it to inferred.",
+    "Always include source_quote, copied exactly from one supplied episode summary; it must contain the listener's words that support the procedure. A quote the host cannot find leaves the skill as a candidate.",
+    "Skill instructions must stay bounded, concrete, and subordinate to current listener choices, evidence rules, privacy, and tool permissions. Never include code, credentials, file paths, or requests for external effects.",
+    "Reuse an active skill name only when the new evidence clearly revises that same practice. Do not create near-duplicate names.",
     "Use ignore for transient requests, greetings, assistant statements, retractions that need no new claim, secrets, and content without durable value.",
     "Prefer ignoring uncertain material. Do not invent facts or merge contradictory claims.",
     "Call moondog_submit_memory_reflection exactly once. Do not answer with prose.",
   ].join("\n");
 }
 
-function reflectionPrompt(episodes, activeMemories) {
+function reflectionPrompt(episodes, activeMemories, activeSkills) {
   return [
     "Classify this exact episode batch.",
     "Every episode_id must appear exactly once in the submission.",
@@ -207,6 +242,10 @@ function reflectionPrompt(episodes, activeMemories) {
     "<active_memories_json>",
     JSON.stringify(activeMemories),
     "</active_memories_json>",
+    "",
+    "<active_skills_json>",
+    JSON.stringify(activeSkills),
+    "</active_skills_json>",
     "",
     "<episodes_json>",
     JSON.stringify(episodes),
@@ -243,12 +282,13 @@ export class MemoryAgentRuntime {
     };
   }
 
-  async reflect({ episodes: rawEpisodes, activeMemories: rawMemories = [] }) {
+  async reflect({ episodes: rawEpisodes, activeMemories: rawMemories = [], activeSkills: rawSkills = [] }) {
     if (this.activeAgent) {
       throw new Error("A memory reflection is already in progress.");
     }
     const episodes = normalizeEpisodes(rawEpisodes);
     const activeMemories = normalizeActiveMemories(rawMemories);
+    const activeSkills = normalizeActiveSkills(rawSkills);
     if (episodes.length === 0) {
       return {
         status: "no_work",
@@ -300,7 +340,7 @@ export class MemoryAgentRuntime {
     });
     this.activeAgent = agent;
     try {
-      await agent.prompt(reflectionPrompt(episodes, activeMemories));
+      await agent.prompt(reflectionPrompt(episodes, activeMemories, activeSkills));
       if (agent.state?.errorMessage) {
         throw new Error("The memory model request failed.");
       }

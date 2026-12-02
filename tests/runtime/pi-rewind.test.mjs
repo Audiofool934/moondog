@@ -45,6 +45,34 @@ async function fixture(t, { persistent = true, spotify = false, delayedWrite = f
   };
 }
 
+test('rewinding away the only instruction behind a learned practice archives it', async t => {
+  const f = await fixture(t);
+  const instruction = 'When I ask for a long drive, keep the first update under two sentences.';
+  await f.say(instruction, 'Understood.');
+  const run = f.store.beginReflection({ provider: 'faux', model: 'faux-1' });
+  f.store.completeReflection({
+    runId: run.run_id, leaseToken: run.lease_token,
+    proposals: [{
+      action: 'candidate_skill', assertion_mode: 'explicit', confidence: 0.97,
+      description: 'Use for long-drive requests.',
+      episode_ids: [run.episodes[0].episode_id],
+      instructions: 'Keep the first update under two sentences.',
+      name: 'long-drive-brief-first-update', rationale: 'The listener stated the limit.',
+      source_quote: instruction,
+    }],
+  });
+  assert.equal(f.application.listLearnedSkills().length, 1);
+
+  const entry = f.application.conversationEntries()[0];
+  await f.runtime.rewindTo(entry.entry_id);
+
+  assert.deepEqual(f.application.listLearnedSkills(), []);
+  assert.equal(
+    f.store.readLearnedSkill('long-drive-brief-first-update', { includeArchived: true }).status,
+    'archived',
+  );
+});
+
 for (const persistent of [true, false]) {
   test(`rewind edits in place, and a branch keeps the original: persistent=${persistent}`, async t => {
     const f = await fixture(t, { persistent });

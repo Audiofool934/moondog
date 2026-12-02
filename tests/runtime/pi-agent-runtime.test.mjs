@@ -669,6 +669,52 @@ function toolResults(context, toolName) {
     .map((message) => JSON.parse(message.content[0].text));
 }
 
+test("a learned skill appears in the agent index, and its full instructions load only when read", async () => {
+  await withPersistentApplication(async (application) => {
+    const episode = application.memoryStore.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: When I ask for focus music, start instrumentally and offer three tracks.",
+    });
+    const run = application.memoryStore.beginReflection({ provider: "faux", model: "faux-1" });
+    application.memoryStore.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.96,
+        description: "Use when the listener asks for focus music without naming tracks.",
+        episode_ids: [episode.episode_id],
+        instructions: "Start with instrumental candidates.\nOffer three tracks before broadening the search.",
+        name: "focus-music-open-request", rationale: "The listener directly stated the sequence.",
+        source_quote: "When I ask for focus music, start instrumentally and offer three tracks.",
+      }],
+    });
+    const { faux, runtime } = configuredRuntime(application);
+    faux.setResponses([
+      (context) => {
+        const initial = JSON.stringify(context.messages[0]);
+        assert.match(initial, /focus-music-open-request/u);
+        assert.match(initial, /Use when the listener asks for focus music/u);
+        assert.doesNotMatch(initial, /Offer three tracks before broadening/u);
+        return fauxAssistantMessage(
+          [fauxToolCall("moondog_skill", { name: "focus-music-open-request" })],
+          { stopReason: "toolUse" },
+        );
+      },
+      (context) => {
+        const [skill] = toolResults(context, "moondog_skill");
+        assert.equal(skill.name, "focus-music-open-request");
+        assert.equal(skill.instructions, "Start with instrumental candidates.\nOffer three tracks before broadening the search.");
+        assert.equal(skill.revision, 1);
+        return fauxAssistantMessage([fauxText("I used the learned focus-music sequence.")]);
+      },
+    ]);
+
+    const result = await runtime.prompt("I want focus music for the next hour.");
+
+    assert.equal(result.text, "I used the learned focus-music sequence.");
+    assert.equal(faux.state.callCount, 2);
+  });
+});
+
 test("Pi adapter executes a trusted read-only diagnostic tool", async () => {
   const faux = fauxProvider();
   const models = createModels();

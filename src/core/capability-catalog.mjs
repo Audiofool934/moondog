@@ -68,6 +68,17 @@ const catalog = [
     },
   },
   {
+    id: "skill.read",
+    version: "1",
+    state: "enabled",
+    effect: "read_local",
+    description: "Read one local learned practice by name when its index description matches the current request.",
+    agent_tool: {
+      name: "moondog_skill",
+      label: N_("Read a learned practice"),
+    },
+  },
+  {
     id: "capability.status",
     version: "1",
     state: "enabled",

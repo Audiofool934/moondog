@@ -21,6 +21,8 @@ import { watchRuntimeSettings, writePiRuntimeSelection } from "../src/runtime/pi
 import {
   formatLocalResult,
   formatDemoResult,
+  formatLearnedSkill,
+  formatLearnedSkills,
   formatMemoryReflection,
   helpText,
   sanitizeTerminalText,
@@ -832,6 +834,36 @@ async function main() {
     process.stdout.write(
       `${options.json ? JSON.stringify(value, null, 2) : formatDemoResult(value)}\n`,
     );
+    return;
+  }
+
+  if (options.command === "skills") {
+    const [action, name, ...extra] = options.rest;
+    if (!["list", "show", "archive", "restore"].includes(action) ||
+        (action === "list" && (name !== undefined || options.dryRun || options.offline)) ||
+        (action !== "list" && (typeof name !== "string" || name.length === 0 || extra.length > 0 ||
+          options.dryRun || options.offline))) {
+      throw new Error("Usage: moondog skills <list|show <name>|archive <name>|restore <name>> [--json].");
+    }
+    const memoryStore = await openLocalMemoryStore();
+    try {
+      let value;
+      if (action === "list") {
+        value = memoryStore.listLearnedSkills();
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : formatLearnedSkills(value)}\n`);
+      } else if (action === "show") {
+        value = memoryStore.readLearnedSkill(name, { includeArchived: true });
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : formatLearnedSkill(value)}\n`);
+      } else if (action === "archive") {
+        value = memoryStore.archiveLearnedSkill(name);
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : `Archived learned practice: ${value.name}.\n`}`);
+      } else {
+        value = memoryStore.restoreLearnedSkill(name);
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : `Restored learned practice: ${value.name}.\n`}`);
+      }
+    } finally {
+      memoryStore.close();
+    }
     return;
   }
 

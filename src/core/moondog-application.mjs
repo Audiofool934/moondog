@@ -1760,9 +1760,10 @@ export class MoondogApplication {
         turns: status.turns,
         episodes: status.episodes,
         active_memories: status.active_memories,
+        learned_skills: this.listLearnedSkills({ limit: 64 }).length,
         reflection,
         policy:
-          "Completed dialogue becomes short-term episodes. While the room is open, a background Memory Agent reviews them a batch at a time, at most every few hours once caught up, and promotes high-confidence explicit general assertions into durable claims. Inferred claims and music taste stay reviewable candidates; the listener's Like and Avoid choices are the profile's own channel. In a conversation that read Spotify, memory keeps the listener's words and a host line with counts, never the reply.",
+          "Completed dialogue becomes short-term episodes. While the room is open, a background Memory Agent reviews them a batch at a time, at most every few hours once caught up, and promotes high-confidence explicit general assertions into durable claims and evidence-quoted procedural practices into learned skills. Inferred claims and music taste stay reviewable candidates; the listener's Like and Avoid choices are the profile's own channel. In a conversation that read Spotify, memory keeps the listener's words and a host line with counts, never the reply.",
       };
     }
     return {
@@ -1837,6 +1838,25 @@ export class MoondogApplication {
   pendingMemoryReflection(options) {
     if (!this.memoryStore) throw new Error("Persistent memory is unavailable");
     return this.memoryStore.pendingReflectionEpisodes(options);
+  }
+
+  listLearnedSkills(options) {
+    return this.memoryStore?.listLearnedSkills(options) ?? [];
+  }
+
+  readLearnedSkill(name) {
+    if (!this.memoryStore) throw new Error("Persistent memory is unavailable");
+    return this.memoryStore.readLearnedSkill(name);
+  }
+
+  archiveLearnedSkill(name) {
+    if (!this.memoryStore) throw new Error("Persistent memory is unavailable");
+    return this.memoryStore.archiveLearnedSkill(name);
+  }
+
+  restoreLearnedSkill(name) {
+    if (!this.memoryStore) throw new Error("Persistent memory is unavailable");
+    return this.memoryStore.restoreLearnedSkill(name);
   }
 
   beginMemoryReflection(options) {

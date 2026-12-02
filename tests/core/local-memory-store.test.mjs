@@ -469,6 +469,35 @@ test("renamed, pinned and filed conversations round trip through the saved list"
   }, { clock: () => new Date(now += 1_000) });
 });
 
+test("deleting the only conversation behind a learned skill archives that practice", async () => {
+  await withMemoryStore(async ({ store }) => {
+    const session = store.startSession();
+    const user = "When I ask for a long drive, keep the first update under two sentences.";
+    store.commitCompletedPrompt(session.session_id, { user, assistant: "Understood." });
+    const run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.97,
+        description: "Use for long-drive requests.",
+        episode_ids: [run.episodes[0].episode_id],
+        instructions: "Keep the first update under two sentences.",
+        name: "long-drive-brief-first-update", rationale: "The listener stated the limit.",
+        source_quote: user,
+      }],
+    });
+    assert.equal(store.listLearnedSkills().length, 1);
+
+    store.closeSession(session.session_id);
+    store.deleteConversation(session.session_id);
+
+    assert.deepEqual(store.listLearnedSkills(), []);
+    const archived = store.readLearnedSkill("long-drive-brief-first-update", { includeArchived: true });
+    assert.equal(archived.status, "archived");
+    assert.deepEqual(archived.evidence_episode_ids, []);
+  });
+});
+
 test("a database from an older core gains the label tables and keeps its schema version", async () => {
   await withMemoryStore(async ({ store, databasePath, reopen }) => {
     const saved = store.startSession();
@@ -630,6 +659,8 @@ test("memory reflection atomically promotes, queues, and rejects an exact episod
       proposals: 3,
       promoted_memories: 1,
       created_memories: 1,
+      promoted_skills: 0,
+      created_skills: 0,
       candidate_episodes: 1,
       ignored_episodes: 1,
     });
@@ -645,6 +676,197 @@ test("memory reflection atomically promotes, queues, and rejects an exact episod
     assert.equal(reflectionStatus.last_run.status, "completed");
     assert.equal(reflectionStatus.last_run.episode_count, 3);
     assert.deepEqual(reflectionStatus.last_run.counts, completed.counts);
+  });
+});
+
+test("a learned skill without the listener's exact words stays a reviewable candidate", async () => {
+  await withMemoryStore(async ({ store }) => {
+    const episode = store.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: Make the first suggestion a short instrumental.",
+    });
+    const run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    const completed = store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.99,
+        description: "Use for short instrumental requests.",
+        episode_ids: [episode.episode_id],
+        instructions: "Make every suggestion a short instrumental.",
+        name: "always-short-instrumental", rationale: "The model says the listener stated it.",
+        source_quote: "The listener wants every suggestion to be short.",
+      }],
+    });
+
+    assert.equal(completed.counts.promoted_skills, 0);
+    assert.equal(completed.counts.candidate_episodes, 1);
+    assert.deepEqual(store.listLearnedSkills(), []);
+  });
+});
+
+test("reflection distills an explicit listener correction into an evidence-linked learned skill", async () => {
+  await withMemoryStore(async ({ store, reopen }) => {
+    const episode = store.recordEpisode({
+      kind: "dialogue",
+      sourceKind: "turn",
+      summary: "Listener: When I ask for focus music, start with instrumental music and offer three tracks before exploring further. Assistant: I will use that sequence next time.",
+    });
+    const run = store.beginReflection({ provider: "faux", model: "faux-1" });
+
+    const completed = store.completeReflection({
+      runId: run.run_id,
+      leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill",
+        assertion_mode: "explicit",
+        confidence: 0.96,
+        description: "Use when the listener asks for focus music without naming tracks or artists.",
+        episode_ids: [episode.episode_id],
+        instructions: "For an open focus-music request:\n1. Start with instrumental candidates.\n2. Offer three tracks before broadening the search.",
+        name: "focus-music-open-request",
+        rationale: "The listener directly stated a reusable sequence for future focus-music requests.",
+        source_quote: "When I ask for focus music, start with instrumental music and offer three tracks before exploring further.",
+      }],
+    });
+
+    assert.equal(completed.counts.promoted_skills, 1);
+    assert.equal(completed.counts.created_skills, 1);
+    assert.equal(completed.counts.candidate_episodes, 0);
+    assert.deepEqual(store.listLearnedSkills(), [{
+      name: "focus-music-open-request",
+      description: "Use when the listener asks for focus music without naming tracks or artists.",
+      origin: "memory_agent_explicit",
+      revision: 1,
+      created_at: completed.learned_skills[0].created_at,
+      updated_at: completed.learned_skills[0].updated_at,
+    }]);
+    const learned = store.readLearnedSkill("focus-music-open-request");
+    assert.equal(learned.instructions, "For an open focus-music request:\n1. Start with instrumental candidates.\n2. Offer three tracks before broadening the search.");
+    assert.deepEqual(learned.evidence_episode_ids, [episode.episode_id]);
+
+    store = await reopen();
+    assert.equal(store.readLearnedSkill("focus-music-open-request").revision, 1);
+  });
+});
+
+test("a revised learned skill keeps its earlier instruction revision", async () => {
+  await withMemoryStore(async ({ store }) => {
+    const first = store.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: For a workout request, give the tempo before the titles.",
+    });
+    let run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.94,
+        description: "Use for workout music requests.",
+        episode_ids: [first.episode_id], instructions: "Give the tempo before the titles.",
+        name: "workout-request-order", rationale: "The listener stated the order.",
+        source_quote: "For a workout request, give the tempo before the titles.",
+      }],
+    });
+
+    const second = store.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: For workout requests, name tempo, then titles, then one safety note.",
+    });
+    run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    const completed = store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.97,
+        description: "Use for workout music requests.",
+        episode_ids: [second.episode_id],
+        instructions: "Give the tempo, then the titles, then one safety note.",
+        name: "workout-request-order", rationale: "The listener revised the sequence.",
+        source_quote: "For workout requests, name tempo, then titles, then one safety note.",
+      }],
+    });
+
+    assert.equal(completed.counts.promoted_skills, 1);
+    const current = store.readLearnedSkill("workout-request-order");
+    assert.equal(current.revision, 2);
+    assert.equal(current.instructions, "Give the tempo, then the titles, then one safety note.");
+    assert.deepEqual(current.evidence_episode_ids, [first.episode_id, second.episode_id].sort());
+    assert.equal(
+      store.readLearnedSkillRevision("workout-request-order", 1).instructions,
+      "Give the tempo before the titles.",
+    );
+  });
+});
+
+test("an archived learned skill disappears from use and a later reflection cannot bring it back", async () => {
+  await withMemoryStore(async ({ store }) => {
+    const first = store.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: For rainy-night requests, explain the weather fit before naming songs.",
+    });
+    let run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.95,
+        description: "Use for rainy-night music requests.",
+        episode_ids: [first.episode_id], instructions: "Name the weather fit first, then the songs.",
+        name: "rainy-night-reply", rationale: "The listener stated this sequence directly.",
+        source_quote: "For rainy-night requests, explain the weather fit before naming songs.",
+      }],
+    });
+
+    const archived = store.archiveLearnedSkill("rainy-night-reply");
+    assert.equal(archived.status, "archived");
+    assert.deepEqual(store.listLearnedSkills(), []);
+    assert.throws(() => store.readLearnedSkill("rainy-night-reply"), /not found/iu);
+    assert.equal(store.readLearnedSkill("rainy-night-reply", { includeArchived: true }).revision, 1);
+
+    const second = store.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: For rainy-night requests, explain the weather fit before naming songs.",
+    });
+    run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    const completed = store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.98,
+        description: "Use for rainy-night music requests.",
+        episode_ids: [second.episode_id], instructions: "Name the weather fit first, then the songs.",
+        name: "rainy-night-reply", rationale: "The same lesson was stated again.",
+        source_quote: "For rainy-night requests, explain the weather fit before naming songs.",
+      }],
+    });
+    assert.equal(completed.counts.promoted_skills, 0);
+    assert.equal(completed.counts.candidate_episodes, 1);
+    assert.deepEqual(store.listLearnedSkills(), []);
+  });
+});
+
+test("the listener can restore an archived learned skill", async () => {
+  await withMemoryStore(async ({ store }) => {
+    const episode = store.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: For morning requests, name one bright song first.",
+    });
+    const run = store.beginReflection({ provider: "faux", model: "faux-1" });
+    store.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.95,
+        description: "Use for open morning requests.",
+        episode_ids: [episode.episode_id],
+        instructions: "Name one bright song first.",
+        name: "morning-first-pick", rationale: "The listener stated the order.",
+        source_quote: "For morning requests, name one bright song first.",
+      }],
+    });
+    store.archiveLearnedSkill("morning-first-pick");
+    assert.deepEqual(store.listLearnedSkills(), []);
+
+    const restored = store.restoreLearnedSkill("morning-first-pick");
+
+    assert.equal(restored.status, "active");
+    assert.equal(restored.archived_at, null);
+    assert.deepEqual(store.listLearnedSkills().map((skill) => skill.name), ["morning-first-pick"]);
   });
 });
 

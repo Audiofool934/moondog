@@ -112,6 +112,18 @@ Find a song or artist, see why it is there, and choose **I like this** or **Keep
 You can also say it to the host, for example “never play this again”.
 `/taste report` walks the years one song at a time and ends on what play counts can never tell anyone; you can keep it as a private page that works offline.
 
+## What it learns
+
+Moondog also learns a small set of working practices from finished conversations.
+A practice is a procedure, not a taste claim: for example, how you asked for the first picks in an open request.
+Only an explicit instruction, quoted exactly from your own words, can become one automatically.
+It is kept in the same local database as memory, with every revision, and never grants a new capability or permission.
+
+A new conversation sees only the practice names and descriptions.
+The full instructions load when the current request needs one.
+Open them with `moondog skills list` and `moondog skills show <name>`, turn one off with `moondog skills archive <name>`, and bring it back with `moondog skills restore <name>`.
+The [learned practices](docs/LEARNED_PRACTICES.md) note records the transaction, validation, and limits.
+
 ## On the air
 
 Ask for music in your own words, in any of ten languages.

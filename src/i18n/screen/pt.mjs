@@ -859,6 +859,7 @@ export default {
   "Check your music sources": "Conferir suas fontes de música",
   "Check your profile": "Conferir seu perfil",
   "Check what I remember": "Conferir o que eu lembro",
+  "Read a learned practice": 'Ler uma prática aprendida',
   "Check what I can do": "Conferir o que eu consigo fazer",
   "Check the model connection": "Conferir a conexão com o modelo",
   "Search your music library": "Buscar na sua biblioteca de música",
