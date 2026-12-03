@@ -148,7 +148,8 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   A folded record fades out into the bar and leaves no mark there; the switch holds the middle alone (owner's choice, 2026-11-30).
   The sidebar's tabs keep switching only the sidebar.
   The window opens on the face the listener left.
-  With reduced motion the room fades instead of turning.
+  The room changes face at once, with no turn in between (owner's choice, 2026-12-03).
+  The conversation's half of the switch is the small logo.
 - [x] Browse Saved, folders, playlists, made tracks, albums and artists from the Library.
   The search field finds sleeves and songs, and each song's menu offers playback and Library actions.
   The song menu adds one row to the supported player's queue after the songs already waiting.

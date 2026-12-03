@@ -380,7 +380,7 @@ img { -webkit-user-drag: none; }
    as wide as a playlist opened from it, under a quiet search field and the + that makes something new. */
 .face { position: relative; flex: 1; min-height: 0; }
 .face-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 18px) 44px 28px; container-type: inline-size;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+  mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 14px), #000 calc(var(--bar) + 14px), #000 calc(100% - 24px), transparent); }
 .face-top, .face-sections, .face-empty { max-width: var(--shelf); margin-inline: auto; }
 .face-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
 .face-find { position: relative; display: flex; align-items: center; flex: 0 1 300px; min-width: 0; }
@@ -445,6 +445,9 @@ img { -webkit-user-drag: none; }
 .flip.cramped { visibility: hidden; }
 .flip .tool { color: var(--text-3); }
 .flip .tool[aria-pressed="true"] { color: var(--text); background: var(--current); }
+/* The conversation's half is the host: the small logo, in the bar's ink. */
+.flip .flip-host { width: 19px; height: 19px; display: block; }
+.flip .flip-host svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .shelf-empty { margin-top: 6px; padding-inline-start: 6px; font-size: var(--t-ui); color: var(--text-3); }
 
 /* The listener's taste, in the room in the conversation's place as a playlist is: the profile, the reading,
