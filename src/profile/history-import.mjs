@@ -3,12 +3,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { readSpotifyHistoryArchive } from "../integrations/spotify/history-archive.mjs";
-import { readListenBrainzHistoryFile } from "../integrations/listenbrainz/history-file.mjs";
+import { importHistoryStrings } from "../i18n/import-history.mjs";
+import { listZipMembers } from "../importers/zip-reader.mjs";
+import { isSpotifyHistoryMember, readSpotifyHistoryArchive } from "../integrations/spotify/history-archive.mjs";
+import { readHistoryJsonSource, readListenBrainzHistoryFile } from "../integrations/listenbrainz/history-file.mjs";
 import { projectSpotifyRecentActivity } from "../integrations/spotify/recent-activity.mjs";
 import { projectSpotifyLibrarySnapshot } from "../integrations/spotify/library-snapshot.mjs";
 import { buildAppleMusicLibraryImport } from "../importers/apple-music-library/index.mjs";
-import { readYouTubeMusicTakeout } from "../integrations/youtube-music/takeout.mjs";
+import { isYouTubeMusicMember, readYouTubeMusicTakeout } from "../integrations/youtube-music/takeout.mjs";
 import { readPublicPlaylist } from "../integrations/public-playlists.mjs";
 import { readLastfmHistory } from "../integrations/lastfm/history.mjs";
 
@@ -23,6 +25,7 @@ export function prepareSpotifyQuickImport({ page, librarySnapshot = null, librar
   const dates = bundle.listening_events.map((event) => event.occurred_at).sort();
   return {
     provider: "spotify-quick",
+    subjectId: subjectId.toLowerCase(),
     bundle,
     libraryBundle: library?.bundle ?? null,
     preview: {
@@ -44,18 +47,9 @@ export function prepareSpotifyQuickImport({ page, librarySnapshot = null, librar
   };
 }
 
-/** Save both parts of an inspected quick import; returns one combined receipt. */
-// Both writes are idempotent, so retrying after a partial failure is safe.
-export function commitSpotifyQuickImport(store, prepared) {
-  const library = prepared.libraryBundle ? store.ingestImport(prepared.libraryBundle) : null;
-  const recent = store.ingest(prepared.bundle);
-  if (!library) return { ...recent, provider: "spotify-quick" };
-  return {
-    ...recent, provider: "spotify-quick",
-    inserted_track_refs: (recent.inserted_track_refs ?? 0) + (library.inserted_track_refs ?? 0),
-    inserted_profile_evidence: library.inserted_profile_evidence ?? 0,
-    library_already_imported: library.already_imported === true,
-  };
+/** Save the inspected recent plays and optional collection with one receipt for this confirmation. */
+export function commitSpotifyQuickImport(store, { bundle, libraryBundle, subjectId }) {
+  return store.ingestSpotifyQuick({ recentBundle: bundle, libraryBundle, subjectId });
 }
 
 function fail(code, message) {
@@ -117,13 +111,19 @@ function literalPath(input) {
   return path.resolve(decoded);
 }
 
+// QQ and NetEase share text can contain a link after the playlist's name.
+export function isSharedPlaylistInput(input) {
+  return /https?:\/\//iu.test(input ?? "") && !String(input).startsWith("file:");
+}
+
 export async function prepareHistoryImport({ filePath, subjectId, provider: selectedProvider, capturedAt = new Date().toISOString(), fetchImpl, onProgress, signal } = {}) {
+  signal?.throwIfAborted();
   // Last.fm is read by username (or profile link) rather than from a file.
   if (selectedProvider === "lastfm") {
     return readLastfmHistory({ username: filePath, subjectId, capturedAt, onProgress, signal, ...(fetchImpl ? { fetchImpl } : {}) });
   }
-  if (/https?:\/\//iu.test(filePath ?? "") && !String(filePath).startsWith("file:")) {
-    return readPublicPlaylist({ input: filePath, subjectId, capturedAt, provider: selectedProvider, fetchImpl });
+  if (isSharedPlaylistInput(filePath)) {
+    return readPublicPlaylist({ input: filePath, subjectId, capturedAt, provider: selectedProvider, fetchImpl, signal });
   }
   const resolvedPath = literalPath(filePath);
   let file;
@@ -140,9 +140,20 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
   }
   if (!file.isFile()) fail("history_import_file_invalid", "Choose a regular music export file.");
   const extension = path.extname(resolvedPath).toLowerCase();
-  if (selectedProvider === "youtube_music" || extension === ".csv" || /^(?:watch-history|takeout)[-.]/iu.test(path.basename(resolvedPath))) {
-    if (![".csv", ".json", ".zip"].includes(extension)) fail("history_import_format_unsupported", "Choose your Takeout ZIP, music-library-songs.csv or watch-history.json. For history, select JSON in Takeout instead of HTML.");
-    return readYouTubeMusicTakeout({ filePath: resolvedPath, subjectId, capturedAt });
+  const options = { filePath: resolvedPath, subjectId, capturedAt, onProgress };
+  let zipMembers;
+  if (extension === ".zip") {
+    try { zipMembers = await listZipMembers(resolvedPath); }
+    catch { fail("history_import_zip_unreadable", "This ZIP could not be read safely. Choose the original downloaded ZIP."); }
+    const spotify = zipMembers.some(isSpotifyHistoryMember);
+    const youtube = zipMembers.some(isYouTubeMusicMember);
+    if (spotify && youtube) fail("history_import_zip_ambiguous", "This ZIP contains both Spotify and YouTube Music files. Choose each original export separately.");
+    if (!spotify && !youtube) fail("history_import_zip_unsupported", "This ZIP contains no supported Spotify history or YouTube Music Takeout files. Choose the original music export.");
+    if (youtube) return readYouTubeMusicTakeout(options);
+  } else if (selectedProvider === "youtube_music" || extension === ".csv" ||
+    (![".xml", ".json"].includes(extension) && /^(?:watch-history|takeout)[-.]/iu.test(path.basename(resolvedPath)))) {
+    if (![".csv", ".json"].includes(extension)) fail("history_import_format_unsupported", "Choose your Takeout ZIP, music-library-songs.csv or watch-history.json. For history, select JSON in Takeout instead of HTML.");
+    return readYouTubeMusicTakeout(options);
   }
   if (extension === ".xml") {
     const bundle = await buildAppleMusicLibraryImport(resolvedPath, { subjectId });
@@ -155,8 +166,10 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
         sourceLabel: "Apple Music library",
         fileName: path.basename(resolvedPath),
         tracks: bundle.trackRefs.length,
+        ...(bundle.manifest.warning_counts.non_music_media_excluded ? { excludedNonMusic: bundle.manifest.warning_counts.non_music_media_excluded } : {}),
         capturedAt: bundle.manifest.source.captured_at,
-        scopeNote: "Your library with loves, ratings, play counts and when you last played each song. It doesn't list every play.",
+        tracksWithLastPlayedAt: bundle.trackSnapshots.filter(snapshot => snapshot.aggregate_state.last_played_at).length,
+        scopeNote: "Apple Music exports can include favorites, ratings and play counts. They do not list individual plays.",
       },
     };
   }
@@ -164,11 +177,26 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
     fail("history_import_format_unsupported", "This format is not supported. Choose a Spotify history ZIP, Apple Music library XML, YouTube Music Takeout ZIP/CSV/JSON or saved ListenBrainz JSON.");
   }
   const provider = extension === ".zip" ? "spotify" : "listenbrainz";
+  let jsonSource;
+  if (extension === ".json") {
+    if (selectedProvider === "spotify") fail("history_import_json_unsupported", "For Spotify, choose the original ZIP instead of an extracted JSON file.");
+    if (selectedProvider === "apple") fail("history_import_format_unsupported", "Choose your exported Apple Music library XML file.");
+    if (!selectedProvider) {
+      // Takeout uses an array and ListenBrainz uses an object. Each reader validates the contents.
+      jsonSource = await readHistoryJsonSource(resolvedPath);
+      if (jsonSource.text.trimStart().startsWith("[")) {
+        try { return await readYouTubeMusicTakeout(options, jsonSource); }
+        catch (error) {
+          fail("history_import_json_unsupported", `${error.message} If this is a Spotify export, choose the original ZIP instead of an extracted JSON file.`);
+        }
+      }
+    }
+  }
   let bundle;
   try {
     bundle = provider === "spotify"
-      ? await readSpotifyHistoryArchive({ archivePath: resolvedPath, subjectId, capturedAt })
-      : await readListenBrainzHistoryFile({ filePath: resolvedPath, subjectId, capturedAt });
+      ? await readSpotifyHistoryArchive({ archivePath: resolvedPath, subjectId, capturedAt, onProgress }, zipMembers)
+      : await readListenBrainzHistoryFile(options, jsonSource);
   } catch (error) {
     if (provider === "listenbrainz" && error.code === "listenbrainz_history_invalid") {
       error.message += " If this is a Spotify export, choose the original ZIP instead of an extracted JSON file.";
@@ -176,6 +204,7 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
     throw error;
   }
   const extended = bundle.import_batch.data_scope === "lifetime_extended_streaming_history";
+  const eventsWithPlayedMs = bundle.listening_events.filter(event => Number.isSafeInteger(event.played_ms)).length;
   return {
     provider,
     bundle,
@@ -189,13 +218,15 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
       tracks: bundle.track_refs.length,
       earliestListeningAt: bundle.import_batch.earliest_occurred_at,
       latestListeningAt: bundle.import_batch.latest_occurred_at,
-      eventsWithPlayedMs: bundle.listening_events.filter((event) => Number.isSafeInteger(event.played_ms)).length,
+      eventsWithPlayedMs,
+      ...(extended ? { excludedNonMusic: bundle.excluded_records.non_music, unidentifiedEntries: bundle.excluded_records.unidentified } : {}),
       profileEvidence: bundle.profile_evidence?.length ?? 0,
       scopeNote: provider === "listenbrainz"
-        ? "Your saved listens. Some don't say how long you listened, so they count as plays without minutes."
+        ? (eventsWithPlayedMs < bundle.listening_events.length
+          ? "Your saved listens. Some don't say how long you listened, so they count as plays without minutes." : "")
         : extended
-          ? "Every play in this file, with how long you listened and how each song started and ended."
-          : "Your plays from the past year, plus your library and playlists. For older plays and listening time, use Extended streaming history.",
+          ? importHistoryStrings("en")[bundle.listening_events.length ? "extendedMusic" : "noExtendedMusic"]
+          : "Account Data includes recent plays and can include saved music and playlists. Extended streaming history can cover earlier years and includes more playback details.",
     },
   };
 }

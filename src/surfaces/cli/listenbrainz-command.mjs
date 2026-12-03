@@ -53,13 +53,18 @@ function exactArguments(action, rest, count, usage) {
 }
 
 function formatImport(value) {
+  const overlaps = (value.superseded_events ?? 0) + (value.mirrored_events ?? 0);
+  const upgraded = value.upgraded_recording_events ?? 0;
   return [
     "# Your ListenBrainz history is in",
     `- ${value.input_records ?? 0} listens in the file, from ${value.earliest_occurred_at?.slice(0, 10) ?? "an unknown date"} to ${value.latest_occurred_at?.slice(0, 10) ?? "an unknown date"}`,
     value.already_imported
       ? "- You imported this file before, so nothing new was added"
-      : `- ${value.inserted_events ?? 0} new${value.duplicate_events ? `, ${value.duplicate_events} I already had` : ""}`,
-    `- ${value.inserted_track_refs ?? 0} songs new to your profile; ListenBrainz matched ${value.mapped_track_refs ?? 0} to MusicBrainz`,
+      : `- New source records ${value.inserted_events ?? 0} · Already recorded ${value.duplicate_events ?? 0}`,
+    ...(overlaps ? [`- Overlapping records ${overlaps}`] : []),
+    ...(upgraded ? [`- Listens linked to a MusicBrainz recording ${upgraded}`] : []),
+    `- Change in play count ${value.effective_event_delta > 0 ? "+" : ""}${value.effective_event_delta}`,
+    `- New recording references ${value.inserted_track_refs ?? 0} · Matched to MusicBrainz in this file ${value.mapped_track_refs ?? 0}`,
     `- Listening time is known for ${value.events_with_played_ms ?? 0} of them`,
     "- The file itself wasn't copied, and no account details were kept",
     `- File fingerprint: ${value.archive_sha256 ?? "unavailable"}`,

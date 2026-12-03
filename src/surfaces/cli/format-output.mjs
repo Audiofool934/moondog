@@ -1,4 +1,7 @@
-import { N_, screenTranslator } from "../../i18n/index.mjs";
+import { N_, intlLocale, screenTranslator } from "../../i18n/index.mjs";
+import { importHistoryStrings } from "../../i18n/import-history.mjs";
+import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
+import { importSourcePage, utcDay } from "../import-source-history.mjs";
 
 export function sanitizeTerminalText(value) {
   return String(value)
@@ -10,6 +13,71 @@ export function sanitizeTerminalText(value) {
 
 function words(value) {
   return String(value ?? "unknown").replaceAll("_", " ");
+}
+
+function importChanges(preview, receipt, tr, locale) {
+  if (preview.kind === "library") {
+    const labels = importHistoryStrings(locale);
+    if (receipt.legacy_unclassified) return labels.appleLegacyMedia;
+    const summary = receipt.already_imported ? tr("You've imported this library before, so nothing changed.") : tr.n(receipt.library_tracks ?? preview.tracks,
+      "Saved {count} song from your library. A library shows what you keep, not when you played it, so no plays were added.",
+      "Saved {count} songs from your library. A library shows what you keep, not when you played it, so no plays were added.");
+    return receipt.excluded_non_music > 0 ? `${summary}\n${labels.appleNonMusic} ${tr.number(receipt.excluded_non_music)}` : summary;
+  }
+  const inserted = receipt.inserted_events ?? 0;
+  const duplicates = receipt.duplicate_events ?? 0;
+  const upgraded = receipt.upgraded_recording_events ?? 0;
+  const superseded = receipt.superseded_events ?? 0;
+  const mirrored = receipt.mirrored_events ?? 0;
+  const evidence = receipt.inserted_profile_evidence ?? 0;
+  const counts = [];
+  if (!inserted && !superseded && !mirrored && !evidence && !upgraded) counts.push(tr("Already up to date. There was nothing new in this one."));
+  if (superseded || mirrored) {
+    const delta = receipt.effective_event_delta ?? inserted - superseded - mirrored;
+    if (inserted) counts.push(tr.n(inserted, "Saved {count} new listening record.", "Saved {count} new listening records."));
+    counts.push(delta === 0 ? tr("The profile's play count is unchanged.")
+      : delta > 0 ? tr.n(delta, "The profile has {count} more play.", "The profile has {count} more plays.")
+      : tr.n(-delta, "The profile has {count} fewer play after reconciling overlaps.", "The profile has {count} fewer plays after reconciling overlaps."));
+  } else if (inserted) {
+    counts.push(tr.n(inserted, "{count} new play.", "{count} new plays."));
+  }
+  if (duplicates && !upgraded) counts.push(tr.n(duplicates, "Skipped {count} duplicate record.", "Skipped {count} duplicate records."));
+  if (evidence) {
+    const items = preview.library
+      ? tr.n(evidence, "{count} saved song, album, follow, playlist entry, or Spotify top pick.", "{count} saved songs, albums, follows, playlist entries, and Spotify top picks.")
+      : tr.n(evidence, "{count} saved song, follow, or playlist entry.", "{count} saved songs, follows, or playlist entries.");
+    counts.push(counts.length ? tr("Also {items}", { items }) : items);
+  }
+  if (upgraded) {
+    const labels = importHistoryStrings(locale);
+    const numbers = new Intl.NumberFormat(intlLocale(locale));
+    counts.push([!inserted && !superseded && !mirrored && `${labels.playChange} ${numbers.format(0)}`,
+      duplicates && `${labels.duplicates} ${numbers.format(duplicates)}`,
+      `${labels.recordingMatches} ${numbers.format(upgraded)}`].filter(Boolean).join(" · "));
+  }
+  const paragraphs = [counts.join(" ")];
+  if (superseded) paragraphs.push(tr.n(superseded, "Reconciled {count} overlapping record, keeping the more detailed listening evidence.",
+    "Reconciled {count} overlapping records, keeping the more detailed listening evidence."));
+  if (mirrored) paragraphs.push(tr.n(mirrored, "{count} play was already here from another service, so it counts once.",
+    "{count} plays were already here from another service, so they count once."));
+  return paragraphs.join("\n\n");
+}
+
+/** The result of one confirmed import, in the listener's language. The caller supplies its own heading. */
+export function formatImportReceipt(preview, receipt, tr = screenTranslator("en"), locale = tr.locale) {
+  const dates = [];
+  if (preview.kind !== "library" && preview.kind !== "collection") {
+    const { earliest_occurred_at = preview.earliestListeningAt, latest_occurred_at = preview.latestListeningAt } = receipt;
+    const first = utcDay(earliest_occurred_at), last = utcDay(latest_occurred_at);
+    if (first && last && first <= last) dates.push(first === last ? tr("Listening on {date} (UTC).", { date: first })
+      : tr("Listening from {first} to {last} (UTC).", { first, last }));
+  }
+  const imported = utcDay(receipt.imported_at);
+  const original = receipt.already_imported ? utcDay(receipt.first_imported_at) : null;
+  if (original) dates.push(tr("First import recorded on {date} (UTC).", { date: original }));
+  if (imported && imported !== original) dates.push(receipt.already_imported
+    ? tr("Checked on {date} (UTC).", { date: imported }) : tr("Imported on {date} (UTC).", { date: imported }));
+  return [importChanges(preview, receipt, tr, locale), dates.join(" ")].filter(Boolean).join("\n\n");
 }
 
 function formatSource(source, tr) {
@@ -72,8 +140,65 @@ export function formatListeningTime(minutes, tr) {
   return tr("{hours} h", { hours: tr.number(Math.round((minutes / 60) * 10) / 10) });
 }
 
+export function formatListeningHours(coverage, tr) {
+  const hours = coverage.listening_hours;
+  if (!Number.isFinite(hours) || hours < 0) return null;
+  // The profile rounds hours to tenths even when it has a recorded duration.
+  const amount = hours === 0 && coverage.events_with_played_duration > 0 ? `<${tr.number(0.1)}` : tr.number(hours);
+  return tr("{hours} h", { hours: amount });
+}
+
 function plays(value, tr) { return tr.n(value, "{count} play", "{count} plays"); }
 function tracks(value, tr) { return tr.n(value, "{count} track", "{count} tracks"); }
+
+export function profiledListeningMetrics(profile, tr) {
+  const coverage = profile?.coverage ?? {};
+  const total = coverage.effective_listening_events;
+  const playCount = coverage.profiled_listening_events ?? total;
+  const sourceTimed = coverage.events_with_played_duration;
+  let timedCount = profile?.listening_behavior?.context?.profiled_events_with_played_duration;
+  // Older summaries count durations across the whole source. With exclusions, a partial
+  // source count cannot tell how many of the listener's profiled plays have a duration.
+  if (timedCount == null) {
+    if (playCount === 0 || sourceTimed === 0) timedCount = 0;
+    else if (playCount === total) timedCount = sourceTimed;
+    else if (Number.isSafeInteger(total) && sourceTimed === total) timedCount = playCount;
+  }
+  const hours = timedCount === 0 ? null : formatListeningHours({
+    listening_hours: coverage.listening_hours, events_with_played_duration: timedCount,
+  }, tr);
+  return { playCount, timedCount, hours };
+}
+
+export function collectionCoverageLines(coverage = {}, tr = screenTranslator("en")) {
+  const positive = value => Number.isSafeInteger(value) && value > 0;
+  const lines = [];
+  if (positive(coverage.tracks_observed)) {
+    const count = tracks(coverage.tracks_observed, tr);
+    const loved = coverage.loved_or_favorited;
+    lines.push(Number.isSafeInteger(loved) && loved >= 0
+      ? tr("Apple Music library: {tracks} · {loved} loved", { tracks: count, loved: tr.number(loved) })
+      : tr("Apple Music library: {tracks}", { tracks: count }));
+  }
+  const sources = coverage.collection_sources ?? [];
+  const services = new Set(sources.filter(source => positive(source.tracks)).map(source => source.label));
+  if (services.size > 1 && positive(coverage.collection_tracks)) {
+    lines.push(tr("{songs} across {count} services", { songs: tr.n(coverage.collection_tracks, "{count} song", "{count} songs"), count: services.size }));
+  }
+  for (const source of sources) {
+    const details = [];
+    if (positive(source.tracks)) details.push(tracks(source.tracks, tr));
+    if (positive(source.saved_albums)) details.push(tr.n(source.saved_albums, "{count} saved album", "{count} saved albums"));
+    if (positive(source.followed_artists)) details.push(tr.n(source.followed_artists, "{count} followed artist", "{count} followed artists"));
+    if (details.length) lines.push(`${safeInlineText(source.label)}: ${details.join(" · ")}`);
+  }
+  const saved = coverage.saved_tracks ?? coverage.spotify_saved_tracks;
+  if (positive(saved)) lines.push(tr.n(saved, "{count} saved track", "{count} saved tracks"));
+  const memberships = coverage.playlist_memberships ?? coverage.spotify_playlist_memberships;
+  if (positive(memberships)) lines.push(tr.n(memberships, "{count} song on your playlists", "{count} songs on your playlists"));
+  if (!lines.length && positive(coverage.collection_tracks)) lines.push(tracks(coverage.collection_tracks, tr));
+  return lines;
+}
 
 function formatArtistSignal(item, tr) {
   const details = [];
@@ -148,6 +273,13 @@ function formatTimeCapsuleTrack(item, tr) {
   );
 }
 
+function formatLeadingArtist(name, playCount, tr) {
+  const artist = safeInlineText(name);
+  if (!artist) return null;
+  const label = tr("a leading artist was {artist}", { artist });
+  return Number.isInteger(playCount) ? `${label} (${plays(playCount, tr)})` : label;
+}
+
 function formatHistoryArc(item, tr) {
   const details = [];
   if (Number.isFinite(item.listening_minutes)) details.push(formatListeningTime(item.listening_minutes, tr));
@@ -156,8 +288,8 @@ function formatHistoryArc(item, tr) {
   if (Number.isInteger(item.first_observed_tracks) && item.first_observed_tracks > 0) {
     details.push(tr("{count} new", { count: tr.number(item.first_observed_tracks) }));
   }
-  const topArtist = safeInlineText(item.top_artist?.name);
-  if (topArtist) details.push(tr("mostly {artist}", { artist: topArtist }));
+  const artist = formatLeadingArtist(item.top_artist?.name, item.top_artist?.play_count, tr);
+  if (artist) details.push(artist);
   return `- ${Number.isInteger(item.year) ? item.year : tr("Unknown year")}${details.length > 0 ? ` · ${details.join(", ")}` : ""}`;
 }
 
@@ -173,7 +305,7 @@ function formatListeningSeason(item, tr) {
     plays(item.event_count, tr),
     Number.isInteger(item.first_observed_tracks) && item.first_observed_tracks > 0
       ? tr("{count} new", { count: tr.number(item.first_observed_tracks) }) : null,
-    safeInlineText(item.leading_artist?.name) ? tr("mostly {artist}", { artist: safeInlineText(item.leading_artist.name) }) : null,
+    formatLeadingArtist(item.leading_artist?.name, item.leading_artist?.event_count, tr),
     signature ? tr("top song {song}", { song: `${signature}${signatureArtist ? ` - ${signatureArtist}` : ""}` }) : null,
   ]);
 }
@@ -205,7 +337,8 @@ function formatBehaviorContextLine(value, total, label, tr) {
 // Section names are Pink Floyd titles and stay as they are; their subtitles are translated.
 function formatTaste(profile, tr) {
   const coverage = profile.coverage ?? {};
-  const durationUnavailable = coverage.events_with_played_duration === 0;
+  const { playCount, timedCount, hours } = profiledListeningMetrics(profile, tr);
+  const durationUnavailable = timedCount === 0;
   const listeningSignal = (formatter) => (item) => formatter(durationUnavailable ? { ...item, listening_minutes: undefined } : item, tr);
   const signal = (formatter) => (item) => formatter(item, tr);
   const behavior = profile.listening_behavior ?? {};
@@ -217,9 +350,6 @@ function formatTaste(profile, tr) {
       ? tr("{first} to {last}", { first: listeningRange.earliest.slice(0, 10), last: listeningRange.latest.slice(0, 10) })
       : null;
   const oneOff = profile.preview_source?.persistent_import === false;
-  const hours = !durationUnavailable && Number.isFinite(coverage.listening_hours)
-    ? tr("{hours} h", { hours: tr.number(coverage.listening_hours) })
-    : null;
   const lines = [
     `# ${tr("Your listening, so far")}`,
     "",
@@ -231,23 +361,19 @@ function formatTaste(profile, tr) {
     "",
   ];
   const summary = [
-    Number.isInteger(coverage.effective_listening_events) ? plays(coverage.effective_listening_events, tr) : null,
+    Number.isInteger(playCount) ? plays(playCount, tr) : null,
     hours,
     Number.isInteger(coverage.listening_tracks) ? tracks(coverage.listening_tracks, tr) : null,
   ].filter(Boolean);
-  if (summary.length > 0) lines.push(`- ${summary.join(" · ")}`);
+  const collection = collectionCoverageLines(coverage, tr);
+  const collectionOnly = playCount === 0 && collection.length > 0;
+  if (summary.length > 0 && !collectionOnly) lines.push(`- ${summary.join(" · ")}`);
   if (range) lines.push(`- ${range}`);
-  const saved = coverage.saved_tracks ?? coverage.spotify_saved_tracks;
-  if (Number.isInteger(saved) && saved > 0) lines.push(`- ${tr.n(saved, "{count} saved track", "{count} saved tracks")}`);
-  const memberships = coverage.playlist_memberships ?? coverage.spotify_playlist_memberships;
-  if (Number.isInteger(memberships) && memberships > 0) lines.push(`- ${tr.n(memberships, "{count} song on your playlists", "{count} songs on your playlists")}`);
-  for (const source of coverage.collection_sources ?? []) {
-    if (source.tracks > 0) lines.push(`- ${safeInlineText(source.label)}: ${tracks(source.tracks, tr)}`);
-  }
-  if (!durationUnavailable && Number.isInteger(coverage.events_with_played_duration) &&
-    Number.isInteger(coverage.effective_listening_events) &&
-    coverage.events_with_played_duration < coverage.effective_listening_events) {
-    lines.push(`- ${tr("Listening time is known for {count} of those plays", { count: tr.number(coverage.events_with_played_duration) })}`);
+  lines.push(...collection.map(line => `- ${line}`));
+  const snapshotDate = coverage.tracks_observed > 0 && utcDay(profile.source?.captured_at);
+  if (snapshotDate) lines.push(`- ${tr("Library as of {date}", { date: snapshotDate })}`);
+  if (timedCount > 0 && timedCount < playCount) {
+    lines.push(`- ${tr("Listening time is known for {count} of those plays", { count: tr.number(timedCount) })}`);
   }
   if (Number.isInteger(coverage.cross_format_track_links) && coverage.cross_format_track_links > 0) {
     lines.push(`- ${tr.n(coverage.cross_format_track_links, "{count} track matched across your two Spotify exports", "{count} tracks matched across your two Spotify exports")}`);
@@ -260,29 +386,28 @@ function formatTaste(profile, tr) {
   }
 
   appendTasteSection(lines, tr("What you told me"), profile.listener_assertions?.active, signal(formatListenerAssertion));
+  const recentPeriod = recentListeningPeriod(profile, tr);
   appendTasteSection(lines, "Shine On", behavior.enduring_artists, listeningSignal(formatArtistSignal),
-    tr("Artists who stayed with you across the years"));
-  appendTasteSection(lines, tr("Lately"), behavior.recent_artists, listeningSignal(formatArtistSignal),
-    Number.isInteger(context.recent_window_days)
-      ? tr("Who you've played most in the last {count} days", { count: context.recent_window_days })
-      : tr("Who you've played most recently"));
+    tr("Top artists across your recorded history"));
+  appendTasteSection(lines, tr("Lately"), behavior.recent_artists, listeningSignal(formatArtistSignal), recentPeriod);
   appendTasteSection(lines, tr("Year by year"), behavior.history_arc, listeningSignal(formatHistoryArc));
   const listeningSeasons = behavior.listening_seasons?.seasons;
   appendTasteSection(lines, tr("Seasons"), Array.isArray(listeningSeasons) ? listeningSeasons.slice(-12) : [],
     listeningSignal(formatListeningSeason),
     tr("Your last twelve quarters. \"New\" means new to your history, not necessarily new to you."));
   appendTasteSection(lines, "Time", behavior.time_capsule_tracks, signal(formatTimeCapsuleTrack), tr("The years, one track each"));
+  const quietSongs = Number.isInteger(context.rediscovery_quiet_days)
+    ? tr("Frequent plays followed by {count}+ days without a recorded play", { count: context.rediscovery_quiet_days })
+    : tr("Gone quiet");
   appendTasteSection(lines, "Wish You Were Here", behavior.rediscovery_tracks, signal(formatRediscoveryTrack),
-    Number.isInteger(context.rediscovery_quiet_days)
-      ? tr("Songs you used to play a lot that have gone quiet for {count}+ days", { count: context.rediscovery_quiet_days })
-      : tr("Songs you used to play a lot that have gone quiet"));
+    `${quietSongs} · ${recordedHistoryThrough(profile, tr)}`);
   appendTasteSection(lines, "Coming Back to Life", behavior.historical_return_tracks, signal(formatHistoricalReturnTrack),
     Number.isInteger(context.historical_return_minimum_gap_days)
       ? tr("Songs that found their way back after {count}+ days away", { count: context.historical_return_minimum_gap_days })
       : tr("Songs that found their way back after long gaps"));
   appendTasteSection(lines, "Echoes", behavior.back_to_back_tracks, signal(formatBackToBackTrack), tr("Songs you played again right away"));
   appendTasteSection(lines, tr("Most played"), behavior.repeat_tracks, listeningSignal(formatTrackSignal));
-  appendTasteSection(lines, tr("Recently"), behavior.recent_tracks, listeningSignal(formatTrackSignal));
+  appendTasteSection(lines, tr("Recently"), behavior.recent_tracks, listeningSignal(formatTrackSignal), recentPeriod);
 
   const behaviorContextLines = [
     formatBehaviorContextLine(context.direct_selection_starts, context.start_reason_events, tr("Songs you picked yourself"), tr),
@@ -307,7 +432,8 @@ function formatTaste(profile, tr) {
     "",
     `*${tr("What this reading can't see")}*`,
     "",
-    `- ${tr("Plays show attention, not love. A song can be on repeat because it was stuck in your head.")}`,
+    `- ${collectionOnly ? tr("A library shows what you keep, not every play")
+      : tr("Plays show attention, not love. A song can be on repeat because it was stuck in your head.")}`,
     ...(behaviorContextLines.length > 0 ? [`- ${tr("A skip is a moment, not a verdict.")}`] : []),
     ...((behavior.history_arc ?? []).length > 0 || (listeningSeasons ?? []).length > 0
       ? [`- ${tr("Years and seasons follow UTC, so a late night can land on the next day.")}`,
@@ -556,11 +682,27 @@ function formatSpotifyStatus(spotify, tr) {
     : `- ${words(state)}`;
 }
 
+function formatSources(history, locale, command) {
+  const page = importSourcePage(history, locale);
+  const lines = [`# ${page.title}`];
+  const steps = [[page.previous, page.previousOffset], [page.next, page.nextOffset]];
+  const links = steps.filter(([, offset]) => offset !== null).map(([label, offset]) => `${label} \`${command} ${offset}\``);
+  const position = [page.position, ...links].filter(Boolean).join(" · ");
+  if (position) lines.push(position);
+  for (const entry of page.entries) {
+    lines.push("", `**${entry.title}**`, ...[entry.dates, entry.effects, entry.note].filter(Boolean));
+  }
+  if (page.note) lines.push("", page.note);
+  return lines.join("\n");
+}
+
 /** Local command output. The TUI passes its translator; the shell CLI uses English. */
-export function formatLocalResult(command, value, tr = screenTranslator("en")) {
+export function formatLocalResult(command, value, tr = screenTranslator("en"), { sourcesCommand = "moondog sources", locale = tr.locale } = {}) {
   switch (command) {
-    case "status":
     case "sources":
+      return value.importSourceHistory ? formatSources(value.importSourceHistory, locale, sourcesCommand)
+        : formatLocalResult("status", value, tr);
+    case "status":
       return [
         `# ${tr("Where things stand")}`,
         "",
@@ -601,5 +743,5 @@ export function formatLocalResult(command, value, tr = screenTranslator("en")) {
 }
 
 export function helpText(tr = screenTranslator("en")) {
-  return tr("# Every command\n\nFrom your shell:\n\n- `moondog --version` - show the installed version\n- `moondog update [--check] [--channel latest|beta]` - check for or install a published release\n- `moondog web status|search|read [arguments] [--json]` - look things up on public music sites through DeepSeek, Brave Search or the Codex CLI\n- `moondog demo-history --output <absolute-file.zip> [--json]` - make a fictional Spotify history ZIP to try the importer with\n- `moondog auth login <provider>` - sign in to a model provider; the key is typed out of sight; `openai --chatgpt` signs in with your ChatGPT subscription\n- `moondog auth status [provider]` - see which sign-ins are saved\n- `moondog auth logout <provider>` - sign out of a provider\n- `moondog spotify help` - set up and control Spotify\n- `moondog spotify login [client-id]` - connect Spotify in your browser\n- `moondog spotify now|devices|queue` - see what Spotify is playing, where, and what's next\n- `moondog spotify recent` - see what you played lately\n- `moondog spotify sync-recent` - add your latest plays to your profile\n- `moondog spotify sync-library` - add your Spotify library to your profile\n- `moondog spotify play|pause|next|previous` - control Spotify playback\n- `moondog listenbrainz import-history <listen-history.json>` - add a ListenBrainz listens file to your profile\n- `moondog catalog latest-single --artist <name> [--known-release <title> | --from <spotify-history.zip>]` - find an artist's latest single on Apple Music (US), no model needed\n- `moondog status [--json]` - see where things stand\n- `moondog taste [--json]` - your listening report\n- `moondog taste --html [--output <file.html>]` - save your report as a web page that works offline\n- `moondog taste --card [--output <file.html>]` - save a short recap you can check before sharing\n- `moondog taste --from <spotify-history.zip> --html` - a one-off report from a Spotify ZIP, without saving it\n- `moondog taste --from <account-data.zip> --from <extended-history.zip> --html` - a one-off report from both Spotify exports together\n- `moondog taste --from <spotify-history.zip> --save --html` - save the Spotify history, then show your full report\n- `moondog data inspect --scope <listening|apple|profile>` - see what's stored, and get the code needed to reset it\n- `moondog data export --scope <listening|apple|profile> --output <directory>` - export a copy, leaving the original alone\n- `moondog data reset --scope <listening|apple|profile> --confirm <token>` - set stored data aside (it is archived, not deleted)\n- `moondog profile build [--force]` - build or resume a saved profile with your connected model\n- `moondog profile saved [offset]` - read your saved profile\n- `moondog profile explain <number>` - trace a saved finding to its evidence\n- `moondog profile corrections [--all]` - everything you've told me, including earlier choices\n- `moondog profile correct --artist <name> (--like|--avoid)` - like an artist, or keep them out\n- `moondog profile correct --track <title> --by <artist> (--like|--avoid)` - like a track, or keep it out\n- `moondog profile retract <correction-id>` - undo one of your choices\n- `moondog demo --offline [--json]` - a demo with made-up data, no sign-in needed\n- `moondog demo [prompt] [--json]` - the same demo, talking through your model\n- `moondog ask <prompt>` - ask one question and exit\n- `moondog remember <text>` - ask me to remember something\n- `moondog forget <memory-id>` - forget something\n- `moondog memory reflect [--dry-run] [--json]` - let me think over recent conversations now\n- `moondog` - open the listening room\n\nInside the listening room:\n\n- `/update [--check] [--channel latest|beta]` - check for updates, or save and close this session to install one\n- `/status` or `/sources` - see where things stand\n- `/profile` or `/taste` - your profile, and why each song or artist is there\n- `/taste report` - the whole report on one page\n- `/profile build [--force]` - build or resume a saved reading; Ctrl+C keeps progress\n- `/profile saved [offset]` - read your saved profile\n- `/profile explain <number>` - inspect a saved finding's evidence\n- `/profile corrections [--all]` - everything you've told me\n- `/profile correct --track \"<title>\" --by \"<artist>\" (--like|--avoid)` - like a track, or keep it out\n- `/profile correct --artist \"<name>\" (--like|--avoid)` - like an artist, or keep them out\n- `/profile retract <correction-id>` - undo a choice\n- `/memory` - what I remember\n- `/tools` - what I can do right now\n- `/doctor` - check your setup\n- `/model` - pick the model I talk through\n- `/model <provider> <model>` - switch straight to a model\n- `/model refresh [provider]` - update public model choices; keep the selected model\n- `/model roles` - see what side tasks use: the model that reads images and the web search service\n- `/model vision auto|<provider> <model>` - choose the model that reads images\n- `/model web auto|deepseek|brave|codex` - choose the web search service\n- `/effort` - choose how hard the model thinks\n- `/auth [provider]` - sign in to a model provider\n- `/endpoint add` or `/endpoint remove <id>` - add a model service by its address, or remove it\n- `/web status|search|read` - look things up on public music sites\n- `/import [path]` - bring in your history, library, or a playlist\n- `/library` - your saved songs and playlists\n- `/library play <name>` - play a playlist\n- `/library save [playlist]` - keep the song playing now\n- `/library import <link>` - copy a playlist from a link\n- `/library export <name>` - send a playlist to Spotify\n- `/generation on|off` - turn Stable Audio 3 on or off. Moondog can write a score when it is off\n- `/generation download|use|remove|cancel` - set up a Stable Audio 3 model\n- `/onair` - go on air, or come off it\n- `/language` - choose the language Moondog uses\n- `/service [spotify|apple_music|netease]` - choose where I play music\n- `/spotify` - Spotify commands\n- `/spotify login [client-id]` - connect Spotify\n- `/spotify now|devices|queue` - see what's playing, where, and what's next\n- `/spotify recent|sync-recent` - see or save your latest plays\n- `/spotify import-history \"/path/to/spotify-history.zip\"` - add a Spotify ZIP, no sign-in needed\n- `/skip` or `/stop` - move to the next song preview or stream track, or stop them\n- `/home` - back to the record sleeve; the conversation stays\n- `/theme paper|charcoal|terminal|auto` - change the look\n- `/art braille|ascii|off` - change the artwork\n- `/motion on|off` - turn the animation on or off\n- `/lyrics` - the lyrics on the sleeve; `/lyrics sync` finds more\n- `/reload` - reload model settings and sign-ins\n- `/remember [kind] <text>` - ask me to remember something\n- `/forget <memory-id>` - forget something\n- `/rewind` or Alt+R - edit an earlier message in place; the messages after it are replaced\n- `/branch` - go on from here in a new conversation; this one stays saved\n- `/rewind latest` - edit the most recent message\n- `/resume` - pick up a saved conversation\n- `/resume <session-id>` - go straight to one\n- `/new` - start fresh; the last one stays saved\n- `/quit` - exit\n\nAnything you type that isn't a command goes to the model you picked with `/model`, or the one set in `MOONDOG_PROVIDER` and `MOONDOG_MODEL`.\nSign in with `/auth`, or set the provider's API key in your environment. `/auth openai` signs in with your ChatGPT subscription or an API key.\nOnce your profile is ready, I can search your library, explain what I see, and plan playlists with you.\nI can only control Spotify after `moondog spotify login`. I ask before I remove anything from your library, and I never post, send messages, or spend money.\nAsk me to move playback onto a device by name, such as your iPhone.");
+  return tr("# Every command\n\nFrom your shell:\n\n- `moondog --version` - show the installed version\n- `moondog update [--check] [--channel latest|beta]` - check for or install a published release\n- `moondog web status|search|read [arguments] [--json]` - look things up on public music sites through DeepSeek, Brave Search or the Codex CLI\n- `moondog demo-history --output <absolute-file.zip> [--json]` - make a fictional Spotify history ZIP to try the importer with\n- `moondog auth login <provider>` - sign in to a model provider; the key is typed out of sight; `openai --chatgpt` signs in with your ChatGPT subscription\n- `moondog auth status [provider]` - see which sign-ins are saved\n- `moondog auth logout <provider>` - sign out of a provider\n- `moondog spotify help` - set up and control Spotify\n- `moondog spotify login [client-id]` - connect Spotify in your browser\n- `moondog spotify now|devices|queue` - see what Spotify is playing, where, and what's next\n- `moondog spotify recent` - see what you played lately\n- `moondog spotify sync-recent` - add your latest plays to your profile\n- `moondog spotify sync-library` - add your Spotify library to your profile\n- `moondog spotify play|pause|next|previous` - control Spotify playback\n- `moondog listenbrainz import-history <listen-history.json>` - add a ListenBrainz listens file to your profile\n- `moondog catalog latest-single --artist <name> [--known-release <title> | --from <spotify-history.zip>]` - find an artist's latest single on Apple Music (US), no model needed\n- `moondog status [--json]` - see where things stand\n- `moondog sources [offset] [--json]` - see your import history\n- `moondog taste [--json]` - your listening report\n- `moondog taste --html [--output <file.html>]` - save your report as a web page that works offline\n- `moondog taste --card [--output <file.html>]` - save a short recap you can check before sharing\n- `moondog taste --from <spotify-history.zip> --html` - a one-off report from a Spotify ZIP, without saving it\n- `moondog taste --from <account-data.zip> --from <extended-history.zip> --html` - a one-off report from both Spotify exports together\n- `moondog taste --from <spotify-history.zip> --save --html` - save the Spotify history, then show your full report\n- `moondog data inspect --scope <listening|apple|profile>` - see what's stored, and get the code needed to reset it\n- `moondog data export --scope <listening|apple|profile> --output <directory>` - export a copy, leaving the original alone\n- `moondog data reset --scope <listening|apple|profile> --confirm <token>` - set stored data aside (it is archived, not deleted)\n- `moondog profile build [--force]` - build or resume a saved profile with your connected model\n- `moondog profile saved [offset]` - read your saved profile\n- `moondog profile explain <number>` - trace a saved finding to its evidence\n- `moondog profile corrections [--all]` - everything you've told me, including earlier choices\n- `moondog profile correct --artist <name> (--like|--avoid)` - like an artist, or keep them out\n- `moondog profile correct --track <title> --by <artist> (--like|--avoid)` - like a track, or keep it out\n- `moondog profile retract <correction-id>` - undo one of your choices\n- `moondog demo --offline [--json]` - a demo with made-up data, no sign-in needed\n- `moondog demo [prompt] [--json]` - the same demo, talking through your model\n- `moondog ask <prompt>` - ask one question and exit\n- `moondog remember <text>` - ask me to remember something\n- `moondog forget <memory-id>` - forget something\n- `moondog memory reflect [--dry-run] [--json]` - let me think over recent conversations now\n- `moondog` - open the listening room\n\nInside the listening room:\n\n- `/update [--check] [--channel latest|beta]` - check for updates, or save and close this session to install one\n- `/status` - see where things stand\n- `/sources [offset]` - see your import history\n- `/profile` or `/taste` - your profile, and why each song or artist is there\n- `/taste report` - the whole report on one page\n- `/profile build [--force]` - build or resume a saved reading; Ctrl+C keeps progress\n- `/profile saved [offset]` - read your saved profile\n- `/profile explain <number>` - inspect a saved finding's evidence\n- `/profile corrections [--all]` - everything you've told me\n- `/profile correct --track \"<title>\" --by \"<artist>\" (--like|--avoid)` - like a track, or keep it out\n- `/profile correct --artist \"<name>\" (--like|--avoid)` - like an artist, or keep them out\n- `/profile retract <correction-id>` - undo a choice\n- `/memory` - what I remember\n- `/tools` - what I can do right now\n- `/doctor` - check your setup\n- `/model` - pick the model I talk through\n- `/model <provider> <model>` - switch straight to a model\n- `/model refresh [provider]` - update public model choices; keep the selected model\n- `/model roles` - see what side tasks use: the model that reads images and the web search service\n- `/model vision auto|<provider> <model>` - choose the model that reads images\n- `/model web auto|deepseek|brave|codex` - choose the web search service\n- `/effort` - choose how hard the model thinks\n- `/auth [provider]` - sign in to a model provider\n- `/endpoint add` or `/endpoint remove <id>` - add a model service by its address, or remove it\n- `/web status|search|read` - look things up on public music sites\n- `/import [path]` - bring in your history, library, or a playlist\n- `/library` - your saved songs and playlists\n- `/library play <name>` - play a playlist\n- `/library save [playlist]` - keep the song playing now\n- `/library import <link>` - copy a playlist from a link\n- `/library export <name>` - send a playlist to Spotify\n- `/generation on|off` - turn Stable Audio 3 on or off. Moondog can write a score when it is off\n- `/generation download|use|remove|cancel` - set up a Stable Audio 3 model\n- `/onair` - go on air, or come off it\n- `/language` - choose the language Moondog uses\n- `/service [spotify|apple_music|netease]` - choose where I play music\n- `/spotify` - Spotify commands\n- `/spotify login [client-id]` - connect Spotify\n- `/spotify now|devices|queue` - see what's playing, where, and what's next\n- `/spotify recent|sync-recent` - see or save your latest plays\n- `/spotify import-history \"/path/to/spotify-history.zip\"` - add a Spotify ZIP, no sign-in needed\n- `/skip` or `/stop` - skip the current track or stop playback (Spotify pauses its active device)\n- `/home` - back to the record sleeve; the conversation stays\n- `/theme paper|charcoal|terminal|auto` - change the look\n- `/art braille|ascii|off` - change the artwork\n- `/motion on|off` - turn the animation on or off\n- `/lyrics` - the lyrics on the sleeve; `/lyrics sync` finds more\n- `/reload` - reload model settings and sign-ins\n- `/remember [kind] <text>` - ask me to remember something\n- `/forget <memory-id>` - forget something\n- `/rewind` or Alt+R - edit an earlier message in place; the messages after it are replaced\n- `/branch` - go on from here in a new conversation; this one stays saved\n- `/rewind latest` - edit the most recent message\n- `/resume` - pick up a saved conversation\n- `/resume <session-id>` - go straight to one\n- `/new` - start fresh; the last one stays saved\n- `/quit` - exit\n\nAnything you type that isn't a command goes to the model you picked with `/model`, or the one set in `MOONDOG_PROVIDER` and `MOONDOG_MODEL`.\nSign in with `/auth`, or set the provider's API key in your environment. `/auth openai` signs in with your ChatGPT subscription or an API key.\nOnce your profile is ready, I can search your library, explain what I see, and plan playlists with you.\nI can only control Spotify after `moondog spotify login`. I ask before I remove anything from your library, and I never post, send messages, or spend money.\nAsk me to move playback onto a device by name, such as your iPhone.");
 }

@@ -9,8 +9,12 @@ const DAY_MS = 86_400_000;
 // short enough that a later return is the listener's own. A play's time is when it ended, so one
 // that ended before the request was the listener's; the 60 seconds only absorb clock skew. A
 // matching play after the window is the listener's choice and marks the suggestion adopted. The
-// match runs whenever the profile is read, so a later history import is matched the same way.
+// Music.app watcher observes the listener's separate player, so its plays keep their own origin.
+// The match runs whenever the profile is read, so a later history import is matched the same way.
 export const SUGGESTION_WINDOW = Object.freeze({ beforeMs: 60_000, afterMs: 6 * HOUR_MS });
+
+// Saving a curated playlist records a suggestion but starts no playback.
+export const PLAYLIST_SAVE_ACTION = "playlist.write";
 
 export const SUGGESTION_SERVICES = Object.freeze(["spotify", "netease", "apple_music"]);
 
@@ -69,6 +73,18 @@ export function suggestionIdentities(suggestion) {
     suggestion.release_key && releaseKey({ release: suggestion.title, artist_credit: suggestion.artist_credit })
       ? `release:${releaseKey({ release: suggestion.title, artist_credit: suggestion.artist_credit })}` : null,
   ].filter(Boolean))];
+}
+
+// Suggestion history can also match versions of the same song. A completed play is narrower:
+// known recording IDs take priority, then the full title and primary artist when IDs cannot compare.
+export function sameCompletedRecording(left, right) {
+  if (left.provider_track_id && left.provider_track_id === right.provider_track_id) return true;
+  if (left.isrc && right.isrc) return left.isrc === right.isrc;
+  if (left.provider_track_id && right.provider_track_id &&
+      left.provider_track_id.split(":", 1)[0] === right.provider_track_id.split(":", 1)[0]) return false;
+  if (normalizedArtistName(left.title) !== normalizedArtistName(right.title)) return false;
+  const names = primaryArtists(left).map(normalizedArtistName);
+  return primaryArtists(right).some(name => names.includes(normalizedArtistName(name)));
 }
 
 /**
@@ -133,10 +149,19 @@ export function markMoondogStartedPlays(eventRows, suggestions) {
     if (!matches.length) return row;
     const playedMs = Date.parse(row.event?.occurred_at);
     if (!Number.isFinite(playedMs)) return row;
-    const started = matches.find((entry) =>
-      playedMs >= entry.requestedMs - SUGGESTION_WINDOW.beforeMs && playedMs <= entry.requestedMs + SUGGESTION_WINDOW.afterMs);
-    if (started) return { ...row, moondog_suggestion_id: started.suggestion_id };
-    for (const entry of matches) if (playedMs > entry.requestedMs + SUGGESTION_WINDOW.afterMs) adopted.add(entry.suggestion_id);
+    const provenance = row.event.provenance;
+    const source = provenance?.external_ref;
+    const musicApp = provenance?.source_kind === "tool" && source?.system === "apple_music" && source.entity_type === "apple_music.music_app_play";
+    // Moondog plays its own Apple Music queue through ApplicationMusicPlayer. The watcher reads Music.app.
+    if (!musicApp) {
+      const started = matches.find((entry) => entry.action !== PLAYLIST_SAVE_ACTION &&
+        playedMs >= entry.requestedMs - SUGGESTION_WINDOW.beforeMs && playedMs <= entry.requestedMs + SUGGESTION_WINDOW.afterMs);
+      if (started) return { ...row, moondog_suggestion_id: started.suggestion_id };
+    }
+    // A watched play that was already underway when Moondog made its suggestion cannot be a return to it.
+    const delay = musicApp && Number.isSafeInteger(row.event.played_ms) && row.event.played_ms >= 0
+      ? row.event.played_ms : SUGGESTION_WINDOW.afterMs;
+    for (const entry of matches) if (playedMs > entry.requestedMs + delay) adopted.add(entry.suggestion_id);
     return row;
   });
   return { rows, adopted };
@@ -152,9 +177,11 @@ export const MIX_SLOTS = Object.freeze(["familiar", "returning", "heard", "known
 /** What the listener's own plays say about songs and artists, or null with no plays at all. */
 export function listeningFamiliarity(catalog, referenceDate) {
   const referenceMs = Date.parse(referenceDate ?? "");
-  if (!Number.isFinite(referenceMs) || !catalog?.history_tracks?.length) return null;
+  const personal = Number.isFinite(referenceMs) ? catalog?.history_tracks ?? [] : [];
+  const moondogHeard = new Set((catalog?.moondog_suggestions ?? []).map(row => trackMatchKey(row.label, row.artist_credit)).filter(Boolean));
+  if (!personal.length && !moondogHeard.size) return null;
   const tracks = new Map();
-  for (const row of catalog.history_tracks) {
+  for (const row of personal) {
     const key = trackMatchKey(row.label, row.artist_credit);
     if (!key) continue;
     const known = tracks.get(key) ?? { plays: 0, lastMs: 0 };
@@ -163,12 +190,13 @@ export function listeningFamiliarity(catalog, referenceDate) {
     tracks.set(key, known);
   }
   const artists = new Set((catalog.history_artists ?? []).map((row) => normalizedArtistName(row.name)).filter(Boolean));
-  const moondogHeard = new Set((catalog.moondog_suggestions ?? []).map((row) => trackMatchKey(row.label, row.artist_credit)).filter(Boolean));
   return { referenceMs, tracks, artists, moondogHeard };
 }
 
-export function mixSlot(track, familiarity) {
-  if (!familiarity) return "unknown";
+export const isHeardMixSlot = (slot) => slot === "familiar" || slot === "returning" || slot === "heard";
+
+export function mixSlot(track, familiarity, completed = false) {
+  if (!familiarity) return completed ? "heard" : "unknown";
   const names = Array.isArray(track?.artists) && track.artists.length ? track.artists : creditNames(track?.artist_credit);
   let plays = 0;
   let lastMs = 0;
@@ -182,7 +210,8 @@ export function mixSlot(track, familiarity) {
     lastMs = Math.max(lastMs, known.lastMs);
   }
   if (plays >= 3) return familiarity.referenceMs - lastMs <= 365 * DAY_MS ? "familiar" : "returning";
-  if (plays > 0 || moondogHeard) return "heard";
+  if (plays > 0 || moondogHeard || completed) return "heard";
+  if (!familiarity.tracks.size) return "unknown";
   return names.some((name) => familiarity.artists.has(normalizedArtistName(name))) ? "known_artist" : "new";
 }
 

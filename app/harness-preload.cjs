@@ -27,7 +27,8 @@ const handsOn = process.env.MOONDOG_HARNESS_SHOW === "1";
 window.moondogApp = { platform: process.env.MOONDOG_HARNESS_PLATFORM || process.platform,
   pathForFile: () => null, onCommand() {}, setLanguage() {}, setBusy() {}, setPlayback() {},
   showMenu: handsOn ? (items, at) => ipcRenderer.invoke("harness-menu", { items, ...(at ?? {}) }) : async () => null,
-  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null, version: async () => "0.2.0-beta.1" };
+  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null,
+  exportPlaylistFiles: async () => {}, version: async () => "0.2.0-beta.1" };
 // A newer Moondog, as the main process reports one; the states below push it.
 const updateListeners = [];
 const setUpdate = (update) => updateListeners.forEach((listener) => listener(update));
@@ -83,7 +84,7 @@ const TRACKS = [
   { title: "Pink Moon", artists: ["Nick Drake"], album: "Pink Moon", durationMs: 124_000 },
   { title: "Moonlight Mile", artists: ["The Rolling Stones"], album: "Sticky Fingers", durationMs: 356_000 },
   { title: "Clair de lune", artists: ["Claude Debussy", "Alexis Weissenberg"], album: "Suite bergamasque", durationMs: 301_000 },
-].map((track, index) => ({ ...track, image: COVERS[index], link: `https://open.spotify.com/track/harness${index}` }));
+].map((track, index) => ({ ...track, keepRef: `harness:${index}`, image: COVERS[index], link: `https://open.spotify.com/track/harness${index}` }));
 
 const day = (days, hour) => new Date(new Date().setHours(hour, 0, 0, 0) - days * 86_400_000).toISOString();
 const SESSIONS = [
@@ -238,7 +239,17 @@ const sendRoles = () => send({ type: "model-roles", roles: [
 ] });
 // What Check again finds: NetEase ready, unless a state says otherwise.
 let neteaseCheck = { netease: "ready" };
+const previewKeeps = new Map();
 const send = (message) => {
+  if (message.type === "preview" || message.type === "preview-enqueue") {
+    for (const track of message.tracks ?? [message.track]) {
+      if (!track) continue;
+      const madeId = track.generated && track.media_url.split("/").at(-1);
+      track.keepRef = madeId ? `made:${madeId}` : `preview:${track.title}:${track.artist_credit}`;
+      previewKeeps.set(track.keepRef, { kind: madeId ? "made" : "song", title: track.title, artist_credit: madeId ? "Moondog" : track.artist_credit,
+        ...(madeId ? { made_id: madeId, audio_kept: true } : {}), refs: {} });
+    }
+  }
   if (message.type === "ready" || message.type === "status") status = { ...status, ...Object.fromEntries(Object.keys(STATUS).map((key) => [key, message[key] ?? status[key]])) };
   core.postMessage(message);
 };
@@ -290,7 +301,8 @@ const coverOf = (playlist) => {
   return null;
 };
 function sendLibrary() {
-  send({ type: "library", folders: LIBRARY.folders, playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
+  send({ type: "library", folders: LIBRARY.folders, savedRecordings: LIBRARY.playlists.saved.entries.map(entry =>
+    entry.keepRef ?? (entry.made_id ? `made:${entry.made_id}` : TRACKS.find(track => track.title === entry.title)?.keepRef)).filter(Boolean), playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
   send({ type: "library-collection", ...collection() });
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
@@ -397,8 +409,13 @@ function library(data) {
   }
   if (data.type === "library-save") {
     const target = LIBRARY.playlists[data.playlistId ?? "saved"];
-    target.entries.unshift({ ...song(last.index, `e${entryCount += 1}`) });
-    send({ type: "library-saved", playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: 1, already: 0 });
+    const index = TRACKS.findIndex(track => track.keepRef === data.selection);
+    const selected = index >= 0 ? song(index) : previewKeeps.get(data.selection);
+    if (!target || !selected) return;
+    const already = target.saved && target.entries.some(entry => entry.keepRef === data.selection || (selected.made_id ? selected.made_id === entry.made_id :
+      selected.title === entry.title && selected.artist_credit === entry.artist_credit));
+    if (!already) target.entries.unshift({ ...selected, id: `e${entryCount += 1}`, keepRef: data.selection });
+    send({ type: "library-saved", selection: data.selection, playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: already ? 0 : 1, already: already ? 1 : 0 });
   }
   if (data.type === "library-play") {
     send({ type: "library-played", state: "playing", player: "spotify", playlist: { id: data.playlistId }, playing: 4, left_out_made: 2 });
@@ -665,6 +682,7 @@ const STATES = {
   "library-face-folder"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="f:lf1"] .tile-open')?.click(), 400)); },
   "library-face-album"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="album:"] .tile-open')?.click(), 400)); },
   "library-face-artist"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="artist:"] .tile-open')?.click(), 400)); },
+  "library-face-made"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="made"] .tile-open')?.click(), 400)); },
   "library-face-search"() {
     STATES["library-face"](() => setTimeout(() => {
       const field = document.querySelector("[data-face] .face-search");
@@ -1064,6 +1082,7 @@ function relabel(data) {
 core.onmessage = ({ data }) => {
   if (!data?.type) return;
   window.__harness?.sent.push(data);
+  if (data.type === "prompt" && window.__harness.onPrompt) return window.__harness.onPrompt(data);
   // The request On Air sends, while a state waits for it: a reply that starts the stream and is still
   // making its first track.
   if (data.type === "prompt" && onAirNext) {
@@ -1214,26 +1233,25 @@ core.onmessage = ({ data }) => {
     send({ type: "session", current: "s1-branch", transcript: shown });
     send({ type: "branched", session: "s1-branch" });
   }
-  if (data.type === "prompt" && data.fresh) send({ type: "session", current: "s-fresh", transcript: [] });
   // A waiting message leaves the queue, dropped or taken back into the composer.
   if (data.type === "unqueue") {
     const taken = queued.find((item) => item.id === data.id);
     queued = queued.filter((item) => item !== taken);
     sendQueued();
-    if (taken && data.back) send({ type: "unqueued", id: taken.id, text: taken.text, session: null });
+    if (taken && data.back) send({ type: "unqueued", id: taken.id, text: taken.text, libraryRef: taken.libraryRef, session: null });
   }
   // A message sent while a reply runs waits its turn.
-  if (data.type === "prompt" && answering && !data.fresh) {
-    queued.push({ id: data.key, text: data.text });
+  if (data.type === "prompt" && answering) {
+    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef });
     sendQueued();
-  } else if (data.type === "prompt" || data.type === "edit") reply(data.text);
+  } else if (data.type === "prompt" || data.type === "edit") reply(data);
 };
 // A reply arriving word by word, so streaming can be watched rather than posed. The next waiting
 // message goes when it ends.
-function reply(text, waited = null) {
+function reply({ text, key, libraryRef }, waited = null) {
   const id = `live-${Math.random().toString(36).slice(2)}`;
   answering = true;
-  send({ type: "turn", state: "start", id, text, session: null, ...(waited ? { queued: waited } : {}) });
+  send({ type: "turn", state: "start", id, key: key ?? waited, text, libraryRef, session: null, ...(waited ? { queued: waited } : {}) });
   send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "running", session: null });
   const words = REPLY.split(" ");
   let sent = 0;
@@ -1246,7 +1264,7 @@ function reply(text, waited = null) {
       send({ type: "turn", state: "end", id, text: REPLY, status: "complete", receipts: played(1), session: null });
       answering = false;
       const next = queued.shift();
-      if (next) { sendQueued(); reply(next.text, next.id); }
+      if (next) { sendQueued(); reply(next, next.id); }
     }
   }, 60);
 }

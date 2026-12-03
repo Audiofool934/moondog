@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { readImportSourceHistory } from "./import-source-history.mjs";
 import { exploreProfileCatalog, profileExplorationInput } from "../profile/profile-exploration.mjs";
 import { createListenerProfileInput, savedListenerChoices } from "../profile/listener-profile-build.mjs";
 import { lyricSeedsFromProfile } from "./lyric-profile.mjs";
-import { cachedAvoidGate, createAvoidGate, listeningVersion } from "./listener-avoids.mjs";
+import { allowedDiscoveryTracks, cachedAvoidGate, createAvoidGate, listeningVersion } from "./listener-avoids.mjs";
 import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
 import { normalizedTrackTitle } from "./track-title.mjs";
 import { collectionCoverage } from "../profile/music-providers.mjs";
+import { curatedPreferenceItems, preferenceIdentity } from "../profile/spotify-archive-taste.mjs";
+import { isHeardMixSlot } from "../profile/moondog-suggestions.mjs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 
@@ -1007,11 +1010,10 @@ export function listenerAssertionAvoids(
     : gate.avoidsTrack({ title: label, artist_credit: artistCredit });
 }
 
-function normalizeAppleCorrectionLabels(listening, projection) {
-  if (!listening || typeof projection.resolveTrackLabel !== "function") return listening;
+function appleCorrectionLabelResolver(projection) {
   const resolved = new Map();
-  function normalize(item) {
-    if (item?.entity_type !== "track" || !item.correction_id) return item;
+  return (item) => {
+    if (item?.entity_type !== "track" || !item.correction_id || typeof projection.resolveTrackLabel !== "function") return item;
     if (!resolved.has(item.correction_id)) {
       const match = projection.resolveTrackLabel({
         label: item.label,
@@ -1021,7 +1023,12 @@ function normalizeAppleCorrectionLabels(listening, projection) {
     }
     const title = resolved.get(item.correction_id);
     return title === null ? item : { ...item, label: title };
-  }
+  };
+}
+
+function normalizeAppleCorrectionLabels(listening, projection) {
+  if (!listening || typeof projection.resolveTrackLabel !== "function") return listening;
+  const normalize = appleCorrectionLabelResolver(projection);
   return {
     ...listening,
     listener_assertions: {
@@ -1082,6 +1089,16 @@ function interleaveUnique(lists, maximum, field) {
     if (!added) break;
   }
   return result;
+}
+
+// Keep the source mix and use the strongest signal when several sources name the same recording.
+function interleavePreferences(sources, maximum) {
+  const strongest = new Map();
+  for (const item of sources.flat()) {
+    const key = preferenceIdentity(item);
+    if (!strongest.has(key)) strongest.set(key, item);
+  }
+  return interleaveUnique(sources, maximum, preferenceIdentity).map(item => strongest.get(preferenceIdentity(item)));
 }
 
 function basisSummaryText(explanation) {
@@ -1292,6 +1309,10 @@ export class AppleProjectionDomainServices {
     return this.#listeningHistoryStore?.listeningCoverage?.({ subjectId: this.#subjectId }) ?? null;
   }
 
+  importSourceHistory(options) {
+    return readImportSourceHistory({ ...options, listeningHistoryStore: this.#listeningHistoryStore, subjectId: this.#subjectId });
+  }
+
   recentAttention() {
     return this.#listeningHistoryStore?.recentAttention?.({ subjectId: this.#subjectId }) ?? null;
   }
@@ -1301,8 +1322,8 @@ export class AppleProjectionDomainServices {
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
-  recordMoondogSuggestions(entries) {
-    return this.#listeningHistoryStore?.recordMoondogSuggestions?.({ entries }) ?? null;
+  recordMoondogSuggestions(entries, options = {}) {
+    return this.#listeningHistoryStore?.recordMoondogSuggestions?.({ ...options, entries }) ?? null;
   }
 
   recordSuggestionOutcome(outcome) {
@@ -1319,7 +1340,7 @@ export class AppleProjectionDomainServices {
     const slots = this.#listeningHistoryStore?.listeningMix?.({ subjectId: this.#subjectId, tracks }) ??
       tracks.map(() => "unknown");
     return slots.map((slot, index) => {
-      if (!["new", "known_artist", "unknown"].includes(slot)) return slot;
+      if (slot === "familiar" || slot === "returning") return slot;
       const plays = this.#libraryPlayCount(tracks[index]);
       return plays >= 3 ? "familiar" : plays > 0 ? "heard" : slot;
     });
@@ -1832,7 +1853,7 @@ export class AppleProjectionDomainServices {
       return normalizeAppleCorrectionLabels({ listener_assertions: { avoids } }, this.#projection)
         .listener_assertions.avoids;
     });
-    return tracks.filter((track) => !gate.avoidsTrack(track));
+    return allowedDiscoveryTracks(gate, tracks, this.#listeningHistoryStore, this.#subjectId);
   }
 
   // Choices live with the listening history, so a library alone cannot save them.
@@ -1845,6 +1866,16 @@ export class AppleProjectionDomainServices {
     return recordListenerChoice(this.#listeningHistoryStore, { ...choice, subjectId: this.#subjectId });
   }
 
+  tasteReviewChoices() {
+    const active = this.#listeningHistoryStore?.listListenerCorrections?.({ subjectId: this.#subjectId, limit: null });
+    if (!active) return null;
+    return normalizeAppleCorrectionLabels({ listener_assertions: { active } }, this.#projection).listener_assertions.active;
+  }
+
+  retractTasteReviewChoice(correctionId) {
+    return this.#listeningHistoryStore.retractListenerCorrection({ subjectId: this.#subjectId, correctionId });
+  }
+
   // The choices in force, cheap enough to read when there is no saved reading.
   listenerChoices() {
     const store = this.#listeningHistoryStore;
@@ -1854,7 +1885,7 @@ export class AppleProjectionDomainServices {
   }
 
   isKnownDiscoveryTrack(track) {
-    return (this.#listeningHistoryStore?.listenedTracks?.({ subjectId: this.#subjectId }) ?? []).some(heard => exactTitleArtistMatch(track, heard));
+    return isHeardMixSlot(this.listeningMix([track])[0]);
   }
 
   // Every Avoid in force, imported bans included, as the play paths read them.
@@ -1892,7 +1923,8 @@ export class AppleProjectionDomainServices {
     const accepted = [];
     let excludedLibraryMatches = 0;
     const allowed = this.filterDiscoveryTracks(prepared);
-    for (const track of allowed) {
+    const historySlots = this.#listeningHistoryStore?.listeningMix?.({ subjectId: this.#subjectId, tracks: allowed });
+    for (const [index, track] of allowed.entries()) {
       const query = Array.from(track.title).slice(0, 256).join("");
       const libraryResults = this.#projection.searchLibrary({
         query,
@@ -1908,7 +1940,8 @@ export class AppleProjectionDomainServices {
       const libraryMatch = libraryResults.tracks
         .map(safeTrack)
         .some((candidate) => exactTitleArtistMatch(track, candidate));
-      if (excludeKnown && libraryMatch) {
+      const heard = isHeardMixSlot(historySlots?.[index]);
+      if (excludeKnown && (libraryMatch || heard)) {
         excludedLibraryMatches += 1;
         continue;
       }
@@ -1916,7 +1949,7 @@ export class AppleProjectionDomainServices {
         ...track,
         knownness: {
           imported_library: libraryMatch ? "found_by_exact_title_artist" : "not_found_by_exact_title_artist",
-          listening_history: "not_checked",
+          listening_history: historySlots ? (heard ? "found_by_exact_title_artist" : "not_found_by_exact_title_artist") : "not_checked",
         },
       });
     }
@@ -2061,6 +2094,7 @@ export class AppleProjectionDomainServices {
     return exploreProfileCatalog({
       listening,
       apple: this.#appleProfileCatalog(listening?.sections.listener_avoids), input,
+      resolveChoice: appleCorrectionLabelResolver(this.#projection),
     });
   }
 
@@ -2073,11 +2107,11 @@ export class AppleProjectionDomainServices {
     return this.#listeningHistoryStore.listenerProfileStorage({ subjectId: this.#subjectId });
   }
 
-  getProfileBuildContext() {
+  getProfileBuildContext(readingThrough = null) {
     const appleDigest = this.#projection.logicalDigest();
     const version = `${appleDigest}:${listeningVersion(this.#listeningHistoryStore)}`;
-    if (this.#profileBuildInput?.version !== version) {
-      const listening = this.#listeningHistoryStore.profileCatalog({ subjectId: this.#subjectId });
+    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
+      const listening = this.#listeningHistoryStore.profileCatalog({ subjectId: this.#subjectId, readingThrough });
       const normalized = normalizeAppleCorrectionLabels({ listener_assertions: {
         preferences: listening.sections.listener_preferences, avoids: listening.sections.listener_avoids,
       } }, this.#projection).listener_assertions;
@@ -2087,13 +2121,13 @@ export class AppleProjectionDomainServices {
         subjectId: this.#subjectId,
         evidenceRevision: [appleDigest,
           this.#listeningHistoryStore.profileEvidenceRevision({ subjectId: this.#subjectId })],
-        listening, apple: this.#appleProfileCatalog(listening.sections.listener_avoids),
+        listening, apple: this.#appleProfileCatalog(listening.sections.listener_avoids), appleRevision: appleDigest,
       }) };
     }
     return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
   }
 
-  async getProfileSummary(argumentsValue) {
+  async getProfileSummary(argumentsValue, { includeReviewTracks = false } = {}) {
     const input = modelArguments(argumentsValue, new Set(["maxItems"]));
     const bounded = boundedLimit(
       input.maxItems,
@@ -2144,26 +2178,7 @@ export class AppleProjectionDomainServices {
       signal: `You explicitly said you like this ${item.entity_type}`,
       evidence_id: item.evidence_id,
     }));
-    const spotifyStrongPreferences = listening
-      ? listening.curated_preferences.saved_tracks
-          .filter(
-            (item) =>
-              !listenerAssertionAvoids(
-                listening,
-                "track",
-                item.label,
-                item.artist_credit,
-              ),
-          )
-          .map((item) => ({
-            label: item.label,
-            entity_type: "track",
-            artist_credit: item.artist_credit,
-            track_ref_id: item.track_ref_id,
-            signal: `Saved in ${item.source_label ?? "Spotify"} library`,
-            evidence_id: item.evidence_id,
-          }))
-      : [];
+    const curatedStrongPreferences = curatedPreferenceItems(listening, listenerAssertionAvoids);
     const appleFamiliarity = familiarityItems.map((item) => {
       const playCount = item.observation_summary?.play_count;
       const result = {
@@ -2225,15 +2240,11 @@ export class AppleProjectionDomainServices {
     return {
       profile_version: listening ? "profile-projection/1" : raw.schema_version,
       max_items_applied: bounded,
-      strong_preferences: interleaveUnique(
-        [
-          listenerStrongPreferences,
-          appleStrongPreferences,
-          spotifyStrongPreferences,
-        ],
-        bounded,
-        (item) => JSON.stringify([item.entity_type, item.label, item.artist_credit ?? ""]),
-      ),
+      // Only the local Taste clients browse the full catalog. Public and model summaries stay bounded.
+      ...(includeReviewTracks && appleCatalog ? {
+        reviewLibraryTracks: appleCatalog.sections.apple_tracks.map(({ label, artist_credit }) => ({ label, artist_credit })),
+      } : {}),
+      strong_preferences: interleavePreferences([listenerStrongPreferences, appleStrongPreferences, curatedStrongPreferences], bounded),
       familiarity: interleaveUnique(
         [appleFamiliarity, spotifyFamiliarity],
         bounded,
@@ -2260,6 +2271,7 @@ export class AppleProjectionDomainServices {
                 listening.coverage.effective_listening_events,
               profiled_listening_events:
                 listening.coverage.profiled_listening_events,
+              events_with_played_duration: listening.coverage.events_with_played_duration,
               listening_hours: listening.coverage.listening_hours,
               listening_tracks: listening.coverage.distinct_tracks,
               resolved_listening_tracks: listening.coverage.resolved_tracks,
@@ -2474,10 +2486,9 @@ export class AppleProjectionDomainServices {
         "The playlist track count does not match the explicit user intent.",
       );
     }
-    const external = selections.map((selection) => trustedTracks.get(selection.trackRefId))
-      .filter((track) => track.candidate_scope === "external_catalog");
-    if (this.filterDiscoveryTracks(external).length !== external.length) {
-      fail("discovery_track_avoided", "An external discovery is currently marked Avoid. Choose another track.");
+    const selectedTracks = selections.map(selection => trustedTracks.get(selection.trackRefId));
+    if (this.filterDiscoveryTracks(selectedTracks).length !== selectedTracks.length) {
+      fail("discovery_track_avoided", "A selected song is currently marked Avoid. Choose another track.");
     }
     const tracks = selections.map((selection, index) => {
       const track = trustedTracks.get(selection.trackRefId);

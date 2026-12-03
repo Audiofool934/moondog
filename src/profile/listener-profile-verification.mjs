@@ -1,4 +1,5 @@
 import { modelEvidence, profileDigest } from "./listener-profile-build.mjs";
+import { isListenerChoiceSection, listenerChoiceMatcher } from "./profile-exploration.mjs";
 
 export const LISTENER_PROFILE_CHECK_VERSION = "listener-check/1";
 const MAX_CHECK_ISSUES = 6;
@@ -53,16 +54,21 @@ export function validateListenerProfileCheck(candidate, value) {
   };
 }
 
-export function searchListenerProfileEvidence(input, { section, query, offset = 0 } = {}) {
+export function searchListenerProfileEvidence(input, { section, query, offset = 0 } = {}, pageSize = 12) {
   if (section !== undefined && !input.manifest.sections.some(item => item.section === section)) {
     throw new TypeError("Unknown evidence section");
   }
   if ((query !== undefined && (typeof query !== "string" || query.length > 200)) ||
       !Number.isSafeInteger(offset) || offset < 0) throw new TypeError("Invalid evidence search");
   const needle = query?.normalize("NFKC").toLocaleLowerCase();
+  const choiceMatch = listenerChoiceMatcher(query);
   const matches = [...input.evidence.values()].filter(entry => !section || entry.section === section)
-    .filter(entry => !needle || JSON.stringify(modelEvidence(entry, 0, Number.MAX_SAFE_INTEGER).data)
-      .normalize("NFKC").toLocaleLowerCase().includes(needle));
-  return { total: matches.length, offset, items: matches.slice(offset, offset + 12).map(entry => modelEvidence(entry)),
-    next_offset: offset + 12 < matches.length ? offset + 12 : null };
+    .filter(entry => {
+      if (!needle) return true;
+      const { data } = modelEvidence(entry, 0, Number.MAX_SAFE_INTEGER);
+      return (isListenerChoiceSection(entry.section) && choiceMatch(data)) ||
+        JSON.stringify(data).normalize("NFKC").toLocaleLowerCase().includes(needle);
+    });
+  return { total: matches.length, offset, items: matches.slice(offset, offset + pageSize).map(entry => modelEvidence(entry)),
+    next_offset: offset + pageSize < matches.length ? offset + pageSize : null };
 }

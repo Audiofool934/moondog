@@ -14,6 +14,31 @@ function jsonResponse(value, status = 200) {
   });
 }
 
+test("stopping a preview leaves a shared catalog read available and skips follow-up searches", async () => {
+  for (const kind of ["track", "album"]) {
+    const reading = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const requests = [];
+    const client = createAppleMusicCatalogClient({ fetchImpl: async input => {
+      requests.push(new URL(input).searchParams.get("entity"));
+      reading.resolve();
+      return response.promise;
+    } });
+    const catalog = createAppleMusicCatalog({ client });
+    const stop = new AbortController();
+    const song = { artist: "North Window", title: "Northern Relay" };
+    const pending = kind === "track" ? catalog.findPreview(song, { signal: stop.signal })
+      : catalog.findAlbumPreviews(song, { signal: stop.signal });
+    await reading.promise;
+    const shared = kind === "track" ? client.searchTracks("North Window Northern Relay") : client.searchAlbums("North Window Northern Relay");
+    stop.abort();
+    response.resolve(jsonResponse({ results: [] }));
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(await shared, []);
+    assert.deepEqual(requests, [kind === "track" ? "song" : "album"]);
+  }
+});
+
 function artistResult(artistId, artistName, primaryGenreName) {
   return {
     wrapperType: "artist",
@@ -65,6 +90,80 @@ function trackResult({
     trackViewUrl: `https://music.apple.com/us/album/${trackId}`,
   };
 }
+
+test("a saved Apple Music recording is resolved by catalog ID without substituting another take", async () => {
+  const requests = [];
+  const raw = (id) => ({ ...trackResult({ trackId: id, trackName: "Moon", artistName: "Moon Band", collectionName: "Night" }),
+    previewUrl: "https://audio-ssl.itunes.apple.com/fixture.m4a" });
+  const client = createAppleMusicCatalogClient({ fetchImpl: async (input) => {
+    const url = new URL(input);
+    requests.push([url.pathname, url.searchParams.get("id")]);
+    return jsonResponse({ results: [raw(999), raw(321)] });
+  } });
+  const catalog = createAppleMusicCatalog({ client });
+  const wanted = { title: "Moon", artist: "Moon Band" };
+  const resolved = await catalog.findPreview({ ...wanted, catalogId: "321" });
+  assert.equal(resolved.track.catalog_url, "https://music.apple.com/us/album/321");
+  assert.equal((await catalog.findPreview({ ...wanted, catalogId: "777" })).state, "not_found");
+  assert.deepEqual(requests, [["/lookup", "321"], ["/lookup", "777"]]);
+});
+
+test("an exact Library lookup keeps the saved title and credit even when a tribute or live recording comes first", async () => {
+  const wanted = { title: "Haze", artist: "Harbor", exactRecording: true };
+  const raw = (id, title, artist) => ({ ...trackResult({ trackId: id, trackName: title, artistName: artist, collectionName: "Glass" }),
+    previewUrl: `https://audio-ssl.itunes.apple.com/${id}.m4a` });
+  const rows = [raw(41, "Haze", "Harbor Tribute"), raw(42, "Haze (Live)", "Harbor"), raw(43, "Haze", "Harbor")];
+  const catalog = createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async () => jsonResponse({ results: rows }) }) });
+  for (const allowCatalogOnly of [false, true]) {
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly })).track.preview_url, rows[2].previewUrl);
+    // A stored ID that names another artist or a live take is a stale match: the saved song is looked for by name.
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "41" })).track.preview_url, rows[2].previewUrl);
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "42" })).track.preview_url, rows[2].previewUrl);
+    assert.equal((await catalog.findPreview({ ...wanted, allowCatalogOnly, catalogId: "43" })).state, "resolved");
+  }
+});
+
+test("a stored Apple ID plays under this storefront's title, and one this storefront lacks is found by name", async () => {
+  const row = (id, title, artist) => {
+    const track = { track_ref_id: id, title, artist_credit: artist, release: "A Night at the Opera", preview_url: `https://audio-ssl.itunes.apple.com/${id}.m4a`,
+      catalog_url: `https://music.apple.com/us/album/x/1?i=${id}` };
+    return Object.defineProperty(track, "catalog_id", { value: id });
+  };
+  const catalog = createAppleMusicCatalog({ client: {
+    searchTracks: async () => [row("111", "Bohemian Rhapsody", "Queen")], searchArtists: async () => [], artistReleases: async () => [],
+    trackById: async id => id === "222" ? row("222", "ボヘミアン・ラプソディ (Remastered 2011)", "Queen") : null,
+  } });
+  const wanted = { title: "Bohemian Rhapsody - Remastered 2011", artist: "Queen", exactRecording: true };
+  assert.equal((await catalog.findPreview({ ...wanted, catalogId: "222" })).track.catalog_id, "222");
+  assert.equal((await catalog.findPreview({ ...wanted, catalogId: "333" })).track.catalog_id, "111");
+  assert.equal((await catalog.findPreview(wanted)).track.catalog_id, "111");
+});
+
+test("a full-song lookup keeps a matching recording without requiring a preview", async () => {
+  const wanted = { title: "Copper Wires", artist: "North Room" };
+  const raw = (id, title, artist, url) => ({ ...trackResult({ trackId: id, trackName: title, artistName: artist, collectionName: "Signal" }), trackViewUrl: url });
+  const rows = [
+    raw(701, wanted.title, "North Room Tribute", "https://music.apple.com/us/song/tribute/701"),
+    raw(702, "Copper Wires (Live)", wanted.artist, "https://music.apple.com/us/song/live/702"),
+    raw(703, wanted.title, wanted.artist, "https://music.apple.com/us/album/signal/600?i=999"),
+    raw(704, wanted.title, wanted.artist, "https://music.apple.com/us/album/signal/600"),
+  ];
+  const client = createAppleMusicCatalogClient({ fetchImpl: async input => {
+    const url = new URL(input);
+    return jsonResponse({ results: url.searchParams.get("entity") === "song" ? rows : [] });
+  } });
+  const catalog = createAppleMusicCatalog({ client });
+  assert.equal((await catalog.findPreview(wanted)).state, "not_found");
+  assert.equal((await catalog.findPreview({ catalogId: "704" })).state, "not_found");
+  for (const query of [wanted, { catalogId: "704" }]) {
+    const answer = await catalog.findPreview({ ...query, allowCatalogOnly: true });
+    assert.equal(answer.state, "resolved");
+    assert.equal(answer.track.catalog_id, "704");
+    assert.equal(answer.track.preview_url, undefined);
+  }
+  assert.equal((await catalog.findPreview({ catalogId: "703", allowCatalogOnly: true })).state, "not_found");
+  assert.equal((await catalog.findPreview({ catalogId: "777", allowCatalogOnly: true })).state, "not_found");
+});
 
 function liuSenFixture() {
   const calls = [];

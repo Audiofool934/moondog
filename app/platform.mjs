@@ -1,4 +1,21 @@
 // Native chrome and keys stay with the host; the listening room is shared.
+// Only the native folder picker hands a destination to the core. The page supplies a playlist id.
+export async function choosePlaylistExport({ dialog, window, core, playlistId, t }) {
+  if (!window || !core || typeof playlistId !== "string" || !playlistId) return;
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+    title: t("exportFilesFolder"), properties: ["openDirectory"],
+  });
+  if (!canceled && filePaths[0]) core.postMessage({ type: "library-export-files", playlistId, directory: filePaths[0], savedName: t("saved") });
+}
+
+export function playlistExportResult(result, t) {
+  if (result.error) return { type: "warning", message: t("exportFilesFailed"), detail: result.error };
+  // As in the terminal, a count of nothing missing is left out.
+  const missing = [result.missingAudio && t("exportFilesMissingAudio", result), result.unlinkedSongs && t("exportFilesUnlinked", result)].filter(Boolean);
+  return { type: "info", message: t("exportFilesDone"),
+    detail: [result.directory, t("exportFilesCounts", result), ...(missing.length ? [missing.join("\n")] : [])].join("\n\n") };
+}
+
 export function windowChrome(platform) {
   return platform === "darwin"
     ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 15 } }

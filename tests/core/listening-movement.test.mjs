@@ -8,7 +8,7 @@ import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { projectListeningProfile } from "../../src/profile/listening-profile-projection.mjs";
-import { createListenerProfileInput, listenerProfileDossier, modelEvidence } from "../../src/profile/listener-profile-build.mjs";
+import { createListenerProfileInput, listenerProfileDossier, modelEvidence, smallContextProfileDossier } from "../../src/profile/listener-profile-build.mjs";
 import { exploreProfileCatalog, profileExplorationInput } from "../../src/profile/profile-exploration.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 
@@ -174,6 +174,10 @@ test("the dossier lists movement by label, fading and returning first, and Apple
   assert.deepEqual(dossier.movement.returning.map((item) => item.name), ["Returning Artist"]);
   assert.ok(input.evidence.has(dossier.movement.fading[0].ref));
   assert.equal(dossier.movement.fading[0].yearly_plays.length, 7);
+  const small = smallContextProfileDossier(dossier);
+  assert.deepEqual(small.movement.fading[0], dossier.movement.fading[0]);
+  assert.deepEqual(small.movement.returning[0], dossier.movement.returning[0]);
+  assert.deepEqual(small.apple_artists[0], dossier.apple_artists[0]);
   const fading = dossier.lifetime_artists.find((row) => row.name === "Fading Artist");
   assert.equal(fading.trajectory, "fading");
   assert.equal(fading.yearly_plays.length, 7);

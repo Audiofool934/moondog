@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { screenTranslator } from "../../src/i18n/index.mjs";
 import { createAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
+import { mergeSpotifyAccountProfile, projectSpotifyAccountDataProfile } from "../../src/integrations/spotify/account-data-profile.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
-import { buildTasteProfileModel } from "../../src/surfaces/cli/taste-profile-model.mjs";
+import { buildTasteProfileModel, readTasteReviewProfile } from "../../src/surfaces/cli/taste-profile-model.mjs";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const evidence = (number) => `20000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
@@ -17,9 +20,35 @@ test("collection-only profile reports useful coverage and preserves the actual p
     curated_preferences: { playlist_anchors: [{ label: "Song", artist_credit: "Artist", source_label: "QQ Music", evidence_id: evidence(1) }] },
   });
   const text = JSON.stringify(model);
-  assert.match(text, /QQ Music: 1 song/u);
+  assert.match(text, /QQ Music: 1 track/u);
   assert.match(text, /On your QQ Music playlists/u);
   assert.doesNotMatch(text, /Spotify|0 plays/u);
+});
+
+test("a followed artist is the first profile fact after importing an archive with no played tracks", async (t) => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const archive = { subjectId, capturedAt: "2026-08-01T12:00:00.000Z", archiveSha256: "a".repeat(64), archiveSizeBytes: 340 };
+  const history = projectSpotifyAccountDataHistory({ ...archive, memberNames: ["StreamingHistory_music_0.json"], records: [] });
+  const library = projectSpotifyAccountDataProfile({ ...archive, documents: {
+    "YourLibrary.json": { tracks: [], albums: [], artists: [{ name: "Juniper Static", uri: "spotify:artist:1234567890123456789012" }] },
+  } });
+  store.ingestImport(mergeSpotifyAccountProfile(history, library));
+  const services = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const profile = await services.getProfileSummary({ maxItems: 10 });
+  const model = buildTasteProfileModel(profile);
+  const artist = model.subjects.find(subject => subject.label === "Juniper Static");
+  assert.deepEqual(artist?.detailLines, ["Followed on Spotify"]);
+  assert.equal(model.summaryLines[0], "Spotify: 1 followed artist");
+  assert.doesNotMatch(model.summaryLines.join(" "), /0 plays|0 h|0 tracks/u);
+});
+
+test("a short timed session shows a localized upper bound on rounded listening hours", () => {
+  const coverage = { effective_listening_events: 1, listening_hours: 0, listening_tracks: 1 };
+  const measured = { coverage: { ...coverage, events_with_played_duration: 1 } };
+  assert.equal(buildTasteProfileModel(measured).summaryLines[0], "1 play · <0.1 h · 1 track");
+  assert.match(buildTasteProfileModel(measured, screenTranslator("pt")).summaryLines[0], /<0,1 h/u);
+  assert.equal(buildTasteProfileModel({ coverage }).summaryLines[0], "1 play · 0 h · 1 track");
 });
 
 test("taste review merges structured identities and retains every evidence source", () => {
@@ -59,6 +88,36 @@ test("taste review merges structured identities and retains every evidence sourc
   assert.doesNotMatch(track.detailLines.join("\n"), /confidence|Like/u);
   assert.match(model.summaryLines.join("\n"), /12 plays.*1.5 h/u);
   assert.match(model.summaryLines.join("\n"), /2024-01-01 to 2026-09-01/u);
+});
+
+test("Taste dates its recent evidence and distinguishes overall rank from multi-year listening", () => {
+  const profile = {
+    listening_source: { listening_range: { latest: "2020-11-04T03:00:00Z" } },
+    listening_behavior: {
+      context: { recent_window_days: 90, reference_date: "2020-08-23T20:00:00-04:00" },
+      enduring_artists: [
+        { name: "Drift Assembly", play_count: 8, yearly_plays: [{ year: 2020, plays: 8 }] },
+        { name: "North Window", first_played_at: "2018-03-02T10:00:00Z", last_played_at: "2020-02-03T10:00:00Z" },
+        { name: "Untimed Artist" },
+        { name: "Sparse Years", yearly_plays: [{ year: 2018, plays: 2 }, { year: 2020, plays: 1 }] },
+      ],
+      recent_artists: [{ name: "Drift Assembly", play_count: 4 }],
+      rediscovery_tracks: [{ label: "Old Signal", artist_credit: "North Window", quiet_days: 269 }],
+    },
+  };
+  const [drift, north, untimed, sparse, quiet] = buildTasteProfileModel(profile).subjects;
+  assert.match(drift.detailLines[0], /All recorded listening.*8 plays/u);
+  assert.match(drift.detailLines[1], /Lately.*90 days ending 2020-08-24 \(UTC\).*4 plays/u);
+  assert.match(north.detailLines[0], /Across the years/u);
+  assert.match(untimed.detailLines[0], /All recorded listening/u);
+  assert.match(sparse.detailLines[0], /Across the years/u);
+  assert.match(quiet.detailLines[0], /Gone quiet · History through 2020-08-24 \(UTC\): quiet for 269 days/u);
+  delete profile.listening_behavior.context.reference_date;
+  assert.match(buildTasteProfileModel(profile).subjects[0].detailLines[1], /90 days ending 2020-11-04/u);
+  assert.match(buildTasteProfileModel(profile).subjects.at(-1).detailLines[0], /History through 2020-11-04/u);
+  delete profile.listening_source;
+  assert.match(buildTasteProfileModel(profile).subjects[0].detailLines[1], /Final 90 days of recorded history/u);
+  assert.match(buildTasteProfileModel(profile).subjects.at(-1).detailLines[0], /Near the end of your recorded history: quiet for 269 days/u);
 });
 
 test("taste review sanitizes display without changing correction targets or parsing delimiters", () => {
@@ -202,4 +261,37 @@ test("taste review tolerates an empty profile and bounds every input ranking", (
     listening_behavior: { repeat_tracks: Array.from({ length: 20 }, (_, index) => ({ label: `Track ${index}`, artist_credit: "Artist" })) },
   });
   assert.equal(model.subjects.length, 10);
+});
+
+test("Apple collection review includes unrated recordings beyond the ranked examples", async () => {
+  const tracks = Array.from({ length: 16 }, (_, i) => ({
+    label: i < 14 ? `Crossing ${i}` : "Copper Harbor", artist_credit: i === 15 ? "Pine Lantern" : "Vela Mere",
+    track_ref_id: evidence(i + 1), preference_strength: 0,
+  }));
+  const services = createAppleProjectionDomainServices({ projection: {
+    getProfileSummary: () => ({ preference: [], familiarity: [], limitations: [],
+      coverage: { current_tracks: tracks.length, source_timestamp: "2021-04-17T23:40:00Z" } }),
+    getProfileCatalog: () => ({ sections: { apple_tracks: tracks, apple_artists: [], apple_genres: [] } }),
+  } });
+  const ordinary = await services.getProfileSummary({ maxItems: 10 });
+  assert.deepEqual(ordinary.strong_preferences, []);
+  assert.deepEqual(ordinary.familiarity, []);
+  assert.equal(ordinary.reviewLibraryTracks, undefined);
+  const profile = await readTasteReviewProfile(services);
+  const model = buildTasteProfileModel(profile);
+  assert.equal(model.subjects.length, tracks.length);
+  const pair = model.subjects.filter(({ label }) => label === "Copper Harbor");
+  assert.deepEqual(pair.map(({ target }) => target.artistCredit).sort(), ["Pine Lantern", "Vela Mere"]);
+  assert.notEqual(pair[0].key, pair[1].key);
+  for (const row of pair) {
+    assert.deepEqual(row.detailLines, ["In your Apple Music library"]);
+    assert.deepEqual(row.evidence, []);
+    assert.equal(row.stance, undefined);
+  }
+  const liked = buildTasteProfileModel({ ...profile, reviewChoices: [{
+    entity_type: "track", label: "Copper Harbor", artist_credit: "Pine Lantern", stance: "like", correction_id: evidence(90),
+  }] });
+  assert.equal(liked.subjects.length, tracks.length);
+  assert.deepEqual(liked.subjects[0].detailLines, ["You said: I like this", "In your Apple Music library"]);
+  assert.equal(liked.subjects.find(row => row.target.artistCredit === "Vela Mere").stance, undefined);
 });

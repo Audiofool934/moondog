@@ -17,7 +17,7 @@ import {
 } from "../../integrations/spotify/recent-activity.mjs";
 import { readSpotifyHistoryArchive } from "../../integrations/spotify/history-archive.mjs";
 import { projectSpotifyLibrarySnapshot } from "../../integrations/spotify/library-snapshot.mjs";
-import { sanitizeTerminalText } from "./format-output.mjs";
+import { formatImportReceipt, sanitizeTerminalText } from "./format-output.mjs";
 
 const readCommands = new Set(["account", "now", "devices", "queue", "recent", "library"]);
 const writeCommands = new Set([
@@ -248,7 +248,6 @@ function itemLabel(item) {
 
 function formatPlain(action, value) {
   const plays = (count) => `${count ?? 0} ${count === 1 ? "play" : "plays"}`;
-  const day = (timestamp) => typeof timestamp === "string" ? timestamp.slice(0, 10) : "an unknown date";
   if (action === "configure") {
     return [
       "Spotify app saved.",
@@ -375,25 +374,14 @@ function formatPlain(action, value) {
     ].join("\n");
   }
   if (action === "import-history") {
-    const extended =
-      value.data_scope === "lifetime_extended_streaming_history";
-    const lines = [
-      extended ? "# Your Spotify history is in" : "# Your Spotify account data is in",
-      `- ${plays(value.input_records)} in the file, from ${day(value.earliest_occurred_at)} to ${day(value.latest_occurred_at)}`,
-      value.already_imported
-        ? "- You imported this file before, so nothing new was added"
-        : `- ${value.inserted_events ?? 0} new${value.duplicate_events ? `, ${value.duplicate_events} I already had` : ""}`,
-    ];
-    if (value.superseded_events > 0) {
-      lines.push(`- ${plays(value.superseded_events)} you already had were replaced with more detailed versions`);
+    const heading = value.data_scope === "lifetime_extended_streaming_history"
+      ? "# Your Spotify history is in" : "# Your Spotify account data is in";
+    const lines = [`- ${plays(value.input_records)} in the file`];
+    if (Number.isInteger(value.events_with_played_ms) && value.input_records > 0) {
+      lines.push(`- Listening time is known for ${value.events_with_played_ms} of ${plays(value.input_records)}`);
     }
-    if (value.inserted_track_refs > 0) lines.push(`- ${value.inserted_track_refs} songs new to your profile`);
-    if (!extended && value.inserted_profile_evidence > 0) {
-      lines.push(`- ${value.inserted_profile_evidence} saved songs, follows, and playlist entries`);
-    }
-    if (!extended) lines.push("- This format doesn't include listening time. Extended streaming history does.");
     lines.push(`- File fingerprint: ${value.archive_sha256 ?? "unavailable"}`);
-    return lines.join("\n");
+    return [heading, formatImportReceipt({ kind: "history" }, value), lines.join("\n")].join("\n\n");
   }
   return JSON.stringify(value, null, 2);
 }
@@ -540,7 +528,7 @@ async function runReadCommand(action, service, input, { signal, onProgress } = {
   return service.queue();
 }
 
-async function runWriteCommand(action, rest, service) {
+async function runWriteCommand(action, rest, service, playbackOptions) {
   if (["pause", "next", "previous"].includes(action)) {
     exactArguments(action, rest, 0);
     return actionResult(await service[action](), `playback.${action}`);
@@ -548,7 +536,7 @@ async function runWriteCommand(action, rest, service) {
   if (action === "play") {
     if (rest.length > 1) throw commandError("Usage: moondog spotify play [spotify-uri].");
     const input = rest[0] ? { uris: [rest[0]] } : undefined;
-    return actionResult(await service.resume(input), "playback.resume");
+    return actionResult(await service.resume(input, playbackOptions), "playback.resume");
   }
   if (action === "volume") {
     exactArguments(action, rest, 1, "volume <0-100>");
@@ -591,7 +579,7 @@ async function runWriteCommand(action, rest, service) {
       throw commandError("Usage: moondog spotify transfer <device-id> [--play].");
     }
     return actionResult(
-      await service.transfer({ deviceId: rest[0], play: rest[1] === "--play" }),
+      await service.transfer({ deviceId: rest[0], play: rest[1] === "--play" }, playbackOptions),
       "playback.transfer",
     );
   }
@@ -627,6 +615,7 @@ export async function runSpotifyCommand({
   signalTarget = process,
   signal,
   onProgress,
+  onPlaybackStarted,
 } = {}) {
   const options = parseArguments(args, json);
   const action = options.action;
@@ -685,8 +674,11 @@ export async function runSpotifyCommand({
       () => recentActivityStore.ingestImport(bundle),
       "Spotify account-data history could not be stored.",
     );
-    emit(stdout, action, result, options.json);
-    return result;
+    const receipt = Array.isArray(bundle.listening_events)
+      ? { ...result, events_with_played_ms: bundle.listening_events.filter(event => Number.isSafeInteger(event.played_ms)).length }
+      : result;
+    emit(stdout, action, receipt, options.json);
+    return receipt;
   }
 
   const runtime = createRuntimeResolver({
@@ -889,7 +881,7 @@ export async function runSpotifyCommand({
 
   const service = await runtime.service();
   const result = await externalCall(
-    () => runWriteCommand(action, options.rest, service),
+    () => runWriteCommand(action, options.rest, service, { signal, onPlaybackStarted }),
     `Spotify ${action} failed.`,
   );
   emit(stdout, action, result, options.json);

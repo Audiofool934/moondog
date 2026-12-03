@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createPlaybackSelection } from "../../src/core/playback-preferences.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 
-function fixture(t, { service = "spotify", spotify = true, apple = true, netease = false, save, musicApp = null, spotifyPlayer = null } = {}) {
+function fixture(t, { service = "spotify", spotify = true, apple = true, netease = false, save, musicApp = null, spotifyPlayer = null, libraryStore = null } = {}) {
   const saved = [];
   const played = [];
   const spotifyActions = [];
@@ -14,7 +15,7 @@ function fixture(t, { service = "spotify", spotify = true, apple = true, netease
   const selection = createPlaybackSelection({ service, save: save ?? (async (value) => { saved.push(value); }) });
   const application = new MoondogApplication({
     importsRoot: "/private/moondog-synthetic-missing-source",
-    playbackSelection: selection,
+    playbackSelection: selection, libraryStore,
     musicApp,
     ...(spotify ? { spotifyConnection: { ready: () => true, publicStatus: () => ({ state: "ready" }),
       service: { pause: async () => { spotifyActions.push("pause"); return { provider: "spotify", action: "playback.pause", ok: true, state: "accepted" }; },
@@ -228,9 +229,49 @@ test("a song Moondog plays pauses the Music app first, so one thing plays at a t
 test("Spotify pauses for a song Moondog plays only when it plays on this Mac", async (t) => {
   const { hostname } = await import("node:os");
   const here = hostname().replace(/\.local$/iu, "").replace(/-/gu, " ");
-  for (const [device, paused] of [[{ name: here, type: "Computer" }, ["pause"]], [{ name: "Kitchen", type: "Speaker" }, []]]) {
+  const desk = { id: "studio", name: here, type: "Computer" };
+  for (const [device, expected] of [
+    [desk, ["studio"]], [{ ...desk, id: undefined }, []], [{ ...desk, id: " " }, []],
+    [{ ...desk, is_active: false }, []], [{ ...desk, is_restricted: true }, []],
+    [{ id: "kitchen", name: "Kitchen", type: "Speaker" }, []],
+  ]) {
     const f = fixture(t, { service: "apple_music", spotifyPlayer: { state: "available", is_playing: true, device } });
+    // Connect moved to the phone after the read. An unpinned pause would stop it.
+    const paused = [];
+    f.application.spotifyConnection.service.pause = async ({ deviceId }) => { paused.push(deviceId ?? "phone"); };
     await f.application.playMusicPreview({ tracks: [{ title: "Wind of Change", artist: "Scorpions" }] });
-    assert.deepEqual(f.spotifyActions, paused, device.name);
+    assert.deepEqual(paused, expected);
   }
+});
+
+test("the spoken Library request checks whole songs for one Apple play and keeps NetEase selected", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const { id } = libraryStore.savePlaylist({ name: "Night", entries: [
+    { title: "Lantern", artist: "The Trio", refs: { apple_music_id: "741" } },
+  ] });
+  const { application, runtime, saved, played } = fixture(t, { service: "netease", netease: true, libraryStore });
+  let checks = 0;
+  const local = [];
+  application.musicPreviewPlayer = {
+    async checkWholeSongs() { checks += 1; },
+    wholeSongs: () => checks > 0,
+    playList(tracks) { local.push(...tracks); return tracks; },
+  };
+  application.musicCatalog.findPreview = async ({ catalogId, title, artist, allowCatalogOnly, exactRecording }) => {
+    assert.ok(allowCatalogOnly && exactRecording);
+    return { state: "resolved", track: { catalog_id: catalogId, title, artist_credit: artist } };
+  };
+  const tool = runtime.agent.state.tools.find(entry => entry.name === "moondog_collection_play");
+  const players = [];
+  for (const parameters of [{}, { with_apple_music: true }, {}]) {
+    const response = await tool.execute("play", { playlist_id: id, ...parameters }, new AbortController().signal);
+    const receipt = JSON.parse(response.content[0].text);
+    assert.equal(receipt.playing, 1);
+    players.push(receipt.player);
+  }
+  assert.deepEqual(players, ["netease", "moondog", "netease"]);
+  assert.deepEqual(local.map(song => song.catalog_id), ["741"]);
+  assert.equal(checks, 1);
+  assert.equal(played.length, 2);
+  assert.deepEqual(saved, []);
 });

@@ -5,11 +5,15 @@
 // devices and imports go through the same services the terminal uses.
 import { randomUUID } from "node:crypto";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
-import { formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
+import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
-import { buildTasteProfileModel } from "../src/surfaces/cli/taste-profile-model.mjs";
+import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
+import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
+import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
+import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
+import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
 
@@ -71,7 +75,7 @@ const errorText = (error) => String(error?.message ?? error ?? "").slice(0, 400)
 // latest, and how many tracks it made.
 const onAirOf = (view) => (view ? { phase: view.phase, startedAt: view.started_at, endsAt: view.ends_at, tracks: view.tracks_made } : null);
 
-export function runWindowRoom(services, { port, send, quit = null, focus = null }) {
+export function runWindowRoom(services, { port, hostPort = null, send, quit = null, focus = null }) {
   const { application: base, rebuildRuntime, saveRuntimeSelection, toolTrace = null, openConversation, modelSettings, saveLanguage, savePlaybackService,
     prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation } = services;
   // Slot 0 is the core's own application and agent. The core closes every conversation after the room ends.
@@ -88,8 +92,19 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // Messages sent while a conversation answers wait here, by conversation, and go one at a time as each
   // reply ends, as the terminal's queue does. They last as long as the room.
   const messageQueues = new Map();
+  // A queued message behind another process's reply keeps its agent bound to that conversation.
+  const remoteWaiters = new Map();
+  const openingSlots = new Map();
+  const canReuse = (slot) => !slot.turn && !slot.waiting && !remoteWaiters.has(sessionOf(slot));
+  const reusableSlot = () => canReuse(current) ? current : slots.find(canReuse);
+  // Only stable session IDs cross the bridge for an unsent photo. A deletion
+  // in another client can then release the corresponding window-local draft.
+  const photoSessions = new Set();
   const queuedOf = (session) => messageQueues.get(session) ?? [];
-  const setQueued = (session, items) => { if (items.length) messageQueues.set(session, items); else messageQueues.delete(session); };
+  const setQueued = (session, items) => {
+    if (items.length) messageQueues.set(session, items);
+    else { messageQueues.delete(session); remoteWaiters.delete(session); }
+  };
   // The window gets each waiting message's words and its images' names; the room keeps the images.
   const queuedShown = (session) => queuedOf(session).map(({ id, text, images }) => ({ id, text, images: images.map((image) => String(image?.name ?? "")) }));
   const sendQueued = (session) => send({ type: "queued", session, items: queuedShown(session) });
@@ -108,6 +123,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   const folders = () => (base.listConversationFolders?.() ?? []).map((folder) => ({ id: folder.folder_id ?? folder.id, name: folder.name, position: folder.position ?? 0 }));
   // The saved list and folders the window last got, so a look that finds nothing new sends nothing.
   let shown = null;
+  let draftListTimer = null;
   const sendSessions = () => {
     const saved = sessions();
     const folderList = folders();
@@ -115,6 +131,35 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     send({ type: "sessions", sessions: listed(saved), folders: folderList, current: sessionOf(current),
       running: slots.filter((slot) => slot.turn).map(sessionOf) });
   };
+  // The last save of a draft wins, from the window or the terminal. The window numbers its saves, and
+  // a draft sent to it carries the last number the room had, so a draft saved elsewhere cannot replace
+  // words the window typed after it. Only the selected row supplies a new seed.
+  let drawnComposer = null;
+  let windowEdit = 0;
+  const compactDraft = (pending) => pending?.draft ? { draft: pending.draft, ...(pending.profileSeed ? { profileSeed: pending.profileSeed } : {}),
+    ...(pending.libraryLocation ? { libraryLocation: pending.libraryLocation } : {}) } : null;
+  const composerOf = (slot) => compactDraft(slot.application.conversationPending?.());
+  function observeComposer(session, pending) {
+    const next = JSON.stringify([session, pending]);
+    const changed = next !== drawnComposer;
+    drawnComposer = next;
+    return changed;
+  }
+  function saveDraft(data) {
+    if (Number.isSafeInteger(data.edit)) windowEdit = data.edit;
+    if (!data.session || data.session !== sessionOf(current) || typeof data.text !== "string" || data.text.length > 8_000) return;
+    const application = current.application;
+    const pending = application.conversationPending?.();
+    if (!pending) return;
+    const location = libraryDraftLocation(data.libraryLocation);
+    const profileSeed = !location && profileSeedForDraft(data.text, data.profileSeed ?? pending.profileSeed);
+    observeComposer(data.session, compactDraft(application.conversationPending({ draft: data.text,
+      ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) })));
+    // Draft-only conversations use their first words in the sidebar. Update the list after typing settles.
+    clearTimeout(draftListTimer);
+    draftListTimer = setTimeout(() => { if (!closed) sendSessions(); }, 200);
+    draftListTimer.unref?.();
+  }
   // The terminal and the window show the same conversation: the one either opened last. Both save to the
   // same memory store. While the window shows, SQLite's data version says whether another connection
   // committed since the last look.
@@ -129,16 +174,35 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     try {
       follow();
       const version = base.memoryStore?.dataVersion?.();
-      if (version === undefined || version === seen) return;
-      seen = version;
-      if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
-      showReplyElsewhere();
+      const changed = version !== undefined && version !== seen;
+      if (changed) {
+        seen = version;
+        const session = sessionOf(current), pending = composerOf(current);
+        if (observeComposer(session, pending)) send({ type: "composer-draft", session, pending, edit: windowEdit });
+        const deleted = [...photoSessions].filter(id => base.memoryStore?.sessionExists?.(id) === false);
+        if (deleted.length) {
+          for (const id of deleted) photoSessions.delete(id);
+          send({ type: "sessions-deleted", ids: deleted });
+        }
+        if (JSON.stringify([sessions(), folders()]) !== shown) sendSessions();
+      }
+      // A writer that exits abruptly leaves its last partial reply in SQLite.
+      if (changed || remote) showReplyElsewhere();
+      for (const [id, slot] of remoteWaiters) {
+        if (base.memoryStore?.sessionExists?.(id) === false || sessionOf(slot) !== id) {
+          setQueued(id, []);
+          sendQueued(id);
+        } else if (!slot.application.replyElsewhere?.()) {
+          remoteWaiters.delete(id);
+          drain(slot);
+        }
+      }
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
   const scheduleSessions = () => {
     clearTimeout(sessionsTimer);
-    if (closed || !visible) return;
-    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote ? LOOK_MS.answering : LOOK_MS.idle);
+    if (closed || (!visible && !remoteWaiters.size)) return;
+    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote || remoteWaiters.size ? LOOK_MS.answering : LOOK_MS.idle);
   };
   // Moves the window to the conversation the terminal or another window opened. A slot that holds it shows
   // it; otherwise an idle slot takes it over. With every slot answering, the next look tries again.
@@ -147,7 +211,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     if (!id || id === sessionOf(current)) return;
     let slot = slotFor(id);
     if (!slot) {
-      slot = (!current.turn && !current.waiting && current) || slots.find((candidate) => !candidate.turn && !candidate.waiting);
+      slot = reusableSlot();
+      if (!slot && remoteWaiters.size && !openingSlots.has(id)) void allocateSlot(id)?.catch(() => {});
       if (!slot?.application.followActiveConversation?.()) return;
       slot.runtime.restoreSession?.();
       void settle(slot).then(() => { if (slot === current) sendStatus(); }, () => {});
@@ -174,7 +239,6 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     const ended = remote !== null;
     remote = reply ? { session, live: { id: reply.entry_id, user: reply.user_text, text: reply.assistant_text, activity: [] } } : null;
     if (reply || ended || JSON.stringify([session, transcript(slot)]) !== drawn) sendSession(slot);
-    if (ended && !reply) drain(slot);
   }
 
   // A running turn is kept live in its slot; the saved entry for it is still "running", so the
@@ -190,7 +254,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         .map((turn) => ({ ...turn, entry: entry.entry_id }))).slice(-80)
       : application.currentConversationTurns?.({ limit: 80 }) ?? [];
     const turns = saved.filter((entry) => entry.role === "user" || entry.role === "assistant")
-      .map((entry) => ({ role: entry.role, text: entry.text, ...(entry.entry ? { entry: entry.entry } : {}) }));
+      .map((entry) => ({ role: entry.role, text: entry.text, ...(entry.libraryRef ? { libraryRef: entry.libraryRef } : {}), ...(entry.entry ? { entry: entry.entry } : {}) }));
     const live = liveOf(slot);
     if (live) {
       const last = turns.findLastIndex((entry) => entry.role === "user");
@@ -202,7 +266,9 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     const turns = transcript(slot);
     if (slot === current) drawn = JSON.stringify([sessionOf(slot), turns]);
     const live = liveOf(slot);
-    send({ type: "session", current: sessionOf(slot), transcript: turns, live: live ? structuredClone(live) : null, queued: queuedShown(sessionOf(slot)) });
+    const session = sessionOf(slot), pending = composerOf(slot);
+    if (slot === current) observeComposer(session, pending);
+    send({ type: "session", current: session, pending, edit: windowEdit, transcript: turns, live: live ? structuredClone(live) : null, queued: queuedShown(session) });
   };
 
   // A model chosen while the shown conversation answers applies when its reply ends; the window shows it already.
@@ -329,23 +395,21 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   }
 
   // Player
-  // NetEase plays through ncm-cli on this Mac; the core keeps the songs it queued there.
-  // How each song Moondog started on Spotify or NetEase went, from the reads the window makes
-  // anyway. The core keeps an outcome only for a song Moondog started; the listener's own plays keep none.
-  const picksOn = (service) => createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service, ...play,
+  // The shared NetEase player follows its queue. Spotify's active device is sampled here.
+  const spotifyPicks = createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service: "spotify", ...play,
     providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists, ended_at: play.ended_at }) });
-  const spotifyPicks = picksOn("spotify");
-  const neteasePicks = picksOn("netease");
+  const keepRecordings = createKeepRecordings();
   async function readNetease() {
     const spotify = base.spotifyReady?.() === true ? "ready" : "unavailable";
     if (base.neteaseReady?.() !== true) return { type: "player", spotify, now: null, next: [] };
     const startedAt = Date.now();
     const now = await base.neteasePlayer.nowPlaying();
     heard("netease", now.state === "playing", startedAt);
-    neteasePicks.observe({ ...now, song: now.song && { ...now.song, id: now.song.id ? `netease:${now.song.id}` : null } }, Date.now());
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image, durationMs: song.duration_ms });
+    const recording = now.song?.original_id ?? now.song?.id;
     return { type: "player", spotify,
-      now: now.song ? { ...track(now.song), service: "netease", playing: now.state === "playing", progressMs: now.position_ms,
+      now: now.song ? { ...track(now.song), service: "netease", keepRef: rememberKeepSong(keepRecordings, now.song, "netease_id", recording),
+        canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
         device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() } : null,
       next: now.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })) };
   }
@@ -374,6 +438,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       if (noteLimit(error)) return limited();
       throw error;
     }
+    const observedAt = Date.now();
     spotifyLimitedUntil = 0;
     const item = player?.state === "available" ? player.item : null;
     playingNow = player?.is_playing === true && Boolean(item);
@@ -385,11 +450,14 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     }
     const queue = item ? queueRead.queue : null;
     notePlayer(player, item);
-    spotifyPicks.observe(item ? { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms ?? 0,
+    spotifyPicks.observe(item ? { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms,
       song: { id: item.uri ?? null, title: item.name ?? "", artists: item.artists ?? [], album: item.album ?? null, duration_ms: item.duration_ms } }
-      : { state: "stopped" }, Date.now());
+      : { state: "stopped" }, observedAt);
+    const song = trackOf(item);
+    const uri = /^spotify:track:[a-z0-9]+$/iu.test(item?.uri ?? "") ? item.uri : null;
     return { type: "player", spotify: "ready",
-      now: item ? { ...trackOf(item), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
+      now: item ? { ...song, keepRef: rememberKeepSong(keepRecordings, song, "spotify_uri", uri, item.isrc), playing: player.is_playing === true, progressMs: player.progress_ms ?? 0,
+        canQueue: Boolean(player.device?.id && player.device.is_active !== false && !player.device.is_restricted),
         device: player.device?.name ?? null, deviceType: player.device?.type ?? null, repeat: player.repeat_state ?? "off", shuffle: player.shuffle_state === true,
         // What Spotify won't do right now, such as skip on a free account, so the window can say so before a press fails.
         disallows: player.disallowed_actions ?? [], observedAt: Date.now() } : null,
@@ -424,8 +492,10 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       })();
     }
     const track = (song) => ({ title: song.title, link: null, artists: song.artists, album: song.album, image: song.image ?? null, durationMs: song.duration_ms });
+    const song = { ...track(now.song), image: musicAppSong.image };
+    const persistentId = typeof now.song.id === "string" && /^[0-9a-f]{16}$/iu.test(now.song.id) ? now.song.id.toUpperCase() : null;
     return {
-      now: { ...track(now.song), image: musicAppSong.image, service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
+      now: { ...song, keepRef: rememberKeepSong(keepRecordings, song, "music_app_persistent_id", persistentId), service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
         device: "Apple Music", deviceType: "computer", repeat: now.repeat, shuffle: now.shuffle, disallows: [], observedAt: Date.now() },
       next: musicAppSong.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })),
     };
@@ -525,12 +595,13 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     toolTrace?.record({ source: "window", tool: "player_control", state: "start", args: { action, via: via ?? "button" } });
     hold = { source: shownSource, until: Date.now() + CONTROL_HOLD_MS };
     const act = async () => {
-      if (action === "resume") await base.quietOtherPlayers?.(musicApp ? "music_app" : netease ? "netease" : "spotify");
+      if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
       if (action === "seek") await service.seek({ positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
       else if (action === "remove") service.remove({ ahead });
       else if (action === "jump" && netease) await service.jump({ ahead });
       else if (action === "jump") for (let skip = 0; skip < ahead; skip += 1) await service.next({});
+      else if (action === "resume" && !musicApp && !netease) await service.resume({}, { onPlaybackStarted: base.spotifyPlaybackStarted });
       else await service[action]({});
     };
     const done = controlLine.then(act);
@@ -576,15 +647,17 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     if (!application) return send({ type: "up-next-queued", ref, state: "gone" });
     proposalOwners.delete(ref);
     toolTrace?.record({ source: "window", tool: "up_next_queue", state: "start", args: {} });
+    let queued = false;
     try {
       const receipt = await application.queueUpNextProposal(ref);
+      queued = receipt.state === "queued";
       send({ type: "up-next-queued", ref, state: receipt.state });
     } catch (error) {
       if (noteLimit(error)) { send(limited()); schedulePlayer(); return; }
       send({ type: "up-next-queued", ref, state: "failed", message: errorText(error) });
     }
-    await refreshPlayer();
-    setTimeout(() => void refreshPlayer(), 900);
+    await refreshPlayer({ queue: queued });
+    setTimeout(() => void refreshPlayer({ queue: queued }), 900);
   }
 
   // Devices keep their Spotify ids here; the window sees only a reference.
@@ -611,13 +684,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     if (!service || !device?.id) return;
     toolTrace?.record({ source: "window", tool: "device_transfer", state: "start", args: { ref } });
     try {
-      // A move keeps playing what plays, read now rather than at the last poll; moved onto this Mac, it
-      // starts here, so the others go quiet first.
-      // A read that fails leaves it unknown, so the move may still bring music here.
-      const player = await service.currentPlayer?.().catch(() => null);
-      const play = player ? player.state === "available" && player.is_playing === true : undefined;
-      if (play !== false && base.spotifyOnThisMac?.(device) === true) await base.quietOtherPlayers?.("spotify");
-      await service.transfer({ deviceId: device.id, ...(play === undefined ? {} : { play }) });
+      await service.transfer({ deviceId: device.id }, { onPlaybackStarted: base.spotifyPlaybackStarted });
     } catch (error) {
       send({ type: "notice", code: "transfer_failed", message: errorText(error) });
       await devices();
@@ -634,7 +701,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   async function slotForOpening(id) {
     // A slot holding a message that waits for an import or a rebuild is not free. Reusing it would
     // send that message in the conversation opened meanwhile.
-    const reusable = (!current.turn && !current.waiting && current) || slots.find((slot) => !slot.turn && !slot.waiting);
+    if (id && openingSlots.has(id)) return openingSlots.get(id);
+    const reusable = reusableSlot();
     if (reusable) {
       if (id) {
         reusable.application.resumeSession(id);
@@ -646,12 +714,21 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       await settle(reusable);
       return reusable;
     }
-    if (typeof openConversation !== "function" || slots.length >= MAX_SLOTS) return null;
-    const opened = await openConversation(id ? { sessionId: id } : { reason: "user_new" });
-    const slot = { application: opened.application, runtime: opened.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: opened.close };
-    slots.push(slot);
-    await settle(slot);
-    return slot;
+    return allocateSlot(id);
+  }
+  function allocateSlot(id) {
+    if (typeof openConversation !== "function" || slots.length + openingSlots.size >= MAX_SLOTS) return null;
+    const key = id ?? Symbol();
+    const opening = (async () => {
+      const opened = await openConversation(id ? { sessionId: id } : { reason: "user_new" });
+      if (closed) { opened.close?.(); return null; }
+      const slot = { application: opened.application, runtime: opened.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: opened.close };
+      slots.push(slot);
+      await settle(slot);
+      return slot;
+    })().finally(() => openingSlots.delete(key));
+    openingSlots.set(key, opening);
+    return opening;
   }
   async function openSession(id) {
     if (id && sessionOf(current) === id) return sendSession(current);
@@ -661,6 +738,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     const slot = existing ?? await slotForOpening(id);
     if (!slot) return send({ type: "notice", code: "too_many_running" });
     current = slot;
+    if (remote?.session !== sessionOf(slot)) remote = null;
     sendSession(slot);
     sendSessions();
     sendStatus();
@@ -669,9 +747,15 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // A message joins its conversation's queue. Past the limit the window gets it back for its composer.
   function enqueue(session, item, { first = false } = {}) {
     const waiting = queuedOf(session);
-    if (!first && waiting.length >= QUEUE_LIMIT) return send({ type: "notice", code: "message_busy", text: item.text, session });
+    if (!first && waiting.length >= QUEUE_LIMIT) {
+      send({ type: "notice", code: "message_busy", text: item.text, session,
+        ...(item.images.length ? { key: item.id } : {}),
+        ...(item.profileSeed ? { key: item.id, profileSeed: item.profileSeed } : {}), ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
+      return false;
+    }
     setQueued(session, first ? [item, ...waiting] : [...waiting, item]);
     sendQueued(session);
+    return true;
   }
   // The next waiting message of a conversation starts once nothing answers in it.
   function drain(slot) {
@@ -681,18 +765,36 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     if (!next) return;
     setQueued(session, rest);
     sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true });
+    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, profileSeed: next.profileSeed, origin: next.origin });
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
   // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false } = {}) {
+  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, profileSeed = null, origin = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
-    const item = { id: key ?? randomUUID(), text, images };
+    const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
+    const item = { id: key ?? randomUUID(), text, images, ...location, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
+    const takeDraft = () => { if (origin && !waited) slot.application.conversationPending({ draft: "" },
+      { expectedDraft: origin.draft, expectedLibraryRef: origin.libraryLocation.ref }); };
+    function originGone() {
+      if (!origin || slot.application.libraryLocationAvailable(origin.libraryLocation.ref)) return false;
+      if (waited) slot.application.conversationPending(origin, { expectedDraft: "", expectedLibraryRef: null });
+      send({ type: "library-draft-unavailable", key: item.id, session, gone: true, pending: composerOf(slot) });
+      return true;
+    }
     // One reply at a time in a conversation. A message sent while it answers, here or in the terminal,
     // or while an earlier message waits to start, waits its turn in the queue.
-    if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) return enqueue(session, item);
+    if (slot.turn || slot.waiting || remoteWaiters.has(session) || slot.application.replyElsewhere?.()) {
+      if (!originGone() && enqueue(session, item)) {
+        if (!slot.turn && !slot.waiting) {
+          remoteWaiters.set(session, slot);
+          scheduleSessions();
+        }
+        takeDraft();
+      }
+      return;
+    }
     // A new agent being built, or an import replacing the profile under every agent, finishes first.
     // The slot stays reserved for this conversation until the message starts.
     if (saving || slot.rebuilding) {
@@ -703,17 +805,21 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         slot.waiting = false;
         // A message that already waited in the queue goes back to its front; the window no longer holds it.
         if (!closed && waited) enqueue(session, item, { first: true });
-        else if (!closed) send({ type: "notice", code: "message_busy", text, session });
+        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(images.length ? { key: item.id } : {}),
+          ...(profileSeed ? { key: item.id, profileSeed } : {}), ...(item.libraryRef ? { key: item.id, ...location } : {}) });
         return;
       }
     }
     slot.waiting = false;
+    if (originGone()) return;
+    takeDraft();
     const id = randomUUID();
     const settled = Promise.withResolvers();
     let failed = false;
     slot.turn = { id, settled: settled.promise };
-    slot.live = { id, user: text, text: "", activity: [] };
-    send({ type: "turn", session, id, state: "start", text, ...(waited ? { queued: item.id } : {}) });
+    slot.live = { id, user: text, text: "", activity: [], ...location };
+    send({ type: "turn", session, id, state: "start", text, ...(images.length ? { key: item.id } : {}),
+      ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
     sendSessions();
     const unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
       if (event.type === "tool_execution_start") {
@@ -731,6 +837,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     }) ?? (() => {});
     try {
       const result = await slot.runtime.prompt(text, {
+        ...location,
+        ...(profileSeed ? { profileSeed } : {}),
         ...(images.length ? { images } : {}),
         // The conversation keeps the words with each image's stand-in or description, so the saved
         // turn matches this live one by that text.
@@ -869,6 +977,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // the first refusal is the one the window shows.
   async function deleteSessions(ids) {
     let refusal = null;
+    const deleted = [];
     let shown = false;
     for (const id of ids) {
       const holder = slotFor(id);
@@ -886,6 +995,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
           // Every agent is answering and none holds this conversation, so the store deletes it directly.
           base.memoryStore.deleteConversation(id, { routeKey: base.memoryRouteKey });
         } else slots[0].application.deleteSavedSession(id);
+        photoSessions.delete(id);
+        deleted.push(id);
       } catch (error) {
         refusal ??= { code: /another Moondog/u.test(errorText(error)) ? "delete_open_elsewhere" : "delete_failed", message: errorText(error) };
       }
@@ -893,6 +1004,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     }
     for (const id of ids) if (!slotFor(id)) { keep(id, null); messageQueues.delete(id); }
     if (refusal) send({ type: "notice", ...refusal });
+    if (deleted.length) send({ type: "sessions-deleted", ids: deleted });
     if (shown) sendSession(current);
     sendSessions();
   }
@@ -1013,61 +1125,95 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // Import: one prepared import at a time, nothing saved until the listener adds it. While one is
   // saved, `saving` holds new replies back, because the profile under every agent is replaced.
   let importing = null;
+  let importSequence = 0;
   let saving = null;
-  const closeImport = () => { try { importing?.prepared?.close?.(); } catch { /* Already closed. */ } importing = null; };
+  let writingImport = null;
+  const closeImport = async () => {
+    const job = importing;
+    importing = null;
+    job?.controller.abort();
+    try { await job?.prepared?.close?.(); } catch { /* Already closed. */ }
+  };
   // The terminal's import view writes the preview's words; the window shows the same ones, in the listener's language.
   const previewOf = (prepared, kind) => {
     const preview = prepared.preview ?? {};
-    const view = new HistoryImportView({ tui: { requestRender() {} }, getTheme: () => ({}), getRows: () => 40, getText: () => screenTranslator(base.locale) });
+    const view = new HistoryImportView({ tui: { requestRender() {} }, getTheme: () => ({}), getRows: () => 40,
+      getLocale: () => base.locale, getText: () => screenTranslator(base.locale) });
     view.setState({ page: "preview", preview, origin: kind === "spotify" ? "quick" : kind });
     const { title, notice, paragraphs } = view.pageContent();
-    return { title, notice, paragraphs, empty: !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library };
+    const empty = !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library ||
+      preview.impact?.status === "legacy-unclassified";
+    const showEmptyDetails = empty && (preview.source === "spotify-extended" || preview.excludedNonMusic > 0);
+    return { title, notice, paragraphs, empty, ...(showEmptyDetails ? { showEmptyDetails } : {}) };
   };
   async function prepare(kind, value) {
-    if (importing?.working) return;
+    if (closed || saving || (importing?.working && kind !== "file")) return;
     closeImport();
-    const controller = new AbortController();
-    importing = { working: true, controller, prepared: null };
-    send({ type: "import", stage: "reading", kind });
-    const onProgress = (event) => send({ type: "import", stage: "progress", count: event?.count ?? null, total: event?.total ?? null, step: event?.stage ?? null });
+    const job = { request: ++importSequence, working: true, controller: new AbortController(), prepared: null };
+    importing = job;
+    send({ type: "import", stage: "reading", kind, request: job.request });
+    const onProgress = (event) => {
+      if (importing === job && !job.prepared) send({ type: "import", stage: "progress", request: job.request,
+        count: event?.count ?? null, total: event?.total ?? null, step: event?.stage ?? null });
+    };
     try {
-      const prepared = kind === "spotify" ? await prepareRecentImport({ onProgress, signal: controller.signal })
-        : kind === "lastfm" ? await prepareImport(value, { provider: "lastfm", onProgress, signal: controller.signal })
-          : await prepareImport(value, {});
-      if (controller.signal.aborted) { prepared?.close?.(); importing = null; return send({ type: "import", stage: "cancelled" }); }
-      importing = { working: false, controller, prepared };
-      send({ type: "import", stage: "preview", preview: previewOf(prepared, kind) });
+      const options = { onProgress, signal: job.controller.signal };
+      const prepared = kind === "spotify" ? await prepareRecentImport(options)
+        : await prepareImport(value, kind === "lastfm" ? { ...options, provider: "lastfm" } : options);
+      if (importing !== job) { prepared?.close?.(); return; }
+      job.prepared = prepared;
+      job.working = false;
+      send({ type: "import", stage: "preview", request: job.request, preview: previewOf(prepared, kind) });
     } catch (error) {
-      importing = null;
-      send({ type: "import", stage: controller.signal.aborted ? "cancelled" : "error", code: error?.code ?? null, message: errorText(error) });
+      if (importing !== job) return;
+      closeImport();
+      send({ type: "import", stage: "error", request: job.request, code: error?.code ?? null, message: errorText(error) });
     }
   }
-  async function commitImport() {
-    if (!importing?.prepared || importing.working) return;
+  async function commitImport(request) {
+    if (!importing?.prepared || importing.working || (request !== undefined && request !== importing.request)) return;
     if (busy()) return send({ type: "import", stage: "error", code: "import_while_answering" });
     importing.working = true;
     send({ type: "import", stage: "saving" });
     const saved = Promise.withResolvers();
     saving = saved.promise;
+    const priorBuild = cancelTasteBuild();
     try {
-      const receipt = await importing.prepared.commit();
-      closeImport();
+      const prepared = importing.prepared;
+      const preview = prepared.preview ?? {};
+      writingImport = (async () => {
+        const receipt = await prepared.commit();
+        await closeImport();
+        return receipt;
+      })();
+      const receipt = await writingImport;
+      writingImport = null;
+      if (closed) return;
+      const tr = screenTranslator(base.locale);
+      const summary = formatImportReceipt(preview, receipt, tr, base.locale);
       let report = null;
       try {
+        await priorBuild;
+        if (closed) return;
         await refreshImportedData?.(receipt);
+        if (closed) return;
         await rebuildAll();
-        const tr = screenTranslator(base.locale);
+        if (closed) return;
         if (base.profileServicesReady?.()) report = formatLocalResult("taste", await base.runLocalCommand("taste", current.runtime.publicStatus?.()), tr);
       } catch (error) {
+        if (closed) return;
         send({ type: "import", stage: "refresh-failed", message: errorText(error) });
       }
+      if (closed) return;
       send({ type: "import", stage: "done", receipt: { plays: receipt.inserted_events ?? null, duplicates: receipt.duplicate_events ?? null,
         tracks: receipt.library_tracks ?? null, evidence: receipt.inserted_profile_evidence ?? null, already: receipt.already_imported === true } });
-      if (report) send({ type: "local", session: sessionOf(current), markdown: report });
+      send({ type: "local", source: "import", session: sessionOf(current), markdown: [summary, report].filter(Boolean).join("\n\n") });
     } catch (error) {
+      if (closed) return;
       if (importing) importing.working = false;
       send({ type: "import", stage: "error", code: error?.code ?? null, message: errorText(error) });
     } finally {
+      writingImport = null;
       saving = null;
       saved.resolve();
     }
@@ -1095,21 +1241,25 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   }
   // Edit, from the window: as /rewind in the terminal, the message and everything after it leave this
   // conversation, and the changed words go in its place as a new message. The window already shows them.
-  async function edit(entryId, text) {
+  async function edit(entryId, text, libraryRef) {
     const slot = current;
     if (!entryId || !text.trim()) return;
     if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
       send({ type: "notice", code: "rewind_busy" });
       return sendSession(slot);
     }
+    // A rewind puts the old message back as the draft, but the window sends the changed words itself,
+    // so the composer's own draft stays.
+    const draft = composerOf(slot) ?? { draft: "" };
     try {
       if (typeof slot.runtime.rewindTo === "function") await slot.runtime.rewindTo(entryId);
       else { slot.application.rewindConversation(entryId); slot.runtime.restoreSession?.(); }
+      slot.application.conversationPending?.(draft);
     } catch (error) {
       send({ type: "notice", code: "rewind_failed", message: errorText(error) });
       return sendSession(slot);
     }
-    await prompt(text);
+    await prompt(text, [], { libraryRef });
   }
   // Branch, from a reply: a new conversation goes on from it with everything up to it, and the original
   // stays among the conversations. The terminal follows, as it does a conversation opened here.
@@ -1137,35 +1287,99 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   // The listener's taste, for the taste page: the profile the terminal's /taste shows, built from the same
   // view model, so the two say the same thing in the same words. The saved reading comes beside it. The window
   // asks again each time the page opens and after anything that can change it: a reply, an import, a choice.
+  let tasteSequence = 0;
+  let buildState = { state: "idle" };
+  let activeBuild = null;
+  let playlistTasteImport = null;
+
+  function cancelTasteBuild() {
+    activeBuild?.controller.abort();
+    return activeBuild?.settled;
+  }
+
+  async function buildTaste({ resumeBuildId } = {}) {
+    if (closed || activeBuild) return;
+    const controller = new AbortController();
+    const done = Promise.withResolvers();
+    activeBuild = { controller, settled: done.promise };
+    const update = (state) => {
+      buildState = state;
+      if (!closed) send({ type: "taste-build-state", ...state });
+    };
+    update({ state: "running" });
+    try {
+      // A confirmed import replaces the store used for checkpoints.
+      await Promise.all([saving, playlistTasteImport]);
+      controller.signal.throwIfAborted();
+      const result = base.profileBuildReady?.() === true ? await base.buildListenerProfile({
+        signal: controller.signal,
+        ...(resumeBuildId ? { resumeBuildId } : {}),
+        onProgress({ phase, model_retry: retry }) {
+          if (activeBuild?.controller !== controller || controller.signal.aborted || buildState.state !== "running") return;
+          update({ state: "running", phase, ...(retry ? { retry: { attempt: retry.attempt, max: retry.maxRetries } } : {}) });
+        },
+      }) : { state: "no_evidence" };
+      buildState = result.state === "no_evidence" ? { state: "error", reason: "no_evidence" } : { state: "idle" };
+    } catch (error) {
+      buildState = controller.signal.aborted ? { state: "cancelled", ...(!buildState.phase && !resumeBuildId ? { beforeStart: true } : {}) }
+        : { state: "error", error: errorText(error),
+        ...(error?.code === "profile_model_required" ? { reason: "model_required" }
+          : error?.code === "profile_resume_model_changed" ? { reason: "resume_model_changed" } : {}) };
+    } finally {
+      // A newer Taste request can deliver the final state itself. A failed read still ends the job.
+      let publish = true;
+      try {
+        if (!closed) publish = await taste();
+      } finally {
+        activeBuild = null;
+        done.resolve();
+        if (publish) update(buildState);
+      }
+    }
+  }
+
   async function taste() {
+    const sequence = ++tasteSequence;
+    const show = (page) => {
+      if (closed || sequence !== tasteSequence) return false;
+      send({ type: "taste", ...page, build: buildState });
+      return true;
+    };
     const tr = screenTranslator(base.locale);
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
-    if (base.profileServicesReady?.() !== true) return send({ type: "taste", state: "empty", lines: empty });
+    const importSourceHistory = await base.importSourceHistory?.();
+    if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
-    const { listener_model: _saved, ...profile } = (await base.getProfileSummary({ maxItems: 10 })) ?? {};
+    const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
     const model = buildTasteProfileModel(profile, tr);
-    send({ type: "taste", state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
-      overview: model.summaryLines, lines: empty, reading: await savedReading(),
+    return show({ state: model.subjects.length || model.summaryLines.length ? "ready" : "empty",
+      overview: model.summaryLines, lines: empty, reading: await savedReading(tr), importSourceHistory,
       subjects: model.subjects.map(({ key, label, subtitle, kind, stance, correctionId, detailLines, evidence, target }) =>
-        ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), details: detailLines, evidence, target })),
+        ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), correctionId, details: detailLines, evidence, target })),
       canChoose: base.tasteChoicesReady?.() === true,
       // The record: the listener's own plays a day at a time, and each year's song, as /taste picks it.
       history: base.listeningDays?.() ?? null,
+      recent: base.recentAttention?.()?.stored_plays ?? null,
       songs: (profile.listening_behavior?.time_capsule_tracks ?? []).filter((track) => Number.isSafeInteger(track?.capsule_year))
         .map((track) => ({ year: track.capsule_year, title: track.label ?? "", artist: track.artist_credit ?? "" })),
       // The request "Find more like this" starts in the composer, in the core's language as the terminal's.
       ask: tr("Find me 3 songs to go to from here, and tell me why each one.") });
   }
   // The reading a connected model wrote with /profile build: its summary and the findings /profile saved shows.
-  async function savedReading() {
+  async function savedReading(tr) {
     if (base.profileBuildReady?.() !== true) return null;
-    const value = await base.getListenerProfile?.();
-    if (!value || value.state === "missing") return { state: "missing" };
+    const value = await base.getListenerProfile?.({ includeBuildStatus: true });
+    const resumeBuildId = value?.resumable_build?.build_id;
+    const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
+    const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
+    if (!value || value.state === "missing") return { state: "missing", ...lastFailure };
     const findings = [...new Map([...(value.highlights ?? []), ...(value.listener_assertions ?? [])]
       .map((claim) => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
       version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
-      failedOn: String(value.last_build_failure?.at ?? "").slice(0, 10) || null,
+      listeningThrough: value.coverage?.coverage?.latest_played_at?.slice(0, 10), ...lastFailure,
+      choiceChanges: formatReadingChoiceChanges(value, tr),
+      ...(resumeBuildId ? { resumeBuildId } : {}),
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };
   }
   // A Like, an Avoid or its undoing, saved as /profile correct saves it, so the agent, the Avoid check and the
@@ -1174,7 +1388,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     const stance = ["like", "avoid", "retract"].includes(data.stance) ? data.stance : null;
     const target = data.target ?? {};
     if (!stance || !["artist", "track"].includes(target.entityType)) return;
-    base.recordTasteChoice({ entityType: target.entityType, label: String(target.label ?? ""),
+    if (stance === "retract" && data.correctionId) base.retractTasteReviewChoice(data.correctionId);
+    else base.recordTasteChoice({ entityType: target.entityType, label: String(target.label ?? ""),
       ...(target.entityType === "track" ? { artistCredit: String(target.artistCredit ?? "") } : {}), stance });
     send({ type: "taste-saved", key: data.key ?? null, stance });
     await taste();
@@ -1202,6 +1417,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   let playlistOpen = null;
   let playlistShown = null;
   let libraryTimer = null;
+  let libraryPlay = null;
   async function sendPlaylist(force = false) {
     const id = playlistOpen;
     if (!library || !id) return;
@@ -1215,7 +1431,7 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   }
   async function sendLibrary(force = false) {
     if (!library || closed) return;
-    const view = base.libraryView();
+    const view = { ...base.libraryView(), savedRecordings: [...(library.savedKeys?.() ?? [])] };
     const text = JSON.stringify(view);
     if (force || text !== libraryShown) {
       libraryShown = text;
@@ -1245,7 +1461,9 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       if (!first) librarySoon();
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
-  const libraryNotice = (error) => send({ type: "notice", code: error?.code ?? "library_failed", message: errorText(error) });
+  const libraryNotice = (error, action) => send({ type: "notice",
+    code: action === "library-refresh" && error?.code === "playlist_preview_gone" ? "playlist_refresh_stale" : error?.code ?? "library_failed",
+    message: errorText(error) });
   const libraryHandlers = {
     "library-open": async (data) => {
       playlistOpen = data.id ? String(data.id) : null;
@@ -1283,10 +1501,16 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     // The listener's own save: the song or made track playing now, into Saved or a playlist.
     "library-save": async (data) => {
       try {
-        const saved = await base.saveToLibrary({ from: data.from === "queue" ? "queue" : "now_playing", ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
-          ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {}),
-          ...(typeof data.artwork === "string" ? { artwork: data.artwork } : {}) }, { by: "listener" });
-        send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already });
+        const entry = keepRecordings.get(data.selection) ?? base.musicPreviewPlayer?.recordingForKeep?.(data.selection);
+        const wholeQueue = data.from === "queue" && data.selection == null;
+        if (!entry && !wholeQueue) return libraryNotice({ code: "library_recording_gone" });
+        const saved = await base.saveToLibrary({ from: wholeQueue ? "queue" : "now_playing",
+          ...(entry?.kind === "made" ? { madeTrackId: entry.id } : {}),
+          ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
+          ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {})
+        }, { by: "listener", ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
+        send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already,
+          ...(entry ? { selection: data.selection } : {}) });
       } catch (error) { libraryNotice(error); }
     },
     // A pasted playlist link: read first, so the window can ask before anything is kept.
@@ -1295,9 +1519,24 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       send({ type: "library-import-preview", ...preview, folderId: data.folderId ?? null });
     },
     "library-import": async (data) => {
-      const imported = await base.importPlaylistLink({ token: String(data.token ?? ""), taste: data.taste === true,
+      const importLink = () => base.importPlaylistLink({ token: String(data.token ?? ""), taste: data.taste === true,
         ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
+      // A playlist added to Taste also replaces the checkpoint store.
+      const work = data.taste === true ? Promise.all([playlistTasteImport, cancelTasteBuild()]).then(importLink) : importLink();
+      if (data.taste === true) playlistTasteImport = work.then(() => {}, () => {});
+      const imported = await work;
+      if (closed) return;
       send({ type: "library-imported", ...imported });
+    },
+    "library-refresh-preview": async (data) => {
+      send({ type: "library-refresh-reading" });
+      const preview = await base.previewPlaylistRefresh({ playlistId: String(data.playlistId ?? "") });
+      send({ type: "library-refresh-preview", ...preview });
+    },
+    "library-refresh": async (data) => {
+      const refreshed = await base.refreshPlaylistLink({ token: String(data.token ?? "") });
+      await sendLibrary();
+      send({ type: "library-refreshed", ...refreshed });
     },
     // The playlist stays in the library; Spotify gets a copy, or the copy an earlier export made is brought up to date.
     "library-export": async (data) => {
@@ -1306,12 +1545,28 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         send({ type: "library-exported", ...sent, playlist: { ...sent.playlist, ...(sent.playlist?.id === "saved" ? { saved: true } : {}) } });
       } catch (error) { libraryNotice(error); }
     },
+    "library-queue": async (data) => {
+      const result = await base.queueLibraryEntry({ playlistId: String(data.playlistId ?? ""), entryId: String(data.entryId ?? ""), where: data.where });
+      send({ type: "library-queued", ...result });
+      if (result.state === "queued") await refreshPlayer({ queue: true });
+    },
     "library-play": async (data) => {
+      if (closed) return;
+      libraryPlay?.abort();
+      const request = new AbortController();
+      libraryPlay = request;
       try {
-        const played = await base.playLibrary({ playlistId: String(data.playlistId ?? ""), ...(data.entryId ? { entryId: String(data.entryId) } : {}), shuffle: data.shuffle === true });
-        send({ type: "library-played", ...played });
+        const mode = data.withAppleMusic === true ? { withAppleMusic: true } : {};
+        const played = await base.playLibrary({ playlistId: String(data.playlistId ?? ""), ...(data.entryId ? { entryId: String(data.entryId) } : {}),
+          shuffle: data.shuffle === true, ...mode }, { signal: request.signal });
+        if (request.signal.aborted) return;
+        send({ type: "library-played", ...played, ...mode });
         await refreshPlayer({ queue: true });
-      } catch (error) { libraryNotice(error); }
+      } catch (error) {
+        if (!request.signal.aborted) libraryNotice(error);
+      } finally {
+        if (libraryPlay === request) libraryPlay = null;
+      }
     },
   };
 
@@ -1319,37 +1574,69 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   for (const [type, handle] of Object.entries(libraryHandlers)) {
     libraryHandlers[type] = async (data) => {
       if (!library) return libraryNotice({ code: "library_not_ready" });
-      try { await handle(data); } catch (error) { libraryNotice(error); }
+      try { await handle(data); } catch (error) { libraryNotice(error, type); }
     };
   }
 
   const idsOf = (data) => (Array.isArray(data.ids) ? data.ids : [data.id ?? ""]).map(String);
   const handlers = {
     ...libraryHandlers,
+    "library-play-cancel": () => libraryPlay?.abort(),
+    "local-playback-stop": () => {
+      libraryPlay?.abort();
+      base.cancelPendingMusicPreviews?.();
+      // A replacement queue may already be on its way to the window that stopped the previous song.
+      base.musicPreviewPlayer?.stop?.();
+    },
     prompt: async (data) => {
       const text = String(data.text ?? "");
-      // A message from an open playlist starts its own conversation. If none can open, it goes back to the composer.
-      if (data.fresh === true) {
-        const left = sessionOf(current);
-        await openSession(null);
-        if (sessionOf(current) === left) { send({ type: "notice", code: "message_busy", text }); return sendSession(current); }
+      if (data.session && data.session !== sessionOf(current)) {
+        const gone = base.memoryStore?.sessionExists?.(data.session) === false;
+        // The words go back as the draft of the conversation they were written in, where the sidebar finds them.
+        if (data.recovery && text && !gone && base.memoryStore?.conversationPending) {
+          const draft = typeof data.recovery.draft === "string" ? data.recovery.draft : text;
+          const location = libraryDraftLocation(data.recovery.libraryLocation);
+          if (draft.length <= 8_000) {
+            base.memoryStore.conversationPending(data.session, { draft, ...(location && hasLibraryDraftHeader(draft, location) ? { libraryLocation: location } : {}) });
+            sendSessions();
+          }
+        }
+        send({ type: "notice", code: "message_session_changed", session: data.session, key: data.key, text, ...(gone ? { gone: true } : {}) });
+        return;
       }
-      return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], { key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null });
+      const pending = (data.tasteDraft === true || data.libraryDraft === true) && data.session ? composerOf(current) : null;
+      const profileSeed = pending?.draft.trim() === text ? profileSeedForDraft(text, pending.profileSeed) : null;
+      if (data.libraryDraft && (!pending?.libraryLocation || pending.libraryLocation.ref !== data.libraryRef || pending.draft.trim() !== text)) {
+        send({ type: "library-draft-unavailable", key: data.key, session: sessionOf(current), pending });
+        return;
+      }
+      return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {
+        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef, profileSeed, origin: data.libraryDraft ? pending : null,
+      });
+    },
+    draft: saveDraft,
+    "photo-draft": (data) => {
+      if (data.kept === false) photoSessions.delete(data.session);
+      else if (data.kept === true && typeof data.session === "string" && (data.session === sessionOf(current) || base.memoryStore?.sessionExists?.(data.session))) {
+        photoSessions.add(data.session);
+      }
     },
     // A waiting message leaves the queue: dropped, or taken back into the composer. One that started
     // meanwhile stays sent, and the window draws the queue as it is.
     unqueue: (data) => {
       const session = sessionOf(current);
+      if (data.session && data.session !== session) return;
       const waiting = queuedOf(session);
       const taken = waiting.find((item) => item.id === String(data.id ?? ""));
       if (taken) setQueued(session, waiting.filter((item) => item !== taken));
       sendQueued(session);
-      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text });
+      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text,
+        ...(taken.profileSeed ? { profileSeed: taken.profileSeed } : {}), ...(taken.libraryRef ? { libraryRef: taken.libraryRef } : {}) });
     },
     cancel: () => { if (current.turn) current.runtime.abort?.(); },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
-    edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? "")),
+    edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
     branch: (data) => branch(String(data.entry ?? "")),
     control: (data) => control(String(data.action ?? ""), data.via, data.positionMs, data.ahead),
     "up-next-proposals": (data) => proposeUpNext(data),
@@ -1536,14 +1823,22 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
+    "taste-build": data => buildTaste(data),
+    "taste-build-cancel": () => cancelTasteBuild(),
+    "taste-imports": async ({ offset }) => send({ type: "taste-imports", importSourceHistory: await base.importSourceHistory({ offset }) }),
     "taste-choice": (data) => tasteChoice(data),
     "taste-why": (data) => tasteWhy(data),
     "taste-report": () => tasteReport(),
     "import-file": (data) => prepare("file", String(data.path ?? "")),
     "import-lastfm": (data) => prepare("lastfm", String(data.username ?? "").trim()),
     "import-spotify": () => prepare("spotify"),
-    "import-cancel": () => { importing?.controller?.abort(); if (!importing?.working) { closeImport(); send({ type: "import", stage: "cancelled" }); } },
-    "import-commit": () => commitImport(),
+    "import-cancel": ({ request }) => {
+      if (saving || !importing || (request !== undefined && request !== importing.request)) return;
+      const cancelled = importing.request;
+      closeImport();
+      send({ type: "import", stage: "cancelled", request: cancelled });
+    },
+    "import-commit": ({ request }) => commitImport(request),
     "lastfm-key": async (data) => { await lastfm?.save?.(String(data.key ?? "").trim()); send({ type: "import", stage: "lastfm-key-saved" }); },
   };
 
@@ -1594,11 +1889,33 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
   });
 
   return new Promise((resolve) => {
+    const exports = new Set();
+    const exportStop = new AbortController();
+    // Only the main process can select a folder with the native picker.
+    function hostRequest({ data }) {
+      if (data?.type !== "library-export-files" || closed) return;
+      const { playlistId, directory, savedName } = data;
+      const work = (async () => {
+        try {
+          const result = await base.exportLibraryFiles({ playlistId, directory, savedName }, { signal: exportStop.signal });
+          if (!closed) hostPort.postMessage({ type: "library-export-files-result", ...result });
+        } catch (error) {
+          if (!closed) hostPort.postMessage({ type: "library-export-files-result", error: errorText(error) });
+        }
+      })();
+      exports.add(work);
+      void work.finally(() => exports.delete(work));
+    }
+    hostPort?.on("message", hostRequest);
     // Quitting stops running replies and lets them settle, so each is saved as interrupted with what it
     // did; the core then closes every conversation. The app asks through `quit`.
     let stopping = null;
     const stop = () => stopping ??= (async () => {
       closed = true;
+      const endingBuild = cancelTasteBuild();
+      libraryPlay?.abort();
+      hostPort?.off("message", hostRequest);
+      exportStop.abort();
       unsubscribePlayback?.();
       unsubscribeLanguage?.();
       unsubscribeModelSwitch?.();
@@ -1611,10 +1928,19 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
+      clearTimeout(draftListTimer);
       const settling = slots.filter((slot) => slot.turn).map((slot) => { slot.runtime.abort?.(); return slot.turn.settled; });
       signIn?.controller.abort();
-      closeImport();
+      if (writingImport) {
+        const finishing = () => hostPort?.postMessage?.({ type: "finishing-import" });
+        finishing();
+        const timer = setInterval(finishing, 1000);
+        try { await writingImport; } catch { /* The save handler reports the failure. */ } finally { clearInterval(timer); }
+      }
+      await closeImport();
+      await Promise.all([endingBuild, playlistTasteImport]);
       await Promise.race([Promise.allSettled(settling), new Promise((done) => setTimeout(done, 2000))]);
+      await Promise.allSettled(exports);
       resolve({});
     })();
     // A quit that came while the core was still starting has already happened.
@@ -1632,7 +1958,8 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
         if (data.type === "quit") return void await stop();
         await handlers[data.type]?.(data);
       } catch (error) {
-        send({ type: "notice", code: data.type, message: errorText(error) });
+        const picture = data.type === "prompt" && data.images?.length && data.session && data.key;
+        send({ type: "notice", code: data.type, message: errorText(error), ...(picture ? { session: data.session, key: data.key, text: data.text } : {}) });
       }
     });
     port.start();
@@ -1651,7 +1978,9 @@ export function runWindowRoom(services, { port, send, quit = null, focus = null 
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     drawn = JSON.stringify([sessionOf(current), transcript(current)]);
-    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: sessionOf(current), running: [], transcript: [] });
+    const session = sessionOf(current), pending = composerOf(current);
+    observeComposer(session, pending);
+    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: session, pending, running: [], transcript: [] });
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
     void base.refreshLibraryCovers?.().catch(() => {});

@@ -9,6 +9,7 @@ import { AppleProjectionDomainServices, exactTitleArtistMatch } from "../../src/
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { normalizedTrackTitle, textNamesTitle, trackMatchKey } from "../../src/core/track-title.mjs";
+import { projectMusicAppPlays } from "../../src/integrations/apple-music/music-app-listening.mjs";
 import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
 import { listenerProfileDossier, createListenerProfileInput } from "../../src/profile/listener-profile-build.mjs";
 import {
@@ -100,6 +101,130 @@ test("a queued song that comes back through the recent-play sync is Moondog's, a
   }
 });
 
+test("a replay in Music.app stays in the first-build dossier while a play from a Spotify queue stays with Moondog", async (t) => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const requestedAt = "2026-08-10T10:00:00.000Z";
+  const title = "Paper Ferry", artist = "Fictional Choir";
+  store.recordMoondogSuggestions({ entries: [
+    { service: "apple_music", action: "apple_music.play", title, artistCredit: artist, providerTrackId: "apple_music:12345", requestedAt },
+    queued("Glass Harbor", "The Lanterns", "mdq2", requestedAt),
+  ] });
+  const history = () => store.moondogSuggestionHistory({ subjectId, tracks: [{ title, artists: [artist] }] })[0];
+  const fromMusicApp = (endedAt) => store.ingest(projectMusicAppPlays({ subjectId, capturedAt: endedAt, plays: [{
+    song: { id: "F001", title, artists: [artist], album: "Fictional Record", duration_ms: 180_000 },
+    ended_at: Date.parse(endedAt), played_ms: 40_000, skipped: false, completed: false,
+  }] }));
+  const dossier = () => listenerProfileDossier(domain.getProfileBuildContext().input);
+  // This 40-second play was already underway when Moondog made its suggestion.
+  fromMusicApp("2026-08-10T10:00:20.000Z");
+  assert.deepEqual(dossier().lifetime_tracks.map((row) => [row.label, row.play_count]), [[title, 1]]);
+  assert.equal(history().adopted, false);
+
+  fromMusicApp("2026-08-10T10:10:00.000Z");
+  syncPlays(store, [["mdq2", "Glass Harbor", "The Lanterns", "2026-08-10T10:12:00.000Z"]]);
+  const built = dossier();
+  assert.deepEqual(built.lifetime_tracks.map((row) => [row.label, row.play_count]), [[title, 2]]);
+  assert.deepEqual(built.recent_tracks.map((row) => [row.label, row.play_count]), [[title, 2]]);
+  assert.equal(history().adopted, true);
+  assert.equal(built.played_from_moondog.plays, 1);
+  assert.deepEqual(built.played_from_moondog.examples.map((row) => [row.label, row.play_count]), [["Glass Harbor", 1]]);
+  const attention = store.recentAttention({ subjectId, now: Date.parse("2026-08-10T12:00:00.000Z") });
+  assert.deepEqual([attention.plays, attention.moondog_started_plays], [2, 1]);
+});
+
+test("saving a local playlist keeps its suggestions without claiming independent plays or outcomes", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-saved-suggestion-"));
+  const databasePath = path.join(directory, "history.sqlite");
+  let store = await openListeningHistoryStore({ databasePath });
+  t.after(async () => { store.close(); await rm(directory, { recursive: true, force: true }); });
+  const track = { track_ref_id: "22222222-2222-4222-8222-222222222222", title: "Ferry in Daylight", artist_credit: "Hollow Brass" };
+  const savedAt = "2026-11-28T12:00:00.000Z";
+  const app = new MoondogApplication({ domainServices: createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId }),
+    libraryStore: await openLibraryStore({ databasePath: ":memory:" }), playbackService: "spotify", now: () => Date.parse(savedAt) });
+  try {
+    app.pendingSpotifyPlaylist = { plan: { tracks: [track] }, trustedTracks: [track] };
+    const saved = await app.savePlaylistPlan({ name: "Walk to the ferry", pending: true });
+    assert.equal(saved.playlist.track_count, 1);
+  } finally { app.close(); }
+
+  // This older database already attributed a playback completion to its playlist save.
+  const { DatabaseSync } = await import("node:sqlite");
+  const previous = new DatabaseSync(databasePath);
+  try {
+    const save = previous.prepare("SELECT suggestion_id FROM moondog_suggestions WHERE action = 'playlist.write'").get();
+    previous.prepare("INSERT INTO moondog_suggestion_outcomes VALUES (?, 'completed', 180000, ?)").run(save.suggestion_id, "2026-11-28T12:08:00.000Z");
+  } finally { previous.close(); }
+  store = await openListeningHistoryStore({ databasePath });
+  const own = { title: track.title, artists: [track.artist_credit] };
+  const outcome = (at) => store.recordSuggestionOutcome({ service: "spotify", ...own, outcome: "completed", heardMs: 180_000, at });
+  const suggestion = () => store.moondogSuggestionHistory({ subjectId, tracks: [own] })[0];
+  syncPlays(store, ["12:10", "12:20", "12:30"].map(time => ["ferry", track.title, track.artist_credit, "2026-11-28T" + time + ":00.000Z"]));
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const dossier = listenerProfileDossier(domain.getProfileBuildContext().input);
+  assert.deepEqual(dossier.lifetime_artists.map(row => [row.name, row.play_count]), [["Hollow Brass", 3]]);
+  assert.deepEqual(dossier.recent_artists.map(row => [row.name, row.play_count]), [["Hollow Brass", 3]]);
+  assert.equal(dossier.played_from_moondog, undefined);
+  assert.equal(store.recentAttention({ subjectId, now: Date.parse("2026-11-29T12:00:00Z") }).plays, 3);
+  assert.deepEqual(outcome("2026-11-28T12:31:00.000Z"), { recorded: false });
+  assert.deepEqual(suggestion(), { times: 1, last_suggested_at: "2026-11-28", adopted: false });
+  const evidence = store.profileEvidenceRevision({ subjectId });
+  store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "playlist.write", title: "Spare Sail",
+    artistCredit: "Five Reeds", requestedAt: savedAt }] });
+  assert.equal(store.profileEvidenceRevision({ subjectId }), evidence);
+  syncPlays(store, [["ferry", track.title, track.artist_credit, "2026-11-29T08:00:00.000Z"]]);
+  assert.equal(suggestion().adopted, true);
+
+  // A real queue can claim a play and completion even with a newer save of the same song.
+  store.recordMoondogSuggestions({ entries: [
+    queued(track.title, track.artist_credit, "ferry", "2026-11-28T14:00:00.000Z"),
+    { ...queued(track.title, track.artist_credit, "ferry", "2026-11-28T14:01:00.000Z"), action: "playlist.write" },
+  ] });
+  syncPlays(store, [["ferry", track.title, track.artist_credit, "2026-11-28T14:05:00.000Z"]]);
+  assert.equal(listenerProfileDossier(domain.getProfileBuildContext().input).played_from_moondog.plays, 1);
+  assert.equal(outcome("2026-11-28T14:05:00.000Z").recorded, true);
+  assert.deepEqual(suggestion().outcomes, { completed: 1, skipped: 0, partial: 0 });
+});
+
+test("a confirmed host recording is heard across discovery clients without becoming the listener's own play", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-heard-"));
+  const databasePath = path.join(directory, "history.sqlite");
+  const writer = await openListeningHistoryStore({ databasePath });
+  const reader = await openListeningHistoryStore({ databasePath });
+  t.after(async () => { reader.close(); writer.close(); await rm(directory, { recursive: true, force: true }); });
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: reader, subjectId });
+  const apple = new AppleProjectionDomainServices({ projection: { searchLibrary: () => ({ tracks: [] }) }, listeningHistoryStore: reader, subjectId });
+  const song = { service: "apple_music", action: "apple_music.play", title: "Harbor Wire", artists: ["Glass House"],
+    providerTrackId: "apple_music:2201", isrc: "QLAAA2600001", requestedAt: "2026-07-14T08:00:00Z" };
+  const saved = writer.profileEvidenceRevision({ subjectId });
+  const { suggestionIds } = writer.recordMoondogSuggestions({ entries: [song], includeIds: true });
+  assert.deepEqual(domain.listeningMix([song]), ["unknown"]);
+  assert.equal(writer.recordSuggestionOutcome({ ...song, suggestionId: suggestionIds[0], outcome: "completed", heardMs: 180000,
+    at: "2026-07-14T08:03:00Z" }).recorded, true);
+  const tracks = [song, { ...song, title: "Renamed song" }, { title: "Another label", artists: ["Different credit"], isrc: song.isrc },
+    { title: song.title, artist_credit: "Glass House" }, { ...song, providerTrackId: "apple_music:2202", isrc: null },
+    { title: "Harbor Wire (Live)", artists: song.artists }, { title: song.title, artists: ["Other band"] },
+    { title: "Another song", artists: song.artists }];
+  assert.deepEqual(domain.listeningMix(tracks), ["heard", "heard", "heard", "heard", "unknown", "unknown", "unknown", "unknown"]);
+  for (const client of [domain, apple]) {
+    assert.deepEqual(tracks.map(track => client.isKnownDiscoveryTrack(track)), [true, true, true, true, false, false, false, false]);
+  }
+  assert.equal(domain.moondogSuggestionHistory([tracks[4]])[0]?.outcomes, undefined);
+  assert.equal(writer.profileEvidenceRevision({ subjectId }), saved);
+  assert.deepEqual(reader.profileCatalog({ subjectId }).sections.history_artists, []);
+  for (const [index, outcome] of ["partial", "skipped"].entries()) {
+    const pick = { ...song, title: outcome, isrc: null, providerTrackId: `apple_music:23${index}` };
+    const { suggestionIds: [id] } = writer.recordMoondogSuggestions({ entries: [pick], includeIds: true });
+    writer.recordSuggestionOutcome({ ...pick, suggestionId: id, outcome, heardMs: 5000, at: "2026-07-14T08:05:00Z" });
+    assert.deepEqual(domain.listeningMix([pick]), ["unknown"]);
+  }
+  // An imported play linked to another host request is also evidence of hearing, even as the only imported play.
+  writer.recordMoondogSuggestions({ entries: [queued("Cloud Measure", "High Water", "cw1", "2026-07-15T08:00:00.000Z")] });
+  syncPlays(writer, [["cw1", "Cloud Measure", "High Water", "2026-07-15T08:03:00.000Z"]]);
+  assert.deepEqual(domain.listeningMix([{ title: "Cloud Measure", artists: ["High Water"] }, tracks.at(-1)]), ["heard", "unknown"]);
+});
+
 test("the mix places songs by the listener's own plays, remasters included", async () => {
   const store = await openEphemeralListeningHistoryStore();
   try {
@@ -164,8 +289,8 @@ test("an artist whose name holds a separator is one artist for the mix and the l
     assert.deepEqual(store.listeningMix({ subjectId, tracks: artists.map(([title, artist]) => ({ title, artist_credit: artist })) }),
       ["familiar", "familiar", "familiar", "familiar"]);
     assert.deepEqual(store.listeningMix({ subjectId, tracks: [{ title: "Thunder Road", artist_credit: "AC/DC, Guest Singer" }] }), ["familiar"]);
-    // A credit-only suggestion still matches its plays by song.
-    store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "playlist.write", title: "Thunder Road",
+    // A credit-only queue entry still matches its plays by song.
+    store.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "queue.add", title: "Thunder Road",
       artistCredit: "AC/DC", requestedAt: "2026-07-10T10:00:00.000Z" }] });
     syncPlays(store, [["sepOther", "Thunder Road - 2003 Remaster", "AC/DC", "2026-07-10T10:30:00.000Z"]]);
     const catalog = store.profileCatalog({ subjectId });
@@ -535,6 +660,100 @@ test("an Apple Music set returns its mix, one song none, and a named album stays
   assert.equal(recorded.length, 3);
 });
 
+test("an Apple catalog replay with no attached suggestion cannot record a playback outcome", async (t) => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const track = { title: "Golden Spindle", artists: ["Harbor Rooks"], providerTrackId: "apple_music:123456" };
+  assert.deepEqual(store.recordMoondogSuggestions({ entries: [{ ...track, service: "apple_music",
+    action: "apple_music.play", requestedAt: "2026-11-30T12:00:00Z" }] }), { recorded: 1 });
+  const report = { ...track, service: "apple_music", outcome: "completed", heardMs: 180_000, at: "2026-11-30T12:05:00Z" };
+  assert.deepEqual(store.recordSuggestionOutcome(report), { recorded: false });
+  assert.deepEqual(store.recordSuggestionOutcome({ ...report, service: "spotify", providerTrackId: "spotify:track:other" }), { recorded: false });
+  assert.equal(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, undefined);
+});
+
+test("NetEase records each accepted queue occurrence once, including repeated recordings", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const domain = new AppleProjectionDomainServices({ projection: {}, listeningHistoryStore: store, subjectId });
+  const track = { service: "netease", title: "Golden Spindle", artists: ["Harbor Rooks"], providerTrackId: "netease:FA01" };
+  const requestedAt = "2026-11-30T12:00:00Z";
+  const { suggestionIds: [first, second, save] } = domain.recordMoondogSuggestions(
+    ["netease.play", "netease.queue", "playlist.write"].map(action => ({ ...track, action, requestedAt })), { includeIds: true });
+  const report = { ...track, outcome: "completed", heardMs: 45_000, at: "2026-11-30T12:05:00Z" };
+  for (const wrong of [{}, { suggestionId: save }, { suggestionId: first, providerTrackId: "netease:FA02" },
+    { suggestionId: first, at: "2026-11-30T11:59:59Z" }]) {
+    assert.deepEqual(domain.recordSuggestionOutcome({ ...report, ...wrong }), { recorded: false });
+  }
+  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, suggestionId: second }), { recorded: true });
+  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, suggestionId: first, outcome: "skipped", heardMs: 6_000 }), { recorded: true });
+  assert.deepEqual(domain.recordSuggestionOutcome({ ...report, suggestionId: first }), { recorded: false });
+  assert.deepEqual(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, { completed: 1, skipped: 1, partial: 0 });
+});
+
+test("Apple outcomes belong once to the accepted full-song occurrence and its catalog recording", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-apple-occurrences-"));
+  const databasePath = path.join(root, "history.sqlite");
+  const store = await openListeningHistoryStore({ databasePath });
+  const other = await openListeningHistoryStore({ databasePath });
+  t.after(async () => { other.close(); store.close(); await rm(root, { recursive: true, force: true }); });
+  const track = { title: "Golden Spindle", artists: ["Harbor Rooks"], providerTrackId: "apple_music:123456" };
+  const entry = { ...track, service: "apple_music", action: "apple_music.play", requestedAt: "2026-11-30T12:00:00Z" };
+  const domains = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const recorded = domains.recordMoondogSuggestions([entry, { ...entry, title: "" },
+    { ...entry, action: "apple_music.queue.up_next" }, { ...entry, action: "apple_music.queue" },
+    { ...entry, action: "apple_music.preview" }, { ...entry, action: "playlist.write" },
+    { ...entry, title: null, release: "Fictional Collection" },
+    { ...entry, service: "spotify", action: "play" },
+    { ...entry, service: "moondog", action: "generated.play", providerTrackId: "moondog:generated:22222222-2222-4222-8222-222222222222" },
+  ], { includeIds: true });
+  assert.equal(recorded.recorded, 8);
+  const [first, ignored, second, third, preview, saved, collection, wrongService, generated] = recorded.suggestionIds;
+  assert.equal(ignored, null);
+  assert.equal(new Set(recorded.suggestionIds.filter(Boolean)).size, 8);
+  const observed = { service: "apple_music", providerTrackId: track.providerTrackId, outcome: "completed", heardMs: 180_000, at: "2026-11-30T12:05:00Z" };
+  for (const suggestionId of [null, "not-an-id", "11111111-1111-4111-8111-111111111111", preview, saved, collection, wrongService, generated]) {
+    assert.deepEqual(other.recordSuggestionOutcome({ ...observed, suggestionId }), { recorded: false });
+  }
+  for (const wrong of [{ providerTrackId: "apple_music:654321" }, { providerTrackId: null }, { service: "netease" }, { at: "2026-11-29T12:00:00Z" }]) {
+    assert.deepEqual(other.recordSuggestionOutcome({ ...observed, suggestionId: first, ...wrong }), { recorded: false });
+  }
+  assert.deepEqual(other.recordSuggestionOutcome({ ...observed, suggestionId: second }), { recorded: true });
+  assert.deepEqual(store.recordSuggestionOutcome({ ...observed, suggestionId: second, outcome: "skipped", at: "2026-11-30T12:05:01Z" }), { recorded: false });
+  assert.deepEqual(store.recordSuggestionOutcome({ ...observed, suggestionId: first, outcome: "skipped" }), { recorded: true });
+  assert.deepEqual(store.recordSuggestionOutcome({ ...observed, suggestionId: third, at: "2026-12-01T08:00:00Z" }), { recorded: true });
+  assert.deepEqual(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, { completed: 2, skipped: 1, partial: 0 });
+});
+
+test("a Spotify play belongs to a pick already accepted when it was observed, and a replay adds no second outcome", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const application = new MoondogApplication({ domainServices: { recordSuggestionOutcome: observation => store.recordSuggestionOutcome(observation) } });
+  const track = { title: "Signal Lantern", artists: ["North Ferry"], providerTrackId: "spotify:track:lantern" };
+  const time = second => Date.parse("2026-12-01T14:00:00Z") + second * 1000;
+  const queue = second => store.recordMoondogSuggestions({ entries: [{ ...track, service: "spotify", action: "queue.batch",
+    requestedAt: new Date(time(second)).toISOString() }], includeIds: true }).suggestionIds[0];
+  const report = (first, end, heard, other = {}) => application.noteSuggestionOutcome({ ...track, service: "spotify",
+    first_observed_at: time(first), ended_at: time(end), played_ms: heard, completed: true, ...other });
+  const original = queue(0);
+  const next = queue(60);
+  // Hearing the first copy over several pauses still makes it earlier than the second offer.
+  assert.equal(report(1, 90, 10_000).suggestion_id, original);
+  assert.equal(report(1, 91, 10_000).recorded, false);
+  // A second window first saw the old recording at 79 seconds, after the next copy was queued.
+  assert.equal(report(80, 91, 3000, { first_position_ms: 79_000 }).recorded, false);
+  assert.equal(report(95, 108, 9000, { providerTrackId: "spotify:track:another-version" }).recorded, false);
+  assert.equal(report(95, 108, 9000).suggestion_id, next);
+  assert.equal(report(200, 210, 9000).recorded, false);
+  // A second window running an earlier version wrote another outcome for the first pick.
+  store.listenerProfileStorage({ subjectId }).database.prepare("INSERT INTO moondog_suggestion_outcomes VALUES (?, ?, ?, ?)")
+    .run(original, "skipped", 3000, new Date(time(215)).toISOString());
+  assert.deepEqual(store.moondogSuggestionHistory({ subjectId, tracks: [track] })[0].outcomes, { completed: 2, skipped: 0, partial: 0 });
+  queue(220);
+  queue(225);
+  assert.equal(report(230, 240, 9000).recorded, false, "two outstanding copies have no Spotify queue-entry ID to tell them apart");
+});
+
 test("a song Moondog started keeps how it went, the listener's own play keeps nothing, and the history shows it", async () => {
   const { createPlayFollower } = await import("../../src/core/play-follower.mjs");
   const store = await openEphemeralListeningHistoryStore();
@@ -574,4 +793,43 @@ test("a song Moondog started keeps how it went, the listener's own play keeps no
   } finally {
     store.close();
   }
+});
+
+test("the local player reports only the accepted host pick from a mixed Apple Music request", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  const domain = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const at = "2026-11-28T12:00:00.000Z";
+  const heard = { outcome: "completed", heardMs: 160000, at: "2026-11-28T12:02:40.000Z" };
+  const wanted = { title: "By the Pier", artist: "Five Reeds" };
+  const pick = { title: "Signal Fire", artist: "Hollow Brass" };
+  const differentLink = { title: "Dawn Ferry", artist: "Ferry Lights" };
+  const catalog = { findArtistReleases() {}, async findPreview({ title, artist }) {
+    const id = title === wanted.title ? "123" : title === pick.title ? "456" : "789";
+    const linkId = title === differentLink.title ? "900" : id;
+    return { state: "resolved", track: { title, artist_credit: artist, catalog_id: id,
+      catalog_url: `https://music.apple.com/us/album/test/99?i=${linkId}` } };
+  } };
+  const selected = [];
+  const player = { supportsFullSongOutcomes: true, wholeSongs: () => true,
+    play(tracks) {
+      selected.push(...tracks);
+      tracks.forEach(track => track.onFullSongOutcome?.(heard));
+      return tracks;
+    } };
+  store.recordMoondogSuggestions({ entries: [{ service: "apple_music", action: "apple_music.play", title: wanted.title,
+    artistCredit: wanted.artist, providerTrackId: "apple_music:123", requestedAt: at }] });
+  const app = new MoondogApplication({ musicCatalog: catalog, domainServices: domain, musicPreviewPlayer: player,
+    playbackService: "apple_music", now: () => Date.parse(at) });
+  t.after(() => { app.close(); store.close(); });
+  app.beginPrompt({ text: 'Play "By the Pier" by Five Reeds, then choose something else.' });
+  const receipt = await app.playMusicPreview({ tracks: [wanted, pick, differentLink] });
+  assert.equal(receipt.result, "playing");
+  assert.equal(receipt.played.some(track => "onFullSongOutcome" in track), false);
+  assert.equal(selected[2].onFullSongOutcome, undefined);
+  selected.forEach(track => track.onFullSongOutcome?.({ ...heard, outcome: "skipped" }));
+  const history = domain.moondogSuggestionHistory([wanted, pick, differentLink].map(song => ({ title: song.title, artistCredit: song.artist })));
+  assert.equal(history[0].times, 1);
+  assert.equal(history[0].outcomes, undefined);
+  assert.deepEqual(history[1].outcomes, { completed: 1, skipped: 0, partial: 0 });
+  assert.equal(history[2].outcomes, undefined);
 });

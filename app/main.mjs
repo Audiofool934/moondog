@@ -15,7 +15,7 @@ import { resolveMoondogStateDirectory } from "../src/core/state-directory.mjs";
 import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
 import { createUpdates } from "./updates.mjs";
-import { accelerators, needsLoginShell, windowChrome } from "./platform.mjs";
+import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
 import { installDownloadedUpdate } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
 
@@ -281,6 +281,11 @@ async function openCore() {
     execArgv: debugPort ? [`--inspect=127.0.0.1:${debugPort + 1}`] : [],
   });
   core.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  core.on("message", (message) => {
+    if (message?.type === "library-export-files-result" && !quitting && window) {
+      void dialog.showMessageBox(window, playlistExportResult(message, windowStrings(locale)));
+    }
+  });
   core.stderr.on("data", (chunk) => {
     process.stderr.write(chunk);
     errors = `${errors}${chunk}`.slice(-4000);
@@ -444,6 +449,13 @@ ipcMain.handle("choose-file", async (_event, { title, filterName } = {}) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: String(title ?? ""), properties: ["openFile"],
     filters: [{ name: String(filterName ?? "Listening history"), extensions: ["zip", "json", "xml", "csv"] }] });
   return canceled ? null : filePaths[0] ?? null;
+});
+ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
+  const t = windowStrings(locale);
+  try { await choosePlaylistExport({ dialog, window, core, playlistId, t }); }
+  catch (error) {
+    if (window && !quitting) await dialog.showMessageBox(window, playlistExportResult({ error: String(error?.message ?? error) }, t));
+  }
 });
 ipcMain.handle("version", () => app.getVersion());
 ipcMain.handle("appearance", () => appearance);

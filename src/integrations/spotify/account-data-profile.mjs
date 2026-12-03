@@ -440,6 +440,7 @@ function playlistEvidence(document, context) {
           playlist_ref_id: playlistRef,
           playlist_name: name,
           playlist_position: itemIndex + 1,
+          ...(addedAt ? { playlist_added_at: addedAt } : {}),
           ...(modifiedAt ? { playlist_modified_at: modifiedAt } : {}),
         },
       });

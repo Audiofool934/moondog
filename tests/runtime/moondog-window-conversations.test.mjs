@@ -66,10 +66,8 @@ globalThis[Symbol.for("moondog.host")] = {
 await import(process.env.MOONDOG_TEST_ENTRY);
 `;
 
-test("the launcher opens window conversations on its shared services and keeps them current", async (context) => {
-  const root = await mkdtemp(path.join(tmpdir(), "moondog-window-conversations-"));
-  context.after(() => rm(root, { recursive: true, force: true }));
-  const environment = {
+function roomEnvironment(root) {
+  return {
     PATH: path.dirname(process.execPath),
     HOME: path.join(root, "home"),
     MOONDOG_STATE_HOME: path.join(root, "state"),
@@ -79,8 +77,15 @@ test("the launcher opens window conversations on its shared services and keeps t
     MOONDOG_CODEX_BIN: path.join(root, "no-codex"),
     MOONDOG_UPDATE_CHECK: "off",
     MOONDOG_LYRICS: "off",
+    MOONDOG_SYSTEM_MUSIC: "off",
     MOONDOG_TEST_ENTRY: pathToFileURL(cliEntry).href,
   };
+}
+
+test("the launcher opens window conversations on its shared services and keeps them current", async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-window-conversations-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const environment = roomEnvironment(root);
   // Fictional listening, so the launcher builds real domain services the conversations fork.
   const store = await openListeningHistoryStore({ environment });
   const subjectId = store.localSubjectId({ create: true });
@@ -108,5 +113,80 @@ test("the launcher opens window conversations on its shared services and keeps t
     refreshed: { replaced: true, oldClosed: true, newState: "ready" },
     spotify: true,
     afterClose: 2,
+  });
+});
+
+// Runs in the disposable launcher's process so even the background upkeep sees fictional replies.
+async function spotifyRankingRoom() {
+  const entry = process.env.MOONDOG_TEST_ENTRY;
+  const { createSpotifyCredentialStore } = await import(new URL("../src/integrations/spotify/credential-store.mjs", entry));
+  const { readSpotifyConfiguration, writeSpotifyConfiguration } = await import(new URL("../src/integrations/spotify/settings.mjs", entry));
+  await writeSpotifyConfiguration("fictional-first-client");
+  const credentials = createSpotifyCredentialStore();
+  const signIn = (name, scope = "user-top-read") => credentials.write({ type: "oauth", tokenType: "Bearer", scope,
+    accessToken: name, refreshToken: name, accessExpiresAt: Date.now() + 3_600_000, refreshExpiresAt: Date.now() + 86_400_000 });
+  await signIn("fictional-first");
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let hold = false, requests = 0;
+  globalThis.fetch = async (url, init) => {
+    if (new URL(url).pathname !== "/v1/me/top/artists") throw new Error("Unexpected fictional Spotify request");
+    requests++;
+    const first = new Headers(init.headers).get("authorization") === "Bearer fictional-first";
+    if (hold) { hold = false; started.resolve(); await release.promise; }
+    return Response.json({ items: [{ id: "fictional", name: first ? "First Account Artist" : "Second Account Artist" }] });
+  };
+  const report = {};
+  globalThis[Symbol.for("moondog.host")] = {
+    musicPreviewPlayer: null,
+    closed() { process.stdout.write("REPORT " + JSON.stringify(report) + "\n"); },
+    async runRoom({ application, openConversation, runSpotify }) {
+      const conversation = await openConversation();
+      const rooms = [application, conversation.application];
+      const rankings = () => rooms.map(room => room.recentAttention()?.spotify_top_artists_4_weeks?.artists[0] ?? null);
+      try {
+        await application.refreshSpotifyTopArtists();
+        const before = requests, previous = application.spotifyConnection;
+        await runSpotify(["status"]);
+        report.status = { rankings: rankings(), reads: requests - before, reloaded: application.spotifyConnection !== previous };
+        hold = true;
+        const late = application.refreshSpotifyTopArtists();
+        await started.promise;
+        await runSpotify(["logout"]);
+        report.signedOut = rankings();
+        await signIn("fictional-second");
+        await runSpotify(["status"]);
+        report.newSignIn = rankings();
+        await conversation.application.refreshSpotifyTopArtists();
+        release.resolve();
+        await late;
+        report.newRanking = rankings();
+        await runSpotify(["configure", "fictional-second-client"]);
+        report.configured = { rankings: rankings(), client: (await readSpotifyConfiguration()).clientId,
+          shared: application.spotifyConnection === conversation.application.spotifyConnection };
+        await application.refreshSpotifyTopArtists();
+        await signIn("fictional-second", "user-library-read");
+        await runSpotify(["status"]);
+        const beforeScopeCheck = requests;
+        await application.refreshSpotifyTopArtists();
+        report.withoutScope = { rankings: rankings(), reads: requests - beforeScopeCheck };
+      } finally { release.resolve(); conversation.close(); }
+      return {};
+    },
+  };
+  await import(entry);
+}
+
+test("Spotify rankings survive status and follow the signed-in account across open conversations and late reads", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-window-spotify-ranking-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { stdout } = await execFileAsync(process.execPath,
+    ["--disable-warning=ExperimentalWarning", "--input-type=module", "--eval", `await (${spotifyRankingRoom.toString()})()`],
+    { env: roomEnvironment(root), timeout: 15_000 });
+  const report = JSON.parse(stdout.split("\n").find(line => line.startsWith("REPORT ")).slice(7));
+  assert.deepEqual(report, {
+    status: { rankings: ["First Account Artist", "First Account Artist"], reads: 0, reloaded: true },
+    signedOut: [null, null], newSignIn: [null, null], newRanking: ["Second Account Artist", "Second Account Artist"],
+    configured: { rankings: [null, null], client: "fictional-second-client", shared: true },
+    withoutScope: { rankings: [null, null], reads: 0 },
   });
 });

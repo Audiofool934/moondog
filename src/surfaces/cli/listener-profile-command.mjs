@@ -1,31 +1,82 @@
-import { sanitizeTerminalText } from "./format-output.mjs";
+import { collectionCoverageLines, sanitizeTerminalText } from "./format-output.mjs";
 import { N_, screenTranslator } from "../../i18n/index.mjs";
+import { avoidKey } from "../../core/listener-avoids.mjs";
 
 export const savedProfileActions = new Set(["build", "saved", "explain"]);
 
 const kindLabels = { observation: N_("measured"), hypothesis: N_("interpretation"), listener_assertion: N_("your choice") };
+
+function versionedChoice(value, claim) {
+  return claim.kind === "listener_assertion" && value.state === "stale" && !value.newer_listening_only;
+}
+
+function sameChoiceTarget(choice, target) {
+  return (choice.subject ?? choice.entity_type) === target.entity_type
+    && avoidKey(choice.name ?? choice.label) === avoidKey(target.label)
+    && avoidKey(choice.artist ?? choice.artist_credit) === avoidKey(target.artist_credit);
+}
+
+function choiceLine(label, choice, tr) {
+  const inline = text => sanitizeTerminalText(text ?? "").replace(/\s+/gu, " ").trim();
+  const title = inline(choice.name ?? choice.label);
+  const artist = inline(choice.artist ?? choice.artist_credit);
+  const name = artist ? tr("{title} by {artist}", { title, artist }) : title;
+  return `${label} · ${choice.stance === "like" ? tr("Like") : tr("Keep out")} · ${name}`;
+}
+
+export function formatReadingChoiceChanges(value, tr = screenTranslator("en"), target) {
+  if (value?.state !== "stale" || value.newer_listening_only || !value.choices_since_reading) return [];
+  const lines = [];
+  for (const [key, label] of [["added", tr("Current choice")], ["retracted", tr("Choice removed since this reading")]]) {
+    for (const choice of value.choices_since_reading[key] ?? []) {
+      if (choice.from_import || !["like", "avoid"].includes(choice.stance)) continue;
+      if (!target || sameChoiceTarget(choice, target)) lines.push(choiceLine(label, choice, tr));
+    }
+  }
+  if (lines.length && value.listener_choices?.total === 0) lines.push(tr("No active Likes or Avoids."));
+  return lines;
+}
+
+function selectedChoiceLines(application, value, tr) {
+  const target = value.supporting_evidence[0]?.data;
+  if (!target) return [];
+  // The reading keeps a bounded change list. An older choice can still be checked by its exact target.
+  const choices = application.tasteReviewChoices?.();
+  if (!Array.isArray(choices)) return formatReadingChoiceChanges(value, tr, target);
+  const active = choices.find(choice => sameChoiceTarget(choice, target));
+  if (active) return [choiceLine(tr("Current choice"), active, tr)];
+  return [choiceLine(tr("Choice removed since this reading"), { ...target, stance: value.claim.stance }, tr),
+    ...(choices.length ? [] : [tr("No active Likes or Avoids.")])];
+}
 
 function builtLine(value, tr) {
   const coverage = value.coverage?.coverage ?? {};
   const concerns = value.verification?.state === "flagged" ? value.verification.checks.at(-1).issues.length : 0;
   const check = value.verification?.state === "revised" ? tr("checked and revised once")
     : concerns ? tr.n(concerns, "checked; one concern remains", "checked; {count} concerns remain") : tr("checked");
-  const built = [
-    tr("Built {date}", { date: value.built_at.slice(0, 10) }),
-    ...(Number.isInteger(coverage.effective_listening_events) ? [tr.n(coverage.effective_listening_events, "from {count} play", "from {count} plays")] : []),
-  ].join(" ");
+  const built = tr("Built {date}", { date: value.built_at.slice(0, 10) });
+  const plays = coverage.effective_listening_events;
+  if (!Number.isSafeInteger(plays) || plays < 1) {
+    const collections = collectionCoverageLines({ ...coverage, tracks_observed: coverage.apple_library_tracks }, tr);
+    return [built, ...collections, check].join(" · ");
+  }
   const span = coverage.earliest_played_at && coverage.latest_played_at
     ? `, ${tr("{first} to {last}", { first: coverage.earliest_played_at.slice(0, 10), last: coverage.latest_played_at.slice(0, 10) })}` : "";
-  return `${built}${span} · ${check}`;
+  return `${built} ${tr.n(plays, "from {count} play", "from {count} plays")}${span} · ${check}`;
 }
 
 function formatSaved(value, prefix, allFindings = false, tr) {
-  if (value.state === "missing") return tr("No saved reading yet. Use {prefix} build with a connected model.", { prefix });
+  const failure = value.last_build_failure;
+  const failureLine = failure && tr("The last update, on {date}, did not finish: {reason}",
+    { date: failure.at.slice(0, 10), reason: sanitizeTerminalText(failure.message) });
+  if (value.state === "missing") return failureLine
+    ? `${failureLine}\n${tr("No reading was saved. Use {prefix} build to try again.", { prefix })}`
+    : tr("No saved reading yet. Use {prefix} build with a connected model.", { prefix });
   const lines = [
     `# ${tr("Your saved listening profile · v{version}", { version: value.sequence })}`,
     value.state === "stale" ? tr("Evidence, choices or analysis changed. Use {prefix} build to update this reading.", { prefix }) : builtLine(value, tr),
-    ...(value.last_build_failure ? [tr("The last update, on {date}, did not finish: {reason}",
-      { date: value.last_build_failure.at.slice(0, 10), reason: sanitizeTerminalText(value.last_build_failure.message) })] : []),
+    ...(failureLine ? [failureLine] : []),
+    ...formatReadingChoiceChanges(value, tr),
     "", value.summary, "",
   ];
   // The TUI renders this text as Markdown, which renumbers an ordered list from its
@@ -34,8 +85,10 @@ function formatSaved(value, prefix, allFindings = false, tr) {
     ...(value.highlights ?? []), ...(value.listener_assertions ?? []),
   ].map(claim => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
   for (const [index, claim] of displayed.entries()) {
+    const kind = versionedChoice(value, claim) ? tr("Choice in v{version}", { version: value.sequence })
+      : kindLabels[claim.kind] ? tr.marked(kindLabels[claim.kind]) : claim.kind.replaceAll("_", " ");
     lines.push(`${claim.finding_number ?? value.offset + index + 1}. ${claim.statement}`,
-      `   ${kindLabels[claim.kind] ? tr.marked(kindLabels[claim.kind]) : claim.kind.replaceAll("_", " ")} · ${claim.scope} · ${claim.uncertainty}`);
+      `   ${kind} · ${claim.scope} · ${claim.uncertainty}`);
   }
   if (value.state === "current" && value.verification?.state === "flagged") {
     lines.push("", tr("The final check still flagged:"), ...value.verification.checks.at(-1).issues.map(issue => `- ${issue.problem}`));
@@ -84,6 +137,10 @@ export async function runListenerProfileCommand({
     rendered = [
       `# ${result.state === "stale" ? tr("Finding {number} · profile v{version} · needs update", { number: values[0], version: result.sequence })
         : tr("Finding {number} · profile v{version}", { number: values[0], version: result.sequence })}`,
+      ...(versionedChoice(result, result.claim) ? [
+        ...selectedChoiceLines(application, result, tr),
+        tr("Choice in v{version}", { version: result.sequence }),
+      ] : []),
       result.claim.statement, "", tr("Scope: {scope}", { scope: result.claim.scope }), tr("Uncertainty: {uncertainty}", { uncertainty: result.claim.uncertainty }),
       "", tr("Supporting evidence:"), ...result.supporting_evidence.map(formatEvidence),
       ...(result.contradicting_evidence.length ? ["", tr("Conflicting evidence:"), ...result.contradicting_evidence.map(formatEvidence)] : []),

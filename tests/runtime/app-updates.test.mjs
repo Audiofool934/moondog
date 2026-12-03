@@ -167,6 +167,41 @@ test("bounded shutdown waits for forced exit and refuses a core that stays alive
   assert.equal(requests, 2);
 });
 
+test("quitting lets a confirmed import finish while its core is responsive", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const core = new EventEmitter();
+  let kills = 0;
+  core.postMessage = () => {};
+  core.kill = () => { kills++; return true; };
+  const shutdown = createCoreShutdown({ getCore: () => core, stopMusic() {}, timeoutMs: 5000 });
+  const stopped = shutdown();
+  for (let i = 0; i < 12; i++) {
+    t.mock.timers.tick(1000);
+    core.emit("message", { type: "finishing-import" });
+  }
+  assert.equal(kills, 0);
+  core.emit("exit");
+  await stopped;
+  assert.equal(core.listenerCount("message"), 0);
+});
+
+test("an import still saving cannot keep the app from quitting past its limit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const core = new EventEmitter();
+  let kills = 0;
+  core.postMessage = () => {};
+  core.kill = () => { kills++; core.emit("exit"); return true; };
+  const shutdown = createCoreShutdown({ getCore: () => core, stopMusic() {}, timeoutMs: 5000, importLimitMs: 60_000 });
+  const stopped = shutdown();
+  for (let i = 0; i < 70 && !kills; i++) {
+    t.mock.timers.tick(1000);
+    core.emit("message", { type: "finishing-import" });
+  }
+  assert.equal(kills, 1);
+  assert.ok(Date.now() <= 65_000);
+  await stopped;
+});
+
 test("a failed download keeps the build offered, and another click tries again", async () => {
   const { autoUpdater, updates } = setup();
   await updates.check();

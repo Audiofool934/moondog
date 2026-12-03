@@ -3,8 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
+import { profileTrackContext } from "../../src/core/profile-discovery-draft.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
 
 async function withApplication(callback) {
@@ -208,6 +212,43 @@ test("a conversation deleted by another process moves this one to a new conversa
   }
 });
 
+test("resume lists a conversation whose only remaining words are queued", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-queued-resume-"));
+  try {
+    for (const persistent of [false, true]) {
+      const open = async () => new MoondogApplication(persistent
+        ? { memoryStore: await openLocalMemoryStore({ databasePath: path.join(root, "memory.sqlite") }) } : {});
+      let application = await open();
+      try {
+        const id = application.ensureMemorySession().session_id;
+        application.beginConversationEntry("One song for the walk.");
+        application.finishConversationEntry({ status: "completed", text: "Here it is." });
+        const queued = ["Try the slower take.", "Then the live version."];
+        application.conversationPending({ draft: "", queued });
+        application.rewindConversation(application.latestConversationEntryId());
+        application.conversationPending({ draft: "" });
+        application.startNewSession();
+        if (persistent) {
+          application.close();
+          application = await open();
+        }
+        const [saved] = application.listSavedSessions();
+        assert.equal(saved?.session_id, id);
+        assert.equal(saved.title, queued[0]);
+        assert.equal(saved.turn_count, 0);
+        application.resumeSession(id);
+        assert.deepEqual(application.conversationPending(), { draft: "", queued });
+        application.conversationPending({ draft: "", queued: [] });
+        assert.deepEqual(application.listSavedSessions(), []);
+      } finally {
+        application.close();
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("conversation labels, folders and deletes work without persistent memory", () => {
   const application = new MoondogApplication();
   try {
@@ -284,4 +325,79 @@ test("a conversation that shares its services closes only its own domain-service
   }
   assert.deepEqual(closes, ["fork", "main", "catalog", "similarity", "player", "web"]);
   assert.throws(() => memoryStore.status());
+});
+
+test("a resumed Taste draft keeps exactly its chosen recording for the same local listener", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-draft-track-"));
+  const databasePath = path.join(root, "memory.sqlite");
+  const listening = await openEphemeralListeningHistoryStore();
+  const subjectId = listening.localSubjectId({ create: true });
+  const others = await openEphemeralListeningHistoryStore();
+  const apps = [];
+  const open = async (store, subject) => {
+    const app = new MoondogApplication({ memoryStore: await openLocalMemoryStore({ databasePath }),
+      domainServices: createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId: subject }) });
+    apps.push(app);
+    return app;
+  };
+  t.after(async () => {
+    for (const app of apps) app.close();
+    listening.close();
+    others.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const profileSeed = { entityType: "track", label: 'A "Fictional" Song', artistCredit: "Artist & Guest" };
+  const draft = `More like this one.\n\n${profileTrackContext(profileSeed)}`;
+  const first = await open(listening, subjectId);
+  const id = first.ensureMemorySession().session_id;
+  assert.deepEqual(first.conversationPending({ draft, queued: ["For later"], profileSeed }),
+    { draft, queued: ["For later"], profileSeed });
+
+  const second = await open(listening, subjectId);
+  const listed = () => second.listSavedSessions().find(row => row.session_id === id);
+  assert.equal(listed().turn_count, 0);
+  assert.equal(listed().title, 'A "Fictional" Song · Artist & Guest');
+  first.labelSavedSession(id, { title: "The late train" });
+  assert.equal(listed().title, "The late train");
+  first.labelSavedSession(id, { title: null });
+  second.resumeSession(id);
+  assert.deepEqual(second.conversationPending(), { draft, queued: ["For later"], profileSeed });
+  first.conversationPending({ draft, profileSeed, queued: ["Changed in the terminal"] });
+  const edited = `Please take it slower.\n${draft}\nThanks.`;
+  assert.deepEqual(second.conversationPending({ draft: edited, profileSeed }),
+    { draft: edited, queued: ["Changed in the terminal"], profileSeed });
+
+  // Another process still holds the previous text. Its delayed update must not erase this edit.
+  assert.deepEqual(first.conversationPending({ draft: "Stale text", queued: [] }, { expectedDraft: draft }),
+    { draft: edited, queued: ["Changed in the terminal"], profileSeed });
+  first.beginConversationEntry("An earlier queued request");
+  first.finishConversationEntry({ status: "completed", text: "Okay." });
+  assert.equal(listed().title, "An earlier queued request");
+  assert.deepEqual(second.conversationPending(), { draft: edited, queued: ["Changed in the terminal"], profileSeed });
+
+  const otherSubject = await open(others, others.localSubjectId({ create: true }));
+  otherSubject.resumeSession(id);
+  assert.deepEqual(otherSubject.conversationPending(), { draft: edited, queued: ["Changed in the terminal"] });
+
+  // An old client knows only the branch's text and queued_json. Even rewriting identical text
+  // cannot give newly typed metadata the authority of the original selection.
+  const legacy = new DatabaseSync(databasePath);
+  try {
+    assert.equal(legacy.prepare("PRAGMA user_version").get().user_version, 3);
+    legacy.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(edited, id);
+  } finally { legacy.close(); }
+  assert.deepEqual(second.conversationPending(), { draft: edited, queued: ["Changed in the terminal"] });
+  const changedCredit = draft.replace("Artist & Guest", "Another Artist");
+  assert.deepEqual(second.conversationPending({ draft: changedCredit, profileSeed, queued: [] }), { draft: changedCredit, queued: [] });
+  // A similar couple of lines inside another sentence also must not keep the selection.
+  assert.equal(second.conversationPending({ draft: draft + " and more", profileSeed }).profileSeed, undefined);
+
+  second.conversationPending({ draft, profileSeed });
+  second.beginConversationEntry(draft);
+  second.finishConversationEntry({ status: "completed", text: "A suggestion." });
+  assert.deepEqual(second.conversationPending(), { draft: "", queued: [] });
+  second.conversationPending({ draft, profileSeed });
+  second.conversationPending({ draft: "" });
+  assert.deepEqual(second.conversationPending(), { draft: "", queued: [] });
 });

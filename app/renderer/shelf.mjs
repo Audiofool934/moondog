@@ -107,7 +107,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   // The entries a menu, a drag or the delete key acts on: the selection when the row is in it, else the row.
   const chosenWith = (id) => (selected.has(id) && selected.size > 1 ? [...list.children].map((row) => row.dataset.id).filter((each) => selected.has(each)) : [id]);
   const entryMenu = (entry, event) => actions.entryMenu(entry, event,
-    { from: playlist().id, ids: chosenWith(entry.id), saved: Boolean(playlist().saved), removable: !gathered(), onRemove: remove });
+    { from: playlist().id, now: playingNow, ids: chosenWith(entry.id), saved: Boolean(playlist().saved), removable: !gathered(), onRemove: remove });
   const remove = (ids) => {
     if (gathered()) return;
     for (const id of ids) selected.delete(id);

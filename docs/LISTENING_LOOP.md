@@ -17,9 +17,9 @@ It complements the [listener profile harness research](LISTENER_PROFILE_HARNESS_
 | --- | --- | --- | --- | --- |
 | The reading | Enduring taste: threads, scenes, smaller interests, curated music | The profile builder, from the evidence | Until the next revision | As taste up to its listening date, never as a current mood |
 | Movement | How each artist's place in the listening changed across the years | Code, from play timestamps | Recomputed with the evidence | As an observation of plays, never as liking or dislike |
-| Recent attention | What the listener played in the last four weeks | Imports, the recent-play sync, Spotify's short-term top artists | Rolling | As the present, when it disagrees with the reading |
+| Recent attention | Stored plays in the last four weeks and Spotify's ranking as of its read date | Imports, the recent-play sync, Spotify's short-term top artists | A ranking expires 28 days after its read | Use the source that covers the period the listener asks about |
 | Choices | Like and Avoid for artists and tracks | Only the listener, in the profile or in their own words in chat | Until the listener changes it | Always visible to the model; Avoid is enforced by code on every play path |
-| The moment | The current request, and the listener's local day and hour | The listener's message and the host's clock | One conversation | To shape an open request, never as a preference |
+| The moment | The current request, situation, temporary likes and avoids, local time and playback context | Listener quotes, the host clock, playback receipts and the local player | One conversation, with a three-hour idle limit on saved directions | To carry a listening direction into a follow-up |
 | Moondog's suggestions | What Moondog itself chose and queued or played, and which of those the listener later chose again | The host, from accepted receipts only, leaving out songs the listener named | Kept with the listening history | As outcome evidence; never counted as the listener's own attention |
 
 The line between layers is the point of the design.
@@ -36,9 +36,9 @@ In PrefEval, models followed a stated preference less than 10% of the time after
 A plain reminder of the preference raised one model from 13% to 99%, which beat self-critique and chain-of-thought ([PrefEval, ICLR 2025](https://arxiv.org/abs/2502.09597)).
 Ramos and colleagues found that editing a natural-language profile to add a preference changed recommendations, but editing it to negate one barely moved them ([Ramos et al., 2024](https://arxiv.org/abs/2402.05810)).
 
-So Moondog restates every active choice in every turn's context, including in the moment just after a correction, when the saved reading is out of date.
-Avoid is not left to the prompt.
-One host function matches it against every credited artist of every song Moondog sends, including collaborations such as "A feat. B".
+Moondog includes the 30 newest active choices and the total in each turn, even immediately after a correction.
+The host can look up an older choice by artist or by song title and artist.
+Before playback, the host checks every active Avoid against each song's title and credited artists, including collaborations such as "A feat. B".
 A listener who says "never play this again" in chat can make that choice in their own words; the host checks that the words are the listener's before it records anything.
 The quote must name the artist or the title, or point to what is playing or was just named, near or far, in each supported language ("this", "that", "him", "这首", "那首", "この", "あの", "그거", "spiel das", "eso", "quella"), and one message saves at most three choices.
 Articles that double as pronouns (das, la, le, lo) count only in pointing phrases such as "spiel das" or "no lo pongas", so "je n'aime pas le jazz" binds nothing.
@@ -72,12 +72,19 @@ Moondog keeps a ledger of what it started, written only from accepted receipts.
 A song is Moondog's only when Moondog chose it.
 A song the listener named in their current message or the two before it is their own choice, and it never enters the ledger.
 Named means that one message names the title together with one of the song's credited artists ("play Pink Moon by Nick Drake", "放周杰伦的晴天"), or puts the title in quotes, including 「」, 『』 and 《》.
+When the listener says "play that song again", the host can identify their choice by reading the playing recording in that turn and matching its ID to the accepted replay.
+If the host made that track, the replay adds one to the number of times the listener asked for it again.
 The rule applies song by song on every service and every path, queue batches included, so the songs a listener dictated stay theirs and Moondog's fill-ins stay Moondog's.
 A mood word that happens to be a title ("a rainy day", "home", "安静") names nothing.
-When the profile counts attention, plays that match a suggestion by track, ISRC, title and artist, or release, from one minute before it to six hours after it, count as Moondog's, apart from the listener's own.
+Saving a playlist keeps its songs in suggestion history.
+Only a queue or playback request can account for a play, skip or completion.
+When the playback origin is unknown, the profile attributes a play to Moondog if it matches one of those requests by track, ISRC, title and artist, or release, from one minute before the suggestion to six hours after it.
 Spotify records a play when it ends, so the minute before only absorbs clock skew.
 The match runs when the profile is computed, so the stored history is never rewritten and a later export is handled the same way.
-A later play of the same song, outside that window, is the listener's own choice; the ledger shows that suggestion as adopted.
+A play of the same song after that window counts as the listener's own choice, and the ledger shows that suggestion as adopted.
+The Music.app watcher observes a player separate from Moondog's own Apple Music queue.
+Its plays count toward the listener's history even inside the six-hour window.
+When a watched play began after the suggestion, it can mark adoption immediately.
 Adoption is outcome evidence, not proof of liking, and it does not enter the reading as taste.
 A track Moondog made on this Mac goes in the same ledger with the service moondog, the action generated.play and its own id, with no artist and no song key, so it can never claim a play of a real song.
 
@@ -91,18 +98,32 @@ In a Spotify experiment with 15 million users, moving a session from no discover
 People also tend to pick familiar music more than their stated wish for novelty predicts, more so when busy.
 Studies of calibrated recommendation found that people seldom notice a balanced list unless the system says so.
 
-So the host classifies each queued or planned song from the listener's own plays: one they know well, one back after a while, one they heard once or twice, a new song from an artist they know, or new to them.
+So the host classifies each queued or planned song from the listener's own plays: one they know well, one back after a while, one they have heard before, a new song from an artist they know, or new to them.
 It writes the blend in one plain line under the receipt, for example "The mix: 4 you know well, 2 back after a while, 6 new to you."
 The line appears under Spotify queues and plans, and under Apple Music and NetEase plays of more than one song.
-Knownness ignores version suffixes, so a remaster is not new music.
+Imported listening history groups versions of the same song, including remasters.
+A confirmed full play of a host pick also counts as heard, even before a history import.
+The host matches the recording by provider ID or ISRC where possible and otherwise uses its full title and primary artist.
+It leaves completed recordings out of a request for unheard music and can include them on an ordinary request.
+A queued song, a saved song, and a preview alone supply no evidence of a full listen.
+The host's completed plays add no weight to the listener's own artist or song rankings.
 The model still chooses the songs; the host makes the blend visible and true.
 
 ### The moment shapes a request without becoming taste
 
-Requests carry a situation: late at night, a weekday morning, "for work".
-The host now gives the agent the listener's local day, hour, and part of the day.
-The clock can shape an open request.
-It is not a preference, and the listener's words always win.
+A listener can ask for quiet music for work and follow up with “another” in the terminal or the desktop app.
+Both clients read the current conversation's listening directions, in the listener's own words.
+The local day and hour can shape an open request.
+A completed turn keeps the directions for three hours from when the listener spoke.
+If a reply stops partway, the provisional directions from that turn fall away.
+Playback already acknowledged by the player keeps its receipt for the same three-hour window.
+Reopening the conversation on either client recovers the unexpired moment and receipt.
+Opening a new conversation or branch starts a fresh moment, and rewinding restores the earlier turn's unexpired directions.
+The listener can still read the original exchange in the conversation history.
+
+The host reports the last confirmed playback action as a service, an action and a track count.
+The local player also supplies its current selection and the next ten songs.
+A question about a remote queue needs a fresh read from that service.
 
 ### The context is engineered for attention and cost
 
@@ -110,6 +131,14 @@ The trusted context goes in front of the history on every model request, includi
 If it changes between steps, a provider's prompt cache cannot reuse the history after it ([Manus, context engineering](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus)).
 A millisecond timestamp in that context changed it on every step.
 The context is now byte-stable within a turn unless the state really changed, the clock changes at most once an hour, and recalled conversation turns are clipped instead of carrying replies of up to 20,000 characters.
+
+The runtime also builds the playback instructions from the tools available for this request.
+When the listener switches services during a reply, the next model request gets the new tools and their instructions together.
+A connected Spotify account still offers its library and playlist tools when another service plays the music.
+An Apple Music or NetEase session with no Spotify connection omits the Spotify instructions.
+Apple Music appends a conversational queue request after the existing selection, including when it is paused.
+An idle local player starts the selection.
+The desktop confirms the addition before the host reports which recordings entered the queue.
 
 ## What the layers cannot know
 
@@ -154,13 +183,25 @@ One fictional listener and one model is not proof of stable quality.
 ## Next slices
 
 These are the next steps in order of leverage.
-Only the third is started.
 
-1. **The moment, as a card.** A host-owned card for the current conversation: the request, the situation, session-only likes and avoids, and what is queued. It expires after a few silent hours and never becomes taste. The memory store already has an expiring situational episode kind with no writer.
-2. **Service rule packs.** About half of the system prompt is Spotify-specific and loads in Apple Music and NetEase sessions too, followed by an instruction to ignore it. Split the prompt into a service-neutral core and a pack per service on the existing session section, and move each one-off incident rule into a playback eval scenario before deleting it.
-3. **Outcome signals.** Partly built on 2026-11-29. A song that Moondog started and that changed within 30 seconds is a skip; a song played to its end is a completion. The desktop window's Spotify and NetEase reads now record these as outcomes of Moondog's suggestions, never as dislikes, and a candidate's `suggested_before` carries them. The listener's own Music app plays record their skips in the listening history. Moondog's own player records them for the tracks it makes ([music decentralization](MUSIC_DECENTRALIZATION.md)). Still open: Apple Music songs in Moondog's own player, which reports no end or skip for catalog songs, and the terminal, which does not read the Spotify player.
-4. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
-5. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.
+1. **Playback evaluations.** Cover each service-specific incident with a playback scenario before simplifying its remaining instructions.
+2. **Outcome signals.**
+   The desktop follows Moondog's picks on Spotify and full-song Apple Music.
+   Spotify and the Mac Music app report a playhead intermittently.
+   Moondog compares that progress with elapsed time and the next recording's starting position to recognize a natural end between reads.
+   A seek near the end or closing the room early cannot establish a completion.
+   For a Spotify pick, the matching request must precede the observed play, and each suggestion can count once.
+   If Spotify reports a different recording ID or leaves two queued copies indistinguishable, the outcome stays unknown.
+   The terminal and desktop both use the NetEase player's existing local state reads to follow the exact queue entry Moondog suggested.
+   For NetEase and full-song Apple Music, a verified end counts as a completion.
+   Moving to another song after at least two seconds and before 30 seconds of measured playback counts as a skip.
+   Moving on later counts as a partial listen.
+   For NetEase, stopping playback or switching music services leaves the outcome unknown.
+   Pausing, seeking and playing a preview do not establish a full-song outcome.
+   The listener's own Music app plays go into their listening history, and tracks Moondog makes have their own player records. [Music decentralization](MUSIC_DECENTRALIZATION.md)
+   Terminal Spotify reads happen on request.
+3. **An open descriptor layer.** MusicBrainz artist tags cover about 92% of popular artists, and Wikidata links almost all MusicBrainz genres to a CC0 parent-genre and origin graph. Release-group dates give the era of the music, apart from the year it was played. Each descriptor needs its coverage, level, and license, and lookups of a listener's history need opt-in.
+4. **A taste eval.** Fictional listeners with planted traits (an enduring core, a faded love, a saved but unplayed tail, a recent burst, Avoids on collaborations, agent-started plays) and deterministic checks on what the model receives, then one binary judge per material failure, calibrated by the owner.
 
 ## Owner decisions
 

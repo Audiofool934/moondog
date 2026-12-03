@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { openZipArchive } from "../../importers/zip-reader.mjs";
@@ -29,8 +28,8 @@ export const SPOTIFY_EXTENDED_HISTORY_LIMITS = Object.freeze({
   maximumRecords: 500_000,
 });
 
-const historyMemberPattern =
-  /^Spotify Extended Streaming History\/Streaming_History_(?:Audio|Video)_([0-9]{4})(?:_([0-9]+))?\.json$/u;
+const historyDirectory = "Spotify Extended Streaming History/";
+const historyMemberPattern = /^Streaming_History_(Audio|Video)_([0-9]{4})(?:-([0-9]{4}))?(?:_([0-9]+))?\.json$/u;
 const trackUriPattern = /^spotify:track:([A-Za-z0-9]{22})$/u;
 const sha256Pattern = /^[a-f0-9]{64}$/u;
 const unsafeTextPattern =
@@ -112,12 +111,21 @@ function normalizedMusicRows(records, capturedAt) {
   }
   const capturedMilliseconds = Date.parse(capturedAt);
   const rows = [];
+  const excluded = { non_music: 0, unidentified: 0 };
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index];
     if (!record || typeof record !== "object" || Array.isArray(record)) {
       fail(`Spotify Extended History record ${index + 1} is invalid.`);
     }
-    if (record.spotify_track_uri === null) continue;
+    if (record.spotify_track_uri === null) {
+      const named = [record.episode_name, record.episode_show_name, record.audiobook_title, record.audiobook_chapter_title]
+        .some(value => typeof value === "string" && value.trim());
+      const identified = [record.spotify_episode_uri, record.audiobook_uri, record.audiobook_chapter_uri]
+        .some(value => typeof value === "string" && /^spotify:(?:episode|audiobook|chapter):[A-Za-z0-9]{22}$/u.test(value));
+      if (named || identified) excluded.non_music += 1;
+      else excluded.unidentified += 1;
+      continue;
+    }
     const uri = cleanText(
       record.spotify_track_uri,
       64,
@@ -206,7 +214,27 @@ function normalizedMusicRows(records, capturedAt) {
       tuple,
     });
   }
-  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple));
+  return { rows: rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple)), excluded };
+}
+
+function historyMemberParts(name) {
+  const match = typeof name === "string" && historyMemberPattern.exec(name);
+  if (!match) return null;
+  const [, kind, first, last, segment] = match;
+  if (last !== undefined && last < first) return null;
+  return { kind, first: Number(first), last: last === undefined ? null : Number(last), segment: Number(segment ?? -1) };
+}
+
+export function spotifyExtendedHistoryArchiveMember(name) {
+  if (typeof name !== "string" || !name.startsWith(historyDirectory)) return null;
+  const basename = name.slice(historyDirectory.length);
+  const parts = historyMemberParts(basename);
+  return parts && { name, basename, ...parts };
+}
+
+export function isPreviouslySkippedSpotifyHistoryMember(name) {
+  const parts = historyMemberParts(name);
+  return parts !== null && (parts.kind === "Video" || parts.last !== null);
 }
 
 function normalizedMemberNames(memberNames) {
@@ -217,19 +245,13 @@ function normalizedMemberNames(memberNames) {
   ) {
     fail("Spotify Extended History member names are invalid.");
   }
-  const normalized = memberNames.map((value) => {
-    if (
-      typeof value !== "string" ||
-      !/^Streaming_History_(?:Audio|Video)_[0-9]{4}(?:_[0-9]+)?\.json$/u.test(value)
-    ) {
-      fail("Spotify Extended History member names are invalid.");
-    }
-    return value;
-  });
-  if (new Set(normalized).size !== normalized.length) {
+  if (memberNames.some((name) => !historyMemberParts(name))) {
+    fail("Spotify Extended History member names are invalid.");
+  }
+  if (new Set(memberNames).size !== memberNames.length) {
     fail("Spotify Extended History contains duplicate member names.");
   }
-  return [...normalized].sort(lexicalCompare);
+  return [...memberNames].sort(lexicalCompare);
 }
 
 export function projectSpotifyExtendedStreamingHistory({
@@ -257,7 +279,7 @@ export function projectSpotifyExtendedStreamingHistory({
     fail("Spotify Extended History archive size is invalid.");
   }
   const normalizedMembers = normalizedMemberNames(memberNames);
-  const rows = normalizedMusicRows(records, normalizedCapturedAt);
+  const { rows, excluded } = normalizedMusicRows(records, normalizedCapturedAt);
   const importBatchId = uuidV5(
     `${normalizedSubjectId}\0${archiveSha256}`,
     SPOTIFY_EXTENDED_HISTORY_BATCH_NAMESPACE,
@@ -377,6 +399,7 @@ export function projectSpotifyExtendedStreamingHistory({
       latestOccurredAt === null ? null : Date.parse(latestOccurredAt),
     track_refs: [...trackRefs.values()],
     listening_events: listeningEvents,
+    excluded_records: excluded,
     reconciliation_candidates: reconciliationCandidates,
     import_batch: {
       import_batch_id: importBatchId,
@@ -392,12 +415,6 @@ export function projectSpotifyExtendedStreamingHistory({
       imported_at: normalizedCapturedAt,
     },
   };
-}
-
-async function sha256File(filePath) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return hash.digest("hex");
 }
 
 async function openArchive(archivePath) {
@@ -422,26 +439,11 @@ async function zipText(archive, maximumBytes, member) {
   }
 }
 
-function selectedHistoryMembers(listing) {
-  const selected = listing
-    .split(/\r?\n/u)
-    .filter(Boolean)
-    .map((name) => {
-      const match = historyMemberPattern.exec(name);
-      return match
-        ? {
-            name,
-            year: Number(match[1]),
-            segment: match[2] === undefined ? 0 : Number(match[2]) + 1,
-          }
-        : null;
-    })
-    .filter(Boolean)
-    .sort((left, right) =>
-      left.year === right.year
-        ? left.segment - right.segment
-        : left.year - right.year,
-    );
+function selectedHistoryMembers(names) {
+  const selected = names.map(spotifyExtendedHistoryArchiveMember).filter(Boolean)
+    .sort((left, right) => left.first - right.first ||
+      (left.last ?? left.first) - (right.last ?? right.first) ||
+      left.segment - right.segment || lexicalCompare(left.name, right.name));
   if (selected.length < 1) {
     fail("The ZIP does not contain Spotify Extended History audio/video files.");
   }
@@ -458,6 +460,7 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   archivePath,
   subjectId,
   capturedAt = new Date().toISOString(),
+  onProgress,
 } = {}) {
   if (typeof archivePath !== "string" || !archivePath.trim()) {
     fail("A Spotify Extended History ZIP path is required.");
@@ -487,12 +490,12 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   // One open archive serves the listing and every member, and is closed even when a check fails.
   const archive = await openArchive(resolvedPath);
   let members;
+  let archiveSha256;
   const records = [];
   try {
-    const listing = archive.names.join("\n");
-    members = selectedHistoryMembers(listing);
+    members = selectedHistoryMembers(archive.names);
     let totalJsonBytes = 0;
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
       const jsonText = await zipText(archive, SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumMemberBytes, member.name);
       totalJsonBytes += Buffer.byteLength(jsonText, "utf8");
       if (
@@ -505,19 +508,21 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
         parsed = JSON.parse(jsonText.replace(/^\uFEFF/u, ""));
       } catch {
         fail(
-          `Spotify Extended History audio/video file for ${member.year} is invalid JSON.`,
+          `Spotify Extended History file ${member.basename} is invalid JSON.`,
         );
       }
       if (!Array.isArray(parsed)) {
         fail(
-          `Spotify Extended History audio/video file for ${member.year} is not an array.`,
+          `Spotify Extended History file ${member.basename} is not an array.`,
         );
       }
-      records.push(...parsed);
-      if (records.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
+      if (records.length + parsed.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
         fail("Spotify Extended History contains too many records.");
       }
+      for (const record of parsed) records.push(record);
+      onProgress?.({ stage: "files", count: index + 1, total: members.length });
     }
+    archiveSha256 = await archive.digest(file);
   } finally {
     archive.close();
   }
@@ -525,9 +530,9 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   return projectSpotifyExtendedStreamingHistory({
     subjectId,
     records,
-    archiveSha256: await sha256File(resolvedPath),
+    archiveSha256,
     archiveSizeBytes: file.size,
-    memberNames: members.map(({ name }) => path.posix.basename(name)),
+    memberNames: members.map(({ basename }) => basename),
     capturedAt,
   });
 }

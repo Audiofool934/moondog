@@ -278,14 +278,16 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
       normalizedIdentityText(title),
       normalizedIdentityText(release ?? ""),
     );
-    const identityKey = recordingMbid
-      ? `musicbrainz:${recordingMbid}`
-      : recordingMsid
-        ? `listenbrainz-msid:${recordingMsid}`
+    // The server may resolve this same MSID to a MusicBrainz recording on
+    // its next export. That enriches the recording, not the listening event.
+    const listenRecordingKey = recordingMsid
+      ? `listenbrainz-msid:${recordingMsid}`
+      : recordingMbid
+        ? `musicbrainz:${recordingMbid}`
         : `label:${labelFingerprint}`;
     const tuple = [
       occurredAt,
-      identityKey,
+      listenRecordingKey,
       durations.playedMs === undefined ? "unknown" : durations.playedMs,
     ].join("\0");
     return {
@@ -296,12 +298,26 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
       recordingMsid,
       recordingMbid,
       labelFingerprint,
-      identityKey,
       tuple,
       ...durations,
     };
   });
-  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple));
+  // 0.4.0-beta.3 and earlier keyed a mapped listen on its MusicBrainz
+  // recording and numbered equal keys in file order. Mapped listens keep that
+  // event ID, so either version recognizes a listen the other saved.
+  const legacyOrdinals = new Map();
+  for (const row of rows) {
+    if (!row.recordingMbid) continue;
+    row.legacyTuple = [row.occurredAt, `musicbrainz:${row.recordingMbid}`, row.playedMs === undefined ? "unknown" : row.playedMs].join("\0");
+    row.legacyOrdinal = (legacyOrdinals.get(row.legacyTuple) ?? 0) + 1;
+    legacyOrdinals.set(row.legacyTuple, row.legacyOrdinal);
+  }
+  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple) ||
+    lexicalCompare(right.recordingMbid ?? "", left.recordingMbid ?? ""));
+}
+
+export function listenBrainzMsidTrackRefId(msid) {
+  return uuidV5(msid, LISTENBRAINZ_MSID_TRACK_NAMESPACE);
 }
 
 function trackIdentity(row) {
@@ -332,10 +348,7 @@ function trackIdentity(row) {
   }
   if (row.recordingMsid) {
     return {
-      trackRefId: uuidV5(
-        row.recordingMsid,
-        LISTENBRAINZ_MSID_TRACK_NAMESPACE,
-      ),
+      trackRefId: listenBrainzMsidTrackRefId(row.recordingMsid),
       identityStatus: "provisional",
       externalRefs: [
         {
@@ -441,12 +454,18 @@ export function projectListenBrainzHistory({
       row.tuple,
       duplicateOrdinal,
     );
+    // The deduplication key follows the listen's MSID, which stays the same
+    // when the server maps or remaps its recording. The two unique columns
+    // let either one recognize a listen saved before.
+    const eventId = uuidV5(
+      row.recordingMbid
+        ? hashParts("listenbrainz-listen-v1", normalizedSubjectId, row.legacyTuple, row.legacyOrdinal)
+        : eventFingerprint,
+      LISTENBRAINZ_EVENT_NAMESPACE,
+    );
     listeningEvents.push({
       schema_version: 1,
-      listening_event_id: uuidV5(
-        eventFingerprint,
-        LISTENBRAINZ_EVENT_NAMESPACE,
-      ),
+      listening_event_id: eventId,
       subject_id: normalizedSubjectId,
       track_ref_id: identity.trackRefId,
       track_ref_revision: 1,
@@ -455,6 +474,9 @@ export function projectListenBrainzHistory({
       ingested_at: normalizedCapturedAt,
       interaction_mode: "unknown",
       ...(row.playedMs !== undefined ? { played_ms: row.playedMs } : {}),
+      // A shared MusicBrainz recording can have several source MSIDs. Keep the
+      // one this listen actually supplied, including an explicitly absent ID.
+      ...(row.recordingMbid ? { extensions: { "listenbrainz.recording_msid": row.recordingMsid } } : {}),
       context: { context_type: "unknown" },
       provenance: {
         source_kind: "import",
@@ -495,24 +517,21 @@ export function projectListenBrainzHistory({
   };
 }
 
-export async function readListenBrainzHistoryFile({
-  filePath,
-  subjectId,
-  capturedAt = new Date().toISOString(),
-} = {}) {
+/** Use one file snapshot for format detection, validation and the saved digest. */
+export async function readHistoryJsonSource(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
-    fail("A ListenBrainz history JSON path is required.");
+    fail("A history JSON path is required.");
   }
   const resolvedPath = path.resolve(filePath);
   if (path.extname(resolvedPath).toLowerCase() !== ".json") {
-    fail("ListenBrainz history must be supplied as a JSON file.");
+    fail("Listening history must be supplied as a JSON file.");
   }
   let handle;
   try {
     handle = await open(resolvedPath, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch {
     fail(
-      "The ListenBrainz history JSON could not be opened safely.",
+      "The history JSON could not be opened safely.",
       "listenbrainz_history_unreadable",
     );
   }
@@ -524,28 +543,37 @@ export async function readListenBrainzHistoryFile({
       file.size < 1 ||
       file.size > LISTENBRAINZ_HISTORY_LIMITS.maximumFileBytes
     ) {
-      fail("The ListenBrainz history JSON is not a supported regular file.");
+      fail("Choose a regular history JSON file no larger than 256 MB.");
     }
-    bytes = await handle.readFile();
-    if (
-      bytes.length < 1 ||
-      bytes.length > LISTENBRAINZ_HISTORY_LIMITS.maximumFileBytes
-    ) {
-      fail("The ListenBrainz history JSON is not a supported regular file.");
+    const buffer = Buffer.alloc(file.size + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
+      if (!bytesRead) break;
+      size += bytesRead;
     }
+    if (size !== file.size) fail("The history JSON changed while it was being read. Finish the download and try again.");
+    bytes = buffer.subarray(0, size);
   } finally {
     await handle.close();
   }
 
-  let jsonText;
   try {
-    jsonText = utf8Decoder.decode(bytes).replace(/^\uFEFF/u, "");
+    return { bytes, text: utf8Decoder.decode(bytes).replace(/^\uFEFF/u, "") };
   } catch {
-    fail("The ListenBrainz history file is not valid UTF-8 JSON.");
+    fail("The history file is not valid UTF-8 JSON.");
   }
+}
+
+export async function readListenBrainzHistoryFile({
+  filePath,
+  subjectId,
+  capturedAt = new Date().toISOString(),
+} = {}, source) {
+  const { bytes, text } = source ?? await readHistoryJsonSource(filePath);
   let document;
   try {
-    document = JSON.parse(jsonText);
+    document = JSON.parse(text);
   } catch {
     fail("The ListenBrainz history file is invalid JSON.");
   }
@@ -554,7 +582,7 @@ export async function readListenBrainzHistoryFile({
     document,
     fileSha256: createHash("sha256").update(bytes).digest("hex"),
     fileSizeBytes: bytes.length,
-    memberName: path.basename(resolvedPath),
+    memberName: path.basename(filePath),
     capturedAt,
   });
 }

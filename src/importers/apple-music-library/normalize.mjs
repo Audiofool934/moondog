@@ -226,7 +226,15 @@ function setIfDefined(target, key, value) {
   if (value !== undefined) target[key] = value;
 }
 
-function safeCoverage(parsed) {
+function explicitlyNonMusic(track) {
+  const mediaKind = typeof track["Media Kind"] === "string" ? track["Media Kind"].trim().toLowerCase() : "";
+  if (track["Music Video"] === true || mediaKind === "music video" || mediaKind === "song") return false;
+  return track.Podcast === true || track.Movie === true || track["TV Show"] === true ||
+    ["podcast", "movie", "tv show", "audiobook"].includes(mediaKind) ||
+    (typeof track.Kind === "string" && /^(?:(?:purchased |protected )?AAC )?audiobook$/iu.test(track.Kind));
+}
+
+function safeCoverage(parsed, filterMedia) {
   const coverage = {
     title: 0,
     artist: 0,
@@ -243,7 +251,7 @@ function safeCoverage(parsed) {
   };
 
   for (const track of Object.values(parsed.root.Tracks)) {
-    if (!isPlainObject(track)) continue;
+    if (!isPlainObject(track) || (filterMedia && explicitlyNonMusic(track))) continue;
     if (typeof track.Name === "string" && track.Name.trim()) coverage.title += 1;
     if (typeof track.Artist === "string" && track.Artist.trim()) {
       coverage.artist += 1;
@@ -277,6 +285,7 @@ function safeCoverage(parsed) {
 }
 
 export function summarizeAppleMusicLibrary(parsed) {
+  const excluded = Object.values(parsed.root.Tracks).filter(track => isPlainObject(track) && explicitlyNonMusic(track)).length;
   return {
     ok: true,
     mode: "inspect",
@@ -288,12 +297,13 @@ export function summarizeAppleMusicLibrary(parsed) {
       tracks: parsed.trackCount,
       playlists: parsed.playlistCount,
       playlist_item_references: parsed.playlistItemCount,
-      provisional_track_candidates: parsed.trackCount,
-      aggregate_track_snapshots: parsed.trackCount,
+      provisional_track_candidates: parsed.trackCount - excluded,
+      aggregate_track_snapshots: parsed.trackCount - excluded,
+      ...(excluded ? { non_music_items_excluded: excluded } : {}),
       core_listening_events: 0,
       core_taste_events: 0,
     },
-    coverage: safeCoverage(parsed),
+    coverage: safeCoverage(parsed, true),
     semantics: {
       source_is_library_snapshot: true,
       source_is_complete_listening_history: false,
@@ -692,7 +702,23 @@ export async function validateAppleMusicImportRecords(records) {
   }
 }
 
+// A previously saved copy has the same source digest and batch ID. Recreate its
+// original bytes only if the writer needs to verify that immutable copy.
+const previousNormalizations = new WeakMap();
+
+export function previousAppleNormalization(records) {
+  return previousNormalizations.get(records)?.();
+}
+
 export async function normalizeAppleMusicLibrary(parsed, { subjectId }) {
+  const records = await normalizeTracks(parsed, subjectId, true);
+  if (records.manifest.warning_counts.non_music_media_excluded) {
+    previousNormalizations.set(records, () => normalizeTracks(parsed, subjectId, false));
+  }
+  return records;
+}
+
+async function normalizeTracks(parsed, subjectId, filterMedia) {
   if (!isUuid(subjectId)) {
     fail("subject_id_invalid", "Import requires a valid stable subject UUID");
   }
@@ -736,6 +762,10 @@ export async function normalizeAppleMusicLibrary(parsed, { subjectId }) {
       source_sha256: parsed.sourceSha256,
       source_key: sourceKey,
     });
+    if (filterMedia && explicitlyNonMusic(track)) {
+      warnings.push({ code: "non_music_media_excluded", scope: "track", source_record_key_sha256: sourceRecordKeySha256 });
+      continue;
+    }
     const persistentId = cleanText(
       track["Persistent ID"],
       "persistent_id",
@@ -1101,7 +1131,7 @@ export async function normalizeAppleMusicLibrary(parsed, { subjectId }) {
       core_taste_events: 0,
       warnings: warnings.length,
     },
-    coverage: safeCoverage(parsed),
+    coverage: safeCoverage(parsed, filterMedia),
     warning_counts: warningCounts(warnings),
     semantics: {
       source_is_library_snapshot: true,

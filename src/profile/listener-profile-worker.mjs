@@ -1,6 +1,6 @@
 import {
   CHECKED_PROFILE_STATES, compileListenerProfile, listenerProfileDossier, LISTENER_PROFILE_SYNTHESIS_VERSION, modelEvidence,
-  sameListenerChoices,
+  profileDigest, sameListenerChoices,
 } from "./listener-profile-build.mjs";
 import {
   LISTENER_PROFILE_CHECK_VERSION, listenerProfileCandidate, searchListenerProfileEvidence, validateListenerProfileCheck,
@@ -13,6 +13,8 @@ const MAX_REVISIONS = 1;
 const MAX_SESSIONS = 8;
 const MAX_CUT_REPLIES = 2;
 const RETRIED_FAILURES = new Set(["profile_model_reply_cut", "model_connection_failed"]);
+const resumeUnavailable = () => Object.assign(new Error("That build is no longer available to resume. Open Taste to see the current reading."),
+  { code: "profile_resume_unavailable" });
 
 const HOUR_MS = 3_600_000;
 // A reading that only new plays have overtaken is rebuilt after a week or 300 plays.
@@ -47,22 +49,36 @@ export async function refreshListenerProfileIfDue({ application, now = Date.now(
 }
 
 export async function runListenerProfileBuild({
-  application, environment = process.env, signal, onProgress = () => {}, force = false,
+  application, environment = process.env, signal, onProgress = () => {}, force = false, resumeBuildId,
   runtimeFactory = createConfiguredProfileBuildRuntime,
 } = {}) {
   signal?.throwIfAborted();
   const { input, store } = application.getProfileBuildContext();
   if (!input.evidence.size) return { state: "no_evidence" };
   const previous = store.current();
-  if (!force && previous?.input_digest === input.input_digest && previous.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION &&
-      CHECKED_PROFILE_STATES.has(previous.verification?.state)) {
+  const current = !force && previous?.input_digest === input.input_digest &&
+    previous.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION && CHECKED_PROFILE_STATES.has(previous.verification?.state);
+  const pending = current ? store.interruptedRebuild(input.input_digest, previous.revision_id) : null;
+  if (resumeBuildId !== undefined && resumeBuildId !== pending?.build_id) throw resumeUnavailable();
+  if (current && !pending) {
     return { state: "unchanged", revision: await application.getListenerProfile() };
   }
   const runtime = await runtimeFactory(environment);
+  // A foreground build may have taken over while the previous build was connecting.
+  signal?.throwIfAborted();
   const status = runtime.publicStatus();
-  if (status.state !== "configured") throw new Error("Connect a model with /model, then use /profile build. Your imported profile is still available.");
+  if (status.state !== "configured") {
+    const error = new Error("Connect a model with /model, then use /profile build. Your imported profile is still available.");
+    error.code = "profile_model_required";
+    throw error;
+  }
   const model = { provider: status.provider, model: status.model, worker_version: status.worker_version };
-  const build = store.begin(input, model, { force });
+  if (pending && profileDigest(pending.model) !== profileDigest(model)) {
+    throw Object.assign(new Error("That draft used a different model or version. Use the original model to continue it, or start a fresh build. Your saved reading is available."),
+      { code: "profile_resume_model_changed" });
+  }
+  const build = store.begin(input, model, { force, resumeBuildId: pending?.build_id });
+  if (!build) throw resumeUnavailable();
   // Drafts and checks are checkpoints, never current profile revisions.
   let finalization = build.finalization?.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION
     ? structuredClone(build.finalization)
@@ -98,9 +114,9 @@ export async function runListenerProfileBuild({
     language: application.locale ?? "en",
     get candidate() { return candidate; },
     get check() { return latestCheck(); },
-    search: args => {
+    search: (args, pageSize) => {
       signal?.throwIfAborted();
-      const result = searchListenerProfileEvidence(input, args);
+      const result = searchListenerProfileEvidence(input, args, pageSize);
       for (const item of result.items) inspected.add(item.reference_id);
       return result;
     },
