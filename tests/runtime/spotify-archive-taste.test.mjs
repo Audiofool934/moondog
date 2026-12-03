@@ -180,6 +180,13 @@ test("taste --from --save persists one local identity and powers later taste com
     { cwd: root },
   );
 
+  const spokenArchive = path.join(root, "spoken.zip");
+  await writeFile(path.join(dataRoot, "Streaming_History_Audio_2026.json"),
+    JSON.stringify([extendedRecord({ spotify_track_uri: null, episode_name: "Field notes" })]));
+  await execFileAsync("/usr/bin/zip", ["-q", "-r", spokenArchive, "Spotify Extended Streaming History"], { cwd: root });
+  await assert.rejects(execFileAsync(process.execPath, ["scripts/moondog.mjs", "taste", "--from", spokenArchive, "--save"],
+    { cwd: repositoryRoot, env: environment }), { code: 1, stderr: /No identifiable music plays in this file/u });
+
   const first = await execFileAsync(
     process.execPath,
     [
@@ -213,6 +220,7 @@ test("taste --from --save persists one local identity and powers later taste com
   const store = await openListeningHistoryStore({ environment });
   const localSubjectId = store.localSubjectId();
   assert.match(localSubjectId, /^[0-9a-f-]{36}$/u);
+  assert.equal(store.importSourceHistory({ subjectId: localSubjectId }).total, 1);
   assert.equal(
     store.subjectDataStatus({ subjectId: localSubjectId })
       .effective_listening_events,

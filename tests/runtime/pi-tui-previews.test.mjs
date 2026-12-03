@@ -113,6 +113,37 @@ test("the room shows what is playing, links each preview to Apple Music, and con
   assert.match(fixture.body(), /2\. Teardrop - Massive Attack · Apple Music/u, "the note with the links stays in the conversation");
 });
 
+test("an explicit Stop cancels a pending catalog play before stopping the player", async context => {
+  const remote = [];
+  const held = Promise.withResolvers();
+  const player = previewPlayer();
+  let pending = false;
+  player.stop = () => { player.controls.push("stop"); return false; };
+  const fixture = launch(context, { previewPlayer: player, application: {
+    async controlSelectedPlayback(command) { remote.push(command); return { state: "paused", service: "spotify" }; },
+    cancelPendingMusicPreviews() {
+      player.controls.push("cancel pending");
+      const cancelled = pending;
+      pending = false;
+      return cancelled;
+    },
+  }, runtime: { async prompt() { pending = true; return held.promise; } } });
+  try {
+    await until(() => fixture.body().includes("New conversation"));
+    fixture.submit("Play something from my profile");
+    await until(() => pending);
+    fixture.submit("/skip");
+    await until(() => player.controls.length === 1);
+    assert.deepEqual(player.controls, ["skip"]);
+    fixture.submit("/stop");
+    await until(() => player.controls.includes("stop"));
+    assert.deepEqual(player.controls, ["skip", "cancel pending", "stop"]);
+    await until(() => fixture.status().includes("Previews stopped."));
+    assert.equal(pending, false);
+    assert.deepEqual(remote, []);
+  } finally { held.resolve({ status: "completed", text: "" }); }
+});
+
 test("an album note names the album once", async (context) => {
   const player = previewPlayer();
   const fixture = launch(context, { previewPlayer: player, runtime: {
@@ -169,6 +200,49 @@ test("a preview that cannot load is marked in the note, and the note says when n
   player.emit({ type: "stopped" });
   await until(() => fixture.body().includes("None of these previews could load. Check your connection, then ask again."));
   assert.doesNotMatch(fixture.body(), /♪ Wind of Change · Scorpions/u, "nothing is left playing");
+});
+
+test("an appended preview failure stays with its song, and a new mixed queue cannot mark the previous note", async context => {
+  const player = previewPlayer();
+  const fixture = launch(context, { previewPlayer: player, runtime: {
+    async prompt(_text, callbacks) {
+      callbacks.onTextDelta("Here are the previews.");
+      return { status: "completed", text: "Here are the previews." };
+    },
+  } });
+  await until(() => fixture.body().includes("New conversation"));
+  fixture.submit("Play your morning pick");
+  await until(() => fixture.body().includes("Here are the previews."));
+  player.emit({ type: "queue", tracks: [tracks[0]] });
+  player.emit({ type: "append", firstPosition: 2, tracks: [tracks[1]] });
+  player.emit({ type: "failed", position: 2, track: tracks[1] });
+  await until(() => /2\. Teardrop[^]*?couldn't load/u.test(fixture.body()));
+  player.emit({ type: "queue", tracks: [madeTrack] });
+  player.emit({ type: "failed", position: 1, track: madeTrack, reason: "decoder" });
+  await until(() => fixture.body().includes("Night Drive · 1 · couldn't play"));
+  assert.doesNotMatch(fixture.body(), /Wind of Change[^\n]*couldn't load/u);
+});
+
+test("Library play reports unconfirmed, finished and failed starts separately from queued songs", async context => {
+  const playlist = { id: "fixture", name: "Reed beds", count: 4 };
+  let receipt;
+  const fixture = launch(context, { application: { libraryReady: () => true,
+    libraryView: () => ({ playlists: [playlist], folders: [] }), findLibraryPlaylists: () => [playlist],
+    playLibrary: async () => receipt,
+  } });
+  await until(() => fixture.body().includes("New conversation"));
+  receipt = { state: "pending", queued: 2, failed_to_play: 1, completed: 0 };
+  fixture.submit("/library play-mix Reed beds");
+  await until(() => fixture.body().includes("The player hasn't confirmed a start for Reed beds."));
+  assert.match(fixture.body(), /1 track couldn't play\./u);
+  assert.match(fixture.body(), /2 tracks are queued\./u);
+  receipt = { state: "completed", queued: 0, completed: 2 };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("Playback finished. 2 tracks finished."));
+  receipt = { state: "failed", queued: 0, failed_to_play: 2 };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("No tracks in this batch could play. 2 tracks couldn't play."));
+  assert.doesNotMatch(fixture.body(), /Playing Reed beds\./u);
 });
 
 // Stands in for the core's stream: the test moves it along, the room reads it, stops it, and asks for it.
@@ -308,4 +382,119 @@ test("/onair points to /generation on when music making is off, and needs music 
   await until(() => elsewhere.body().includes("New conversation"));
   elsewhere.submit("/onair");
   await until(() => elsewhere.body().includes("I don't know /onair."));
+});
+
+test("the terminal controls the selected service without a preview player and shows the actual receipt", async t => {
+  const commands = [];
+  const answers = [
+    ["skip", "skipped", "netease", "Skipped on NetEase Music."],
+    ["stop", "stopped", "netease", "Stopped playback on NetEase Music."],
+    ["stop", "paused", "spotify", "Paused playback on Spotify."],
+    ["skip", "no_next", "netease", "No next track on NetEase Music."],
+    ["stop", "idle", "spotify", "Nothing is playing on Spotify."],
+    ["skip", "unavailable", "spotify", "Playback controls are unavailable for Spotify."],
+    ["stop", "error", "spotify", "The fictional device is offline."],
+  ];
+  const fixture = launch(t, { application: { async controlSelectedPlayback(command) {
+    const [, state, service] = answers[commands.length];
+    commands.push(command);
+    if (state === "error") throw new Error("The fictional device is offline.");
+    return { state, service };
+  } } });
+  await until(() => fixture.body().includes("New conversation"));
+  for (const [command, , , expected] of answers) {
+    fixture.submit(`/${command}`);
+    await until(() => fixture.status().includes(expected));
+  }
+  assert.deepEqual(commands, answers.map(([command]) => command));
+});
+
+test("during a reply remote controls run in order while local Stop stays immediate and late receipts stay quiet", async t => {
+  const reply = Promise.withResolvers();
+  const gates = [];
+  const calls = [];
+  let signal;
+  const player = previewPlayer();
+  let local = false, busy = false, application;
+  player.skip = () => false;
+  player.stop = () => local;
+  const fixture = launch(t, { previewPlayer: player, application: {
+    playbackService: "spotify",
+    controlSelectedPlayback(command, options) {
+      application = this; signal = options.signal;
+      const gate = Promise.withResolvers(); calls.push(command); gates.push(gate); return gate.promise;
+    },
+  }, runtime: { async prompt() { busy = true; return reply.promise; } } });
+  try {
+    await until(() => fixture.body().includes("New conversation"));
+    fixture.submit("Stay with this song");
+    await until(() => busy);
+    fixture.submit("/skip");
+    await until(() => calls.length === 1);
+    fixture.submit("/stop");
+    assert.deepEqual(calls, ["skip"]);
+    gates[0].resolve({ state: "skipped", service: "spotify" });
+    await until(() => calls.length === 2);
+    gates[1].resolve({ state: "paused", service: "spotify" });
+    await until(() => fixture.status().includes("Paused playback on Spotify."));
+
+    fixture.submit("/skip");
+    await until(() => calls.length === 3);
+    local = true;
+    fixture.submit("/stop");
+    await until(() => fixture.status().includes("Previews stopped."));
+    gates[2].reject(new Error("Old control failed"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ["skip", "stop", "skip"]);
+    assert.ok(fixture.status().includes("Previews stopped."));
+
+    local = false;
+    fixture.submit("/skip");
+    await until(() => calls.length === 4);
+    fixture.submit("/stop");
+    application.playbackService = "netease";
+    gates[3].resolve({ state: "skipped", service: "spotify" });
+    await until(() => fixture.status().includes("The playback service changed. Try again."));
+    assert.equal(calls.length, 4);
+
+    fixture.submit("/skip");
+    await until(() => calls.length === 5);
+    fixture.submit("/stop");
+    fixture.submit("/quit");
+    await until(() => fixture.terminal.stops === 1);
+    assert.equal(signal.aborted, true);
+    gates[4].resolve({ state: "skipped", service: "netease" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ["skip", "stop", "skip", "skip", "skip"]);
+  } finally { for (const gate of gates) gate.resolve({ state: "idle", service: "spotify" }); reply.resolve({ status: "completed", text: "" }); }
+});
+
+test("On Air owns Skip during startup and between records, and local full songs own Stop", async t => {
+  const core = stream({ locale: "en" });
+  const player = previewPlayer();
+  player.skip = () => false;
+  player.wholeSongs = () => true;
+  const calls = [];
+  const fixture = launch(t, { previewPlayer: player, stream: core, application: { ...core.application,
+    async controlSelectedPlayback(command) { calls.push(command); return { state: "idle", service: "apple_music" }; },
+  } });
+  await until(() => fixture.body().includes("New conversation"));
+  for (const [phase, message] of [["starting", "The first record is still being cut."], ["waiting", "The next record is still being cut."]]) {
+    core.change(onAirView(phase));
+    fixture.submit("/skip");
+    await until(() => fixture.status().includes(message));
+  }
+  fixture.submit("/stop");
+  await until(() => fixture.status().includes("Off air."));
+  player.emit({ type: "playing", track: tracks[0], position: 1, count: 1 });
+  fixture.submit("/stop");
+  await until(() => fixture.status().includes("Playback stopped."));
+  assert.deepEqual(calls, []);
+  player.stop = () => false;
+  fixture.submit("/stop");
+  await until(() => fixture.status().includes("Nothing is playing on Apple Music."));
+  player.wholeSongs = () => false;
+  fixture.submit("/stop");
+  await until(() => fixture.status().includes("No previews are playing."));
+  assert.deepEqual(calls, ["stop", "stop"]);
 });

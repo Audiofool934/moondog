@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { readImportSourceHistory } from "./import-source-history.mjs";
 import { exploreProfileCatalog, profileExplorationInput } from "../profile/profile-exploration.mjs";
 import { createListenerProfileInput, savedListenerChoices } from "../profile/listener-profile-build.mjs";
 import { lyricSeedsFromProfile } from "./lyric-profile.mjs";
-import { cachedAvoidGate, listeningVersion } from "./listener-avoids.mjs";
+import { allowedDiscoveryTracks, cachedAvoidGate, listeningVersion } from "./listener-avoids.mjs";
 import { recordListenerChoice } from "../profile/listener-corrections.mjs";
 import { listenedNames } from "../profile/taste-compiler.mjs";
+import { isHeardMixSlot } from "../profile/moondog-suggestions.mjs";
 
 import { isUuid } from "./uuid-v5.mjs";
 import { createListeningHistoryProfileProjection } from "../profile/spotify-archive-taste.mjs";
 import {
   assertExternalPlanDiversity,
-  exactTitleArtistMatch,
   safeExternalSource,
   safeExternalTrack,
 } from "./apple-projection-domain-services.mjs";
@@ -502,6 +503,10 @@ export class ListeningProfileDomainServices {
     return this.#store.listeningCoverage?.({ subjectId: this.#subjectId }) ?? null;
   }
 
+  importSourceHistory(options) {
+    return readImportSourceHistory({ ...options, listeningHistoryStore: this.#store, subjectId: this.#subjectId });
+  }
+
   recentAttention() {
     return this.#store.recentAttention?.({ subjectId: this.#subjectId }) ?? null;
   }
@@ -511,8 +516,8 @@ export class ListeningProfileDomainServices {
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
-  recordMoondogSuggestions(entries) {
-    return this.#store.recordMoondogSuggestions?.({ entries }) ?? null;
+  recordMoondogSuggestions(entries, options = {}) {
+    return this.#store.recordMoondogSuggestions?.({ ...options, entries }) ?? null;
   }
 
   recordSuggestionOutcome(outcome) {
@@ -592,11 +597,19 @@ export class ListeningProfileDomainServices {
     const gate = cachedAvoidGate(this.#avoids, listeningVersion(this.#store), () =>
       this.#store.activeAvoidances?.({ subjectId: this.#subjectId }) ??
         this.#store.profileSummary({ subjectId: this.#subjectId })?.listener_assertions?.avoids ?? []);
-    return tracks.filter((track) => !gate.avoidsTrack(track));
+    return allowedDiscoveryTracks(gate, tracks, this.#store, this.#subjectId);
   }
 
   recordListenerChoice(choice) {
     return recordListenerChoice(this.#store, { ...choice, subjectId: this.#subjectId });
+  }
+
+  tasteReviewChoices() {
+    return this.#store.listListenerCorrections?.({ subjectId: this.#subjectId, limit: null }) ?? null;
+  }
+
+  retractTasteReviewChoice(correctionId) {
+    return this.#store.retractListenerCorrection({ subjectId: this.#subjectId, correctionId });
   }
 
   // The choices in force, cheap enough to read when there is no saved reading.
@@ -607,7 +620,7 @@ export class ListeningProfileDomainServices {
   }
 
   isKnownDiscoveryTrack(track) {
-    return (this.#store.listenedTracks?.({ subjectId: this.#subjectId }) ?? []).some(heard => exactTitleArtistMatch(track, heard));
+    return isHeardMixSlot(this.listeningMix([track])?.[0]);
   }
 
   // Every Avoid in force, imported bans included, as the play paths read them.
@@ -634,14 +647,12 @@ export class ListeningProfileDomainServices {
       throw new TypeError("External catalog candidates are duplicated");
     }
     // Familiarity is useful evidence, not an automatic discovery exclusion.
-    const listened = typeof this.#store.listenedTracks === "function"
-      ? this.#store.listenedTracks({ subjectId: this.#subjectId })
-      : [];
     const accepted = [];
     let excludedHistoryMatches = 0;
     const allowed = this.filterDiscoveryTracks(prepared);
-    for (const track of allowed) {
-      const heard = listened.some((heard) => exactTitleArtistMatch(track, heard));
+    const slots = this.listeningMix(allowed);
+    for (const [index, track] of allowed.entries()) {
+      const heard = isHeardMixSlot(slots?.[index]);
       if (excludeKnown && heard) {
         excludedHistoryMatches += 1;
         continue;
@@ -707,13 +718,13 @@ export class ListeningProfileDomainServices {
     return this.#store.listenerProfileStorage({ subjectId: this.#subjectId });
   }
 
-  getProfileBuildContext() {
+  getProfileBuildContext(readingThrough = null) {
     const version = listeningVersion(this.#store);
-    if (this.#profileBuildInput?.version !== version) {
+    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
       this.#profileBuildInput = { version, input: createListenerProfileInput({
         subjectId: this.#subjectId,
         evidenceRevision: this.#store.profileEvidenceRevision({ subjectId: this.#subjectId }),
-        listening: this.#store.profileCatalog({ subjectId: this.#subjectId }),
+        listening: this.#store.profileCatalog({ subjectId: this.#subjectId, readingThrough }),
       }) };
     }
     return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
@@ -1031,10 +1042,9 @@ export class ListeningProfileDomainServices {
     ) {
       throw new TypeError("A playlist plan cannot contain duplicate tracks");
     }
-    const external = selected.map(({ track }) => track)
-      .filter((track) => track.candidate_scope === "external_catalog");
-    if (this.filterDiscoveryTracks(external).length !== external.length) {
-      throw new Error("An external discovery is currently marked Avoid. Choose another track.");
+    const selectedTracks = selected.map(({ track }) => track);
+    if (this.filterDiscoveryTracks(selectedTracks).length !== selectedTracks.length) {
+      throw new Error("A selected song is currently marked Avoid. Choose another track.");
     }
     const tracks = selected.map(({ track, selectionReason }, index) => ({
       position: index + 1,

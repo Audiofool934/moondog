@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 
 import { avoidKey } from "../core/listener-avoids.mjs";
-import { recordedShare } from "./recorded-measures.mjs";
+import { rankingTimeCoverage, recordedShare } from "./recorded-measures.mjs";
 
 export const LISTENER_PROFILE_ANALYSIS_VERSION = "listener-profile/2";
-export const LISTENER_PROFILE_SYNTHESIS_VERSION = "listener-synthesis/5";
+// Bump this whenever the same stored data can give a different input digest or dossier. An older
+// Moondog leaves a reading with a higher synthesis number to the version that wrote it.
+export const LISTENER_PROFILE_SYNTHESIS_VERSION = "listener-synthesis/6";
 // A saved reading is current only after its whole-profile check has run.
 export const CHECKED_PROFILE_STATES = new Set(["passed", "revised", "flagged"]);
 
@@ -17,20 +19,19 @@ const DUPLICATED_PROVIDER_KINDS = new Set([
 
 const RANKED_LISTENING_SECTIONS = new Set(["history_artists", "history_tracks", "recent_artists", "recent_tracks"]);
 const PLAY_COUNT_SECTIONS = new Set([...RANKED_LISTENING_SECTIONS, "history_releases"]);
-// Below this share of plays with a recorded duration, minutes can't compare artists, years or
-// sources (Last.fm and many ListenBrainz files record none), so the build compares by plays.
-const TIMED_PLAY_SHARE = 0.95;
 
 function measurement(listening) {
-  const plays = listening?.coverage?.effective_listening_events ?? 0;
-  const timed = listening?.coverage?.events_with_played_duration;
-  const time = timed === undefined ? "all" : recordedShare(plays, timed, TIMED_PLAY_SHARE);
+  const { lifetime, recent } = listening?.rankingWindows ?? {};
+  const plays = lifetime?.plays ?? listening?.coverage?.effective_listening_events ?? 0;
+  const timed = lifetime?.timed ?? listening?.coverage?.events_with_played_duration;
+  const time = timed === undefined ? "all" : rankingTimeCoverage(plays, timed);
+  const recentTime = recent ? rankingTimeCoverage(recent.plays, recent.timed) : time;
   // Listening rows state skips only where some play recorded them, so no row with skips means
   // no play in the history recorded one.
   const rows = Object.entries(listening?.sections ?? {})
     .filter(([section]) => RANKED_LISTENING_SECTIONS.has(section)).flatMap(([, rows]) => rows);
-  const unskipped = rows.length > 0 && !rows.some(row => row.explicit_skips !== undefined);
-  return { plays, timed, time, unskipped };
+  const unskipped = rows.length > 0 && !rows.some(row => row.explicit_skips !== undefined || row.plays_with_skip_data !== undefined);
+  return { plays, timed, time, recentTime, unskipped };
 }
 
 const without = (row, keys) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
@@ -38,7 +39,7 @@ const without = (row, keys) => Object.fromEntries(Object.entries(row).filter(([k
 // Listening rows already leave out what their plays never recorded. Here a row also drops minutes
 // that can't compare it with others, and an Apple facet drops a play count none of its tracks
 // carry. Rows that lose a measure are marked, because the host's prose explanations still state it.
-function measuredRows(section, rows, { time }, withheld) {
+function measuredRows(section, rows, time, withheld) {
   const unrecordedKeys = row => section.startsWith("apple_")
     ? (recordedShare(row.library_tracks, row.tracks_with_play_count) === "none" ? ["play_count"] : [])
     : time !== "all" ? ["listening_minutes"] : [];
@@ -51,12 +52,10 @@ function measuredRows(section, rows, { time }, withheld) {
     return measured;
   });
   if (time === "all" || !PLAY_COUNT_SECTIONS.has(section)) return next;
-  // A row without skip data counts every play as engaged.
-  const engaged = row => row.engaged_play_count ?? row.play_count ?? 0;
-  return next.sort((left, right) => engaged(right) - engaged(left) || (right.play_count ?? 0) - (left.play_count ?? 0));
+  return next.sort((left, right) => (right.play_count ?? 0) - (left.play_count ?? 0));
 }
 
-function sectionSemantics(section, { time = "all" } = {}) {
+function sectionSemantics(section, time, rows) {
   const common = {
     ordering: "Catalog order, not chronology or preference strength unless explicitly stated.",
     limitations: "Row position and repeated rows are not independent evidence of importance. Use the row's dated fields for time claims.",
@@ -64,23 +63,27 @@ function sectionSemantics(section, { time = "all" } = {}) {
   if (RANKED_LISTENING_SECTIONS.has(section)) {
     return { ordering: time === "all" ? "Ranked by measured listening duration, descending."
       : "Ranked by plays, descending, because listening time is not known for every play.",
-      limitations: "Attention in the imported history is not a direct statement of liking. Recent and lifetime views overlap; do not add their totals." };
+      limitations: "Attention in the imported history is not a direct statement of liking. Recent and lifetime views overlap; do not add their totals."
+        + (rows.some(row => row.plays_with_skip_data !== undefined) ? " Where reported, recorded_skips covers only plays_with_skip_data." : "") };
   }
   if (section === "history_years") return { ...common,
-    ordering: time === "all" ? "top_artist is selected by measured listening duration, not play count. Row position is not a preference ranking."
-      : "top_artist is selected by measured listening duration where the year records it, otherwise by plays. Row position is not a preference ranking.",
+    ordering: time === "all" && !rows.some(row => row.top_artist_ranked_by === "plays")
+      ? "top_artist is selected by measured listening duration, not play count. Row position is not a preference ranking."
+      : "Each year ranks artists by measured listening duration when at least 95% of its plays record it. Other years rank by play count.",
     limitations: "Years have unequal coverage. Sparse or missing imported records do not establish a gap in the listener's actual listening." };
   if (section === "saved_tracks") return {
     ordering: time === "all" ? "Measured listening duration descending, then playlist membership count descending, then title."
       : "Not a preference ranking; listening time is not known for every play.",
-    limitations: "Row order is not save or addition chronology. Missing listening minutes mean no matched duration in this import, not proof the listener never played a saved track.",
+    limitations: "Row order is not save or addition chronology. Missing listening minutes mean no matched duration in this import, not proof the listener never played a saved track."
+      + (rows.length ? " The dossier groups the full set of saved tracks by credited artist as collection evidence." : ""),
   };
   if (section === "moondog_suggestions") return {
     ordering: "Plays descending, then most recent.",
     limitations: "Moondog queued or played these, so they are left out of every listening ranking and are not the listener's taste. adopted means the listener later played the song again on their own, which is a reaction to a suggestion, not a preference by itself.",
   };
   if (section === "playlist_tracks") return { ...common,
-    ordering: "Playlist membership count descending, then measured listening duration descending, then title." };
+    ordering: "Playlist membership count descending, then measured listening duration descending, then title.",
+    ...(rows.length ? { limitations: `${common.limitations} The dossier groups the full set of playlist tracks by credited artist.` } : {}) };
   if (section.startsWith("apple_")) return {
     ordering: section === "apple_tracks" ? "Imported preference strength descending, then snapshot play count descending, then internal stable identity."
       : "Imported preference strength descending, then library track count descending, then name.",
@@ -108,11 +111,17 @@ function text(value, maximum, field) {
   return value.trim();
 }
 
-export function createListenerProfileInput({ subjectId, evidenceRevision, listening, apple }) {
+export function createListenerProfileInput({ subjectId, evidenceRevision, listening, apple, appleRevision }) {
   const measured = measurement(listening);
   const withheld = new Set();
+  const sectionTime = section => section.startsWith("recent_") ? measured.recentTime : measured.time;
   const sections = Object.fromEntries(Object.entries({ ...listening?.sections, ...apple?.sections })
-    .map(([section, rows]) => [section, measuredRows(section, rows, measured, withheld)]));
+    .map(([section, rows]) => {
+      // The window-aware projection already checks each year's total and its leading artist
+      // separately. Older inputs only have a lifetime duration count.
+      if (section === "history_years" && listening?.rankingWindows?.lifetime) return [section, rows];
+      return [section, measuredRows(section, rows, sectionTime(section), withheld)];
+    }));
   const context = listening?.context ?? {};
   const coverage = { ...listening?.coverage, ...apple?.coverage };
   const evidence = new Map();
@@ -128,21 +137,24 @@ export function createListenerProfileInput({ subjectId, evidenceRevision, listen
     analysis_version: LISTENER_PROFILE_ANALYSIS_VERSION,
     coverage,
     sources: listening?.sources ?? [], context,
-    sections: Object.entries(sections).map(([section, rows]) => ({ section, rows: rows.length, ...sectionSemantics(section, measured) })),
+    sections: Object.entries(sections).map(([section, rows]) => ({ section, rows: rows.length, ...sectionSemantics(section, sectionTime(section), rows) })),
     evidence_rows: evidence.size,
     limitations: [
       "Every supported record contributes to local analysis before the dossier selects rows. Rows are aggregates or observations, not a count of distinct plays.",
       "History measures attention. Apple snapshot counts are separate from dated plays; private-session plays and superseded overlaps do not become behavioral evidence.",
       "Provider labels are not listener assertions or measured audio features.",
       ...(measured.time === "none" ? ["No play in this history records how long it lasted, so listening time is unknown, not zero; rows rank by plays."] : []),
-      ...(measured.time === "some" ? [`Listening time is known for only ${measured.timed} of ${measured.plays} plays, so minutes and hours cannot compare artists, years or sources; rows rank by plays, and coverage.listening_hours covers only the timed plays.`] : []),
+      ...(measured.timed > 0 && measured.timed < measured.plays ? [`Listening time is known for only ${measured.timed} of ${measured.plays} plays used for the profile. Lifetime listening ranks by ${measured.time === "all" ? "measured duration" : "play count"}. The recent window and each year use their own duration coverage. Listening hours cover only timed plays.`] : []),
       ...(measured.unskipped ? ["No play in this history is marked as skipped. These sources may not record skips, so skips and engaged plays are unknown, and having no skips says nothing about approval."] : []),
     ],
   };
   // Rows are content-addressed, so the ordered references cover every evidence value.
   const input_digest = profileDigest({ subjectId, evidenceRevision, manifest, evidence: [...evidence.keys()] });
   // Unrecorded measures change the evidence rows, so the digest already covers this set.
-  return { subjectId, input_digest, manifest, evidence, unrecorded };
+  // The Apple snapshot is undated collection evidence across every listening cutoff.
+  const historyDigests = Object.fromEntries(Object.entries(listening?.historyDigests ?? {}).map(([through, digest]) =>
+    [through, profileDigest([digest, appleRevision ?? null])]));
+  return { subjectId, input_digest, manifest, evidence, unrecorded, historyDigests };
 }
 
 export function modelEvidence(entry, offset = 0, limit = 12) {
@@ -152,13 +164,18 @@ export function modelEvidence(entry, offset = 0, limit = 12) {
     "name", "label", "title", "artist_credit", "release", "genre", "entity_type", "stance", "asserted_at",
     "first_played_at", "last_played_at", "source_label", "identity_status", "evidence_kind", "period",
     "text", "playlist_name", "unit", "observed_at", "last_added_at", "play_count", "engaged_play_count",
-    "explicit_skips", "listening_minutes", "distinct_tracks", "year", "event_count", "first_observed_tracks",
+    "explicit_skips", "plays_with_skip_data", "recorded_skips", "listening_minutes", "distinct_tracks", "year", "event_count",
+    "first_observed_tracks", "top_artist_ranked_by",
     "playlist_count", "library_tracks", "preferred_tracks", "tracks_with_play_count", "preference_strength",
     "loved", "favorited", "rating_value", "rating_computed", "rank", "playlist_position", "value",
     "stream_count", "played_seconds", "playlist_names", "top_artist", "first_year", "last_year", "active_years", "adopted",
     "yearly_plays", "activation", "trajectory",
   ]);
   const data = Object.fromEntries(Object.entries(entry.data).filter(([key]) => fields.has(key)));
+  if (LISTENER_SECTIONS.has(entry.section)) {
+    data.stance = entry.section === "listener_avoids" ? "avoid" : "like";
+    if (!entry.data.correction_id) data.from_import = true;
+  }
   if (data.top_artist) data.top_artist = Object.fromEntries(Object.entries(data.top_artist)
     .filter(([key]) => ["name", "play_count", "listening_minutes"].includes(key)));
   const continuations = {};
@@ -174,6 +191,12 @@ export function modelEvidence(entry, offset = 0, limit = 12) {
 
 const artistKey = value => typeof value === "string" ? value.normalize("NFKC").trim().toLocaleLowerCase() : null;
 
+// Keep both stances in a bounded sample. Either one can use space the other does not need.
+function sampleChoices(likes, avoids, limit) {
+  const shownLikes = likes.slice(0, Math.max(Math.floor(limit / 2), limit - avoids.length));
+  return [...shownLikes, ...avoids.slice(0, limit - shownLikes.length)];
+}
+
 /**
  * A compact, deterministic view of the complete evidence for one synthesis
  * session. Every row keeps its reference so the model can cite it; the full
@@ -187,12 +210,16 @@ export function listenerProfileDossier(input) {
   const lifetimeRank = new Map(lifetime.map((entry, index) => [artistKey(entry.data.name), index + 1]));
   const listened = new Set(lifetime.slice(0, 80).map(entry => artistKey(entry.data.name)));
   const curated = new Map();
-  const curate = (name, entry, signal) => {
+  const curate = (name, entry, signal, trackCount) => {
     const key = artistKey(name);
     if (!key || listened.has(key)) return;
-    const item = curated.get(key) ?? { artist: name, signals: [], refs: [] };
-    if (item.refs.length < 4) item.refs.push(entry.reference_id);
-    item.signals.push(signal);
+    const item = curated.get(key) ?? { artist: name, signals: [], refs: [], observations: 0 };
+    item.observations += 1;
+    if (trackCount) item[trackCount] = (item[trackCount] ?? 0) + 1;
+    if (item.refs.length < 4) {
+      item.refs.push(entry.reference_id);
+      item.signals.push(signal);
+    }
     curated.set(key, item);
   };
   for (const entry of rows("followed_artists")) curate(entry.data.name, entry, "followed");
@@ -202,12 +229,17 @@ export function listenerProfileDossier(input) {
       curate(entry.data.name, entry, `Apple library: ${entry.data.library_tracks} tracks, ${entry.data.preferred_tracks ?? 0} preferred`);
     }
   }
-  for (const entry of rows("playlist_tracks").slice(0, 300)) curate(entry.data.artist_credit, entry, `playlist track ${entry.data.label}`);
-  const provider = rows("provider_evidence").filter(entry => !DUPLICATED_PROVIDER_KINDS.has(entry.data.evidence_kind) && !SPOTIFY_TOP_KINDS.has(entry.data.evidence_kind));
+  for (const entry of rows("playlist_tracks")) curate(entry.data.artist_credit, entry, `playlist track ${entry.data.label}`, "playlist_tracks");
+  for (const entry of rows("saved_tracks")) curate(entry.data.artist_credit, entry, `saved track ${entry.data.label}`, "saved_tracks");
+  const providerRows = rows("provider_evidence");
+  const provider = providerRows.filter(entry => !DUPLICATED_PROVIDER_KINDS.has(entry.data.evidence_kind) && !SPOTIFY_TOP_KINDS.has(entry.data.evidence_kind));
+  const ranked = providerRows.filter(entry => SPOTIFY_TOP_KINDS.has(entry.data.evidence_kind));
+  // The listening projection retains the most recent Spotify library snapshot.
+  const rankDates = new Set(ranked.map(entry => entry.data.observed_at ?? null));
   // Spotify ranks the same names across three periods; one row per name keeps them comparable.
   const spotifyTop = (kind, limit) => {
     const grouped = new Map();
-    for (const entry of rows("provider_evidence").filter(entry => entry.data.evidence_kind === kind)) {
+    for (const entry of ranked.filter(entry => entry.data.evidence_kind === kind)) {
       const key = artistKey(`${entry.data.label}\0${entry.data.artist_credit ?? ""}`);
       const item = grouped.get(key) ?? { ref: entry.reference_id, label: entry.data.label,
         ...(entry.data.artist_credit ? { artist_credit: entry.data.artist_credit } : {}), ranks: {}, best: Infinity };
@@ -220,8 +252,10 @@ export function listenerProfileDossier(input) {
   };
   const sections = Object.fromEntries(input.manifest.sections.map(({ section, rows: total, ordering, limitations }) =>
     [section, { total, ordering, limitations }]));
+  const { reference_date, ...context } = input.manifest.context;
   return {
-    coverage: input.manifest.coverage, sources: input.manifest.sources, context: input.manifest.context,
+    coverage: input.manifest.coverage, sources: input.manifest.sources,
+    context: { ...context, recent_window_ends_at: reference_date ?? null },
     sections,
     lifetime_artists: lifetime.slice(0, 40).map(row),
     next_lifetime_artists: lifetime.slice(40, 80).map(entry => ({ ref: entry.reference_id, name: entry.data.name,
@@ -241,8 +275,8 @@ export function listenerProfileDossier(input) {
     lifetime_tracks: take("history_tracks", 25),
     recent_tracks: take("recent_tracks", 15),
     releases_in_depth: take("history_releases", 15),
-    curated_beyond_listening: [...curated.values()].sort((a, b) => b.signals.length - a.signals.length).slice(0, 20)
-      .map(item => ({ ...item, signals: item.signals.slice(0, 4) })),
+    curated_beyond_listening: [...curated.values()].sort((a, b) => b.observations - a.observations).slice(0, 20)
+      .map(({ observations, ...item }) => item),
     saved_albums: take("saved_albums", 20),
     saved_tracks: take("saved_tracks", 15),
     playlist_tracks: take("playlist_tracks", 15),
@@ -253,12 +287,13 @@ export function listenerProfileDossier(input) {
     apple_tracks: take("apple_tracks", 15),
     provider_genres: take("provider_genres", 15),
     spotify_top: {
-      note: "Spotify's own affinity ranks (1 is highest) for the last four weeks, six months and about a year, read from the live account. Short-term ranks reflect recent attention; ranks held across all periods suggest something more enduring. Not play counts.",
+      observed_at: rankDates.size === 1 ? [...rankDates][0] : null,
+      note: "Spotify's saved affinity ranks (1 is highest) cover four weeks, six months or about a year ending at observed_at. Agreement across periods describes interest at that time. Without a capture date, timing is unknown.",
       artists: spotifyTop("top_artist_ranked", 40),
       tracks: spotifyTop("top_track_ranked", 25),
     },
     provider_signals: provider.slice(0, 50).map(row),
-    explicit_choices: [...rows("listener_preferences"), ...rows("listener_avoids")].slice(0, 100).map(row),
+    explicit_choices: sampleChoices(rows("listener_preferences"), rows("listener_avoids"), 100).map(row),
     ...(rows("moondog_suggestions").length ? { played_from_moondog: {
       note: "Plays Moondog itself queued or played. They are not in any ranking above and are not taste. adopted means the listener played the song again later on their own.",
       plays: input.manifest.context.moondog_started_events_excluded ?? null,
@@ -266,6 +301,42 @@ export function listenerProfileDossier(input) {
       adopted_tracks: rows("moondog_suggestions").filter(entry => entry.data.adopted === true).length,
       examples: take("moondog_suggestions", 8),
     } } : {}),
+  };
+}
+
+// Keep a few citable examples of each available kind for a small model. The section totals
+// describe the full catalog, including rows the model can still search and read by ref.
+export function smallContextProfileDossier(dossier) {
+  const ranked = ({ ref, name, label, artist_credit, play_count, listening_minutes, distinct_tracks, trajectory, lifetime_rank,
+    explicit_skips, plays_with_skip_data, recorded_skips }) =>
+    ({ ref, name, label, artist_credit, play_count, listening_minutes, distinct_tracks, trajectory, lifetime_rank,
+      explicit_skips, plays_with_skip_data, recorded_skips });
+  const select = (rows, limit) => rows.slice(0, limit).map(ranked);
+  const sections = Object.fromEntries(Object.entries(dossier.sections).filter(([, item]) => item.total)
+    .map(([key, item]) => [key, item.total]));
+  const ordering = Object.fromEntries(["history_artists", "recent_artists", "history_years", "apple_artists", "apple_tracks"]
+    .filter(key => sections[key]).map(key => [key, dossier.sections[key].ordering]));
+  const movement = Object.fromEntries(Object.entries(dossier.movement)
+    .filter(([, rows]) => Array.isArray(rows) && rows.length).map(([kind, rows]) => [kind, rows.slice(0, 1)]));
+  if (Object.keys(movement).length) movement.note = dossier.movement.note;
+  const lifetime = select(dossier.lifetime_artists, 5);
+  if (lifetime.length) lifetime[0].yearly_plays = dossier.lifetime_artists[0].yearly_plays;
+  const years = dossier.years.length > 4 ? [dossier.years[0], ...dossier.years.slice(-3)] : dossier.years;
+  return {
+    coverage: dossier.coverage, sources: dossier.sources, context: dossier.context, sections, ordering,
+    lifetime_artists: lifetime, recent_artists: select(dossier.recent_artists, 3),
+    movement, years: years.map(({ ref, year, event_count, listening_minutes, top_artist, top_artist_ranked_by }) =>
+      ({ ref, year, event_count, listening_minutes, top_artist, top_artist_ranked_by })),
+    lifetime_tracks: select(dossier.lifetime_tracks, 2), recent_tracks: select(dossier.recent_tracks, 1),
+    ...Object.fromEntries(["releases_in_depth", "curated_beyond_listening", "saved_albums", "saved_tracks", "playlist_tracks",
+      "followed_artists", "apple_artists", "apple_genres", "apple_tracks", "provider_genres", "provider_signals"]
+      .filter(key => dossier[key].length).map(key => [key, dossier[key].slice(0, 1)])),
+    ...(dossier.spotify_top.artists.length || dossier.spotify_top.tracks.length ? { spotify_top: { ...dossier.spotify_top,
+      artists: dossier.spotify_top.artists.slice(0, 3), tracks: dossier.spotify_top.tracks.slice(0, 1) } } : {}),
+    explicit_choices: sampleChoices(dossier.explicit_choices.filter(row => row.stance === "like"),
+      dossier.explicit_choices.filter(row => row.stance === "avoid"), 6),
+    ...(dossier.played_from_moondog ? { played_from_moondog: { ...dossier.played_from_moondog,
+      examples: dossier.played_from_moondog.examples.slice(0, 1) } } : {}),
   };
 }
 
@@ -317,10 +388,12 @@ export function compileListenerProfile(input, submission) {
   const insights = submission.insights.map(raw => validateClaim(input, raw));
   const claims = [...new Map([...insights, ...listenerAssertionClaims(input)].map(claim => [claim.claim_id, claim])).values()];
   const referenced = new Set(claims.flatMap(claim => [...claim.supporting_refs, ...claim.contradicting_refs]));
+  const historyDigest = input.historyDigests?.[input.manifest.coverage.latest_played_at];
   return {
     analysis_version: LISTENER_PROFILE_ANALYSIS_VERSION,
     synthesis_version: LISTENER_PROFILE_SYNTHESIS_VERSION,
     input_digest: input.input_digest,
+    ...(historyDigest ? { history_through_digest: historyDigest } : {}),
     summary: text(submission.summary, 1_600, "summary"),
     coverage: input.manifest,
     claims, highlight_claim_ids: [...new Set(insights.map(claim => claim.claim_id))],
@@ -379,7 +452,16 @@ export function savedListenerChoices(corrections, total) {
   };
 }
 
-export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId } = {}) {
+function onlyLaterListening(revision, input) {
+  const previous = revision.coverage?.coverage;
+  const current = input.manifest?.coverage;
+  return Boolean(revision.history_through_digest && previous?.latest_played_at &&
+    current?.latest_played_at > previous.latest_played_at &&
+    current.effective_listening_events > previous.effective_listening_events &&
+    input.historyDigests?.[previous.latest_played_at] === revision.history_through_digest);
+}
+
+export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId, includeBuildStatus = false } = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new TypeError("Saved profile page is invalid");
   }
@@ -395,16 +477,13 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
   }
   // Most new listeners have no saved reading. Do not scan their source archive
   // merely to tell an ordinary conversation that the reading is missing.
-  input ??= getInput();
+  input ??= getInput(revision.history_through_digest ? revision.coverage?.coverage?.latest_played_at : null);
   const analysisHolds = revision.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION &&
     CHECKED_PROFILE_STATES.has(revision.verification?.state);
   const state = analysisHolds && revision.input_digest === input.input_digest ? "current" : "stale";
   const result = {
     state,
-    // New plays alone change the input. A reading whose analysis and listener choices
-    // still hold stays usable as taste up to the listening it was built from.
-    ...(state === "stale" && analysisHolds && sameListenerChoices(new Map(Object.entries(revision.evidence ?? {})), input.evidence)
-      ? { newer_listening_only: true } : {}),
+    ...(state === "stale" && analysisHolds && onlyLaterListening(revision, input) ? { newer_listening_only: true } : {}),
     revision_id: revision.revision_id, sequence: revision.sequence,
     parent_revision_id: revision.parent_revision_id, built_at: revision.built_at, model: revision.model,
     synthesis_version: revision.synthesis_version,
@@ -422,6 +501,10 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
       ? [{ ...claim, finding_number: index + 1 }] : []),
     ...listenerChoices(input.evidence ?? new Map(), new Map(Object.entries(revision.evidence ?? {}))),
   };
+  if (includeBuildStatus === true && !revisionId && state === "current") {
+    const pending = store.interruptedRebuild(input.input_digest, revision.revision_id);
+    if (pending) result.resumable_build = pending;
+  }
   if (claimId !== undefined) {
     const claim = revision.claims.find(item => item.claim_id === claimId);
     if (!claim) throw new Error("That finding is not part of this saved profile");
@@ -449,7 +532,7 @@ export function compactListenerProfile(value) {
     ...(value.state === "current" || behind || previous ? {
       ...(behind ? { note: "Built from listening up to coverage.last_played_at. Plays stored since then are not in this reading; listening coverage shows them. Listener choices and analysis are unchanged." } : {}),
       ...(previous ? { previous_reading: true,
-        note: "The previous reading. It predates listener_choices and choices_since_reading, or the analysis has changed since. Use it only as background: where they differ, the listener's choices win. Update the reading before treating it as current taste." } : {}),
+        note: "This is a previous reading. Its listening history, collection evidence, listener choices or analysis has changed. Use current evidence for recommendations. Where it differs from listener_choices, the listener's choices win. The saved summary and findings are historical." } : {}),
       summary: value.summary,
       claims: value.highlights,
       // A previous reading's own choices may be out of date; listener_choices holds the current ones.

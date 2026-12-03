@@ -39,7 +39,39 @@ const maximumPackedBytes = 2_600_000;
 // playback preference add two entries and about 27 KB. The terminal's first
 // run page adds one entry and about 7 KB. Learned practices add about 20 KB across
 // the memory store, reflection worker, agent runtime and CLI (2026-12-02).
-const maximumUnpackedBytes = 5_300_000;
+// Library references, terminal shelf browsing and queuing a selected recording add about 17 KB.
+// Linked playlist refresh also includes the source readers and the terminal's translated previews.
+// Portable playlist files add the offline writer and terminal export instructions.
+// The conversation moment includes scoped listener quotes and count-only playback actions.
+// The shared player binds full-song observations to accepted Apple Music queue entries.
+// Fitting the profile dossier to a reported small context adds about 7 KB.
+// A marked macOS helper can complete a public Apple Music playlist import.
+// Mixed Library playback adds terminal messages and checks for the selected recording.
+// Import history adds a paged reader, a shared presenter, a small translation catalog, and the Apple save-date reader.
+// Local file imports retain the inspected data in a cancellable worker.
+// The terminal, window and Tasteprint share the dated listening period.
+// Import previews compare retained history and describe the result in each supported language.
+// An explicit playback stop also cancels Apple Music lookups across conversations.
+// Collection-only profiles show library coverage in the terminal and both offline reports.
+// The NetEase player measures listening progress for each accepted queue entry.
+// Spotify and Music app observations use measured position changes and a corroborating transition.
+// The terminal's selected-service controls include translated command responses.
+// The host and Taste share eligible play counts, dated profile evidence and account-scoped Spotify ranks.
+// Playback follow-ups retain accepted actions, distinguish loading and recognize completed recordings.
+// Saved Taste drafts retain the listener's words and identify the chosen recording after restart.
+// Named NetEase requests resolve recordings before handing off playback.
+// Follow-up turns retain playback outcomes and the accepted recording credits.
+// Library drafts keep their selected playlist or folder across clients.
+// ListenBrainz imports preserve occurrence identity and reconcile verified older records.
+// Taste keeps distinct playlist evidence and dates. Import previews explain excluded media in each language.
+// Both clients load the full choice list for review. The private report retains song credits and source signals.
+// Saved readings keep dated evidence and enough build state for both clients to resume an interrupted check.
+// The host matches recording credits and listener replays, and both profile searches share named choice lookup.
+// The terminal verifies decoder playback and shares the recording receipt with the host and Library.
+// Terminal drafts survive conversation switches and conflicting edits. Taste choices verify their recording.
+// Taste includes unrated Apple songs, and Library saves and artwork lookups preserve recording identity.
+// Apple XML imports recognize marked non-music rows and verify the original bytes of older mixed snapshots.
+const maximumUnpackedBytes = 5_611_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -56,7 +88,13 @@ const maximumUnpackedBytes = 5_300_000;
 // renderer (src/integrations/score/vendor) with its MIT license copy (2026-11-21).
 // Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
 // The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
-const maximumEntries = 185;
+// The terminal host and the desktop share one Library name matcher.
+// Three shared core modules track and validate the listening moment.
+// The runtime selects playback instructions from one service rule module.
+// The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
+// Each NetEase queue entry owns its playback observations.
+// The two clients share helpers for the track or Library location in a saved draft.
+const maximumEntries = 202;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
@@ -80,6 +118,9 @@ const requiredPackagePaths = new Set([
   "src/integrations/cross-catalog-artist-identity.mjs",
   "src/integrations/lyrics/lrclib.mjs",
   "src/core/lyric-library.mjs",
+  "src/core/library-names.mjs",
+  "src/core/library-draft.mjs",
+  "src/core/portable-playlist.mjs",
   "src/core/lyric-profile.mjs",
   "src/core/lyric-service.mjs",
   "src/core/spotify-listening-intent.mjs",
@@ -668,6 +709,13 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     );
   }
   assert((await stat(path.join(stateRoot, "listening-history.sqlite"))).isFile(), "The installed CLI did not persist listening history.");
+  const sources = await execFileAsync(binaryPath, ["sources", "--json"], {
+    cwd: consumerRoot, env: environment, encoding: "utf8", timeout: 30_000,
+  });
+  const history = JSON.parse(sources.stdout).importSourceHistory;
+  assert(history.total === 2 && history.items[0].supersededEvents === 2 &&
+    history.items.reduce((plays, item) => plays + item.effectiveEventDelta, 0) === 3,
+    "A new CLI process did not recover the two imports and their actual play-count changes.");
 
   const correction = JSON.parse((await execFileAsync(
     binaryPath,

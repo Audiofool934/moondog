@@ -39,7 +39,7 @@ const catalog = [
     version: "1",
     state: "enabled",
     effect: "read_local",
-    description: "Inspect aggregate Apple Music import readiness.",
+    description: "Inspect Apple Music readiness or read saved import receipts.",
     agent_tool: {
       name: "moondog_source_status",
       label: N_("Check your music sources"),
@@ -250,7 +250,7 @@ const catalog = [
     state: "enabled",
     effect: "play_preview",
     description:
-      "Play 30-second Apple Music previews of named songs or one album, as a queue in the host's player.",
+      "Play or append named Apple Music songs or an album in the host's player.",
     requires_music_preview: true,
     agent_tool: {
       name: "moondog_music_preview",
@@ -319,6 +319,11 @@ const catalog = [
       name: "moondog_music_artist_similarity",
       label: N_("Find music nearby"),
     },
+  },
+  {
+    id: "listening.moment", version: "1", state: "enabled", effect: "write_local",
+    description: "Keep the listener's current situation and temporary directions in this conversation.",
+    agent_tool: { name: "moondog_listening_moment", label: N_("Update this listening session") },
   },
   {
     id: "memory.inspect",

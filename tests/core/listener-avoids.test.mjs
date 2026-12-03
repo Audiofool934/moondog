@@ -10,6 +10,12 @@ import { createListeningProfileDomainServices } from "../../src/core/listening-p
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { projectListenBrainzHistory } from "../../src/integrations/listenbrainz/history-file.mjs";
+import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/recent-activity.mjs";
+import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
+import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-api-client.mjs";
+
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const artist = (label) => ({ entity_type: "artist", label });
@@ -78,6 +84,136 @@ test("the Avoid check is kept until a choice changes, for history and Apple serv
   store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Drake", stance: "avoid" });
   for (const service of services) assert.equal(service.filterDiscoveryTracks([track]).length, 0);
   assert.equal(reads.mock.callCount(), 4);
+});
+
+test("historical candidates and retained plans honor a featured artist Avoid while a literal band name stays whole", async t => {
+  const store = await openStore(t);
+  const capturedAt = "2026-10-01T12:00:00.000Z";
+  const days = ["01", "02", "03", "04"].map(day => `2025-01-${day}T12:00:00.000Z`);
+  const guest = "Cove Vale";
+  const credit = "Birch Lake feat. Cove Vale";
+  store.ingestImport(projectListenBrainzHistory({
+    subjectId, capturedAt, memberName: "listens.json", fileSha256: "a".repeat(64), fileSizeBytes: 1000,
+    document: { listen_type: "import", payload: days.map(at => ({
+      listened_at: Date.parse(at) / 1000, track_metadata: { track_name: "Glass Buoy", artist_name: credit },
+    })) },
+  }));
+  const tracks = [
+    { id: "0000000000000000000001", name: "River Rail", artists: ["Birch Lake", guest] },
+    { id: "0000000000000000000002", name: "Paper Reed", artists: [credit] },
+  ];
+  store.ingest(projectSpotifyRecentActivity({ subjectId, capturedAt, page: { provider: "spotify", items: [
+    ...tracks.flatMap(track => days.map(played_at => ({ played_at, track: { ...track, album: "Lake Days" } }))),
+    { played_at: capturedAt, track: { id: "0000000000000000000003", name: "New Light", artists: ["Garden Keep"], album: "October" } },
+  ] } }));
+  const history = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const apple = createAppleProjectionDomainServices({ listeningHistoryStore: store, subjectId,
+    projection: { searchLibrary: () => ({ tracks: [] }), close() {} } });
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  let duringResolution;
+  let duringQueueRead;
+  const sent = [];
+  const spotify = { ready: () => true, missingScopes: () => [], service: {
+    resume: async ({ uris }) => { sent.push(...uris); return { state: "accepted" }; },
+    queueTarget: async () => { duringQueueRead?.(); return { active: true, deviceId: "room" }; },
+    addToQueue: async ({ uri }) => { sent.push(uri); return { ok: true }; },
+  }, resolver: { resolve: async songs => {
+    duringResolution?.();
+    return { resolutions: songs.map(song => ({ track_ref_id: song.track_ref_id, status: "resolved",
+      spotify: { uri: `spotify:track:${tracks.find(track => track.name === song.title)?.id ?? "0000000000000000000004"}` } })) };
+  } } };
+  const application = new MoondogApplication({ domainServices: history, libraryStore: library, spotifyConnection: spotify });
+  t.after(() => application.close());
+  const requests = [];
+  for (const services of [history, apple]) {
+    const candidates = await services.getRediscoveryCandidates({ limit: 6 });
+    assert.deepEqual(candidates.tracks.map(track => track.title).sort(), ["Glass Buoy", "Paper Reed", "River Rail"]);
+    const request = { intent: "Pick three past recordings.", requestedTrackCount: 3, candidateSetIds: [candidates.candidate_set_id],
+      trackRefs: candidates.tracks.map(track => ({ trackRefId: track.track_ref_id, selectionReason: "An earlier recording." })),
+      orderingNotes: "Keep candidate order." };
+    requests.push(request);
+    if (services === history) await application.buildPlaylistPlan(request);
+  }
+  const avoid = () => application.recordTasteChoice({ entityType: "artist", label: guest, stance: "avoid" });
+  const safeUri = "spotify:track:0000000000000000000002";
+  duringResolution = avoid;
+  const played = await application.spotifyPlayPendingPlan();
+  assert.deepEqual(sent.splice(0), [safeUri], "a new Avoid during lookup takes effect before Spotify starts");
+  assert.equal(played.skipped_avoided_count, 2);
+  duringResolution = null;
+  store.retractListenerCorrection({ subjectId, correctionId: store.listListenerCorrections({ subjectId })[0].correction_id });
+  duringQueueRead = avoid;
+  const queued = await application.spotifyQueuePendingPlan();
+  assert.deepEqual(sent, [safeUri], "a new Avoid while finding the queue device takes effect before dispatch");
+  assert.deepEqual(queued.skipped_avoided.map(track => track.title).sort(), ["Glass Buoy", "River Rail"]);
+  for (const [index, services] of [history, apple].entries()) {
+    assert.deepEqual((await services.getRediscoveryCandidates({ limit: 6 })).tracks.map(track => track.title), ["Paper Reed"]);
+    await assert.rejects(services.buildPlaylistPlan(requests[index]), /currently marked Avoid/u);
+  }
+  const saved = await application.savePlaylistPlan({ pending: true, name: "Earlier songs" });
+  assert.deepEqual(saved.skipped_avoided.map(track => track.title).sort(), ["Glass Buoy", "River Rail"]);
+  assert.deepEqual(library.playlist(saved.playlist.id).entries.map(track => track.title), ["Paper Reed"]);
+});
+
+test("a new Avoid during Spotify's queue token wait keeps earlier and later accepted songs", async t => {
+  const store = await openStore(t);
+  const domainServices = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const tracks = ["River Hex", "Glass Buoy", "Silver Pier"].map((title, index) => {
+    const id = String(index + 1).padStart(22, "0");
+    const artists = index === 1 ? ["Fictional Ensemble", "Cove Vale"] : ["Fictional Ensemble"];
+    return { track_ref_id: id, title, artists, artist_credit: artists.join(", "), uri: `spotify:track:${id}` };
+  });
+  const writes = [];
+  const waiting = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let holdNextToken = false;
+  const client = createSpotifyWebApiClient({
+    tokenProvider: async () => {
+      if (holdNextToken) {
+        holdNextToken = false;
+        waiting.resolve();
+        await release.promise;
+      }
+      return "fictional";
+    },
+    fetchImpl: async (input, { method }) => {
+      const url = new URL(input);
+      assert.equal(url.pathname, "/v1/me/player/queue");
+      if (method === "POST") {
+        assert.equal(url.searchParams.get("device_id"), "desk");
+        writes.push(url.searchParams.get("uri"));
+        if (writes.length === 1) holdNextToken = true;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ queue: tracks.filter(row => writes.includes(row.uri)).map(row =>
+        ({ type: "track", id: row.track_ref_id, uri: row.uri, name: row.title, artists: row.artists.map(name => ({ name })) })) });
+    },
+  });
+  const app = new MoondogApplication({ domainServices, spotifyConnection: { ready: () => true, missingScopes: () => [],
+    service: createSpotifyService({ client }), resolver: { resolve: async () => ({ resolutions: tracks.map(track =>
+      ({ track_ref_id: track.track_ref_id, status: "resolved", spotify: { uri: track.uri } })) }) } } });
+  t.after(() => app.close());
+  app.pendingSpotifyPlaylist = { plan: { tracks }, trustedTracks: tracks };
+  const queuing = app.spotifyQueuePendingPlan({ deviceId: "desk" });
+  await waiting.promise;
+  try {
+    assert.deepEqual(writes, [tracks[0].uri]);
+    store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Cove Vale", stance: "avoid" });
+  } finally { release.resolve(); }
+  const receipt = await queuing;
+  assert.deepEqual(writes, [tracks[0].uri, tracks[2].uri]);
+  assert.deepEqual(receipt.queued.map(row => row.title), ["River Hex", "Silver Pier"]);
+  assert.deepEqual(receipt.skipped_avoided.map(row => row.title), ["Glass Buoy"]);
+  assert.equal(receipt.skipped_avoided_count, 1);
+  const blocked = tracks[1];
+  app.spotifyResolutions.set(blocked.track_ref_id, { uri: blocked.uri, matched: { title: blocked.title, artists: blocked.artists } });
+  for (const source of [{ trackRefId: blocked.track_ref_id }, { uri: blocked.uri }]) {
+    await assert.rejects(app.spotifyAddToQueue({ ...source, deviceId: "desk" }), { code: "listener_avoid_blocked" });
+  }
+  assert.deepEqual(writes, [tracks[0].uri, tracks[2].uri], "single adds cannot requeue the blocked track");
+  assert.deepEqual(domainServices.moondogSuggestionHistory(tracks.map(track => ({
+    providerTrackId: track.uri, title: track.title, artists: track.artists,
+  }))).map(row => row?.times ?? 0), [1, 0, 1]);
 });
 
 test("Apple catalog candidates keep the storefront they came from", async (t) => {

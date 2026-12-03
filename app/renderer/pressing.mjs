@@ -18,7 +18,6 @@ const UNIT_ORDER = ["year", "quarter", "month", "week"];
 // Stretches of time along one turn, never shorter than a day.
 const BINS_BY_UNIT = { year: 52, quarter: 46, month: 31, week: 7 };
 const PRESETS = [["tasteLast12", 365], ["tasteLast3", 91]];
-const NOW_DAYS = 28;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
 const ymd = (ts) => { const d = new Date(ts); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]; };
@@ -79,7 +78,7 @@ export function createPressing({ t, locale }) {
 
   // The history, as days from its first: everyone's plays, each top artist's, and Moondog's own.
   let history = null, START = 0, END = 0, DAYS = 0, total = null, picksByDay = null, artists = [], songs = new Map(), stances = new Map();
-  let shown = null, stack = [], BINS = 52, INNER = LABEL_MIN, BAND = 0;
+  let historyKey = null, recent = null, shown = null, stack = [], BINS = 52, INNER = LABEL_MIN, BAND = 0;
   let R = 0, cx = 0, cy = 0, dpr = 1, dots = new Float32Array(0), width = 0;
   let T = 1, target = 1, raf = 0, focus = null, pinned = null, picks = false, hover = null, dragging = false, shownTurn = null, pinchAt = 0;
   const lang = () => locale() ?? "en";
@@ -101,7 +100,6 @@ export function createPressing({ t, locale }) {
     focus = pinned = null;
     setRange(press(START, END));
   }
-  const recentEnough = () => Date.now() - END < NOW_DAYS * DAY;
   // Presses a range: its turns and, for each turn, the plays in each stretch of it.
   function press(from, to, name = null) {
     from = Math.max(from, START); to = Math.min(to, END);
@@ -125,9 +123,10 @@ export function createPressing({ t, locale }) {
   // A range's name: its span, or the turn it was opened from.
   function rangeName(r) {
     if (r.name) return r.name;
+    if (r.to - r.from === DAY) return date(r.from, { day: "numeric", month: "short", year: "numeric" });
     const [fy] = ymd(r.from), [ly] = ymd(r.to - 1);
     if (r.unit === "year") return fy === ly ? String(fy) : `${fy} – ${ly}`;
-    return `${date(r.from, { month: "short", year: "numeric" })} – ${date(r.to - 1, { month: "short", year: "numeric" })}`;
+    return new Intl.DateTimeFormat(lang(), { timeZone: "UTC", month: "short", year: "numeric" }).formatRange(r.from, r.to - 1);
   }
   function turnName(unit, start) {
     if (unit === "year") return String(ymd(start)[0]);
@@ -192,8 +191,8 @@ export function createPressing({ t, locale }) {
   function renderLabel() {
     if (!shown || !R) return;
     label.style.left = `${cx}px`; label.style.top = `${cy}px`;
-    label.replaceChildren(make("strong", "", rangeName(shown)),
-      make("span", "", `${say("tasteTurns", { count: shown.N })} · ${say(`tasteEach.${shown.unit}`)}`));
+    label.replaceChildren(make("strong", "", rangeName(shown)));
+    if (shown.N > 1) label.append(make("span", "", `${say("tasteTurns", { count: shown.N })} · ${say(`tasteEach.${shown.unit}`)}`));
     label.hidden = INNER * R < 46;
   }
 
@@ -292,7 +291,10 @@ export function createPressing({ t, locale }) {
 
   // What the stylus, or the pointer over a groove, rests on.
   const binStart = (k, b) => { const turn = shown.turns[k]; return turn.start + (turn.end - turn.start) * b / BINS; };
-  const isNow = (k, b) => recentEnough() && binStart(k, b) >= END - NOW_DAYS * DAY;
+  const isNow = (k, b) => {
+    const day = binStart(k, b);
+    return recent !== null && day >= recent.from && day < recent.to;
+  };
   function binName(k, b) {
     const ts = binStart(k, b);
     if (shown.unit === "year") return say("tasteWeekOf", { date: date(ts, { day: "numeric", month: "short", year: "numeric" }) });
@@ -383,9 +385,7 @@ export function createPressing({ t, locale }) {
     const turn = shown.turns[k];
     const plays = shown.all[k].reduce((x, y) => x + y, 0);
     if (now) {
-      let lately = 0;
-      for (let d = Math.max(0, DAYS - NOW_DAYS); d < DAYS; d += 1) lately += total[d];
-      nodes.push(make("div", "era", say("tasteNow")), make("p", "era-sub", say("tasteLastFour", { plays: playsText(lately) })));
+      nodes.push(make("div", "era", say("tasteNow")), make("p", "era-sub", say("tasteLastFour", { plays: playsText(recent.plays) })));
     } else {
       nodes.push(make("div", "era", turnName(shown.unit, turn.start)), make("p", "era-sub", playsText(plays)));
     }
@@ -395,29 +395,34 @@ export function createPressing({ t, locale }) {
       line.append(make("span", "", song.artist));
       nodes.push(make("p", "label", say("tasteSongOfYear")), line, make("p", "caption", say("tasteSongNote")));
     } else if (!now) {
-      const top = artists.map((_, a) => [a, turnPlays(a, k)]).sort((x, y) => y[1] - x[1])[0];
-      if (top && top[1] > 1) {
+      const [top, second] = artists.map((_, a) => [a, turnPlays(a, k)]).sort((x, y) => y[1] - x[1]);
+      if (top && top[1] > 1 && top[1] > (second?.[1] ?? 0)) {
         const line = make("p", "song", artists[top[0]].name);
         line.append(make("span", "", playsText(top[1])));
         nodes.push(make("p", "label", say("tasteMostPlayed")), line);
       }
     }
-    nodes.push(make("p", "label", now ? say("tasteLately") : say("tasteWhoMoved", { range: rangeName(shown) })));
+    const singlePeriod = shown.N === 1;
     const list = make("ul", "people");
-    const people = artists.map((artist, a) => ({ artist, a, here: turnPlays(a, k), all: shown.turns.reduce((s, _, j) => s + turnPlays(a, j), 0) }))
-      .filter((p) => p.all > 3).sort((x, y) => y.here - x.here || y.all - x.all).slice(0, 5);
-    for (const { artist, a } of people) {
+    const people = now ? recent.top_artists.slice(0, 5).map(artist => ({ artist, here: artist.plays })) :
+      artists.map((artist, a) => ({ artist, a, here: turnPlays(a, k), all: shown.turns.reduce((s, _, j) => s + turnPlays(a, j), 0) }))
+      .filter((p) => singlePeriod ? p.here > 0 : p.all > 3).sort((x, y) => y.here - x.here || y.all - x.all).slice(0, 5);
+    for (const { artist, a, here } of people) {
       const row = make("li", `person${focus === artist.name ? " on" : ""}`);
       const stance = stances.get(artist.name.normalize("NFKC").toLocaleLowerCase());
       row.append(make("strong", "", artist.name),
-        make("em", "", [movement(a), stance === "like" ? say("tasteLiked") : stance === "avoid" ? say("tasteKeptOut") : ""].filter(Boolean).join(" · ")),
-        thread(a, k));
+        make("em", "", [now || singlePeriod ? playsText(here) : movement(a), stance === "like" ? say("tasteLiked") : stance === "avoid" ? say("tasteKeptOut") : ""].filter(Boolean).join(" · ")));
+      if (!now && !singlePeriod) row.append(thread(a, k));
       row.addEventListener("mouseenter", () => setFocus(artist.name));
       row.addEventListener("mouseleave", () => setFocus(pinned));
       row.addEventListener("click", () => { pinned = pinned === artist.name ? null : artist.name; setFocus(pinned); });
       list.append(row);
     }
-    nodes.push(list, make("p", "caption", now ? say("tasteNowNote") : long() ? say("tasteLongNote") : say("tasteShortNote")));
+    if (people.length) {
+      const heading = now ? say("tasteLately") : singlePeriod ? say("tasteArtists") : say("tasteWhoMoved", { range: rangeName(shown) });
+      nodes.push(make("p", "label", heading), list);
+      if (!singlePeriod) nodes.push(make("p", "caption", now ? say("tasteNowNote") : long() ? say("tasteLongNote") : say("tasteShortNote")));
+    }
     if (history.moondog_days?.length) {
       const toggle = make("button", "toggle", say("tastePicks"));
       toggle.type = "button";
@@ -514,15 +519,18 @@ export function createPressing({ t, locale }) {
     node: root,
     // A new page from the core: the record is pressed again only when the history itself changed.
     update(data, subjects = []) {
+      const attention = data?.recent;
+      recent = attention ? { ...attention, from: dayOf(attention.from_date), to: dayOf(attention.through_date) + DAY } : null;
       stances = new Map(subjects.filter((subject) => subject.kind === "artist" && subject.stance)
         .map((subject) => [subject.label.normalize("NFKC").toLocaleLowerCase(), subject.stance]));
       songs = new Map((data?.songs ?? []).map((song) => [song.year, song]));
       const next = data?.history ?? null;
       root.hidden = !next;
-      if (!next) { history = null; shown = null; return; }
-      const same = history && JSON.stringify([history.first_day, history.last_day, history.days.length, history.artists?.map((a) => a.plays)])
-        === JSON.stringify([next.first_day, next.last_day, next.days.length, next.artists?.map((a) => a.plays)]);
-      if (same) { history = next; notes(true); return; }
+      if (!next) { historyKey = null; history = null; shown = null; return; }
+      // A new play on a known day can leave every leading artist's count unchanged.
+      const key = JSON.stringify(next);
+      if (historyKey === key) { notes(true); return; }
+      historyKey = key;
       layout();
       load(next);
     },
@@ -541,6 +549,6 @@ export function createPressing({ t, locale }) {
       if (history) setFocus(pinned);
     },
     language() { if (shown) { renderRange(); renderLabel(); notes(true); describe(stylusAt(), false); } },
-    reset() { stack = []; focus = pinned = null; picks = false; history = null; shown = null; width = 0; },
+    reset() { stack = []; focus = pinned = null; picks = false; historyKey = null; history = null; shown = null; width = 0; },
   };
 }

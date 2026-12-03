@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { CURSOR_MARKER, TuiAltScreen, getCapabilities, getCellDimensions, setCapabilities, setCellDimensions, visibleWidth } from "@earendil-works/pi-tui";
 import { createMoondogTheme } from "../../src/surfaces/cli/brand-theme.mjs";
 import { RecordSleeve, paintBrandLine } from "../../src/surfaces/cli/brand-components.mjs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,9 +14,11 @@ import { SPOTIFY_DEFAULT_SCOPES } from "../../src/integrations/spotify/authentic
 import { runProfileCommand } from "../../src/surfaces/cli/profile-command.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { fictionalSpotifyHistoryEntries } from "../../src/demo/fictional-spotify-history.mjs";
+import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 
 // Any of the host lines the footer shows while the model thinks, with its trailing dots.
@@ -116,9 +118,9 @@ async function waitForStart(terminal) {
   }
 }
 
-async function waitFor(predicate) {
+async function waitFor(predicate, timeout = 1_000) {
   // Pi schedules renders with timers, so event-loop turns are not a timeout.
-  const deadline = performance.now() + 1_000;
+  const deadline = performance.now() + timeout;
   while (!predicate()) {
     if (performance.now() >= deadline) {
       throw new Error("Timed out waiting for the TUI test condition.");
@@ -127,7 +129,7 @@ async function waitFor(predicate) {
   }
 }
 
-async function createSavedConversationFixture(context, histories = [], { configured = true } = {}) {
+async function createSavedConversationFixture(context, histories = [], { configured = true, appleCatalogPlaylistReader } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-tui-sessions-"));
   const databasePath = path.join(root, "memory.sqlite");
   const terminal = new FakeTerminal();
@@ -143,7 +145,7 @@ async function createSavedConversationFixture(context, histories = [], { configu
   });
   const openApplication = async () => {
     memoryStore = await openLocalMemoryStore({ databasePath });
-    application = new MoondogApplication({ memoryStore, importsRoot: path.join(root, "no-imports") });
+    application = new MoondogApplication({ memoryStore, importsRoot: path.join(root, "no-imports"), appleCatalogPlaylistReader });
   };
   await openApplication();
   const saved = histories.map(({ user, assistant }) => {
@@ -209,6 +211,102 @@ async function createSavedConversationFixture(context, histories = [], { configu
     },
   };
 }
+
+test("/library play-mix queues Apple previews and local tracks in order for one play", async (context) => {
+  const fixture = await createSavedConversationFixture(context);
+  const { application, terminal } = fixture;
+  terminal.columns = 150;
+  terminal.rows = 42;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  application.setPlaybackService("netease");
+  const file = path.join(path.dirname(fixture.databasePath), "glass.wav");
+  await writeFile(file, Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex"));
+  const madeId = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
+  application.localGenerator = { trackFile: async id => id === madeId ? file : null };
+  application.musicCatalog = { findPreview: async ({ title, artist }) => title === "Missing song" ? null
+    : { state: "resolved", track: { title, artist_credit: artist, preview_url: "https://audio-ssl.itunes.apple.com/sample.m4a",
+        catalog_url: "https://music.apple.com/us/song/1234" } } };
+  const queues = [];
+  application.musicPreviewPlayer = { playList(tracks) { queues.push(tracks); return tracks; } };
+  const servicePlays = [];
+  application.neteasePlayer = { ready: () => true, nowPlaying: async () => ({ state: "stopped" }),
+    play: async ({ items }) => { servicePlays.push(items); return { mode: "playing", songs: items }; } };
+  const song = title => ({ title, artist: "Harbor Wrens" });
+  library.savePlaylist({ name: "Night mix", entries: [song("Opening"), { kind: "made", made_id: madeId, title: "Glass" },
+    song("Missing song"), { kind: "made", made_id: "1b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Missing WAV" },
+    ...Array.from({ length: 48 }, (_, index) => song(`Later ${index + 1}`))] });
+  await fixture.launch();
+  await fixture.submit("/library", "press Tab for more");
+  await fixture.submit("/library play-mix Night mix", "30-second previews");
+  const text = stripVTControlCharacters(terminal.output).replace(/\s+/gu, " ");
+  assert.match(text, /Moondog's tracks play in full/u);
+  assert.match(text, /2 tracks were unavailable/u);
+  assert.match(text, /1 later track is outside this queue/u);
+  assert.deepEqual(queues[0].slice(0, 3).map(row => row.title), ["Opening", "Glass", "Later 1"]);
+  assert.equal(queues[0][1].file, file);
+  assert.equal(queues[0].at(-1).title, "Later 47");
+  assert.equal(servicePlays.length, 0);
+  assert.equal(application.playbackService, "netease");
+  await fixture.submit("/library play Night mix", "Moondog's tracks were left out.");
+  assert.equal(servicePlays[0][0].title, "Opening");
+  assert.equal(queues.length, 1);
+
+  const folder = library.saveFolder({ name: "Morning room" });
+  library.savePlaylist({ name: "Night mix", folderId: folder.id, entries: [song("Other opening")] });
+  await fixture.submit("/library play-mix Night mix", "Choose a playlist to play");
+  assert.equal(queues.length, 1);
+  await fixture.submit("Morning room", "Playing Night mix.");
+  assert.deepEqual(queues[1].map(row => row.title), ["Other opening"]);
+  const lastReceipt = stripVTControlCharacters(terminal.output).replace(/\s+/gu, " ").split("Apple Music songs play as 30-second previews.").at(-1);
+  assert.match(lastReceipt, /Moondog's tracks play in full/u);
+  assert.doesNotMatch(lastReceipt, /were unavailable|outside this queue/u);
+});
+
+test("the terminal sends the selected album or playlist ID, and leaving the sleeve clears it", async (context) => {
+  const fixture = await createSavedConversationFixture(context);
+  const { application, runtime } = fixture;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  const folder = library.saveFolder({ name: "Late room" });
+  library.savePlaylist({ name: "Staples", entries: [{ title: "Tin Roof", artist: "The Echo Index", album: "Passages" }] });
+  const { id } = library.savePlaylist({ name: "Staples", folderId: folder.id, entries: [{ title: "Midnight Lines", artist: "Mara Vale", album: "Passages" }] });
+  runtime.prompt = async (text, { libraryRef, onTextDelta }) => {
+    application.beginConversationEntry(text, libraryRef);
+    application.finishConversationEntry({ status: "completed", text: "Fixture response." });
+    onTextDelta("Fixture response.");
+    return { status: "completed", text: "Fixture response." };
+  };
+  await fixture.launch();
+  const session = application.ensureMemorySession().session_id;
+  await fixture.submit("/library albums Passages", "Browse albums");
+  await fixture.submit("Mara Vale", "Ask about this music");
+  await fixture.submit("What connects these?", "Fixture response.");
+  let [entry] = application.conversationEntries();
+  assert.equal(entry.library_ref, "album:passages|mara vale");
+  assert.equal(entry.user_text, "@Passages · Mara Vale\nWhat connects these?");
+  const note = application.libraryMentionNote(application.currentConversationTurns().filter((turn) => turn.role === "user"));
+  assert.match(note, /Midnight Lines/u);
+  assert.doesNotMatch(note, /Tin Roof/u);
+
+  await fixture.submit("/library playlists Staples", "Browse playlists");
+  await fixture.submit("Late room", "Ask about this music");
+  await fixture.submit("One more?", "Fixture response.");
+  entry = application.conversationEntries().at(-1);
+  assert.equal(entry.library_ref, id);
+  assert.equal(entry.user_text, "@Staples\nOne more?");
+  assert.equal(application.ensureMemorySession().session_id, session);
+  await fixture.submit("/rewind latest", "Earlier message restored");
+  await fixture.submit(" Again.", "Fixture response.");
+  entry = application.conversationEntries().at(-1);
+  assert.equal(entry.library_ref, id);
+  assert.equal(entry.user_text, "@Staples\nOne more? Again.");
+  await fixture.submit("/library close", "Ready.");
+  await fixture.submit("A different subject", "Fixture response.");
+  entry = application.conversationEntries().at(-1);
+  assert.ok(!entry.library_ref);
+  assert.equal(entry.user_text, "A different subject");
+});
 
 test("each TUI launch starts an empty conversation while retaining completed SQLite history", async (context) => {
   const fixture = await createSavedConversationFixture(context, [
@@ -632,7 +730,7 @@ async function createGuidedImportFixture(context, options = {}) {
       calls.importOptions = importOptions;
       return options.prepareImport ? await options.prepareImport(filePath, prepared) : prepared;
     },
-    prepareRecentImport: () => options.prepareRecentImport ? options.prepareRecentImport(prepared) : prepared,
+    prepareRecentImport: (importOptions) => options.prepareRecentImport ? options.prepareRecentImport(prepared, importOptions) : prepared,
     runSpotify: options.runSpotify,
     openImportHelp: options.openImportHelp,
     lastfm: options.lastfm,
@@ -680,6 +778,47 @@ test("Spotify quick start previews without saving, returns to quick start on can
   assert.equal(calls.refreshes, 1);
   assert.equal(calls.profiles, 1);
   assert.deepEqual(fixture.prompts, []);
+});
+
+test("Escape during Spotify comparison releases one late preview and keeps the next read usable", async context => {
+  const first = Promise.withResolvers();
+  let firstOptions, firstClosed = 0, reads = 0;
+  const fixture = await createGuidedImportFixture(context, {
+    preview: { kind: "spotify-quick", source: "spotify-quick-recent", listeningEvents: 17 },
+    prepareRecentImport(prepared, options) {
+      if (++reads === 1) {
+        firstOptions = options;
+        options.onProgress({ stage: "comparing" });
+        return first.promise;
+      }
+      return prepared;
+    },
+  });
+  const late = { ...fixture.prepared, preview: { ...fixture.prepared.preview, listeningEvents: 93 },
+    close() { firstClosed++; }, commit() { assert.fail("The cancelled preview was saved"); } };
+  try {
+    await fixture.submit("/import", "Bring your music");
+    fixture.terminal.send("\r"); await fixture.outputIncludes("Import from Spotify");
+    fixture.terminal.send("\r"); await fixture.outputIncludes("Preview my Spotify");
+    fixture.terminal.send("\r"); await waitFor(() => fixture.screen().includes("Comparing with your saved music"));
+    fixture.terminal.send("\x1b");
+    await waitFor(() => fixture.screen().includes("Quick start with Spotify"));
+    assert.equal(firstOptions.signal.aborted, true);
+    assert.equal(firstClosed, 0);
+
+    fixture.terminal.send("\r");
+    await waitFor(() => fixture.screen().includes("17 recent plays"));
+    firstOptions.onProgress({ stage: "saved_tracks", count: 707 });
+    first.resolve(late);
+    await waitFor(() => firstClosed === 1);
+    assert.match(fixture.screen(), /Review your Spotify/u);
+    assert.doesNotMatch(fixture.screen(), /93 recent plays|707 saved songs/u);
+    assert.deepEqual([reads, fixture.calls.commits, fixture.calls.closes], [2, 0, 0]);
+
+    fixture.terminal.send("\r"); await fixture.outputIncludes("Your listening profile");
+    assert.deepEqual([fixture.calls.commits, fixture.calls.closes, firstClosed], [1, 1, 1]);
+    assert.deepEqual(fixture.prompts, []);
+  } finally { first.resolve(late); }
 });
 
 for (const condition of ["empty", "forbidden"]) {
@@ -1007,7 +1146,9 @@ for (const [provider, moves] of [["youtube_music", 2], ["qq_music", 4], ["neteas
     await fixture.outputIncludes("Review this import");
     assert.match(fixture.screen(), /3 songs/u);
     assert.equal(fixture.calls.commits, 0);
-    assert.deepEqual(fixture.calls.importOptions, { provider });
+    assert.equal(fixture.calls.importOptions.provider, provider);
+    assert.equal(fixture.calls.importOptions.signal.aborted, false);
+    assert.equal(typeof fixture.calls.importOptions.onProgress, "function");
     fixture.terminal.send("\r");
     await fixture.outputIncludes("Your listening profile");
     assert.deepEqual(fixture.calls.refreshReceipt, receipt);
@@ -1170,6 +1311,7 @@ for (const refreshError of [false, true]) {
 for (const [label, receipt, expected] of [
   ["richer replacements", { inserted_events: 2, superseded_events: 2, effective_event_delta: 0 }, "The profile's play count is unchanged."],
   ["new records alongside replacements", { inserted_events: 3, superseded_events: 2, effective_event_delta: 1 }, "The profile has 1 more play."],
+  ["a play already counted through another service", { inserted_events: 1, mirrored_events: 1 }, "The profile's play count is unchanged."],
   ["deferred overlap reconciliation", { inserted_events: 0, superseded_events: 1, effective_event_delta: -1, already_imported: true }, "The profile has 1 fewer play after reconciling overlaps."],
   ["new collection evidence from a known history archive", { inserted_events: 0, inserted_profile_evidence: 3, already_imported: true }, "3 saved songs, follows, or playlist entries."],
   ["an unchanged repeat", { inserted_events: 0, duplicate_events: 2, already_imported: true }, "Already up to date. There was nothing new in this one."],
@@ -1188,6 +1330,7 @@ for (const [label, receipt, expected] of [
       assert.doesNotMatch(transcript, /\d+ new plays|Already up to date/u);
       assert.match(transcript, /overlapping records?/u);
     }
+    if (receipt.mirrored_events) assert.match(transcript, /already here from another service/u);
     assert.equal(fixture.calls.commits, 1);
     assert.equal(fixture.calls.profiles, 1);
     assert.deepEqual(fixture.prompts, []);
@@ -2239,7 +2382,7 @@ test("home, appearance controls, and the import guide never call a model or disc
     }
     assert.ok(terminal.output.includes(expected), terminal.output);
   };
-  await submit("Retained listening request", "Retained listening request");
+  await submit("/help", "Your profile works without a model.");
   await submit("/home", "M O O N D O G");
   await submit("/theme paper", "Paper theme,");
   await submit("/theme charcoal", "Charcoal theme,");
@@ -2250,7 +2393,7 @@ test("home, appearance controls, and the import guide never call a model or disc
   terminal.send("\x1b");
   await waitFor(() => terminal.output.includes("M O O N D O G"));
   await submit("/theme nonexistent", "Use /theme");
-  assert.match(terminal.output, /Retained listening request/u);
+  assert.match(terminal.output, /Your profile works without a model/u);
   assert.equal(modelCalls, 0);
 });
 
@@ -2566,6 +2709,14 @@ test('rewinding an active turn waits for cancellation and keeps queued drafts pa
   f.terminal.send('\x15');
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(f.runtime.prompts.length, 0);
+  await f.submit('/new', 'A fresh start.');
+  await f.stop();
+  await f.launch();
+  await f.submit('/resume', 'Pick up where you left off');
+  f.terminal.send('Queued fictional'); f.terminal.send('\r');
+  await f.outputIncludes('queued drafts paused · up edits the last');
+  assert.equal(f.application.ensureMemorySession().session_id, originalId);
+  assert.equal(f.runtime.prompts.length, 0);
   f.terminal.send('\x1b[A');
   f.terminal.send('\r');
   await waitFor(() => f.runtime.prompts.length === 1);
@@ -2806,6 +2957,72 @@ test("the terminal follows the conversation the App opened and shows the App's r
   assert.equal(application.ensureMemorySession().session_id, shown.session_id);
 });
 
+test("a draft stays with its conversation through Send while unedited mirrored drafts follow the active chat", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });
+  context.after(() => other.close());
+  const shown = text => waitFor(() => stripVTControlCharacters(f.terminal.output).includes(text), 3_000);
+  await f.launch();
+  const original = f.application.ensureMemorySession().session_id;
+  await f.submit("Amber music for work", "Fixture response: Amber music for work");
+  f.terminal.send("For the Amber set, ");
+  const next = other.rotateSession("local:main", "user_new").session_id;
+  other.conversationPending(next, { draft: "An untouched parade draft" });
+
+  // A new turn in the original chat proves the watcher looked after the switch.
+  const note = other.beginConversationEntry(original, "Is there a clarinet?");
+  other.finishConversationEntry(original, note, { text: "Yes, after the piano.", status: "completed" });
+  await shown("Yes, after the piano.");
+  assert.equal(f.application.ensureMemorySession().session_id, original);
+  await f.submit("keep the voices low.", "Fixture response: For the Amber set, keep the voices low.");
+  assert.equal(other.readConversationEntries(original).at(-1).user_text, "For the Amber set, keep the voices low.");
+  assert.deepEqual(other.readConversationEntries(next), []);
+  await shown("An untouched parade draft");
+
+  other.resumeSession(original);
+  await waitFor(() => f.application.ensureMemorySession().session_id === original, 3_000);
+  assert.equal(other.conversationPending(next).draft, "An untouched parade draft");
+});
+
+test("a mirrored draft sent from the other window leaves the terminal editor", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });
+  context.after(() => other.close());
+  const shown = text => waitFor(() => stripVTControlCharacters(f.terminal.output).includes(text), 3_000);
+  await f.launch();
+  const next = other.rotateSession("local:main", "user_new").session_id;
+  other.conversationPending(next, { draft: "A harbor song at dusk" });
+  await shown("A harbor song at dusk");
+  other.conversationPending(next, { draft: "" });
+  const sent = other.beginConversationEntry(next, "A harbor song at dusk");
+  other.finishConversationEntry(next, sent, { text: "Here is a harbor song.", status: "completed" });
+  await shown("Here is a harbor song.");
+  f.terminal.send("\r");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual(f.runtime.prompts, []);
+  assert.equal(other.readConversationEntries(next).length, 1);
+});
+
+test("a local command cannot hide a fast outside reply and Enter waits for a writer before the next poll", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath, processId: process.ppid });
+  context.after(() => other.close());
+  await f.launch();
+  const id = f.application.ensureMemorySession().session_id;
+  const first = other.beginConversationEntry(id, "A fictional piece with celesta");
+  other.finishConversationEntry(id, first, { text: "The celesta comes in first.", status: "completed" });
+  await f.submit("/theme charcoal", "Charcoal theme");
+  await waitFor(() => stripVTControlCharacters(f.terminal.output).includes("The celesta comes in first."), 3_000);
+
+  const second = other.beginConversationEntry(id, "A second piece with a violin");
+  f.terminal.send("Then something quieter."); f.terminal.send("\r");
+  await f.outputIncludes("answering in another window");
+  assert.deepEqual(f.runtime.prompts, []);
+  other.finishConversationEntry(id, second, { text: "The violin plays softly.", status: "completed" });
+  await waitFor(() => other.readConversationEntries(id).length === 3, 3_000);
+  assert.deepEqual(f.runtime.prompts.map(prompt => [prompt.sessionId, prompt.text]), [[id, "Then something quieter."]]);
+});
+
 test("a model saved in the App gives the terminal's agent that model, and the same one again changes nothing", async () => {
   const terminal = new FakeTerminal(); const signalTarget = new EventEmitter(); const prompts = [];
   let saved = null; let rebuilds = 0; let unwatched = false;
@@ -2872,4 +3089,406 @@ test("a model asked for in words takes over after the reply, before a message qu
   assert.deepEqual(rebuilt, { provider: "deepseek", model: "deepseek-v4-pro" });
   terminal.send("/quit"); terminal.send("\r");
   await running;
+});
+
+test("playlist file export uses the open copy or a cancellable picker and keeps the destination intact", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [], { configured: false });
+  const { application, terminal } = fixture;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  const late = library.saveFolder({ name: "Late room" });
+  library.savePlaylist({ name: "Staples" });
+  const copy = library.savePlaylist({ name: "Staples", folderId: late.id,
+    entries: [{ title: "Midnight Lines", artist: "Mara Vale", album: "Passages" }] });
+  const destination = path.resolve("Fictional  O'Brien");
+  const written = path.join(destination, "Moondog - Sleeve [1]");
+  // Keep the receipt path on one terminal row regardless of the checkout location.
+  terminal.columns = Math.max(terminal.columns, written.length + 12);
+  const calls = [];
+  application.exportLibraryFiles = async (request, { signal }) => {
+    assert.ok(signal instanceof AbortSignal);
+    calls.push(request);
+    return { directory: written, entries: 4, catalogLinked: 1, madeCopied: 1, missingAudio: 1, unlinkedSongs: 1 };
+  };
+  await fixture.launch();
+  await fixture.submit("/library export-files", "Use /library export-files");
+  await fixture.submit("/library export-files Fictional  O'Brien", "Choose a playlist to export");
+  await fixture.outputIncludes("Late room");
+  terminal.send("\x1b");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(calls, []);
+
+  await fixture.submit("/library playlists Staples", "Browse playlists");
+  await fixture.submit("Late room", "Ask about this music");
+  await fixture.submit(`/library export-files "Fictional  O'Brien"`, "Exported Staples.");
+  await fixture.outputIncludes(written);
+  await fixture.outputIncludes("Entries 4 · songs with links 1 · made tracks with audio 1");
+  await fixture.outputIncludes("Missing audio 1 · songs without links 1");
+  assert.deepEqual(calls, [{ playlistId: copy.id, directory: destination, savedName: "Saved" }]);
+
+  await fixture.submit("/library albums Passages", "Browse albums");
+  await fixture.submit("Mara Vale", "Ask about this music");
+  await fixture.submit("/library export-files Fictional  O'Brien", "Choose a playlist to export");
+  await fixture.submit("Saved", "Exported Saved.");
+  assert.deepEqual(calls.at(-1), { playlistId: "saved", directory: destination, savedName: "Saved" });
+  await fixture.submit("/library playlists Saved", "Browse playlists");
+  await fixture.submit("Saved", "Ask about this music");
+  let aborted = false;
+  application.exportLibraryFiles = (request, { signal }) => new Promise((resolve, reject) => {
+    assert.equal(request.playlistId, "saved");
+    signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); }, { once: true });
+  });
+  await fixture.submit("/library export-files Fictional  O'Brien", "Writing playlist files…");
+  terminal.send("\x03");
+  await fixture.outputIncludes("Cancelled.");
+  assert.equal(aborted, true);
+  assert.deepEqual(fixture.runtime.prompts, []);
+});
+
+test("the first playlist import tells the terminal listener when only the available songs came in", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [], { configured: false });
+  fixture.application.libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  let html;
+  context.mock.method(globalThis, "fetch", async (link) => {
+    assert.equal(link, applePlaylistUrl);
+    return new Response(html);
+  });
+  await fixture.launch();
+  for (const [read, total, continued, receipt] of [
+    [300, 300, true, "Partial playlist · 300 songs available."],
+    [2, 5, true, "2 of 5 songs came in."],
+    [2, 2, false, "2 songs came in."],
+  ]) {
+    html = countedPlaylistPage(read, total, continued);
+    await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, receipt);
+  }
+  assert.deepEqual(fixture.runtime.prompts, []);
+});
+
+test("a terminal listener confirms the complete Apple playlist before replacing the local song order", async (context) => {
+  const tracks = longCatalogTracks();
+  const calls = [];
+  const fixture = await createSavedConversationFixture(context, [], { configured: false,
+    async appleCatalogPlaylistReader({ id, storefront }, { signal }) {
+      calls.push([id, storefront, signal instanceof AbortSignal]);
+      return { id, storefront, tracks, total: tracks.length, complete: true };
+    },
+  });
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  fixture.application.libraryStore = library;
+  let html = countedPlaylistPage(2, 2, false);
+  context.mock.method(globalThis, "fetch", async (link) => {
+    assert.equal(link, applePlaylistUrl);
+    return new Response(html);
+  });
+  await fixture.launch();
+  await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, "2 songs came in.");
+  assert.deepEqual(calls, []);
+  const { id } = library.view().playlists.find(item => item.name === "Fixture");
+  const [one, two] = library.playlist(id).entries;
+  library.moveEntries(id, [two.id], one.id);
+  library.addEntries(id, [{ title: "Only in this copy", artist: "The Fixtures" }]);
+  const original = library.playlist(id).entries;
+  html = countedPlaylistPage(300, 300, true);
+  await fixture.submit("/library refresh Fixture", "Review playlist changes");
+  await fixture.outputIncludes("316 of 316 songs");
+  // The song the listener added here stays.
+  await fixture.outputIncludes("Add 314 · remove 0");
+  await fixture.outputIncludes("Existing songs will change order.");
+  assert.deepEqual(library.playlist(id).entries, original);
+  fixture.terminal.send("\x1b");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(library.playlist(id).entries, original);
+  await fixture.submit("/library refresh Fixture", "Review playlist changes");
+  fixture.terminal.send("\x1b[B");
+  fixture.terminal.send("\r");
+  await fixture.outputIncludes("Refreshed Fixture.");
+  assert.deepEqual(calls, [[applePlaylistId, "us", true], [applePlaylistId, "us", true]]);
+  const entries = library.playlist(id).entries;
+  assert.equal(entries[2].title, "Only in this copy");
+  assert.deepEqual(entries.filter(entry => entry.refs.apple_music_id).map(entry => entry.refs.apple_music_id), tracks.map(track => track.id));
+  assert.deepEqual(entries.slice(0, 2).map(entry => entry.id), [one.id, two.id]);
+  assert.notEqual(entries[299].id, entries[300].id);
+  await fixture.submit(`/library import ${applePlaylistUrl} no-taste`, "316 songs came in.");
+  const copy = library.view().playlists.find(item => item.name === "Fixture" && item.id !== id);
+  assert.deepEqual(library.playlist(copy.id).entries.map(row => row.refs.apple_music_id), tracks.map(track => track.id));
+  assert.deepEqual(fixture.runtime.prompts, []);
+});
+
+test("linked playlist refresh disambiguates a copy, reviews its scope, and applies only after confirmation", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [], { configured: false });
+  const { application, terminal } = fixture;
+  const copies = [{ id: "one", folderId: null }, { id: "two", folderId: "late" }].map((copy) =>
+    ({ ...copy, name: "Night drive", count: 3, linked: true, origin: "spotify" }));
+  application.libraryReady = () => true;
+  application.libraryView = () => ({ folders: [{ id: "late", name: "Late room", parentId: null }],
+    playlists: [...copies, { id: "local", name: "Local songs", linked: false }] });
+  const versions = [];
+  const applied = [];
+  let partial = false;
+  let detailsOnly = false;
+  application.previewPlaylistRefresh = async ({ playlistId }) => {
+    versions.push(playlistId);
+    return { token: `preview-${versions.length}`, playlist: { id: playlistId, name: "Night drive" }, provider: "spotify",
+      read: 2, total: partial ? null : 2, partial, added: detailsOnly ? 0 : 1, removed: partial || detailsOnly ? 0 : 1,
+      reordered: !partial && !detailsOnly, changed: true };
+  };
+  application.refreshPlaylistLink = ({ token }) => { applied.push(token); return { added: 1, removed: partial ? 0 : 1, reordered: !partial }; };
+  await fixture.launch();
+  await fixture.submit("/library refresh Local songs", "No linked playlist matches");
+  assert.deepEqual(versions, []);
+  await fixture.submit("/library refresh", "Choose a linked playlist");
+  await fixture.submit("Late room", "Review playlist changes");
+  await fixture.outputIncludes("Add 1 · remove 1");
+  await fixture.outputIncludes("Existing songs will change order.");
+  assert.deepEqual(versions, ["two"]);
+  terminal.send("\x1b");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(applied, []);
+
+  partial = true;
+  await fixture.submit("/library refresh Night drive", "Choose a linked playlist");
+  await fixture.submit("Late room", "Review playlist changes");
+  await fixture.outputIncludes("without a total.");
+  await fixture.outputIncludes("Only new songs will be added.");
+  await fixture.outputIncludes("Add 1 · remove 0");
+  terminal.send("\x1b[B");
+  terminal.send("\r");
+  await fixture.outputIncludes("Refreshed Night drive.");
+  assert.deepEqual(applied, ["preview-2"]);
+  partial = false;
+  detailsOnly = true;
+  await fixture.submit("/library refresh Night drive", "Choose a linked playlist");
+  await fixture.submit("Late room", "Review playlist changes");
+  await fixture.outputIncludes("Song details or playlist artwork will be updated.");
+  terminal.send("\r");
+  await fixture.outputIncludes("Cancelled.");
+  assert.deepEqual(applied, ["preview-2"]);
+});
+
+test("the native sources command pages without a model and rejects an invalid offset", async (context) => {
+  const terminal = new FakeTerminal(), offsets = [];
+  terminal.columns = 120;
+  terminal.rows = 72;
+  const application = {
+    ...fakeApplication(),
+    async runLocalCommand(command, _runtime, { offset }) {
+      assert.equal(command, "sources");
+      offsets.push(offset);
+      const items = [{ kind: "collection", sourceFormat: "apple-music-library", trackCount: offset ? 4 : 9 }];
+      return { source: {}, profile: {}, memory: {}, importSourceHistory: { total: 13, items, offset, nextOffset: offset ? null : 12 } };
+    },
+  };
+  const running = runMoondogTui({ application, runtime: fakeRuntime(), terminal, signalTarget: new EventEmitter() });
+  await waitForStart(terminal);
+  context.after(async () => { if (!terminal.stopCount) { terminal.send("/quit"); terminal.send("\r"); await running; } });
+  terminal.send("/sources"); terminal.send("\r");
+  await waitFor(() => terminal.output.includes("/sources 12"));
+  terminal.send("/sources 12"); terminal.send("\r");
+  await waitFor(() => stripVTControlCharacters(terminal.output).includes("Songs in library 4"));
+  terminal.send("/sources -1"); terminal.send("\r");
+  await waitFor(() => terminal.output.includes("nonnegative whole number"));
+  assert.deepEqual(offsets, [0, 12]);
+  terminal.send("/quit"); terminal.send("\r");
+  await running;
+});
+
+for (const [locale, heading, songs] of [["ko", "Import history", "Songs in library"], ["zh-Hant", "匯入紀錄", "資料庫歌曲數"]]) {
+  test(`import history follows the ${locale} screen language`, async () => {
+    const terminal = new FakeTerminal();
+    const items = [{ kind: "collection", sourceFormat: "apple-music-library", trackCount: 3 }];
+    const application = { ...fakeApplication(), locale,
+      async runLocalCommand() { return { source: {}, profile: {}, memory: {}, importSourceHistory: { total: 1, items, offset: 0, nextOffset: null } }; } };
+    const running = runMoondogTui({ application, runtime: fakeRuntime(), terminal, signalTarget: new EventEmitter() });
+    await waitForStart(terminal);
+    terminal.send("/sources"); terminal.send("\r");
+    await waitFor(() => stripVTControlCharacters(terminal.output).includes(`${songs} 3`));
+    assert.ok(stripVTControlCharacters(terminal.output).includes(heading));
+    terminal.send("/quit"); terminal.send("\r");
+    await running;
+  });
+}
+
+for (const [key, staleResult] of [["\x1b", "resolve"], ["\x03", "reject"]]) {
+  test(`local file input recovers immediately and ignores a retired ${staleResult} after ${key === "\x1b" ? "Esc" : "Ctrl+C"}`, async context => {
+    const first = Promise.withResolvers(); let count = 0, staleCloses = 0;
+    const fixture = await createGuidedImportFixture(context, { prepareImport(_, prepared) {
+      if (++count === 1) return first.promise;
+      return { ...prepared, preview: { ...prepared.preview, fileName: "B.zip" } };
+    } });
+    const { terminal, calls } = fixture;
+    await fixture.submit("/import /tmp/A.zip", "Reading the file");
+    const controls = calls.importOptions;
+    controls.onProgress({ stage: "files", count: 1, total: 3 });
+    await fixture.outputIncludes("ZIP files read · 1/3");
+    terminal.send(key); await fixture.outputIncludes("Stopped. Nothing imported.");
+    assert.equal(controls.signal.aborted, true);
+    terminal.send("\x15"); terminal.send("/tmp/B.zip"); terminal.send("\r");
+    await fixture.outputIncludes("B.zip");
+    await waitFor(() => fixture.screen().includes("Review this import"));
+    controls.onProgress({ stage: "files", count: 3, total: 3 });
+    if (staleResult === "resolve") first.resolve({ ...fixture.prepared, close() { staleCloses++; } });
+    else first.reject(new Error("retired file error"));
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.match(fixture.screen(), /Review this import/u);
+    assert.doesNotMatch(fixture.screen(), /retired file error|3\/3|A\.zip/u);
+    assert.equal(staleCloses, staleResult === "resolve" ? 1 : 0);
+    assert.equal(calls.commits, 0);
+    terminal.send("\r"); await fixture.outputIncludes("Your listening profile");
+    assert.deepEqual(calls.paths, ["/tmp/A.zip", "/tmp/B.zip"]);
+    assert.equal(calls.commits, 1);
+  });
+}
+
+test("terminal shutdown waits for a confirmed import and its handle to close", async context => {
+  const saving = Promise.withResolvers(), closing = Promise.withResolvers(); let returned = false, closes = 0;
+  const fixture = await createGuidedImportFixture(context, { commit: () => saving.promise,
+    prepareImport(_, prepared) { return { ...prepared, close() { closes++; return closing.promise; } }; } });
+  try {
+    await fixture.submit("/import /tmp/B.zip", "Review this import");
+    fixture.terminal.send("\r"); await waitFor(() => fixture.calls.commits === 1);
+    fixture.signalTarget.emit("SIGTERM");
+    const stopped = fixture.running.then(() => { returned = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([closes, returned], [0, false]);
+    saving.resolve({ inserted_events: 1 }); await waitFor(() => closes === 1);
+    assert.equal(returned, false);
+    closing.resolve(); await stopped;
+  } finally { saving.resolve({ inserted_events: 1 }); closing.resolve(); }
+});
+
+test("a Library draft survives terminal restart with the exact sleeve picked on either client", async context => {
+  const fixture = await createSavedConversationFixture(context);
+  const { application, runtime, terminal } = fixture;
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  application.libraryStore = library;
+  library.savePlaylist({ name: "Staples", entries: [{ title: "Tin Roof", artist: "The Echo Index" }] });
+  const folder = library.saveFolder({ name: "Late room" });
+  const { id } = library.savePlaylist({ name: "Staples", folderId: folder.id, entries: [{ title: "Midnight Lines", artist: "Mara Vale" }] });
+  const calls = [];
+  runtime.prompt = async (text, { libraryRef, onTextDelta }) => {
+    calls.push({ text, libraryRef });
+    application.beginConversationEntry(text, libraryRef);
+    application.finishConversationEntry({ status: "completed", text: "Fixture response." });
+    onTextDelta("Fixture response.");
+    return { status: "completed", text: "Fixture response." };
+  };
+  await fixture.launch();
+  const session = application.ensureMemorySession().session_id;
+  await fixture.submit("/library playlists Staples", "Browse playlists");
+  await fixture.submit("Late room", "Ask about this music");
+  terminal.send("What connects these tracks?");
+  await fixture.outputIncludes("What connects these tracks?");
+  await fixture.stop();
+  const location = { ref: id, label: "Staples" };
+  const draft = "@Staples\nWhat connects these tracks?";
+  assert.deepEqual(application.conversationPending(), { draft, queued: [], libraryLocation: location });
+  await fixture.launch();
+  await fixture.submit(`/resume ${session}`, "Back in:");
+  await fixture.submit("", "Fixture response.");
+  assert.deepEqual(calls, [{ text: draft, libraryRef: id }]);
+  terminal.send("Try one more");
+  await fixture.outputIncludes("Try one more");
+  await fixture.stop();
+  assert.deepEqual(application.conversationPending(), { draft: "@Staples\nTry one more", queued: [], libraryLocation: location });
+});
+
+test("a first offline question stays in Up recall after the listener clears the editor", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  await f.launch();
+  await f.submit("Something for a rainy walk", "Your request is still here");
+  f.terminal.send("\x15");
+  f.terminal.output = "";
+  f.terminal.send("\x1b[A");
+  await f.outputIncludes("Something for a rainy walk");
+});
+
+test("a first offline request stays editable through model setup, a new conversation and a full restart", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  const { application, memoryStore, runtime, terminal } = f;
+  const words = "What should I play on the train home?\nKeep the chorus quiet.";
+  async function command(name, expected) {
+    terminal.output = "";
+    terminal.send("\x10"); await f.outputIncludes("Commands");
+    terminal.send(`/${name}`); await f.outputIncludes(`/${name}`);
+    terminal.output = ""; terminal.send("\r"); await f.outputIncludes(expected);
+  }
+  await f.launch();
+  const id = application.ensureMemorySession().session_id;
+  await f.submit(`\x1b[200~${words}\x1b[201~`, "Your request is still here");
+  assert.deepEqual(application.conversationPending(), { draft: words, queued: [] });
+  terminal.send("\r");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(application.conversationPending(), { draft: words, queued: [] });
+  assert.deepEqual(application.conversationEntries(), []);
+  await command("model", "Choose a model provider");
+  terminal.send("\x1b"); await f.outputIncludes("Model unchanged.");
+  assert.equal(application.conversationPending().draft, words);
+  await command("new", "A fresh start.");
+  assert.notEqual(application.ensureMemorySession().session_id, id);
+  await f.submit("/resume", "Pick up where you left off");
+  terminal.send("train home"); terminal.send("\r"); await f.outputIncludes("Back in:");
+  assert.equal(application.ensureMemorySession().session_id, id);
+  assert.deepEqual(application.conversationPending(), { draft: words, queued: [] });
+  await f.stop();
+  assert.deepEqual(memoryStore.conversationPending(id), { draft: words, queued: [] });
+  assert.equal(runtime.prompts.length, 0);
+  runtime.publicStatus = () => ({ state: "configured", provider: "faux", model: "faux-1" });
+  await f.launch(); await f.submit(`/resume ${id}`, "Back in:");
+  await f.submit(" Some piano, please.", "Fixture response:");
+  assert.deepEqual(runtime.prompts.map(call => call.text), [words + " Some piano, please."]);
+  assert.deepEqual(application.conversationPending(), { draft: "", queued: [] });
+  assert.equal(application.conversationEntries().length, 1);
+});
+
+test("quitting saves the terminal's edited draft over the saved one and keeps the queue", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath });
+  context.after(() => other.close());
+  await f.launch();
+  const id = f.application.ensureMemorySession().session_id;
+  const local = "A cello duet for the evening train.";
+  const queued = ["Keep this later request paused."];
+  other.conversationPending(id, { draft: "Soft horns for a harbor crossing.", queued });
+  f.terminal.send(local);
+  f.terminal.send("\x03");
+  await waitFor(() => f.terminal.stopCount === 1);
+  assert.deepEqual(other.conversationPending(id), { draft: local, queued });
+});
+
+test("leaving with an untouched editor keeps another window's Library draft and queue", async context => {
+  const f = await createSavedConversationFixture(context);
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath });
+  context.after(() => other.close());
+  await f.launch();
+  const id = f.application.ensureMemorySession().session_id;
+  const libraryLocation = { ref: "8a88d425-72ae-41b0-aaef-432d959847aa", label: "Harbor" };
+  const remote = { draft: "@Harbor\nWhich song comes next?", libraryLocation, queued: ["Unplayed request"] };
+  other.conversationPending(id, remote);
+  f.terminal.send("\x10"); await f.outputIncludes("Commands");
+  f.terminal.send("/new"); f.terminal.send("\r");
+  await f.outputIncludes("A fresh start.");
+  assert.notEqual(f.application.ensureMemorySession().session_id, id);
+  assert.deepEqual(other.conversationPending(id), remote);
+  await f.submit(`/resume ${id}`, "Back in:");
+  assert.deepEqual(f.application.conversationPending(), remote);
+  assert.deepEqual(f.runtime.prompts, []);
+});
+
+test("saving or closing an offline terminal keeps another client's queue and the last edited draft", async context => {
+  const f = await createSavedConversationFixture(context, [], { configured: false });
+  const other = await openLocalMemoryStore({ databasePath: f.databasePath });
+  context.after(() => other.close());
+  await f.launch();
+  const id = f.application.ensureMemorySession().session_id;
+  const words = "Play something quiet.", queued = ["A later request from the window"];
+  await f.submit(words, "Your request is still here");
+  other.conversationPending(id, { draft: words, queued });
+  f.terminal.send(" For the train."); f.terminal.send("\r");
+  await waitFor(() => other.conversationPending(id).draft === words + " For the train.");
+  assert.deepEqual(other.conversationPending(id).queued, queued);
+  other.conversationPending(id, { draft: "Words from the window" });
+  f.terminal.send(" A later terminal edit."); await f.outputIncludes("later terminal edit");
+  await f.stop();
+  assert.deepEqual(other.conversationPending(id), { draft: words + " For the train. A later terminal edit.", queued });
 });

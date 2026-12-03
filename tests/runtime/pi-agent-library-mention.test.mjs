@@ -40,3 +40,48 @@ test("a playlist named with @ reaches the model as it stands, and the model can 
   await runtime.prompt("hello");
   assert.doesNotMatch(seen[2], /Playlist "Rain"/u);
 });
+
+test("a Library message grounds the model in the exact album across an agent restart", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  libraryStore.savePlaylist({ name: "Evening", entries: [
+    { kind: "song", title: "First Light", artist_credit: "Luna Vale", album: "Evening" },
+    { kind: "song", title: "Last Train", artist_credit: "Mara Hale", album: "Evening" },
+  ] });
+  const album = libraryStore.collection().albums.find((item) => item.artist === "Mara Hale");
+  const app = new MoondogApplication({ importsRoot: "/private/moondog-synthetic-missing-source", libraryStore });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const agent = () => new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const seen = [];
+  const answer = (context) => {
+    seen.push(getCurrentSystemMessage(context.messages)?.sections?.session ?? "");
+    return fauxAssistantMessage([fauxText("Last Train.")]);
+  };
+  faux.setResponses([answer, answer]);
+  await agent().prompt("@Evening · Mara Hale\nWhich song is on this record?", { libraryRef: album.id });
+  await agent().prompt("Which one was that?");
+  assert.equal(seen.length, 2);
+  for (const note of seen) {
+    assert.match(note, /Read-only album "Evening" by "Mara Hale"/u);
+    assert.match(note, /1\. Last Train - Mara Hale/u);
+    assert.doesNotMatch(note, /First Light|Playlist "Evening"/u);
+  }
+
+  const pages = [];
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "albums", query: "evening" })]),
+    (context) => {
+      pages.push(context.messages.findLast((message) => message.role === "toolResult").details);
+      return fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "artists", query: "hále" })]);
+    },
+    (context) => {
+      pages.push(context.messages.findLast((message) => message.role === "toolResult").details);
+      return fauxAssistantMessage([fauxText("Two albums share the title.")]);
+    },
+  ]);
+  await agent().prompt("Find these albums and the artist in my library.");
+  assert.deepEqual(pages[0].albums.map((item) => item.artist).sort(), ["Luna Vale", "Mara Hale"]);
+  assert.deepEqual(pages[1].artists.map((item) => item.name), ["Mara Hale"]);
+});

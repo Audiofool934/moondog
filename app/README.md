@@ -66,6 +66,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Conversations on the left are the terminal's conversations, in both directions: one started here shows up in `/resume`, and the other way round.
   While the window shows, a conversation or folder saved in the terminal appears within about two seconds; the core asks SQLite whether another process wrote to the memory store, so nothing is sent when nothing changed.
   The window and the terminal show the same conversation: the one either opened last, with `/new`, `/resume`, `/branch`, Branch, the sidebar or a launch.
+  If you are typing in the terminal when the window switches, your message goes to the conversation where you started it.
+  Each conversation keeps its unsent draft, and the last save wins: a draft saved in the terminal shows here unless you have typed here since.
+  If another client switches chats just as you press Send, the message goes back as the draft of its original conversation, to edit or send from there.
   An edit made in either, with Edit here or `/rewind` there, shows in the other.
   A branch carries its place in the conversation's lineage until it is renamed, "Late night #2"; the number stays in sight when the title is cut short.
   A message sent in the terminal appears here, and its reply grows here as it is written; the other way round too.
@@ -90,7 +93,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
   The name stays in your words, and Moondog reads what it holds as it stands now, for each reply in that conversation, and can rename a playlist, take songs out or reorder it when you ask.
   In a sent message, a playlist's name opens it.
-- Writing from an open playlist starts a new conversation about it.
+- Writing from the Library continues the conversation you already have open.
+  The first line of the message names what you were looking at.
+  Click it to return to that playlist, album, artist, folder, search or Library overview.
 - A message sent while Moondog answers waits above the composer and goes when the reply ends, the first one first, as in the terminal's queue; up to 30 wait in a conversation.
   The reply goes on: Enter never stops it. Stopping a reply lets the next waiting message go; after a reply that failed, the rest wait until the next reply that ends.
   Up in an empty composer takes the last waiting message back to be changed, a click on one takes that one back, and the mark at its right, shown under the pointer, drops it.
@@ -150,7 +155,10 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The menu's list is `models.json`, each conversation's own model is `conversation-models.json`, and endpoints are `endpoints.json` (mode 600, with their keys), beside `settings.json`, so older Moondogs that read `settings.json` by a fixed shape keep working.
   OpenAI keeps a ChatGPT sign-in or an API key in `auth.json`; Moondog 0.2.0-beta.7 and older can't read a ChatGPT sign-in there.
   A model or a sign-in saved in an open terminal reaches the window within a few seconds, and the other way round; a reply that is running keeps its model until it ends.
-- Import: choose a Spotify, Apple Music, YouTube Music, ListenBrainz or Last.fm export, read recent Spotify listening, read a Last.fm account (the window asks for your own API key only if Last.fm refuses Moondog's), or drop a file anywhere on the window.
+- Choose a music export in Settings or drop it anywhere on the window.
+  Moondog reads Spotify history ZIPs, Apple Music library XML, YouTube Music Takeout files (ZIP, CSV or JSON) and saved ListenBrainz JSON.
+  You can also read recent Spotify listening or enter your Last.fm username.
+  The window asks for your own Last.fm API key only if Last.fm refuses Moondog's.
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` turns the room from one to the other, and the window opens on the face you left; with reduced motion the room fades instead of turning.
@@ -161,8 +169,16 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The search field finds playlists, albums, artists and songs at once; a click on a song's sleeve, a double-click or Enter plays it from the results.
   A playlist, an album or an artist opens one level down, as wide as the face, with a back arrow and Escape to go up; the face comes back where you left it.
   Its rows show each song's album when there is room, a play mark on the number under the pointer, and moving bars on the song that plays; an album names its artist, and the name opens that artist.
+  Open a song's menu and choose **Add to Up next** to put it after the songs already queued.
+  This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
+  The current song keeps its position, including when paused.
   Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
-  Sending a message from the library turns the room to the conversation.
+  On a mixed playlist, choose **Play mix with Apple Music** to hear the catalog recordings and local tracks in Library order while keeping your usual service selected.
+  The window uses full Apple Music songs when available and previews where supported.
+  Selecting a made track directly plays its retained audio even when Spotify or NetEase is selected.
+  A short action confirmation appears above the composer while you browse.
+  Click the confirmation to open the exchange.
+  A longer reply or a question answered in words opens the conversation as it arrives.
 - The library is also the sidebar's second view: Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
   Its `+` makes a playlist or a folder, or imports a playlist from a Spotify, Apple Music, NetEase Music or QQ Music link; the window shows what it read and asks before it keeps the copy, and whether it should shape your taste.
   The sidebar's tabs switch only the sidebar; a click on a playlist turns the room to the library and opens it there, and its `⋯` button or a right-click opens its menu.
@@ -178,13 +194,22 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Beside it, the liner notes follow the turn under the needle: its plays, the song of the year as `/taste` picks it, and who moved across the range, each with a dot a turn. Rising, fading and returning are read within the range only, and a range under two years says only more or less lately, since a season can look like a change.
   A name lights that artist's plays across the whole record, and a finding in the reading that names an artist does the same. Moondog's picks shows the plays Moondog started as hollow dots, apart from your own.
   The core counts the plays a local day at a time from the listening history (`listeningDays`), with the plays Moondog started kept apart as everywhere else; only counts and artist names reach the window.
-  Under it, the saved reading a model wrote with `/profile build`, its summary and its findings, each marked measured, interpretation or your choice; until there is one, it says so.
-  The taste view lists every artist and track the profile rests on, filtered by All, Artists, Tracks and Your choices.
+  Under the record, choose **Build reading** to send a summary of the imported evidence to your configured model.
+  Taste shows progress while the model writes and checks the reading.
+  You can stop the build and continue it later.
+  The desktop and terminal share the saved summary and findings, each marked measured, interpretation or your choice.
+  The Taste search finds songs by title and artist across all pages, including songs from an imported Apple library with no play counts.
+  Use All, Artists, Tracks or Your choices to narrow the results.
+  Opening Taste from the View menu or with `/taste` focuses search when there are songs or artists to browse.
+  Returning to the conversation restores your previous sidebar layout.
   A click or Enter there unfolds one row at a time, opens the page if it was closed, and lights that artist across the record: where it comes from, Why it's here (the evidence and what it can't tell), I like this, Keep it out and Undo my choice, saved as `/profile correct` saves them, and for a track, Find more like this, which starts a request in the composer.
   The page asks the core again when it opens and after an import, a choice or a reply. Esc, a message sent or another conversation brings the conversation back; Up and Down move between rows.
 - Apple Music plays whole songs where it can and 30-second previews where it can't.
+  Stop also cancels Apple Music songs that Moondog is still looking up for playback in another conversation in the same window.
   Whole songs come from a small helper beside the app's executable (`native/music.swift`) that plays the Apple Music catalog through MusicKit, so they need an Apple Music subscription and the listener's permission, which Settings › Playback asks for once.
   Until the helper can play, the window plays previews in itself, with media keys and the system's Now Playing.
+  If a song falls back to a preview, the host reports the format that actually started.
+  A song still loading stays unconfirmed, and later songs stay in Up next.
 - NetEase Music (网易云音乐) plays through NetEase's own command line tool, for listeners in mainland China.
   Settings › Playback always lists it; until `npm install -g @music163/ncm-cli`, `brew install mpv` and `ncm-cli login` are done, its row says what is missing and unfolds the setup, whose Check again says why a check still fails.
   ncm-cli keeps its own key and sign-in, and Moondog never reads them.
@@ -402,7 +427,6 @@ Extract test copies into a folder whose name ends in `.noindex`, so Spotlight do
 
 ## Not yet
 
-- A saved reading is built in the terminal (`/profile build`); the window shows it once it exists.
 - The terminal plays Apple Music previews; only the macOS window plays whole songs.
 - Builds from before the updater have none: install the first build with it by hand, as before.
 - Mac builds target Apple silicon; Windows and Linux builds target x64.

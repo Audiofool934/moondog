@@ -253,6 +253,7 @@ export async function runProfileCommand({
       const corrections = store.listListenerCorrections({
         subjectId,
         includeInactive: options.includeInactive,
+        limit: null,
       });
       value = {
         subject_id: subjectId,

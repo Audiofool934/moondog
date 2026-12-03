@@ -82,6 +82,8 @@ The product should feel useful before a model or music-service connection is req
   The remaining known gap was a fading older interest; the dossier now gives each artist its yearly plays and a trajectory label such as fading or returning.
   On 2026-10-25, a fresh DeepSeek Flash build on one fictional ten-year listener named the faded former favourite, the returning and rising artists, and the one-year burst, with no invented preferences.
   One fictional listener and one model is not proof of stable quality.
+  The first build now uses the duration coverage of each listening window when it ranks artists.
+  A mixed-source fixture checks that scrobbles with unknown skip status stay unknown and that an artist represented by several saves still appears as collection evidence.
 
 ### Daily use
 
@@ -97,7 +99,10 @@ The product should feel useful before a model or music-service connection is req
   The center stays the listener's: entries keep what names a song, not one platform's id, so a playlist outlives any one service.
 - [x] Import a playlist link (Spotify, Apple Music, NetEase Music, QQ Music) into the library as a copy that keeps its link, and let it shape the listener's taste: a playlist they made does by default, any other one only when they say so.
   Playlists are the most direct way for a listener to tell Moondog their taste without exporting their listening data, so this stays a focus.
-- [ ] Read a long Apple Music playlist past the songs its public page lists, through MusicKit in the window, and the same in the terminal.
+- [x] Read past the public page of a long Apple Music playlist in the macOS window and terminal.
+  The signed Mac helper reads the public catalog in the link's storefront.
+  A terminal without a compatible desktop installation uses the public page.
+  A partial refresh keeps existing songs and their order.
 - [x] Export a library playlist to Spotify as a copy, and let a later export bring that same copy up to date.
   Spotify can show the copy as a public playlist, and its Web API cannot make one private; Moondog says so and never calls the copy private.
   A playlist is made and arranged in the library; a music service reads one in, plays it, or takes a copy of it, and is never where it lives.
@@ -106,10 +111,17 @@ The product should feel useful before a model or music-service connection is req
   The path that wrote a plan straight to Spotify is gone.
   The Spotify playlist tools that stay are for what already lives in the listener's Spotify account: read, exact edits, and removal.
   Saved and Spotify's Liked Songs stay separate.
-- [ ] Bring an imported playlist up to date from its link.
-- [ ] Export a playlist to the Music app, or as an open file (M3U and JSON with the made tracks' audio).
+- [x] Bring an imported playlist up to date from its link in the desktop Library or with `/library refresh`.
+  The listener previews the change, and a partial read can only add songs.
+- [x] Export a playlist as open files in the desktop Library and terminal.
+  Each export includes a UTF-8 M3U8, ordered JSON, and available WAV files for tracks made in Moondog.
+- [ ] Export a playlist directly to the Music app.
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
-- [ ] Let a conversation opened from a playlist know which playlist it is about.
+  The desktop playlist menu and `/library play-mix` can play the mix once using Apple's catalog and local audio.
+  A made row also plays directly from the desktop Library with either service selected.
+  Spotify restricts app-controlled segues between its recordings and other audio. [Spotify Developer Policy](https://developer.spotify.com/policy)
+  The NetEase CLI's stopped state does not say whether playback ended or the listener stopped it.
+- [x] Ground a message from an open playlist in that playlist and keep it in the listener's current conversation.
 
 ### Window layout
 
@@ -137,34 +149,37 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The sidebar's tabs keep switching only the sidebar.
   The window opens on the face the listener left.
   With reduced motion the room fades instead of turning.
-- [ ] Make the library face work without typing: a top level of Saved, folders, playlists and made tracks; albums and artists from what the library holds; search, play, queue and keep.
-  The playlist view the room shows today becomes one level inside it.
-  Done except queue: the top level, albums, artists, search, play and keep work; adding a song to Up next from the library is still to come.
+- [x] Browse Saved, folders, playlists, made tracks, albums and artists from the Library.
+  The search field finds sleeves and songs, and each song's menu offers playback and Library actions.
+  The song menu adds one row to the supported player's queue after the songs already waiting.
   The sidebar's library tab stays for now, and a playlist clicked there flips the room and opens it.
-- [ ] Let the listener write from the library face into the current conversation, the one the conversation face shows.
-  Each message names what the listener was looking at, as `@name` does.
-  This replaces starting a new conversation when the listener writes from an open playlist; New Conversation still starts one.
-- [ ] Keep the listener on the library when a turn only acts (play, queue, sort, make or edit a playlist), with a short host line above the composer.
-  Flip to the conversation when the reply grows into a real answer.
-  The reply decides, not a guess at send time.
-- [ ] Give the terminal the same core: library queries by album and artist, and the context of what the listener is looking at, so `/library` can grow to match.
-  The terminal needs no flip of its own.
+- [x] Write from the library face into the current conversation.
+  The message names the open playlist, folder, album, artist, search, made tracks or Library overview.
+  Its reference still opens the same place after a restart.
+- [x] Keep a short action confirmation above the Library composer.
+  An explanation opens the conversation as it grows, and the listener can open a confirmation to see the full exchange.
+- [x] Browse albums, artists and playlists in the terminal with the same Library queries and conversation references as the desktop.
+  The selected name appears above the input.
+  `/library close` leaves that selection.
 
 Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis and a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
 
 ### First-run journey
 
-- [ ] Write a short newcomer journey for the terminal room: install, open, import fictional history, read the profile, make one correction.
+- [x] Follow the [newcomer journey](TERMINAL_GUIDE.md#your-first-listening-session) to install the terminal, import a fictional history, read the profile and make one correction.
 - [ ] Run at least three clean-install sessions with people who did not build Moondog, and record the first hesitation, the first success, and every misleading privacy or capability assumption.
 - [ ] Turn every repeated failure from those sessions into a product fix or a documented boundary.
 
 ## Next
 
 - [ ] Judge a build on the owner's real archive, and fresh fictional builds with more than one model, with the per-artist trajectory now in the profile dossier.
-- [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: the moment as a card, service rule packs, outcome signals, an open descriptor layer, and a taste eval.
+- [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: playback evaluations, outcome signals, an open descriptor layer, and a taste eval.
 - [ ] Add a type boundary at the profile edge, for listening measures, evidence rows, and tool results that reach the agent runtime, without a repository-wide TypeScript migration.
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
-- [ ] Show what each import changed: the dates it covers, when it arrived, and which plays were new, duplicate, or richer replacements.
+- [x] Keep listening archive receipts available after restart, with listening dates, save dates, added plays, duplicates and richer replacements.
+  Open **Import history** in Taste or run `/sources` to see the receipts and saved collection snapshots.
+- [x] Compare incoming archives with saved history before confirmation, including richer replacements, duplicate records and newly covered UTC dates.
+  Large histories show the overlap Moondog could verify.
   The [import experience](IMPORT_EXPERIENCE.md) describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.

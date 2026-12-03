@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { profileDigest } from "./listener-profile-build.mjs";
 
 const isAbort = (error) => error?.name === "AbortError" || error?.code === "ABORT_ERR";
+const abandonedBefore = () => new Date(Date.now() - 24 * 3_600_000).toISOString();
 
 // listener_profile_partitions holds page findings from builds before
 // listener-synthesis/4. New builds no longer write it; it stays so existing
@@ -53,8 +54,23 @@ export class ListenerProfileStore {
       FROM listener_profile_builds WHERE subject_id = ?`).get(this.subjectId)?.attempted_at ?? null;
   }
 
+  /** A stopped rebuild of the current reading. A newer attempt supersedes an older draft. */
+  interruptedRebuild(inputDigest, parentRevisionId) {
+    const row = this.database.prepare(`SELECT state, record_json FROM listener_profile_builds
+      WHERE subject_id = ? AND input_digest = ? AND json_extract(record_json, '$.parent_revision_id') = ?
+      ORDER BY rowid DESC LIMIT 1`).get(this.subjectId, inputDigest, parentRevisionId);
+    if (!row) return null;
+    const build = JSON.parse(row.record_json);
+    const attemptedAt = build.attempted_at ?? build.started_at;
+    if (row.state !== "interrupted" && !(row.state === "building" && attemptedAt < abandonedBefore())) return null;
+    // Older builds kept the time of the error. New ones identify its attempt even on the same clock tick.
+    const failed = row.state === "interrupted" && build.failure && (build.failed_lease
+      ? build.failed_lease === build.lease_token : build.failure.at >= attemptedAt);
+    return { build_id: build.build_id, model: build.model, ...(failed ? { failure: build.failure } : {}) };
+  }
+
   /** Resume an unfinished build for the same input and model, or start a new one. */
-  begin(input, model, { force = false } = {}) {
+  begin(input, model, { force = false, resumeBuildId } = {}) {
     const modelKey = profileDigest(model);
     this.database.exec("BEGIN IMMEDIATE");
     try {
@@ -66,6 +82,12 @@ export class ListenerProfileStore {
       const saved = existing ? JSON.parse(existing.record_json) : null;
       // A checkpoint written against an older current reading cannot replace the newer one.
       const resumable = saved?.parent_revision_id === parent ? saved : null;
+      // A second client may have resumed, replaced or published the draft while the model connected.
+      if (resumeBuildId && (resumable?.build_id !== resumeBuildId ||
+          this.interruptedRebuild(input.input_digest, parent)?.build_id !== resumeBuildId)) {
+        this.database.exec("COMMIT");
+        return null;
+      }
       const build = resumable ?? {
         build_id: randomUUID(), input_digest: input.input_digest, model,
         parent_revision_id: parent, started_at: new Date().toISOString(),
@@ -112,7 +134,7 @@ export class ListenerProfileStore {
       message: String(error.message ?? error).split("\n\n")[0].slice(0, 300),
     } : null;
     this.database.prepare(`UPDATE listener_profile_builds SET state = 'interrupted',
-      record_json = CASE WHEN ? IS NULL THEN record_json ELSE json_set(record_json, '$.failure', json(?)) END
+      record_json = CASE WHEN ? IS NULL THEN record_json ELSE json_set(record_json, '$.failure', json(?), '$.failed_lease', lease_token) END
       WHERE subject_id = ? AND build_id = ? AND lease_token = ? AND state = 'building'`)
       .run(failure && JSON.stringify(failure), failure && JSON.stringify(failure), this.subjectId, build.build_id, build.lease_token);
   }
@@ -131,11 +153,10 @@ export class ListenerProfileStore {
   // A build whose process ended without a word (a quit, a crash) keeps its lease forever; a day later
   // nothing holds it, so it reads as interrupted.
   #releaseAbandoned() {
-    const before = new Date(Date.now() - 24 * 3_600_000).toISOString();
     this.database.prepare(`UPDATE listener_profile_builds SET state = 'interrupted'
       WHERE subject_id = ? AND state = 'building'
         AND COALESCE(json_extract(record_json, '$.attempted_at'), json_extract(record_json, '$.started_at')) < ?`)
-      .run(this.subjectId, before);
+      .run(this.subjectId, abandonedBefore());
   }
 
   complete(build, profile, assertCurrentInput = () => {}) {

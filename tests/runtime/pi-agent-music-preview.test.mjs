@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,7 +7,10 @@ import test from "node:test";
 
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
+import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
+import { createPreviews } from "../../app/renderer/previews.mjs";
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createSyntheticDomainServices } from "../../src/core/synthetic-domain-services.mjs";
 import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
@@ -30,14 +34,15 @@ function song(trackId, trackName, previewUrl) {
   };
 }
 
-function scorpionsCatalog() {
+function scorpionsCatalog(albumLink = true) {
   const json = (results) => new Response(JSON.stringify({ results }), { headers: { "content-type": "application/json" } });
   const fetchImpl = async (input) => {
     const url = new URL(input);
     if (url.searchParams.get("entity") === "album") {
       return json([
         { wrapperType: "collection", collectionId: 11, collectionName: "Crazy World (Live)", artistName: "Scorpions", collectionViewUrl: "https://music.apple.com/us/album/11" },
-        { wrapperType: "collection", collectionId: 10, collectionName: "Crazy World", artistName: "Scorpions", collectionViewUrl: "https://music.apple.com/us/album/10", artworkUrl100: "https://is1-ssl.mzstatic.com/image/cover/100x100bb.jpg" },
+        { wrapperType: "collection", collectionId: 10, collectionName: "Crazy World", artistName: "Scorpions",
+          ...(albumLink ? { collectionViewUrl: "https://music.apple.com/us/album/10" } : {}), artworkUrl100: "https://is1-ssl.mzstatic.com/image/cover/100x100bb.jpg" },
       ]);
     }
     if (url.pathname === "/lookup") {
@@ -76,7 +81,305 @@ function runtimeFor(app) {
   return { faux, runtime: new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" }) };
 }
 
+test("named Apple playback and saved Library rows keep the selected symbols and full artist credit", async t => {
+  const artist = "North Relay";
+  const duet = "Nila Vale & Briar Key";
+  const row = (id, title, credit) => ({
+    ...song(id, title, `https://audio-ssl.itunes.apple.com/itunes-assets/${id}.m4a`),
+    artistName: credit, trackViewUrl: `https://music.apple.com/us/song/${id}`, trackNumber: 1,
+  });
+  const tracks = [row(101, "+", artist), row(102, "÷", artist), row(40, "Night Ferry", "Nila Vale & !!!"), row(41, "Night Ferry", "Nila Vale"), row(42, "Night Ferry", duet),
+    row(51, "North Point", "???"), row(52, "North Point", "!!!"), row(61, "Spring", "The Lanterns"), row(62, "Spring", "The Lanterns and the Sea")];
+  const albums = ["+", "÷"].map((title, i) => ({ wrapperType: "collection", collectionId: 10 + i, collectionName: title, artistName: artist,
+    collectionViewUrl: `https://music.apple.com/us/album/${10 + i}` }));
+  const catalog = available => createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async input => {
+    const url = new URL(input);
+    const id = Number(url.searchParams.get("id"));
+    const entity = url.searchParams.get("entity");
+    let results = available;
+    if (url.pathname === "/lookup") results = available.filter(track => track.trackId === (id === 10 || id === 11 ? id + 91 : id));
+    else if (entity === "album") results = albums;
+    else if (entity === "musicArtist") results = [];
+    return new Response(JSON.stringify({ results }));
+  } }) });
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const dispatched = [];
+  const play = rows => { dispatched.push(rows.map(track => track.catalog_id)); return rows; };
+  const app = new MoondogApplication({ importsRoot: "/fictional/no-imports", libraryStore, musicCatalog: catalog(tracks),
+    playbackService: "apple_music", musicPreviewPlayer: { wholeSongs: () => true, play, playList: play } });
+  t.after(() => app.close());
+  const { runtime, faux } = runtimeFor(app);
+  for (const [album, title, credit, id] of [[true, "÷", artist, "102"], [false, "÷", artist, "102"],
+    [false, "Night Ferry", duet, "42"], [false, "North Point", "!!!", "52"]]) {
+    const query = { title, artist: credit };
+    faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", album ? { album: query } : { tracks: [query] })], { stopReason: "toolUse" }),
+      context => {
+        const result = context.messages.findLast(message => message.role === "toolResult");
+        assert.equal(result.isError, false, result.content[0].text);
+        const receipt = JSON.parse(result.content[0].text);
+        assert.deepEqual(receipt.playing_in_order.map(track => [track.title, track.artist_credit]), [[title, credit]]);
+        if (album) assert.equal(receipt.album.title, title);
+        return fauxAssistantMessage([fauxText("Playing the selected recording.")]);
+      }]);
+    await runtime.prompt(`Play the ${album ? "album" : "song"} “${title}” by ${credit}.`);
+    assert.deepEqual(dispatched.at(-1), [id]);
+  }
+  const saved = async (title, credit, id, cached) => {
+    const entry = { title, artist: credit, ...(cached ? { refs: { apple_music_id: cached } } : {}) };
+    const list = libraryStore.savePlaylist({ name: title, entries: [entry] });
+    const entryId = libraryStore.playlist(list.id).entries[0].id;
+    const before = dispatched.length;
+    const receipt = await app.playLibrary({ playlistId: list.id, entryId });
+    assert.equal(receipt.state, id ? "playing" : "not_found");
+    assert.deepEqual(dispatched.slice(before), id ? [[id]] : []);
+    if (id) assert.equal(libraryStore.playlist(list.id).entries[0].refs.apple_music_id, id);
+  };
+  await saved("÷", artist, "102");
+  // A stored ID that names another song is a stale match: the saved song is found again by name.
+  await saved("÷", artist, "102", "101");
+  await saved("÷", artist, "102", "102");
+  await saved("Night Ferry", "Nila Vale", "41");
+  await saved("Night Ferry", duet, "42");
+  await saved("Night Ferry", duet, "42", "41");
+  await saved("North Point", "!!!", "52");
+  await saved("Spring", "The Lanterns and the Sea", "62");
+  app.musicCatalog = catalog(tracks.filter(track => track.trackId !== 42 && track.trackId !== 62));
+  await saved("Night Ferry", duet, null);
+  await saved("Spring", "The Lanterns and the Sea", null);
+});
+
+test("the radio host distinguishes a failed preview, the playing recording and the rest of the queue", async t => {
+  const titles = ["Fog Signal", "North Window", "Bright Morning", "Absent Recording"];
+  const logged = [];
+  let options;
+  let mode = "playing";
+  const play = (rows, request) => {
+    options = request;
+    return { started: mode === "playing" ? rows[1] : null, startedAs: "preview",
+      queued: mode === "failed" ? [] : rows.slice(2), failed: mode === "failed" ? rows : [rows[0]],
+      ...(mode === "pending" ? { pending: rows[1] } : {}) };
+  };
+  const app = new MoondogApplication({ importsRoot: "/fictional/apple-failure", playbackService: "apple_music",
+    musicPreviewPlayer: { play, wholeSongs: () => true }, domainServices: { recordMoondogSuggestions: rows => logged.push(...rows) },
+    musicCatalog: { findArtistReleases: async () => ({}), findPreview: async ({ title }) => title === titles[3]
+      ? { state: "not_found" } : { state: "resolved", track: { title, artist_credit: "Night Crew" } } } });
+  t.after(() => app.close());
+  const { faux, runtime } = runtimeFor(app);
+  const names = rows => rows.map(track => track.title);
+  for (mode of ["playing", "pending", "failed"]) {
+    let receipt;
+    faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+      tracks: titles.map(title => ({ title, artist: "Night Crew" })),
+    })], { stopReason: "toolUse" }), context => {
+      receipt = JSON.parse(context.messages.findLast(message => message.role === "toolResult").content[0].text);
+      return fauxAssistantMessage([fauxText("Thanks.")]);
+    }]);
+    logged.length = 0;
+    await runtime.prompt("Choose a few songs for me and play them.");
+    assert.equal(receipt.result, mode);
+    assert.deepEqual(names(receipt.failed_to_play), mode === "failed" ? titles.slice(0, 3) : titles.slice(0, 1));
+    assert.deepEqual(names(receipt.not_found), titles.slice(3));
+    assert.deepEqual(names(receipt.playing_in_order), mode === "playing" ? [titles[1]] : []);
+    assert.deepEqual(names(receipt.queued_in_order ?? []), mode === "failed" ? [] : [titles[2]]);
+    if (mode === "pending") assert.equal(receipt.pending.title, titles[1]);
+    if (mode === "playing") assert.equal(receipt.plays, "30_second_previews");
+    assert.deepEqual(logged.map(row => [row.title, row.action]), [
+      ...(mode === "playing" ? [[titles[1], "apple_music.preview"]] : []),
+      ...(mode === "failed" ? [] : [[titles[2], "apple_music.queue"]]),
+    ]);
+    assert.equal(options.confirmStart, true);
+    assert.ok(options.signal instanceof AbortSignal);
+  }
+});
+
+test("two occurrences from one cached catalog row can have different playback outcomes", async t => {
+  const track = { title: "Sea Glass", artist_credit: "Night Crew" };
+  const logged = [];
+  const app = new MoondogApplication({ importsRoot: "/fictional/duplicate-preview", playbackService: "apple_music",
+    musicCatalog: { findArtistReleases: async () => ({}), findPreview: async () => ({ state: "resolved", track }) },
+    musicPreviewPlayer: { play: ([a, b]) => ({ failed: [a], started: b, queued: [] }) },
+    domainServices: { recordMoondogSuggestions: rows => logged.push(...rows) } });
+  t.after(() => app.close());
+  const wanted = { title: track.title, artist: track.artist_credit };
+  const receipt = await app.playMusicPreview({ tracks: [wanted, wanted] });
+  assert.deepEqual(receipt.failed_to_play, [track]);
+  assert.deepEqual(receipt.played, [track]);
+  assert.deepEqual(logged.map(row => row.action), ["apple_music.preview"]);
+});
+
+test("an unheard Apple Music request checks the resolved recording before playing", async t => {
+  const played = [];
+  const app = application({ played });
+  t.after(() => app.close());
+  app.domainServices = { filterDiscoveryTracks: tracks => tracks, isKnownDiscoveryTrack: track => track.providerTrackId === "apple_music:2" };
+  const { runtime, faux } = runtimeFor(app);
+  const play = fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+    tracks: [{ title: "Wind of Change", artist: "Scorpions" }],
+  })], { stopReason: "toolUse" });
+  let receipt;
+  faux.setResponses([play, context => {
+    receipt = JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+    return fauxAssistantMessage([fauxText("I’ll choose another recording.")]);
+  }]);
+  await runtime.prompt("Play something I haven't heard before.");
+  assert.equal(receipt.result, "none");
+  assert.equal(receipt.skipped_known_count, 1);
+  assert.equal(receipt.skipped_avoided_count, undefined);
+  assert.deepEqual(played, []);
+  const remembered = context => JSON.parse(context.messages.findLast(message => message.role === "toolResult" &&
+    message.toolName === "moondog_music_preview").content[0].text);
+  faux.setResponses([context => {
+    assert.deepEqual(remembered(context), { result: "none", accepted_count: 0, skipped_known_count: 1 });
+    return play;
+  }, fauxAssistantMessage([fauxText("Playing.")])]);
+  await runtime.prompt("Play Wind of Change by Scorpions.");
+  assert.deepEqual(played.map(({ tracks }) => tracks.map(track => track.preview_url)), [["https://audio-ssl.itunes.apple.com/itunes-assets/original.m4a"]]);
+  faux.setResponses([context => {
+    assert.deepEqual(remembered(context), { result: "playing", accepted_count: 1, plays: "30_second_previews",
+      songs: [{ position: 1, title: "Wind of Change", artist_credit: "Scorpions" }] });
+    return fauxAssistantMessage([fauxText("A preview of Wind of Change.")]);
+  }]);
+  await runtime.prompt("What did you start?");
+});
+
+test("a model retry after Stop stays silent until the listener makes a fresh request", async () => {
+  const played = [];
+  const app = application({ played });
+  const catalog = app.musicCatalog;
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let lookups = 0;
+  app.musicCatalog = { ...catalog, async findPreview(query, options) {
+    if (++lookups === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return catalog.findPreview(query, options);
+  } };
+  const { runtime, faux } = runtimeFor(app);
+  const play = () => fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+    tracks: [{ title: "Wind of Change", artist: "Scorpions" }],
+  })], { stopReason: "toolUse" });
+  const receipt = context => JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+  faux.setResponses([play(), context => {
+    assert.deepEqual(receipt(context), { state: "stopped", result: "stopped" });
+    return play();
+  }, context => {
+    assert.deepEqual(receipt(context), { state: "stopped", result: "stopped" });
+    return fauxAssistantMessage([fauxText("Stopped.")]);
+  }]);
+  const first = runtime.prompt("Play Wind of Change by Scorpions.");
+  try {
+    await started.promise;
+    assert.equal(app.cancelPendingMusicPreviews(), true);
+    await first;
+  } finally {
+    release.resolve();
+  }
+  assert.equal(lookups, 1);
+  assert.deepEqual(played, []);
+  faux.setResponses([play(), context => {
+    assert.equal(receipt(context).result, "playing");
+    return fauxAssistantMessage([fauxText("Playing.")]);
+  }]);
+  await runtime.prompt("Play Wind of Change again.");
+  assert.equal(lookups, 2);
+  assert.equal(played.length, 1);
+});
+
 const systemText = (context) => [context.systemPrompt, ...context.messages.filter((message) => message.role === "system").map((message) => JSON.stringify(message))].join("\n");
+
+test("Apple Music appends the accepted songs after the existing desktop queue and starts only when requested or idle", async (t) => {
+  const songs = ["First Ferry", "Hold the Light", "Old Future", "New Leaf", "After Rain", "Aster Mile"].map((title, index) => ({
+    title, artist_credit: "The Lanterns", catalog_id: String(index + 1),
+    catalog_url: `https://music.apple.com/us/album/fixture/900?i=${index + 1}`,
+    preview_url: `https://audio-ssl.itunes.apple.com/fixture/${index + 1}.m4a`,
+  }));
+  const port = new EventEmitter();
+  const sent = [];
+  const nativeLoads = [];
+  let reportNative, canPlay = true, delayStop = false, stopped;
+  const originalAudio = globalThis.Audio, originalWindow = globalThis.window;
+  globalThis.Audio = class extends EventTarget {
+    async play() { this.paused = false; this.dispatchEvent(new Event("playing")); }
+    pause() { this.paused = true; }
+    load() {}
+    removeAttribute() {}
+  };
+  globalThis.window = { moondogApp: {
+    onAppleMusic: listen => { reportNative = listen; },
+    appleMusic: async message => { if (message.type === "play") nativeLoads.push(message); return { canPlay }; },
+  } };
+  t.after(() => { globalThis.Audio = originalAudio; globalThis.window = originalWindow; });
+  const player = createWindowPreviewPlayer(port);
+  const windowPlayer = createPreviews({ onChange() {}, send(message) {
+    if (delayStop && message.event?.type === "stopped") stopped = message;
+    else port.emit("message", { data: message });
+  } });
+  port.postMessage = message => { sent.push(message); windowPlayer.receive(message); };
+  await windowPlayer.check();
+  const logged = [];
+  let quiets = 0;
+  const app = new MoondogApplication({ importsRoot: "/fictional/apple-append", playbackService: "apple_music", musicPreviewPlayer: player,
+    musicApp: { nowPlaying: async () => { quiets++; return { state: "stopped" }; } },
+    domainServices: { filterDiscoveryTracks: tracks => tracks.filter(track => track.title !== "After Rain"),
+      recordMoondogSuggestions: entries => logged.push(...entries) },
+    musicCatalog: { findArtistReleases: async () => ({}), findPreview: async ({ title }) => ({ state: "resolved", track: songs.find(track => track.title === title) }) } });
+  t.after(() => { player.close(); app.close(); });
+  const { faux, runtime } = runtimeFor(app);
+  async function request(text, tracks, mode) {
+    let receipt, moment;
+    faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", {
+      tracks: tracks.map(song => ({ title: song.title, artist: song.artist_credit })), ...(mode ? { mode } : {}),
+    })], { stopReason: "toolUse" }), context => {
+      const tool = context.messages.findLast(message => message.role === "toolResult");
+      receipt = JSON.parse(tool.content[0].text);
+      moment = app.currentListeningMoment().last_playback_action;
+      return fauxAssistantMessage([fauxText("Ready.")]);
+    }]);
+    const turn = await runtime.prompt(text);
+    assert.equal(turn.status, "completed", turn.text);
+    return { receipt, moment };
+  }
+
+  player.play(songs.slice(0, 3));
+  reportNative({ type: "state", token: nativeLoads[0].token, status: "paused", index: 1, positionMs: 12000 });
+  const appended = await request("Add a few songs after what is playing.", songs.slice(3), "queue");
+  assert.equal(appended.receipt.result, "queued");
+  assert.equal(appended.receipt.plays, "whole_songs");
+  assert.equal(appended.receipt.playing_in_order, undefined);
+  assert.deepEqual(appended.receipt.queued_in_order.map(song => song.title), ["New Leaf", "Aster Mile"]);
+  assert.equal(appended.receipt.skipped_avoided_count, 1);
+  assert.deepEqual(appended.moment, { service: "apple_music", action: "queued", count: 2 });
+  assert.deepEqual(logged.map(entry => [entry.title, entry.action]), [["New Leaf", "apple_music.queue"], ["Aster Mile", "apple_music.queue"]]);
+  const now = player.nowPlaying();
+  assert.deepEqual([now.state, now.position, now.song.title, ...now.next.map(song => song.title)], ["paused", 2, "Hold the Light", "Old Future", "New Leaf", "Aster Mile"]);
+  assert.deepEqual(sent.map(message => message.type), ["preview", "preview-enqueue"]);
+  assert.equal(windowPlayer.state().progressMs, 12000);
+  assert.equal(nativeLoads.length, 1);
+  assert.equal(quiets, 0);
+
+  reportNative({ type: "state", token: nativeLoads[0].token, status: "ended" });
+  assert.deepEqual(nativeLoads.map(load => load.ids), [["1", "2", "3"], ["4", "6"]]);
+  // The audio ends before its stopped event arrives at the core. The window confirms it is idle.
+  delayStop = true;
+  reportNative({ type: "state", token: nativeLoads[1].token, status: "ended" });
+  assert.equal(windowPlayer.state(), null);
+  assert.ok(player.nowPlaying());
+  canPlay = false;
+  await windowPlayer.check();
+  const idle = await request("Queue something for me.", songs.slice(0, 2), "queue");
+  assert.equal(idle.receipt.result, "playing");
+  assert.equal(idle.receipt.plays, "30_second_previews");
+  assert.deepEqual(idle.receipt.playing_in_order.map(song => song.title), ["First Ferry"]);
+  assert.deepEqual(idle.receipt.queued_in_order.map(song => song.title), ["Hold the Light"]);
+  assert.deepEqual(idle.moment, { service: "apple_music", action: "started", count: 2 });
+  port.emit("message", { data: stopped });
+  assert.equal(player.nowPlaying().song.title, "First Ferry");
+  const immediate = await request("Play this one now.", [songs[3]]);
+  assert.equal(immediate.receipt.result, "playing");
+  assert.deepEqual(player.remaining().map(song => song.title), ["New Leaf"]);
+});
 
 test("when the window plays whole songs, the agent hears so and is told not to call them previews", async () => {
   const { faux, runtime } = runtimeFor(application({ wholeSongs: true }));
@@ -197,9 +500,12 @@ test("songs by artists the listener named are left out of the queue", async () =
   assert.deepEqual(played[0].tracks.map((track) => track.title), ["Wind of Change"]);
 });
 
-test("an album request queues the album's previews in order", async () => {
+for (const albumLink of [true, false]) test(`an album request plays its previews in order ${albumLink ? "with" : "without"} a catalog link`, async t => {
   const played = [];
-  const { faux, runtime } = runtimeFor(application({ played }));
+  const app = application({ played });
+  t.after(() => app.close());
+  app.musicCatalog = scorpionsCatalog(albumLink);
+  const { faux, runtime } = runtimeFor(app);
   faux.setResponses([
     fauxAssistantMessage([fauxToolCall("moondog_music_preview", { album: { title: "Crazy World", artist: "Scorpions" } })], { stopReason: "toolUse" }),
     (context) => {
@@ -207,15 +513,99 @@ test("an album request queues the album's previews in order", async () => {
       assert.equal(result.isError, false, result.content[0].text);
       const value = JSON.parse(result.content[0].text);
       assert.equal(value.album.title, "Crazy World");
+      assert.equal(value.album.apple_music_url, albumLink ? "https://music.apple.com/us/album/10" : undefined);
       assert.equal(value.playing_in_order.length, 2);
       assert.doesNotMatch(result.content[0].text, /mzstatic|audio-ssl/u);
       return fauxAssistantMessage([fauxText("Crazy World, from the top.")]);
     },
   ]);
-  await runtime.prompt("Play the album Crazy World by Scorpions");
+  const answer = await runtime.prompt("Play the album Crazy World by Scorpions");
+  assert.equal(answer.text, "Crazy World, from the top.");
   assert.equal(played.length, 1);
   assert.deepEqual(played[0].tracks.map((track) => track.title), ["Tease Me Please Me", "Wind of Change"]);
   assert.equal(played[0].options.album.title, "Crazy World");
+});
+
+test("a named song and album reach the desktop's available Apple player with the requested recording and exclusions", async t => {
+  const recordings = [
+    [71, "Quiet Water", "North Room Tribute", true], [72, "Quiet Water", "North Room", false],
+    [73, "Quiet Waterfalls", "North Room", true], [74, "Pier (feat. Glass)", "North Room", true],
+    [75, "Second Pier", "Glass Harbor", true], [76, "Duet", "North Room", true],
+    [77, "Duet", "North Room & Glass Harbor", true],
+  ].map(([id, title, artist, preview]) => ({
+    ...song(id, title, preview ? `https://audio-ssl.itunes.apple.com/fixture/${id}.m4a` : null),
+    artistName: artist, trackViewUrl: `https://music.apple.com/us/album/harbor/70?i=${id}`,
+    collectionName: "Harbor", trackNumber: id,
+  }));
+  const albums = ["North Room Tribute", "North Room"].map((artistName, i) => ({
+    wrapperType: "collection", collectionId: 69 + i, collectionName: i === 0 ? "Harbor" : "Harbor (Expanded Edition)", artistName,
+    collectionViewUrl: `https://music.apple.com/us/album/harbor/${69 + i}`,
+  }));
+  const catalog = createAppleMusicCatalog({ client: createAppleMusicCatalogClient({ fetchImpl: async input => {
+    const url = new URL(input);
+    const results = url.pathname === "/lookup"
+      ? (url.searchParams.get("id") === "70" ? [recordings[1], recordings[3], recordings[4]] : [recordings[0]])
+      : url.searchParams.get("entity") === "album" ? albums : url.searchParams.get("entity") === "song" ? recordings : [];
+    return new Response(JSON.stringify({ results }));
+  } }) });
+  const originalAudio = globalThis.Audio;
+  const originalWindow = globalThis.window;
+  t.after(() => { globalThis.Audio = originalAudio; globalThis.window = originalWindow; });
+  for (const whole of [true, false]) {
+    const port = new EventEmitter();
+    const nativeLoads = [];
+    const samples = [];
+    let nativeState;
+    globalThis.Audio = class extends EventTarget {
+      async play() { samples.push(this.src); this.paused = false; this.dispatchEvent(new Event("playing")); }
+      pause() {}
+      load() {}
+      removeAttribute() {}
+    };
+    globalThis.window = { moondogApp: {
+      onAppleMusic: listen => { nativeState = listen; },
+      appleMusic: async command => {
+        if (command.type === "play") {
+          nativeLoads.push(command);
+          queueMicrotask(() => nativeState({ type: "state", status: "playing", token: command.token, index: 0, song: { id: command.ids[0] } }));
+        }
+        return { canPlay: whole };
+      },
+    } };
+    const player = createWindowPreviewPlayer(port);
+    const windowPlayer = createPreviews({ onChange() {}, send: data => port.emit("message", { data: structuredClone(data) }) });
+    port.postMessage = message => windowPlayer.receive(structuredClone(message));
+    const app = new MoondogApplication({ musicCatalog: catalog, musicPreviewPlayer: player, playbackService: "apple_music",
+      importsRoot: "/private/moondog-synthetic-missing-source" });
+    const { runtime, faux } = runtimeFor(app);
+    t.after(() => { app.close(); player.close(); });
+    async function play(prompt, selection) {
+      let receipt;
+      faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_music_preview", selection)], { stopReason: "toolUse" }), context => {
+        receipt = JSON.parse(context.messages.filter(message => message.role === "toolResult").at(-1).content[0].text);
+        return fauxAssistantMessage([fauxText("Done.")]);
+      }]);
+      await runtime.prompt(prompt);
+      return receipt;
+    }
+    const track = await play("Play Quiet Water by North Room.", { tracks: [{ title: "Quiet Water", artist: "North Room" }] });
+    assert.deepEqual(track.playing_in_order, whole ? [{ title: "Quiet Water", artist_credit: "North Room" }] : []);
+    assert.deepEqual(nativeLoads.map(load => load.ids), whole ? [["72"]] : []);
+    assert.deepEqual(samples, []);
+    const duet = await catalog.findPreview({ title: "Duet", artist: "North Room & Glass Harbor", allowCatalogOnly: whole });
+    assert.equal(duet.track.artist_credit, "North Room & Glass Harbor");
+    const album = await play("Play Harbor by North Room, but leave Glass off this time.", {
+      album: { title: "Harbor", artist: "North Room" }, exclude_artists: ["Glass"],
+    });
+    assert.equal(album.album.artist_credit, "North Room");
+    assert.equal(album.album.title, "Harbor (Expanded Edition)");
+    assert.equal(album.left_out_by_excluded_artist, 1);
+    assert.deepEqual(album.playing_in_order.map(song => song.title), whole ? ["Quiet Water"] : ["Second Pier"]);
+    assert.deepEqual((album.queued_in_order ?? []).map(song => song.title), whole ? ["Second Pier"] : []);
+    if (whole) nativeState({ type: "state", status: "ended", token: nativeLoads.at(-1).token });
+    assert.deepEqual(nativeLoads.map(load => load.ids), whole ? [["72"], ["72"], ["75"]] : []);
+    assert.deepEqual(samples, whole ? [] : [recordings[4].previewUrl]);
+  }
 });
 
 test("with Spotify connected, the prompt keeps its Spotify playback rules", async () => {

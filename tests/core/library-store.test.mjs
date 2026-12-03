@@ -34,6 +34,59 @@ test("folders nest, keep one order with playlists, and give up what they held wh
   library.close();
 });
 
+test("saving a known recording enriches an older name-only entry and keeps a different take separate", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  const song = { title: "Same Night", artist: "Harbor Line" };
+  const add = entry => library.addEntries(SAVED_PLAYLIST_ID, [entry]);
+  const [id] = add(song).entry_ids;
+  const named = { ...song, refs: { apple_music_id: "200" } };
+  assert.equal(add(named).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => [row.id, row.refs]), [[id, named.refs]]);
+  const other = { ...song, refs: { apple_music_id: "300" } };
+  assert.equal(add(other).added, 1);
+  assert.equal(add(named).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => row.refs), [other.refs, named.refs]);
+  assert.equal(library.savedKeys().size, 2);
+});
+
+test("same-title recordings from different services need a shared ID to combine in Saved", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  const song = { title: "Low Water", artist_credit: "North Frame" };
+  const studio = { ...song, album: "Studio", refs: { apple_music_id: "200" } };
+  const concert = { ...song, album: "Live in March", refs: { netease_id: "501" } };
+  const add = entry => library.addEntries(SAVED_PLAYLIST_ID, entry);
+  assert.equal(add(studio).added, 1);
+  assert.equal(add(concert).added, 1);
+  assert.equal(add({ ...song, album: studio.album }).already, 1);
+  assert.equal(add(song).added, 1);
+  assert.equal(add(song).already, 1);
+  assert.equal(add({ ...concert, refs: { ...concert.refs, apple_music_id: "300" } }).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => row.refs), [
+    {}, { netease_id: "501", apple_music_id: "300" }, { apple_music_id: "200" },
+  ]);
+  assert.equal(library.collection().albums.length, 2);
+});
+
+test("one song kept from the Music app, Apple Music and NetEase is one row in Saved, and two Apple recordings stay two", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  const song = { title: "Karma Police", artist_credit: "Radiohead", album: "OK Computer" };
+  const add = refs => library.addEntries(SAVED_PLAYLIST_ID, { ...song, refs });
+  assert.equal(add({ music_app_persistent_id: "A1B2C3D4E5F60708" }).added, 1);
+  assert.equal(add({ apple_music_id: "1097862062" }).already, 1);
+  assert.equal(add({ netease_id: "123456" }).already, 1);
+  assert.equal(library.addEntries(SAVED_PLAYLIST_ID, { ...song, title: "karma police", isrc: "GBAYE9700107",
+    refs: { spotify_uri: "spotify:track:63OQupATfueTdZMWTxW03A" } }).already, 1);
+  assert.deepEqual(library.playlist(SAVED_PLAYLIST_ID).entries.map(row => [row.isrc, row.refs]), [["GBAYE9700107", {
+    music_app_persistent_id: "A1B2C3D4E5F60708", apple_music_id: "1097862062", netease_id: "123456",
+    spotify_uri: "spotify:track:63OQupATfueTdZMWTxW03A" }]]);
+  // Another Apple recording of the same title on the same album is another row.
+  assert.equal(add({ apple_music_id: "1097862999" }).added, 1);
+  assert.equal(library.playlist(SAVED_PLAYLIST_ID).entries.length, 2);
+});
+
 test("Saved is fixed, holds each song once, and keeps the made tracks it holds", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "moondog-library-"));
   try {

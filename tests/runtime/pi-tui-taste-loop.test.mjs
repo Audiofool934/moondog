@@ -114,6 +114,7 @@ async function createTasteFixture(context, { imported = true, configured = false
     },
     abort() {},
     reset() {},
+    restoreSession() {},
     async prompt(value, options) {
       prompts.push(value);
       promptOptions.push(options);
@@ -135,7 +136,7 @@ async function createTasteFixture(context, { imported = true, configured = false
   const waitBody = async (text) => waitFor(() => terminal.body.includes(text), `visible ${text}`, terminal);
   const waitOutput = async (text) => waitFor(() => terminal.text.includes(text), text, terminal);
   const fixture = {
-    application, runtime, terminal, profileActions, spotifyActions, prompts, promptOptions,
+    application, runtime, terminal, profileActions, spotifyActions, prompts, promptOptions, store, subjectId,
     waitBody, waitOutput,
     async summary() { return application.getProfileSummary({ maxItems: 10 }); },
     async persistedCorrections({ includeInactive = false } = {}) {
@@ -225,6 +226,28 @@ async function createTasteFixture(context, { imported = true, configured = false
   return fixture;
 }
 
+test("Your choices finds an older Like and undoes it while the song remains in listening history", async context => {
+  const fixture = await createTasteFixture(context);
+  const { store, subjectId, terminal } = fixture;
+  const old = store.recordListenerCorrection({ subjectId, entityType: "track", label: "Midnight Lines",
+    artistCredit: "Mara Vale", stance: "like", occurredAt: "2020-08-01T12:00:00Z" });
+  for (let day = 10; day <= 21; day++) store.recordListenerCorrection({ subjectId, entityType: "artist",
+    label: `Fictional Band ${day}`, stance: "like", occurredAt: `2020-08-${day}T12:00:00Z` });
+  await fixture.launch();
+  await fixture.submit("/taste", "Your listening profile");
+  for (let i = 0; i < 3; i++) terminal.send("\t");
+  await fixture.waitBody("1/13");
+  terminal.send("Midnight Lines");
+  await fixture.waitBody("You like this");
+  await fixture.chooseAction("Undo my choice", "Undone:");
+  assert.deepEqual(fixture.profileActions[0].args, ["retract", old.correction_id]);
+  assert.equal((await fixture.persistedCorrections()).length, 12);
+  await fixture.waitBody("Nothing matches that.");
+  terminal.send("\t");
+  await fixture.waitBody("Midnight Lines");
+  assert.doesNotMatch(terminal.body, /You like this/u);
+});
+
 test("native taste track Avoid persists, remains selectable after refresh, and retracts the exact correction", async (context) => {
   const fixture = await createTasteFixture(context);
   const { terminal, profileActions } = fixture;
@@ -255,6 +278,19 @@ test("native taste track Avoid persists, remains selectable after refresh, and r
   assert.equal(history[0].state, "retracted");
   const restored = await fixture.summary();
   assert.deepEqual(restored.listening_behavior.time_capsule_tracks, before.listening_behavior.time_capsule_tracks);
+  assert.deepEqual(fixture.prompts, []);
+});
+
+test("typing the exact track Like action saves the choice when discovery is also available", async (context) => {
+  const fixture = await createTasteFixture(context, { discoveryReady: true });
+  await fixture.launch();
+  await fixture.submit("/taste", "Your listening profile");
+  fixture.terminal.send("Midnight Lines");
+  await fixture.waitBody("Midnight Lines");
+  await fixture.chooseAction("I like this", "Liked:");
+  const [choice] = await fixture.persistedCorrections();
+  assert.equal(choice.label, "Midnight Lines");
+  assert.equal(choice.stance, "like");
   assert.deepEqual(fixture.prompts, []);
 });
 
@@ -303,6 +339,39 @@ test("profile discovery keeps an editable draft, survives palette navigation, an
   terminal.send("Make the next three brighter.");
   terminal.send("\r");
   await waitFor(() => fixture.prompts.length === 2, "follow-up prompt", terminal);
+  assert.equal(fixture.promptOptions[1].profileSeed, undefined);
+});
+
+test("resuming a discovery request keeps the selected track and preserves an older plain-text draft", async t => {
+  const fixture = await createTasteFixture(t, { configured: true, discoveryReady: true });
+  await fixture.launch();
+  const { application, terminal } = fixture;
+  const sessionId = application.ensureMemorySession().session_id;
+  await fixture.submit("/taste", "Your listening profile");
+  terminal.send("Midnight Lines");
+  await fixture.waitBody("Midnight Lines");
+  await fixture.chooseAction("Find more like this", "Request ready · edit");
+  terminal.send("\x10");
+  await fixture.waitOutput("Commands");
+  terminal.send("/new");
+  await fixture.waitOutput("/new");
+  terminal.send("\r");
+  await fixture.waitBody("A fresh start");
+  await fixture.submit(`/resume ${sessionId}`, "Back in:");
+  await fixture.waitBody('Artist: "Mara Vale"');
+  terminal.send("\r");
+  await fixture.waitBody("Discovery request received.");
+  assert.deepEqual(fixture.promptOptions[0].profileSeed, {
+    entityType: "track", label: "Midnight Lines", artistCredit: "Mara Vale",
+  });
+
+  const legacy = application.startNewSession();
+  application.conversationPending({ draft: fixture.prompts[0], queued: [] });
+  application.resumeSession(sessionId);
+  await fixture.submit(`/resume ${legacy.session_id}`, "Back in:");
+  await fixture.waitBody('Artist: "Mara Vale"');
+  terminal.send("\r");
+  await waitFor(() => fixture.promptOptions.length === 2, "old-format text sent", terminal);
   assert.equal(fixture.promptOptions[1].profileSeed, undefined);
 });
 
@@ -525,10 +594,10 @@ test("TUI builds a saved reading, exposes its evidence, and cancels with a recov
         session.modelRetry(null);
       }
       if (session.phase === "check") {
+        if (cancel) { await new Promise(resolve => { release = resolve; }); return; }
         session.record({ candidate_id: session.candidate.candidate_id, verdict: "pass", issues: [] });
         return;
       }
-      if (cancel) { await new Promise(resolve => { release = resolve; }); return; }
       const entry = session.search({}).items[0];
       session.submit({ summary: "A saved reading of fictional listening.", insights: [{
         kind: "observation", statement: "Retained listening provides evidence of attention.",
@@ -553,9 +622,49 @@ test("TUI builds a saved reading, exposes its evidence, and cancels with a recov
   fixture.terminal.output = "";
   fixture.terminal.send("/profile build --force");
   fixture.terminal.send("\r");
-  await fixture.waitOutput("Reading your music and writing your profile. Ctrl+C cancels.");
+  await waitFor(() => sessions === 4, "check of the second saved draft", fixture.terminal);
+  await fixture.waitBody("Checking the draft for contradictions.");
   fixture.terminal.send("\x03");
   await fixture.waitOutput("Stopped the profile build.");
+  assert.match(fixture.terminal.text, /Saved progress and your previous reading are kept/u);
   assert.equal((await fixture.application.getListenerProfile()).sequence, 1);
   await fixture.submit("/profile saved", "A saved reading of fictional listening.");
+});
+
+test("stopping before a profile build starts recalls the exact forced request for a retry", async t => {
+  const connecting = Promise.withResolvers(), release = Promise.withResolvers();
+  let attempts = 0;
+  const fixture = await createTasteFixture(t, { profileRuntimeFactory: async () => {
+    const attempt = ++attempts;
+    if (attempt === 2) { connecting.resolve(); await release.promise; }
+    return {
+      publicStatus: () => ({ state: "configured", provider: "faux", model: "faux-1", worker_version: "1" }),
+      async investigate(session) {
+        if (session.phase === "check") return session.record({ candidate_id: session.candidate.candidate_id, verdict: "pass", issues: [] });
+        const entry = session.search({}).items[0];
+        return session.submit({ summary: `Fictional reading from request ${attempt}.`, insights: [{
+          kind: "observation", statement: "A recording appears in the import.", scope: entry.section,
+          uncertainty: "Its significance is unknown.", supporting_refs: [entry.reference_id], contradicting_refs: [],
+        }] });
+      },
+    };
+  } });
+  await fixture.launch();
+  await fixture.submit("/profile build", "Saved your new listening profile.");
+  fixture.terminal.send("/profile build --force");
+  fixture.terminal.send("\r");
+  await connecting.promise;
+  fixture.terminal.output = "";
+  fixture.terminal.send("\x03");
+  release.resolve();
+  await fixture.waitOutput("Press ↑ to bring your message back");
+  assert.doesNotMatch(fixture.terminal.text, /Saved progress|to continue/u);
+  assert.equal((await fixture.application.getListenerProfile()).sequence, 1);
+  fixture.terminal.output = "";
+  fixture.terminal.send("\x1b[A");
+  fixture.terminal.send("\r");
+  await fixture.waitOutput("Saved your new listening profile.");
+  const reading = await fixture.application.getListenerProfile();
+  assert.equal(reading.sequence, 2);
+  assert.equal(reading.summary, "Fictional reading from request 3.");
 });

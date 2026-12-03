@@ -20,6 +20,7 @@ test("only macOS carries MusicKit and all desktop packages carry the shared plat
     assert.equal(config.extraMetadata.version, "0.3.0-beta.1");
     assert.ok(config.files.includes("platform.mjs"));
     assert.ok(config.files.includes("lifecycle.mjs"));
+    assert.ok(config.files.includes("keep-recordings.mjs"));
     assert.ok(config.files.includes("shutdown.mjs"));
     assert.equal(config.publish[0].channel, "latest", "GitHub prereleases also need the standard per-OS feed");
     assert.equal(config.buildVersion, "12");

@@ -65,6 +65,13 @@ The YouTube Music, QQ Music and NetEase paths retain the inspected bundle, requi
 Repeated identical imports are idempotent, and overlapping YouTube observations use stable provider/video/time fingerprints across ZIP and extracted files.
 Snapshots add observations without claiming to synchronize removed playlist entries.
 `/library import <link>` and the desktop app's library copy a Spotify, Apple Music, NetEase Music or QQ Music playlist into the library; a playlist the listener made on Spotify also shapes their taste, and any other one only when they say so.
+When the full list cannot be verified, both clients identify how many songs they could read.
+They show the source total when it is known.
+To update an imported copy, choose **Refresh from link** in the desktop Library or run `/library refresh` in the terminal.
+Both show how many songs the update will add or remove before you confirm.
+A full read follows the source order and keeps tracks made in Moondog.
+A partial read can add songs and keeps all existing entries in place.
+Refresh changes only the local playlist. The original profile evidence stays as imported.
 Collection evidence and profile summaries carry their real source labels; Spotify-specific counters remain specific to Spotify.
 
 ## Getting started and adding history
@@ -112,6 +119,8 @@ Opening either website does not submit a request, download a file, or import dat
 If browser opening fails, the guide keeps its place and displays the exact URL for manual use.
 
 The file step accepts Spotify ZIP, Apple Music library XML, YouTube Music Takeout ZIP/CSV/JSON and ListenBrainz JSON formats.
+For a ZIP or JSON file chosen in the desktop or dropped into the terminal, the contents identify the source even if the listener has renamed the file.
+A ZIP containing both Spotify and YouTube Music history prompts the listener to import the original exports separately.
 QQ Music and NetEase use the same preview/confirmation journey with a share-link input.
 It uses Pi's editor and path completion, accepts pasted or dragged local paths, and retains the input when a file cannot be read.
 Extracted Spotify folders or individual Spotify JSON files receive guidance to use the original ZIP.
@@ -119,15 +128,21 @@ ListenBrainz remains available under Other sources.
 
 Inspection shows the source, file name, record and track counts, listening dates, supplied played durations, and other supported music observations.
 The dates describe listening retained in the selected file, not when the file was imported or how current the listener's complete profile is.
-This preview describes the file's contents; it does not estimate its net effect against an existing profile.
+The preview also compares the inspected data with the listener's saved history.
 No listening records are added until the listener chooses **Import into my profile**.
 The host commits the same parsed bundle that was inspected, without reading a changed source file again.
 
 The process names the actual reading, saving, and profile-refresh stages without invented percentages.
-An active read or save step is not interruptible in this slice.
-Before saving, the listener can return to the file step or leave the guide.
+The listener can stop a file read, return to the file step, or leave the guide before saving.
+Once confirmed, the save finishes even if the listener quits.
 
-The completed receipt reports newly stored records, already-present records, and reconciled overlaps when applicable.
+The desktop conversation and the terminal show what each import changed before the cumulative listening profile.
+Their receipt reports newly stored records, duplicates, and reconciled overlaps, including the duplicate count on a repeated file.
+For dated listening history, the receipt gives the UTC listening dates separately from the date of import.
+When the store recognizes a previously saved archive, its receipt also shows the date on the first import record.
+Older versions recorded that date when the file was prepared for import.
+New imports record the save date.
+An Apple Music library XML is a collection snapshot and supplies no listening date range.
 Newly stored records are not presented as an equal increase in effective plays, because a richer record can replace an overlapping observation.
 When overlaps are reconciled, the receipt separates newly stored records from the actual change in the profile's play count, including an unchanged or reduced count.
 A previously imported history archive can still contribute new collection evidence; the receipt reports that evidence instead of claiming nothing changed.
@@ -135,21 +150,47 @@ The receipt is kept before profile refresh, so a display failure cannot conceal 
 The cumulative profile then opens immediately for evidence inspection and Like, Avoid, or retraction.
 Repeated imports preserve existing history and explicit corrections.
 
-## Next slice: understand each update
+## Revisit an import
 
-A source-history view should separate **listening through**, **imported on**, and **what this file changed**.
-It should show which sources and date ranges contribute to the profile, including unknown actual played durations.
-Corrections or a new import must not make older listening appear current.
+Open **Import history** on the desktop Taste page or run `/sources` in the terminal, including after a restart.
+Listening archive receipts keep the file's listening span, the confirmation time, records with a known played duration, and the net change in effective plays.
+Repeat confirmations have their own receipts.
+Confirming a Spotify quick import saves the recent plays, optional library observations, and one receipt in the same transaction.
+An automatic recent-play sync updates listening coverage separately.
+For archives saved before receipts were introduced, Moondog shows the retained batch totals and first recorded date.
+The old database did not record the net effect of each save.
+An Apple Music XML entry represents one retained snapshot and shows the source export date, track count, and first save time when known.
+The source tool can read a page of receipts when the listener asks what an import changed.
 
-An incremental preview should compare against the current profile and distinguish new effective plays, duplicate records, richer replacements, and newly covered dates.
-A repeated file should explain that the profile is already up to date with that file rather than celebrate an empty import.
-Imported saved-library snapshots must retain their observation date; a missing item in a later snapshot is not yet implemented as an unsave event.
-Cross-provider identity gaps must stay visible rather than being hidden behind an assumed universal deduplication count.
+## Compare before saving
 
-## Next slice: recover and keep listening
+The desktop and the terminal show how the import would change the saved play count.
+They also show how many source records are new or already saved, which overlaps Moondog can reconcile, and whether the saved listening dates would extend earlier or later.
+The count of newly covered UTC days includes gaps inside the existing date range.
+For example, two new Spotify records can add one play when a more detailed record replaces a play from an earlier export.
+Collection observations, such as a followed artist or a loved track, have their own count.
+A repeat preview identifies a known archive and shows its first recorded import date when available.
+If the reader now recognizes additional data in that archive, the preview shows what it can add.
 
-Cancellation should stop work before the transactional save boundary and clearly distinguish **nothing saved** from **saved, profile refresh failed**.
-Progress should come from actual archive members or records once the readers expose those stages.
+The comparison uses a private snapshot and releases the saved database before the listener decides.
+For histories that exceed the comparison limit, the preview shows the overlap it could check and leaves the final play count to the save.
+If the reader can inspect the source but cannot calculate its effect, the preview says so.
+The receipt gives the actual result, including any changes another client saved while the preview was open.
+
+For Apple Music XML, a repeat refers to the same collection snapshot.
+For a different export of the same library, the preview shows the observation date and song count for each snapshot when available.
+
+## Cancel a file preview
+
+While a local file opens, press Stop on desktop or Escape in the terminal to stop the read.
+Dropping another file on the desktop replaces the pending preview.
+Spotify and YouTube Music ZIP progress counts the supported members that have been read.
+Only the file you confirm is saved.
+A confirmed save finishes before the listening room quits.
+If refreshing the profile then fails, the receipt still reports the save.
+
+## Next slice: keep listening
+
 Large-file optimization should follow measurements of representative archives.
 
 The return path should make the next useful step obvious: inspect an unexpected profile reading, correct one preference, or explore a grounded listening plan.

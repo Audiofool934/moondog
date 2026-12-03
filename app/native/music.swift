@@ -13,6 +13,7 @@
 // A quit meant for Moondog that reaches the helper comes out as {"type":"quit"}.
 // MusicKit gives the app its developer token only once MusicKit is enabled for the app's identifier in
 // the Apple Developer account; until then check answers canPlay false.
+// --catalog-playlist <storefront> <pl.id> reads one public playlist and exits without starting a player.
 import AppKit
 import Combine
 import Foundation
@@ -221,6 +222,16 @@ final class Delegate: NSObject, NSApplicationDelegate {
 @main
 enum Helper {
   static func main() {
+    let arguments = CommandLine.arguments
+    if arguments.dropFirst().first == "--catalog-playlist" {
+      guard arguments.count == 4 else { exit(64) }
+      Task {
+        guard let playlist = await readCatalogPlaylist(storefront: arguments[2], id: arguments[3]) else { exit(1) }
+        write(playlist)
+        exit(0)
+      }
+      dispatchMain()
+    }
     let application = NSApplication.shared
     // No Dock icon and no menu: the window speaks for it.
     application.setActivationPolicy(.prohibited)

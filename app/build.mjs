@@ -15,9 +15,10 @@ await copyFile(path.join(here, "..", "assets", "brand", "moondog-logo-small.svg"
 // The Apple Music helper for `npm start`, built again only when its source changed.
 if (process.platform === "darwin") {
   const { buildMusicHelper } = await import("./native/build.mjs");
-  const source = path.join(here, "native", "music.swift");
   const built = path.join(here, "native", "build", "apps.noindex", "Moondog Music.app", "Contents", "MacOS", "moondog-music");
-  const stale = await Promise.all([stat(source), stat(built).catch(() => null)]).then(([a, b]) => !b || a.mtimeMs > b.mtimeMs);
+  const sources = await Promise.all(["music.swift", "catalog-playlist.swift", "build.mjs"].map(name => stat(path.join(here, "native", name))));
+  const existing = await stat(built).catch(() => null);
+  const stale = !existing || sources.some(source => source.mtimeMs > existing.mtimeMs);
   if (stale) await buildMusicHelper();
 }
 await esbuild.build({

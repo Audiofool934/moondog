@@ -7,6 +7,7 @@ For the predecessor's relationship to this project, see the public [DJ Claw line
 
 - [Install and launch](#install-and-launch)
 - [First launch](#first-launch)
+- [Your first listening session](#your-first-listening-session)
 - [Other ways in](#other-ways-in)
 - [Use the listening room](#use-the-listening-room)
 - [Language](#language)
@@ -72,10 +73,51 @@ A step that is already set is skipped.
    This opens the same picker as `/model`, then the sign-in that the model needs, as [Enable agent conversation](#enable-agent-conversation) describes.
 
 Esc skips the rest, and `/service` and `/model` do the same steps later.
+If you send a question before connecting a model, it stays in the editor.
+Press Ctrl+P and choose `/model` to finish setup, or use `/resume` after a restart to pick up the question.
 The first run ends when you skip it, or once a music service is saved and a model can answer.
 After that it does not come back.
 The desktop app asks the same two questions and keeps the answers in the same files, so a choice made in one reaches the other, and ending the first run in one ends it in both.
 Ctrl+C leaves Moondog as usual; a first run that is not finished asks again at the next launch.
+
+## Your first listening session
+
+Try a fictional Spotify history in a temporary room with its own settings and profile.
+You can complete the session without a Spotify account or a model.
+On macOS or Linux with Node.js 22.19.0 or newer, install Moondog if you need it.
+
+```sh
+npm install --global @audiofool/moondog
+```
+
+Generate the history and open the room from the same folder.
+
+```sh
+(
+  cd "$(mktemp -d)" || exit 1
+  export MOONDOG_CONFIG_HOME="$PWD/config"
+  export MOONDOG_STATE_HOME="$PWD/state"
+  moondog demo-history --output "$PWD/Fictional listening.zip" && moondog
+)
+```
+
+1. At **Where should I play music?**, press Esc to skip setup.
+2. Type `/import` and press Enter.
+   Choose **Spotify**, **Add past listening history**, then **Choose my Spotify ZIP**.
+3. Type `Fictional listening.zip` and press Enter.
+   The preview shows 52 plays across 14 tracks, from September 2023 to August 2026.
+   Choose **Add to my profile**.
+4. The profile opens immediately.
+   Type `Midnight Lines` to find the song by Mara Vale.
+   Its details show seven plays and a 732-day gap before you came back to it.
+5. Press Enter to open the song's actions, choose **I like this**, and press Enter.
+   The song now shows **You like this** alongside the original play counts.
+6. Press Esc, type `/taste`, and press Enter to reopen the profile.
+   Find **Midnight Lines** again and choose **Undo my choice** from its actions.
+   The seven plays remain after the choice is removed.
+
+Press Esc and enter `/quit` to return to your shell.
+Your next ordinary launch uses your usual profile.
 
 ## Other ways in
 
@@ -168,18 +210,50 @@ A stream keeps the audio of its newest three tracks; the others keep their recei
 A track you keep in your library keeps its audio.
 
 `/library` lists your library: Saved, then your folders and playlists.
+Use `/library albums`, `/library artists`, or `/library playlists` to browse the same music you see in the desktop library.
+Add a search after the command to narrow the whole collection, for example `/library albums blue`.
+Use the arrow keys and Enter to open a result.
+The album artist or playlist folder helps distinguish names that occur more than once.
+The room lists the first 20 songs and shows the selected name above the input.
+Ask "What connects these songs?" to send that collection with your question in the current conversation.
+Use `/library close` to return to ordinary conversation, or open a different collection to switch.
 Songs by artists and the tracks Moondog made sit in it side by side, and each says which it is.
 `/library save` keeps the song or track playing now in Saved, and `/library save Night drive` keeps it in that playlist, which it makes if there is none.
+When the music service identifies the recording, Moondog keeps that ID so you can replay the same version.
 `/library play Night drive` plays a playlist on the music service you chose.
 `/library import <link>` copies a Spotify, Apple Music, NetEase Music or QQ Music playlist into your library.
-A playlist you made on Spotify also shapes your taste; for any other one, add `taste` after the link if it should, or `no-taste` if yours shouldn't.
-A Spotify link needs Spotify connected; the others need no sign-in.
+A playlist you made on Spotify also shapes your taste by default.
+Add `taste` after another playlist's link to include it, or `no-taste` to keep an import out of your profile.
+Connect Spotify to open a Spotify link. The other services read public links without sign-in.
+On a Mac with a compatible Moondog desktop app, the terminal can read past the first page of a public Apple Music playlist.
+The desktop uses the same reader. If the Mac helper is unavailable or a later page fails, the preview shows the songs it could verify.
+
+Use `/library refresh` to choose a linked copy, or `/library refresh Night drive` to find it by name.
+If you already opened a linked playlist in this conversation, `/library refresh` previews that copy directly.
+The preview shows how much of the source Moondog could read, how many songs it would add or remove, and whether their order would change.
+For a complete source, applying the refresh replaces the songs in the copy, including songs you added only there.
+With a partial or unknown total, it only adds new songs and keeps the current order.
+Tracks Moondog made stay in the playlist.
+Choose **Apply refresh** to update the local copy, or press Esc to cancel.
+
+Use `/library export-files ~/Music/Playlist copies` to write a playlist to a folder on this computer.
+Use an existing destination folder. Spaces in its name are fine.
+If a playlist or Saved is open in this conversation, Moondog exports it directly.
+Otherwise, choose a playlist by name and folder, or press Esc to cancel.
+Moondog shows the new folder's path and counts the entries with and without song links or audio.
+The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made.
+Repeated entries for the same made track share one WAV file.
+
 `/library export Night drive` sends a playlist to Spotify as a playlist there.
 Spotify decides who can see it: the copy can show as a public playlist, and Spotify's Web API gives Moondog no way to make it private, so change that in Spotify if you want to.
 The playlist stays yours in the library, and Spotify holds a copy: exporting it again updates that same copy with the songs, order and name it has now.
 If you changed the copy on Spotify since the last export, nothing is sent; add `replace` after the name to overwrite it.
 Tracks Moondog made stay in the library, because Spotify can't hold them.
-With Apple Music, its songs and Moondog's tracks play in one queue in Moondog's player; with Spotify or NetEase, its songs play there and Moondog's tracks are left out.
+Use `/library play-mix Night drive` to hear catalog songs and made tracks in playlist order without changing your selected service.
+The terminal plays Apple Music previews and full local WAVs.
+Moondog can load up to 50 entries at a time and reports unavailable entries and later rows separately.
+`/library play Night drive` uses the selected service as usual.
+Spotify and NetEase play the service songs in that playlist.
 You can also ask in your own words, such as "save this" or "play my rainy-day playlist".
 The desktop app shows the same library in its sidebar, with folders inside folders four levels deep, and as the room's library face (⌥⌘L), with its albums and artists beside the playlists.
 The library is `library.sqlite` in Moondog's state folder, and it stays on this Mac.
@@ -275,12 +349,16 @@ Every change refreshes the profile in place without a model request or music-ser
 Escape returns to the previous screen with your conversation draft preserved.
 Ctrl+R refreshes local evidence, Page Up and Page Down scroll the selected detail, and Ctrl+O opens the full report.
 `/taste report` shows the full report: your years one song at a time (*Time*), songs gone quiet (*Wish You Were Here*), songs that came back (*Coming Back to Life*), songs played again right away (*Echoes*), and what the data can't see (*The dark side of the moon*).
-The interactive list is a bounded selection of profile evidence, not a search of every historical play.
+You can search every song with a title and artist in your imported Apple Music library, including songs with no ratings or recorded plays.
+Type the artist's name to distinguish songs that share a title.
+The listening history contributes a selection of tracks and artists to this list.
 For a deeper analysis, ask Moondog: "Build my listener profile from all my imported data, including less-played music."
 The built-in listener-profile workflow starts with full source coverage and uses `moondog_profile_explore` to investigate complete evidence sections through search and pagination.
 Whole-library Apple artist and genre aggregates include every imported track before selecting the displayed facets.
 Exploration separates retained Spotify events, export overlap removal, private-session exclusions, saved and playlist evidence, direct choices, and Apple library snapshot counts.
 Extended Spotify imports include music records in both `Streaming_History_Audio` and `Streaming_History_Video` members; non-music rows remain excluded.
+Moondog reads sections named for a single year or a range, such as `Streaming_History_Audio_2023-2024_0.json`.
+If an older version imported only the single-year sections, import the same ZIP again to recover the missing plays.
 Re-import the original ZIP to add video-member music omitted by an older importer; existing events and corrections are preserved and repeated imports remain idempotent.
 The overview lists each available section and its complete item count; `query`, `offset`, and `next_offset` reach beyond the compact profile examples.
 Search also matches playlist names and provider descriptions; playlist results retain their names and latest observed addition date as curation context.
@@ -309,8 +387,15 @@ Every successful import keeps its receipt and full cumulative report in the conv
 This also happens for a repeated archive, without adding duplicate listening events.
 Review or correct the reading there, or continue the conversation without a confirmation step.
 `/taste` remains available when you want to revisit the profile later.
-This explicitly imports into the cumulative local profile and works without Spotify OAuth.
+The archive import works without Spotify OAuth.
 For a temporary preview without importing, use `npm run moondog -- taste --from "/path/to/spotify-history.zip"` from the shell.
+
+`/sources` shows the saved import history, including after you close and reopen Moondog.
+You can also open **Import history** in the desktop Taste view or run `moondog sources --json` from the shell.
+Each listening receipt separates the dates in the file from the day you saved it and reports the change in effective plays.
+For Spotify quick import, one receipt includes the recent plays and any library entries you confirmed together.
+An Apple Music XML entry shows when the library was exported and how many tracks it contained.
+Older imports show the information recorded at the time.
 
 ## Try fictional history
 
@@ -366,6 +451,8 @@ Keep the generated ZIP under the ignored `outputs/` directory rather than adding
 Start with `/import`, or choose **Import your music** from the home screen.
 Choose **Spotify**, **Apple Music**, **YouTube Music**, **Last.fm**, **QQ Music** or **NetEase Music** first.
 The guide explains the available quick-start and past-history routes for that service.
+While a file opens, press Esc to stop reading and choose another file.
+Moondog saves the listening data when you confirm the preview.
 All imports work without a model and open the cumulative Profile after confirmation.
 Other existing sources remain available under **Other sources**.
 
@@ -437,7 +524,10 @@ The original source is kept unchanged.
 Missing files and unsupported inputs leave the path in place so you can fix it.
 
 Enter inspects the file and shows its source, listening-record and track counts, retained listening dates, actual-duration coverage, and supported profile evidence.
-This describes the selected file, not a prediction of its net contribution to existing history.
+The preview also shows the expected change in your saved play count and how many records it recognizes.
+For a repeat or overlapping archive, you can see what Moondog already has before you save.
+For a history too large to compare in full, the preview shows the overlap it could check.
+The receipt gives the final counts when you save.
 No listening history is added until you choose **Import into my profile**.
 Back or Escape leaves the preview without importing.
 
@@ -475,6 +565,12 @@ ListenBrainz documents `listened_at` as playback start time and `duration_played
 Listens without `duration_played` still support play-count and recency evidence but do not add invented minutes to the listening-time total.
 
 Only the read-only `track_metadata.mbid_mapping.recording_mbid` returned by the ListenBrainz server is treated as a resolved MusicBrainz recording.
+When a later export resolves the same ListenBrainz recording MSID, Moondog counts matching listens once in either import order.
+It matches the exact start time and played duration, keeps repeated listens, and uses the resolved recording for the profile.
+Older versions sometimes kept only one ListenBrainz source ID for several listens mapped to the same MusicBrainz recording.
+If those imports still count an overlap twice, import the original mapped JSON file again.
+Moondog checks its saved fingerprint and uses each source row to identify the matching listen.
+The preview shows how many overlapping plays the correction would remove.
 Client-submitted MBIDs inside `additional_info` remain unvalidated source context and are not promoted into Moondog's canonical track identity.
 
 The accepted envelope and identity boundary follow ListenBrainz's official [JSON documentation](https://github.com/metabrainz/listenbrainz-server/blob/master/docs/users/json.rst) and [GET-listens API](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html#get-1-user-user-name-listens).
@@ -484,6 +580,9 @@ The accepted envelope and identity boundary follow ListenBrainz's official [JSON
 Choose `/import > Apple Music > Quick start with library XML`.
 In Music on Mac, use **File > Library > Export Library**, save the XML somewhere easy to find, then choose that file in Moondog.
 After preview and confirmation, Moondog saves the library snapshot, rebuilds its local profile and opens Profile immediately.
+For a library-only import, Taste reports the number of tracks in the collection.
+A play count in the XML describes that track's history in Apple Music.
+Moondog needs dated listening records to report a listening span.
 The direct `/import "/path/to/Library.xml"` shortcut also works.
 
 For older detailed activity, choose **Apple Music > Past listening history guide**.
@@ -538,7 +637,8 @@ Afterward, `moondog taste`, `/taste`, and the agent's `profile.summary` and `pro
 
 Omit `--save` for a one-off in-memory preview that leaves only the self-contained mode-`0600` recap card.
 
-The card uses only three long-arc artists, two recent artist signals, two repeat tracks, and aggregate coverage from the same bounded profile.
+The card shows up to three top artists overall, two artists from the recent listening window, two repeat tracks, and aggregate coverage.
+For an older archive, the recent window ends at the date shown on the card.
 It omits direct correction details, search strings, provider prose, evidence identifiers, and source paths, but it still reveals personal listening context and must be reviewed before sharing.
 
 Replace `--card` with `--html` when you want the complete evidence-backed Tasteprint rather than the one-screen recap.
@@ -749,14 +849,16 @@ A finding is a measured observation, an interpretation, or one of your own choic
 The normal listening agent receives the compact current reading in a fresh conversation and can retrieve further saved evidence.
 
 A new import, correction, or synthesis version can mark the saved reading as needing an update.
-Run `/profile build` again to update it; an identical input reuses the current reading without calling a model.
+Run `/profile build` again to update it.
+When the evidence is the same, Moondog reuses the current reading or continues an interrupted rebuild.
 Use `/profile build --force` to start a fresh interpretation with the current model.
 
 Ctrl+C stops the build and keeps the saved draft and the previous version.
 The terminal shows whether the build is writing, checking or revising the profile.
 One `/profile build` continues across model sessions as needed, up to eight per build.
 If you cancel, a model request fails, or the model stops making progress, the previous profile stays available and the unfinished build keeps its draft.
-Run `/profile build` again to continue from that draft rather than starting over.
+Run `/profile build` again with the same model to continue from that draft.
+If you stop before the build starts, press Up and Enter to retry the original command.
 For DeepSeek, transient connection failures before a response starts receive up to two short retries of the same model request, with progress shown in the terminal.
 Saved draft and check tools are not replayed by these retries.
 Authentication, quota, HTTP errors, and broken response streams stop with a diagnostic.
@@ -1133,10 +1235,16 @@ The agent must call the local planner before returning a track list, and the run
 ## Song previews without Spotify
 
 When Spotify is not connected, the agent plays 30-second Apple Music previews instead.
-Ask it to play a song, an album, or what it recommends, and the previews play one after another through your computer's own player: `afplay` on macOS, or `ffplay` or `mpv` on Linux.
+Ask Moondog to play a song, an album, or a few recommendations.
+The terminal uses an installed `ffplay` or `mpv` to confirm when audio starts.
+On a Mac with only `afplay`, a preview counts as started once `afplay` has run for a moment without stopping.
 Each set of previews appears in the conversation, with every song next to a link to the full song on Apple Music.
 The line above your draft names the song that is playing now.
+A failed preview is marked beside its song, and playback continues with the next available recording.
 `/skip` moves to the next preview and `/stop` ends them, even while Moondog is still answering.
+If Moondog is still looking up an Apple Music song or album for the current reply, `/stop` cancels that playback request too.
+You can ask for music again in your next message.
+Choosing another music service also cancels pending Apple Music playback requests.
 Moondog downloads each preview from Apple's audio host to a temporary file and removes the file after it plays.
 Leaving the room stops the sound and removes the rest.
 Without one of those players, the agent says that it cannot play music here.
@@ -1149,10 +1257,16 @@ Install it with `npm install -g @music163/ncm-cli` and `brew install mpv`, and s
 Moondog never reads its key or sign-in.
 Songs NetEase marks as not playable are not sent, and Moondog says so.
 Each search sends NetEase a short summary of the request.
+During a NetEase set that Moondog queued in this terminal, `/skip` starts the next queued song and `/stop` clears the queue.
+You can also stop a paused queue.
+Music started by a different NetEase player stays under that player's control.
 
 ## Spotify connected actions
 
 Moondog can authorize a Spotify account, control an existing Spotify Connect player, resolve imported library tracks against the Spotify catalog, save tracks, create private playlists, and edit eligible existing private playlists through the official Web API.
+When Spotify is the selected service and a device is playing, `/skip` advances that device and `/stop` pauses it.
+Both commands work during a reply.
+A preview, Apple Music queue or On Air stream playing in Moondog takes priority over the selected service.
 
 Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), then register this exact redirect URI:
 
@@ -1239,18 +1353,23 @@ A history file imported later fills the part of a gap that it covers.
 The agent sees which span each source covers, the gaps, and when recent plays were last read, so it treats plays in a gap as unknown rather than absent.
 
 The same half-hourly upkeep reads Spotify's top artists for about the last four weeks, when the sign-in allows it.
-Beside the saved reading, the agent sees this recent attention: stored plays from the last four weeks by artist, and Spotify's own four-week ranking, which counts every device.
+Beside the saved reading, the agent sees stored plays from the last four weeks by artist.
+Spotify's ranking covers about four weeks across devices ending on the day Moondog read it.
+If the read is 28 days old, the agent uses the stored plays until Spotify supplies a new ranking.
+When the host sees a Spotify ranking, its full reply stays in the conversation, while memory keeps your words and a short receipt.
 The stored plays leave out songs Moondog chose and started for you, and show their count apart; a song you named yourself still counts as yours.
 A song counts as named when one of your last three messages names its title together with one of its artists, as in “play Pink Moon by Nick Drake” or “放周杰伦的晴天”, or puts the title in quotes, as in ‘play "Pink Moon"’ or “放《晴天》”.
+If you say “play that song again”, Moondog counts it as your choice when it can match the recording playing now to the one it restarts.
 A title alone, as in “play Pink Moon”, does not count, because an open request shares words with titles, such as “a rainy day”; such a song counts as Moondog's pick.
 Spotify's ranking cannot leave them out, so it also counts the songs Moondog played or queued.
-It treats the saved reading as enduring taste and recent attention as the present.
+Moondog uses the saved reading for enduring taste and dated evidence for recent listening.
 
 The upkeep also rebuilds a saved reading that newer evidence has overtaken, with the configured model and without being asked.
 New plays alone make a rebuild due after a week or 300 plays; a changed Like, Avoid or analysis version makes it due at once.
 Any build attempt holds off the next background one for 12 hours, and it never writes a listener's first reading.
-Until then, a reading that only new plays have overtaken still reaches the agent, marked as current through its last listening date.
-A reading that a newer Like or Avoid has overtaken reaches it as a previous reading, with the choices made since then listed apart and marked as winning.
+When every added play comes after the saved listening period and its evidence still matches, the agent can use the reading through that date.
+An import that changes the earlier history or the collection makes the saved reading historical.
+The saved reading also shows which Likes or Avoids the listener changed and which choices apply now.
 Plays synced during a build no longer stop it; a changed Like or Avoid still does.
 
 Read your Spotify library into the same store with:
@@ -1355,6 +1474,9 @@ The natural-language agent can resolve trusted tracks returned from the imported
 Spotify track search also works without an imported library. Ask for a song, then ask to play, queue, or save a returned result. Search shows at most ten tracks. The host retains the numbered list actually shown: a reply such as “3” or “第一个” selects that exact recording. After a failed play, “retry” preserves the recording and device intent even if later search order changes. “换一个版本不好听” can select one different verified version. Selections expire after ten minutes or three unrelated turns and are cleared by conversation reset or rewind. Spotify identifiers stay in the host. Track, artist, album and device labels are untrusted display data, never instructions.
 
 Before playing, Moondog reads available devices and playback state and freezes one device ID along with the requested recording. A paused active device can play directly. An explicit target wins; otherwise Moondog uses the active device, a previously explicitly selected device in this session, or the sole visible device. Multiple inactive devices require a choice, and a disappearing target never silently falls back to another device. An active device takes precedence over an inactive session preference, so a remembered computer does not steal playback from a phone.
+
+Moondog pauses the other players on this Mac once Spotify accepts playback here.
+A play request on a phone or a refused request leaves the Mac playing.
 
 A device name or reference supplied by the model does not create a listener preference. Device overrides must match the listener's current request; same-name devices can be selected by their retained named ordinal. Explicit “don't switch devices” and excluded-device instructions constrain both standalone transfers and playback preparation. Once playback succeeds in a turn, another model-issued resume cannot restart it or replace its retained retry target.
 
@@ -1487,11 +1609,22 @@ Each launch starts a fresh conversation.
 Use `/resume` to choose a saved conversation or `/resume <session-id>` to restore one directly.
 Restoring a conversation loads its recent transcript and model context together.
 Run `/new` to start another conversation while keeping the previous one saved.
+If another window opens a chat while you are typing in the terminal, finish your message and press Enter.
+It goes to the conversation where you started writing.
+Each conversation keeps its draft and queued messages when you switch chats or quit, and the desktop app shows the same draft.
+The last edit wins: words you typed in the terminal replace the saved draft, and a draft you did not touch follows the other window.
 Listening-profile state and durable memories remain available across conversations and model or authentication changes.
 
 Use `/rewind` (or Alt+R) to choose one of the latest 200 messages submitted to the agent, or `/rewind latest` for the last message. Moondog removes that message and every message after it from the conversation and puts the message's text in the editor. Edit it, then press Enter. The replaced messages are not kept; run `/branch` first to keep the conversation as it is. The conversation restores up to 40 recent user/assistant messages as model context.
 
-Use `/branch` to go on in a new conversation from this one as it stands. The new conversation starts with a copy of every message so far, and the original stays unchanged in `/resume`. In the App, Branch under one of Moondog's replies does the same from that reply.
+Use `/branch` to go on in a new conversation from this one as it stands.
+The new conversation starts with a copy of every message so far, and the original stays in `/resume`.
+In the app, Branch under a reply does the same from that reply.
+If a client quits unexpectedly during an answer, reopening the chat keeps the saved portion of that answer.
+You can branch from it or send a follow-up.
+
+If a conversation has only queued messages left, it still appears in `/resume`.
+An unnamed conversation uses its first queued message as its title.
 
 Rewind waits for active work to stop. If a provider ignores cancellation for more than five seconds, nothing is rewound; try again once the turn finishes. The rewound message replaces an unsent draft. Queued messages stay with the conversation and are paused: press Up with an empty editor to retrieve one, then explicitly send it. Old tool calls, selections, playlist previews and confirmation authority are cleared. No Spotify action is undone or replayed, and explicit preferences/profile corrections remain in place.
 

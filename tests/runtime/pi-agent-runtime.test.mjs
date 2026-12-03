@@ -14,12 +14,15 @@ import {
 } from "@earendil-works/pi-ai";
 
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import {
   createSyntheticDomainServices,
   DomainServiceError,
 } from "../../src/core/synthetic-domain-services.mjs";
 import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { musicHash, prepareMusicBundle } from "../../src/profile/music-import-bundle.mjs";
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
 import { listenerClock, PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { OfflineAgentRuntime } from "../../src/runtime/pi/configured-runtime.mjs";
@@ -746,6 +749,86 @@ test("Pi adapter executes a trusted read-only diagnostic tool", async () => {
   );
   assert.equal(faux.state.callCount, 2);
   assert.equal(runtime.publicStatus().external_effects, "disabled");
+});
+
+test("the source tool reads a bounded receipt page when the listener asks about imports", async () => {
+  const application = fakeApplication();
+  const requests = [];
+  const item = { kind: "listening", sourceFormat: "spotify_extended_streaming_history",
+    earliestOccurredAt: "2023-09-01T21:12:00.000Z", importedAt: "2026-11-30T12:00:00.000Z", effectiveEventDelta: 0 };
+  application.importSourceHistory = async (page) => {
+    requests.push(page);
+    return { offset: 2, items: [item], total: 3, nextOffset: null };
+  };
+  const faux = fauxProvider();
+  const { runtime } = configuredRuntime(application, faux);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_source_status", { view: "imports", offset: 2, limit: 1 })], { stopReason: "toolUse" }),
+    (context) => {
+      const [result] = toolResults(context, "moondog_source_status");
+      assert.deepEqual(result.items, [item]);
+      return fauxAssistantMessage([fauxText("That import added no plays.")]);
+    },
+  ]);
+  const result = await runtime.prompt("What changed when I imported that file?");
+  assert.equal(result.text, "That import added no plays.");
+  assert.deepEqual(requests, [{ offset: 2, limit: 1 }]);
+});
+
+test("Pi uses the dated Spotify ranking only within its window and keeps its reply out of general memory", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "moondog-pi-ranking-"));
+  const memoryStore = await openLocalMemoryStore({ databasePath: path.join(dir, "memory.sqlite") });
+  const start = Date.parse("2026-09-01T12:00:00Z");
+  let now = start, artist = "Juniper Room";
+  const stored = { plays: 1, top_artists: [{ name: "Paper Mills", plays: 1 }] };
+  const application = new MoondogApplication({
+    importsRoot: path.join(dir, "no-imports"), now: () => now, memoryStore,
+    domainServices: { recentAttention: () => stored }, spotifyTopArtists: {},
+    spotifyConnection: {
+      ready: () => true, publicStatus: () => ({ provider: "spotify", state: "ready" }),
+      service: { async topItems() {
+        if (!artist) throw new Error("Fictional outage");
+        return { items: [{ name: artist }] };
+      } },
+    },
+  });
+  t.after(async () => {
+    application.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const { faux, runtime } = configuredRuntime(application);
+  async function ask() {
+    let attention;
+    faux.setResponses([context => {
+      const trusted = context.messages.find(message => message.content?.[0]?.text?.startsWith("[Trusted Moondog product context]"));
+      const lines = trusted.content[0].text.split("\n");
+      const index = lines.findIndex(line => line.startsWith("[Trusted Moondog recent attention"));
+      attention = JSON.parse(lines[index + 1]);
+      const name = attention.spotify_top_artists_4_weeks?.artists[0] ?? attention.stored_plays.top_artists[0].name;
+      return fauxAssistantMessage([fauxText(`Your recent listening includes ${name}.`)]);
+    }]);
+    const result = await runtime.prompt("What have I listened to lately?");
+    assert.equal(result.status, "completed", result.text);
+    assert.deepEqual(attention.stored_plays, stored);
+    return attention.spotify_top_artists_4_weeks;
+  }
+  await application.refreshSpotifyTopArtists();
+  now += 3 * 86_400_000;
+  artist = null;
+  await assert.rejects(application.refreshSpotifyTopArtists(), /Fictional outage/u);
+  const fresh = await ask();
+  assert.deepEqual(fresh.artists, ["Juniper Room"]);
+  assert.equal(fresh.read_at, new Date(start).toISOString());
+  assert.match(application.conversationEntries().at(-1).assistant_text, /Juniper Room/u);
+  assert.match(application.currentSessionTurns().at(-1).text, /reply used Spotify data/u);
+  now = start + 28 * 86_400_000;
+  application.startNewSession();
+  runtime.restoreSession();
+  assert.equal(await ask(), undefined);
+  assert.match(application.currentSessionTurns().at(-1).text, /Paper Mills/u);
+  artist = "Canal Keys";
+  await application.refreshSpotifyTopArtists();
+  assert.deepEqual((await ask()).artists, ["Canal Keys"]);
 });
 
 test("Pi adapter exposes bounded useful Spotify status and one-shot controls when connected", async () => {
@@ -1595,6 +1678,39 @@ test("Time Machine tool creates a chronological private-history plan", async () 
   assert.match(result.text, /尚未写入 Spotify/u);
   assert.doesNotMatch(result.text, /PRIVATE_|\/private\//u);
   application.close();
+});
+
+test("a playlist-only profile gives the host each same-title recording and the collection counts", async (t) => {
+  const subjectId = "11111111-1111-4111-8111-111111111111";
+  const store = await openEphemeralListeningHistoryStore();
+  const domainServices = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const application = new MoondogApplication({ domainServices, importsRoot: "/private/moondog-synthetic-missing-source" });
+  t.after(() => application.close());
+  const entries = [
+    ["1", "Night Ferry", "Mira Vale", "A"], ["2", "Night Ferry", "Lena Kestrel", "A"],
+    ["3", "Copper Wake", "North Room", "A"], ["3", "Copper Wake", "North Room", "B"],
+  ];
+  store.ingestImport(prepareMusicBundle({ provider: "netease", subjectId, capturedAt: "2025-07-01T00:00:00.000Z",
+    digest: musicHash(JSON.stringify(entries)), size: 400, members: ["fictional.json"],
+    rows: entries.map(([id, title, artist, playlistId], i) => ({
+      id, title, artist, playlistId, playlistName: `Mix ${playlistId}`, position: i + 1, member: "fictional.json",
+    })),
+  }).bundle);
+  const { faux, runtime } = configuredRuntime(application);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_profile_summary", { max_items: 10 })], { stopReason: "toolUse" }),
+    (context) => {
+      const [profile] = toolResults(context, "moondog_profile_summary");
+      assert.deepEqual(profile.strong_preferences.filter(item => item.label === "Night Ferry")
+        .map(item => [item.entity_type, item.artist_credit]).sort(), [["track", "Lena Kestrel"], ["track", "Mira Vale"]]);
+      assert.equal(profile.strong_preferences.filter(item => item.label === "Copper Wake").length, 1);
+      assert.deepEqual([profile.coverage.collection_tracks, profile.coverage.playlist_memberships,
+        profile.coverage.profiled_listening_events], [3, 4, 0]);
+      assert.deepEqual(profile.listener_assertions.active, []);
+      return fauxAssistantMessage([fauxText("Both recordings are in the collection.")]);
+    },
+  ]);
+  await runtime.prompt("Which recordings of Night Ferry are in my collection?");
 });
 
 test("profile tool projects private Spotify behavior and curation into model context", async () => {

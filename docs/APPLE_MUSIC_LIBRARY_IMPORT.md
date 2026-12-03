@@ -27,7 +27,11 @@ You can also enter the path directly:
 
 Moondog reads and parses the whole file in memory before it saves anything.
 
-The preview shows the file name, the number of songs, the export date, and a note that a library shows what you keep, not when you played each song.
+The preview shows the file name, song count, export date, and number of songs with a last-played date.
+The snapshot can also supply favorites, ratings and play counts when the export includes them.
+The preview counts songs and lists how many explicitly marked podcasts, audiobooks, movies or TV shows it leaves out.
+Music videos and entries with an unknown media type remain eligible.
+An export containing only identified non-music items leaves the current profile unchanged.
 
 It does not show track names, artists, albums, playlist names, provider identifiers, or local paths.
 
@@ -61,14 +65,18 @@ Batch directories use mode `0700`, and files use mode `0600`.
 Writes are staged in a private temporary directory and renamed into place only after every file succeeds.
 
 An existing matching batch is verified and treated as an idempotent no-op.
+Some earlier imports kept non-music items without recording their media types.
+Reopening the exact XML checks that earlier copy and explains why those items are still there.
+A newly exported library containing songs can update the musical profile when its source date is newer.
 
 An existing mismatched or corrupted batch fails closed and is never overwritten.
 
 After the batch is saved, Moondog rebuilds the disposable A1 projection and opens the cumulative profile in the same terminal session.
+In Taste, search by title and artist to find a saved song, mark a preference, or start a discovery request.
 
 ## Output Semantics
 
-Each source track becomes a provisional `TrackRef` candidate plus one provider-specific aggregate snapshot.
+Each retained track becomes a provisional `TrackRef` candidate plus one provider-specific aggregate snapshot.
 
 Candidate `TrackRef` identifiers are unique to an import batch.
 

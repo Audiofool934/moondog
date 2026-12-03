@@ -115,11 +115,69 @@ export function sameSong(entry, now) {
 }
 
 // ── What a playlist or a folder can be asked to do ─────────────────────────────────────────
+function playlistImportCount({ read, total, partial }, t) {
+  if (Number.isInteger(total) && total > read) return t("importReadOf", { read, total });
+  return partial ? t("importPartial", { read }) : t("entries", { count: read });
+}
+
+const PLAYLIST_SERVICES = { spotify: "Spotify", apple_music: "Apple Music", netease: "netease", qq_music: "qqMusic" };
+export function playlistImportQuestion(preview, t) {
+  const service = PLAYLIST_SERVICES[preview.provider] ?? "";
+  const from = service === "netease" || service === "qqMusic" ? t(service) : service;
+  return { message: t("importQuestion", { name: preview.name }), detail: `${playlistImportCount(preview, t)} · ${from}\n${preview.sample.join("\n")}`,
+    confirm: t("importConfirm"), cancel: t("cancel"), checkbox: t("importShapesTaste"), checked: preview.owned === true };
+}
+
+export function playlistImportReceipt(data, t) {
+  const receipt = data.taste === "added" ? t("importedWithTaste", { name: data.playlist?.name ?? "" }) : data.taste === "failed" ? t("importedTasteFailed")
+    : t("importedPlaylist", { name: data.playlist?.name ?? "" });
+  return data.partial ? `${receipt} ${playlistImportCount(data, t)}` : receipt;
+}
+
+export function playlistPlaybackNotice(data, t) {
+  if (data.state === "empty") return t("playlistEmpty");
+  if (data.state === "not_found" && !(data.withAppleMusic && data.remaining_count)) return t("noticeNothingFound");
+  const parts = [];
+  if (data.player === "moondog") {
+    if (data.state === "playing" && data.withAppleMusic) parts.push(t(data.whole_songs ? "mixFullSongs" : "mixPreviews"));
+    if (data.state === "pending") parts.push(t("localPlayPending"));
+    if (data.state === "completed") parts.push(t("localPlayCompleted"));
+    if (data.state === "failed" && !data.failed_to_play) parts.push(t("localPlayFailed"));
+    if (data.withAppleMusic) {
+      const count = (data.playing ?? 0) + (data.queued ?? 0) + (data.completed ?? 0) + Number(data.state === "pending");
+      if (count > 0) parts.push(count === 1 ? t("oneEntry") : t("entries", { count }));
+    }
+    if (data.failed_to_play) parts.push(t("localPlayFailures", { count: data.failed_to_play }));
+    if (data.not_started) parts.push(t("localPlayUnattempted", { count: data.not_started }));
+  }
+  if ((data.player === "moondog" || data.withAppleMusic) && data.not_found) parts.push(t("mixUnavailable", { count: data.not_found }));
+  if (data.withAppleMusic && data.remaining_count) parts.push(t("mixRemaining", { count: data.remaining_count }));
+  if (parts.length) return parts.join(" · ");
+  return data.left_out_made ? t("madeLeftOut", { action: t("playAppleMix") }) : data.not_found ? t("notFoundSome") : null;
+}
+
+export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice }) {
+  if (!preview.changed) {
+    notice(t(preview.partial ? "refreshNothingNew" : "refreshUpToDate", { name: preview.playlist.name }));
+    return;
+  }
+  notice("");
+  const details = [t("refreshCounts", { added: preview.added, removed: preview.removed })];
+  if (preview.reordered) details.push(t("refreshReordered"));
+  if (preview.partial) details.push(Number.isInteger(preview.total) ? t("importReadOf", { read: preview.read, total: preview.total })
+    : t("entries", { count: preview.read }));
+  const onlyDetails = !preview.added && !preview.removed && !preview.reordered;
+  details.push(t(onlyDetails ? "refreshDetails" : preview.partial ? "refreshPartial" : "refreshFull"));
+  const confirmed = await confirm?.({ message: t("refreshQuestion", { name: preview.playlist.name }),
+    detail: details.join("\n"), confirm: t("refreshFromLink"), cancel: t("cancel") });
+  if (confirmed) send({ type: "library-refresh", token: preview.token });
+}
+
 /**
  * The menus the sidebar, the face and the open playlist share. Each place adds only what is its own: where a
  * name is typed (`rename`), and what making something new means there.
  */
-export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
+export function libraryActions({ state, send, t, menu, onExport = () => {}, native = globalThis.window?.moondogApp }) {
   const library = () => state.library ?? { folders: [], playlists: [] };
   const folderOf = (id) => library().folders.find((folder) => folder.id === id) ?? null;
   const depthOf = (folderId) => { let depth = 0; for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) depth += 1; return depth; };
@@ -150,7 +208,13 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
     walk(null, 0);
     return [{ id: "into:", label: t()("topLevel"), enabled: moving.parentId !== null }, ...(items.length ? [{ type: "separator" }, ...items] : [])];
   }
-  const play = (id, { shuffle = false, entryId = null } = {}) => send({ type: "library-play", playlistId: id, ...(shuffle ? { shuffle: true } : {}), ...(entryId ? { entryId } : {}) });
+  const play = (id, { shuffle = false, entryId = null, withAppleMusic = false } = {}) => send({ type: "library-play", playlistId: id,
+    ...(shuffle ? { shuffle: true } : {}), ...(entryId ? { entryId } : {}), ...(withAppleMusic ? { withAppleMusic: true } : {}) });
+  const canPlayMix = (playlist) => {
+    if (!["spotify", "netease"].includes(state.playbackService)) return false;
+    if (!Array.isArray(playlist.entries)) return playlist.made > 0 && playlist.count > playlist.made;
+    return playlist.entries.some(entry => entry.kind === "song") && playlist.entries.some(entry => entry.kind === "made" && entry.audio_kept !== false);
+  };
   /** Asks, then deletes; answers whether the playlist went. */
   async function deletePlaylist(playlist) {
     const confirmed = await window.moondogApp?.confirm?.({ message: t()("deletePlaylistQuestion", { name: playlist.name }), detail: t()("deletePlaylistDetail"),
@@ -172,24 +236,30 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
   async function playlistMenu(playlist, event, { plays = true, gathered = false, onDeleted = () => {} } = {}) {
     const own = !playlist.saved && !gathered;
     const groups = [
-      plays ? [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }] : [],
+      [...(plays ? [{ id: "play", label: t()("play") }, { id: "shuffle", label: t()("shufflePlaylist") }] : []),
+        ...(!gathered && canPlayMix(playlist) ? [{ id: "play-apple-mix", label: t()("playAppleMix") }] : [])],
       own ? [{ id: "rename", label: t()("renamePlaylist") },
         { id: "move", label: t()("moveTo"), submenu: placesFor({ kind: "playlist", id: playlist.id, parentId: playlist.folderId ?? null }) }] : [],
+      own && (playlist.linked ?? Boolean(playlist.source?.url)) ? [{ id: "refresh-link", label: t()("refreshFromLink") }] : [],
       // A service that takes a playlist is offered once it is connected: the playlist stays here, the service gets a copy.
-      state.spotify === "ready" && !gathered ? [{ id: "export", label: t()("exportToSpotify") }] : [],
+      !gathered ? [...(native?.exportPlaylistFiles ? [{ id: "export-files", label: t()("exportFiles") }] : []),
+        ...(state.spotify === "ready" ? [{ id: "export", label: t()("exportToSpotify") }] : [])] : [],
       own ? [{ id: "delete", label: t()("deletePlaylist") }] : [],
     ].filter((group) => group.length);
     if (!groups.length) return null;
     const chosen = await menu(groups.flatMap((group, at) => (at ? [{ type: "separator" }, ...group] : group)), event);
     if (!chosen) return null;
     if (chosen === "play" || chosen === "shuffle") play(playlist.id, { shuffle: chosen === "shuffle" });
+    if (chosen === "play-apple-mix") play(playlist.id, { withAppleMusic: true });
     if (chosen === "export") onExport(playlist);
+    if (chosen === "export-files") await native.exportPlaylistFiles(playlist.id);
+    if (chosen === "refresh-link") send({ type: "library-refresh-preview", playlistId: playlist.id });
     if (chosen.startsWith("into:")) send({ type: "library-playlist-save", id: playlist.id, folderId: chosen.slice(5) || null });
     if (chosen === "delete" && await deletePlaylist(playlist)) onDeleted();
     return chosen;
   }
   /** Whether a playlist's menu would hold anything besides play. */
-  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => (!playlist.saved && !gathered) || (state.spotify === "ready" && !gathered);
+  const hasPlaylistMenu = (playlist, { gathered = false } = {}) => !gathered && (!playlist.saved || Boolean(native?.exportPlaylistFiles) || state.spotify === "ready" || canPlayMix(playlist));
   /** A folder's menu; `rename` and the `new-…` items are the caller's, as each place makes and names its own way. */
   async function folderMenu(folder, event) {
     const deep = depthOf(folder.id) >= MAX_DEPTH;
@@ -211,11 +281,19 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
   /** The menu for making something new; answers "playlist", "folder" or "import". */
   const newMenu = (event, { folders = true } = {}) => menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder"), enabled: folders },
     { type: "separator" }, { id: "import", label: t()("importPlaylist") }], event);
-  /** A song's menu: play from it, keep it, add it to a playlist, and take it out where it can be. */
-  async function entryMenu(entry, event, { from, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
+  // A row can append only to the player the listener sees. Music.app exposes no editable queue.
+  function queuePlayer(entry, now) {
+    if (!now || now.making || now.canQueue === false || state.onAir) return null;
+    if (now.local) return (entry.kind === "made" ? entry.audio_kept : state.playbackService === "apple_music") ? "moondog" : null;
+    const service = now.service ?? "spotify";
+    return entry.kind === "song" && service === state.playbackService && ["spotify", "netease"].includes(service) ? service : null;
+  }
+  async function entryMenu(entry, event, { from, now, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
+    const where = queuePlayer(entry, now);
     const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
     const chosen = await menu([
-      ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) }, { type: "separator" }] : []),
+      ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) },
+        { id: "queue", label: t()("addToUpNext"), enabled: Boolean(where) }, { type: "separator" }] : []),
       ...(saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
       { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
       ...(removable ? [{ type: "separator" },
@@ -223,6 +301,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {} }) {
     ], event);
     if (!chosen) return null;
     if (chosen === "play") play(from, { entryId: entry.id });
+    if (chosen === "queue" && where) send({ type: "library-queue", playlistId: from, entryId: entry.id, where });
     if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: "saved" });
     if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: chosen.slice(3) });
     if (chosen === "remove") onRemove(ids);

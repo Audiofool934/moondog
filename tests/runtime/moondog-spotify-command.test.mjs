@@ -465,6 +465,7 @@ test("Spotify account-data import explains cross-format reconciliation", async (
     now: () => Date.UTC(2026, 7, 29, 5, 0, 0),
     historyArchiveImporter: async () => ({
       source_key: "spotify.account_data.streaming_history",
+      listening_events: [{ played_ms: 94_000 }, { played_ms: 0 }, { played_ms: 21_000 }],
     }),
     recentActivityStore: {
       ingestImport() {
@@ -489,7 +490,10 @@ test("Spotify account-data import explains cross-format reconciliation", async (
     },
   });
 
-  assert.match(stdout.value(), /2 plays you already had were replaced with more detailed versions/u);
+  assert.match(stdout.value(), /2 overlapping records/u);
+  assert.match(stdout.value(), /profile has 1 more play/u);
+  assert.match(stdout.value(), /Listening time is known for 3 of 3 plays/u);
+  assert.doesNotMatch(stdout.value(), /songs new to your profile/u);
   assert.doesNotMatch(stdout.value(), /\/private\//u);
 });
 

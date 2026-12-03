@@ -1,3 +1,5 @@
+import { avoidKey } from "../core/listener-avoids.mjs";
+
 // The limits below apply to delivery, never to the corpus being analyzed.
 export const PROFILE_SECTIONS = Object.freeze([
   "overview", "history_artists", "history_tracks", "recent_artists", "recent_tracks",
@@ -9,6 +11,32 @@ export const PROFILE_SECTIONS = Object.freeze([
 export const TRAJECTORIES = Object.freeze(["rising", "steady", "fading", "returning", "burst", "unknown"]);
 
 const normalize = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase("und");
+// Recompose retained marks before substring search, so カ does not match ガ.
+const choiceKey = (value) => avoidKey(value).normalize("NFC");
+
+function matchesTrackCredit(row, needle, resolveChoice) {
+  if (row.entity_type !== "track" || !row.label || !row.artist_credit) return false;
+  const artist = choiceKey(row.artist_credit);
+  // A legacy Apple display label needs a catalog lookup only for a matching artist or a returned row.
+  for (const suffix of [` by ${artist}`, ` - ${artist}`]) {
+    if (needle.endsWith(suffix) && needle.slice(0, -suffix.length) === choiceKey(resolveChoice(row).label)) return true;
+  }
+  return false;
+}
+
+function matchesField(row, needle, key) {
+  return [
+    row.name, row.label, row.artist_credit, row.release, row.genre, row.year, row.evidence_kind,
+    row.source_label, row.period, row.text, row.playlist_name, ...(row.playlist_names ?? []),
+  ].some(text => key(text).includes(needle));
+}
+
+export const isListenerChoiceSection = section => section === "listener_preferences" || section === "listener_avoids";
+
+export function listenerChoiceMatcher(query, resolveChoice = row => row) {
+  const needle = choiceKey(query) || normalize(query);
+  return row => Boolean(needle) && (matchesField(row, needle, choiceKey) || matchesTrackCredit(row, needle, resolveChoice));
+}
 
 export function profileExplorationInput(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -34,16 +62,17 @@ export function profileExplorationInput(value = {}) {
   return { section, query: query.trim(), offset, limit, sort, ...(trajectory ? { trajectory } : {}) };
 }
 
-export function exploreProfileCatalog({ listening, apple, input }) {
+export function exploreProfileCatalog({ listening, apple, input, resolveChoice = row => row }) {
   const { section, query, offset, limit, sort, trajectory } = profileExplorationInput(input);
   const catalog = { ...listening?.sections, ...apple?.sections };
   const all = catalog[section] ?? [];
+  const choiceMatch = isListenerChoiceSection(section) ? listenerChoiceMatcher(query, resolveChoice) : null;
   const needle = normalize(query);
-  let matches = all.filter((row) => (!trajectory || row.trajectory === trajectory) && (!needle || [
-    row.name, row.label, row.artist_credit, row.release, row.genre, row.year, row.evidence_kind,
-    row.source_label, row.period, row.text, row.playlist_name, ...(row.playlist_names ?? []),
-  ]
-    .some((text) => normalize(text).includes(needle))));
+  let matches = all.filter((row) => {
+    if (trajectory && row.trajectory !== trajectory) return false;
+    if (!needle) return true;
+    return choiceMatch ? choiceMatch(row) : matchesField(row, needle, normalize);
+  });
   if (sort !== "ranked") {
     matches = matches.map((row, index) => ({ row, index })).sort((left, right) => {
       const order = sort === "least_played"
@@ -53,6 +82,7 @@ export function exploreProfileCatalog({ listening, apple, input }) {
     }).map(({ row }) => row);
   }
   const items = matches.slice(offset, offset + limit).map((row) => {
+    if (choiceMatch) return resolveChoice(row);
     if (!needle || !row.playlist_names) return row;
     // Search every membership, and keep matching names in the bounded display.
     return { ...row, playlist_names: [...row.playlist_names].sort((left, right) =>

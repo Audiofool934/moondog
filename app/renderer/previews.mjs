@@ -3,6 +3,9 @@
 // change goes back to the core, which reports it as the terminal's player would. When the Apple Music
 // helper can play the catalog (native/music.swift, through MusicKit), the same queue plays whole
 // songs; until it can, or if it fails, the window plays 30-second previews as before.
+import { COUNTED_PLAY_MS } from "../../src/core/play-follower.mjs";
+import { appleMusicSongId } from "../../src/integrations/apple-music/song-id.mjs";
+
 const allowed = (value, host) => {
   try {
     const url = new URL(value);
@@ -22,15 +25,48 @@ const generatedMedia = (value) => /^moondog-media:\/\/generated\/[0-9a-f]{8}-[0-
 // Its cover, which main draws from the track's receipt in characters (src/integrations/stable-audio/cover.mjs).
 const coverOf = (media) => (media ? `${media}/cover.svg` : null);
 
-// A catalog song's id is the i parameter of its music.apple.com link.
-const catalogId = (url) => { try { return new URL(url).searchParams.get("i") || null; } catch { return null; } };
+// Decode a track the same way whether it starts a playlist or joins one already playing.
+function readTrack(track, albumArt, wholeSongs, keepSentPosition) {
+  const title = String(track?.title ?? "");
+  if (!title) return null;
+  if (track.generated === true) {
+    const media = generatedMedia(track.media_url);
+    return media ? { title, artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media), generated: true, keepRef: track.keepRef,
+      generated_id: media.split("/").at(-1), duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
+  }
+  const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
+  const catalog_id = appleMusicSongId(track);
+  // If capability changed in transit, fail the sent recording at its original position.
+  // New appends are acknowledged individually and may be declined outright.
+  const sentNative = keepSentPosition && track.catalog_id === catalog_id;
+  return preview || (catalog_id && (wholeSongs || sentNative)) ? { title, artist_credit: String(track.artist_credit ?? ""), preview_url: preview,
+    catalog_id, catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt), keepRef: track.keepRef,
+    observeOutcome: track.observeOutcome === true } : null;
+}
 
 // How long a press of play or pause outranks the helper's reports that were already on their way.
 const HOLD_MS = 1500;
+// The MusicKit helper samples every five seconds and itself allows seven seconds to recognize the end.
+const END_WINDOW_MS = 7000;
+
+// Count only position changes that the elapsed clock can explain. A seek starts a new baseline.
+function sampleHearing(play, message, at) {
+  const position = message.positionMs;
+  const last = play.sample;
+  if (!Number.isFinite(position) || position < 0) { play.sample = null; return; }
+  if (last) {
+    const moved = position - last.position;
+    const elapsed = Math.max(0, at - last.at);
+    if (moved < -1000 || moved > elapsed + 1000 || (!last.playing && moved > 1000)) play.continuous = false;
+    else if (last.playing && moved > 0) play.heardMs += Math.min(moved, elapsed);
+  }
+  if (Number.isFinite(message.song?.durationMs) && message.song.durationMs > 0) play.duration = message.song.durationMs;
+  play.sample = { at, position, playing: message.status === "playing" };
+}
 
 export function createPreviews({ send, onChange }) {
-  const audio = new Audio();
-  audio.preload = "auto";
+  let audio = new Audio();
+  let audioPlaying = false;
   const session = "mediaSession" in navigator ? navigator.mediaSession : null;
   let queue = [];
   let index = 0;
@@ -40,11 +76,76 @@ export function createPreviews({ send, onChange }) {
   let mode = "preview";
   const bridge = window.moondogApp?.appleMusic ?? null;
   const full = { status: null, state: null, observedAt: 0, started: false, reported: "", token: null };
+  let lastCapabilityCheck = 0;
+  const playable = (track, art, keepSentPosition = false) => readTrack(track, art, full.status?.canPlay === true, keepSentPosition);
+  let nativeRun = 0;
+  let hearing = null;
   // The songs the helper plays now, as positions in the queue: a playlist from the listener's library mixes
   // catalog songs with tracks Moondog made, so the helper plays each run of songs and the window each made track.
   let run = { start: 0, end: 0 };
 
   const current = () => queue[index] ?? null;
+  function finishHearing(reason, at = Date.now(), nextPositionMs = 0) {
+    const play = hearing;
+    hearing = null;
+    if (!play || play.heardMs < 2000) return;
+    let heardMs = play.heardMs;
+    let completed = false;
+    if (reason !== "skip" && !play.skipRequested && play.continuous && play.sample && play.duration) {
+      const last = play.sample;
+      const left = Math.max(0, play.duration - last.position);
+      const elapsed = Math.max(0, at - last.at - nextPositionMs);
+      // Between the final tick and the next song (or the helper's ended report) only the remaining
+      // tail can have played. A pause, a jump near the end, or a short sample cannot fill it in.
+      if (left <= END_WINDOW_MS && (left === 0 || (last.playing && elapsed <= END_WINDOW_MS && left <= elapsed + 250))) {
+        const total = heardMs + Math.min(left, elapsed);
+        if (total >= play.duration - Math.min(END_WINDOW_MS, play.duration * 0.1)) {
+          completed = true;
+          heardMs = Math.min(total, play.duration);
+        }
+      }
+    }
+    // A bare end notification can follow a failed or unavailable item. Only measured listening can establish its end.
+    if (!completed && reason === "end" && !play.skipRequested) return;
+    const outcome = completed ? "completed" : heardMs < COUNTED_PLAY_MS ? "skipped" : "partial";
+    send({ type: "preview-event", id, event: { type: "full-song-outcome", position: play.index + 1,
+      outcome, heardMs: Math.round(heardMs), at: new Date(at).toISOString() } });
+  }
+  function hearNative(message) {
+    const at = Date.now();
+    const position = run.start + message.index;
+    const track = Number.isInteger(message.index) && position >= run.start && position < run.end ? queue[position] : null;
+    const matches = track && !track.removed && message.song?.id === track.catalog_id;
+    if (message.status === "ended") {
+      // MusicKit can report the last item, an empty queue, or the first item wrapped back to zero.
+      if (message.song && (!matches || (hearing && position !== hearing.index && (position > hearing.index || message.positionMs >= 1000)))) {
+        hearing = null;
+        return;
+      }
+      if (hearing && matches && position === hearing.index && message.positionMs >= hearing.sample?.position) {
+        sampleHearing(hearing, message, at);
+      }
+      finishHearing("end", at);
+      return;
+    }
+    if (!matches || !["playing", "paused"].includes(message.status)) {
+      if (hearing && matches && ["seekingForward", "seekingBackward"].includes(message.status)) {
+        hearing.sample = null;
+        hearing.continuous = false;
+      } else hearing = null;
+      return;
+    }
+    if (hearing && hearing.index !== position) finishHearing("change", at, message.positionMs);
+    if (!hearing && track.observeOutcome) {
+      // Retire this position on its first visit. Going back to it is a replay.
+      track.observeOutcome = false;
+      hearing = { index: position, heardMs: 0, continuous: true, sample: null };
+    }
+    if (!hearing) return;
+    // A native restart or repeat may arrive without an in-window Previous command.
+    if (message.positionMs < 1000 && hearing.sample?.position > message.positionMs + 3000) { hearing = null; return; }
+    sampleHearing(hearing, message, at);
+  }
   // A song taken out of Up next keeps its place in the queue, so the helper's and the core's positions still
   // match; playing passes over it. The song after a position, or the one before it, that still plays.
   const following = (from) => { let at = from + 1; while (at < queue.length && queue[at].removed) at += 1; return at; };
@@ -52,7 +153,9 @@ export function createPreviews({ send, onChange }) {
   const report = (type) => {
     const track = current();
     if (id === null || !track) return;
-    send({ type: "preview-event", id, event: { type, track: track.generated ? { title: track.title, artist_credit: "", generated: true, id: track.generated_id }
+    send({ type: "preview-event", id, event: { type,
+      ...(type === "playing" ? { startedAs: track.generated ? "made" : mode === "full" ? "full_song" : "preview" } : {}),
+      track: track.generated ? { title: track.title, artist_credit: "", generated: true, id: track.generated_id }
       : { title: track.title, artist_credit: track.artist_credit, catalog_url: track.catalog_url }, position: index + 1, count: queue.length } });
   };
   const describe = () => {
@@ -60,12 +163,25 @@ export function createPreviews({ send, onChange }) {
     if (session && track) {
       session.metadata = new MediaMetadata({ title: track.title, artist: track.generated ? "Moondog" : track.artist_credit,
         artwork: track.image && !track.generated ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
-      session.playbackState = audio.paused ? "paused" : "playing";
+      session.playbackState = audioPlaying && !audio.paused ? "playing" : "paused";
     }
     onChange();
   };
   const load = (position) => {
     index = Math.max(0, Math.min(queue.length - 1, position));
+    audioPlaying = false;
+    current().observeOutcome = false;
+    if (!current().preview_url) {
+      report("failed");
+      return following(index) < queue.length ? playAt(following(index)) : stop();
+    }
+    // Events already queued by the previous file belong to its occurrence, even if the same
+    // URL is requested again. Give the next file its own element before retiring the old one.
+    const previous = audio;
+    audio = new Audio();
+    audio.preload = "auto";
+    observeAudio(audio);
+    if (previous.src) { previous.pause(); previous.removeAttribute("src"); previous.load(); }
     audio.src = current().preview_url;
     report("loading");
     void audio.play().catch(() => {});
@@ -73,31 +189,49 @@ export function createPreviews({ send, onChange }) {
   };
   // The end of the run of catalog songs that starts at a position.
   const runEnd = (position) => {
+    // MusicKit can silently omit an unavailable ID from a batch. Try each previewless recording on its own.
+    if (!queue[position].preview_url) return position + 1;
+    const ids = new Set();
     let end = position;
-    while (end < queue.length && !queue[end].generated && !queue[end].removed && catalogId(queue[end].catalog_url)) end += 1;
+    // The helper returns the first position matching its current catalog ID.
+    // Start another run at a repeated ID so each occurrence has an unambiguous position.
+    while (end < queue.length && !queue[end].removed && queue[end].preview_url) {
+      const songId = queue[end].catalog_id;
+      if (!songId || ids.has(songId)) break;
+      ids.add(songId);
+      end += 1;
+    }
     return end;
+  };
+  const fallBack = (token, stopHelper = true) => {
+    if (mode !== "full" || full.token !== token) return;
+    hearing = null;
+    mode = "preview";
+    full.state = null;
+    full.token = null;
+    if (stopHelper) void bridge({ type: "stop" }).catch(() => {});
+    load(index);
   };
   // Plays the queue from a position: a catalog song through the helper while it plays whole songs, with the
   // songs after it up to the next made track; anything else in this window.
   const playAt = (position) => {
+    hearing = null;
     index = Math.max(0, Math.min(queue.length - 1, position));
     if (queue[index].removed) index = following(index) < queue.length ? following(index) : preceding(index);
     const track = current();
-    if (bridge && full.status?.canPlay && !track.generated && catalogId(track.catalog_url)) {
+    if (bridge && full.status?.canPlay === true && track.catalog_id) {
       audio.pause();
       run = { start: index, end: runEnd(index) };
       mode = "full";
-      const token = `${id}:${index}`;
-      Object.assign(full, { state: null, started: false, reported: "", token });
+      const token = `${id}:${++nativeRun}`;
+      Object.assign(full, { state: null, started: false, reported: "", hold: null, token });
       report("loading");
       // A helper that can't play this run stops whatever it began and hands the run to the previews.
-      void bridge({ type: "play", ids: queue.slice(run.start, run.end).map((each) => catalogId(each.catalog_url)), start: 0, token }).then((answer) => {
-        if (!answer?.error || full.token !== token) return;
-        void bridge({ type: "stop" });
-        mode = "preview";
-        full.token = null;
-        load(index);
-      });
+      void bridge({ type: "play", ids: queue.slice(run.start, run.end).map(each => each.catalog_id), start: 0, token })
+        .then(answer => {
+          if (answer?.error === "helperExited" && full.token === token) helperExited();
+          else if (answer?.error) fallBack(token);
+        }, () => fallBack(token));
       onChange();
       return;
     }
@@ -111,6 +245,7 @@ export function createPreviews({ send, onChange }) {
   const afterRun = () => (following(run.end - 1) < queue.length ? playAt(following(run.end - 1)) : stop());
   const stop = (notify = true) => {
     if (!queue.length) return;
+    hearing = null;
     if (notify) report("stopped");
     queue = [];
     id = null;
@@ -118,6 +253,7 @@ export function createPreviews({ send, onChange }) {
     mode = "preview";
     full.state = null;
     full.token = null;
+    audioPlaying = false;
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -125,31 +261,63 @@ export function createPreviews({ send, onChange }) {
     onChange();
   };
 
-  audio.addEventListener("playing", () => { failures = 0; report("playing"); describe(); });
-  audio.addEventListener("pause", () => { if (!audio.ended && queue.length) { report("paused"); describe(); } });
-  audio.addEventListener("timeupdate", onChange);
-  // A made track that played to its end is reported as finished, for the loop back from listening.
-  audio.addEventListener("ended", () => {
-    if (current()?.generated) report("finished");
-    return following(index) < queue.length ? playAt(following(index)) : stop();
-  });
-  audio.addEventListener("error", () => {
-    if (!queue.length) return;
-    report("failed");
-    // A preview that won't load is skipped; three in a row end the queue.
-    if (++failures < 3 && following(index) < queue.length) playAt(following(index));
-    else stop();
-  });
-  // The helper reports its player; the core hears it as it hears previews. A report about another
-  // queue (one stopped or replaced while it loaded) is not this one's.
+  function observeAudio(element) {
+    const on = (type, handler) => element.addEventListener(type, () => {
+      if (element === audio && mode === "preview" && current()) handler();
+    });
+    const reportAudio = state => {
+      audioPlaying = state === "playing";
+      if (audioPlaying) failures = 0;
+      report(state);
+      describe();
+    };
+    on("playing", () => { if (!element.paused) reportAudio("playing"); });
+    on("waiting", () => { if (!element.paused) reportAudio("loading"); });
+    on("pause", () => { if (element.paused && !element.ended) reportAudio("paused"); });
+    on("timeupdate", onChange);
+    on("ended", () => {
+      if (current()?.generated) report("finished");
+      return following(index) < queue.length ? playAt(following(index)) : stop();
+    });
+    on("error", () => {
+      report("failed");
+      // Three consecutive load failures end this queue.
+      if (++failures < 3 && following(index) < queue.length) playAt(following(index));
+      else stop();
+    });
+  }
+  function helperExited() {
+    lastCapabilityCheck++;
+    full.status = null;
+    send({ type: "whole-songs", canPlay: false });
+    if (mode !== "full" || !queue.length) { onChange(); return; }
+    if (full.started && current()?.preview_url) {
+      // Do not restart an already heard recording from its preview, or relaunch the exited
+      // helper just to stop it.
+      mode = "preview";
+      stop();
+    } else fallBack(full.token, false);
+  }
+  // Native capability also changes when the helper exits during a preview or between queues.
   window.moondogApp?.onAppleMusic?.((message) => {
+    if (message?.type === "exited") { helperExited(); return; }
     if (mode !== "full" || !queue.length) return;
-    if (message?.type === "exited") { stop(); return; }
     if (message?.type !== "state" || message.token !== full.token) return;
-    if (message.status === "ended") { afterRun(); return; }
+    if (["playing", "paused"].includes(message.status)) {
+      const at = run.start + message.index;
+      // The helper reports its index in the submitted catalog IDs. If it also supplies
+      // an ID, the two must agree before this native state can identify our recording.
+      if (!Number.isInteger(message.index) || at < run.start || at >= run.end ||
+          (message.song?.id && message.song.id !== queue[at]?.catalog_id)) {
+        hearing = null;
+        return;
+      }
+    }
     // A report the helper sent before a pause or resume took hold still has the old status, so for a
     // moment after the listener's own press the window keeps what they chose.
     const held = full.hold && Date.now() < full.hold.until && ["playing", "paused"].includes(message.status) && message.status !== full.hold.status;
+    if (!held) hearNative(message);
+    if (message.status === "ended") { afterRun(); return; }
     if (held) message = { ...message, status: full.hold.status, positionMs: full.state?.positionMs ?? message.positionMs };
     full.state = message;
     full.observedAt = Date.now();
@@ -159,7 +327,7 @@ export function createPreviews({ send, onChange }) {
     const key = `${message.status}|${index}`;
     if (key !== full.reported) {
       full.reported = key;
-      if (message.status === "playing") { full.started = true; report("playing"); }
+      if (message.status === "playing") { full.started = true; failures = 0; report("playing"); }
       else if (message.status === "paused") report("paused");
       // Stopped after it started is the end of the queue.
       else if (message.status === "stopped" && full.started) { afterRun(); return; }
@@ -182,20 +350,17 @@ export function createPreviews({ send, onChange }) {
 
   const api = {
     receive(message) {
+      if (message.type === "preview-capability") {
+        if (Number.isSafeInteger(message.request) && message.request > 0) void api.check("check", message.request);
+        return;
+      }
       if (message.type === "preview") {
-        const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map((track) => track.generated === true ? {
-          title: String(track.title ?? ""), artist_credit: "", preview_url: generatedMedia(track.media_url), catalog_url: null, image: coverOf(generatedMedia(track.media_url)),
-          generated: true, generated_id: generatedMedia(track.media_url)?.split("/").at(-1) ?? null,
-          duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null,
-        } : {
-          title: String(track.title ?? ""), artist_credit: String(track.artist_credit ?? ""),
-          preview_url: allowed(track.preview_url, "audio-ssl.itunes.apple.com"), catalog_url: allowed(track.catalog_url, "music.apple.com"),
-          image: artwork(track.artwork_url ?? message.album?.artwork_url),
-        }).filter((track) => track.title && track.preview_url);
-        // The core believes a queue plays once it sends one, so a queue this window cannot play says so.
+        const tracks = (Array.isArray(message.tracks) ? message.tracks : []).map(track => playable(track, message.album?.artwork_url, true)).filter(Boolean);
+        // Tell the core when the window cannot load the queue it sent.
         if (!tracks.length) { send({ type: "preview-event", id: message.id, event: { type: "stopped" } }); return; }
         if (queue.length) stop();
         queue = tracks;
+        failures = 0;
         id = message.id;
         index = 0;
         report("queue");
@@ -203,23 +368,24 @@ export function createPreviews({ send, onChange }) {
         // A check that failed for a passing reason (the helper was slow, or went away) is asked again for the next queue.
         if (mode === "preview" && full.status?.error && full.status.error !== "unavailable") void api.check();
       }
-      // An Apple Music song added at the end, as a pick from Up next is; the queue plays it once it gets there.
-      if (message.type === "preview-enqueue" && message.id === id && message.track && message.track.generated !== true) {
-        const song = { title: String(message.track.title ?? ""), artist_credit: String(message.track.artist_credit ?? ""),
-          preview_url: allowed(message.track.preview_url, "audio-ssl.itunes.apple.com"), catalog_url: allowed(message.track.catalog_url, "music.apple.com"),
-          image: artwork(message.track.artwork_url) };
-        if (!song.title || !song.preview_url) return;
-        queue.push(song);
-        onChange();
-      }
-      // A made track queued behind this queue's last one, as Moondog's stream does.
-      if (message.type === "preview-enqueue" && message.id === id && message.track?.generated === true) {
-        const media = generatedMedia(message.track.media_url);
-        if (!media || queue.some((track) => !track.generated)) return;
-        queue.push({ title: String(message.track.title ?? ""), artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media),
-          generated: true, generated_id: media.split("/").at(-1),
-          duration_seconds: Number.isFinite(message.track.duration_seconds) ? message.track.duration_seconds : null });
-        onChange();
+      if (message.type === "preview-enqueue") {
+        const matches = id !== null && message.id === id;
+        if (Array.isArray(message.tracks)) {
+          const added = [];
+          const position = queue.length + 1;
+          if (matches) {
+            message.tracks.forEach((value, index) => {
+              const track = playable(value);
+              if (track) { queue.push(track); added.push(index); }
+            });
+            if (added.length) onChange();
+          }
+          send({ type: "preview-appended", request: message.request, id: message.id,
+            result: matches ? "queued" : id === null ? "idle" : "changed", position, added });
+        } else if (matches) {
+          const track = playable(message.track);
+          if (track) { queue.push(track); onChange(); }
+        }
       }
       if (message.type === "preview-control" && message.id === id) {
         if (message.action === "skip") api.next();
@@ -228,13 +394,18 @@ export function createPreviews({ send, onChange }) {
     },
     active: () => queue.length > 0,
     // Whether whole songs can play: asks the helper, or asks the listener first when they chose to.
-    async check(command = "check") {
-      if (!bridge) return null;
-      full.status = await bridge({ type: command }).catch(() => null);
+    async check(command = "check", request) {
+      if (!bridge && request === undefined) return null;
+      const sequence = ++lastCapabilityCheck;
+      let status = null;
+      try { status = await bridge?.({ type: command }) ?? null; } catch { /* The helper is unavailable. */ }
+      if (sequence !== lastCapabilityCheck) return full.status;
+      full.status = status;
       // The core searches the listener's own storefront, so its songs are ones the helper can play.
       if (typeof full.status?.storefront === "string") send({ type: "storefront", code: full.status.storefront });
       // The agent tells the listener what they hear, so the core learns whether whole songs play.
-      send({ type: "whole-songs", canPlay: full.status?.canPlay === true });
+      send({ type: "whole-songs", canPlay: full.status?.canPlay === true, ...(request === undefined ? {} : { request }) });
+      if (mode === "full" && full.status?.canPlay !== true) fallBack(full.token);
       onChange();
       return full.status;
     },
@@ -246,6 +417,8 @@ export function createPreviews({ send, onChange }) {
       if (mode === "full") {
         const playing = fullPlaying();
         void bridge({ type: playing ? "pause" : "resume" });
+        // A requested resume cannot confirm that an as-yet-unheard recording has started.
+        if (!full.started) return;
         full.hold = { status: playing ? "paused" : "playing", until: Date.now() + HOLD_MS };
         if (full.state) full.state = { ...full.state, status: playing ? "paused" : "playing", positionMs: api.state()?.progressMs ?? 0 };
         full.observedAt = Date.now();
@@ -261,9 +434,13 @@ export function createPreviews({ send, onChange }) {
         if (!full.state) return;
         // Past the run's last song the queue goes on with the made track after it, or ends, as it does for previews;
         // a song taken out after the run was loaded is passed over.
-        if (index + 1 >= run.end) return afterRun();
-        if (queue[index + 1].removed) return following(index) < queue.length ? playAt(following(index)) : stop();
-        return void bridge({ type: "next" });
+        if (index + 1 >= run.end || queue[index + 1].removed) {
+          finishHearing("skip");
+          return following(index) < queue.length ? playAt(following(index)) : stop();
+        }
+        const play = hearing;
+        if (play) play.skipRequested = true;
+        return void bridge({ type: "next" }).then(answer => { if (answer?.error && play) play.skipRequested = false; });
       }
       if (following(index) < queue.length) return playAt(following(index));
       // A made track skipped past the end of its queue: Moondog's stream moves on once its next track is made.
@@ -275,6 +452,8 @@ export function createPreviews({ send, onChange }) {
       if (!queue.length || !Number.isFinite(ms)) return;
       if (mode === "full") {
         if (!full.state) return;
+        if (ms < 1000 && hearing?.sample?.position > 3000) hearing = null;
+        if (hearing) { hearing.sample = null; hearing.continuous = false; }
         void bridge({ type: "seek", ms: Math.max(0, ms) });
         if (full.state) { full.state = { ...full.state, positionMs: Math.max(0, ms) }; full.observedAt = Date.now(); }
       } else audio.currentTime = Math.max(0, ms / 1000);
@@ -284,6 +463,7 @@ export function createPreviews({ send, onChange }) {
       if (!queue.length) return;
       if (mode === "full") {
         if (!full.state) return;
+        hearing = null;
         // At the run's first song, early on, back goes to the made track before it.
         if (index === run.start && index > 0 && (api.state()?.progressMs ?? 0) < 3000) return playAt(preceding(index));
         return void bridge({ type: "previous" });
@@ -293,6 +473,7 @@ export function createPreviews({ send, onChange }) {
     // A song in Up next, by its place in the queue: it plays now, past the ones before it.
     jump(position) {
       if (!queue.length || !Number.isInteger(position) || position <= index || position >= queue.length || queue[position].removed) return;
+      finishHearing("skip");
       playAt(position);
     },
     // A song taken out of Up next. The one playing stays.
@@ -309,14 +490,14 @@ export function createPreviews({ send, onChange }) {
         const song = fullState();
         const playing = fullPlaying();
         const progressMs = (full.state?.positionMs ?? 0) + (playing ? Date.now() - full.observedAt : 0);
-        return { title: song?.title ?? track.title, artists: [song?.artist ?? track.artist_credit].filter(Boolean),
+        return { title: song?.title ?? track.title, artists: [song?.artist ?? track.artist_credit].filter(Boolean), keepRef: track.keepRef,
           image: artwork(song?.artwork) ?? track.image, link: allowed(song?.link, "music.apple.com") ?? track.catalog_url, album: song?.album ?? null, full: true,
           playing, progressMs: song?.durationMs ? Math.min(progressMs, song.durationMs) : progressMs, durationMs: song?.durationMs ?? null,
           next: upNext() };
       }
-      return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url,
+      return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url, keepRef: track.keepRef,
         ...(track.generated ? { generated: true } : {}),
-        playing: !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
+        playing: audioPlaying && !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
         durationMs: Math.round((Number.isFinite(audio.duration) ? audio.duration : track.duration_seconds ?? 30) * 1000),
         next: upNext() };
     },

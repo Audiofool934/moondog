@@ -40,14 +40,64 @@ test("a pause, a seek and the same song again are counted as the listener heard 
   const { plays, at } = follow();
   const a = song("A1", "First Song", 60_000);
   at(0, playing(a, 0)); at(10, playing(a, 10_000, "paused"));
-  // Ten paused minutes add nothing; a seek forward counts no more than the clock.
+  // Ten paused minutes and a position jump of 40 seconds in 20 add no measured hearing.
   at(610, playing(a, 10_000)); at(630, playing(a, 50_000)); at(640, playing(a, 58_000));
-  // On repeat the position starts again: the first play ended, and a second one begins.
-  at(650, playing(a, 2_000)); at(670, playing(a, 22_000));
-  at(675, { state: "not_running" });
+  // Starting over begins a new occurrence. The earlier seek cannot establish a completion.
+  at(650, playing(a, 2_000)); at(670, playing(a, 22_000, "paused"));
+  at(1270, playing(a, 22_000, "paused")); at(1275, { state: "not_running" });
   assert.deepEqual(plays.map((play) => [play.played_ms, play.skipped, play.completed]), [
-    [10_000 + 22_000 + 8_000, false, true],
+    [10_000 + 8_000, true, false],
     [20_000, true, false],
+  ]);
+  assert.equal(plays[1].ended_at, Date.UTC(2026, 10, 29, 12) + 670_000);
+});
+
+test("Music seeks, skips and room shutdown preserve only the time heard and the first observed position", async () => {
+  const baseline = Date.UTC(2026, 10, 29, 12);
+  let now = baseline, index = 0, position = 0;
+  const recordings = [song("A", "Long Song", 180_000), song("B", "Short Song", 9000), song("C", "Already Playing", 180_000)];
+  const plays = [];
+  const listening = createMusicAppListening({ now: () => now, record: play => plays.push(play) });
+  const player = createMusicAppPlayer({ platform: "darwin", environment: {}, onRead: answer => listening.observe(answer),
+    run: async args => {
+      if (args[4] === "seek") position = Number(args[5]);
+      if (args[4] === "next") { index += 1; position = index === 2 ? 175 : 0; }
+      const current = recordings[index];
+      return JSON.stringify({ running: true, state: "playing", position,
+        track: { id: current.id, title: current.title, artist: current.artists[0], duration: current.duration_ms / 1000 } });
+    } });
+  // Music can report seconds rounded around several reads in the same second.
+  for (const [ms, seconds] of [[0, 0], [600, 1], [1000, 1], [1600, 2], [2000, 2], [3000, 3]]) {
+    now = baseline + ms; position = seconds; await player.nowPlaying();
+  }
+  await player.seek({ positionMs: 176_000 });
+  now += 1000; await player.next();
+  now += 3000; position = 3; await player.nowPlaying();
+  await player.next();
+  now += 3000; position = 178; await player.nowPlaying();
+  listening.stop();
+  assert.deepEqual(plays.map(p => [p.song.title, p.played_ms, p.skipped, p.completed, p.first_observed_at - baseline, p.first_position_ms]), [
+    ["Long Song", 3000, true, false, 0, 0], ["Short Song", 3000, true, false, 4000, 0], ["Already Playing", 3000, false, false, 7000, 175_000],
+  ]);
+});
+
+test("ordinary polls corroborate a handoff or repeat across the song boundary, and a long unknown gap adds no time", () => {
+  const { plays, at, listening } = follow();
+  const a = song("A", "Seventy-Five Seconds", 75_000), b = song("B", "Nine Seconds", 9000), c = song("C", "Long Song");
+  at(0, playing(a, 0)); at(20, playing(a, 20_000)); at(40, playing(a, 40_000)); at(60, playing(a, 60_000));
+  at(80, playing(a, 5000)); // The 15 seconds left and the new occurrence's 5 account for the entire poll.
+  at(110, playing(a, 35_000)); at(140, playing(a, 65_000));
+  at(221, playing(b, 0)); // The player could have paused or changed songs during this gap.
+  at(231.5, playing(c, 1500)); // This short song finished between two reads.
+  // A later genuine stretch can establish the end after a seek without counting the jump.
+  at(234.5, playing(c, 4500)); at(235, playing(c, 165_000)); at(255, playing(c, 185_000));
+  const missing = song("D", "Unknown Initial Position");
+  at(270, playing(a, 0));
+  at(280, playing(missing, null)); at(285, playing(missing, 5000)); at(290, playing(missing, 10_000));
+  listening.stop();
+  assert.deepEqual(plays.map(p => [p.song.title, p.played_ms, p.skipped, p.completed, p.first_position_ms]), [
+    [a.title, 75_000, false, true, 0], [a.title, 60_000, false, false, 5000],
+    [b.title, 9000, false, true, 0], [c.title, 38_000, false, true, 1500], [missing.title, 5000, false, false, null],
   ]);
 });
 

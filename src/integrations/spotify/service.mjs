@@ -927,16 +927,28 @@ export function createSpotifyService(options = {}) {
       if (!playlist) fail("spotify_playlist_unavailable", "Spotify did not describe this playlist.");
       const tracks = [];
       const pageSize = SPOTIFY_SERVICE_LIMITS.playlistItemsPageMax;
+      let lastPage = false;
+      let consistent = true;
+      let pages = 0;
       for (let offset = 0; offset < 2000; offset += pageSize) {
         const page = await client.getPlaylistItems({ playlistId: id, limit: pageSize, offset }, { signal });
+        pages++;
+        if ((page.total != null && page.total !== playlist.tracks_total) || (page.offset != null && page.offset !== offset)) consistent = false;
         // A local file on the owner's computer has no catalog song to play or name; it stays out.
         tracks.push(...page.items.filter((entry) => entry.is_local !== true).map((entry) => entry.item)
           .filter((item) => item?.type === "track" && item.name && item.artists?.length && /^spotify:track:/u.test(item.uri ?? "")));
-        if (!page.has_more || !page.items.length) break;
+        lastPage = page.has_more === false;
+        if (lastPage || !page.items.length) break;
+      }
+      // Separate pages may describe different versions even when the total stays the same.
+      if (pages > 1 && playlist.snapshot_id && consistent) {
+        const latest = await client.getPlaylist({ playlistId: id }, { signal }).catch((error) => (signal?.aborted ? Promise.reject(error) : null));
+        consistent = latest?.snapshot_id === playlist.snapshot_id;
       }
       const account = await client.getAccount({ signal }).catch((error) => (signal?.aborted ? Promise.reject(error) : null));
       return { name: playlist.name, uri: playlist.uri, tracks_total: playlist.tracks_total ?? null,
-        owned: account?.account_id && playlist.owner_id ? account.account_id === playlist.owner_id : null, tracks };
+        owned: account?.account_id && playlist.owner_id ? account.account_id === playlist.owner_id : null, tracks,
+        complete: lastPage && consistent && tracks.length === playlist.tracks_total };
     },
 
     // One device decision for a whole queue request. An idle device cannot take a
@@ -1272,7 +1284,7 @@ export function createSpotifyService(options = {}) {
       };
     },
 
-    async resume(value, { signal, ...preparation } = {}) {
+    async resume(value, { signal, onPlaybackStarted, ...preparation } = {}) {
       signal?.throwIfAborted();
       const input = inputObject(value);
       const contextUri = optionalContextUri(input.contextUri);
@@ -1293,7 +1305,7 @@ export function createSpotifyService(options = {}) {
       if ((offsetPosition !== undefined || offsetUri !== undefined) && contextUri && !/^spotify:(?:album|playlist):/u.test(contextUri)) {
         fail("invalid_spotify_offset", "Spotify can start partway only into an album or a playlist.");
       }
-      return preparedResume({
+      const receipt = await preparedResume({
         deviceId: optionalDeviceId(input.deviceId),
         contextUri,
         uris,
@@ -1301,6 +1313,8 @@ export function createSpotifyService(options = {}) {
         offsetUri,
         positionMs: optionalPosition(input.positionMs, "invalid_position"),
       }, { signal, ...preparation });
+      if (!receipt.already) await onPlaybackStarted?.(receipt.device, { signal });
+      return receipt;
     },
 
     async pause(value, { signal } = {}) {
@@ -1384,7 +1398,7 @@ export function createSpotifyService(options = {}) {
       return actionReceipt("playback.repeat.set");
     },
 
-    async transfer(value, { signal, onDeviceSelected } = {}) {
+    async transfer(value, { signal, onDeviceSelected, onPlaybackStarted } = {}) {
       signal?.throwIfAborted();
       const input = inputObject(value);
       if (input.play !== undefined && typeof input.play !== "boolean") {
@@ -1414,28 +1428,32 @@ export function createSpotifyService(options = {}) {
       signal?.throwIfAborted();
       const playing = player?.state === "available" && player.is_playing === true;
       const play = input.play ?? playing;
+      // A false transfer flag preserves an ongoing song. Only a known or requested start
+      // may use a play command as a fallback or quiet the other players on its destination.
+      const willPlay = play || playing;
       if (player?.device?.id === device.id && player.device.is_active !== false && (!play || playing)) {
         return { ...actionReceipt("playback.transfer"), already: true, device: display };
       }
+      let method;
       try {
         await client.transfer({ deviceId: device.id, play }, { signal });
-        return { ...actionReceipt("playback.transfer"), device: display };
       } catch (error) {
         // Spotify sometimes refuses a transfer that it accepts as a play request aimed at
         // the device. Start the same song there, at the same moment, once.
         const item = player?.item?.uri;
-        if (![403, 404, 502].includes(error?.status) || error.outcomeUnknown || !item || signal?.aborted) throw refusedMove(error, display, player);
+        if (!willPlay || ![403, 404, 502].includes(error?.status) || error.outcomeUnknown || !item || signal?.aborted) throw refusedMove(error, display, player);
         try {
           await client.resume({ deviceId: device.id, uris: [item], ...(Number.isInteger(player.progress_ms) ? { positionMs: player.progress_ms } : {}) }, { signal });
         } catch (fallback) {
           throw refusedMove(fallback, display, player);
         }
-        if (!play) await client.pause({ deviceId: device.id }, { signal }).catch(() => {});
-        return { ...actionReceipt("playback.transfer"), device: display, method: "play_on_device" };
+        method = "play_on_device";
       }
+      if (willPlay) await onPlaybackStarted?.(display, { signal });
+      return { ...actionReceipt("playback.transfer"), device: display, ...(method ? { method } : {}) };
     },
 
-    async addToQueue(value, { signal } = {}) {
+    async addToQueue(value, { signal, beforeDispatch } = {}) {
       signal?.throwIfAborted();
       const input = inputObject(value);
       const uri = requiredItemUri(input.uri);
@@ -1443,7 +1461,7 @@ export function createSpotifyService(options = {}) {
       signal?.throwIfAborted();
       // Let a dispatched write settle so cancellation can report accepted effects.
       // Never dispatch the next write after the prompt has been cancelled.
-      await client.addToQueue({ uri, deviceId }, { signal });
+      await client.addToQueue({ uri, deviceId }, { signal, beforeDispatch });
       return actionReceipt("playback.queue.add");
     },
 

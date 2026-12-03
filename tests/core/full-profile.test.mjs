@@ -11,6 +11,8 @@ import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { createAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
 import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../../src/profile/history-import.mjs";
+import { listenerProfileDossier } from "../../src/profile/listener-profile-build.mjs";
 import { projectSpotifyExtendedStreamingHistory } from "../../src/integrations/spotify/extended-streaming-history.mjs";
 import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
 import { mergeSpotifyAccountProfile, projectSpotifyAccountDataProfile } from "../../src/integrations/spotify/account-data-profile.mjs";
@@ -19,13 +21,14 @@ import { normalizeAppleMusicLibrary, parseAppleMusicLibraryBuffer, writeAppleMus
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
 
-async function appleServices(t, listeningHistoryStore = null, { tailInterest = false } = {}) {
+async function appleServices(t, listeningHistoryStore = null, { tailInterest = false, titleMatchesAlias = false } = {}) {
   const parsed = parseAppleMusicLibraryBuffer(await readFile(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url)));
   parsed.root.Tracks = Object.fromEntries(Array.from({ length: 140 }, (_, index) => [String(index + 1), {
     "Track ID": index + 1, "Persistent ID": (index + 1).toString(16).padStart(16, "0"),
     Name: `Fixture song ${index}`, Artist: index < 60 ? "Small selection" : "Broad preference",
     Album: "Fixture album", Genre: index === 139 ? "" : index < 60 ? "Small genre" : "Broad genre",
     ...(tailInterest && index === 60 ? { Artist: "Quiet curator", Genre: "Chamber music" } : {}),
+    ...(titleMatchesAlias && index === 101 ? { Name: "Fixture song 102 - Broad preference" } : {}),
     Loved: true, "Play Count": index + 1,
     ...(index < 60 ? { Favorited: true } : {}),
   }]));
@@ -68,7 +71,7 @@ test("Apple artist and genre facets use preferences beyond the first fifty track
 test("Apple exploration honors and retracts legacy track Avoids beyond the first page", async (t) => {
   const store = await openEphemeralListeningHistoryStore();
   t.after(() => store.close());
-  const services = await appleServices(t, store);
+  const services = await appleServices(t, store, { titleMatchesAlias: true });
   const correction = store.recordListenerCorrection({
     subjectId, entityType: "track", label: "Fixture song 100 - Broad preference",
     artistCredit: "Broad preference", stance: "avoid", occurredAt: "2026-09-01T00:00:00Z",
@@ -81,6 +84,17 @@ test("Apple exploration honors and retracts legacy track Avoids beyond the first
   const track = await services.exploreProfile({ section: "apple_tracks", query: "Fixture song 100" });
   assert.equal(track.items[0].preference_strength, 0);
   assert.equal(track.items[0].loved, 1, "the source preference remains inspectable");
+  const query = "Fixture song 100 by Broad preference";
+  assert.equal((await services.exploreProfile({ section: "apple_tracks", query })).matched, 0);
+  const namedChoice = await services.exploreProfile({ section: "listener_avoids", query });
+  assert.equal(namedChoice.matched, 1);
+  assert.equal(namedChoice.items[0].correction_id, correction.correction_id);
+  const literalTitle = "Fixture song 102 - Broad preference";
+  store.recordListenerCorrection({ subjectId, entityType: "track", label: literalTitle,
+    artistCredit: "Broad preference", stance: "like", occurredAt: "2026-09-03T00:00:00Z" });
+  const likes = query => services.exploreProfile({ section: "listener_preferences", query });
+  assert.equal((await likes("Fixture song 102 by Broad preference")).matched, 0);
+  assert.equal((await likes(`${literalTitle} by Broad preference`)).items[0].label, literalTitle);
   const profile = await services.getProfileSummary({ maxItems: 1 });
   assert.equal(profile.artist_facets[0].preferred_tracks, 79);
   assert.equal(profile.genre_facets[0].preferred_tracks, 78);
@@ -90,6 +104,40 @@ test("Apple exploration honors and retracts legacy track Avoids beyond the first
   store.retractListenerCorrection({ subjectId, correctionId: correction.correction_id });
   assert.equal((await services.getProfileSummary({ maxItems: 1 })).artist_facets[0].preferred_tracks, 80);
   assert.ok((await services.exploreProfile({ section: "apple_tracks", query: "Fixture song 100" })).items[0].preference_strength > 0);
+});
+
+test("named listener choices match the full track and artist beyond the compact list", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  const services = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  t.after(() => services.close());
+  const title = "Drift by Night";
+  const avoid = "listener_avoids";
+  const like = "listener_preferences";
+  for (const [label, artistCredit, stance, day] of [
+    [title, "Línen Harbor", "avoid", "04"], [title, "Linen Harbor Tribute", "avoid", "03"],
+    [title, "Salt Glade", "like", "02"], ["Quay Sélo", null, "avoid", "01"], ["海ガ", null, "like", "01"],
+  ]) {
+    store.recordListenerCorrection({ subjectId, label, entityType: artistCredit ? "track" : "artist",
+      artistCredit, stance, occurredAt: `2021-01-${day}T00:00:00.000Z` });
+  }
+  for (let i = 0; i < 32; i++) {
+    store.recordListenerCorrection({ subjectId, entityType: "artist", label: `Newer choice ${i}`,
+      stance: "avoid", occurredAt: "2025-01-01T00:00:00.000Z" });
+  }
+  const search = (section, query, offset = 0) => services.exploreProfile({ section, query, offset, limit: 1 });
+  const selected = await search(avoid, " DRIFT by Night  by  Linen Harbor ");
+  assert.equal(selected.matched, 1);
+  assert.equal(selected.items[0].artist_credit, "Línen Harbor");
+  assert.ok(selected.items[0].evidence_id);
+  assert.equal((await search(avoid, "Drift by Night - Linen Harbor")).items[0].evidence_id, selected.items[0].evidence_id);
+  assert.equal((await search(like, "Drift by Night by Salt Glade")).items[0].stance, "like");
+  assert.equal((await search(avoid, "Drift by Night by Salt Glade")).matched, 0);
+  assert.equal((await search(avoid, "Quay Selo")).items[0].label, "Quay Sélo");
+  assert.equal((await search(like, "海カ")).matched, 0);
+  const first = await search(avoid, title);
+  assert.deepEqual([first.total, first.matched, first.next_offset, first.items[0].artist_credit], [35, 2, 1, "Línen Harbor"]);
+  const second = await search(avoid, title, first.next_offset);
+  assert.deepEqual([second.next_offset, second.items[0].artist_credit], [null, "Linen Harbor Tribute"]);
 });
 
 test("full profile exploration reaches every retained history track beyond summary limits", async (t) => {
@@ -166,6 +214,96 @@ test("Pi agent can inspect complete library coverage, a tail result, and its agg
   ]);
   const result = await runtime.prompt("Build my music profile from all my data.");
   assert.equal(result.text, "The full library supports the broader preference.");
+});
+
+test("fresh playlist imports keep both song credits and count distinct playlists with one name", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  const application = new MoondogApplication({ domainServices: createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId }),
+    importsRoot: "/private/fixture-no-imports" });
+  t.after(() => application.close());
+  const capturedAt = "2026-09-01T00:00:00.000Z";
+  for (const [id, artist, songId] of [[48001, "Mira Vale", 71001], [48002, "Lena Kestrel", 71002]]) {
+    const tracks = [{ id: songId, name: "Night Ferry", artists: [{ name: artist }] },
+      { id: 71003, name: "Copper Wake", artists: [{ name: "Iona Reed" }] }];
+    const imported = await prepareHistoryImport({ subjectId, capturedAt, filePath: `https://music.163.com/playlist?id=${id}`,
+      fetchImpl: async () => Response.json({ code: 200, playlist: { id, name: "Public Mix", tracks,
+        trackIds: tracks.map(track => ({ id: track.id })), trackCount: tracks.length } }) });
+    assert.equal(imported.preview.kind, "collection");
+    store.ingestImport(imported.bundle);
+  }
+  const dossier = listenerProfileDossier(application.getProfileBuildContext().input);
+  assert.deepEqual([dossier.coverage.collection_tracks, dossier.coverage.playlist_memberships,
+    dossier.coverage.effective_listening_events, dossier.explicit_choices.length], [3, 4, 0, 0]);
+  function checkAnchors(rows) {
+    assert.equal(rows[0].label, "Copper Wake");
+    assert.equal(rows[0].playlist_count, 2);
+    assert.deepEqual(rows[0].playlist_names, ["Public Mix"]);
+    assert.deepEqual(rows.filter(row => row.label === "Night Ferry").map(row => row.artist_credit).sort(), ["Lena Kestrel", "Mira Vale"]);
+    assert.ok(rows.every(row => !("last_added_at" in row)));
+  }
+  checkAnchors(dossier.playlist_tracks);
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("moondog_profile_summary", {}),
+    fauxToolCall("moondog_profile_explore", { section: "playlist_tracks" })], { stopReason: "toolUse" }), context => {
+    const read = name => JSON.parse(context.messages.find(message => message.role === "toolResult" && message.toolName === name).content[0].text);
+    checkAnchors(read("moondog_profile_summary").curated_preferences.playlist_anchors);
+    checkAnchors(read("moondog_profile_explore").items);
+    return fauxAssistantMessage([fauxText("Copper Wake appears in both playlists.")]);
+  }]);
+  assert.equal((await runtime.prompt("What song appears in both of the playlists I imported?")).text, "Copper Wake appears in both playlists.");
+});
+
+test("Spotify playlist identities and addition dates stay comparable across exports, a live library and older rows", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const capturedAt = "2026-09-01T00:00:00.000Z";
+  const source = { subjectId, capturedAt, archiveSha256: "c".repeat(64), archiveSizeBytes: 4096 };
+  const song = (name, id, addedDate) => ({ track: { trackName: name, artistName: "Mira Vale", albumName: "Sea",
+    trackUri: `spotify:track:${String(id).padStart(22, "0")}` }, ...(addedDate ? { addedDate } : {}) });
+  const sharedSong = song("Shared recording", 1, "2026-08-01");
+  const playlist = items => ({ name: "Same name", lastModifiedDate: "2026-08-29", items });
+  const profile = projectSpotifyAccountDataProfile({ ...source, documents: { "Playlist1.json": { playlists: [
+    playlist([sharedSong, sharedSong, song("Added on modification day", 2, "2026-08-29"), song("Only the modification date", 3),
+      song("Older ambiguous date", 4, "2026-08-29")]), playlist([sharedSong]),
+  ] } } });
+  // Published rows did not separately mark an item's addition date. Some older rows have only a playlist name.
+  for (const row of profile.profile_evidence) {
+    if (["Shared recording", "Older ambiguous date"].includes(row.entity.label)) delete row.attributes.playlist_added_at;
+    if (row.entity.label === "Shared recording" && row.attributes.playlist_position === 2) delete row.attributes.playlist_ref_id;
+  }
+  const history = projectSpotifyAccountDataHistory({ ...source, records: [], memberNames: ["StreamingHistory_music_0.json"] });
+  store.ingestImport(mergeSpotifyAccountProfile(history, profile));
+  const later = { ...source, archiveSha256: "d".repeat(64), capturedAt: "2026-09-02T00:00:00.000Z" };
+  const moved = projectSpotifyAccountDataProfile({ ...later, documents: { "Playlist1.json": { playlists: [
+    playlist([]), playlist([]), playlist([sharedSong]),
+  ] } } });
+  store.ingestImport(mergeSpotifyAccountProfile(
+    projectSpotifyAccountDataHistory({ ...later, records: [], memberNames: ["StreamingHistory_music_0.json"] }), moved));
+  const quick = prepareSpotifyQuickImport({ subjectId, capturedAt, page: { provider: "spotify", items: [] }, librarySnapshot: {
+    saved_tracks: [], saved_albums: [], followed_artists: [], top_tracks: {}, top_artists: {},
+    playlists: [{ id: "live-playlist", name: "Same name", tracks: [
+      { id: "1".padStart(22, "0"), name: "Shared recording", artists: ["Mira Vale"], position: 1 },
+      { id: "5".padStart(22, "0"), name: "Added at capture", artists: ["Mira Vale"], position: 2, added_at: capturedAt },
+      { id: "6".padStart(22, "0"), name: "Only the capture date", artists: ["Mira Vale"], position: 3 },
+      { id: "7".padStart(22, "0"), name: "Shared in live playlists", artists: ["Mira Vale"], position: 4 },
+    ] }, { id: "other-live-playlist", name: "Same name", tracks: [
+      { id: "7".padStart(22, "0"), name: "Shared in live playlists", artists: ["Mira Vale"], position: 1 },
+    ] }] } });
+  commitSpotifyQuickImport(store, quick);
+  const anchors = store.profileSummary({ subjectId }).curated_preferences.playlist_anchors;
+  const row = name => anchors.find(anchor => anchor.label === name);
+  assert.equal(row("Shared recording").playlist_count, 2);
+  assert.equal(row("Shared in live playlists").playlist_count, 2);
+  assert.deepEqual(row("Shared recording").playlist_names, ["Same name"]);
+  assert.equal(row("Shared recording").last_added_at, "2026-08-01T00:00:00.000Z");
+  assert.equal(row("Added on modification day").last_added_at, "2026-08-29T00:00:00.000Z");
+  assert.equal(row("Added at capture").last_added_at, capturedAt);
+  for (const name of ["Only the modification date", "Older ambiguous date", "Only the capture date"]) {
+    assert.equal(row(name).last_added_at, undefined);
+  }
 });
 
 test("Pi exploration searches playlist context and provider descriptions beyond the first page", async (t) => {

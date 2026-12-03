@@ -1,3 +1,5 @@
+import { ARTIST_CREDIT_SEPARATORS } from "./listener-avoids.mjs";
+
 // A remaster, a live take or a guest credit names a recording of the same song, so knownness,
 // deduplication and Moondog's suggestion ledger compare titles without these suffixes:
 // " - 2011 Remaster", "(Remastered 2009)", " - Live", "(feat. X)", "[Deluxe]". A remix stays
@@ -5,15 +7,79 @@
 const DASH_SUFFIX = /\s+[-\u2013\u2014]\s+[^-\u2013\u2014]*\b(?:remaster(?:ed)?|live|mono|stereo|single|radio edit|edit|version|demo|acoustic|bonus track|\d{4} mix)\b[^-\u2013\u2014]*$/iu;
 const BRACKET_SUFFIX = /\s*[([][^()[\]]*\b(?:remaster(?:ed)?|live|feat\.?|ft\.?|featuring|with|deluxe|mono|stereo|version|edit|demo|acoustic|bonus track)(?:\b|(?<=\.))[^()[\]]*[)\]]$/iu;
 
-export function normalizedTrackTitle(value) {
+// A title or artist may consist entirely of symbols. Keep its literal, width-normalized name.
+export const catalogNameKey = value => foldedWords(value) || String(value ?? "").normalize("NFKC").trim();
+
+// A solo name can match a guest credit. A requested joint credit needs every named artist.
+export function sameCreditedArtist(wanted, artists) {
+  const literal = normalizedArtistName(wanted);
+  if (!literal) return false;
+  if (artists.some(artist => normalizedArtistName(artist) === literal)) return true;
+  const parts = credit => normalizedArtistName(credit).split(ARTIST_CREDIT_SEPARATORS).filter(Boolean);
+  const joint = name => name.split(/\s+(?:and|x|×)\s+/iu);
+  const required = parts(wanted).flatMap(joint).map(catalogNameKey).filter(Boolean);
+  if (!required.length) return false;
+  const available = new Set();
+  for (const artist of artists) {
+    available.add(catalogNameKey(artist));
+    const credits = parts(artist);
+    // A word like "and" inside a band's name is not evidence of a solo artist.
+    for (const name of required.length > 1 ? credits.flatMap(joint) : credits) available.add(catalogNameKey(name));
+  }
+  return required.every(name => available.has(name));
+}
+
+// A version tag with one of these words names another recording of the song, not another edition of it.
+const OTHER_RECORDING = /\b(?:live|remix|acoustic|instrumental|demo|cover|karaoke|unplugged)\b/iu;
+const GUEST_TAG = /^[([]\s*(?:feat\.?|ft\.?|featuring|with)\s+(.+?)\s*[)\]]$/iu;
+
+// A title without its version tags, the tags that make it another recording, and the guests it credits.
+function titleParts(value) {
   let title = String(value ?? "").normalize("NFKC").toLocaleLowerCase("und").replace(/\s+/gu, " ").trim();
+  const tags = [];
   for (let previous = null; previous !== title;) {
     previous = title;
-    const stripped = title.replace(DASH_SUFFIX, "").replace(BRACKET_SUFFIX, "").trim();
+    const undashed = title.replace(DASH_SUFFIX, "");
+    const stripped = undashed.replace(BRACKET_SUFFIX, "").trim();
     // A title made only of a version word stays as it is.
-    if (stripped) title = stripped;
+    if (!stripped) break;
+    tags.push(title.slice(undashed.length).trim(), undashed.slice(stripped.length).trim());
+    title = stripped;
   }
-  return title;
+  const kept = tags.filter(Boolean);
+  return {
+    core: title,
+    kinds: kept.filter(tag => OTHER_RECORDING.test(tag)).map(foldedWords).sort().join("|"),
+    guests: kept.flatMap(tag => GUEST_TAG.exec(tag)?.[1].split(ARTIST_CREDIT_SEPARATORS) ?? []).filter(Boolean),
+  };
+}
+
+/** The exact title and a credited artist of a library song. */
+export function exactLibrarySong(entry, title, artists) {
+  return catalogNameKey(title) === catalogNameKey(entry.title) && sameCreditedArtist(entry.artist_credit, artists);
+}
+
+/**
+ * Whether a service's song is the library song's recording: its exact title, or the same title under an
+ * edition's tag ("- Remastered 2011", "- Single Version") or with a guest moved into the title ("Stan (feat.
+ * Dido)" for "Stan" by "Eminem, Dido"). A live take, remix, acoustic or instrumental take, demo, cover or
+ * karaoke track matches only itself. With exactTitle false, any title by a credited artist matches. The song a
+ * stored ID names (byId) may also carry its storefront's title in another script ("ボヘミアン・ラプソディ");
+ * another title in the same script is a stale match ("Night" for "Night Ferry").
+ */
+export function matchesLibrarySong(entry, title, artists, exactTitle = true, byId = false) {
+  if (!exactTitle) return sameCreditedArtist(entry.artist_credit, artists);
+  if (exactLibrarySong(entry, title, artists)) return true;
+  const wanted = titleParts(entry.title);
+  const found = titleParts(title);
+  return (catalogNameKey(wanted.core) === catalogNameKey(found.core) || (byId && isCjkText(wanted.core) !== isCjkText(found.core))) &&
+    wanted.kinds === found.kinds && sameCreditedArtist(entry.artist_credit, [...artists, ...found.guests]);
+}
+
+export const storedRecordingAgrees = (entry, title, artists) => matchesLibrarySong(entry, title, artists, true, true);
+
+export function normalizedTrackTitle(value) {
+  return titleParts(value).core;
 }
 
 export function normalizedArtistName(value) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { runWindowRoom } from "../../app/window-room.mjs";
+import { createPhotoDrafts } from "../../app/renderer/photo-drafts.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 
 const tick = async () => {
@@ -12,6 +13,42 @@ function deferred() {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test("an unsent photo belongs to its conversation through a late decode, return from the queue, and deletion", async () => {
+  const watched = [];
+  const drafts = createPhotoDrafts({ limit: 2, watch: (id, kept) => watched.push([id, kept]) });
+  const held = deferred();
+  const picture = { name: "fictional-sleeve.png", data: "fixture" };
+  const pending = drafts.add([picture], () => held.promise);
+  drafts.select("A"); // Initially pasted while the window was waiting for its first session ID.
+  assert.deepEqual(drafts.rows([]).map(row => row.id), ["A"]);
+  drafts.select("B");
+  held.resolve(picture);
+  assert.equal(await pending, false, "a background decode must not refocus the other composer");
+  assert.deepEqual(drafts.images, []);
+  drafts.select("A");
+  assert.deepEqual(drafts.images, [picture]);
+  assert.equal(drafts.rows([])[0].title, "fictional-sleeve.png");
+  assert.equal(drafts.rows([{ id: "A" }]).length, 1, "the saved sidebar row takes over from the local image-only row");
+  drafts.remember("A", "queued", drafts.images);
+  drafts.clear();
+  drafts.select("B");
+  assert.deepEqual(drafts.take("B", "queued"), []);
+  drafts.restore("A", drafts.take("A", "queued"));
+  assert.deepEqual(drafts.images, []);
+  drafts.select("A");
+  assert.deepEqual(drafts.images, [picture]);
+  const late = deferred();
+  const last = drafts.add([picture], () => late.promise);
+  drafts.remember("A", "discarded", drafts.images);
+  drafts.select("B");
+  drafts.forget("A");
+  late.resolve(picture);
+  assert.equal(await last, false);
+  assert.deepEqual(drafts.rows([]), []);
+  assert.deepEqual(drafts.take("A", "discarded"), []);
+  assert.deepEqual(watched, [["A", true], ["A", false], ["A", true], ["A", false]]);
+});
 
 function application(id) {
   return {
@@ -110,7 +147,7 @@ async function openRoom(extras = {}) {
     },
     ...extras.services,
   }, {
-    port,
+    port, hostPort: extras.hostPort,
     send: (message) => { messages.push(message); },
     quit: quit.signal,
     focus,
@@ -137,6 +174,34 @@ test("a quit that arrived while the core was starting still stops the room", asy
     harness.room,
     new Promise((_resolve, reject) => { setTimeout(() => reject(new Error("room did not stop")), 500); }),
   ]);
+});
+
+test("the room returns an unsent message and its exact draft to the original conversation", async () => {
+  const base = application("A");
+  const version = 1;
+  const sessions = new Set(["A", "B"]);
+  const saved = [];
+  base.memoryStore = { dataVersion: () => version, sessionExists: id => sessions.has(id), conversationPending: (...args) => saved.push(args) };
+  const held = gatedRuntime();
+  const harness = await openRoom({ application: base, runtime: held });
+  try {
+    await harness.post({ type: "photo-draft", session: "A", kept: true });
+    await harness.post({ type: "open", id: "B" });
+    const image = { name: "fictional-cover.png", mimeType: "image/png", data: "AAAA" };
+    await harness.post({ type: "prompt", session: "A", key: "photo-A", text: "", images: [image] });
+    assert.deepEqual(harness.messages.findLast(message => message.type === "notice"), {
+      type: "notice", code: "message_session_changed", session: "A", key: "photo-A", text: "",
+    });
+    await harness.post({ type: "photo-draft", session: "A", kept: false });
+    const text = "@Evening\nWhich recording should come next?";
+    const libraryLocation = { ref: "playlist-A", label: "Evening" };
+    await harness.post({ type: "prompt", session: "A", key: "text-A", text, recovery: { libraryLocation }, libraryRef: "playlist-A" });
+    assert.deepEqual(harness.messages.findLast(message => message.type === "notice"), {
+      type: "notice", code: "message_session_changed", session: "A", key: "text-A", text,
+    });
+    assert.deepEqual(saved, [["A", { draft: text, libraryLocation }]], "the words wait as the draft of their own conversation");
+    assert.deepEqual(held.calls, []);
+  } finally { await harness.stop(); }
 });
 
 test("a service chosen by the agent reaches the picker before its reply ends without rebuilding it", async () => {
@@ -222,6 +287,34 @@ test("a message typed while an import saves is not sent in the conversation open
   } finally {
     gate.resolve();
     await harness.stop();
+  }
+});
+
+test("the desktop shows what a matching import changed even if its profile cannot refresh", async (t) => {
+  for (const refreshFails of [false, true]) {
+    await t.test(refreshFails ? "refresh fails" : "profile follows the receipt", async () => {
+      const base = application("A");
+      base.profileServicesReady = () => true;
+      base.runLocalCommand = async () => ({});
+      const harness = await openRoom({ application: base, services: {
+        prepareImport: async () => ({
+          preview: { listeningEvents: 1, tracks: 1 },
+          commit: async () => ({ inserted_events: 1, mirrored_events: 1, effective_event_delta: 0 }),
+        }),
+        refreshImportedData: async () => { if (refreshFails) throw new Error("fixture refresh failed"); },
+      } });
+      try {
+        await harness.post({ type: "import-file", path: "/tmp/history.json" });
+        await harness.post({ type: "import-commit" });
+        const result = harness.messages.find((message) => message.type === "local" && message.session === "A");
+        assert.equal(result?.source, "import");
+        const markdown = result.markdown;
+        assert.match(markdown, /The profile's play count is unchanged\./u);
+        assert.match(markdown, /1 play was already here from another service, so it counts once\./u);
+        if (refreshFails) assert.ok(harness.messages.some((message) => message.stage === "refresh-failed"));
+        else assert.ok(markdown.indexOf("Your listening, so far") > markdown.indexOf("unchanged"));
+      } finally { await harness.stop(); }
+    });
   }
 });
 
@@ -440,6 +533,42 @@ test("a successful device transfer reads the device list after Spotify has caugh
   }
 });
 
+test("a confirmed Up next pick refreshes Spotify's queue even when it reports the add one read late", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const current = { uri: "spotify:track:current", name: "Canal Glass", artists: ["Fictional Harbor"], duration_ms: 120_000 };
+  const picked = { ...current, uri: "spotify:track:picked", name: "Evening Ferry" };
+  const queue = [];
+  let reads = 0;
+  const desk = application("A");
+  desk.ready = true;
+  desk.spotifyConnection = { service: {
+    currentPlayer: async () => ({ state: "available", is_playing: true, item: current }),
+    async queue() { reads += 1; return { queue: [...queue] }; },
+  } };
+  desk.queueUpNextProposal = async ref => ({ state: ref === "expired" ? "not_playing" : "queued" });
+  const agent = runtime();
+  agent.proposeNextSongs = async () => [{ ref: "expired" }, { ref: "accepted" }];
+  const harness = await openRoom({ application: desk, runtime: agent });
+  t.after(async () => { t.mock.timers.reset(); await harness.stop(); });
+  const screenQueue = () => harness.messages.findLast(message => message.type === "player").next.map(song => song.title);
+  assert.deepEqual(screenQueue(), []);
+  const before = reads;
+  await harness.post({ type: "up-next-proposals", key: "current", where: "spotify", playing: { title: current.name } });
+  await harness.post({ type: "up-next-queue", ref: "expired" });
+  t.mock.timers.tick(900);
+  await tick();
+  assert.equal(reads, before);
+  assert.deepEqual(screenQueue(), []);
+  await harness.post({ type: "up-next-queue", ref: "accepted" });
+  assert.equal(reads, before + 1);
+  assert.deepEqual(screenQueue(), []);
+  queue.push(picked);
+  t.mock.timers.tick(900);
+  await tick();
+  assert.deepEqual(screenQueue(), [picked.name]);
+  assert.equal(reads, before + 2);
+});
+
 test("a used-up Spotify quota rests the player and the devices until Spotify's time, and says until when", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const calls = { player: 0, devices: 0, queue: 0 };
@@ -606,6 +735,7 @@ test("a selection's pin, new folder and delete reach every conversation in it, a
     before = lists();
     await harness.post({ type: "delete", ids: ["B", "C"] });
     assert.deepEqual(deleted, ["B", "C"]);
+    assert.deepEqual(harness.messages.findLast(message => message.type === "sessions-deleted")?.ids, ["B", "C"]);
     assert.equal(lists(), before + 1);
 
     // One row still sends one id.
@@ -666,6 +796,69 @@ test("the window follows the conversation the terminal opened and draws the term
     await tick();
     assert.deepEqual(queuedIn(harness, "T"), []);
     assert.deepEqual(harness.messages.filter((message) => message.type === "turn" && message.state === "start").map((message) => [message.session, message.text]), [["T", "and louder"]]);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("a remote writer can exit between SQLite writes and release the waiting desktop request", async () => {
+  const base = application("A");
+  const reply = { entry_id: "partial", user_text: "First request", assistant_text: "Part of the answer" };
+  let alive = true;
+  base.memoryStore = { dataVersion: () => 3 };
+  base.replyElsewhere = () => alive ? reply : null;
+  base.currentConversationTurns = () => [{ role: "user", text: reply.user_text }];
+  const harness = await openRoom({ application: base });
+  const look = () => harness.post({ type: "visible", visible: true });
+  try {
+    await look();
+    await harness.post({ type: "prompt", text: "Waiting request" });
+    assert.deepEqual(queuedIn(harness, "A"), ["Waiting request"]);
+    const reports = harness.messages.length;
+    await look();
+    assert.equal(harness.messages.slice(reports).some(message => message.type === "session" || message.type === "text"), false);
+
+    alive = false;
+    await look();
+    await tick();
+    assert.equal(harness.messages.findLast(message => message.type === "session").live, null);
+    assert.deepEqual(queuedIn(harness, "A"), []);
+    assert.deepEqual(startsOf(harness), ["Waiting request"]);
+    await look();
+    assert.deepEqual(startsOf(harness), ["Waiting request"]);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("a desktop follow-up waits in its original conversation while both clients open another", async () => {
+  const base = application("A");
+  let active = "A", alive = true;
+  base.activeConversationId = () => active;
+  base.memoryStore = { dataVersion: () => 3 };
+  base.replyElsewhere = () => alive ? { entry_id: "remote", user_text: "First request", assistant_text: "Starting" } : null;
+  const harness = await openRoom({ application: base });
+  const look = () => harness.post({ type: "visible", visible: true });
+  try {
+    await look();
+    await harness.post({ type: "prompt", key: "remove", text: "Take this one back" });
+    await harness.post({ type: "prompt", key: "keep", text: "Keep this follow-up" });
+    await harness.post({ type: "unqueue", session: "A", id: "remove", back: true });
+    active = "B";
+    await look();
+    await tick();
+    await look();
+    assert.equal(harness.messages.findLast(message => message.type === "session").current, "B");
+    assert.deepEqual(startsOf(harness), []);
+    alive = false;
+    await look();
+    await tick();
+    assert.deepEqual(harness.messages.filter(message => message.type === "turn" && message.state === "start")
+      .map(message => [message.session, message.text]), [["A", "Keep this follow-up"]]);
+    assert.deepEqual(queuedIn(harness, "A"), []);
+    assert.equal(harness.messages.findLast(message => message.type === "session").current, "B");
+    await look();
+    assert.deepEqual(startsOf(harness), ["Keep this follow-up"]);
   } finally {
     await harness.stop();
   }
@@ -809,6 +1002,34 @@ test("music the listener starts in the Music app stops Moondog's own player, and
     mock.timers.reset();
     await harness.stop();
   }
+});
+
+test("Edit sends the changed words and leaves the composer's own draft, not the old message", async () => {
+  const { openLocalMemoryStore } = await import("../../src/memory/local-memory-store.mjs");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(`${tmpdir()}/moondog-edit-draft-`);
+  const memoryStore = await openLocalMemoryStore({ databasePath: `${directory}/memory.sqlite` });
+  const base = new MoondogApplication({ memoryStore, importsRoot: "/private/moondog-synthetic-missing-source" });
+  const room = { ...runtime(), async prompt(text) {
+    base.beginConversationEntry(text);
+    base.finishConversationEntry({ status: "completed", text: "ok" });
+    return { status: "completed", text: "ok", spotify_write_receipts: [] };
+  } };
+  const harness = await openRoom({ application: base, runtime: room });
+  try {
+    const session = harness.messages.find((message) => message.type === "ready").current;
+    const entry = () => base.conversationEntries({ limit: 1 }).at(-1).entry_id;
+    await harness.post({ type: "prompt", session, text: "play jazz" });
+    await harness.post({ type: "edit", entry: entry(), text: "play quiet jazz" });
+    await tick();
+    assert.equal(base.conversationPending().draft, "");
+    await harness.post({ type: "draft", session, edit: 1, text: "then something warmer" });
+    await harness.post({ type: "edit", entry: entry(), text: "play soft jazz" });
+    await tick();
+    assert.equal(base.conversationPending().draft, "then something warmer");
+    assert.deepEqual(base.conversationEntries({ limit: 5 }).map((row) => row.user_text), ["play soft jazz"]);
+  } finally { await harness.stop(); memoryStore.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test("Edit in the window replaces a saved message in place, and Branch goes on from a reply in a new conversation", async () => {
@@ -1051,4 +1272,119 @@ test("transport presses reach NetEase one at a time, and the window's stop ends 
     mock.timers.reset();
     await harness.stop();
   }
+});
+
+test("the desktop empty Spotify preview keeps its explanation and offers no import", async t => {
+  const room = await openRoom({ services: { prepareImport() { return { preview: {
+    source: "spotify-extended", fileName: "Spoken word.zip", listeningEvents: 0, tracks: 0, eventsWithPlayedMs: 0,
+    excludedNonMusic: 2, unidentifiedEntries: 1,
+  } }; } } });
+  t.after(() => room.stop());
+  await room.post({ type: "import-file", path: "Spoken word.zip" });
+  const { preview } = room.messages.findLast(m => m.stage === "preview");
+  assert.equal(preview.empty, true);
+  assert.equal(preview.showEmptyDetails, true);
+  assert.match(preview.paragraphs.join("\n"), /No identifiable music plays[\s\S]+Podcast and audiobook entries left out 2 · Unidentified entries left out 1/u);
+});
+
+test("desktop Apple previews explain unavailable imports, even when an old copy includes some songs", async t => {
+  const library = { kind: "library", source: "apple-library", fileName: "Library.xml", excludedNonMusic: 4 };
+  let input;
+  const room = await openRoom({ services: { prepareImport: () => ({ preview: { ...library, ...input } }) } });
+  t.after(() => room.stop());
+  for (const [status, tracks, message] of [
+    ["changed", 0, "Your saved library stays in your profile."],
+    ["legacy-unclassified", 3, "The earlier import of this file still includes non-music items."],
+  ]) {
+    input = { tracks, impact: { state: "apple-library", status } };
+    await room.post({ type: "import-file", path: "Library.xml" });
+    const { preview } = room.messages.findLast(m => m.stage === "preview");
+    assert.equal(preview.empty, true);
+    assert.equal(preview.showEmptyDetails, true);
+    assert.ok(preview.paragraphs.some(line => line.includes(message)));
+  }
+});
+
+test("a new desktop file or Stop retires the preview and only a current Add can save", async t => {
+  const reads = [], closed = [], commits = [];
+  const job = name => ({ preview: { fileName: name, listeningEvents: 1, tracks: 1 },
+    close() { closed.push(name); }, async commit() { commits.push(name); return { inserted_events: 1 }; } });
+  const room = await openRoom({ services: { prepareImport(name, controls) {
+    const task = Promise.withResolvers(); reads.push({ name, controls, ...task }); return task.promise;
+  } } });
+  t.after(() => room.stop());
+  const first = room.post({ type: "import-file", path: "A.zip" });
+  const staleRequest = room.messages.findLast(m => m.stage === "reading").request;
+  const second = room.post({ type: "import-file", path: "B.zip" });
+  assert.equal(reads[0].controls.signal.aborted, true);
+  const currentRequest = room.messages.findLast(m => m.stage === "reading").request;
+  await room.post({ type: "import-cancel", request: staleRequest });
+  reads[0].controls.onProgress({ stage: "files", count: 8, total: 9 });
+  reads[1].controls.onProgress({ stage: "files", count: 1, total: 2 });
+  reads[1].resolve(job("B.zip")); await second;
+  reads[0].resolve(job("A.zip")); await first;
+  assert.deepEqual(closed, ["A.zip"]);
+  assert.deepEqual(room.messages.filter(m => m.stage === "progress").map(m => [m.count,m.total,m.step]), [[1,2,"files"]]);
+  assert.deepEqual(room.messages.filter(m => m.stage === "preview").map(m => m.preview.paragraphs[1]), ["B.zip"]);
+  await room.post({ type: "import-commit", request: staleRequest });
+  assert.deepEqual(commits, []);
+  await room.post({ type: "import-commit", request: currentRequest });
+  assert.deepEqual(commits, ["B.zip"]);
+  const third = room.post({ type: "import-file", path: "A.zip" });
+  await room.post({ type: "import-cancel" });
+  assert.equal(reads[2].controls.signal.aborted, true);
+  assert.equal(room.messages.findLast(m => m.type === "import").stage, "cancelled");
+  const last = room.post({ type: "import-file", path: "B.zip" });
+  reads[2].reject(new Error("old read failed")); await third;
+  assert.equal(room.messages.findLast(m => m.type === "import").stage, "reading");
+  reads[3].resolve(job("B.zip")); await last;
+  assert.deepEqual(commits, ["B.zip"]);
+});
+
+test("desktop Stop, a new file, and quitting all leave a confirmed save and worker close intact", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const hostMessages = [];
+  const hostPort = { on() {}, off() {}, postMessage(message) { hostMessages.push(message); } };
+  const saving = Promise.withResolvers(), closing = Promise.withResolvers();
+  let started = 0, closes = 0, returned = false, reads = 0;
+  const room = await openRoom({ hostPort, services: { prepareImport() { reads++; return { preview: { fileName: "B.zip", listeningEvents: 1 },
+    commit() { started++; return saving.promise; }, close() { closes++; return closing.promise; } }; } } });
+  try {
+    await room.post({ type: "import-file", path: "B.zip" });
+    const commit = room.post({ type: "import-commit" });
+    await room.post({ type: "import-cancel" });
+    await room.post({ type: "import-file", path: "A.zip" });
+    const stopped = room.stop().then(() => { returned = true; });
+    await tick();
+    assert.deepEqual([started, reads, closes, returned], [1, 1, 0, false]);
+    assert.deepEqual(hostMessages, [{ type: "finishing-import" }]);
+    t.mock.timers.tick(1000);
+    assert.deepEqual(hostMessages, [{ type: "finishing-import" }, { type: "finishing-import" }]);
+    saving.resolve({ inserted_events: 1 }); await tick();
+    assert.deepEqual([closes, returned], [1,false]);
+    closing.resolve(); await Promise.all([commit, stopped]);
+    assert.equal(returned, true);
+    t.mock.timers.tick(2000);
+    assert.equal(hostMessages.length, 2);
+  } finally { saving.resolve({ inserted_events: 1 }); closing.resolve(); await room.stop(); }
+});
+
+test("a stalled profile refresh after the write cannot prolong desktop shutdown", async () => {
+  const refreshed = Promise.withResolvers(), entered = Promise.withResolvers(), messages = [];
+  const hostPort = { on() {}, off() {}, postMessage(message) { messages.push(message); } };
+  const room = await openRoom({ hostPort, services: {
+    prepareImport: async () => ({ preview: { fileName: "B.zip", listeningEvents: 1 },
+      commit: async () => ({ inserted_events: 1 }), close() {} }),
+    refreshImportedData: () => { entered.resolve(); return refreshed.promise; },
+  } });
+  try {
+    await room.post({ type: "import-file", path: "B.zip" });
+    const committed = room.post({ type: "import-commit" });
+    await entered.promise;
+    await room.stop();
+    assert.deepEqual(messages, []);
+    refreshed.resolve();
+    await committed;
+    assert.equal(room.messages.some(message => message.type === "import" && message.stage === "done"), false);
+  } finally { refreshed.resolve(); await room.stop(); }
 });
