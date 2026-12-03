@@ -161,7 +161,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The window asks for your own Last.fm API key only if Last.fm refuses Moondog's.
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
 - The room has two faces, the conversation and your library.
-  The switch in the middle of the title bar, `⌥⌘L` or `/library` turns the room from one to the other, and the window opens on the face you left; with reduced motion the room fades instead of turning.
+  The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
   The library face shows Saved, what Moondog made, your folders and playlists, then the albums and artists your library holds, all as sleeves you open with a click or the arrow keys and Enter.
   A folder is a stack of sleeves with the covers it holds on top; it steps in and shows only what it holds, with a back arrow to where it sits.
   A sleeve under the pointer shows a play button; a right-click or the menu key plays or shuffles it, and renames, moves, exports or deletes a playlist or a folder of your own, the name typed on the sleeve.

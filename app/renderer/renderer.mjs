@@ -8,6 +8,7 @@ import { createPreviews } from "./previews.mjs";
 import { createPhotoDrafts } from "./photo-drafts.mjs";
 import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
 import { scratchMark } from "./mark.mjs";
+import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
@@ -227,29 +228,15 @@ function renderSidebarMode() {
 const toggleLibrary = () => flip(state.face === "library" ? "conversation" : "library");
 const conversationShown = () => state.face !== "library" && !state.taste;
 const libraryFace = () => state.libraryReady === true;
-let flipping = null;
-// The room turns about its upright axis, the face going away and the other coming round; with reduced motion it fades.
-async function flip(to, { focus = true } = {}) {
+function flip(to, { focus = true } = {}) {
   if (to === "library" && !libraryFace()) return;
   if (to === "conversation") clearLibraryReply();
-  const mine = flipping = {};
   if (state.taste) closeTaste({ quiet: true });
   if (state.face === to) { renderShelf(); if (focus) focusFace(); return; }
-  const turn = !reduced.matches;
-  const nodes = () => [...room.querySelectorAll(":scope > .frame, :scope > .face, :scope > .shelf")].filter((node) => !node.hidden && node.offsetParent);
-  const going = nodes();
-  if (going.length) {
-    await Promise.all(going.map((node) => node.animate(turn
-      ? [{ transform: "perspective(1800px) rotateY(0deg)", opacity: 1 }, { transform: "perspective(1800px) rotateY(-90deg)", opacity: 0.2 }]
-      : [{ opacity: 1 }, { opacity: 0 }], { duration: turn ? 150 : 110, easing: "cubic-bezier(0.5, 0, 1, 0.6)" }).finished.catch(() => {})));
-  }
-  if (flipping !== mine) return;
+  // The room changes face at once; a turn in between read as stiff (owner, 2026-12-03).
   state.face = to;
   store.set("moondog.room.face", to);
   renderShelf();
-  for (const node of nodes()) node.animate(turn
-    ? [{ transform: "perspective(1800px) rotateY(90deg)", opacity: 0.2 }, { transform: "perspective(1800px) rotateY(0deg)", opacity: 1 }]
-    : [{ opacity: 0 }, { opacity: 1 }], { duration: turn ? 230 : 140, easing: "cubic-bezier(0, 0.45, 0.25, 1)" });
   if (focus) focusFace();
 }
 function focusFace() {
@@ -258,6 +245,8 @@ function focusFace() {
 }
 function renderFlip() {
   const node = $("flip");
+  const host = node.querySelector("[data-flip-host]");
+  if (!host.firstChild) host.innerHTML = logoSvg({ small: true, id: "flip-host-logo" });
   node.hidden = !libraryFace();
   for (const button of node.querySelectorAll("[data-face-button]")) {
     const mine = button.dataset.faceButton === state.face && !state.taste;
