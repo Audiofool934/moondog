@@ -41,11 +41,11 @@ The product should feel useful before a model or music-service connection is req
   An Avoid holds on every play path and every credited artist.
 - [x] See how each artist's place in the listening moved across the years: a yearly series and a label such as rising, fading or returning, in the profile dossier, the summary, and the agent's exploration.
 - [x] Keep the songs Moondog chose apart from the listener's own attention, show the agent what it suggested before, and name the mix under each set it plays.
-  The [listening loop](LISTENING_LOOP.md) records the design and its limits.
+  The listening loop records the design and its limits.
 - [x] Save the full report or a short recap card as a private page that works offline, with `/taste report`, `moondog taste --html`, or `moondog taste --card`.
 - [x] Talk with an agent through Pi, with bounded profile, evidence, library, and playlist tools, memory kept apart from profile evidence, and `/web` research through DeepSeek, Brave Search, or the Codex CLI.
 - [x] Learn explicit working practices from finished conversations: exact-quote gated, evidence-linked, revisioned, inspectable, archivable, and loaded on demand in later conversations.
-  The [learned practices](LEARNED_PRACTICES.md) note records the transaction, limits, and controls.
+  The learned practices note records the transaction, limits, and controls.
 - [x] Play, queue, and build private Spotify playlists after explicit authorization, and edit an existing playlist only after a preview and a later confirmation.
   Without Spotify, play Apple Music, as 30-second previews in the terminal and whole songs through MusicKit in the desktop app, or NetEase Music through `ncm-cli`.
 - [x] Answer an artist's latest released single from public catalogs without a model, with deterministic identity recovery.
@@ -174,14 +174,14 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
 ## Next
 
 - [ ] Judge a build on the owner's real archive, and fresh fictional builds with more than one model, with the per-artist trajectory now in the profile dossier.
-- [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: playback evaluations, outcome signals, an open descriptor layer, and a taste eval.
+- [ ] Take the next listening loop slices in order: playback evaluations, outcome signals, an open descriptor layer, and a taste eval.
 - [ ] Add a type boundary at the profile edge, for listening measures, evidence rows, and tool results that reach the agent runtime, without a repository-wide TypeScript migration.
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
 - [x] Keep listening archive receipts available after restart, with listening dates, save dates, added plays, duplicates and richer replacements.
   Open **Import history** in Taste or run `/sources` to see the receipts and saved collection snapshots.
 - [x] Compare incoming archives with saved history before confirmation, including richer replacements, duplicate records and newly covered UTC dates.
   Large histories show the overlap Moondog could verify.
-  The [import experience](IMPORT_EXPERIENCE.md) describes this slice and the recovery slice after it.
+  The import experience describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.
 - [ ] Show album covers where the listener already looks (the sleeve lyric, a recommendation, now playing), as character art by default.
@@ -224,6 +224,6 @@ Do not attach Spotify exports, Apple Music Library XML, OAuth credentials, perso
 ## Supporting documents
 
 - The [Product Charter](PRODUCT_CHARTER.md) defines the long-term thesis and non-goals.
-- The [import experience](IMPORT_EXPERIENCE.md) sets the direction and acceptance rules for each music service.
+- The import experience sets the direction and acceptance rules for each music service.
 - [Release readiness](PUBLIC_RELEASE_READINESS.md) records the current release status and the checks behind it.
 - The [DJ Claw lineage boundary](DJ_CLAW_LINEAGE.md) records which predecessor lessons carry forward.

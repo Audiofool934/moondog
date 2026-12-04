@@ -123,7 +123,7 @@ It is kept in the same local database as memory, with every revision, and never 
 A new conversation sees only the practice names and descriptions.
 The full instructions load when the current request needs one.
 Open them with `moondog skills list` and `moondog skills show <name>`, turn one off with `moondog skills archive <name>`, and bring it back with `moondog skills restore <name>`.
-The [learned practices](docs/LEARNED_PRACTICES.md) note records the transaction, validation, and limits.
+The learned practices note records the transaction, validation, and limits.
 
 ## On the air
 
@@ -184,10 +184,6 @@ Read the [connection and data details](docs/TERMINAL_GUIDE.md) before you connec
 - [Project page](site/README.md): how the page plays the scene in the app's real window, in a browser, on made-up data.
 - [Private Tasteprint](docs/PRIVATE_TASTEPRINT.md): what the evidence can support, and what a report reveals about you.
 - [Product charter](docs/PRODUCT_CHARTER.md) and [public roadmap](docs/ROADMAP.md): where Moondog is headed, and what it will not do.
-- [Voice](docs/VOICE.md): how Moondog talks, and where Pink Floyd shows up.
-- [The listening loop](docs/LISTENING_LOOP.md): how the agent keeps your choices, your recent listening, and its own picks apart.
-- [The agent harness](docs/AGENT_HARNESS.md): how the tools keep the model's part small, so every supported model can play what you ask.
-- [Runtime architecture](docs/ADR_0001_AGENT_RUNTIME_AND_CLI.md) and [data contracts](contracts/README.md): how the pieces fit together.
 - [Contribution guide](CONTRIBUTING.md): local setup, checks, and how private data is kept out.
 - [Release status](docs/PUBLIC_RELEASE_READINESS.md): what is published, and what the checks cover.
 - [Translating Moondog](docs/TRANSLATING.md): how replies choose a language, and how to add one.
