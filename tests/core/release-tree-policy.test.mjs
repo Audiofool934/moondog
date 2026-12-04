@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   scanForbiddenContent,
@@ -73,4 +76,74 @@ test("only the explicit environment example is allowed as a template", () => {
   }
   assert.deepEqual(validateReleasePath("contracts/v1/auth.schema.json"), []);
   assert.deepEqual(validateReleasePath("src/core/endpoints.mjs"), []);
+});
+
+// Project rules that a check can hold, kept here in place of prose in AGENTS.md.
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const source = relativePath => readFileSync(path.join(root, relativePath), "utf8");
+function sourceFiles(folder, found = []) {
+  for (const entry of readdirSync(path.join(root, folder), { withFileTypes: true })) {
+    if (["node_modules", "dist", "build", "release", "generated"].includes(entry.name)) continue;
+    const relativePath = `${folder}/${entry.name}`;
+    if (entry.isDirectory()) sourceFiles(relativePath, found);
+    else if (/\.(?:mjs|cjs|js)$/u.test(entry.name)) found.push(relativePath);
+  }
+  return found;
+}
+
+test("the desktop window has no accent color: every color written in its style sheets is a near-grey", () => {
+  const sheets = readdirSync(path.join(root, "app/renderer")).filter(name => name.endsWith(".css"));
+  assert.ok(sheets.length > 0);
+  for (const sheet of sheets) {
+    const css = source(`app/renderer/${sheet}`).replace(/\/\*[\s\S]*?\*\//gu, "");
+    assert.doesNotMatch(css, /\b(?:hsla?|hwb|oklch|oklab|lch|lab)\(/u, `${sheet} writes a color outside hex and rgb()`);
+    const colors = [];
+    for (const [, hex] of css.matchAll(/#([0-9a-f]{3,8})\b/giu)) {
+      const digits = hex.length <= 4 ? [...hex.slice(0, 3)].map(digit => digit + digit) : hex.slice(0, 6).match(/../gu);
+      colors.push([`#${hex}`, digits.map(pair => Number.parseInt(pair, 16))]);
+    }
+    for (const [text, channels] of css.matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/gu).map(match => [match[0], match.slice(1, 4).map(Number)])) {
+      colors.push([text, channels]);
+    }
+    for (const [text, channels] of colors) {
+      assert.ok(Math.max(...channels) - Math.min(...channels) <= 16, `${sheet} has a chromatic color: ${text}`);
+    }
+  }
+});
+
+test("the project page plays the desktop app's own window and room rather than a copy", () => {
+  assert.match(source("site/window/window.mjs"), /import "\.\.\/\.\.\/app\/renderer\/renderer\.mjs";/u);
+  assert.match(source("site/window/host.mjs"), /import \{ runWindowRoom \} from "\.\.\/\.\.\/app\/window-room\.mjs";/u);
+  const appModules = new Set(readdirSync(path.join(root, "app/renderer")).filter(name => name.endsWith(".mjs")));
+  const copies = sourceFiles("site").filter(file => !file.startsWith("site/shims/") && appModules.has(path.basename(file)));
+  assert.deepEqual(copies, [], "site/ holds a module named like one of the app's renderer modules");
+});
+
+test("no separate browser product returns: the Studio and the showcase stay removed", () => {
+  for (const folder of ["studio", "showcase", "src/surfaces/web", "src/surfaces/studio"]) {
+    assert.equal(existsSync(path.join(root, folder)), false, `${folder}/ is back`);
+  }
+});
+
+test("Pi packages share one exact version, and only the Pi runtime and the terminal import them", () => {
+  const { dependencies } = JSON.parse(source("package.json"));
+  const pi = Object.entries(dependencies).filter(([name]) => name.startsWith("@earendil-works/"));
+  assert.ok(pi.length > 0);
+  assert.equal(new Set(pi.map(([, version]) => version)).size, 1);
+  assert.match(pi[0][1], /^\d+\.\d+\.\d+$/u);
+  assert.equal(pi.some(([name]) => name.endsWith("/pi-coding-agent")), false);
+  const outside = [...sourceFiles("src"), ...sourceFiles("app"), ...sourceFiles("scripts")]
+    .filter(file => !file.startsWith("src/runtime/pi/") && !file.startsWith("src/surfaces/cli/"))
+    .filter(file => /from "@earendil-works\//u.test(source(file)));
+  assert.deepEqual(outside, []);
+});
+
+test("words a listener reads hold no em dash", () => {
+  for (const file of [...sourceFiles("src/i18n"), "app/strings.mjs", ...sourceFiles("src/surfaces/html")]) {
+    assert.equal(source(file).includes("\u2014"), false, `${file} holds an em dash`);
+  }
+});
+
+test("the README names the version in package.json", () => {
+  assert.ok(source("README.md").includes(JSON.parse(source("package.json")).version));
 });
