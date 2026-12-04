@@ -589,7 +589,7 @@ For older detailed activity, choose **Apple Music > Past listening history guide
 It opens [Apple Data & Privacy](https://privacy.apple.com/) and explains how to request Apple Media Services information, wait for the ready notification and download the prepared files.
 Apple privacy archives cannot be imported by this release; the guide makes this clear and links back to the usable library XML route.
 
-[Apple Music Library Import](APPLE_MUSIC_LIBRARY_IMPORT.md) describes what the importer reads and keeps.
+Apple Music Library Import describes what the importer reads and keeps.
 Each import rebuilds the disposable local SQLite projection.
 The rebuild infers one trusted subject only when all verified local Apple import batches agree.
 Spotify-only and ListenBrainz-only users can skip Apple import.
@@ -1285,7 +1285,7 @@ moondog spotify status --json
 If Spotify was authorized before A4 S4, run `moondog spotify login` again to grant the private-playlist read scope in addition to the playlist, library, playback, and recent-listening scopes.
 
 `moondog spotify status` reports whether the current authorization has the complete connected-action scope set.
-[Spotify refresh transactions](SPOTIFY_REFRESH.md) explains how Moondog refreshes Spotify sign-ins.
+Spotify refresh transactions explains how Moondog refreshes Spotify sign-ins.
 
 Inspect the current player and available devices:
 
@@ -1444,7 +1444,7 @@ The identity coverage ledger reports applied source links and affected effective
 
 Username, IP address, platform, country, user agent, `offline_timestamp`, raw Spotify URI strings, and raw source payloads are not persisted.
 
-The bundled [field policy](SPOTIFY_EXTENDED_HISTORY_FIELD_POLICY.md) records how every Extended Streaming History field is used, bounded, or intentionally excluded.
+The bundled field policy records how every Extended Streaming History field is used, bounded, or intentionally excluded.
 
 The import is transactional, records a SHA-256-backed batch manifest, and is idempotent when the same archive or overlapping records are supplied again.
 
@@ -1718,7 +1718,7 @@ moondog skills restore <name>
 
 Deleting or rewinding the only conversation that supports a practice archives it automatically.
 The active count appears in memory status.
-See [learned practices](LEARNED_PRACTICES.md) for the transaction, revision, and validation rules.
+See learned practices for the transaction, revision, and validation rules.
 
 The current slice still has no embedding index, continuously running dreaming process, revision-aware `TasteEvent` promotion, or playlist-draft persistence.
 
