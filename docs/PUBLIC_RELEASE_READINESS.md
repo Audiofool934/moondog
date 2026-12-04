@@ -1,6 +1,6 @@
 # Public source status
 
-Updated 2026-11-22.
+Updated 2026-12-03.
 
 The canonical repository is [Audiofool934/moondog](https://github.com/Audiofool934/moondog).
 The source is open under the [Apache License 2.0](../LICENSE), selected by the owner on 2026-10-06.
@@ -8,7 +8,7 @@ Contribution information is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Distribution
 
-Moondog is distributed as a signed and notarized Mac app for Apple silicon, as the npm package for macOS or Linux on Node.js 22.19.0 or newer, and as a source checkout with locked npm dependencies.
+Moondog is distributed as a signed and notarized Mac app for Apple silicon, as a Windows x64 installer and a Linux x64 AppImage, as the npm package for macOS or Linux on Node.js 22.19.0 or newer, and as a source checkout with locked npm dependencies.
 The source version is `0.4.0-beta.3`.
 `@audiofool/moondog` is the public npm package name, and stable releases use the `latest` channel.
 Version 0.1.0 predates the updater, so its installs need a one-time manual upgrade; see [updates and maintainer setup](UPDATES.md).
@@ -19,8 +19,8 @@ The project page offers the newest stable Mac download; Windows and Linux use th
 
 The desktop app has native build targets in [`app/`](../app/README.md): Mac DMG and zip for Apple silicon, a Windows x64 installer, and a Linux x64 AppImage.
 Mac releases retain the Developer ID signing and Apple notarization workflow.
-The desktop workflow builds and checks the Windows and Linux packages on their own operating systems, then keeps the files as CI artifacts.
-Those artifacts are test builds, not a published release.
+The desktop workflow builds and checks the Windows and Linux packages on their own operating systems for each change, and keeps those files as CI artifacts only.
+The tagged release workflow builds them again and adds them to the GitHub release beside the Mac files.
 The [project page](https://moondog.audiofool.ai) offers each platform's download only after its file exists on a GitHub release.
 The Windows installer first shipped on 0.3.0-beta.16 as a test build; it is not code-signed yet.
 Full Apple Music songs and Music app control remain macOS-only; Windows and Linux offer previews and Spotify playback.

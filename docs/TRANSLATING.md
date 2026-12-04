@@ -3,7 +3,7 @@
 Moondog replies in English, Simplified and Traditional Chinese, Japanese, Korean, Spanish, French, German, Brazilian Portuguese, and Italian.
 The terminal's screen text exists in English, Spanish, Brazilian Portuguese, Japanese, and Simplified Chinese.
 With Traditional Chinese chosen, the terminal's screens read Simplified Chinese; with the other languages, they read English.
-The Mac app's own words exist in all ten languages (`app/strings.mjs`).
+The desktop app's own words exist in all ten languages (`app/strings.mjs`).
 This page explains how a reply picks its language, and how to add another one.
 
 ## How a reply picks its language
