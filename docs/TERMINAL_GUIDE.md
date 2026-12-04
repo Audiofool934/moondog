@@ -258,7 +258,7 @@ You can also ask in your own words, such as "save this" or "play my rainy-day pl
 The desktop app shows the same library in its sidebar, with folders inside folders four levels deep, and as the room's library face (⌥⌘L), with its albums and artists beside the playlists.
 The library is `library.sqlite` in Moondog's state folder, and it stays on this Mac.
 
-Music making needs an Apple silicon Mac and Stability AI's MLX build of Stable Audio 3.
+Music making runs Stability AI's Stable Audio 3: the MLX build on an Apple silicon Mac, and the CPU build on Windows x64 and on Linux x64 or ARM64.
 Moondog sets it up when you ask: `/generation download medium` or `/generation download small`, or Download in the desktop app's Settings › Playback › Music generation.
 The first download asks you to agree to the Stability AI Community License and the Gemma Terms of Use, which cover the T5Gemma text encoder.
 Moondog downloads only from the official sources, pinned to versions it has been tested with: uv from Astral's GitHub releases, the code from Stability AI's GitHub repository, Python and its packages through uv, and the weights from Stability AI's Hugging Face repository.
@@ -1263,7 +1263,8 @@ Music started by a different NetEase player stays under that player's control.
 
 ## Spotify connected actions
 
-Moondog can authorize a Spotify account, control an existing Spotify Connect player, resolve imported library tracks against the Spotify catalog, save tracks, create private playlists, and edit eligible existing private playlists through the official Web API.
+Moondog can authorize a Spotify account, control an existing Spotify Connect player, resolve imported library tracks against the Spotify catalog, save tracks, create playlists, and edit eligible existing private playlists through the official Web API.
+Moondog asks Spotify to keep a playlist it creates off your profile, but the Web API cannot make a playlist private, so Spotify can still show it as public.
 When Spotify is the selected service and a device is playing, `/skip` advances that device and `/stop` pauses it.
 Both commands work during a reply.
 A preview, Apple Music queue or On Air stream playing in Moondog takes priority over the selected service.
@@ -1693,7 +1694,8 @@ Transient material is ignored rather than turned into durable memory.
 
 No launchd job is installed, so nothing reflects while the room is closed.
 
-Manual behavior should be evaluated first, and a future scheduler should invoke this same one-shot command rather than introduce a second worker path.
+While the room is open, the listening upkeep already runs this same worker.
+A future scheduler for a closed room should invoke this same one-shot command rather than introduce a second worker path.
 
 ### Learned practices
 
@@ -1735,7 +1737,7 @@ Conversation persistence and explicit durable claims are enabled locally.
 Durable playlist-draft persistence across process restarts, public or collaborative playlist editing, playlists above 100 tracks, Telegram, online or paid music generation, and revision-aware listening-data promotion are not enabled.
 Local instrumental generation with the listener's own Stable Audio 3 is enabled once they turn it on with `/generation on`.
 
-Direct Spotify Connect playback control, explicit private-playlist creation, exact quick edits, and previewed existing private-playlist editing are enabled only after explicit local OAuth setup.
+Direct Spotify Connect playback control, explicit playlist creation, exact quick edits, and previewed existing private-playlist editing are enabled only after explicit local OAuth setup.
 
 ## Verify a checkout
 
