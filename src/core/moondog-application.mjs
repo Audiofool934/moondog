@@ -1089,6 +1089,24 @@ export class MoondogApplication {
   }
 
   /**
+   * Keeps the listener's own Apple Music library, as the Mac app's MusicKit helper read it, as a collection of its
+   * own in the library. It adds nothing to Saved and nothing to the taste profile. Reading it again brings the
+   * collection up to date.
+   */
+  importAppleMusicLibrary({ songs, complete } = {}) {
+    const library = this.requireLibrary();
+    if (!Array.isArray(songs)) throw Object.assign(new Error("The Apple Music library could not be read."), { code: "apple_library_unreadable" });
+    const entries = songs.map((song) => ({
+      title: song?.title, artist_credit: typeof song?.artist === "string" && song.artist.trim() ? song.artist : "Unknown artist", album: song?.album,
+      refs: {
+        ...(typeof song?.catalogId === "string" && /^\d{1,20}$/u.test(song.catalogId) ? { apple_music_id: song.catalogId } : {}),
+        ...(typeof song?.artwork === "string" ? { artwork_url: song.artwork.replace("{w}x{h}", "600x600") } : {}),
+      },
+    }));
+    return library.saveSourceLibrary("apple_music", entries, { name: "Apple Music", complete: complete === true });
+  }
+
+  /**
    * Imports a previewed playlist: a copy in the library that remembers its link, and, when taste is true, its songs
    * as evidence of what the listener keeps. A playlist the listener didn't make shapes their taste only when they say so.
    */

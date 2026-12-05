@@ -7,6 +7,8 @@
 //   {"id":3,"type":"play","ids":["…"],"start":0,"token":"q1"}
 //                                                plays catalog songs in the window's order, from one of them
 //   {"type":"pause"|"resume"|"next"|"previous"|"stop"}, {"type":"seek","ms":61000}
+//   {"id":4,"type":"library"}                    reads the listener's own Apple Music library: every song as
+//                                                {"title","artist","album","artwork","catalogId"}, in "songs"
 //
 // While a queue plays it reports {"type":"state","token":…} whenever the player changes and every few
 // seconds, with the index of the song in the window's list; {"status":"ended"} closes the queue.
@@ -79,6 +81,54 @@ final class Player {
       answer["reason"] = word(error)
     }
     return answer
+  }
+
+  // The listener's own library as Apple's API gives it, a hundred songs a page. The first page says how many
+  // songs there are; the rest are read six at a time. A song they added from the catalog carries its catalog
+  // id; one they brought themselves has only its names. "complete" is false when the library is larger than
+  // the most this reads, or a page did not come.
+  nonisolated static func libraryPage(_ offset: Int) async throws -> (songs: [[String: Any]], total: Int?) {
+    guard let url = URL(string: "https://api.music.apple.com/v1/me/library/songs?limit=100&offset=\(offset)") else { return ([], nil) }
+    let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
+    guard let page = try JSONSerialization.jsonObject(with: response.data) as? [String: Any] else { return ([], nil) }
+    var songs: [[String: Any]] = []
+    for item in page["data"] as? [[String: Any]] ?? [] {
+      guard let attributes = item["attributes"] as? [String: Any], let title = attributes["name"] as? String, !title.isEmpty else { continue }
+      var song: [String: Any] = ["title": title, "artist": attributes["artistName"] as? String ?? ""]
+      if let album = attributes["albumName"] as? String, !album.isEmpty { song["album"] = album }
+      if let artwork = (attributes["artwork"] as? [String: Any])?["url"] as? String { song["artwork"] = artwork }
+      if let catalog = (attributes["playParams"] as? [String: Any])?["catalogId"] as? String { song["catalogId"] = catalog }
+      songs.append(song)
+    }
+    return (songs, (page["meta"] as? [String: Any])?["total"] as? Int)
+  }
+
+  func library(most: Int = 50_000) async throws -> [String: Any] {
+    guard MusicAuthorization.currentStatus == .authorized else { throw NSError(domain: "moondog", code: 2, userInfo: [NSLocalizedDescriptionKey: "notAuthorized"]) }
+    let first = try await Player.libraryPage(0)
+    guard let total = first.total else { return ["songs": first.songs, "complete": first.songs.count < 100] }
+    var pages: [Int: [[String: Any]]] = [0: first.songs]
+    let offsets = Array(stride(from: 100, to: min(total, most), by: 100))
+    var missed = false
+    for start in stride(from: 0, to: offsets.count, by: 6) {
+      let batch = Array(offsets[start..<min(start + 6, offsets.count)])
+      let read = await withTaskGroup(of: (Int, Data?).self) { group -> [(Int, Data?)] in
+        for offset in batch {
+          group.addTask {
+            guard let page = try? await Player.libraryPage(offset), let data = try? JSONSerialization.data(withJSONObject: page.songs) else { return (offset, nil) }
+            return (offset, data)
+          }
+        }
+        var all: [(Int, Data?)] = []
+        for await each in group { all.append(each) }
+        return all
+      }
+      for (offset, data) in read {
+        if let data, let songs = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] { pages[offset] = songs } else { missed = true }
+      }
+    }
+    let songs = pages.keys.sorted().flatMap { pages[$0] ?? [] }
+    return ["songs": songs, "total": total, "complete": !missed && total <= most]
   }
 
   func play(ids: [String], start: Int, token: Any?) async throws {
@@ -187,6 +237,7 @@ final class Player {
         answer.merge(await check()) { _, new in new }
       case "play":
         try await play(ids: command["ids"] as? [String] ?? [], start: command["start"] as? Int ?? 0, token: command["token"])
+      case "library": answer.merge(try await library()) { _, new in new }
       case "stop": stop()
       // The rest act only on a queue of ours, never on whatever MusicKit held before.
       case "pause" where loaded: player.pause()
@@ -202,7 +253,7 @@ final class Player {
       answer["error"] = word(error)
     }
     write(answer)
-    report()
+    if command["type"] as? String != "library" { report() }
   }
 }
 

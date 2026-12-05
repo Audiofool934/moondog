@@ -157,3 +157,67 @@ test("the library reads by album, artist, made track and search across its playl
   assert.throws(() => library.removeEntries("made", [album.entries[0].id]), { code: "library_playlist_not_found" });
   library.close();
 });
+
+test("a service's whole library is a collection of its own, apart from Saved, and a second reading brings it up to date", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  library.addEntries(SAVED_PLAYLIST_ID, [{ title: "Hand Saved", artist_credit: "Listener Pick" }]);
+  const song = (title, album, id) => ({ title, artist_credit: "Nina Simone", album, refs: { apple_music_id: id } });
+  const first = library.saveSourceLibrary("apple_music", [
+    song("Feeling Good", "I Put a Spell on You", "101"), song("Lilac Wine", "Wild Is the Wind", "102"), song("Feeling Good", "I Put a Spell on You", "101"),
+    { title: "", artist_credit: "No Title" },
+  ], { name: "Apple Music" });
+  assert.deepEqual({ songs: first.songs, albums: first.albums, added: first.added, removed: first.removed, unreadable: first.unreadable },
+    { songs: 2, albums: 2, added: 2, removed: 0, unreadable: 1 });
+  assert.equal(library.playlist(SAVED_PLAYLIST_ID).entries.length, 1, "Saved keeps only what the listener saved");
+  assert.deepEqual(library.collection().albums.map((album) => album.name), ["I Put a Spell on You", "Wild Is the Wind"]);
+  const kept = library.playlist(first.playlist_id);
+  assert.equal(kept.name, "Apple Music");
+  assert.equal(kept.linked, false);
+
+  // The listener's own addition stays; a song still there keeps its entry; a song that left goes.
+  library.addEntries(first.playlist_id, [{ title: "My Own", artist_credit: "Me" }]);
+  const second = library.saveSourceLibrary("apple_music", [song("Feeling Good", "I Put a Spell on You", "101"), song("Sinnerman", "Pastel Blues", "103")], { name: "Apple Music" });
+  assert.deepEqual({ added: second.added, removed: second.removed, kept: second.kept }, { added: 1, removed: 1, kept: 1 });
+  const after = library.playlist(first.playlist_id).entries;
+  assert.deepEqual(after.map((entry) => entry.title), ["Feeling Good", "Sinnerman", "My Own"]);
+  assert.equal(after[0].id, kept.entries[0].id);
+  assert.equal(library.view().playlists.filter((playlist) => playlist.id === first.playlist_id).length, 1);
+
+  // A reading that stopped early removes nothing.
+  const partial = library.saveSourceLibrary("apple_music", [song("Sinnerman", "Pastel Blues", "103")], { name: "Apple Music", complete: false });
+  assert.equal(partial.removed, 0);
+  assert.equal(library.playlist(first.playlist_id).entries.length, 3);
+  assert.throws(() => library.saveSourceLibrary("somewhere", []), { code: "library_invalid" });
+});
+
+test("a library of thousands of songs is kept and read in good time", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  const songs = Array.from({ length: 6000 }, (_, index) => ({ title: `Song ${index}`, artist_credit: `Artist ${index % 300}`, album: `Album ${index % 600}`, refs: { apple_music_id: String(1000 + index) } }));
+  const started = Date.now();
+  const result = library.saveSourceLibrary("apple_music", songs, { name: "Apple Music" });
+  const { albums } = library.collection();
+  library.mapArtists();
+  assert.equal(result.songs, 6000);
+  assert.equal(albums.length, 600);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+});
+
+test("songs that share an album's name and cover are one album, whoever each song credits", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  const cover = "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg";
+  const other = "https://is1-ssl.mzstatic.com/image/thumb/b/600x600bb.jpg";
+  library.addEntries(SAVED_PLAYLIST_ID, [
+    { title: "One", artist_credit: "Ana", album: "Film Music", refs: { artwork_url: cover } },
+    { title: "Two", artist_credit: "Ben", album: "Film Music", refs: { artwork_url: cover } },
+    { title: "Three", artist_credit: "Cy", album: "Film Music", refs: { artwork_url: cover } },
+    { title: "Solo", artist_credit: "Dee", album: "Greatest Hits", refs: { artwork_url: other } },
+    { title: "Guest", artist_credit: "Eli, Dee", album: "Greatest Hits", refs: { artwork_url: other } },
+    { title: "Also Solo", artist_credit: "Dee", album: "Greatest Hits", refs: { artwork_url: other } },
+    { title: "Bare", artist_credit: "Fay", album: "Greatest Hits" },
+  ]);
+  const albums = library.collection().albums.map((album) => [album.name, album.artist, album.count]);
+  assert.deepEqual(albums, [["Film Music", "Various Artists", 3], ["Greatest Hits", "Dee", 3], ["Greatest Hits", "Fay", 1]]);
+  const film = library.collection().albums[0];
+  assert.equal(library.playlist(film.id).entries.length, 3);
+  assert.equal(library.playlist(film.id).artist, "Various Artists");
+});

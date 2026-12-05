@@ -21,6 +21,9 @@ export const LIBRARY_SCHEMA_VERSION = 1;
 export const SAVED_PLAYLIST_ID = "saved";
 export const MAX_DEPTH = 4;
 export const MAX_ENTRIES = 2000;
+// A whole library read from a service is one collection of its own, far larger than a playlist someone made.
+export const MAX_SOURCE_LIBRARY = 50_000;
+export const sourceLibraryId = (provider) => `library:${provider}`;
 const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file"]);
 // "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
 const ADDERS = new Set(["listener", "moondog", "source"]);
@@ -94,6 +97,35 @@ export const isCollectionId = (id) => {
 };
 // An album and an artist go by the first name a song credits; a duet stays under its first singer.
 const leadArtist = (credit) => String(credit ?? "").split(/\s*(?:,|;|、|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+)\s*/iu)[0].trim();
+
+// An album can credit a different artist on every song, as a soundtrack or a collection does. Songs that share an
+// album's name and its cover are one album: it goes by the artist most of its songs credit, or by "Various Artists"
+// when no one credits half of them. Without a cover, a song's album goes by the song's own artist.
+function albumNamer(entries) {
+  const groups = new Map();
+  const groupOf = (entry) => (entry.album && entry.refs?.artwork_url ? `${fold(entry.album)}|${entry.refs.artwork_url}` : null);
+  for (const entry of entries) {
+    const group = groupOf(entry);
+    if (entry.kind !== "song" || !group) continue;
+    const artist = leadArtist(entry.artist_credit);
+    if (!groups.has(group)) groups.set(group, new Map());
+    const credits = groups.get(group);
+    const known = credits.get(fold(artist)) ?? { artist, count: 0 };
+    known.count += 1;
+    credits.set(fold(artist), known);
+  }
+  const named = new Map();
+  for (const [group, credits] of groups) {
+    const all = [...credits.values()];
+    const most = all.reduce((best, each) => (each.count > best.count ? each : best));
+    named.set(group, most.count * 2 >= all.reduce((sum, each) => sum + each.count, 0) ? most.artist : "Various Artists");
+  }
+  return (entry) => {
+    if (entry.kind !== "song" || !entry.album) return null;
+    const artist = named.get(groupOf(entry)) ?? leadArtist(entry.artist_credit);
+    return { id: `album:${fold(entry.album)}|${fold(artist)}`, artist };
+  };
+}
 
 function cleanText(value, maximum, label, { optional = false } = {}) {
   if (optional && (value === undefined || value === null || (typeof value === "string" && !value.trim()))) return null;
@@ -486,6 +518,7 @@ export class LibraryStore {
     const artists = new Map();
     const made = entries.filter((entry) => entry.kind === "made");
     const coverOf = (entry) => (entry.refs?.artwork_url ? { artwork_url: entry.refs.artwork_url } : null);
+    const albumOf = albumNamer(entries);
     for (const entry of entries) {
       if (entry.kind !== "song") continue;
       const artist = leadArtist(entry.artist_credit);
@@ -496,9 +529,10 @@ export class LibraryStore {
         known.cover ??= coverOf(entry);
         artists.set(key, known);
       }
-      if (entry.album) {
-        const key = `album:${fold(entry.album)}|${fold(artist)}`;
-        const known = albums.get(key) ?? { id: key, name: entry.album, artist, count: 0, cover: null };
+      const album = albumOf(entry);
+      if (album) {
+        const key = album.id;
+        const known = albums.get(key) ?? { id: key, name: entry.album, artist: album.artist, count: 0, cover: null };
         known.count += 1;
         known.cover ??= coverOf(entry);
         albums.set(key, known);
@@ -587,9 +621,10 @@ export class LibraryStore {
       return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
     }
     if (id.startsWith("album:")) {
-      const found = songs((entry) => entry.album && `album:${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}` === id);
+      const albumOf = albumNamer(entries);
+      const found = songs((entry) => albumOf(entry)?.id === id);
       if (!found.length) return null;
-      return { id, name: found[0].album, artist: leadArtist(found[0].artist_credit), collection: "album", entries: found };
+      return { id, name: found[0].album, artist: albumOf(found[0]).artist, collection: "album", entries: found };
     }
     if (id.startsWith("artist:")) {
       const found = songs((entry) => `artist:${fold(leadArtist(entry.artist_credit))}` === id);
@@ -707,6 +742,81 @@ export class LibraryStore {
         if ((current.folder_id ?? null) !== under) this.#renumber(current.folder_id ?? null, this.#children(current.folder_id ?? null));
       }
       return { id: playlistId };
+    });
+  }
+
+  /**
+   * Keeps the listener's whole library from one service as a collection of its own, apart from Saved: its songs
+   * fill the library's albums and artists, and Saved stays what the listener saved here. Reading it again changes
+   * the collection to what the service holds now: a song still there keeps its entry, a new one is added, one
+   * that left is removed. A song the listener put in the collection themselves stays.
+   */
+  saveSourceLibrary(provider, songs, { name, complete = true } = {}) {
+    if (!Object.hasOwn(SOURCE_REF, provider)) throw libraryError("library_invalid", "That service has no library to keep.");
+    if (!Array.isArray(songs)) throw libraryError("library_invalid", "The source must supply a list of songs.");
+    const keyOf = (entry) => JSON.stringify([entry.refs?.[SOURCE_REF[provider]] ?? "", nameKey(entry.title), nameKey(entry.artist_credit), nameKey(entry.album ?? "")]);
+    const incoming = new Map();
+    let unreadable = 0;
+    for (const song of songs.slice(0, MAX_SOURCE_LIBRARY)) {
+      try {
+        const entry = normalizeLibraryEntry({ ...song, kind: "song" });
+        const key = keyOf(entry);
+        if (!incoming.has(key)) incoming.set(key, entry);
+      } catch (error) {
+        if (error.code !== "library_invalid") throw error;
+        unreadable += 1;
+      }
+    }
+    return this.#transaction(() => {
+      const playlistId = sourceLibraryId(provider);
+      const at = this.#now();
+      const source = JSON.stringify({ provider, kind: "library", read_at: at });
+      if (this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(playlistId)) {
+        this.#database.prepare("UPDATE library_playlists SET source_json = ? WHERE playlist_id = ?").run(source, playlistId);
+      } else {
+        this.#database.prepare(`INSERT INTO library_playlists(playlist_id, folder_id, name, origin, source_json, position, created_at, updated_at)
+          VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`).run(playlistId, cleanText(name, 120, "Playlist name"), provider, source, 1e9, at, at);
+        this.#place({ id: playlistId, kind: "playlist" }, null, null);
+      }
+      const rows = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? ORDER BY position").all(playlistId);
+      const held = new Map();
+      const own = [];
+      for (const row of rows) {
+        if (row.added_by !== "source") { own.push(row.entry_id); continue; }
+        const key = keyOf(entryOf(row));
+        if (!held.has(key)) held.set(key, row);
+      }
+      const keptIds = new Set();
+      const update = this.#database.prepare("UPDATE library_entries SET album = ?, refs_json = ? WHERE entry_id = ?");
+      const insert = this.#database.prepare(`INSERT INTO library_entries(entry_id, playlist_id, position, kind, title, artist_credit, album, isrc, made_id, refs_json, added_by, added_at)
+        VALUES (?, ?, ?, 'song', ?, ?, ?, ?, NULL, ?, 'source', ?)`);
+      const order = [];
+      let added = 0;
+      for (const [key, entry] of incoming) {
+        const row = held.get(key);
+        if (row) {
+          const refs = JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...entry.refs });
+          if (refs !== row.refs_json) update.run(entry.album, refs, row.entry_id);
+          keptIds.add(row.entry_id);
+          order.push(row.entry_id);
+        } else {
+          const entryId = randomUUID();
+          insert.run(entryId, playlistId, 1e9, entry.title, entry.artist_credit, entry.album, entry.isrc, JSON.stringify(entry.refs), at);
+          order.push(entryId);
+          added += 1;
+        }
+      }
+      // A reading that did not reach the end says nothing about the songs it did not reach; they stay.
+      let removed = 0;
+      const remove = this.#database.prepare("DELETE FROM library_entries WHERE entry_id = ?");
+      for (const row of rows) {
+        if (row.added_by !== "source" || keptIds.has(row.entry_id)) continue;
+        if (complete) { remove.run(row.entry_id); removed += 1; } else order.push(row.entry_id);
+      }
+      this.#renumberEntries([...order, ...own]);
+      this.#touch(playlistId);
+      const albums = new Set([...incoming.values()].filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
+      return { playlist_id: playlistId, songs: incoming.size, albums: albums.size, added, removed, kept: keptIds.size, unreadable, complete: complete === true };
     });
   }
 

@@ -1870,6 +1870,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "import", stage: "cancelled", request: cancelled });
     },
     "import-commit": ({ request }) => commitImport(request),
+    // The listener's Apple Music library, as the Mac app's helper read it: a collection of its own in the library.
+    "import-apple-library": (data) => {
+      try { send({ type: "apple-library", stage: "done", result: base.importAppleMusicLibrary({ songs: data.songs, complete: data.complete }) }); }
+      catch (error) { send({ type: "apple-library", stage: "error", code: error?.code ?? null }); }
+    },
     "lastfm-key": async (data) => { await lastfm?.save?.(String(data.key ?? "").trim()); send({ type: "import", stage: "lastfm-key-saved" }); },
   };
 
