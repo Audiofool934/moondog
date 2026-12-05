@@ -1217,6 +1217,8 @@ export default {
   "Saved to {name}.": "Guardada en {name}.",
   "Your saved songs and playlists": "Tus canciones guardadas y tus listas",
   "Look in the library": "Mirar en la biblioteca",
+  "Design the listening room": "Diseñar la sala de escucha",
+  "Show records on the wall": "Mostrar discos en la pared",
   "Save to the library": "Guardar en la biblioteca",
   "Change a playlist": "Cambiar una lista",
   "Play from the library": "Reproducir de la biblioteca",

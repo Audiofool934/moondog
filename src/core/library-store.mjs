@@ -69,6 +69,16 @@ const schema = `
     exported_at TEXT NOT NULL,
     PRIMARY KEY (playlist_id, provider)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS library_map (
+    map_id INTEGER PRIMARY KEY CHECK (map_id = 1),
+    map_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS library_room (
+    room_id INTEGER PRIMARY KEY CHECK (room_id = 1),
+    room_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
   CREATE INDEX IF NOT EXISTS library_entries_by_playlist ON library_entries(playlist_id, position);
   CREATE INDEX IF NOT EXISTS library_entries_by_made ON library_entries(made_id) WHERE made_id IS NOT NULL;
 `;
@@ -501,6 +511,71 @@ export class LibraryStore {
       artists: [...artists.values()].sort(byName),
       made: { id: MADE_COLLECTION_ID, count: made.length, cover: made.length ? { made_id: made.at(-1).made_id } : null },
     };
+  }
+
+  /**
+   * What the music map is drawn from: every artist with its songs and albums, most held first, and for each artist
+   * the artists it shares playlists with (Map(id -> Map(id -> shared playlists))). Saved is not a playlist here:
+   * everything the listener keeps is in it, so it says nothing about what belongs together.
+   */
+  mapArtists() {
+    const { artists, albums } = this.collection();
+    const albumsOf = new Map();
+    for (const album of albums) { const key = `artist:${fold(album.artist)}`; albumsOf.set(key, (albumsOf.get(key) ?? 0) + 1); }
+    const rows = this.#database.prepare("SELECT playlist_id, artist_credit FROM library_entries WHERE kind = 'song' AND playlist_id != ?").all(SAVED_PLAYLIST_ID);
+    const filed = new Map();
+    for (const row of rows) {
+      const artist = leadArtist(row.artist_credit);
+      if (!artist) continue;
+      if (!filed.has(row.playlist_id)) filed.set(row.playlist_id, new Set());
+      filed.get(row.playlist_id).add(`artist:${fold(artist)}`);
+    }
+    const together = new Map();
+    for (const held of filed.values()) {
+      // A playlist of everything says as little as Saved does.
+      if (held.size < 2 || held.size > 60) continue;
+      for (const a of held) for (const b of held) {
+        if (a === b) continue;
+        if (!together.has(a)) together.set(a, new Map());
+        together.get(a).set(b, (together.get(a).get(b) ?? 0) + 1);
+      }
+    }
+    return {
+      artists: artists.map((artist) => ({ id: artist.id, name: artist.name, songs: artist.count, albums: albumsOf.get(artist.id) ?? 0 }))
+        .sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name)),
+      together,
+    };
+  }
+
+  /** The listening room's scene as it was last kept, or null. */
+  room() {
+    this.#open();
+    const row = this.#database.prepare("SELECT room_json FROM library_room WHERE room_id = 1").get();
+    return row ? row.room_json : null;
+  }
+
+  /** Keeps the listening room's scene, or with null goes back to the room Moondog opens with. It tells every surface. */
+  saveRoom(room) {
+    return this.#transaction(() => {
+      if (!room) { this.#database.prepare("DELETE FROM library_room WHERE room_id = 1").run(); return; }
+      this.#database.prepare(`INSERT INTO library_room(room_id, room_json, updated_at) VALUES (1, ?, ?)
+        ON CONFLICT(room_id) DO UPDATE SET room_json = excluded.room_json, updated_at = excluded.updated_at`).run(JSON.stringify(room), this.#now());
+    });
+  }
+
+  /** The music map as it was last kept, or null. */
+  map() {
+    this.#open();
+    const row = this.#database.prepare("SELECT map_json FROM library_map WHERE map_id = 1").get();
+    return row ? row.map_json : null;
+  }
+
+  /** Keeps the music map. It tells no surface: the map changes only when the caller made it change. */
+  saveMap(map) {
+    return this.#transaction(() => {
+      this.#database.prepare(`INSERT INTO library_map(map_id, map_json, updated_at) VALUES (1, ?, ?)
+        ON CONFLICT(map_id) DO UPDATE SET map_json = excluded.map_json, updated_at = excluded.updated_at`).run(JSON.stringify(map), this.#now());
+    }, false);
   }
 
   // A collection the face opens: an album, an artist, the made tracks, or a search, shaped as a playlist without a

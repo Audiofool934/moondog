@@ -1217,6 +1217,8 @@ export default {
   "Saved to {name}.": "已收藏到“{name}”。",
   "Your saved songs and playlists": "你收藏的歌和播放列表",
   "Look in the library": "翻翻资料库",
+  "Design the listening room": "布置听音室",
+  "Show records on the wall": "在唱片墙上指出唱片",
   "Save to the library": "收进资料库",
   "Change a playlist": "修改播放列表",
   "Play from the library": "播放资料库里的歌",

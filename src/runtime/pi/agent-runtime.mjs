@@ -24,6 +24,8 @@ import { withArgumentRepair } from "./tool-arguments.mjs";
 import { restateInLanguage } from "./reply-language.mjs";
 import { chooseRecordName, RECORD_NAME_RULES } from "./record-name.mjs";
 import { chooseNextSongs } from "./next-songs.mjs";
+import { chooseMusicMap } from "./music-map.mjs";
+import { DEFAULT_ROOM, ROOM_FORMAT, ROOM_KINDS } from "../../core/listening-room.mjs";
 import {
   createModelConnectionError,
   createModelFetch,
@@ -6877,6 +6879,78 @@ function createToolFactories(
       }),
     ],
     [
+      "collection.show",
+      (descriptor) => ({
+        name: descriptor.tool_name,
+        label: descriptor.label,
+        description:
+          "Light up albums on the record walls of the listener's library, so they see the records you mean instead of reading a list. The window dims the rest of the wall and goes to those records; a click on one opens it. " +
+          "Use it whenever your answer is about particular albums they own: what to play tonight, everything by an artist, the records of a mood or a year, what they have not heard for long. Find the albums first with moondog_collection_list group albums, then send their ids here, at most 60; fewer and well chosen is better. " +
+          "Then say in a sentence or two what you lit and why; do not list every album. Send an empty list to let go of the light.",
+        parameters: Type.Object({ albums: Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { maxItems: 60 }) }, { additionalProperties: false }),
+        execute: executeDomain(
+          async (_toolCallId, parameters) => application.pointAtRecords(parameters.albums),
+          (value) => ({ shown: value.shown.slice(0, 60).map((album) => ({ name: cleanOutputText(album.name, 200, "name"), artist: cleanOutputText(album.artist ?? "", 200, "artist", { optional: true }) })), missing: value.missing }),
+        ),
+      }),
+    ],
+    [
+      "collection.room",
+      (descriptor) => {
+        const item = Type.Object({ kind: Type.Union(ROOM_KINDS.map((kind) => Type.Literal(kind))), at: Type.Array(Type.Number(), { minItems: 2, maxItems: 3 }) }, { additionalProperties: true });
+        const palette = Type.Object({}, { additionalProperties: true });
+        return {
+          name: descriptor.tool_name,
+          label: descriptor.label,
+          description:
+            "The listening room the listener's library is shown in. The window draws the room from a scene; the two record walls and their records are the app's and are not yours to change. " +
+            "The listener keeps several rooms and moves between them. product.listening_room names the room in use and every kept room with its note, so you already know them: never ask which rooms there are. Act on what they mean, from what you know of their taste and this conversation; never ask them for coordinates, and do not ask them to confirm a change they asked for. " +
+            "Pick the lightest way that does what they ask. " +
+            "To move to a kept room, send only room with its name: it is instant. When they describe a room loosely (the dark one, the first one, back to how it was), pick the kept room that fits. " +
+            "For a change to the room in use (warmer, dimmer, add a plant, move the chair, another rug), first call with no arguments to read the scene, then send changes: palette with only the keys to set; set with one entry for each item that changes, holding its index and only the keys that change, such as { index: 6, strength: 0.4 } or { index: 9, at: [7, 6, 0], colour: \"#8a5f66\" }; remove with indexes; add with new whole items. Send only what changes; everything else stays as it is. Add name inside changes to keep the result as a new room beside the old one. " +
+            "Send a whole scene only for a room that is new from the ground up, with a short name of its own; it is kept beside the others and comes into use. forget with a name takes a kept room away, only when they ask. " +
+            "If state is not_kept, problems says exactly what to fix: fix those places and call once more. Tell the listener in a sentence or two what the room is like now; never list items. " +
+            ROOM_FORMAT,
+          parameters: Type.Object(
+            {
+              room: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
+              changes: Type.Optional(Type.Object({
+                palette: Type.Optional(palette),
+                set: Type.Optional(Type.Array(Type.Object({ index: Type.Integer({ minimum: 0 }) }, { additionalProperties: true }), { maxItems: 60 })),
+                remove: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { maxItems: 120 })),
+                add: Type.Optional(Type.Array(item, { maxItems: 60 })),
+                name: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
+                note: Type.Optional(Type.String({ maxLength: 300 })),
+              }, { additionalProperties: false })),
+              scene: Type.Optional(Type.Object({
+                name: Type.String({ minLength: 1, maxLength: 60 }),
+                note: Type.Optional(Type.String({ maxLength: 300 })),
+                palette: Type.Optional(palette),
+                items: Type.Array(item, { minItems: 1, maxItems: 120 }),
+              }, { additionalProperties: false })),
+              forget: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
+            },
+            { additionalProperties: false },
+          ),
+          executionMode: "sequential",
+          execute: executeDomain(
+            async (_toolCallId, parameters) => {
+              if (!parameters.scene && !parameters.changes && !parameters.room && !parameters.forget) {
+                const room = application.listeningRoom() ?? DEFAULT_ROOM;
+                // Each item carries its index, which is what a change names it by.
+                return { state: "read", rooms: application.listeningRooms(), room: { ...room, items: room.items.map((each, index) => ({ index, ...each })) } };
+              }
+              return application.designListeningRoom({ scene: parameters.scene, changes: parameters.changes, room: parameters.room, forget: parameters.forget });
+            },
+            // A kept room goes back as its name and size only: the host wrote it and need not read it again.
+            (value) => (value.state === "kept" || value.state === "switched" ? { state: value.state, name: value.room.name, note: value.room.note, items: value.room.items.length }
+              : value.state === "not_kept" ? { state: "not_kept", problems: value.problems.map((problem) => cleanOutputText(problem, 300, "problem")) }
+                : structuredClone(value)),
+          ),
+        };
+      },
+    ],
+    [
       "collection.save",
       (descriptor) => ({
         name: descriptor.tool_name,
@@ -7867,6 +7941,8 @@ function productContext(application, query, now, { runtime, source }) {
     // The tracks Moondog made lately and how each landed, once it can make them, and its stream while one runs.
     ...(application.madeTracks?.() ? { made_tracks: application.madeTracks() } : {}),
     ...(application.streamStatus?.() ? { stream: application.streamStatus() } : {}),
+    // The rooms the library can be shown in and the one in use, so a request to change rooms needs no lookup.
+    ...(application.listeningRooms?.() ? { listening_room: application.listeningRooms() } : {}),
     reply_language: replyLanguage(query, application),
     // The saved choice apart from this message's language, so a request to keep a language sees
     // whether it still needs moondog_settings.
@@ -9151,6 +9227,13 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
       choose: (context) => chooseNextSongs({ models, model, signal,
         context: { ...context, moment: at instanceof Date && Number.isFinite(at.getTime()) ? listenerClock(at) : null } }),
     });
+  }
+
+  /** The listener's music map, drawn by this conversation's model and kept by the application; null when nothing was drawn. */
+  async drawMusicMap({ signal } = {}) {
+    if (typeof this.application.drawMusicMap !== "function") return null;
+    const { models, model } = this;
+    return this.application.drawMusicMap({ signal, choose: (context) => chooseMusicMap({ models, model, signal, ...context }) });
   }
 
   // Names the conversation in the background after its first reply; the turn has already returned.

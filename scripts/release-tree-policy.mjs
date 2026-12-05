@@ -155,7 +155,8 @@ const forbiddenBasenames = new Set([
 // The desktop keeps each conversation's unsent photos in one window-local module.
 // The desktop players share the recording selection for Keep.
 // Learned practices add their guide beside the listening-room stack.
-export const maximumReleaseEntries = 607;
+// The Library's listening room adds its scene rules, and the music map its two modules.
+export const maximumReleaseEntries = 610;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
