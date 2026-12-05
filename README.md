@@ -84,7 +84,7 @@ Moondog shows you what is inside before anything is saved, and the original file
 | Service | What you can bring |
 | --- | --- |
 | Spotify | Recent plays after you connect, or the whole history from the ZIP Spotify emails you. |
-| Apple Music | The Library.xml you export from Music on a Mac. |
+| Apple Music | The Library.xml you export from Music on a Mac, for your taste. In the Mac app, your whole Apple Music library, as a collection of its own in the library. |
 | YouTube Music | A Google Takeout export. |
 | Last.fm | Your scrobbles and loved tracks, read by username. |
 | QQ Music and NetEase | Any public playlist, from its share link. |

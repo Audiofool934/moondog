@@ -484,7 +484,7 @@ ipcMain.handle("check-update", () => updates.check());
 // Apple Music's whole songs come from a helper MusicKit knows as Moondog (native/music.swift): it sits
 // beside the app's own executable when packaged, and in its own bundle for development. It starts the
 // first time the window asks and goes when the app quits. One JSON object per line each way.
-const MUSIC_COMMANDS = new Set(["check", "authorize", "play", "pause", "resume", "next", "previous", "seek", "stop"]);
+const MUSIC_COMMANDS = new Set(["check", "authorize", "play", "pause", "resume", "next", "previous", "seek", "stop", "library"]);
 let musicHelper = null;
 let musicSequence = 0;
 const musicWaiting = new Map();
@@ -542,8 +542,9 @@ ipcMain.handle("apple-music", (_event, command) => new Promise((resolve) => {
   if (command.type === "seek") message.ms = Number.isFinite(command.ms) ? Math.max(0, command.ms) : 0;
   musicWaiting.set(message.id, resolve);
   helper.stdin.write(`${JSON.stringify(message)}\n`);
-  // Asking the listener waits for their answer; anything else answers quickly or not at all.
-  setTimeout(() => { if (musicWaiting.delete(message.id)) resolve({ error: "timeout", canPlay: false }); }, command.type === "authorize" ? 300_000 : 20_000);
+  // Asking the listener waits for their answer, and a large library takes a while to read; anything else answers
+  // quickly or not at all.
+  setTimeout(() => { if (musicWaiting.delete(message.id)) resolve({ error: "timeout", canPlay: false }); }, command.type === "authorize" ? 300_000 : command.type === "library" ? 180_000 : 20_000);
 }));
 
 // The page reports the language the core speaks, which a saved choice can set.

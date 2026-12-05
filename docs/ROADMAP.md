@@ -164,6 +164,9 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The record that plays leaves its place on the shelf, and its sleeve stands by the deck.
 - [x] Let the host design the room and change it by words: several rooms are kept, a switch is immediate, and a small change sends only what changes.
 - [x] Let the host light the albums it means on the wall and take the view to them.
+- [x] Bring the listener's own Apple Music library into the library from the Mac app (Settings › Import): a collection of its own, apart from Saved, that a second reading brings up to date.
+  It adds nothing to the taste profile.
+  Songs that share an album's name and cover count as one album, whoever each song credits.
 - [ ] Reach the records on the wall with the keyboard; today search and the folders do, and the wall needs the pointer.
 - [ ] Ask the listener for a first room when the Library first opens.
 - [ ] Check the host's grouping on real libraries; without it the wall stands in one group with no names.

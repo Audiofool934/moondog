@@ -1389,6 +1389,30 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     data.importing = null;
     render();
   }
+  // The listener's own Apple Music library: the Mac app's helper reads it, and the room keeps it as a collection of
+  // its own. Permission is asked for once, here, when Moondog does not have it yet.
+  async function readAppleLibrary() {
+    const bridge = window.moondogApp?.appleMusic;
+    if (!bridge || data.appleLibrary?.stage === "reading") return;
+    data.appleLibrary = { stage: "reading" };
+    render();
+    let answer = await bridge({ type: "library" });
+    if (answer?.error === "notAuthorized") {
+      await appleMusic?.check?.("authorize");
+      answer = await bridge({ type: "library" });
+    }
+    if (!Array.isArray(answer?.songs)) data.appleLibrary = { stage: "error", allow: answer?.error === "notAuthorized" };
+    else send({ type: "import-apple-library", songs: answer.songs, complete: answer.complete === true });
+    render();
+  }
+  function appleLibraryChoice() {
+    const job = data.appleLibrary;
+    const number = new Intl.NumberFormat(state.locale).format;
+    const detail = job?.stage === "reading" ? say("appleLibraryReading")
+      : job?.stage === "done" ? say("appleLibraryDone", { songs: number(job.result.songs), albums: number(job.result.albums) })
+        : job?.stage === "error" ? say(job.allow ? "appleLibraryAllow" : "appleLibraryFailed") : say("appleLibraryNote");
+    return choice({ label: say("appleLibrary"), detail, action: true, disabled: job?.stage === "reading", key: "import:apple-library", onChoose: readAppleLibrary });
+  }
   function library() {
     const job = data.importing;
     if (job && ["reading", "progress", "saving"].includes(job.stage)) {
@@ -1414,7 +1438,8 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         const path = await window.moondogApp?.chooseFile?.({ title: say("importFile"), filterName: say("musicHistoryFiles") });
         if (path) send({ type: "import-file", path });
       } }),
-    ]));
+      isMac && window.moondogApp?.appleMusic ? appleLibraryChoice() : null,
+    ].filter(Boolean)));
     parts.push(data.lastfm.needsKey ? lastfmKey() : inlineForm({ key: "lastfm", placeholder: say("lastfmUsername"), action: say("continue"),
       onSubmit: (username) => { data.lastfm.username = username; send({ type: "import-lastfm", username }); } }));
     return parts;
@@ -1646,6 +1671,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "memories") data.memories = message.memories ?? [];
     if (message.type === "netease-checked") data.neteaseCheck = "done";
+    if (message.type === "apple-library") data.appleLibrary = message.stage === "done" ? { stage: "done", result: message.result } : { stage: "error" };
     if (message.type === "generation-checked") data.generationCheck = "done";
     // A refused download says why under its model; one that runs clears it.
     if (message.type === "generation-setup") {
