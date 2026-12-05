@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { resolveMoondogStateDirectory } from "../src/core/state-directory.mjs";
 import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
+import { themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
 import { installDownloadedUpdate } from "./lifecycle.mjs";
@@ -81,7 +82,7 @@ async function generatedTrack(request) {
 }
 
 // The window's canvas, from app/renderer/style.css.
-const background = () => (nativeTheme.shouldUseDarkColors ? "#141413" : "#F7F6F2");
+const background = () => themeLook(appearance).ground ?? (nativeTheme.shouldUseDarkColors ? "#141413" : "#F7F6F2");
 let locale = "en";
 
 // Opened from Finder or the Dock, the app gets a minimal PATH, and the core couldn't find
@@ -324,14 +325,16 @@ const saveBounds = () => {
 // The theme is what the page's prefers-color-scheme sees. The Dock shows the chosen icon while
 // Moondog runs; macOS shows the app's own light icon everywhere else.
 const appearanceFile = () => path.join(app.getPath("userData"), "appearance.json");
-const THEMES = ["system", "light", "dark"];
 const DOCK_ICONS = ["light", "dark"];
-const appearanceOf = (value) => ({ theme: THEMES.includes(value?.theme) ? value.theme : "system", icon: DOCK_ICONS.includes(value?.icon) ? value.icon : "light" });
+// The theme is one of app/themes.mjs, with the listener's own two colours when they have made a theme.
+const appearanceOf = (value) => ({ ...themeChoice(value), icon: DOCK_ICONS.includes(value?.icon) ? value.icon : "light" });
 let appearance = appearanceOf(null);
 const iconFile = (name) => path.join(app.isPackaged ? path.join(process.resourcesPath, "brand") : path.join(here, "..", "assets", "brand"),
   `moondog-app-icon${name === "dark" ? "-dark" : ""}.png`);
 function applyAppearance({ starting = false } = {}) {
-  nativeTheme.themeSource = appearance.theme;
+  // A theme is light or dark, and the system's controls and the page's own tokens follow that.
+  nativeTheme.themeSource = themeLook(appearance).scheme;
+  window?.setBackgroundColor(background());
   // A packaged app already carries the light icon; in development the Dock would show Electron's.
   if (!starting || appearance.icon === "dark" || !app.isPackaged) app.dock?.setIcon(iconFile(appearance.icon));
 }
@@ -459,6 +462,8 @@ ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
 });
 ipcMain.handle("version", () => app.getVersion());
 ipcMain.handle("appearance", () => appearance);
+// The page asks once, before it draws, so the window never shows another theme first.
+ipcMain.on("appearance-now", (event) => { event.returnValue = appearance; });
 ipcMain.handle("set-appearance", (_event, choice) => {
   appearance = appearanceOf({ ...appearance, ...choice });
   applyAppearance();

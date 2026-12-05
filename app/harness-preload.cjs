@@ -41,8 +41,8 @@ Object.assign(window.moondogApp, {
   checkUpdate: async () => updateChannel.finds,
 });
 // The window's look as the main process keeps it. The harness sets the theme itself, so a choice here only shows.
-let appearance = { theme: "system", icon: "light" };
-Object.assign(window.moondogApp, { appearance: async () => appearance, setAppearance: async (choice) => (appearance = { ...appearance, ...choice }) });
+let appearance = { theme: process.env.MOONDOG_HARNESS_THEME || "system", icon: "light" };
+Object.assign(window.moondogApp, { appearanceNow: appearance, appearance: async () => appearance, setAppearance: async (choice) => (appearance = { ...appearance, ...choice }) });
 // A stand-in for the Apple Music helper. It says it can play whole songs only in the state that asks
 // it to, as the real one does once MusicKit is enabled for the app, and plays them silently.
 const music = { whole: false, listeners: [], playing: null };

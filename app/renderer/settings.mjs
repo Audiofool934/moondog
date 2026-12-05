@@ -2,6 +2,8 @@
 // change goes to the core, which saves it where the terminal reads it. A choice shows at once and
 // the core's next status confirms it, so nothing waits on a rebuild to look chosen.
 import { appIconSvg, iconShape } from "../../src/surfaces/brand/logo.mjs";
+import { CUSTOM_START, THEMES } from "../themes.mjs";
+import { wearTheme } from "./theme.mjs";
 import { languageTag, timeOfDay } from "../strings.mjs";
 import { icon, make, name, scrollbar, setIcon } from "./ui.mjs";
 import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
@@ -447,19 +449,43 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     const choose = (next) => {
       data.appearance = { ...data.appearance, ...next };
       render();
-      window.moondogApp.setAppearance(next).then((saved) => { data.appearance = saved; render(); },
+      wearTheme(data.appearance);
+      window.moondogApp.setAppearance(next).then((saved) => { data.appearance = saved; wearTheme(saved); render(); },
         () => { data.error = { section: "appearance", key: "noticeFailed" }; render(); });
     };
-    const themes = make("div", "segments");
+    // A theme shows itself: its ground with two lines of its ink. System is half day and half night, and the
+    // listener's own theme shows the two colours they chose. The name is in the tooltip.
+    const themes = make("div", "theme-choices");
     themes.setAttribute("role", "radiogroup");
     themes.setAttribute("aria-label", say("theme"));
-    for (const [theme, label] of [["system", "themeSystem"], ["light", "themeLight"], ["dark", "themeDark"]]) {
-      const chosen = data.appearance.theme === theme;
-      const segment = button(say(label), "segment", () => { if (!chosen) choose({ theme }); }, `theme:${theme}`);
-      segment.setAttribute("role", "radio");
-      segment.setAttribute("aria-checked", String(chosen));
-      segment.tabIndex = chosen ? 0 : -1;
-      themes.append(segment);
+    const labels = { system: "themeSystem", light: "themeLight", dark: "themeDark", custom: "themeCustom" };
+    const own = data.appearance.custom ?? CUSTOM_START;
+    for (const { id, ground, ink } of THEMES) {
+      const chosen = data.appearance.theme === id;
+      const option = button("", "theme-choice", () => { if (!chosen) choose(id === "custom" ? { theme: id, custom: own } : { theme: id }); }, `theme:${id}`);
+      option.setAttribute("role", "radio");
+      option.setAttribute("aria-checked", String(chosen));
+      option.tabIndex = chosen ? 0 : -1;
+      name(option, say(labels[id] ?? `theme${id[0].toUpperCase()}${id.slice(1)}`));
+      const shown = id === "custom" ? own : { ground, ink };
+      if (id === "system") option.classList.add("both");
+      else { option.style.setProperty("--theme-ground", shown.ground); option.style.setProperty("--theme-ink", shown.ink); }
+      option.append(make("span", "theme-lines"));
+      themes.append(option);
+    }
+    // The listener's own theme is two colours; everything else in the window is mixed from them.
+    const wells = make("div", "theme-wells");
+    if (data.appearance.theme === "custom") {
+      for (const [part, label] of [["ground", "themeGround"], ["ink", "themeInk"]]) {
+        const well = make("label", "theme-well");
+        const input = document.createElement("input");
+        input.type = "color"; input.value = own[part]; input.dataset.key = `theme-${part}`;
+        // The window follows while the colour is being picked, and the choice is kept when the picker closes.
+        input.addEventListener("input", () => { data.appearance = { ...data.appearance, custom: { ...own, ...data.appearance.custom, [part]: input.value } }; wearTheme(data.appearance); });
+        input.addEventListener("change", () => choose({ theme: "custom", custom: { ...own, ...data.appearance.custom, [part]: input.value } }));
+        well.append(input, make("span", "", say(label)));
+        wells.append(well);
+      }
     }
     // Each icon shows itself, drawn from the logo, and says its name in the tooltip. A hairline inside
     // the tile keeps the dark one's shape on a dark sheet; a ring of the same shape marks the chosen one.
@@ -479,7 +505,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         + `<path class="icon-edge" d="${iconShape()}" clip-path="url(#${id}-inside)"/><path class="icon-ring" d="${iconShape(RING)}"/></svg>`;
       icons.append(option);
     }
-    return [sectionError(), group(say("theme"), themes), isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+    return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
   }
 
   function signInPanel() {
