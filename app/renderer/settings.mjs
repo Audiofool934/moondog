@@ -2,7 +2,7 @@
 // change goes to the core, which saves it where the terminal reads it. A choice shows at once and
 // the core's next status confirms it, so nothing waits on a rebuild to look chosen.
 import { appIconSvg, iconShape } from "../../src/surfaces/brand/logo.mjs";
-import { CUSTOM_START, THEMES } from "../themes.mjs";
+import { COVER_LIGHT, CUSTOM_START, THEMES } from "../themes.mjs";
 import { wearTheme } from "./theme.mjs";
 import { languageTag, timeOfDay } from "../strings.mjs";
 import { icon, make, name, scrollbar, setIcon } from "./ui.mjs";
@@ -487,6 +487,18 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         wells.append(well);
       }
     }
+    // How strongly the playing cover lights the window, from not at all to more than Moondog shows by default.
+    const covers = make("div", "segments");
+    covers.setAttribute("role", "radiogroup");
+    covers.setAttribute("aria-label", say("coverLight"));
+    for (const level of Object.keys(COVER_LIGHT)) {
+      const chosen = (data.appearance.cover ?? "normal") === level;
+      const segment = button(say(`coverLight.${level}`), "segment", () => { if (!chosen) choose({ cover: level }); }, `cover:${level}`);
+      segment.setAttribute("role", "radio");
+      segment.setAttribute("aria-checked", String(chosen));
+      segment.tabIndex = chosen ? 0 : -1;
+      covers.append(segment);
+    }
     // Each icon shows itself, drawn from the logo, and says its name in the tooltip. A hairline inside
     // the tile keeps the dark one's shape on a dark sheet; a ring of the same shape marks the chosen one.
     const icons = make("div", "icon-choices");
@@ -505,7 +517,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         + `<path class="icon-edge" d="${iconShape()}" clip-path="url(#${id}-inside)"/><path class="icon-ring" d="${iconShape(RING)}"/></svg>`;
       icons.append(option);
     }
-    return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+    return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), group(say("coverLight"), covers), isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
   }
 
   function signInPanel() {

@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld("moondogApp", {
   version: () => ipcRenderer.invoke("version"),
   // The window's light, dark or the system's, and the Dock's icon: { theme, icon }.
   appearance: () => ipcRenderer.invoke("appearance"),
-  setAppearance: (choice) => ipcRenderer.invoke("set-appearance", { ...(choice?.theme ? { theme: choice.theme } : {}), ...(choice?.icon ? { icon: choice.icon } : {}), ...(choice?.custom ? { custom: { ground: choice.custom.ground, ink: choice.custom.ink } } : {}) }),
+  setAppearance: (choice) => ipcRenderer.invoke("set-appearance", { ...(choice?.theme ? { theme: choice.theme } : {}), ...(choice?.icon ? { icon: choice.icon } : {}), ...(choice?.cover ? { cover: choice.cover } : {}), ...(choice?.custom ? { custom: { ground: choice.custom.ground, ink: choice.custom.ink } } : {}) }),
   // The theme as the window opens, read at once so the first frame already wears it.
   appearanceNow: (() => { try { return ipcRenderer.sendSync("appearance-now"); } catch { return null; } })(),
   // A newer Moondog on its way or ready, and a way to restart into it.

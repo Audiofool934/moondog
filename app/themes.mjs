@@ -12,10 +12,18 @@ export const THEMES = [
   { id: "mist", scheme: "light", ground: "#EDF0F2", ink: "#1C232B" },
   { id: "dark", scheme: "dark", ground: "#141413", ink: "#EDEAE3" },
   { id: "graphite", scheme: "dark", ground: "#1F2022", ink: "#E7E8EA" },
+  // Nord, the arctic palette by Arctic Ice Studio: its polar night under its snow storm.
+  { id: "nord", scheme: "dark", ground: "#2E3440", ink: "#ECEFF4" },
   { id: "midnight", scheme: "dark", ground: "#0D1220", ink: "#DDE4F3" },
   { id: "forest", scheme: "dark", ground: "#0F1613", ink: "#DEE7DD" },
   { id: "custom" },
 ];
+/**
+ * How strongly the playing cover lights the window: its share of the light Moondog shows by default.
+ * The order is the order Settings shows.
+ */
+export const COVER_LIGHT = { off: 0, soft: 0.5, normal: 1, strong: 1.7 };
+export const coverLight = (value) => (value in COVER_LIGHT ? value : "normal");
 /** The listener's own theme before they change it. */
 export const CUSTOM_START = { ground: "#17131C", ink: "#EAE4F0" };
 

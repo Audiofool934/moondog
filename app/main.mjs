@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { resolveMoondogStateDirectory } from "../src/core/state-directory.mjs";
 import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
-import { themeChoice, themeLook } from "./themes.mjs";
+import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
 import { installDownloadedUpdate } from "./lifecycle.mjs";
@@ -327,7 +327,7 @@ const saveBounds = () => {
 const appearanceFile = () => path.join(app.getPath("userData"), "appearance.json");
 const DOCK_ICONS = ["light", "dark"];
 // The theme is one of app/themes.mjs, with the listener's own two colours when they have made a theme.
-const appearanceOf = (value) => ({ ...themeChoice(value), icon: DOCK_ICONS.includes(value?.icon) ? value.icon : "light" });
+const appearanceOf = (value) => ({ ...themeChoice(value), cover: coverLight(value?.cover), icon: DOCK_ICONS.includes(value?.icon) ? value.icon : "light" });
 let appearance = appearanceOf(null);
 const iconFile = (name) => path.join(app.isPackaged ? path.join(process.resourcesPath, "brand") : path.join(here, "..", "assets", "brand"),
   `moondog-app-icon${name === "dark" ? "-dark" : ""}.png`);

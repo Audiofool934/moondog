@@ -66,7 +66,7 @@ img { -webkit-user-drag: none; }
 @property --mood-1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --mood-2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --mood-3 { syntax: "<color>"; inherits: true; initial-value: transparent; }
-.mood { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+.mood { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: min(1, var(--cover-light, 1));
   transition: --mood-1 2.4s var(--soft), --mood-2 3.2s var(--soft), --mood-3 4s var(--soft); }
 .mood::before { content: ""; position: absolute; inset: -14%;
   background:
@@ -84,10 +84,10 @@ img { -webkit-user-drag: none; }
 /* By day the blurred cover is lifted toward light before it shows, so a dark cover tints the paper
    instead of greying it; at night it shows as it is. */
 .ambient img { filter: blur(110px) saturate(1.8) brightness(1.55) contrast(0.85); }
-.ambient img.on { opacity: 0.32; }
+.ambient img.on { opacity: calc(0.32 * var(--cover-light, 1)); }
 @media (prefers-color-scheme: dark) {
   .ambient img { filter: blur(110px) saturate(1.5); }
-  .ambient img.on { opacity: 0.3; }
+  .ambient img.on { opacity: calc(0.3 * var(--cover-light, 1)); }
 }
 @media (prefers-reduced-transparency: reduce) { .ambient, .mood { display: none; } }
 
