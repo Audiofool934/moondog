@@ -1414,6 +1414,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const library = base.libraryStore ?? null;
   let libraryShown = null;
   let collectionShown = null;
+  let mapFor = null;
+  let mapShown = null;
+  let roomShown;
+  let mapTried = 0;
+  let mapDrawing = null;
   let playlistOpen = null;
   let playlistShown = null;
   let libraryTimer = null;
@@ -1444,13 +1449,39 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       collectionShown = collected;
       send({ type: "library-collection", ...collection });
     }
+    // The listening room the host designed; null while it is the room Moondog opens with.
+    let room = null;
+    try { room = base.listeningRoom?.() ?? null; } catch { room = null; }
+    const roomText = JSON.stringify(room);
+    if (force || roomText !== roomShown) { roomShown = roomText; send({ type: "library-room", room }); }
+    // The music map follows the collection: an artist the library gained gets its place now, and the place is kept.
+    if (collection && (force || collected !== mapFor)) { mapFor = collected; sendMap(force); }
     await sendPlaylist(force);
+  }
+  function sendMap(force = false) {
+    let map = null;
+    try { map = base.musicMap?.() ?? null; } catch { map = null; }
+    if (!map || closed) return;
+    const text = JSON.stringify(map);
+    if (force || text !== mapShown) { mapShown = text; send({ type: "library-map", ...map }); }
+    // The host draws the map once, in the background; until it has, the artists stand in one group without a name.
+    // A try that gave nothing (no model yet, or an answer that did not hold) waits ten minutes before the next.
+    if (map.drawn || map.artists < 2 || mapDrawing || Date.now() - mapTried < 600_000) return;
+    const slot = current;
+    if (typeof slot?.runtime?.drawMusicMap !== "function") return;
+    mapTried = Date.now();
+    mapDrawing = new AbortController();
+    const { signal } = mapDrawing;
+    Promise.resolve().then(() => slot.runtime.drawMusicMap({ signal })).catch(() => null)
+      .then(() => { mapDrawing = null; if (!closed && !signal.aborted) sendMap(); });
   }
   const librarySoon = () => {
     clearTimeout(libraryTimer);
     libraryTimer = setTimeout(() => { void sendLibrary().catch(() => {}); }, 40);
   };
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
+  // The host points at records on the library's walls.
+  const unsubscribePointed = base.onRecordsPointed?.((ids) => { if (!closed) send({ type: "library-point", ids }); }) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
     try {
@@ -1912,6 +1943,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     let stopping = null;
     const stop = () => stopping ??= (async () => {
       closed = true;
+      mapDrawing?.abort();
       const endingBuild = cancelTasteBuild();
       libraryPlay?.abort();
       hostPort?.off("message", hostRequest);
@@ -1925,6 +1957,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unwatchFirstRun?.();
       unsubscribeStream?.();
       unsubscribeLibrary?.();
+      unsubscribePointed?.();
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);

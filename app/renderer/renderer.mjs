@@ -316,7 +316,8 @@ function renderPlaceholder() {
     visibleDraftHeader = true;
   }
   const place = draftPlace === undefined ? where : draftPlace;
-  input.placeholder = place ? t("askAbout", { name: place.label }) : t("placeholder");
+  // On the library itself the box also says the room can be changed there, since nothing else on the face does.
+  input.placeholder = place ? (place.ref === "library" ? t("askLibrary") : t("askAbout", { name: place.label })) : t("placeholder");
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
@@ -2871,6 +2872,13 @@ function receive({ data }) {
     face.render();
   }
   if (data.type === "library-collection") { state.collection = data; face.render(); }
+  if (data.type === "library-map") { state.map = data; face.render(); }
+    if (data.type === "library-room") { if (state.room !== undefined) state.roomFrom = { room: state.room, at: performance.now() }; state.room = data.room; face.render(); }
+  // The host points at records on the wall: the library comes forward and the view goes to them.
+  if (data.type === "library-point") {
+    state.pointed = data.ids?.length ? { ids: new Set(data.ids), shown: false } : null;
+    if (state.pointed && state.face !== "library") void flip("library"); else face.render();
+  }
   if (data.type === "library-found") face.found(data);
   if (data.type === "library-playlist" && state.shelf?.id === data.id) {
     // A playlist deleted here, in the terminal or by Moondog closes, and the conversation comes back.

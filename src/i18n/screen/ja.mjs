@@ -1217,6 +1217,8 @@ export default {
   "Saved to {name}.": "「{name}」に保存しました。",
   "Your saved songs and playlists": "保存した曲とプレイリスト",
   "Look in the library": "ライブラリを見る",
+  "Design the listening room": "リスニングルームをデザインする",
+  "Show records on the wall": "壁のレコードを示す",
   "Save to the library": "ライブラリに保存",
   "Change a playlist": "プレイリストを変更",
   "Play from the library": "ライブラリから再生",

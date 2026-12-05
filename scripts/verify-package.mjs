@@ -71,7 +71,8 @@ const maximumPackedBytes = 2_600_000;
 // Terminal drafts survive conversation switches and conflicting edits. Taste choices verify their recording.
 // Taste includes unrated Apple songs, and Library saves and artwork lookups preserve recording identity.
 // Apple XML imports recognize marked non-music rows and verify the original bytes of older mixed snapshots.
-const maximumUnpackedBytes = 5_611_000;
+// The Library's listening room: the scene rules, the host's groups, and the two tools that change and point.
+const maximumUnpackedBytes = 5_652_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -94,7 +95,8 @@ const maximumUnpackedBytes = 5_611_000;
 // The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
 // Each NetEase queue entry owns its playback observations.
 // The two clients share helpers for the track or Library location in a saved draft.
-const maximumEntries = 202;
+// The listening room's scene rules and the music map's two modules add three.
+const maximumEntries = 205;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

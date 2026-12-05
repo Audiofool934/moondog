@@ -21,6 +21,11 @@ import { recoverArtistReleasesWithCrossCatalogIdentity } from "../integrations/c
 import { webProviderName } from "../integrations/web/web-result.mjs";
 import { musicAppSource, readListeningNow, requestsCurrentReplay } from "./listening-now.mjs";
 import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
+import { changeListeningRoom, checkListeningRoom, DEFAULT_ROOM, readRoomShelf, roomNamed, shelfWith } from "./listening-room.mjs";
+import { drawnMusicMap, placeMusicMap, readMusicMap } from "./music-map.mjs";
+
+// How many artists the host is asked to place in one answer; the rest are placed beside these.
+const MUSIC_MAP_ASKED = 240;
 import { matchLibraryNames } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
@@ -741,6 +746,106 @@ export class MoondogApplication {
   // The library by albums, artists and made tracks, for the room's library face.
   libraryCollection() {
     return this.libraryReady() ? this.libraryStore.collection() : null;
+  }
+
+  /**
+   * The listener's music map for the room's library face: the groups with their names, the joins, and a place for
+   * every artist the library holds. An artist the library gained since the map was kept is placed now, beside the
+   * artists it shares playlists with, and that place is kept. drawn says whether the host has drawn the map yet.
+   */
+  musicMap() {
+    if (!this.libraryReady()) return null;
+    const { artists, together } = this.libraryStore.mapArtists();
+    const kept = this.libraryStore.map();
+    const before = readMusicMap(kept);
+    const map = placeMusicMap(before, artists, together);
+    if (artists.length && JSON.stringify(map) !== JSON.stringify(before)) this.libraryStore.saveMap(map);
+    return { version: map.version, drawn: Boolean(map.drawn_at), drawn_at: map.drawn_at, artists: artists.length, groups: map.groups.map(({ id, name }) => ({ id, name })), members: map.members, joins: map.joins, places: map.places };
+  }
+
+  /**
+   * Has the host draw the map: choose({ artists, together, profile }) answers with the groups, their names and the
+   * joins, and the places follow from them. Only the artists the library holds most of go to the model; the others
+   * are placed beside those they share playlists with. Returns the new map, or null when nothing was drawn.
+   */
+  async drawMusicMap({ choose, signal } = {}) {
+    if (!this.libraryReady() || typeof choose !== "function") return null;
+    const { artists, together } = this.libraryStore.mapArtists();
+    if (artists.length < 2) return null;
+    const profile = await this.getListenerProfile().then(compactListenerProfile).catch(() => null);
+    const brief = profile?.summary ? JSON.stringify({ summary: profile.summary, claims: (profile.claims ?? []).slice(0, 8) }) : null;
+    const drawing = await choose({ artists: artists.slice(0, MUSIC_MAP_ASKED), together, profile: brief });
+    signal?.throwIfAborted();
+    if (!drawing) return null;
+    // The library may have changed while the model thought; the map is made for the artists it holds now.
+    const now = this.libraryStore.mapArtists();
+    this.libraryStore.saveMap(drawnMusicMap(drawing, now.artists, { at: new Date().toISOString(), together: now.together }));
+    return this.musicMap();
+  }
+
+  /**
+   * Points at albums on the library's record walls, so the listener sees where they are: the window lights them and
+   * goes to them. ids are album ids of the collection; an empty list lets go. Returns the albums pointed at.
+   */
+  pointAtRecords(ids = []) {
+    const albums = this.requireLibrary().collection().albums;
+    const found = [...new Set(ids)].map((id) => albums.find((album) => album.id === id)).filter(Boolean).slice(0, 60);
+    this.recordsPointed = found.map((album) => album.id);
+    for (const listener of this.recordPointListeners ?? []) { try { listener(this.recordsPointed); } catch { /* a surface that left */ } }
+    return { shown: found.map(({ id, name, artist }) => ({ id, name, artist })), missing: ids.length - found.length };
+  }
+
+  /** Calls listener with the album ids whenever the host points at records; returns the unsubscribe. */
+  onRecordsPointed(listener) {
+    this.recordPointListeners ??= new Set();
+    this.recordPointListeners.add(listener);
+    return () => this.recordPointListeners.delete(listener);
+  }
+
+  /** The listening room on the library face as the host designed it; null while it is the room Moondog opens with. */
+  listeningRoom() {
+    if (!this.libraryReady()) return null;
+    const shelf = readRoomShelf(this.libraryStore.room());
+    return shelf.current ? roomNamed(shelf, shelf.current) ?? null : null;
+  }
+
+  /** The rooms the listener can switch between, by name, and the one in use. The opening room is always there. */
+  listeningRooms() {
+    if (!this.libraryReady()) return null;
+    const shelf = readRoomShelf(this.libraryStore.room());
+    return { current: shelf.current ?? DEFAULT_ROOM.name,
+      rooms: [{ name: DEFAULT_ROOM.name, note: "The room Moondog opens with." }, ...shelf.rooms.map(({ name, note }) => ({ name, note }))] };
+  }
+
+  /**
+   * Keeps a room the host designed, or with reset goes back to the room Moondog opens with. A scene that does not
+   * hold is not kept: the answer says what to fix, and the room stays as it was.
+   */
+  designListeningRoom({ scene = null, changes = null, room: wanted = null, forget = null } = {}) {
+    const store = this.requireLibrary();
+    const shelf = readRoomShelf(store.room());
+    const names = () => [DEFAULT_ROOM.name, ...shelf.rooms.map((each) => each.name)];
+    if (forget) {
+      const gone = roomNamed(shelf, forget);
+      if (!gone || gone === DEFAULT_ROOM) return { state: "not_kept", problems: [`There is no room named ${forget} to forget. Rooms: ${names().join(", ")}.`] };
+      store.saveRoom({ current: shelf.current === gone.name ? null : shelf.current, rooms: shelf.rooms.filter((each) => each !== gone) });
+      return { state: "forgotten", name: gone.name };
+    }
+    // The room to switch to, or the room the changes start from.
+    const base = wanted ? roomNamed(shelf, wanted) : shelf.current ? roomNamed(shelf, shelf.current) : DEFAULT_ROOM;
+    if (wanted && !base && !scene && !changes) return { state: "not_kept", problems: [`There is no room named ${wanted}. Rooms: ${names().join(", ")}.`] };
+    if (!scene && !changes) {
+      store.saveRoom({ current: base === DEFAULT_ROOM ? null : base.name, rooms: shelf.rooms });
+      return { state: "switched", room: base };
+    }
+    // A changed opening room is a room of its own, since the opening room itself is never stored.
+    const fallback = base === DEFAULT_ROOM || !base ? "My room" : base.name;
+    const made = scene ? checkListeningRoom({ ...scene, name: scene.name ?? wanted ?? fallback })
+      : changeListeningRoom(base ?? DEFAULT_ROOM, { ...changes, name: changes.name ?? (base === DEFAULT_ROOM || !base ? wanted ?? fallback : base.name) });
+    if (!made.room) return { state: "not_kept", problems: made.problems };
+    if (made.room.name.trim().toLowerCase() === DEFAULT_ROOM.name.toLowerCase()) made.room.name = fallback === DEFAULT_ROOM.name ? "My room" : fallback;
+    store.saveRoom(shelfWith(shelf, made.room));
+    return { state: "kept", room: made.room };
   }
 
   // One playlist with its entries; a made track says whether its audio is still on this Mac.

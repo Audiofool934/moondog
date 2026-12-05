@@ -71,7 +71,7 @@ const cover = ([a, b, c], shape) => `data:image/svg+xml;utf8,${encodeURIComponen
   `<rect width="600" height="600" fill="url(#g)"/>${shape(c)}</svg>`)}`;
 const COVERS = [
   cover(["#0f1d33", "#3d5a80", "#e0b45c"], (c) => `<circle cx="420" cy="170" r="92" fill="${c}" opacity=".92"/><rect y="430" width="600" height="170" fill="#08111f" opacity=".55"/>`),
-  cover(["#1b3a4b", "#65909a", "#f2efe6"], (c) => `<rect x="70" y="70" width="460" height="460" fill="none" stroke="${c}" stroke-width="3" opacity=".6"/><text x="80" y="520" font-family="Helvetica" font-size="44" fill="${c}">kind of blue</text>`),
+  cover(["#1b3a4b", "#65909a", "#f2efe6"], (c) => `<rect x="0" y="250" width="120" height="350" fill="#0a1820" opacity=".92"/><rect x="120" y="170" width="110" height="430" fill="#0a1820" opacity=".92"/><rect x="230" y="300" width="90" height="300" fill="#0a1820" opacity=".92"/><rect x="320" y="120" width="130" height="480" fill="#0a1820" opacity=".92"/><rect x="450" y="220" width="150" height="380" fill="#0a1820" opacity=".92"/><rect x="14" y="272" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="14" y="310" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="14" y="348" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="14" y="386" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="14" y="424" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="40" y="272" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="40" y="310" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="40" y="348" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="40" y="386" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="40" y="424" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="272" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="310" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="348" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="66" y="386" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="424" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="192" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="134" y="230" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="268" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="306" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="344" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="134" y="382" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="420" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="192" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="230" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="160" y="268" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="306" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="344" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="382" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="160" y="420" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="192" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="230" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="268" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="186" y="306" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="344" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="382" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="420" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="244" y="322" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="244" y="360" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="244" y="398" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="270" y="322" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="270" y="360" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="270" y="398" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="142" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="334" y="180" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="218" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="256" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="294" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="334" y="332" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="370" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="408" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="142" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="180" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="360" y="218" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="256" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="294" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="332" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="360" y="370" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="408" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="142" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="180" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="218" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="386" y="256" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="294" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="332" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="370" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="386" y="408" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="142" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="180" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="218" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="256" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="412" y="294" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="332" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="370" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="408" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="464" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="464" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="464" y="318" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="464" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="464" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="318" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="356" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="490" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="242" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="516" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="318" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="394" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="542" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="542" y="280" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="542" y="318" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="542" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="542" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="318" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="568" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect y="470" width="600" height="130" fill="#0a1820"/><path d="M300 470 l10 -70 l12 0 l8 70 Z M306 388 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0" fill="${c}" opacity=".85"/><text x="40" y="560" font-family="Helvetica" font-size="44" fill="${c}">kind of blue</text>`),
   cover(["#5b2a1d", "#d1813f", "#fbe3c4"], (c) => `<circle cx="300" cy="300" r="190" fill="none" stroke="${c}" stroke-width="40" opacity=".5"/><circle cx="300" cy="300" r="60" fill="${c}"/>`),
   cover(["#20172e", "#6b4f8c", "#f6c6d6"], (c) => `<path d="M0 420 Q150 300 300 420 T600 420 V600 H0Z" fill="${c}" opacity=".7"/>`),
   cover(["#2f3a1f", "#8a9a5b", "#f4f1de"], (c) => `<rect x="160" y="120" width="280" height="360" fill="${c}" opacity=".85"/><rect x="200" y="160" width="200" height="200" fill="#2f3a1f"/>`),
@@ -300,11 +300,40 @@ const coverOf = (playlist) => {
   }
   return null;
 };
+const REAL = (() => { try { return process.env.MOONDOG_HARNESS_LIBRARY ? JSON.parse(require("node:fs").readFileSync(process.env.MOONDOG_HARNESS_LIBRARY, "utf8")).filter((each) => each.cover) : null; } catch { return null; } })();
+// With a real library the record that plays is one of its own, so its sleeve shows in the room.
+if (REAL?.length) { const playing = TRACKS.find((track) => track.album === "Kind of Blue"); const pick = REAL.find((each) => /kind of blue/iu.test(each.name)) ?? REAL[0]; if (playing) { playing.album = pick.name; playing.artists = [pick.artist]; } }
 function sendLibrary() {
   send({ type: "library", folders: LIBRARY.folders, savedRecordings: LIBRARY.playlists.saved.entries.map(entry =>
     entry.keepRef ?? (entry.made_id ? `made:${entry.made_id}` : TRACKS.find(track => track.title === entry.title)?.keepRef)).filter(Boolean), playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
-  send({ type: "library-collection", ...collection() });
+  const held = collection();
+  send({ type: "library-collection", ...held });
+  // A room somebody designed, as a file named by MOONDOG_HARNESS_ROOM; without one the window draws its own.
+  try { if (process.env.MOONDOG_HARNESS_ROOM) send({ type: "library-room", room: JSON.parse(require("node:fs").readFileSync(process.env.MOONDOG_HARNESS_ROOM, "utf8")) }); } catch (error) { console.error("room file", error.message); }
+  if (REAL) {
+    // No host has read this library: the groups are the genres its own files name, the largest first.
+    const tally = new Map(); const of = new Map();
+    for (const each of REAL) { const genre = each.genre || ""; tally.set(genre, (tally.get(genre) ?? 0) + 1); const key = `artist:${fold(each.artist)}`; const mine = of.get(key) ?? new Map(); mine.set(genre, (mine.get(genre) ?? 0) + 1); of.set(key, mine); }
+    const top = [...tally].filter(([genre]) => genre).sort((a, b) => b[1] - a[1]).slice(0, 9).map(([genre]) => genre);
+    const members = {};
+    for (const [key, mine] of of) { const genre = [...mine].sort((a, b) => b[1] - a[1])[0][0]; if (top.includes(genre)) members[key] = `g${top.indexOf(genre) + 1}`; }
+    // The host pointing at records: albums whose name, artist or genre matches, a while after the room is up.
+    if (process.env.MOONDOG_HARNESS_POINT && !sendLibrary.pointed) {
+      sendLibrary.pointed = true;
+      const wanted = new RegExp(process.env.MOONDOG_HARNESS_POINT, "iu");
+      setTimeout(() => send({ type: "library-point", ids: REAL.filter((each) => wanted.test(`${each.name} ${each.artist} ${each.genre}`)).slice(0, 60).map((each) => `album:${fold(each.name)}|${fold(each.artist)}`) }), Number(process.env.MOONDOG_HARNESS_POINT_AFTER ?? 4000));
+    }
+    send({ type: "library-map", version: 1, drawn: true, drawn_at: "2026-12-01T21:00:00.000Z", artists: held.artists.length, groups: top.map((name, at) => ({ id: `g${at + 1}`, name, near: [] })), members, joins: [], places: {} });
+    return;
+  }
+  // The map as the host would have drawn it: made-up groups, names and joins; the window sets the places.
+  const GROUPS = [["Late trains", [2, 4]], ["What you return to", [1, 3]], ["Sunday kitchen", [2, 6]], ["Piano, no voices", [1]], ["Loud and fast", [7]], ["Cantonese Sundays", [3]], ["Not played since spring", [5]]];
+  const spot = (text) => { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return h >>> 0; };
+  const members = Object.fromEntries(held.artists.map((artist) => [artist.id, `g${(spot(artist.id) % GROUPS.length) + 1}`]));
+  const joins = GROUPS.flatMap((_, at) => { const inside = held.artists.filter((artist) => members[artist.id] === `g${at + 1}`); return inside.slice(1).filter((_, each) => each % 2 === 0).map((artist, each) => [inside[each].id, artist.id]); });
+  send({ type: "library-map", version: 1, drawn: true, drawn_at: "2026-12-01T21:00:00.000Z", artists: held.artists.length,
+    groups: GROUPS.map(([name, near], at) => ({ id: `g${at + 1}`, name, near: near.map((each) => `g${each}`) })), members, joins, places: {} });
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
 }
 // The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
@@ -330,6 +359,42 @@ function collection() {
       b.count += 1;
       albums.set(b.id, b);
     }
+  }
+  // PROTOTYPE (music map): a few hundred made-up albums, so the map can be judged at the size of a real library.
+  // They show and place, but they hold no songs and do not open.
+  const WORDS_A = ["Quiet", "Paper", "Night", "Glass", "Low", "Salt", "Northern", "Slow", "Borrowed", "Second", "Amber", "Open", "Small", "Last", "Winter", "Green", "Electric", "Soft", "Harbour", "Empty"];
+  const WORDS_B = ["Rooms", "Rivers", "Signals", "Letters", "Gardens", "Hours", "Maps", "Windows", "Weather", "Stations", "Fields", "Songs", "Tides", "Lanterns"];
+  const FIRST = ["Ada", "Kojo", "Ines", "Tomas", "Mei", "Sol", "Greta", "Idris", "Nana", "Emil", "Wren", "Odile"];
+  const LAST = ["Lin", "Mensah", "Duarte", "Vale"];
+  const NAMES = FIRST.flatMap((first, at) => LAST.map((last, each) => ((at + each) % 5 === 0 ? `The ${last} ${["Trio", "Quartet", "Club"][at % 3]} ${first}`.replace(/ \w+$/u, "") + ` of ${first}` : `${first} ${last}`)));
+  const SHAPES = [
+    (c) => `<circle cx="300" cy="300" r="170" fill="${c}" opacity=".85"/>`,
+    (c) => `<rect x="120" y="120" width="360" height="360" fill="none" stroke="${c}" stroke-width="18"/>`,
+    (c) => `<path d="M0 380 Q150 250 300 380 T600 380 V600 H0Z" fill="${c}" opacity=".8"/>`,
+    (c) => `<rect x="0" y="260" width="600" height="80" fill="${c}"/><rect x="0" y="380" width="600" height="24" fill="${c}" opacity=".6"/>`,
+    (c) => `<circle cx="210" cy="300" r="130" fill="${c}" opacity=".7"/><circle cx="390" cy="300" r="130" fill="${c}" opacity=".45"/>`,
+    (c) => `<polygon points="300,90 520,480 80,480" fill="${c}" opacity=".85"/>`,
+  ];
+  // A real library for a look at real covers: a file of { name, artist, cover, tracks, genre }, named by
+  // MOONDOG_HARNESS_LIBRARY. It stays outside the repository.
+  if (REAL) {
+    albums.clear(); artists.clear();
+    for (const each of REAL) {
+      const key = `artist:${fold(each.artist)}`;
+      if (!artists.has(key)) artists.set(key, { id: key, name: each.artist, count: 0, cover: null });
+      artists.get(key).count += each.tracks;
+      albums.set(`album:${fold(each.name)}|${fold(each.artist)}`, { id: `album:${fold(each.name)}|${fold(each.artist)}`, name: each.name, artist: each.artist, count: each.tracks, cover: { artwork_url: each.cover } });
+    }
+  }
+  for (let at = 0; !REAL && at < 1400; at += 1) {
+    const hue = (at * 47) % 360;
+    const name = `${WORDS_A[at % WORDS_A.length]} ${WORDS_B[(at * 3 + Math.floor(at / WORDS_A.length)) % WORDS_B.length]}${at >= 140 ? ` ${["II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"][Math.floor(at / 140) - 1]}` : ""}`;
+    const spread = (Math.imul(at + 1, 2654435761) >>> 0) / 4294967296;
+    const artist = NAMES[Math.floor(NAMES.length * spread * spread)];
+    const id = `album:${fold(name)}|${fold(artist)}`;
+    if (!artists.has(`artist:${fold(artist)}`)) artists.set(`artist:${fold(artist)}`, { id: `artist:${fold(artist)}`, name: artist, count: 0, cover: null });
+    artists.get(`artist:${fold(artist)}`).count += 9;
+    if (!albums.has(id)) albums.set(id, { id, name, artist, count: 9, cover: { artwork_url: cover([`hsl(${hue} 34% 16%)`, `hsl(${(hue + 28) % 360} 38% 38%)`, `hsl(${(hue + 190) % 360} 60% 82%)`], SHAPES[at % SHAPES.length]) } });
   }
   const made = entries.filter((entry) => entry.kind === "made");
   const byName = (a, b) => a.name.localeCompare(b.name);
