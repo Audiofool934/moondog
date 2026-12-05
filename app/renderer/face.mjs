@@ -524,6 +524,9 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     };
     // How far out the floor's front point must stand, in the room's own measure, for everything in the scene to keep
     // its ground: each thing asks for the point that clears it at its own place across the room.
+    // The loose edge was drawn for a room of this many shelves a wall. Its measures are kept in that room's units, so
+    // a small library's room breaks up by the same share of itself as a large one's.
+    const TUNED = 25;
     const reachOut = () => {
       const L = room.cols; const k = L * NOOK / 12; let far_ = L * 0.56;
       for (const item of scene_().items ?? []) {
@@ -531,7 +534,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         const [x, y] = item.at; const size = Array.isArray(item.size) ? item.size : null;
         const w = size ? size[0] : item.kind === "sleeve" ? item.size ?? 1.5 : (item.radius ?? item.spread ?? 0.5) * 1.42;
         const dd = size ? size[1] : item.kind === "sleeve" ? 0 : (item.radius ?? item.spread ?? 0.5) * 1.42;
-        const deep = (x + y + w + dd) / 2 * k + 2.4; const across = Math.min(0.9, Math.abs(x + w / 2 - y - dd / 2) * k / L);
+        const deep = (x + y + w + dd) / 2 * k + 2.4 * L / TUNED; const across = Math.min(0.9, Math.abs(x + w / 2 - y - dd / 2) * k / L);
         if (deep > L / 2) far_ = Math.max(far_, L / 2 + (deep - L / 2) / (1 - across ** 1.6));
       }
       return Math.min(L, far_);
@@ -793,7 +796,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
         gl.uniform2f(print.u.room, sheet.width, sheet.height); gl.uniform1f(print.u.ratio, ratio); gl.uniform2f(print.u.view, view.x, view.y);
-        gl.uniform4f(print.u.shape, s, L, H, reachOut()); gl.uniform1f(print.u.time, drift ? performance.now() / 1000 : 0); gl.uniform1f(print.u.pitch, PITCH); gl.uniform1f(print.u.print, printed); gl.uniform1f(print.u.dark, dark ? 1 : 0);
+        { const m = L / TUNED; gl.uniform4f(print.u.shape, s * m, L / m, H / m, reachOut() / m); } gl.uniform1f(print.u.time, drift ? performance.now() / 1000 : 0); gl.uniform1f(print.u.pitch, PITCH); gl.uniform1f(print.u.print, printed); gl.uniform1f(print.u.dark, dark ? 1 : 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       // Over the print, sharp: the record that plays, the record under the pointer, and the groups' names.
