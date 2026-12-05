@@ -25,7 +25,10 @@ import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profi
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
 import { icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
+import { wearTheme } from "./theme.mjs";
 import "./style.css";
+
+wearTheme(window.moondogApp?.appearanceNow ?? null);
 
 const $ = (selector) => document.querySelector(`[data-${selector}]`);
 document.documentElement.dataset.platform = platform;

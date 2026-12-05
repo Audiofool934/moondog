@@ -19,7 +19,7 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
     extraMetadata: { version },
     buildVersion: buildNumber,
     directories: { output, buildResources: "build-resources" },
-    files: ["package.json", "main.mjs", "preload.cjs", "core-process.mjs", "window-room.mjs", "preview-player.mjs", "keep-recordings.mjs", "strings.mjs", "updates.mjs", "shutdown.mjs",
+    files: ["package.json", "main.mjs", "preload.cjs", "core-process.mjs", "window-room.mjs", "preview-player.mjs", "keep-recordings.mjs", "strings.mjs", "themes.mjs", "updates.mjs", "shutdown.mjs",
       "platform.mjs", "lifecycle.mjs", "dist/**/*", "!dist/**/*.map"],
     // GitHub prereleases use the same per-platform feed names as stable releases.
     publish: [{ provider: "github", owner: "Audiofool934", repo: "moondog", channel: "latest" }],
