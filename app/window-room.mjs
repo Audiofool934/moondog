@@ -41,6 +41,7 @@ const LOOK_MS = { idle: 2_000, answering: 300 };
 const PLAYER_TOOLS = /^moondog_(?:spotify_(?:player_control|queue_add|queue_batch|queue_similar|device_transfer)|music_app_control)$/u;
 // At most this many conversations hold an agent at once; idle ones are reused first.
 const MAX_SLOTS = 4;
+const TRANSCRIPT_ENTRIES = 40;
 // At most this many messages wait in one conversation, as in the terminal.
 const QUEUE_LIMIT = 30;
 
@@ -245,16 +246,20 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // transcript leaves it out and the window draws the live version instead. A reply running in the
   // terminal is drawn the same way.
   const liveOf = (slot) => slot.live ?? (slot === current && remote?.session === sessionOf(slot) ? remote.live : null);
+  // A reply's record sleeves can be reopened after switching chats. Keep only local album ids,
+  // for at most four windows of transcript, and nothing on disk.
+  const recordsByEntry = new Map();
   // Each message carries the saved entry it belongs to, so the window can edit a message in place or
   // branch from a reply.
   function transcript(slot) {
     const { application } = slot;
     const saved = typeof application.conversationEntries === "function" && typeof application.conversationEntryTurns === "function"
-      ? application.conversationEntries({ limit: 40 }).flatMap((entry) => application.conversationEntryTurns(entry)
-        .map((turn) => ({ ...turn, entry: entry.entry_id }))).slice(-80)
-      : application.currentConversationTurns?.({ limit: 80 }) ?? [];
+      ? application.conversationEntries({ limit: TRANSCRIPT_ENTRIES }).flatMap((entry) => application.conversationEntryTurns(entry)
+        .map((turn) => ({ ...turn, entry: entry.entry_id }))).slice(-2 * TRANSCRIPT_ENTRIES)
+      : application.currentConversationTurns?.({ limit: 2 * TRANSCRIPT_ENTRIES }) ?? [];
     const turns = saved.filter((entry) => entry.role === "user" || entry.role === "assistant")
-      .map((entry) => ({ role: entry.role, text: entry.text, ...(entry.libraryRef ? { libraryRef: entry.libraryRef } : {}), ...(entry.entry ? { entry: entry.entry } : {}) }));
+      .map((entry) => ({ role: entry.role, text: entry.text, ...(entry.libraryRef ? { libraryRef: entry.libraryRef } : {}), ...(entry.entry ? { entry: entry.entry } : {}),
+        ...(entry.role === "assistant" && recordsByEntry.has(entry.entry) ? { records: recordsByEntry.get(entry.entry) } : {}) }));
     const live = liveOf(slot);
     if (live) {
       const last = turns.findLastIndex((entry) => entry.role === "user");
@@ -818,6 +823,15 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     let failed = false;
     slot.turn = { id, settled: settled.promise };
     slot.live = { id, user: text, text: "", activity: [], ...location };
+    // Conversations have their own applications. A background answer keeps its picks with
+    // that reply, without moving the wall in the conversation the listener is looking at.
+    const unsubscribePointed = slot.application.onRecordsPointed?.((ids) => {
+      if (closed || slot.live?.id !== id) return false;
+      slot.live.records = ids;
+      if (slot !== current) return false;
+      send({ type: "library-point", session, id, ids });
+      return true;
+    });
     send({ type: "turn", session, id, state: "start", text, ...(images.length ? { key: item.id } : {}),
       ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
     sendSessions();
@@ -850,7 +864,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         // look for another process's changes would not notice it.
         onConversationNamed: () => { if (!closed) sendSessions(); },
       });
-      send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry: latestEntry(slot),
+      const entry = latestEntry(slot);
+      if (entry && slot.live?.records?.length && result.status !== "aborted") {
+        recordsByEntry.set(entry, slot.live.records);
+        if (recordsByEntry.size > MAX_SLOTS * TRANSCRIPT_ENTRIES) recordsByEntry.delete(recordsByEntry.keys().next().value);
+      }
+      send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry,
         receipts: (result.spotify_write_receipts ?? []).map((receipt) => ({ action: receipt.action, state: receipt.state,
           targets: receipt.targets ?? [], device: receipt.device?.name ?? null })) });
     } catch (error) {
@@ -858,6 +877,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "turn", session, id, state: "error", message: errorText(error), code: typeof error?.code === "string" ? error.code : null,
         connection: error?.code === "model_connection_failed", entry: latestEntry(slot) });
     } finally {
+      unsubscribePointed?.();
       unsubscribe();
       slot.turn = null;
       slot.live = null;
@@ -1480,8 +1500,6 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     libraryTimer = setTimeout(() => { void sendLibrary().catch(() => {}); }, 40);
   };
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
-  // The host points at records on the library's walls.
-  const unsubscribePointed = base.onRecordsPointed?.((ids) => { if (!closed) send({ type: "library-point", ids }); }) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
     try {
@@ -1962,7 +1980,6 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unwatchFirstRun?.();
       unsubscribeStream?.();
       unsubscribeLibrary?.();
-      unsubscribePointed?.();
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);

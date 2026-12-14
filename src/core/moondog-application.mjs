@@ -788,14 +788,20 @@ export class MoondogApplication {
    * goes to them. ids are album ids of the collection; an empty list lets go. Returns the albums pointed at.
    */
   pointAtRecords(ids = []) {
-    const albums = this.requireLibrary().collection().albums;
-    const found = [...new Set(ids)].map((id) => albums.find((album) => album.id === id)).filter(Boolean).slice(0, 60);
-    this.recordsPointed = found.map((album) => album.id);
-    for (const listener of this.recordPointListeners ?? []) { try { listener(this.recordsPointed); } catch { /* a surface that left */ } }
-    return { shown: found.map(({ id, name, artist }) => ({ id, name, artist })), missing: ids.length - found.length };
+    const library = this.requireLibrary();
+    const wanted = [...new Set(ids)];
+    const albums = new Map();
+    if (wanted.length) for (const album of library.collection().albums) albums.set(album.id, album);
+    const found = wanted.map((id) => albums.get(id)).filter(Boolean).slice(0, 60);
+    const selected = found.map((album) => album.id);
+    let window = false;
+    for (const listener of this.recordPointListeners ?? []) {
+      try { if (listener(selected) !== false) window = true; } catch { /* a surface that left */ }
+    }
+    return { shown: found.map(({ id, name, artist }) => ({ id, name, artist })), missing: wanted.length - found.length, window };
   }
 
-  /** Calls listener with the album ids whenever the host points at records; returns the unsubscribe. */
+  /** A window receives the matched album ids and may return false while the conversation is in the background. */
   onRecordsPointed(listener) {
     this.recordPointListeners ??= new Set();
     this.recordPointListeners.add(listener);

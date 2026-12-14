@@ -6886,11 +6886,11 @@ function createToolFactories(
         description:
           "Light up albums on the record walls of the listener's library, so they see the records you mean instead of reading a list. The window dims the rest of the wall and goes to those records; a click on one opens it. " +
           "Use it whenever your answer is about particular albums they own: what to play tonight, everything by an artist, the records of a mood or a year, what they have not heard for long. Find the albums first with moondog_collection_list group albums, then send their ids here, at most 60; fewer and well chosen is better. " +
-          "Then say in a sentence or two what you lit and why; do not list every album. Send an empty list to let go of the light.",
+          "Say what you chose and why in a sentence or two. If window is false there is no visible wall: name the albums and artists in your reply and never claim they lit up. Send an empty list to let go of the light.",
         parameters: Type.Object({ albums: Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { maxItems: 60 }) }, { additionalProperties: false }),
         execute: executeDomain(
           async (_toolCallId, parameters) => application.pointAtRecords(parameters.albums),
-          (value) => ({ shown: value.shown.slice(0, 60).map((album) => ({ name: cleanOutputText(album.name, 200, "name"), artist: cleanOutputText(album.artist ?? "", 200, "artist", { optional: true }) })), missing: value.missing }),
+          (value) => ({ window: value.window, shown: value.shown.slice(0, 60).map((album) => ({ name: cleanOutputText(album.name, 200, "name"), artist: cleanOutputText(album.artist ?? "", 200, "artist", { optional: true }) })), missing: value.missing }),
         ),
       }),
     ],

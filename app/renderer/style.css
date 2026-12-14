@@ -777,6 +777,33 @@ img { -webkit-user-drag: none; }
   text-align: start; font-size: var(--t-small); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .library-reply[hidden] { display: none; }
 .library-reply:hover { color: var(--text); }
+/* The albums in an answer, in the host's order. The same row sits below the lit wall. */
+.record-picks { container-type: inline-size; display: flex; align-items: center; gap: 4px; max-width: var(--column); margin: 12px 0 0; }
+.composer .record-picks { margin: 0 auto 6px; }
+.record-picks > .tool { color: var(--text-2); }
+.record-picks > .tool:disabled { opacity: 0.35; }
+.pick-prev .icon { transform: rotate(180deg); }
+.pick-list { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+.pick-album { position: relative; flex: 0 0 100%; min-width: 0; scroll-snap-align: start; padding: 3px; }
+@container (min-width: 460px) {
+  .pick-album:not(:only-child) { flex-basis: 50%; }
+  .record-picks:not(:has(.pick-album:nth-child(3))) :is(.pick-prev, .pick-next) { display: none; }
+}
+@container (min-width: 640px) {
+  .pick-list:has(.pick-album:nth-child(3)) .pick-album { flex-basis: calc(100% / 3); }
+  .record-picks:not(:has(.pick-album:nth-child(4))) :is(.pick-prev, .pick-next) { display: none; }
+}
+.pick-open { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px; border-radius: var(--r-2); text-align: start; }
+.pick-open:hover, .pick-album:focus-within .pick-open { background: var(--hover); }
+.pick-open .tile-art { width: 44px; flex: none; box-shadow: var(--edge); }
+.pick-words { display: grid; min-width: 0; gap: 1px; }
+.pick-words > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-words strong { font-weight: 500; }
+.pick-words span { font-size: var(--t-small); color: var(--text-2); }
+.pick-play { position: absolute; left: 27px; bottom: 5px; width: 26px; height: 26px; border-radius: 50%; opacity: 0; pointer-events: none; }
+.pick-play, .pick-play:hover, .pick-play:active { background: var(--solid); color: var(--on-solid); }
+.pick-play .icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+.pick-album:hover .pick-play, .pick-play:focus-visible { opacity: 1; pointer-events: auto; }
 /* Images waiting for the next message sit just above the field, their left edge where its words begin.
    Each takes off with a mark just outside its top right corner, shown while the pointer is on it. */
 .attachments { max-width: var(--column); margin: 0 auto 8px; padding: 8px 16px 0; display: flex; flex-wrap: wrap; gap: 14px; }

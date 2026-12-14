@@ -1388,3 +1388,45 @@ test("a stalled profile refresh after the write cannot prolong desktop shutdown"
     assert.equal(room.messages.some(message => message.type === "import" && message.stage === "done"), false);
   } finally { refreshed.resolve(); await room.stop(); }
 });
+
+test("record picks stay with their own live and saved answers across simultaneous conversations", async () => {
+  function conversation(id) {
+    const app = application(id);
+    const entries = [];
+    app.onRecordsPointed = (listener) => { app.point = listener; return () => { app.point = null; }; };
+    app.conversationEntries = ({ limit }) => entries.slice(-limit);
+    app.conversationEntryTurns = () => [{ role: "user", text: id }, { role: "assistant", text: "ok" }];
+    return { application: app, runtime: gatedRuntime(), entries, close() {} };
+  }
+  const a = conversation("A"), b = conversation("B");
+  const room = await openRoom({ application: a.application, runtime: a.runtime, services: { openConversation: async () => b } });
+  const latest = (type) => room.messages.findLast((message) => message.type === type);
+  try {
+    const first = room.post({ type: "prompt", session: "A", text: "A" });
+    await tick();
+    await room.post({ type: "open", id: "B" });
+    const second = room.post({ type: "prompt", session: "B", text: "B" });
+    await tick();
+    const id = latest("turn").id;
+    assert.equal(a.application.point(["album:a"]), false);
+    assert.equal(latest("library-point"), undefined);
+    assert.equal(b.application.point(["album:b"]), true);
+    assert.deepEqual(latest("library-point"), { type: "library-point", session: "B", id, ids: ["album:b"] });
+    await room.post({ type: "open", id: "A" });
+    assert.deepEqual(latest("session").live.records, ["album:a"]);
+    a.entries.push({ entry_id: "entry-a" });
+    b.entries.push({ entry_id: "entry-b" });
+    a.runtime.finish();
+    b.runtime.finish();
+    await Promise.all([first, second]);
+    await tick();
+    for (const slot of [b, a]) {
+      assert.equal(slot.application.point, null);
+      const session = slot.application.sessionId;
+      await room.post({ type: "open", id: session });
+      const [user, answer] = latest("session").transcript;
+      assert.equal(user.records, undefined);
+      assert.deepEqual(answer.records, ["album:" + session.toLowerCase()]);
+    }
+  } finally { await room.stop(); }
+});

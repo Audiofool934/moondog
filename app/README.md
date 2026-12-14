@@ -165,7 +165,12 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The library face is a listening room: two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
   The wheel or a pinch comes closer, a drag moves the room, and a click takes a record out and opens it; the wall needs the pointer, while search and an opened folder also take the arrow keys and Enter.
   Ask in the box below to change the room ("make it warmer", "let's sit in the den"), and Moondog designs it, keeps several rooms and moves between them.
-  When Moondog's answer is about albums you own, it lights them on the wall and takes the view to them; a click on the bare room lets go.
+  Ask “Which records in my library would fit a late train home?” and Moondog can light up the albums it picks.
+  Their covers, titles and artists appear below the wall and stay with the reply while the window is open.
+  Click a title to open the album, or use the play button on the cover to listen.
+  From the empty search field, press Down to reach the picks, Left or Right to browse, and Enter to open one.
+  Press Escape in the row or click the bare room to dismiss the highlights.
+  Use the Library button beside the albums in the conversation to see them on the wall again.
   A folder is a stack of sleeves with the covers it holds on top; it steps in and shows only what it holds, with a back arrow to where it sits.
   A sleeve under the pointer shows a play button; a right-click or the menu key plays or shuffles it, and renames, moves, exports or deletes a playlist or a folder of your own, the name typed on the sleeve.
   The `+` beside the search field makes a playlist or a folder there, or reads a playlist link; `/playlist` names a new playlist on the face.
@@ -289,6 +294,7 @@ With `first-run-fresh`, it checks a new install's model step: More providers unf
 The `first-run-*` states draw its steps, sign-ins and skip tooltip on their own.
 With `queued`, it checks the messages that wait while a reply runs: Enter adds one and stops nothing, Up and a click take one back, the mark drops one, and the send button still stops the reply.
 With the `on-air-*` states among them (`on-air-available`, `on-air-tip`, `on-air-starting`, `on-air-playing`, `on-air-waiting`), it checks On Air: going on air, stopping while starting, stopping from the mark and from the player, and the song the stream paused showing again.
+`MOONDOG_HARNESS_STATES=reply,playlist,library-face,library-face-search MOONDOG_HARNESS_EVAL=check-record-picks.mjs npm run harness` checks album picks from the conversation, a playlist, the wall and a search.
 An evaluation failure exits with a nonzero status.
 
 ## Build the app

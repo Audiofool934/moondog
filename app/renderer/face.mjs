@@ -13,7 +13,7 @@ import { icon, make, name } from "./ui.mjs";
 
 const SEARCH_WAIT_MS = 140;
 
-export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -52,7 +52,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   });
   search.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && search.value) { event.preventDefault(); event.stopPropagation(); search.value = ""; search.dispatchEvent(new Event("input")); }
-    if (event.key === "ArrowDown") { event.preventDefault(); first()?.focus(); }
+    if (event.key === "ArrowDown") { event.preventDefault(); (first() ?? firstRecord())?.focus(); }
   });
   add.addEventListener("click", async (event) => {
     const chosen = await actions.newMenu(event, { folders: actions.depthOf(folderId) < 4 });
@@ -292,29 +292,19 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   // playlists stand first on the wall. The keyboard does not reach the records yet; search and the folders do.
   const pictures = new Map();
   let view = null;
+  let beforePicks = null;
+  let travel = null;
   let redraw = () => {};
-  const hash = (text) => { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return h >>> 0; };
   const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
-  // A cover as a 48 by 48 grid of colours, read once; until it is read, and when it may not be read, the
-  // sleeve is drawn in the ink.
+  // The walls and the deck draw the same image. There is no need to read back its pixels
+  // or keep a second canvas per album.
   function picture(url) {
     if (!url) return null;
     if (pictures.has(url)) return pictures.get(url);
     pictures.set(url, null);
     const image = new Image();
     image.crossOrigin = "anonymous";
-    image.onload = () => {
-      try {
-        const size = 48; const pad = document.createElement("canvas"); pad.width = pad.height = size;
-        const pen = pad.getContext("2d", { willReadFrequently: true });
-        pen.drawImage(image, 0, 0, size, size);
-        const data = pen.getImageData(0, 0, size, size).data;
-        const mean = [0, 0, 0];
-        for (let at = 0; at < data.length; at += 4) { mean[0] += data[at]; mean[1] += data[at + 1]; mean[2] += data[at + 2]; }
-        pictures.set(url, { image, pad, size, data, mean: mean.map((sum) => Math.round(sum / (size * size))), cut: null });
-        redraw();
-      } catch { /* a cover the page may not read stays in the ink */ }
-    };
+    image.onload = () => { if (pictures.has(url)) { pictures.set(url, image); redraw(); } };
     image.src = url;
     return null;
   }
@@ -323,7 +313,8 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   // library. The whole scene is drawn flat, then printed: a fine newspaper screen over it that lets go as the
   // listener comes close, so a sleeve up close is the cover itself.
   // The room that stands until somebody designs another: a deck on a low cabinet, a chair turned to it, a lamp.
-  function map(points, groups) {
+  let wall = null;
+  function map() {
     const stage = make("div", "map");
     const sheet = document.createElement("canvas"); sheet.className = "map-cells";
     const canvas = document.createElement("canvas"); canvas.className = "map-cells";
@@ -332,13 +323,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const pen = canvas.getContext("2d");
     const scene = document.createElement("canvas"); const brush = scene.getContext("2d");
     const veil = document.createElement("canvas"); const veilPen = veil.getContext("2d"); const veil2 = document.createElement("canvas");
-    const order = new Map(groups.map((group, at) => [group.id, at]));
-    const records = points.slice().sort((a, b) => (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) || a.at.x - b.at.x || a.at.y - b.at.y)
-      .flatMap((point) => point.chips.map((chip) => ({ chip, point })));
+    tag.hidden = true;
+    let records = [];
     const BASE = 1; const CROWN = 0.45; const NEAR = 320; const FLOOR = 0.5; const NOOK = 0.8; const PAD = { top: 64, bottom: 84 };
-    let room = null; let pending = 0; let aimed = null; let travel = null; let pull = null;
+    let room = null; let pending = 0; let aimed = null; let pull = null;
     // Side 0 is the left wall, filled from its far end to the corner; side 1 is the right wall, from the corner out.
-    const lay = () => {
+    const lay = (groups) => {
       const rows = Math.max(4, Math.round(Math.sqrt(records.length / 3.4)));
       const cols = Math.max(5, Math.ceil(records.length / (2 * rows)));
       const cells = [new Array(cols * rows).fill(null), new Array(cols * rows).fill(null)];
@@ -479,16 +469,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         }
         waiting = records.slice();
       }
-      const before = waiting.length;
       waiting = waiting.filter((record) => {
         if (!record.chip.cover) return false;
         const seen = picture(record.chip.cover);
         if (!seen) return true;
         const { pen: on, tile: T } = boards[record.side];
-        on.drawImage(seen.image, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
+        on.drawImage(seen, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
         return false;
       });
-      if (waiting.length && waiting.length !== before) setTimeout(apply, 260);
     };
     // The room between the shelves is a scene somebody designed: a list of plain solids, each with a material
     // and a colour, on a floor 12 by 12 whatever the library's size (state.room, or the room below). The
@@ -541,12 +529,11 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     };
     // The loose squares move on their own. Only the sheet is printed again for that; the scene is not painted.
     const drift = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const ticker = drift ? setInterval(() => {
-      if (!stage.isConnected) { if (room) clearInterval(ticker); return; }
-      if (!print || pending || document.hidden || !room || !view?.s) return;
+    if (drift && print) setInterval(() => {
+      if (!stage.isConnected || root.hidden || pending || document.hidden || !room || !view?.s) return;
       gl.uniform1f(print.u.time, performance.now() / 1000);
       gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }, 80) : 0;
+    }, 80);
     const furnish = (s, layer) => {
       // The scene keeps to the corner, so the opening view can leave the front of the floor out.
       const k = room.cols * NOOK / 12; const room_ = scene_();
@@ -644,7 +631,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
           const here = records.find((record) => record.chip.here); const seen = here ? picture(here.chip.cover) : null; const size = item.size ?? 1.5;
           const [ox, oy] = Q(x, y, z + size); const side = far(size);
           brush.save();
-          if (seen) { const iw = seen.image.naturalWidth || seen.size; const ih = seen.image.naturalHeight || seen.size; brush.transform(side / iw, side / (2 * iw), 0, side / ih, ox, oy); brush.fillStyle = "#efeae0"; brush.fillRect(-iw * 0.03, -ih * 0.03, iw * 1.06, ih * 1.06); brush.drawImage(seen.image, 0, 0, iw, ih); }
+          if (seen) { const iw = seen.naturalWidth || 48; const ih = seen.naturalHeight || 48; brush.transform(side / iw, side / (2 * iw), 0, side / ih, ox, oy); brush.fillStyle = "#efeae0"; brush.fillRect(-iw * 0.03, -ih * 0.03, iw * 1.06, ih * 1.06); brush.drawImage(seen, 0, 0, iw, ih); }
           else { brush.transform(side / 100, side / 200, 0, side / 100, ox, oy); brush.fillStyle = colour; brush.fillRect(0, 0, 100, 100); brush.fillStyle = grain.paper; brush.fillRect(0, 0, 100, 100); }
           brush.restore();
         } else if (item.kind === "stack") {
@@ -661,7 +648,6 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!stage.isConnected) return;
       const box = stage.getBoundingClientRect();
       if (!box.width || !box.height || !records.length) return;
-      room ??= lay();
       view ??= { s: 0, x: 0, y: 0 };
       // Until the listener moves the view it is the opening view, also after the window changes its size.
       const sized = `${box.width}x${box.height}:${room.rows}x${room.cols}`;
@@ -669,25 +655,24 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!view.s || view.sized?.split(":")[1] !== sized.split(":")[1] || (!view.moved && view.sized !== sized)) { home(box); view.sized = sized; view.moved = false; }
       // What the host points at, as records on these walls. The first time, the view travels to them.
       const pointed = new Set(state.pointed ? records.filter((record) => record.side !== undefined && state.pointed.ids.has(record.chip.id)) : []);
-      if (state.pointed && !state.pointed.shown) {
+      if (pointed.size && !state.pointed.shown) {
+        beforePicks ??= { ...view };
         state.pointed.shown = true; state.pointed.at = performance.now();
-        if (pointed.size) {
-          const at = [...pointed].flatMap((record) => corners(record)).map(([x, y]) => [(x - view.x) / view.s, (y - view.y) / view.s]);
-          const xs = at.map((p) => p[0]); const ys = at.map((p) => p[1]);
-          const wide = Math.max(...xs) - Math.min(...xs); const tall = Math.max(...ys) - Math.min(...ys);
-          const s = Math.min(84, Math.max(fit(box), Math.min(box.width * 0.62 / wide, (box.height - PAD.top - PAD.bottom) * 0.7 / tall)));
-          view.moved = true;
-          travel = { from: { ...view }, to: { s, x: box.width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * s, y: (PAD.top + box.height - PAD.bottom) / 2 - (Math.max(...ys) + Math.min(...ys)) / 2 * s }, at: performance.now() };
-        }
+        const at = [...pointed].flatMap((record) => corners(record)).map(([x, y]) => [(x - view.x) / view.s, (y - view.y) / view.s]);
+        const xs = at.map((p) => p[0]); const ys = at.map((p) => p[1]);
+        const wide = Math.max(...xs) - Math.min(...xs); const tall = Math.max(...ys) - Math.min(...ys);
+        const s = Math.min(84, Math.max(fit(box), Math.min(box.width * 0.62 / wide, (box.height - PAD.top - PAD.bottom) * 0.7 / tall)));
+        view.moved = true;
+        travel = { from: { ...view }, to: { s, x: box.width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * s, y: (PAD.top + box.height - PAD.bottom) / 2 - (Math.max(...ys) + Math.min(...ys)) / 2 * s }, at: performance.now() };
       }
       if (travel) {
-        const raw = Math.min(1, (performance.now() - travel.at) / 650); const go = raw * raw * (3 - 2 * raw);
+        const raw = drift ? Math.min(1, (performance.now() - travel.at) / 650) : 1; const go = raw * raw * (3 - 2 * raw);
         view.s = travel.from.s * (travel.to.s / travel.from.s) ** go;
         view.x = travel.from.x + (travel.to.x - travel.from.x) * go; view.y = travel.from.y + (travel.to.y - travel.from.y) * go;
         if (raw >= 1) travel = null; else apply();
       }
-      const lit = state.pointed ? Math.min(1, (performance.now() - (state.pointed.at ?? 0)) / 400) : 0;
-      if (state.pointed && lit < 1) apply();
+      const lit = drift && pointed.size ? Math.min(1, (performance.now() - state.pointed.at) / 400) : 1;
+      if (lit < 1) apply();
       hold(box);
       const ratio = window.devicePixelRatio || 1;
       for (const each of [sheet, canvas, scene]) if (each.width !== Math.round(box.width * ratio) || each.height !== Math.round(box.height * ratio)) { each.width = Math.round(box.width * ratio); each.height = Math.round(box.height * ratio); }
@@ -744,7 +729,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
           const [mx, my] = corners(record)[0];
           if (mx < -s * 2 || mx > box.width + s || my < -s * 2 || my > box.height + s * 2) continue;
           const seen = picture(record.chip.cover);
-          if (seen) brush.drawImage(seen.image, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
+          if (seen) brush.drawImage(seen, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
         }
         // The record that plays is out of its shelf: its sleeve stands by the deck, and its place is empty.
         for (const record of room.cells[side]) if (record?.chip.here) { brush.fillStyle = "#120d0b"; brush.fillRect(record.col * T + T * 0.04, record.row * T + T * 0.03, T * 0.92, T * 0.92); }
@@ -806,7 +791,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       const ring = (record, alpha, wide) => { const at = corners(record); pen.beginPath(); at.forEach((p, i) => { if (i) pen.lineTo(p[0], p[1]); else pen.moveTo(p[0], p[1]); }); pen.closePath(); pen.strokeStyle = `rgba(255,255,255,${alpha})`; pen.lineWidth = wide; pen.stroke(); };
       for (const record of records) if (record.chip.here && record.side !== undefined) ring(record, 0.95, 2);
       if (aimed && aimed.side !== undefined) ring(aimed, 0.7, 1.5);
-      for (const record of pointed) ring(record, 0.5 * lit, 1);
+      for (const record of pointed) {
+        const active = state.pointed.active === record.chip.id;
+        ring(record, (active ? 1 : 0.82) * lit, active ? 3.5 : 1.5);
+      }
       // A chosen record comes out of its shelf and turns to face the listener before it opens.
       if (pull) {
         const raw = Math.min(1, (performance.now() - pull.at) / 240); const go = 1 - (1 - raw) ** 3;
@@ -818,7 +806,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         pen.save(); pen.transform(b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]);
         pen.shadowColor = `rgba(0,0,0,${0.5 * go})`; pen.shadowBlur = 24 * go; pen.shadowOffsetY = 10 * go;
         pen.fillStyle = "#1a1512"; pen.fillRect(0, 0, 1, 1); pen.shadowColor = "transparent";
-        if (seen) pen.drawImage(seen.image, 0, 0, 1, 1);
+        if (seen) pen.drawImage(seen, 0, 0, 1, 1);
         pen.restore();
         if (raw >= 1) { const open_ = pull.record.chip.open; pull = null; open_?.(); } else apply();
       }
@@ -828,8 +816,8 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         const set = [];
         for (const title of room.titles) {
           const [x, y0_] = title.side ? P(title.col, 0, top + CROWN) : P(0, L - title.col, top + CROWN); const y = y0_ - 16;
-          if (x < -200 || x > box.width + 200 || y < 0 || y > box.height) continue;
           const wide = pen.measureText(title.text).width + 20;
+          if (x < wide / 2 + 6 || x > box.width - wide / 2 - 6 || y < PAD.top + 48 || y > box.height - 16) continue;
           // A name that would lie on one already set is left out; the larger groups come first.
           if (set.some((other) => Math.abs(other.x - x) < (other.wide + wide) / 2 + 6 && Math.abs(other.y - y) < 26)) continue;
           set.push({ x, y, wide });
@@ -842,12 +830,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     }
     const apply = () => { if (!pending) pending = requestAnimationFrame(draw); };
     redraw = apply;
-    requestAnimationFrame(apply);
     new ResizeObserver(apply).observe(stage);
     // The wheel and the pinch both come closer and move away, round the place under the pointer.
     stage.addEventListener("wheel", (event) => {
       if (!view?.s || !room) return;
       event.preventDefault();
+      travel = beforePicks = null;
       const box = stage.getBoundingClientRect();
       const px = event.clientX - box.left; const py = event.clientY - box.top;
       const s = Math.min(NEAR, Math.max(fit(box), view.s * Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0035))));
@@ -861,6 +849,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!drag || !view) return;
       const dx = event.clientX - drag.x; const dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      travel = beforePicks = null;
       if (!drag.moved) { drag.moved = true; stage.classList.add("dragging"); tag.hidden = true; }
       view.x += dx; view.y += dy; view.moved = true; drag.x = event.clientX; drag.y = event.clientY;
       apply();
@@ -872,7 +861,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       const hit = under(event);
       if (hit) { tag.hidden = true; pull = { record: hit, at: performance.now() }; apply(); }
       // A click on the bare room lets go of what the host pointed at.
-      else if (state.pointed) { state.pointed = null; apply(); }
+      else if (state.pointed) onRelease();
     };
     // The move and the release are heard on the window, so a drag goes on past the room's edge.
     stage.addEventListener("mousedown", (event) => {
@@ -909,7 +898,28 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       tag.hidden = false;
     });
     stage.addEventListener("mouseleave", () => { tag.hidden = true; if (aimed) { aimed = null; apply(); } });
-    return stage;
+    // Keep the canvases, shader and observer through searches, new picks and song changes.
+    return (points, groups) => {
+      const order = new Map(groups.map((group, at) => [group.id, at]));
+      const previous = records;
+      records = points.sort((a, b) => (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) || a.at.x - b.at.x || a.at.y - b.at.y)
+        .flatMap((point) => point.chips.map((chip) => ({ chip, point })));
+      if (previous.length !== records.length || records.some((record, i) => record.chip.cover !== previous[i].chip.cover)) {
+        const wanted = new Set(records.map((record) => record.chip.cover));
+        for (const url of pictures.keys()) if (!wanted.has(url)) pictures.delete(url);
+        boards = null;
+      }
+      room = lay(groups);
+      aimed = null;
+      if (pull) {
+        const hit = records.find((record) => record.point.key === pull.record.point.key && record.chip.id === pull.record.chip.id);
+        pull = hit ? { ...pull, record: hit } : null;
+      }
+      tag.hidden = true;
+      stage.classList.remove("aim");
+      apply();
+      return stage;
+    };
   }
   function shop() {
     const { playlists } = library();
@@ -917,14 +927,24 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const points = [];
     const point = (key, name_, group, chips, open_, extra = {}) => points.push({ key, name: name_, group, chips, open: open_, weight: 0.2, sub: "", room: artistRoom(chips.length), ...extra });
     const behind = new Map();
-    for (const each of albums) { const key = told(each.artist); behind.set(key, [...(behind.get(key) ?? []), each]); }
+    const byName = new Map(artists.map((artist) => [told(artist.name), artist]));
+    for (const each of albums) {
+      const key = told(each.artist);
+      if (!behind.has(key)) behind.set(key, []);
+      behind.get(key).push(each);
+    }
     const most = Math.max(1, ...[...behind.values()].map((held) => held.length));
-    const playing = told(playingNow?.album);
+    // Two different records can share a title. Take only the playing sleeve off the wall.
+    const title = told(playingNow?.album);
+    const candidates = title ? albums.filter((album) => told(album.name) === title) : [];
+    const playing = candidates.length === 1 ? candidates[0]
+      : candidates.find((album) => playingNow.image && coverUrl(album.cover) === playingNow.image)
+        ?? candidates.find((album) => playingNow.artists?.some((artist) => told(artist) === told(album.artist)));
     const known = [];
     for (const held of behind.values()) {
       // An artist the library holds only albums of still gets a point, by the name on its albums.
-      const artist = artists.find((each) => told(each.name) === told(held[0].artist)) ?? { id: `artist:${told(held[0].artist)}`, name: held[0].artist };
-      const chips = held.map((each) => ({ id: each.id, title: each.name, sub: each.artist, cover: coverUrl(each.cover), open: () => open(each.id), here: Boolean(playing) && told(each.name) === playing }));
+      const artist = byName.get(told(held[0].artist)) ?? { id: `artist:${told(held[0].artist)}`, name: held[0].artist };
+      const chips = held.map((each) => ({ id: each.id, title: each.name, sub: each.artist, cover: coverUrl(each.cover), open: () => open(each.id), here: each === playing }));
       known.push({ id: artist.id, albums: held.length });
       point(artist.id, artist.name, null, chips, () => open(artist.id),
         { weight: Math.sqrt(held.length / most), sub: artist.count ? songsLine(artist.count) : "", here: chips.some((chip) => chip.here) });
@@ -961,7 +981,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     }
     for (const { kind, node } of children(null)) if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) typing.push(kind === "folder" ? folderTile(node) : playlistTile(node));
     if (typing.length) { const list = make("div", "tiles map-typing"); reconcile(list, typing); nodes.push(list); }
-    if (points.length) nodes.push(map(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]));
+    if (points.length) {
+      wall ??= map();
+      nodes.push(wall(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]));
+    }
     return nodes;
   }
 
@@ -1018,6 +1041,16 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
 
   return {
     render,
+    highlight(id) {
+      if (!state.pointed || state.pointed.active === id) return;
+      state.pointed.active = id;
+      redraw();
+    },
+    release() {
+      if (beforePicks) view = beforePicks;
+      travel = beforePicks = null;
+      redraw();
+    },
     get location() {
       if (query) return { ref: `search:${query}`, label: `“${query}”` };
       const folder = folderId && actions.folderOf(folderId);
@@ -1035,10 +1068,11 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     get searching() { return document.activeElement === search; },
     // The player's song among a search's results shows its bars, as in a playlist.
     syncPlaying(now) {
-      const before = playingNow?.album;
+      const before = playingNow;
       playingNow = now ?? null;
       for (const row of rows.values()) row.setPlaying(playingNow);
-      if (before !== playingNow?.album && !root.hidden && !query && !folderId) render();
+      if (!root.hidden && !query && !folderId && (before?.album !== playingNow?.album || before?.image !== playingNow?.image ||
+          before?.artists?.join() !== playingNow?.artists?.join())) render();
     },
     setBusy(value) { add.classList.toggle("busy", Boolean(value)); },
   };

@@ -19,6 +19,7 @@ import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImpor
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
+import { createRecordPicks } from "./record-picks.mjs";
 import { createTaste } from "./taste.mjs";
 import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
@@ -90,7 +91,9 @@ const library = createLibrary({ root: $("library"), state, send, t: tr, open: (i
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
-  onLocationChange: () => renderPlaceholder(),
+  onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
+  onRelease: () => dismissRecords(),
+  firstRecord: () => wallPicks.querySelector(".pick-open"),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(),
@@ -172,6 +175,7 @@ function applyLanguage(next) {
   window.moondogApp?.setLanguage?.(locale);
   palette?.refresh();
   renderSessions();
+  renderWallPicks();
   renderConversation({ redraw: true });
   renderInspector();
 }
@@ -270,6 +274,7 @@ $("flip").addEventListener("click", (event) => {
 // A playlist, album or artist opens on the library face, which turns round first when the conversation shows.
 function openPlaylist(id) {
   if (state.shelf?.id === id && state.face === "library" && !state.taste) { shelf.focus(); return; }
+  endLibraryReply();
   if (state.taste) closeTaste({ quiet: true });
   if (state.shelf?.id !== id) {
     state.shelf = { id, playlist: null };
@@ -282,10 +287,16 @@ function openPlaylist(id) {
 // Closing a playlist goes back up to the library's top level, still on the library face.
 function closePlaylist({ focus = true } = {}) {
   if (!state.shelf) return;
+  const { id } = state.shelf;
   state.shelf = null;
+  if (focus) endLibraryReply();
   send({ type: "library-open", id: null });
   renderShelf();
-  if (focus) focusFace();
+  if (focus) {
+    const pick = !wallPicks.hidden && wallPicks.querySelector(`[data-album="${CSS.escape(id)}"] .pick-open`);
+    if (pick) pick.focus();
+    else focusFace();
+  }
 }
 // Capture the location when the listener sends. The name is visible in the message, the id remains
 // exact if two items share a name or the listener browses elsewhere while this message waits.
@@ -324,6 +335,7 @@ function renderShelf() {
   renderPlaceholder();
   shelf.render();
   face.render();
+  renderWallPicks();
   taste.render();
   library.render();
   renderFlip();
@@ -473,7 +485,7 @@ const KINDS = [
   [/^moondog_listening_now$/u, "status"],
   [/^moondog_collection_play$/u, "play"],
   [/^moondog_collection_(?:save|edit|import|export)$/u, "keep"],
-  [/^moondog_collection_list$/u, "shelf"],
+  [/^moondog_(?:collection_list|show_records|design_room)$/u, "shelf"],
   [/^moondog_music_app_control$/u, (args) => ({ pause: "pause", next: "skip", previous: "skip" })[args?.action] ?? "play"],
   [/^moondog_(?:memory_|taste_choice$)/u, "memory"],
   [/^moondog_music_/u, "search"],
@@ -518,10 +530,54 @@ function playedLine(turn) {
 const libraryRequests = new Set();
 let libraryTurn = null;
 const replyLine = $("library-reply");
+const wallPicks = make("div", "record-picks");
+wallPicks.hidden = true;
+replyLine.before(wallPicks);
+const renderRecordPicks = createRecordPicks({ state, send, t: tr, menu, open: openPlaylist,
+  show: (ids) => showRecords(ids, { focus: true }), close: () => { dismissRecords(); input.focus(); } });
+function renderWallPicks() {
+  renderRecordPicks(wallPicks, state.pointed?.records, true);
+  if (state.face !== "library" || state.shelf || state.taste || face.location.ref !== "library") wallPicks.hidden = true;
+}
+function releaseRecords() {
+  if (!state.pointed) return;
+  state.pointed = null;
+  renderWallPicks();
+  face.release();
+}
+function dismissRecords() {
+  if (libraryTurn && libraryTurn === state.pointed?.turn) endLibraryReply();
+  releaseRecords();
+}
+function showRecords(records, { focus = false, turn = null } = {}) {
+  if (!records.length) { releaseRecords(); return; }
+  state.pointed = { records, ids: new Set(records), turn };
+  if (state.shelf) closePlaylist({ focus: false });
+  if (face.location.ref !== "library") face.showLocation("library");
+  flip("library", { focus: false });
+  if (focus) wallPicks.querySelector(".pick-open")?.focus({ preventScroll: true });
+}
+for (const event of ["focusin", "pointerover"]) wallPicks.addEventListener(event, ({ target }) => face.highlight(target.closest("[data-album]")?.dataset.album));
+for (const event of ["focusout", "pointerleave"]) wallPicks.addEventListener(event, () => face.highlight(null));
+wallPicks.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowUp") { event.preventDefault(); face.focusSearch(); return; }
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  dismissRecords();
+  input.focus();
+});
 function clearLibraryReply() {
   libraryRequests.clear();
+  endLibraryReply();
+}
+function endLibraryReply() {
   libraryTurn = null;
   replyLine.hidden = true;
+}
+function watchingLibraryReply(turn) {
+  if (libraryTurn !== turn.id || state.taste) return false;
+  const here = libraryLocation()?.ref;
+  return here && (turn.from === here || (here === "library" && state.pointed?.turn === turn.id));
 }
 replyLine.addEventListener("click", () => void flip("conversation"));
 const actionSteps = new Set(["play", "pause", "skip", "queue", "keep", "make", "previews", "move"]);
@@ -529,12 +585,12 @@ function renderLibraryReply() {
   if (!libraryTurn || state.face !== "library" || state.taste) return;
   const index = state.turns.findIndex((each) => each.id === libraryTurn);
   const turn = state.turns[index];
-  if (!turn) { replyLine.hidden = true; return; }
+  if (!turn || !watchingLibraryReply(turn)) { endLibraryReply(); return; }
   const answer = nodes[index]?.node.parts?.text;
   const words = answer?.textContent.trim() || stepOf(turn) || playedTarget(turn)?.title || "";
   if (replyLine.textContent !== words) replyLine.textContent = words;
   replyLine.hidden = !words;
-  const acted = playedTarget(turn) || turn.activity?.some((call) => call.state === "done" && actionSteps.has(kindOf(call.tool, call.args)));
+  const acted = turn.records?.length || playedTarget(turn) || turn.activity?.some((call) => call.state === "done" && actionSteps.has(kindOf(call.tool, call.args)));
   // A paragraph can sit above the field. An explanation, list, table or answer too wide for
   // this window needs the conversation. Use the actual reply and the space the listener has.
   const needsRoom = turn.text && (answer?.children.length > 1 || answer?.querySelector("ul, ol, table, pre, blockquote, h1, h2, h3, a")
@@ -603,6 +659,11 @@ function drawReply(node, turn, index) {
     patchText(parts.text, parts.memo, turn.text ?? "");
     parts.words = turn.text;
   }
+  if (turn.records?.length && !parts.records) {
+    parts.records = make("div", "record-picks");
+    parts.text.after(parts.records);
+  }
+  if (parts.records) renderRecordPicks(parts.records, turn.records);
   messageTools(node, turn);
   // A reply that failed or stopped offers the one thing to do next.
   const action = turn.offline ? "model" : turn.failed && !turn.local && index === state.turns.length - 1 && previousUser(index) ? "retry" : null;
@@ -2871,13 +2932,28 @@ function receive({ data }) {
     shelf.render();
     face.render();
   }
-  if (data.type === "library-collection") { state.collection = data; face.render(); }
+  if (data.type === "library-collection") {
+    state.collection = data;
+    face.render();
+    renderWallPicks();
+    if (state.turns.some((turn) => turn.records?.length)) renderSoon();
+  }
   if (data.type === "library-map") { state.map = data; face.render(); }
     if (data.type === "library-room") { if (state.room !== undefined) state.roomFrom = { room: state.room, at: performance.now() }; state.room = data.room; face.render(); }
-  // The host points at records on the wall: the library comes forward and the view goes to them.
-  if (data.type === "library-point") {
-    state.pointed = data.ids?.length ? { ids: new Set(data.ids), shown: false } : null;
-    if (state.pointed && state.face !== "library") void flip("library"); else face.render();
+  // The matched albums belong to the answer. Bring the wall forward only if the listener
+  // is still where they asked. The reply can always bring those records back by hand.
+  if (data.type === "library-point" && onScreen(data)) {
+    const turn = data.id && streamingTurn(data.id);
+    if (!data.id) showRecords(data.ids);
+    else if (turn?.streaming) {
+      const watching = state.face === "library" ? watchingLibraryReply(turn) : turn.from === null && !turn.records;
+      turn.records = data.ids;
+      if (watching && !settings.open && !state.taste && !document.activeElement?.matches(".tile-rename, .shelf-rename")) {
+        if (data.ids.length) libraryTurn = turn.id;
+        showRecords(data.ids, { turn: turn.id });
+      }
+      renderSoon();
+    }
   }
   if (data.type === "library-found") face.found(data);
   if (data.type === "library-playlist" && state.shelf?.id === data.id) {
@@ -2979,7 +3055,7 @@ function receive({ data }) {
     renderComposer();
   }
   if (data.type === "ready" || data.type === "session") {
-    if (data.current !== state.current) clearLibraryReply();
+    if (data.current !== state.current) { clearLibraryReply(); releaseRecords(); }
     if (data.current !== composerSession) {
       const earlyText = !composerSession && input.value;
       composerSession = data.current ?? null;
@@ -3002,7 +3078,7 @@ function receive({ data }) {
     state.streaming = null;
     if (data.live) {
       state.turns.push({ role: "user", text: data.live.user, libraryRef: data.live.libraryRef },
-        { role: "assistant", id: data.live.id, text: data.live.text, activity: data.live.activity ?? [], streaming: true });
+        { role: "assistant", id: data.live.id, text: data.live.text, activity: data.live.activity ?? [], records: data.live.records, streaming: true });
       state.streaming = data.live.id;
     }
     renderSessions();
@@ -3045,7 +3121,7 @@ function receive({ data }) {
     state.turns.push({ role: "assistant", text: data.markdown, local: true, source: data.source });
     if (data.source === "import") rest();
     renderConversation();
-    if (data.source === "import" && !conversationShown()) void flip("conversation", { focus: false }).then(keep);
+    if (data.source === "import" && !conversationShown()) flip("conversation", { focus: false });
   }
   if (data.type === "queued" && onScreen(data)) {
     state.queued = data.items ?? [];
@@ -3082,7 +3158,7 @@ function receive({ data }) {
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
       const waited = photos.take(data.session, data.key ?? data.queued);
       state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
-        { role: "assistant", id: data.id, text: "", activity: [], streaming: true });
+        { role: "assistant", id: data.id, text: "", activity: [], from: data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
     } else {
       const turn = streamingTurn(data.id);
       if (turn) {
