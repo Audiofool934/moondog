@@ -493,8 +493,13 @@ function library(data) {
     send({ type: "library-saved", selection: data.selection, playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: already ? 0 : 1, already: already ? 1 : 0 });
   }
   if (data.type === "library-play") {
-    send({ type: "library-played", state: "playing", player: "spotify", playlist: { id: data.playlistId }, playing: 4, left_out_made: 2 });
-    player({ index: 1, fraction: 0.05, playing: true });
+    const playlist = gathered(data.playlistId) ?? LIBRARY.playlists[data.playlistId];
+    const songs = playlist?.entries.filter((entry) => entry.kind === "song") ?? [];
+    const first = songs.find((entry) => entry.id === data.entryId) ?? songs[0];
+    const index = TRACKS.findIndex((track) => track.title === first?.title && track.album === first.album);
+    send({ type: "library-played", state: index < 0 ? "not_found" : "playing", player: "spotify", playlist: { id: data.playlistId },
+      playing: songs.length, left_out_made: (playlist?.entries.length ?? 0) - songs.length });
+    if (index >= 0) player({ index, fraction: 0.05, playing: true });
   }
   sendLibrary();
 }

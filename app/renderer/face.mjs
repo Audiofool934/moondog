@@ -110,7 +110,7 @@ const PRINT_FRAGMENT = `#version 300 es
     ink = vec4(colour * held, here.a * held);
   }`;
 
-export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -150,7 +150,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   search.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && search.value) { event.preventDefault(); event.stopPropagation(); search.value = ""; search.dispatchEvent(new Event("input")); }
     else if (event.key === "Escape" && roomShows() && place.release()) { event.preventDefault(); event.stopPropagation(); }
-    if (event.key === "ArrowDown") { event.preventDefault(); first()?.focus({ preventScroll: true }); }
+    if (event.key === "ArrowDown") { event.preventDefault(); (roomShows() && firstRecord() || first())?.focus({ preventScroll: true }); }
   });
   add.addEventListener("click", async (event) => {
     const chosen = await actions.newMenu(event, { folders: actions.depthOf(folderId) < 4 });
@@ -420,7 +420,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const PULL = 320; const HELD = 400;
     // The print: how much of each dot's tone is held flat, the grain, and how many close covers are kept.
     const FLAT = 0.5; const GRAIN = 0.08; const KEPT = 64;
-    let records = []; let room = null; let laid = ""; let view = null;
+    let records = []; let room = null; let laid = ""; let view = null; let beforePicks = null;
     let pending = 0; let asleep = false; let aimed = null; let travel = null; let pull = null;
     // Whether the keys set the aim, and whether the tag must find its record again after the view moved.
     let keyed = false; let repin = false;
@@ -919,25 +919,24 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!view.s || view.sized?.split(":")[1] !== sized.split(":")[1] || (!view.moved && view.sized !== sized)) { home(box); view.sized = sized; view.moved = false; }
       // What the host points at, as records on these walls. The first time, the view travels to them.
       const pointed = new Set(state.pointed ? records.filter((record) => record.side !== undefined && state.pointed.ids.has(record.chip.id)) : []);
-      if (state.pointed && !state.pointed.shown) {
+      if (pointed.size && !state.pointed.shown) {
+        beforePicks ??= { ...view };
         state.pointed.shown = true; state.pointed.at = performance.now();
-        if (pointed.size) {
-          const at = [...pointed].flatMap((record) => corners(record)).map(([x, y]) => [(x - view.x) / view.s, (y - view.y) / view.s]);
-          const xs = at.map((p) => p[0]); const ys = at.map((p) => p[1]);
-          const across = Math.max(...xs) - Math.min(...xs); const up = Math.max(...ys) - Math.min(...ys);
-          const s = Math.min(84, Math.max(fit(box), Math.min(box.width * 0.62 / across, (box.height - PAD.top - PAD.bottom) * 0.7 / up)));
-          view.moved = true;
-          travel = { from: { ...view }, to: { s, x: box.width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * s, y: (PAD.top + box.height - PAD.bottom) / 2 - (Math.max(...ys) + Math.min(...ys)) / 2 * s }, at: performance.now() };
-        }
+        const at = [...pointed].flatMap((record) => corners(record)).map(([x, y]) => [(x - view.x) / view.s, (y - view.y) / view.s]);
+        const xs = at.map((p) => p[0]); const ys = at.map((p) => p[1]);
+        const across = Math.max(...xs) - Math.min(...xs); const up = Math.max(...ys) - Math.min(...ys);
+        const s = Math.min(84, Math.max(fit(box), Math.min(box.width * 0.62 / across, (box.height - PAD.top - PAD.bottom) * 0.7 / up)));
+        view.moved = true;
+        travel = { from: { ...view }, to: { s, x: box.width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * s, y: (PAD.top + box.height - PAD.bottom) / 2 - (Math.max(...ys) + Math.min(...ys)) / 2 * s }, at: performance.now() };
       }
       if (travel) {
-        const raw = Math.min(1, (performance.now() - travel.at) / 650); const go = raw * raw * (3 - 2 * raw);
+        const raw = reduced() ? 1 : Math.min(1, (performance.now() - travel.at) / 650); const go = raw * raw * (3 - 2 * raw);
         view.s = travel.from.s * (travel.to.s / travel.from.s) ** go;
         view.x = travel.from.x + (travel.to.x - travel.from.x) * go; view.y = travel.from.y + (travel.to.y - travel.from.y) * go;
         if (raw >= 1) travel = null; else apply();
       }
-      const lit = state.pointed ? Math.min(1, (performance.now() - (state.pointed.at ?? 0)) / 400) : 0;
-      if (state.pointed && lit < 1) apply();
+      const lit = pointed.size ? (reduced() ? 1 : Math.min(1, (performance.now() - state.pointed.at) / 400)) : 0;
+      if (pointed.size && lit < 1) apply();
       hold(box);
       // The room stands on a whole pixel, so a slid scene is read pixel for pixel and the screen's dots keep to
       // pixel middles.
@@ -1036,7 +1035,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         pen.strokeStyle = `rgb(${seen.ground.join(" ")} / ${share})`; pen.lineWidth = under; pen.stroke();
         pen.strokeStyle = inkAt(alpha * share); pen.lineWidth = line; pen.stroke();
       };
-      for (const record of pointed) ring(record, 2, 1, 0.6, lit);
+      for (const record of pointed) {
+        if (record.chip.id === state.pointed.active) ring(record, 5, 2.5, 1, lit);
+        else ring(record, 2.5, 1.25, 0.8, lit);
+      }
       for (const record of records) if (record.chip.here && record.side !== undefined) ring(record, 3, 1.25, 0.93);
       // The record the keys hold shows the solid ring of the focus; the one under the pointer a finer line.
       if (aimed && aimed.side !== undefined) { if (keyed) ring(aimed, 4, 2, 0.93); else ring(aimed, 2, 1, 0.8); }
@@ -1152,6 +1154,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
 
     // The wheel and the pinch both come closer and move away, round the place under the pointer.
     const zoom = (px, py, to, box) => {
+      travel = beforePicks = null;
       const s = Math.min(NEAR, Math.max(fit(box), to));
       view.x = px - (px - view.x) * (s / view.s); view.y = py - (py - view.y) * (s / view.s); view.s = s; view.moved = true;
     };
@@ -1170,6 +1173,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!drag || !view) return;
       const dx = event.clientX - drag.x; const dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      travel = beforePicks = null;
       if (!drag.moved) { drag.moved = true; stage.classList.add("dragging"); tag.hidden = true; }
       view.x += dx; view.y += dy; view.moved = true; drag.x = event.clientX; drag.y = event.clientY;
       apply();
@@ -1192,7 +1196,13 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       pull = { record, at: performance.now(), to: carries(record) ? artBox(box.width, seen?.bar) : null, done: 0 };
       apply();
     };
-    const release = () => { if (!state.pointed) return false; state.pointed = null; apply(); return true; };
+    const release = () => { if (!state.pointed) return false; onRelease(); return true; };
+    const restore = () => {
+      if (beforePicks) view = beforePicks;
+      travel = beforePicks = null;
+      repin = true;
+      apply();
+    };
     const drop = (event) => {
       window.removeEventListener("mousemove", haul); window.removeEventListener("mouseup", drop);
       const moved = drag?.moved; drag = null; stage.classList.remove("dragging");
@@ -1288,6 +1298,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       return there?.sign === held?.sign && there ? there : nearest([box.width / 2, box.height / 2]);
     };
     const step = (dx, dy) => {
+      travel = beforePicks = null;
       if (!records.some((record) => record.side !== undefined)) return false;
       const box = stage.getBoundingClientRect();
       let next = null;
@@ -1321,7 +1332,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         zoom(px, py, view.s * (event.key === "-" || event.key === "_" ? 0.8 : 1.25), box);
         repin = true; apply();
       } else if (event.key === "0") {
-        event.preventDefault(); view.s = 0; view.moved = false; repin = true; apply();
+        event.preventDefault(); travel = beforePicks = null; view.s = 0; view.moved = false; repin = true; apply();
       } else if (event.key === "Escape" && release()) { event.preventDefault(); event.stopPropagation(); }
     });
     // When the keys come to the room, the record they will start from shows the ring; its tag waits for an arrow.
@@ -1362,7 +1373,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (on) { clearTimeout(rest); rest = 0; letGo(); unaim(); pull = null; } else apply();
       wake();
     };
-    return { stage, update, sleep, release };
+    return { stage, update, sleep, release, restore, apply };
   }
   // The room, made the first time the face shows it and kept for the life of the face.
   let place = null;
@@ -1380,9 +1391,18 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const points = [];
     const point = (key, name_, group, chips, open_, extra = {}) => points.push({ key, name: name_, group, chips, open: open_, weight: 0.2, sub: "", room: artistRoom(chips.length), ...extra });
     const behind = new Map();
-    for (const each of albums) { const key = told(each.artist); behind.set(key, [...(behind.get(key) ?? []), each]); }
+    for (const each of albums) {
+      const key = told(each.artist);
+      if (!behind.has(key)) behind.set(key, []);
+      behind.get(key).push(each);
+    }
     const most = Math.max(1, ...[...behind.values()].map((held) => held.length));
-    const playing = told(playingNow?.album);
+    // Two different records can share a title. Take only the playing sleeve off the wall.
+    const title = told(playingNow?.album);
+    const candidates = title ? albums.filter((album) => told(album.name) === title) : [];
+    const playing = candidates.length === 1 ? candidates[0]
+      : candidates.find((album) => playingNow.image && coverUrl(album.cover) === playingNow.image)
+        ?? candidates.find((album) => playingNow.artists?.some((artist) => told(artist) === told(album.artist)));
     const known = [];
     // The artists by name, the first of a name as a search through them would find it.
     const named = new Map();
@@ -1390,7 +1410,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     for (const [key, held] of behind) {
       // An artist the library holds only albums of still gets a point, by the name on its albums.
       const artist = named.get(key) ?? { id: `artist:${key}`, name: held[0].artist };
-      const chips = held.map((each) => ({ id: each.id, opens: each.id, title: each.name, sub: each.artist, cover: coverUrl(each.cover), open: () => open(each.id), here: Boolean(playing) && told(each.name) === playing,
+      const chips = held.map((each) => ({ id: each.id, opens: each.id, title: each.name, sub: each.artist, cover: coverUrl(each.cover), open: () => open(each.id), here: each === playing,
         line: { by: each.artist ?? "", counted: each.count ? songsLine(each.count) : "" }, menu: false }));
       known.push({ id: artist.id, albums: held.length });
       point(artist.id, artist.name, null, chips, () => open(artist.id),
@@ -1497,6 +1517,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
 
   return {
     render,
+    highlight(id) {
+      if (!state.pointed || state.pointed.active === id) return;
+      state.pointed.active = id;
+      place?.apply();
+    },
+    release() { place?.restore(); },
     get location() {
       if (query) return { ref: `search:${query}`, label: `“${query}”` };
       const folder = folderId && actions.folderOf(folderId);
@@ -1514,10 +1540,11 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     get searching() { return document.activeElement === search; },
     // The player's song among a search's results shows its bars, as in a playlist.
     syncPlaying(now) {
-      const before = playingNow?.album;
+      const before = playingNow;
       playingNow = now ?? null;
       for (const row of rows.values()) row.setPlaying(playingNow);
-      if (before !== playingNow?.album && !root.hidden && !query && !folderId) render();
+      if (!root.hidden && !query && !folderId && (before?.album !== playingNow?.album || before?.image !== playingNow?.image ||
+          before?.artists?.join() !== playingNow?.artists?.join())) render();
     },
     setBusy(value) { add.classList.toggle("busy", Boolean(value)); },
   };

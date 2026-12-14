@@ -85,3 +85,36 @@ test("a Library message grounds the model in the exact album across an agent res
   assert.deepEqual(pages[0].albums.map((item) => item.artist).sort(), ["Luna Vale", "Mara Hale"]);
   assert.deepEqual(pages[1].artists.map((item) => item.name), ["Mara Hale"]);
 });
+
+test("the host gets exact ordered matches and knows when to name them in the terminal", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  libraryStore.savePlaylist({ name: "After dark", entries: [
+    { kind: "song", title: "The River", artist_credit: "Luna Vale", album: "Evening" },
+    { kind: "song", title: "The Station", artist_credit: "Mara Hale", album: "Evening" },
+  ] });
+  const [first, second] = libraryStore.collection().albums;
+  const ids = [second.id, "album:gone", second.id, first.id];
+  const app = new MoondogApplication({ libraryStore });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const agent = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const results = [];
+  const show = () => fauxAssistantMessage([fauxToolCall("moondog_show_records", { albums: ids })]);
+  const answer = (context) => {
+    results.push(context.messages.findLast((message) => message.role === "toolResult").details);
+    return fauxAssistantMessage([fauxText("Two evening records.")]);
+  };
+  faux.setResponses([show, answer, show, answer]);
+  await agent.prompt("What are the two records called Evening?");
+  const events = [];
+  const off = app.onRecordsPointed((matched) => events.push(matched));
+  await agent.prompt("Show me again.");
+  const shown = [second, first].map(({ name, artist }) => ({ name, artist }));
+  assert.deepEqual(results, [{ window: false, shown, missing: 1 }, { window: true, shown, missing: 1 }]);
+  assert.deepEqual(app.pointAtRecords([]), { window: true, shown: [], missing: 0 });
+  off();
+  assert.equal(app.pointAtRecords(ids).window, false);
+  assert.deepEqual(events, [[second.id, first.id], []]);
+});
