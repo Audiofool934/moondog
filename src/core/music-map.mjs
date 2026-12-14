@@ -10,9 +10,13 @@ export const MUSIC_MAP_VERSION = 1;
 export const UNPLACED_GROUP = "rest";
 const MAX_GROUPS = 12;
 const MAX_NAME = 40;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const SPACING = 1.75;
 
 const hash = (text) => { let h = 2166136261; for (const ch of String(text)) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return h >>> 0; };
 const unit = (text, salt) => (hash(`${salt}:${text}`) % 100000) / 100000;
+// Only use coordinates on which a one-cell step can still make progress.
+const placed = (at) => Number.isSafeInteger(at?.x) && Number.isSafeInteger(at?.y);
 // How much ground an artist needs: its name, and its albums in a block under it.
 export const artistRoom = (albums) => 56 + Math.sqrt(Math.max(1, Number(albums) || 1)) * 21;
 const emptyMap = () => ({ version: MUSIC_MAP_VERSION, drawn_at: null, groups: [], members: {}, joins: [], centres: {}, places: {} });
@@ -89,13 +93,13 @@ function adopt(map, artists, together) {
 // together and groups that overlap step apart. A middle already known is kept as it is.
 function centresOf(map, reach) {
   const centres = { ...map.centres };
-  const fresh = map.groups.filter((group) => !centres[group.id]);
+  const fresh = map.groups.filter((group) => !placed(centres[group.id]));
   if (!fresh.length) return centres;
   const first = !Object.keys(map.centres ?? {}).length;
   const spread = Math.max(...Object.values(reach), 200);
   map.groups.forEach((group, index) => {
-    if (centres[group.id]) return;
-    const turn = index * 2.399963;
+    if (placed(centres[group.id])) return;
+    const turn = index * GOLDEN_ANGLE;
     const far = first && index === 0 ? 0 : spread * 1.5 * Math.sqrt(index + (first ? 0 : Object.keys(map.centres).length));
     centres[group.id] = { x: Math.cos(turn) * far, y: Math.sin(turn) * far * 0.72, fresh: true };
   });
@@ -133,41 +137,66 @@ function centresOf(map, reach) {
  */
 export function placeMusicMap(map, artists, together = null) {
   const adopted = adopt(readMusicMap(map), artists, together);
+  if (artists.every((artist) => placed(adopted.places?.[artist.id]))) return adopted;
   const places = { ...adopted.places };
-  const fresh = artists.filter((artist) => !places[artist.id]);
-  if (!fresh.length) return adopted;
   const rooms = new Map(artists.map((artist) => [artist.id, artistRoom(artist.albums)]));
   const held = new Map(adopted.groups.map((group) => [group.id, []]));
   for (const artist of artists) held.get(adopted.members[artist.id])?.push(artist);
   // A group reaches as far as the ground its artists need together.
   const reach = Object.fromEntries(adopted.groups.map((group) => [group.id,
-    Math.max(160, Math.sqrt(held.get(group.id).reduce((sum, artist) => sum + rooms.get(artist.id) ** 2, 0)) * 1.25)]));
+    Math.max(160, Math.sqrt(held.get(group.id).reduce((sum, artist) => sum + rooms.get(artist.id) ** 2, 0)) * SPACING)]));
   const centres = centresOf(adopted, reach);
-  for (const artist of fresh) {
-    const group = adopted.members[artist.id];
+  // The artists the library holds most of stand nearest their group's middle. Work out each
+  // rank once, including settled artists in the count but leaving their places alone.
+  const put = spatialIndex();
+  for (const { id } of artists) if (placed(places[id])) put(places[id], rooms.get(id), true);
+  for (const [group, members] of held) {
     const centre = centres[group];
-    // The artists the library holds most of stand nearest their group's middle.
-    const rank = held.get(group).slice().sort((a, b) => (b.albums ?? 0) - (a.albums ?? 0) || (a.id < b.id ? -1 : 1)).indexOf(artist);
-    const far = reach[group] * 0.82 * Math.sqrt((rank + unit(artist.id, "far") * 0.6) / Math.max(1, held.get(group).length));
-    const turn = rank * 2.399963 + unit(artist.id, "turn") * 0.8;
-    places[artist.id] = { x: centre.x + Math.cos(turn) * far, y: centre.y + Math.sin(turn) * far * 0.8, fresh: true };
-  }
-  // Artists that land on each other step apart; only the new ones move.
-  const all = artists.map((artist) => ({ at: places[artist.id], room: rooms.get(artist.id) }));
-  for (let pass = 0; pass < 80; pass += 1) {
-    for (let i = 0; i < all.length; i += 1) for (let j = i + 1; j < all.length; j += 1) {
-      const a = all[i]; const b = all[j];
-      if (!a.at.fresh && !b.at.fresh) continue;
-      const dx = ((b.at.x - a.at.x) || 0.5) * 0.72; const dy = (b.at.y - a.at.y) || 0.5;
-      const d = Math.hypot(dx, dy); const need = a.room + b.room;
-      if (d >= need) continue;
-      const push = (need - d) / ((a.at.fresh ? 1 : 0) + (b.at.fresh ? 1 : 0));
-      if (a.at.fresh) { a.at.x -= (dx / d) * push; a.at.y -= (dy / d) * push; }
-      if (b.at.fresh) { b.at.x += (dx / d) * push; b.at.y += (dy / d) * push; }
+    members.sort((a, b) => (b.albums ?? 0) - (a.albums ?? 0) || (a.id < b.id ? -1 : 1));
+    let area = 0;
+    for (const [rank, { id }] of members.entries()) {
+      const radius = rooms.get(id);
+      const far = SPACING * Math.sqrt(area + unit(id, "far") * 0.6 * radius ** 2);
+      area += radius ** 2;
+      if (placed(places[id])) continue;
+      const turn = rank * GOLDEN_ANGLE + unit(id, "turn") * 0.8;
+      const x = centre.x + Math.cos(turn) * far;
+      const y = centre.y + Math.sin(turn) * far * 0.8;
+      // If that space is taken, spiral out from it until the artist fits.
+      for (let step = 0; ; step += 1) {
+        const distance = radius * Math.sqrt(step);
+        const at = { x: Math.round(x + Math.cos(step * GOLDEN_ANGLE) * distance), y: Math.round(y + Math.sin(step * GOLDEN_ANGLE) * distance) };
+        if (put(at, radius)) { places[id] = at; break; }
+      }
     }
   }
-  for (const artist of fresh) places[artist.id] = { x: Math.round(places[artist.id].x), y: Math.round(places[artist.id].y) };
   return { ...adopted, centres, places };
+}
+
+// Index each artist in the cells its disc touches. Even an import of thousands of artists
+// only has to check a handful of neighbours for each new place.
+function spatialIndex() {
+  const bins = new Map();
+  const cell = 2 * artistRoom(1);
+  return ({ x, y }, radius, fixed = false) => {
+    const keys = [];
+    for (let col = Math.floor((x - radius) / cell); col <= Math.floor((x + radius) / cell); col += 1) {
+      for (let row = Math.floor((y - radius) / cell); row <= Math.floor((y + radius) / cell); row += 1) {
+        const key = `${col},${row}`;
+        keys.push(key);
+        if (fixed) continue;
+        for (const other of bins.get(key) ?? []) {
+          if ((other.x - x) ** 2 + (other.y - y) ** 2 < (other.radius + radius) ** 2) return false;
+        }
+      }
+    }
+    const here = { x, y, radius };
+    for (const key of keys) {
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key).push(here);
+    }
+    return true;
+  };
 }
 
 /** A new drawing from the host's answer. Only a drawing the listener asked for replaces one, so every place is set again. */
