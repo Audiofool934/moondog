@@ -73,3 +73,6 @@ dist/
 app/build/
 app/release/
 app/native/build/
+
+# Xcode build output from the mobile client.
+/mobile/build/
