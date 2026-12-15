@@ -533,6 +533,28 @@ test("a successful device transfer reads the device list after Spotify has caugh
   }
 });
 
+test("switching conversations retires Up next picks and discards late answers", async t => {
+  const desk = application("A");
+  const queued = [];
+  desk.queueUpNextProposal = async ref => { queued.push(ref); return { state: "queued" }; };
+  const agent = runtime();
+  const gate = deferred();
+  let calls = 0;
+  agent.proposeNextSongs = async () => ++calls === 1 ? [{ ref: "first" }] : gate.promise;
+  const harness = await openRoom({ application: desk, runtime: agent });
+  t.after(() => harness.stop());
+  const ask = key => harness.post({ type: "up-next-proposals", key, session: "A", where: "spotify", playing: { title: "Canal Glass" } });
+  await ask("initial");
+  const pending = ask("later");
+  await tick();
+  await harness.post({ type: "open", id: "B" });
+  gate.resolve([{ ref: "late" }]);
+  await pending;
+  await harness.post({ type: "up-next-queue", ref: "first" });
+  assert.deepEqual(queued, []);
+  assert.deepEqual(harness.messages.filter(m => m.type === "up-next-proposals").map(m => [m.session, m.key]), [["A", "initial"]]);
+});
+
 test("a confirmed Up next pick refreshes Spotify's queue even when it reports the add one read late", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const current = { uri: "spotify:track:current", name: "Canal Glass", artists: ["Fictional Harbor"], duration_ms: 120_000 };
@@ -1387,4 +1409,46 @@ test("a stalled profile refresh after the write cannot prolong desktop shutdown"
     await committed;
     assert.equal(room.messages.some(message => message.type === "import" && message.stage === "done"), false);
   } finally { refreshed.resolve(); await room.stop(); }
+});
+
+test("record picks stay with their own live and saved answers across simultaneous conversations", async () => {
+  function conversation(id) {
+    const app = application(id);
+    const entries = [];
+    app.onRecordsPointed = (listener) => { app.point = listener; return () => { app.point = null; }; };
+    app.conversationEntries = ({ limit }) => entries.slice(-limit);
+    app.conversationEntryTurns = () => [{ role: "user", text: id }, { role: "assistant", text: "ok" }];
+    return { application: app, runtime: gatedRuntime(), entries, close() {} };
+  }
+  const a = conversation("A"), b = conversation("B");
+  const room = await openRoom({ application: a.application, runtime: a.runtime, services: { openConversation: async () => b } });
+  const latest = (type) => room.messages.findLast((message) => message.type === type);
+  try {
+    const first = room.post({ type: "prompt", session: "A", text: "A" });
+    await tick();
+    await room.post({ type: "open", id: "B" });
+    const second = room.post({ type: "prompt", session: "B", text: "B" });
+    await tick();
+    const id = latest("turn").id;
+    assert.equal(a.application.point(["album:a"]), false);
+    assert.equal(latest("library-point"), undefined);
+    assert.equal(b.application.point(["album:b"]), true);
+    assert.deepEqual(latest("library-point"), { type: "library-point", session: "B", id, ids: ["album:b"] });
+    await room.post({ type: "open", id: "A" });
+    assert.deepEqual(latest("session").live.records, ["album:a"]);
+    a.entries.push({ entry_id: "entry-a" });
+    b.entries.push({ entry_id: "entry-b" });
+    a.runtime.finish();
+    b.runtime.finish();
+    await Promise.all([first, second]);
+    await tick();
+    for (const slot of [b, a]) {
+      assert.equal(slot.application.point, null);
+      const session = slot.application.sessionId;
+      await room.post({ type: "open", id: session });
+      const [user, answer] = latest("session").transcript;
+      assert.equal(user.records, undefined);
+      assert.deepEqual(answer.records, ["album:" + session.toLowerCase()]);
+    }
+  } finally { await room.stop(); }
 });

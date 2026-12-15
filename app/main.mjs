@@ -81,7 +81,7 @@ async function generatedTrack(request) {
   });
 }
 
-// The window's canvas, from app/renderer/style.css.
+// The window's canvas, from app/renderer/tokens.css.
 const background = () => themeLook(appearance).ground ?? (nativeTheme.shouldUseDarkColors ? "#141413" : "#F7F6F2");
 let locale = "en";
 

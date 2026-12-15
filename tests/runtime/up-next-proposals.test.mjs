@@ -59,6 +59,50 @@ test("when Up next runs low on NetEase, the host's picks found there are offered
   assert.deepEqual(await runtime.proposeNextSongs({ playing: { title: "晴天", artists: ["周杰伦"] }, where: "spotify" }), [], "only the chosen service is asked for");
 });
 
+test("Up next takes only completed listening directions from this conversation until cleared or expired", async t => {
+  let now = Date.now();
+  const app = new MoondogApplication({ playbackService: "apple_music", now: () => now,
+    musicCatalog: {}, musicPreviewPlayer: { enqueue() {} } });
+  t.after(() => app.close());
+  const ask = async () => {
+    let context;
+    await app.upNextProposals({ where: "moondog", playing: { title: "Morning" } },
+      { choose: async value => { context = value; return []; } });
+    return context.directions;
+  };
+  const react = (text, patch, status = "completed") => {
+    app.beginConversationEntry(text);
+    app.changeListeningMoment({ source_text: text, ...patch });
+    app.finishConversationEntry({ status, text: "OK" });
+  };
+  const before = { situation: "tonight", likes: ["keep that bass"], avoids: ["too busy"] };
+  assert.equal(await ask(), undefined);
+  assert.equal(app.memorySession, null, "opening Up next alone does not start a conversation");
+  react("For tonight, keep that bass but this is too busy.", before);
+  react("try brass", { likes: ["brass"] }, "aborted");
+  assert.deepEqual(await ask(), before);
+  const session = app.memorySession.session_id;
+  app.startNewSession();
+  assert.equal(await ask(), undefined);
+  app.resumeSession(session);
+  assert.deepEqual(await ask(), before);
+  react("start over", { situation: null, likes: [], avoids: [] });
+  assert.equal(await ask(), undefined);
+  react("keep that bass", { likes: ["keep that bass"] });
+  now += 3 * 60 * 60 * 1000;
+  assert.equal(await ask(), undefined);
+});
+
+test("Up next skips previous offers even when the catalog gives a different spelling", async t => {
+  const app = new MoondogApplication({ playbackService: "apple_music", musicPreviewPlayer: { enqueue() {} },
+    musicCatalog: { findPreview: async ({ artist }) => ({ state: "resolved", track: { title: "Last Light", artist_credit: artist } }) } });
+  t.after(() => app.close());
+  const picks = await app.upNextProposals({ where: "moondog", playing: { title: "Morning" },
+    offered: [{ title: "LAST LIGHT", artists: ["Ferry Band"] }] },
+  { choose: async () => [{ title: "The Last Light", artist: "Ferry Band" }] });
+  assert.deepEqual(picks, []);
+});
+
 test("an offered recording respects a new Avoid and a change of player before the listener clicks", async t => {
   const sent = [];
   const app = new MoondogApplication({ playbackService: "apple_music",

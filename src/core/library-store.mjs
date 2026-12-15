@@ -512,7 +512,7 @@ export class LibraryStore {
    * The library by what it holds rather than how it is filed: the albums and artists its songs come from, and the
    * tracks Moondog made, for the room's library face. Each opens as a playlist of its own (`playlist(id)`), read only.
    */
-  collection() {
+  collection({ sampleAlbums } = {}) {
     const entries = this.#everything();
     const albums = new Map();
     const artists = new Map();
@@ -535,6 +535,8 @@ export class LibraryStore {
         const known = albums.get(key) ?? { id: key, name: entry.album, artist: album.artist, count: 0, cover: null };
         known.count += 1;
         known.cover ??= coverOf(entry);
+        // Give the host a few real titles in the same pass, using the exact grouping the wall opens.
+        if (sampleAlbums?.has(key) && known.count <= 3) (known.saved_songs ??= []).push(entry.title);
         albums.set(key, known);
       }
     }

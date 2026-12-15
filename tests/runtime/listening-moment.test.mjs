@@ -103,6 +103,12 @@ test("Pi keeps a quoted listening moment in its own conversation across clients 
 
   time = start + 30 * 60_000;
   const b = await openClient({ sessionId: session });
+  let proposal;
+  b.faux.setResponses([context => { proposal = context.messages.findLast(message => message.role === "user").content; return say("[]"); }]);
+  await b.runtime.proposeNextSongs({ playing: { title: "Window Signal" }, next: [{ title: "Dusk Note" }], where: "netease" });
+  assert.ok(proposal.includes(`<this_listening>${JSON.stringify(choices)}</this_listening>`));
+  assert.match(proposal, /Dusk Note/u);
+  assert.doesNotMatch(proposal, /queue_action|last_playback_action|Queue a song|cobalt velvet/u);
   const followup = "What is lined up?";
   const resumed = await answer(b, followup, echo);
   assert.deepEqual(resumed.moment, { request: followup, ...choices, last_playback_action: accepted, local_player: null });

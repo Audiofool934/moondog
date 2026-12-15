@@ -1,24 +1,44 @@
-// The sleeve of a track Moondog made: a grid of characters, drawn as an SVG, never an image model.
+// The sleeve of a track Moondog made: a small print, drawn as an SVG, never an image model.
 // It reads only the track's receipt: the seed, what shaped the sound, and how loud the track ran from
 // start to end. So one track always has one cover, and a stream that keeps only its newest audio
 // still draws every cover. The loud band across the middle is the track itself; the field behind it
-// takes its characters and colour from the track's textures, genres and moods.
+// takes its shape from the seed and its colour from the track's textures, genres and moods.
+// The window shows the print: paper, one ink and one tint, held by one 45 degree screen of dots. A terminal
+// shows the same cover as a grid of characters (`lines`), with the track's readout above and below.
 import { open, readFile } from "node:fs/promises";
 import path from "node:path";
 
 // How many loudness readings a receipt keeps, from the start of the track to its end.
 export const LOUDNESS_POINTS = 64;
-// The grid: 40 columns by 24 rows on a 600-point square, so a cell is about as tall as a monospace glyph.
+// The terminal's grid: 40 columns by 24 rows.
 const COLUMNS = 40;
 const ROWS = 24;
-const SIZE = 600;
-const MARGIN = 30;
-const CELL_W = (SIZE - 2 * MARGIN) / COLUMNS;
-const CELL_H = (SIZE - 2 * MARGIN) / ROWS;
 // The rows the art fills; the rows above and below carry the readout.
 const ART_TOP = 2;
 const ART_ROWS = 19;
-export const COVER_VERSION = 1;
+// The print: a 600-point square sheet.
+const SIZE = 600;
+// Its screen: dots on one 45 degree lattice, two to a square cell of this side. Three dot sizes carry three tones,
+// and under each tone a share of its colour lies flat, as the window's own screen holds a share of every tone flat.
+// The band's dots are the largest and stand in full colour, so at a size where the lattice falls between pixels
+// they would beat into a plaid; a larger flat share under them keeps the band even and the dots as its tooth.
+const CELL = 7;
+const DOTS = { fine: 0.8, field: 1.5, band: 2, grain: 0.5 };
+const FLAT = { sheet: 0.34, field: 0.34, band: 0.6 };
+// A sleeve is shown from 600 points down to 16, where a cell is smaller than a pixel. A pattern tile of one cell is
+// then painted from a picture one pixel wide, and it beats against the pixels as blotches. A tile of this many cells
+// each way keeps the screen even at every size.
+const TILE_CELLS = 4;
+// How strongly each tone prints: the fine screen over the whole sheet, the field, and the loud band.
+const STRENGTH = { sheet: 0.3, field: 0.36, band: 1 };
+// The band's half height as a share of the sheet: the quietest stretch, what the loudest adds, and how much of
+// the sheet's height the whole band may take against the terminal's band.
+const BAND = { least: 0.06, most: 0.36, reach: 0.62 };
+// The print's rings are this much wider than the terminal's, so a small sleeve holds a few calm rings.
+const RING_WIDTH = 2;
+// A shape is cut as a stencil is: its edge is this many points wide, enough to be smooth, and never a soft fade.
+const EDGE = 1.2;
+export const COVER_VERSION = 2;
 
 // ── Loudness ──────────────────────────────────────────────────────────────────────────────────
 
@@ -156,7 +176,7 @@ function backgroundField(next) {
   const center = { x: 0.15 + next() * 0.7, y: 0.15 + next() * 0.7 };
   const ringFrequency = 9 + next() * 10;
   const total = waves.reduce((sum, wave) => sum + wave.weight, 0);
-  return (x, y) => {
+  const field = (x, y) => {
     let value = 0;
     for (const wave of waves) {
       const along = x * Math.cos(wave.angle) + y * Math.sin(wave.angle);
@@ -169,6 +189,9 @@ function backgroundField(next) {
     }
     return (value + 1) / 2;
   };
+  // What the print needs to draw the same field as smooth shapes.
+  field.shape = { kind, waves, center, ringFrequency };
+  return field;
 }
 
 // Readings spread over `columns`, so 64 kept readings fit the grid's 40 columns.
@@ -228,14 +251,93 @@ function readout(receipt) {
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-const escape = (text) => text.replace(/[&<>"]/gu, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]);
-const x = (column) => (MARGIN + (column + 0.5) * CELL_W).toFixed(1);
-const y = (row) => (MARGIN + (row + 0.78) * CELL_H).toFixed(1);
+const short = (value) => String(Math.round(value * 10) / 10);
+// A wave as a gradient that runs from a crest to the next trough and back, on and on. The crest's half prints and the
+// trough's half does not, with a cut edge between them: `span` is the way from crest to trough, in points.
+function stops(span) {
+  const edge = Math.min(0.2, EDGE / 2 / span);
+  return [[0, 1], [0.5 - edge, 1], [0.5 + edge, 0], [1, 0]]
+    .map(([at, level]) => `<stop offset="${Number(at.toFixed(4))}" stop-color="#fff" stop-opacity="${level}"/>`).join("");
+}
+function waveGradient(id, wave) {
+  const [across, down] = [Math.cos(wave.angle), Math.sin(wave.angle)];
+  const crest = (0.5 - wave.phase / Math.PI) / wave.frequency * SIZE;
+  const half = SIZE / wave.frequency;
+  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1="${short(crest * across)}" y1="${short(crest * down)}"`
+    + ` x2="${short((crest + half) * across)}" y2="${short((crest + half) * down)}">${stops(half)}</linearGradient>`;
+}
+function ringGradient(id, { center, ringFrequency }) {
+  const half = SIZE / ringFrequency * RING_WIDTH;
+  return `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" spreadMethod="reflect" cx="${short(center.x * SIZE)}" cy="${short(center.y * SIZE)}"`
+    + ` r="${short(half)}">${stops(half)}</radialGradient>`;
+}
+// The loudness band as one smooth closed shape, mirrored about the middle of the sheet.
+function bandPath(band, jitter) {
+  const halves = band.map((value, column) => (BAND.least + value * BAND.most * jitter[column]) * SIZE * BAND.reach);
+  const edge = (side) => {
+    const points = halves.map((half, column) => [(column / (halves.length - 1)) * SIZE, SIZE / 2 + side * half]);
+    if (side > 0) points.reverse();
+    // Through the middle of each pair of readings, bent at the reading between them.
+    let path = `${short(points[0][0])} ${short(points[0][1])}`;
+    for (let at = 1; at < points.length - 1; at += 1) {
+      const [x, y] = points[at];
+      const [nx, ny] = points[at + 1];
+      path += ` Q${short(x)} ${short(y)} ${short((x + nx) / 2)} ${short((y + ny) / 2)}`;
+    }
+    const [lx, ly] = points.at(-1);
+    return `${path} L${short(lx)} ${short(ly)}`;
+  };
+  return `M${edge(-1)} L${edge(1)}Z`;
+}
+// One tone's dots as a pattern: every cell of the tile holds a dot at each of `sites`.
+function screen(id, radius, fill, sites = [[CELL / 4, CELL / 4], [CELL * 3 / 4, CELL * 3 / 4]]) {
+  const side = CELL * TILE_CELLS;
+  let dots = "";
+  for (let row = 0; row < TILE_CELLS; row += 1) {
+    for (let column = 0; column < TILE_CELLS; column += 1) {
+      for (const [x, y] of sites) dots += `<circle cx="${x + column * CELL}" cy="${y + row * CELL}" r="${radius}"/>`;
+    }
+  }
+  return `<pattern id="${id}" width="${side}" height="${side}" patternUnits="userSpaceOnUse"><g fill="${fill}">${dots}</g></pattern>`;
+}
+
+// The cover as a print of flat shapes: the sheet, the field's stripes or rings, and the band. Every dot of every tone
+// stands on one lattice, so a larger dot covers the smaller one under it and the sheet never shows two screens at once.
+function print({ hue, light, shape, band, jitter, grain }) {
+  const paper = light ? hsl(hue, 22, 90) : hsl(hue, 18, 12);
+  const ink = light ? hsl(hue, 30, 22) : hsl(hue, 24, 82);
+  const tint = hsl(hue, 38, 52);
+  const sheet = `width="${SIZE}" height="${SIZE}"`;
+  const mask = (id, shapes) => `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" ${sheet}>${shapes}</mask>`;
+  const loud = band ? bandPath(band, jitter) : null;
+  // The field: the seed's slowest wave as stripes, or its rings. The band is cut out of it, so the band prints on
+  // bare paper and the two never show through each other.
+  const slowest = shape.waves.reduce((first, wave) => (wave.frequency < first.frequency ? wave : first));
+  const defs = [
+    screen("fine", DOTS.fine, ink), screen("mid", DOTS.field, ink),
+    shape.kind === "rings" ? ringGradient("lay", shape) : waveGradient("lay", slowest),
+    mask("field", `<rect ${sheet} fill="url(#lay)"/>${loud ? `<path d="${loud}"/>` : ""}`),
+  ];
+  // Each tone is its dots and, under them, its flat share.
+  const tone = (pattern, colour, strength, flat, cut) => `<g opacity="${strength}"${cut ? ` mask="url(#${cut})"` : ""}>`
+    + `<rect ${sheet} fill="${colour}" opacity="${flat}"/><rect ${sheet} fill="url(#${pattern})"/></g>`;
+  const layers = [`<rect ${sheet} fill="${paper}"/>`, tone("fine", ink, STRENGTH.sheet, FLAT.sheet), tone("mid", ink, STRENGTH.field, FLAT.field, "field")];
+  if (loud) {
+    defs.push(screen("loud", DOTS.band, tint), mask("band", `<path d="${loud}" fill="#fff"/>`));
+    layers.push(tone("loud", tint, STRENGTH.band, FLAT.band, "band"));
+  }
+  if (grain) {
+    // Dust between the screen's dots.
+    defs.push(screen("dust", DOTS.grain, ink, [[CELL * 3 / 4, CELL / 4]]));
+    layers.push(`<rect ${sheet} fill="url(#dust)" opacity="0.25"/>`);
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><defs>${defs.join("")}</defs>${layers.join("")}</svg>`;
+}
 
 /**
- * The cover of one made track: { svg, lines, look }. `lines` is the same grid as plain text, for a
- * terminal; `look` names the ramp, field and hue it chose. `loudness` overrides the receipt's own
- * readings, for a track made before receipts kept them.
+ * The cover of one made track: { svg, lines, look }. `svg` is the print; `lines` is the same cover as a
+ * grid of characters with its readout, for a terminal; `look` names the ramp, field and hue it chose.
+ * `loudness` overrides the receipt's own readings, for a track made before receipts kept them.
  */
 export function drawCover(receipt, { loudness } = {}) {
   const seed = (Number.isInteger(receipt?.generator?.seed) ? receipt.generator.seed : 0) ^ hash(receipt?.generated_track_id ?? receipt?.title ?? "");
@@ -246,16 +348,13 @@ export function drawCover(receipt, { loudness } = {}) {
   const tint = bestMatch(HUES, words);
   const hue = (tint?.hue ?? Math.floor(next() * 360)) + (next() - 0.5) * 24;
   const light = tint?.light === true;
-  const colours = light
-    ? { paper: hsl(hue, 34, 90), dim: hsl(hue, 16, 64), ink: hsl(hue, 24, 32), accent: hsl(hue, 70, 40) }
-    : { paper: hsl(hue, 26, 9), dim: hsl(hue, 16, 34), ink: hsl(hue, 18, 64), accent: hsl(hue, 72, 68) };
   const field = backgroundField(next);
   const band = stretch(resample(loudness ?? receipt?.audio?.loudness, COLUMNS));
   // A little unevenness per column, so the band reads as a waveform rather than a block.
   const jitter = Array.from({ length: COLUMNS }, () => 0.86 + next() * 0.28);
 
-  // Each cell holds a glyph and its tone: 0 dim, 1 ink, 2 accent.
-  const grid = Array.from({ length: ROWS }, () => Array.from({ length: COLUMNS }, () => ({ glyph: " ", tone: 1 })));
+  // The terminal's grid, a glyph to a cell.
+  const grid = Array.from({ length: ROWS }, () => Array.from({ length: COLUMNS }, () => " "));
   for (let row = 0; row < ART_ROWS; row += 1) {
     for (let column = 0; column < COLUMNS; column += 1) {
       const fx = column / (COLUMNS - 1);
@@ -263,47 +362,32 @@ export function drawCover(receipt, { loudness } = {}) {
       const behind = field(fx, fy);
       // With a band, the field stays low so the band reads first; without one, the field is the cover.
       let value = band ? Math.max(0, behind - 0.35) * 0.75 : Math.max(0, behind - 0.2) * 1.1;
-      let tone = band ? 0 : behind > 0.82 ? 2 : behind > 0.55 ? 1 : 0;
       if (band) {
         // The band is the track: tall where it is loud, mirrored about the middle row as a waveform is.
-        const half = 0.06 + band[column] * 0.36 * jitter[column];
+        const half = BAND.least + band[column] * BAND.most * jitter[column];
         const distance = Math.abs(fy - 0.5);
-        if (distance <= half) {
-          const depth = (1 - distance / half) ** 0.8;
-          value = Math.max(value, Math.min(1, 0.38 + 0.62 * depth + (behind - 0.5) * 0.4));
-          tone = distance <= half * 0.4 ? 2 : 1;
-        }
+        if (distance <= half) value = Math.max(value, Math.min(1, 0.38 + 0.62 * (1 - distance / half) ** 0.8 + (behind - 0.5) * 0.4));
       }
-      const index = Math.min(glyphs.length - 1, Math.floor(value * glyphs.length));
-      grid[ART_TOP + row][column] = { glyph: glyphs[index], tone };
+      grid[ART_TOP + row][column] = glyphs[Math.min(glyphs.length - 1, Math.floor(value * glyphs.length))];
     }
   }
-  const write = (row, text, column, tone) => {
+  const write = (row, text, column) => {
     let at = column;
     for (const character of text) {
       if (at >= COLUMNS) break;
-      grid[row][at] = { glyph: character, tone };
+      grid[row][at] = character;
       at += wide(character) ? 2 : 1;
-      if (wide(character) && at - 1 < COLUMNS) grid[row][at - 1] = { glyph: "", tone };
+      if (wide(character) && at - 1 < COLUMNS) grid[row][at - 1] = "";
     }
   };
   const info = readout(receipt);
-  write(0, info.left, 0, 1);
-  write(0, info.right, COLUMNS - cellsOf(info.right), 2);
-  write(ROWS - 2, info.terms, 0, 1);
-  write(ROWS - 1, info.facts, 0, 0);
+  write(0, info.left, 0);
+  write(0, info.right, COLUMNS - cellsOf(info.right));
+  write(ROWS - 2, info.terms, 0);
+  write(ROWS - 1, info.facts, 0);
 
-  // One text element per row and tone, each glyph at its own cell, so any monospace font keeps the grid.
-  const tones = [colours.dim, colours.ink, colours.accent];
-  const rows = grid.map((cells, row) => tones.map((fill, tone) => {
-    const placed = cells.map((cell, column) => ({ ...cell, column })).filter((cell) => cell.tone === tone && cell.glyph && cell.glyph !== " ");
-    if (!placed.length) return "";
-    return `<text y="${y(row)}" x="${placed.map((cell) => x(cell.column)).join(" ")}" fill="${fill}">${escape(placed.map((cell) => cell.glyph).join(""))}</text>`;
-  }).join("")).join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">`
-    + `<rect width="${SIZE}" height="${SIZE}" fill="${colours.paper}"/>`
-    + `<g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="19" font-weight="500" text-anchor="middle">${rows}</g></svg>`;
-  const lines = grid.map((cells) => cells.map((cell) => cell.glyph).join("").replace(/\s+$/u, ""));
+  const svg = print({ hue, light, shape: field.shape, band, jitter, grain: ramp?.name === "grain" });
+  const lines = grid.map((cells) => cells.join("").replace(/\s+$/u, ""));
   return { svg, lines, look: { ramp: ramp?.name ?? "plain", hue: Math.round(((hue % 360) + 360) % 360), light, banded: Boolean(band), version: COVER_VERSION } };
 }
 

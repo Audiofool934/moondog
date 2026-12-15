@@ -9,11 +9,108 @@ import { matchLibraryNames } from "../../src/core/library-names.mjs";
 import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
 import { artistRoom, placeMusicMap } from "../../src/core/music-map.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
+import { castUnder, GLSL_SCREEN, look, onLook, reduced, tile as screenTile } from "./halftone.mjs";
+import { artBox, land } from "./shelf.mjs";
 import { icon, make, name } from "./ui.mjs";
 
 const SEARCH_WAIT_MS = 140;
 
-export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onExport = () => {}, onReadLink = () => {} }) {
+// The room's print (map() below). The scene is painted flat on a 2D canvas, with a margin round the glass; this
+// program reads it as a texture and prints it: the colour at each place, held by the window's own 45 degree screen.
+// Places are in CSS px on the glass. No name here may hold two underscores in a row.
+const PRINT_UNIFORMS = ["room", "ratio", "view", "shift", "size", "pitch", "tile", "print", "dark", "shape", "time", "flat", "mute", "grain", "air", "scatter", "fade"];
+const PRINT_VERTEX = "#version 300 es\nin vec2 at;void main(){gl_Position=vec4(at,0.,1.);}";
+const PRINT_FRAGMENT = `#version 300 es
+  precision highp float;
+  // uRoom: the sheet in its own pixels, uRatio of them to a CSS px. uView: the room's corner on the glass, on a whole
+  // pixel. uSize: the scene texture in pixels; uShift: what is added to a sheet pixel to find its scene pixel (the
+  // margin, less how far the room was slid since the scene was painted).
+  uniform vec2 uRoom; uniform float uRatio; uniform vec2 uView; uniform vec2 uShift; uniform vec2 uSize;
+  // uPitch: the space between dots. uTile: the screen's tile, the measure of the loose squares. uPrint: 1 far away, 0
+  // close up, where a cover is itself. uShape: the room's scale, wall length, height and floor point, in the units
+  // the edge was tuned in.
+  uniform float uPitch; uniform float uTile; uniform float uPrint; uniform float uDark; uniform vec4 uShape; uniform float uTime;
+  // uFlat: the share of each tone held flat. uMute: how much colour goes to grey. uAir: the room's dim air, its
+  // colour and strength. uScatter: the loose squares' alpha and reach. uFade: where the room goes at the top (from,
+  // to) and at the bottom (from, to).
+  uniform float uFlat; uniform float uMute; uniform float uGrain; uniform vec4 uAir; uniform vec2 uScatter; uniform vec4 uFade;
+  uniform sampler2D uScene;
+  out vec4 ink;
+  const vec3 LIGHT = vec3(0.299, 0.587, 0.114);
+  ${GLSL_SCREEN}
+  float chance(vec2 seed) { return fract(sin(dot(seed, vec2(127.1, 311.7))) * 43758.5453); }
+  float wave(float x) { float i = floor(x); float f = fract(x); f = f * f * (3. - 2. * f); return mix(chance(vec2(i, 1.)), chance(vec2(i + 1., 1.)), f); }
+  vec4 sceneAt(vec2 place) { return texture(uScene, (place * uRatio + uShift) / uSize); }
+  void main() {
+    vec2 p = vec2(gl_FragCoord.x, uRoom.y - gl_FragCoord.y) / uRatio;
+    // The screen starts at the room's corner, on a pixel's middle: it travels with the room and its dots stand on
+    // whole pixels at rest.
+    vec2 origin = uView + 0.5 / uRatio;
+    // The room has no clean edge. Along the tops and the ends of the walls and the front of the floor it breaks
+    // into small squares: they thin out inside the edge, and past it they drift away in lines of their own
+    // length and fade, each carrying the colour of the edge it left. The lines move slowly, like falling code.
+    // A square is one, two or three of the screen's tiles, counted from the screen's own start a quarter tile in,
+    // so every square holds whole dots.
+    float s = uShape.x; float L = uShape.y; float size = uTile * clamp(floor(s * 0.2 / uTile + 0.5), 1., 3.);
+    vec2 corner = origin + uTile * 0.25;
+    vec2 block = floor((p - corner) / size); vec2 mid = corner + (block + 0.5) * size;
+    // Under the bar and above the composer the room goes in squares too: fewer of them are kept, and those are
+    // fainter, the nearer the window's edge. These squares are never more than two tiles, so close up, where the
+    // loose squares are larger, the room still ends in a fine edge.
+    float fine = min(size, uTile * 2.);
+    vec2 cell = floor((p - corner) / fine); float cellY = corner.y + (cell.y + 0.5) * fine;
+    float through = smoothstep(uFade.x, uFade.y, cellY) * (1. - smoothstep(uFade.z, uFade.w, cellY));
+    if (chance(cell + 71.) >= through) { ink = vec4(0.); return; }
+    // The floor's front is not the square's corner: it runs from the wall ends to a soft point, as far out as
+    // the room's things need.
+    vec2 d = (mid - uView) / s; float wide = abs(d.x); float w = min(wide, L);
+    // The front is no clean line: it wanders in and out along its way.
+    float front = L * 0.5 + (uShape.w - L * 0.5) * (1. - pow(w / L, 1.6))
+      + (wave(d.x * 0.22 + 7.) - 0.5) * 2.6 + (wave(d.x * 0.7 + 31.) - 0.5) * 1.3 + (wave(d.x * 2.1) - 0.5) * 0.5;
+    // Toward the wall ends the floor itself stops, in a straight line. The front keeps inside it there, by its
+    // own uneven measure, so that line never shows.
+    front = min(front, L - w * 0.5 - 0.5 - 1.6 * wave(d.x * 0.9 + 53.) - 0.7 * wave(d.x * 2.7 + 11.));
+    float out_ = (w * 0.5 - uShape.z) - d.y; int edge = 0;
+    if (d.y - front > out_) { out_ = d.y - front; edge = 1; }
+    if (wide - L > out_) { out_ = wide - L; edge = 2; }
+    float line = edge == 2 ? block.y : block.x;
+    float column = chance(vec2(line, 3. + float(edge) * 4.));
+    float breath = 0.78 + 0.22 * sin(uTime * (0.2 + column * 0.35) + column * 40.);
+    float reach = (edge == 0 ? 1.4 + 9. * column * column : edge == 1 ? 1.6 + 9. * column * column : 1. + 6. * column * column) * breath * uScatter.y;
+    float bite = edge == 0 ? 0.2 + 0.8 * column : edge == 1 ? 0.4 + 1.8 * chance(vec2(line, 11.)) : 0.2 + 1.1 * column;
+    float gone = floor(uTime * (0.5 + 1.5 * chance(vec2(line, 17.))));
+    vec2 moving = edge == 2 ? vec2(block.x - sign(d.x) * gone, block.y) : vec2(block.x, block.y + (edge == 0 ? gone : -gone));
+    float pick = chance(moving); float faint = through; bool loose = false; vec2 at = p;
+    if (out_ > 0.) {
+      float left = 1. - out_ / reach;
+      if (left <= 0. || pick > pow(left, 1.4) * 0.94) { ink = vec4(0.); return; }
+      // The colour comes from just inside the edge this square left.
+      float inset = (0.15 + 0.7 * chance(moving + 5.)) * s;
+      if (edge == 0) at = vec2(mid.x, uView.y + (w * 0.5 - uShape.z) * s + inset);
+      else if (edge == 1) at = vec2(mid.x, uView.y + front * s - inset);
+      else at = vec2(uView.x + sign(d.x) * (L * s - inset), mid.y);
+      faint *= left * uScatter.x; loose = true;
+    } else if (-out_ < bite && pick > 0.25 + 0.75 * (-out_ / bite)) { ink = vec4(0.); return; }
+    vec4 raw = sceneAt(at);
+    vec4 here = raw * faint;
+    if (here.a < 0.004) { ink = vec4(0.); return; }
+    // Newsprint is a texture: the colour is read at this very place, and a fine screen at 45 degrees only
+    // decides how much ink the paper holds there.
+    mat2 turn = mat2(0.7071, -0.7071, 0.7071, 0.7071);
+    vec2 middle = (transpose(turn) * (floor(turn * ((p - origin) / uPitch)) + 0.5)) * uPitch + origin;
+    // A square that left the room has nothing under it; it prints with its own colour.
+    vec4 under = loose ? raw : sceneAt(middle);
+    float light = smoothstep(0.03, 0.8, dot(under.rgb / max(under.a, 0.001), LIGHT));
+    // No tone is too pale to print: the palest things hold an even fine screen, not a ragged one.
+    float tone = max(uDark > 0.5 ? light : 1. - light, 0.1);
+    float held = mix(1., htHeld(p - origin, uPitch, tone, uFlat), uPrint);
+    float grain = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 colour = here.rgb * mix(vec3(1.), uAir.rgb, uAir.a);
+    colour = mix(colour, vec3(dot(colour, LIGHT)), uMute) * (1. + (grain - 0.5) * uGrain * uPrint);
+    ink = vec4(colour * held, here.a * held);
+  }`;
+
+export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -52,7 +149,8 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   });
   search.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && search.value) { event.preventDefault(); event.stopPropagation(); search.value = ""; search.dispatchEvent(new Event("input")); }
-    if (event.key === "ArrowDown") { event.preventDefault(); first()?.focus(); }
+    else if (event.key === "Escape" && roomShows() && place.release()) { event.preventDefault(); event.stopPropagation(); }
+    if (event.key === "ArrowDown") { event.preventDefault(); (roomShows() && firstRecord() || first())?.focus({ preventScroll: true }); }
   });
   add.addEventListener("click", async (event) => {
     const chosen = await actions.newMenu(event, { folders: actions.depthOf(folderId) < 4 });
@@ -64,7 +162,9 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   scroller.addEventListener("scroll", () => { if (shown) scrolled = scroller.scrollTop; }, { passive: true });
 
   const collection = () => state.collection ?? { songs: 0, albums: [], artists: [], made: { count: 0 } };
-  const first = () => sections.querySelector(".tile-open, .shelf-open");
+  // Whether the room is what the face shows now, and the first thing the keys reach under the search field.
+  const roomShows = () => Boolean(place?.stage.isConnected) && root.classList.contains("mapped");
+  const first = () => sections.querySelector("button.tile-open, .shelf-open") ?? (roomShows() ? place.stage : null);
   const songsLine = (count) => (count === 1 ? t()("oneEntry") : t()("entries", { count }));
 
   function startNew(kind, parentId) {
@@ -289,56 +389,56 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   // in the order of the groups the host drew (state.map, src/core/music-map.mjs), and the floor holds a scene the
   // host designed (state.room, src/core/listening-room.mjs). The wheel or a pinch comes closer and moves away
   // round the pointer, a drag moves the room, and it opens where the listener left it. The listener's own
-  // playlists stand first on the wall. The keyboard does not reach the records yet; search and the folders do.
-  const pictures = new Map();
-  let view = null;
-  let redraw = () => {};
-  const hash = (text) => { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return h >>> 0; };
+  // playlists stand first on the wall. The arrow keys walk the shelves, Return opens a record, + and - come closer
+  // and move away, and 0 goes back to the opening view.
   const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
-  // A cover as a 48 by 48 grid of colours, read once; until it is read, and when it may not be read, the
-  // sleeve is drawn in the ink.
-  function picture(url) {
-    if (!url) return null;
-    if (pictures.has(url)) return pictures.get(url);
-    pictures.set(url, null);
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.onload = () => {
-      try {
-        const size = 48; const pad = document.createElement("canvas"); pad.width = pad.height = size;
-        const pen = pad.getContext("2d", { willReadFrequently: true });
-        pen.drawImage(image, 0, 0, size, size);
-        const data = pen.getImageData(0, 0, size, size).data;
-        const mean = [0, 0, 0];
-        for (let at = 0; at < data.length; at += 4) { mean[0] += data[at]; mean[1] += data[at + 1]; mean[2] += data[at + 2]; }
-        pictures.set(url, { image, pad, size, data, mean: mean.map((sum) => Math.round(sum / (size * size))), cut: null });
-        redraw();
-      } catch { /* a cover the page may not read stays in the ink */ }
-    };
-    image.src = url;
-    return null;
-  }
   // The Library as a listening room, cut away and seen from above one corner. Two walls of shelves hold every
   // record face out, in the host's order; the floor has the deck, a chair, a lamp. The room grows with the
   // library. The whole scene is drawn flat, then printed: a fine newspaper screen over it that lets go as the
   // listener comes close, so a sleeve up close is the cover itself.
-  // The room that stands until somebody designs another: a deck on a low cabinet, a chair turned to it, a lamp.
-  function map(points, groups) {
+  // The room is built once for the face: one stage, one print, one observer and one ticker. update() hands it the
+  // library as it is now, and sleep() stops its work while the face shows something else.
+  function map() {
     const stage = make("div", "map");
     const sheet = document.createElement("canvas"); sheet.className = "map-cells";
     const canvas = document.createElement("canvas"); canvas.className = "map-cells";
-    const tag = make("p", "map-tag");
-    stage.append(sheet, canvas, tag);
+    const tag = make("p", "map-tag"); tag.hidden = true;
+    // The keys reach the room: it takes the focus, and a line nobody sees says which record the keys aim at.
+    const said = make("p", "map-said"); said.id = "map-said"; said.setAttribute("aria-live", "polite");
+    sheet.setAttribute("aria-hidden", "true"); canvas.setAttribute("aria-hidden", "true");
+    stage.tabIndex = 0; stage.setAttribute("role", "application"); stage.setAttribute("aria-describedby", said.id);
+    stage.append(sheet, canvas, tag, said);
     const pen = canvas.getContext("2d");
     const scene = document.createElement("canvas"); const brush = scene.getContext("2d");
-    const veil = document.createElement("canvas"); const veilPen = veil.getContext("2d"); const veil2 = document.createElement("canvas");
-    const order = new Map(groups.map((group, at) => [group.id, at]));
-    const records = points.slice().sort((a, b) => (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) || a.at.x - b.at.x || a.at.y - b.at.y)
-      .flatMap((point) => point.chips.map((chip) => ({ chip, point })));
     const BASE = 1; const CROWN = 0.45; const NEAR = 320; const FLOOR = 0.5; const NOOK = 0.8; const PAD = { top: 64, bottom: 84 };
-    let room = null; let pending = 0; let aimed = null; let travel = null; let pull = null;
+    // The scene is painted this far past the glass on every side, so a drag only slides it. It is painted again when
+    // the slide passes SLIP, REST ms after a drag came to rest, and LINGER ms after a zoom did: a wheel's notches
+    // come slower than a drag's moves, and the covers of a view are read only once it is the view that stays.
+    const MARGIN = 128; const SLIP = 96; const REST = 80; const LINGER = 240;
+    // A record pulled off the wall takes this long to reach the opened view's sleeve, and stands there until the
+    // view has taken its place.
+    const PULL = 320; const HELD = 400;
+    // The print: how much of each dot's tone is held flat, the grain, and how many close covers are kept.
+    const FLAT = 0.5; const GRAIN = 0.08; const KEPT = 64;
+    let records = []; let room = null; let laid = ""; let view = null; let beforePicks = null;
+    let pending = 0; let asleep = false; let aimed = null; let travel = null; let pull = null;
+    // Whether the keys set the aim, and whether the tag must find its record again after the view moved.
+    let keyed = false; let repin = false;
+    // Where the search field and the + lie on the glass, measured again when the room changes its size.
+    let kept = null;
+    // What the scene canvas holds: the view it was painted at, and what it showed. Null until the first paint.
+    let painted = null;
+    // What must be painted again: the scene, and with it the room's still parts (floor, walls, things).
+    const stale = { scene: true, still: true };
+    let settle = false; let rest = 0; let frame = 0;
+    // The look, read when it changes and not on every frame.
+    let seen = null;
+    const read = () => {
+      const style = getComputedStyle(document.documentElement);
+      return { ...look(), type: style.getPropertyValue("--sans").trim() || "-apple-system, sans-serif", bar: Number.parseFloat(style.getPropertyValue("--bar")) || 44 };
+    };
     // Side 0 is the left wall, filled from its far end to the corner; side 1 is the right wall, from the corner out.
-    const lay = () => {
+    const lay = (groups) => {
       const rows = Math.max(4, Math.round(Math.sqrt(records.length / 3.4)));
       const cols = Math.max(5, Math.ceil(records.length / (2 * rows)));
       const cells = [new Array(cols * rows).fill(null), new Array(cols * rows).fill(null)];
@@ -351,16 +451,20 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       }
       const titles = groups.flatMap((group) => {
         const best = [...sums.values()].filter((sum) => sum.group === group.id).sort((a, b) => b.n - a.n)[0];
-        return group.name && best ? [{ text: group.name.toUpperCase(), side: best.side, col: best.col / best.n }] : [];
+        return group.name && best ? [{ text: group.name, side: best.side, col: best.col / best.n }] : [];
       });
-      return { rows, cols, cells, titles, high: BASE + rows + CROWN };
+      // The places that hold no record, wall by wall.
+      const bare = cells.map((wall) => wall.flatMap((record, at) => (record ? [] : [[at % cols, Math.floor(at / cols)]])));
+      return { rows, cols, cells, bare, titles, high: BASE + rows + CROWN };
     };
     const fit = (box) => Math.min(box.width / (room.cols * 2 + 2), (box.height - PAD.top - PAD.bottom) / (room.high + room.cols));
     // The view the room opens in: the two record walls fill the window, and only the floor near them shows. The
-    // front of the floor is left below the window; the farthest zoom still shows the whole room.
+    // front of the floor is left below the window; the farthest zoom still shows the whole room. A unit and a half
+    // of paper is left at each wall's end, for the squares that leave it.
+    const opening = (box) => Math.min(box.width / (room.cols * 2 + 3), (box.height - PAD.top - PAD.bottom) / (room.high + room.cols * FLOOR));
     const home = (box) => {
       const tall = box.height - PAD.top - PAD.bottom; const deep = room.high + room.cols * FLOOR;
-      view.s = Math.min(box.width / (room.cols * 2 + 1), tall / deep);
+      view.s = opening(box);
       view.x = box.width / 2; view.y = PAD.top + room.high * view.s + Math.max(0, tall - deep * view.s) / 2;
     };
     const hold = (box) => {
@@ -375,126 +479,159 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       const top = BASE + room.rows - record.row; const u = record.side ? record.col : room.cols - record.col - 1;
       return record.side ? [P(u, 0, top), P(u + 1, 0, top), P(u + 1, 0, top - 1), P(u, 0, top - 1)] : [P(0, u + 1, top), P(0, u, top), P(0, u, top - 1), P(0, u + 1, top - 1)];
     };
-    const PITCH = 2.2;
-    const gl = sheet.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
-    let print = null;
-    if (gl) {
+
+    // The press: one WebGL2 context and one program for the life of the face. Without WebGL, or when the program
+    // does not build, the room is drawn flat on the 2D canvas, and the stage says which it is.
+    const gl = (() => { try { return sheet.getContext("webgl2", { premultipliedAlpha: true, antialias: false }); } catch { return null; } })();
+    const press = () => {
+      if (!gl || gl.isContextLost()) return null;
       const shader = (kind, source) => { const made = gl.createShader(kind); gl.shaderSource(made, source); gl.compileShader(made); return made; };
+      const vertex = shader(gl.VERTEX_SHADER, PRINT_VERTEX); const fragment = shader(gl.FRAGMENT_SHADER, PRINT_FRAGMENT);
       const program = gl.createProgram();
-      gl.attachShader(program, shader(gl.VERTEX_SHADER, "#version 300 es\nin vec2 at;void main(){gl_Position=vec4(at,0.,1.);}"));
-      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `#version 300 es
-        precision highp float;
-        uniform vec2 uRoom; uniform float uRatio; uniform vec2 uView; uniform float uPitch; uniform float uPrint; uniform float uDark; uniform vec4 uShape; uniform float uTime;
-        uniform sampler2D uScene;
-        out vec4 ink;
-        const vec3 LIGHT = vec3(0.299, 0.587, 0.114);
-        float chance(vec2 seed) { return fract(sin(dot(seed, vec2(127.1, 311.7))) * 43758.5453); }
-        float wave(float x) { float i = floor(x); float f = fract(x); f = f * f * (3. - 2. * f); return mix(chance(vec2(i, 1.)), chance(vec2(i + 1., 1.)), f); }
-        void main() {
-          vec2 at = vec2(gl_FragCoord.x, uRoom.y - gl_FragCoord.y);
-          vec2 p = at / uRatio;
-          // The room has no clean edge. Along the tops and the ends of the walls and the front of the floor it breaks
-          // into small squares: they thin out inside the edge, and past it they drift away in lines of their own
-          // length and fade, each carrying the colour of the edge it left. The lines move slowly, like falling code.
-          // The floor's front is not the square's corner: it runs from the wall ends to a soft point, as far out as
-          // the room's things need.
-          float s = uShape.x; float L = uShape.y; float size = clamp(s * 0.2, 3., 8.);
-          vec2 block = floor(p / size); vec2 mid = (block + 0.5) * size;
-          vec2 d = (mid - uView) / s; float wide = abs(d.x); float w = min(wide, L);
-          // The front is no clean line: it wanders in and out along its way.
-          float front = L * 0.5 + (uShape.w - L * 0.5) * (1. - pow(w / L, 1.6))
-            + (wave(d.x * 0.22 + 7.) - 0.5) * 2.6 + (wave(d.x * 0.7 + 31.) - 0.5) * 1.3 + (wave(d.x * 2.1) - 0.5) * 0.5;
-          // Toward the wall ends the floor itself stops, in a straight line. The front keeps inside it there, by its
-          // own uneven measure, so that line never shows.
-          front = min(front, L - w * 0.5 - 0.5 - 1.6 * wave(d.x * 0.9 + 53.) - 0.7 * wave(d.x * 2.7 + 11.));
-          float out_ = (w * 0.5 - uShape.z) - d.y; int edge = 0;
-          if (d.y - front > out_) { out_ = d.y - front; edge = 1; }
-          if (wide - L > out_) { out_ = wide - L; edge = 2; }
-          float line = edge == 2 ? block.y : block.x;
-          float column = chance(vec2(line, 3. + float(edge) * 4.));
-          float breath = 0.78 + 0.22 * sin(uTime * (0.2 + column * 0.35) + column * 40.);
-          float reach = (edge == 0 ? 1.4 + 9. * column * column : edge == 1 ? 1.6 + 9. * column * column : 1. + 6. * column * column) * breath;
-          float bite = edge == 0 ? 0.2 + 0.8 * column : edge == 1 ? 0.4 + 1.8 * chance(vec2(line, 11.)) : 0.2 + 1.1 * column;
-          float gone = floor(uTime * (0.5 + 1.5 * chance(vec2(line, 17.))));
-          vec2 moving = edge == 2 ? vec2(block.x - sign(d.x) * gone, block.y) : vec2(block.x, block.y + (edge == 0 ? gone : -gone));
-          float pick = chance(moving); float faint = 1.;
-          if (out_ > 0.) {
-            float left = 1. - out_ / reach;
-            if (left <= 0. || pick > pow(left, 1.4) * 0.94) { ink = vec4(0.); return; }
-            // The colour comes from just inside the edge this square left.
-            float inset = (0.15 + 0.7 * chance(moving + 5.)) * s;
-            if (edge == 0) at = vec2(mid.x, uView.y + (w * 0.5 - uShape.z) * s + inset);
-            else if (edge == 1) at = vec2(mid.x, uView.y + front * s - inset);
-            else at = vec2(uView.x + sign(d.x) * (L * s - inset), mid.y);
-            at *= uRatio; faint = left;
-          } else if (-out_ < bite && pick > 0.25 + 0.75 * (-out_ / bite)) { ink = vec4(0.); return; }
-          vec4 here = texture(uScene, at / uRoom) * faint;
-          if (here.a < 0.004) { ink = vec4(0.); return; }
-          // Newsprint is a texture: the colour is read at this very place, and a fine screen at 45 degrees only
-          // decides how much ink the paper holds there.
-          mat2 turn = mat2(0.7071, -0.7071, 0.7071, 0.7071);
-          vec2 cell = floor(turn * ((p - uView) / uPitch)) + 0.5;
-          vec2 middle = (transpose(turn) * cell) * uPitch + uView;
-          // A square that left the room has nothing under it; it prints with its own colour.
-          vec4 under = faint < 1. ? here / max(faint, 0.001) : texture(uScene, middle * uRatio / uRoom);
-          float light = smoothstep(0.03, 0.8, dot(under.rgb / max(under.a, 0.001), LIGHT));
-          float tone = uDark > 0.5 ? light : 1. - light;
-          float radius = uPitch * 0.88 * sqrt(tone);
-          float cover = smoothstep(radius + 0.3, radius - 0.3, distance(p, middle));
-          float held = mix(1., mix(cover, 1., 0.34) * smoothstep(0., 0.1, tone), uPrint);
-          float grain = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
-          vec3 colour = mix(here.rgb, vec3(dot(here.rgb, LIGHT)), 0.14 * uPrint) * (1. + (grain - 0.5) * 0.12 * uPrint);
-          ink = vec4(colour * held, here.a * held);
-        }`));
-      gl.linkProgram(program);
-      if (gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        gl.useProgram(program);
-        const tri = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tri);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-        const at = gl.getAttribLocation(program, "at"); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-        const made = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, made);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-        const name_ = (text) => gl.getUniformLocation(program, text);
-        print = { u: { room: name_("uRoom"), ratio: name_("uRatio"), view: name_("uView"), pitch: name_("uPitch"), print: name_("uPrint"), dark: name_("uDark"), shape: name_("uShape"), time: name_("uTime") } };
-        gl.uniform1i(name_("uScene"), 0);
+      gl.attachShader(program, vertex); gl.attachShader(program, fragment); gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        console.warn(`The room prints flat: ${(gl.getShaderInfoLog(fragment) || gl.getShaderInfoLog(vertex) || gl.getProgramInfoLog(program) || "the print program did not link").replace(/\0/gu, "").trim()}`);
+        return null;
       }
-    }
-    // Each wall's shelves as one picture: the wood, the boards, and every record's cover in its place.
-    let boards = null; let waiting = [];
-    const WOOD = ["#241a15", "#6f523f", "#33261f"];
-    const stock = () => {
-      if (!boards) {
-        const tile = Math.max(16, Math.min(64, Math.floor(4096 / room.cols)));
-        boards = [0, 1].map(() => { const pad = document.createElement("canvas"); pad.width = room.cols * tile; pad.height = room.rows * tile; return { pad, pen: pad.getContext("2d"), tile }; });
-        for (const [side, board] of boards.entries()) {
-          const { pen: on, tile: T } = board;
-          on.fillStyle = WOOD[0]; on.fillRect(0, 0, board.pad.width, board.pad.height);
-          on.fillStyle = WOOD[2];
-          for (const record of room.cells[side]) if (record) on.fillRect(record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
-          on.fillStyle = WOOD[1];
-          for (let row = 1; row <= room.rows; row += 1) on.fillRect(0, row * T - Math.max(2, T * 0.05), board.pad.width, Math.max(2, T * 0.05));
-          for (let col = 0; col <= room.cols; col += 6) on.fillRect(Math.min(board.pad.width - 3, col * T) - (col ? 1.5 : 0), 0, 3, board.pad.height);
-        }
-        waiting = records.slice();
-      }
-      const before = waiting.length;
-      waiting = waiting.filter((record) => {
-        if (!record.chip.cover) return false;
-        const seen = picture(record.chip.cover);
-        if (!seen) return true;
-        const { pen: on, tile: T } = boards[record.side];
-        on.drawImage(seen.image, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
-        return false;
-      });
-      if (waiting.length && waiting.length !== before) setTimeout(apply, 260);
+      gl.useProgram(program);
+      const tri = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tri);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const at = gl.getAttribLocation(program, "at"); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+      const made = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, made);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      const u = Object.fromEntries(PRINT_UNIFORMS.map((each) => [each, gl.getUniformLocation(program, `u${each[0].toUpperCase()}${each.slice(1)}`)]));
+      gl.uniform1i(gl.getUniformLocation(program, "uScene"), 0);
+      return { u };
     };
+    let print = null;
+    const pressed = () => { try { print = press(); } catch { print = null; } stage.dataset.print = print ? "gl" : "flat"; };
+    pressed();
+    // A lost context prints flat until it is back; then the same context gets its program again.
+    sheet.addEventListener("webglcontextlost", (event) => { event.preventDefault(); print = null; shownLast = null; stage.dataset.print = "flat"; stale.scene = true; apply(); });
+    sheet.addEventListener("webglcontextrestored", () => { pressed(); stale.scene = true; apply(); });
+    // One print of the sheet from the scene the texture holds. A pan and the drift set only these numbers.
+    let shownLast = null;
+    const show = (v) => {
+      shownLast = v;
+      const u = print.u;
+      gl.viewport(0, 0, sheet.width, sheet.height);
+      gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(u.room, sheet.width, sheet.height); gl.uniform1f(u.ratio, v.ratio); gl.uniform2f(u.view, v.x, v.y);
+      gl.uniform2f(u.shift, v.shift[0], v.shift[1]); gl.uniform2f(u.size, scene.width, scene.height);
+      gl.uniform1f(u.pitch, v.pitch); gl.uniform1f(u.tile, v.tile); gl.uniform1f(u.print, v.printed); gl.uniform1f(u.dark, v.dark ? 1 : 0);
+      gl.uniform4f(u.shape, ...v.shape); gl.uniform1f(u.time, reduced() ? 0 : performance.now() / 1000);
+      gl.uniform1f(u.flat, FLAT); gl.uniform1f(u.mute, v.mute); gl.uniform1f(u.grain, GRAIN);
+      gl.uniform4f(u.air, ...v.air); gl.uniform2f(u.scatter, ...v.scatter); gl.uniform4f(u.fade, ...v.fade);
+      // Only the room's box, with the reach of its loose squares, is printed.
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(...v.cut);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+
+    // Each wall's shelves as one picture: the wood, the boards, and every record's cover in its place. A wall is
+    // stocked again only where a place holds another record than it did.
+    let boards = null; let stocked = null;
+    const WOOD = ["#241a15", "#6f523f", "#33261f"];
+    // How far an empty place steps back toward the paper on a pale sheet.
+    const BARE = 0.62;
+    const TILE = { least: 16, most: 96, across: 4096 };
+    // One place on a wall, without its cover: the wood, the record's slot, the shelf under it and a post beside it.
+    const slot = (board, record, col, row) => {
+      const { pen: on, tile: T } = board; const x = col * T; const y = row * T; const shelf = Math.max(2, T * 0.05);
+      on.save(); on.beginPath(); on.rect(x, y, T, T); on.clip();
+      on.fillStyle = WOOD[0]; on.fillRect(x, y, T, T);
+      if (record) { on.fillStyle = WOOD[2]; on.fillRect(x + T * 0.06, y + T * 0.05, T * 0.88, T * 0.88); }
+      on.fillStyle = WOOD[1]; on.fillRect(x, y + T - shelf, T, shelf);
+      for (const post of [col, col + 1]) if (post % 6 === 0) on.fillRect(Math.min(board.pad.width - 3, post * T) - (post ? 1.5 : 0), y, 3, T);
+      on.restore();
+    };
+    // Covers that arrive are painted together, a few times a second, not one frame each.
+    let arrived = 0;
+    const arrive = () => { stale.scene = true; arrived ||= setTimeout(() => { arrived = 0; apply(); }, 200); };
+    // The walls' covers are read some at a time. Each is drawn on its board and then let go: the wall keeps the
+    // small picture, not the image.
+    const queue = []; let reading = 0;
+    const readNext = () => {
+      while (reading < 48 && queue.length) {
+        const job = queue.shift();
+        if (!job.wanted()) continue;
+        reading += 1;
+        const image = new Image(); image.crossOrigin = "anonymous";
+        const done = (ok) => {
+          reading -= 1;
+          // A cover the page may not read stays in the ink.
+          if (ok && job.wanted()) { try { job.draw(image); arrive(); } catch { /* the slot stays */ } }
+          readNext();
+        };
+        image.onload = () => done(true); image.onerror = () => done(false);
+        image.src = job.url;
+      }
+    };
+    const stock = () => {
+      const T = Math.max(TILE.least, Math.min(TILE.most, Math.floor(TILE.across / room.cols)));
+      if (!boards || boards[0].tile !== T || boards[0].cols !== room.cols || boards[0].rows !== room.rows) {
+        for (const old of boards ?? []) old.pad.width = old.pad.height = 0;
+        boards = [0, 1].map(() => {
+          const pad = document.createElement("canvas"); pad.width = room.cols * T; pad.height = room.rows * T;
+          const on = pad.getContext("2d"); on.imageSmoothingQuality = "high";
+          return { pad, pen: on, tile: T, cols: room.cols, rows: room.rows };
+        });
+        stocked = [[], []];
+      }
+      for (const [side, board] of boards.entries()) for (let at = 0; at < room.cells[side].length; at += 1) {
+        const record = room.cells[side][at]; const want = record?.sign ?? "";
+        if (stocked[side][at] === want) continue;
+        stocked[side][at] = want;
+        const col = at % room.cols; const row = Math.floor(at / room.cols);
+        slot(board, record, col, row);
+        if (!record?.chip.cover) continue;
+        queue.push({ url: record.chip.cover, wanted: () => boards?.[side] === board && stocked[side][at] === want,
+          draw: (image) => board.pen.drawImage(image, col * T + T * 0.06, row * T + T * 0.05, T * 0.88, T * 0.88) });
+      }
+      readNext();
+    };
+    // A cover close up is read again when it is wanted, at the size the glass can show: a small picture for a
+    // sleeve a hundred pixels wide, the image itself for one that fills the window. The last KEPT used are kept,
+    // and none that the scene on the glass still shows is let go. While the view moves nothing is read (read is
+    // false): what is there stands in, or the wall's own picture, until the view rests.
+    const close = new Map();
+    const SIDES = [128, 256];
+    const near = (url, { still = false, read = true, side = Infinity } = {}) => {
+      if (!url) return null;
+      let kept = close.get(url);
+      if (kept) close.delete(url);
+      else if (!read) return null;
+      else kept = { image: null, side: 0, asked: 0, still: false, used: 0 };
+      const wanted = SIDES.find((each) => side <= each) ?? Infinity;
+      if (read && wanted > kept.asked) {
+        kept.asked = wanted;
+        const mine = kept; const image = new Image(); image.crossOrigin = "anonymous";
+        const keep = (picture) => {
+          // A finer picture asked for meanwhile takes this one's place when it comes.
+          if (wanted < mine.side || close.get(url) !== mine) { picture.close?.(); return; }
+          mine.image?.close?.(); mine.image = picture; mine.side = wanted;
+          if (mine.still) stale.still = true;
+          arrive();
+        };
+        image.onload = () => {
+          if (wanted === Infinity || typeof createImageBitmap !== "function") { keep(image); return; }
+          createImageBitmap(image, { resizeWidth: wanted, resizeHeight: wanted, resizeQuality: "high" }).then(keep, () => keep(image));
+        };
+        image.src = url;
+      }
+      kept.used = frame; kept.still ||= still;
+      close.set(url, kept);
+      return kept.image;
+    };
+    const trim = () => { for (const [url, kept] of close) { if (close.size <= KEPT) break; if (kept.used !== frame) { kept.image?.close?.(); close.delete(url); } } };
+
     // The room between the shelves is a scene somebody designed: a list of plain solids, each with a material
     // and a colour, on a floor 12 by 12 whatever the library's size (state.room, or the room below). The
     // window draws them with grain, shade and light, so the designer says what stands where and not how to draw.
     let shown; // the room being painted: the one before a change while the change fades, else the room now
     const scene_ = () => { const room_ = shown === undefined ? state.room : shown; return room_?.items?.length ? room_ : DEFAULT_ROOM; };
+    const palette = () => ({ wall: "#5a6079", floor: "#8a6c5d", trim: "#33261f", ambient: "#9a9ebd", dim: 0.4, ...(scene_().palette ?? {}) });
     const noise = (seed) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
     const grain = (() => {
       const made = (paint) => { const pad = document.createElement("canvas"); pad.width = pad.height = 256; paint(pad.getContext("2d"), noise(7)); return brush.createPattern(pad, "repeat"); };
@@ -505,22 +642,26 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       const smooth = made((on, r) => specks(on, r, 700, 0.05));
       return { wood, fabric, wool: fabric, leather: smooth, grit, plaster: grit, ceramic: smooth, metal: smooth, paper: grit, glass: smooth, rubber: grit, shade: fabric };
     })();
+    // Far away the screen is the only texture: a material's grain and the floor's joints print at this share of
+    // their strength, and come back close up.
+    let quiet = 1;
+    const rough = (on, material, fill) => { on.globalAlpha = quiet; on.fillStyle = grain[material] ?? grain.grit; fill(); on.globalAlpha = 1; };
     const UNIT = 48;
     // One flat face of a solid: its colour, its shade, its material's grain along it, a little dark toward its foot.
-    const face = (o, u, v, wide, high, material, colour, shade, { round = 0, upright = true, lit = 0 } = {}) => {
+    const face = (on, o, u, v, wide, high, material, colour, shade, { round = 0, upright = true, lit = 0 } = {}) => {
       const W = Math.max(1, wide * UNIT); const H = Math.max(1, high * UNIT);
-      brush.save();
-      brush.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / H, (v[1] - o[1]) / H, o[0], o[1]);
-      brush.beginPath(); if (round) brush.roundRect(0, 0, W, H, Math.min(W, H) * round); else brush.rect(0, 0, W, H);
-      brush.fillStyle = colour; brush.fill();
-      if (shade) { brush.fillStyle = `rgba(8,8,20,${shade})`; brush.fill(); }
-      brush.fillStyle = grain[material] ?? grain.grit; brush.fill();
-      const fall = brush.createLinearGradient(0, 0, upright ? 0 : W, upright ? H : H);
+      on.save();
+      on.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / H, (v[1] - o[1]) / H, o[0], o[1]);
+      on.beginPath(); if (round) on.roundRect(0, 0, W, H, Math.min(W, H) * round); else on.rect(0, 0, W, H);
+      on.fillStyle = colour; on.fill();
+      if (shade) { on.fillStyle = `rgba(8,8,20,${shade})`; on.fill(); }
+      rough(on, material, () => on.fill());
+      const fall = on.createLinearGradient(0, 0, upright ? 0 : W, upright ? H : H);
       fall.addColorStop(0, `rgba(255,255,255,${upright ? 0.07 : 0.1})`); fall.addColorStop(0.5, "rgba(255,255,255,0)"); fall.addColorStop(1, `rgba(0,0,10,${upright ? 0.26 : 0.08})`);
-      brush.fillStyle = fall; brush.fill();
-      if (lit) { brush.fillStyle = `rgba(255,236,190,${lit})`; brush.fill(); }
-      if (upright && !round) { brush.fillStyle = "rgba(255,255,255,0.16)"; brush.fillRect(0, 0, W, Math.max(1, UNIT * 0.035)); }
-      brush.restore();
+      on.fillStyle = fall; on.fill();
+      if (lit) { on.fillStyle = `rgba(255,236,190,${lit})`; on.fill(); }
+      if (upright && !round) { on.fillStyle = "rgba(255,255,255,0.16)"; on.fillRect(0, 0, W, Math.max(1, UNIT * 0.035)); }
+      on.restore();
     };
     // How far out the floor's front point must stand, in the room's own measure, for everything in the scene to keep
     // its ground: each thing asks for the point that clears it at its own place across the room.
@@ -539,15 +680,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       }
       return Math.min(L, far_);
     };
-    // The loose squares move on their own. Only the sheet is printed again for that; the scene is not painted.
-    const drift = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const ticker = drift ? setInterval(() => {
-      if (!stage.isConnected) { if (room) clearInterval(ticker); return; }
-      if (!print || pending || document.hidden || !room || !view?.s) return;
-      gl.uniform1f(print.u.time, performance.now() / 1000);
-      gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }, 80) : 0;
-    const furnish = (s, layer) => {
+    const furnish = (on, s, layer) => {
       // The scene keeps to the corner, so the opening view can leave the front of the floor out.
       const k = room.cols * NOOK / 12; const room_ = scene_();
       const Q = (x, y, z = 0) => P(x * k, y * k, z * k);
@@ -565,64 +698,65 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         if (under.foot.x0 < item.foot.x1 && item.foot.x0 < under.foot.x1 && under.foot.y0 < item.foot.y1 && item.foot.y0 < under.foot.y1) item.depth = Math.max(item.depth, under.depth + 0.001);
       }
       items.sort((a, b) => a.depth - b.depth);
-      const ellipse = (x, y, z, r, fill, stroke = null) => { const [sx, sy] = Q(x, y, z); brush.beginPath(); brush.ellipse(sx, sy, far(r) * Math.SQRT2, far(r) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); if (fill) { brush.fillStyle = fill; brush.fill(); } if (stroke) { brush.strokeStyle = stroke; brush.stroke(); } };
+      const ellipse = (x, y, z, r, fill, stroke = null) => { const [sx, sy] = Q(x, y, z); on.beginPath(); on.ellipse(sx, sy, far(r) * Math.SQRT2, far(r) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); if (fill) { on.fillStyle = fill; on.fill(); } if (stroke) { on.strokeStyle = stroke; on.stroke(); } };
       if (layer === "shadows") {
-        // Each thing darkens the floor it stands on, a little to the lamp's far side.
-        brush.save(); brush.filter = `blur(${Math.max(1, far(0.22))}px)`; brush.fillStyle = "rgba(6,6,16,0.42)";
+        // Each thing darkens the floor it stands on, a little to the lamp's far side: a flat shape, which the screen
+        // prints as larger dots.
+        on.save(); on.fillStyle = "rgba(6,6,16,0.42)";
         for (const item of items) {
           const [x, y, z = 0] = item.at; if (z > 0.6 || item.kind === "rug" || item.kind === "light") continue;
-          if (item.kind === "box" || item.kind === "stack") { const [w, d] = item.size ?? [1, 1]; const at = [Q(x - 0.1, y - 0.1), Q(x + w + 0.25, y - 0.1), Q(x + w + 0.25, y + d + 0.25), Q(x - 0.1, y + d + 0.25)]; brush.beginPath(); at.forEach((p, i) => { if (i) brush.lineTo(p[0], p[1]); else brush.moveTo(p[0], p[1]); }); brush.fill(); }
-          else if (item.radius) { const [sx, sy] = Q(x + 0.12, y + 0.12); brush.beginPath(); brush.ellipse(sx, sy, far(item.radius * 1.15) * Math.SQRT2, far(item.radius * 1.15) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); brush.fill(); }
+          if (item.kind === "box" || item.kind === "stack") { const [w, d] = item.size ?? [1, 1]; const at = [Q(x - 0.1, y - 0.1), Q(x + w + 0.25, y - 0.1), Q(x + w + 0.25, y + d + 0.25), Q(x - 0.1, y + d + 0.25)]; on.beginPath(); at.forEach((p, i) => { if (i) on.lineTo(p[0], p[1]); else on.moveTo(p[0], p[1]); }); on.fill(); }
+          else if (item.radius) { const [sx, sy] = Q(x + 0.12, y + 0.12); on.beginPath(); on.ellipse(sx, sy, far(item.radius * 1.15) * Math.SQRT2, far(item.radius * 1.15) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); on.fill(); }
         }
-        brush.restore();
+        on.restore();
         return;
       }
       if (layer === "lights") {
         // A light warms the air round it and lays a pool on the floor under it.
-        brush.save(); brush.globalCompositeOperation = "lighter";
+        on.save(); on.globalCompositeOperation = "lighter";
         for (const item of items) {
           if (item.kind !== "light") continue;
           const [x, y, z = 0] = item.at; const reach = far(item.reach ?? 5); const strong = item.strength ?? 0.5; const tint = item.colour ?? "#ffc478";
-          const glow = (sx, sy, rx, squash, alpha) => { brush.save(); brush.translate(sx, sy); brush.scale(1, squash); const g = brush.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, tint); g.addColorStop(1, "rgba(0,0,0,0)"); brush.globalAlpha = alpha; brush.fillStyle = g; brush.fillRect(-rx, -rx, rx * 2, rx * 2); brush.restore(); };
+          const glow = (sx, sy, rx, squash, alpha) => { on.save(); on.translate(sx, sy); on.scale(1, squash); const g = on.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, tint); g.addColorStop(1, "rgba(0,0,0,0)"); on.globalAlpha = alpha; on.fillStyle = g; on.fillRect(-rx, -rx, rx * 2, rx * 2); on.restore(); };
           const [ax, ay] = Q(x, y, z); glow(ax, ay, reach * 0.5, 1, strong * 0.42);
           const [fx, fy] = Q(x, y, 0); glow(fx, fy, reach * 1.25, 0.5, strong * 0.4);
         }
-        brush.restore();
+        on.restore();
         return;
       }
       for (const item of items) {
         const [x, y, z = 0] = item.at; const colour = item.colour ?? "#8a6a55"; const material = item.material ?? "wood";
         if (item.kind === "box") {
           const [w, d, h] = item.size ?? [1, 1, 1]; const round = item.round ?? 0;
-          face(Q(x, y + d, z + h), Q(x + w, y + d, z + h), Q(x, y + d, z), w, h, material, colour, 0.2, { lit: item.glow ?? 0 });
-          face(Q(x + w, y + d, z + h), Q(x + w, y, z + h), Q(x + w, y + d, z), d, h, material, colour, 0.4, { lit: item.glow ?? 0 });
-          face(Q(x, y, z + h), Q(x + w, y, z + h), Q(x, y + d, z + h), w, d, material, colour, 0, { upright: false, round, lit: item.glow ?? 0 });
+          face(on, Q(x, y + d, z + h), Q(x + w, y + d, z + h), Q(x, y + d, z), w, h, material, colour, 0.2, { lit: item.glow ?? 0 });
+          face(on, Q(x + w, y + d, z + h), Q(x + w, y, z + h), Q(x + w, y + d, z), d, h, material, colour, 0.4, { lit: item.glow ?? 0 });
+          face(on, Q(x, y, z + h), Q(x + w, y, z + h), Q(x, y + d, z + h), w, d, material, colour, 0, { upright: false, round, lit: item.glow ?? 0 });
         } else if (item.kind === "cylinder" || item.kind === "cone") {
           const h = item.height ?? 1; const r0 = item.radius ?? 0.5; const r1 = item.kind === "cone" ? (item.top ?? r0 * 0.5) : r0;
           const [bx, by] = Q(x, y, z); const [tx, ty] = Q(x, y, z + h); const w0 = Math.max(0.9, far(r0) * Math.SQRT2); const w1 = Math.max(0.9, far(r1) * Math.SQRT2);
-          brush.beginPath(); brush.moveTo(tx - w1, ty); brush.lineTo(bx - w0, by); brush.ellipse(bx, by, w0, w0 / 2, 0, Math.PI, 0, true); brush.lineTo(tx + w1, ty); brush.closePath();
-          brush.fillStyle = colour; brush.fill();
-          const turn = brush.createLinearGradient(bx - w0, 0, bx + w0, 0);
+          on.beginPath(); on.moveTo(tx - w1, ty); on.lineTo(bx - w0, by); on.ellipse(bx, by, w0, w0 / 2, 0, Math.PI, 0, true); on.lineTo(tx + w1, ty); on.closePath();
+          on.fillStyle = colour; on.fill();
+          const turn = on.createLinearGradient(bx - w0, 0, bx + w0, 0);
           turn.addColorStop(0, "rgba(255,255,255,0.1)"); turn.addColorStop(0.35, "rgba(255,255,255,0)"); turn.addColorStop(1, "rgba(6,6,18,0.5)");
-          brush.fillStyle = turn; brush.fill(); brush.fillStyle = grain[material] ?? grain.grit; brush.fill();
-          if (item.glow) { brush.fillStyle = `rgba(255,236,190,${item.glow})`; brush.fill(); }
-          brush.beginPath(); brush.ellipse(tx, ty, w1, w1 / 2, 0, 0, Math.PI * 2); brush.fillStyle = colour; brush.fill();
-          brush.fillStyle = item.glow ? `rgba(255,244,214,${item.glow})` : "rgba(255,255,255,0.1)"; brush.fill();
+          on.fillStyle = turn; on.fill(); rough(on, material, () => on.fill());
+          if (item.glow) { on.fillStyle = `rgba(255,236,190,${item.glow})`; on.fill(); }
+          on.beginPath(); on.ellipse(tx, ty, w1, w1 / 2, 0, 0, Math.PI * 2); on.fillStyle = colour; on.fill();
+          on.fillStyle = item.glow ? `rgba(255,244,214,${item.glow})` : "rgba(255,255,255,0.1)"; on.fill();
         } else if (item.kind === "rug") {
           const colours = item.colours?.length ? item.colours : [colour];
           if (item.shape === "rect") {
             const [w, d] = item.size ?? [4, 3]; const W = w * UNIT; const H = d * UNIT;
             const o = Q(x, y); const u = Q(x + w, y); const v = Q(x, y + d);
-            brush.save(); brush.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / H, (v[1] - o[1]) / H, o[0], o[1]);
-            brush.fillStyle = colours[0]; brush.fillRect(0, 0, W, H);
-            if (item.pattern === "stripes") for (let i = 0; i * 14 < W; i += 1) { brush.fillStyle = colours[i % colours.length]; brush.fillRect(i * 14, 0, 14, H); }
-            else if (colours[1]) { brush.strokeStyle = colours[1]; brush.lineWidth = 7; brush.strokeRect(12, 12, W - 24, H - 24); if (colours[2]) { brush.strokeStyle = colours[2]; brush.lineWidth = 2.5; brush.strokeRect(24, 24, W - 48, H - 48); } }
-            brush.fillStyle = grain.wool; brush.fillRect(0, 0, W, H); brush.fillStyle = grain.wool; brush.fillRect(0, 0, W, H);
-            brush.restore();
+            on.save(); on.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / H, (v[1] - o[1]) / H, o[0], o[1]);
+            on.fillStyle = colours[0]; on.fillRect(0, 0, W, H);
+            if (item.pattern === "stripes") for (let i = 0; i * 14 < W; i += 1) { on.fillStyle = colours[i % colours.length]; on.fillRect(i * 14, 0, 14, H); }
+            else if (colours[1]) { on.strokeStyle = colours[1]; on.lineWidth = 7; on.strokeRect(12, 12, W - 24, H - 24); if (colours[2]) { on.strokeStyle = colours[2]; on.lineWidth = 2.5; on.strokeRect(24, 24, W - 48, H - 48); } }
+            rough(on, "wool", () => { on.fillRect(0, 0, W, H); on.fillRect(0, 0, W, H); });
+            on.restore();
           } else {
             const r = item.radius ?? 3;
             colours.forEach((each, i) => ellipse(x, y, 0, r * (1 - i / (colours.length + 0.6)), each));
-            brush.save(); const [sx, sy] = Q(x, y); brush.beginPath(); brush.ellipse(sx, sy, far(r) * Math.SQRT2, far(r) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); brush.clip(); brush.fillStyle = grain.wool; brush.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2); brush.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2); brush.restore();
+            on.save(); const [sx, sy] = Q(x, y); on.beginPath(); on.ellipse(sx, sy, far(r) * Math.SQRT2, far(r) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); on.clip(); rough(on, "wool", () => { on.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2); on.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2); }); on.restore();
           }
         } else if (item.kind === "plant") {
           const r = noise(item.seed * 97); const high = item.height ?? 2; const spread = item.spread ?? 0.9; const long = item.leaf === "long";
@@ -631,37 +765,153 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
             const up = long ? 0.35 + r() * 0.65 : 0.25 + r() * 0.75; const out = (long ? 0.25 + up * 0.5 : Math.sin(up * Math.PI) * 0.9 + 0.1) * spread * (0.5 + r() * 0.5); const turn = r() * Math.PI * 2;
             const [sx, sy] = Q(x + Math.cos(turn) * out, y + Math.sin(turn) * out, z + high * up);
             const [rx, ry] = Q(x, y, z);
-            brush.fillStyle = `color-mix(in srgb, ${colour} ${62 + r() * 38}%, ${r() > 0.5 ? "#0c1a12" : "#d8e8b0"})`;
-            if (long) { brush.beginPath(); brush.moveTo(rx - far(0.07), ry); brush.quadraticCurveTo((rx + sx) / 2 - far(0.12), (ry + sy) / 2, sx, sy); brush.quadraticCurveTo((rx + sx) / 2 + far(0.12), (ry + sy) / 2, rx + far(0.07), ry); brush.fill(); }
-            else { brush.beginPath(); brush.ellipse(sx, sy, far(0.3 + r() * 0.16), far(0.16 + r() * 0.08), r() * Math.PI, 0, Math.PI * 2); brush.fill(); }
+            on.fillStyle = `color-mix(in srgb, ${colour} ${62 + r() * 38}%, ${r() > 0.5 ? "#0c1a12" : "#d8e8b0"})`;
+            if (long) { on.beginPath(); on.moveTo(rx - far(0.07), ry); on.quadraticCurveTo((rx + sx) / 2 - far(0.12), (ry + sy) / 2, sx, sy); on.quadraticCurveTo((rx + sx) / 2 + far(0.12), (ry + sy) / 2, rx + far(0.07), ry); on.fill(); }
+            else { on.beginPath(); on.ellipse(sx, sy, far(0.3 + r() * 0.16), far(0.16 + r() * 0.08), r() * Math.PI, 0, Math.PI * 2); on.fill(); }
           }
         } else if (item.kind === "record") {
           const r = item.radius ?? 0.6;
-          ellipse(x, y, z, r, "#0b0b0d"); brush.lineWidth = Math.max(0.5, far(0.012));
+          ellipse(x, y, z, r, "#0b0b0d"); on.lineWidth = Math.max(0.5, far(0.012));
           for (const ring of [0.86, 0.7, 0.54]) ellipse(x, y, z, r * ring, null, "rgba(255,255,255,0.09)");
           ellipse(x, y, z, r * 0.34, item.colour ?? "#e8c98a"); ellipse(x, y, z, r * 0.04, "#0b0b0d");
         } else if (item.kind === "sleeve") {
-          const here = records.find((record) => record.chip.here); const seen = here ? picture(here.chip.cover) : null; const size = item.size ?? 1.5;
+          const here = records.find((record) => record.chip.here); const image = here ? near(here.chip.cover, { still: true }) : null; const size = item.size ?? 1.5;
           const [ox, oy] = Q(x, y, z + size); const side = far(size);
-          brush.save();
-          if (seen) { const iw = seen.image.naturalWidth || seen.size; const ih = seen.image.naturalHeight || seen.size; brush.transform(side / iw, side / (2 * iw), 0, side / ih, ox, oy); brush.fillStyle = "#efeae0"; brush.fillRect(-iw * 0.03, -ih * 0.03, iw * 1.06, ih * 1.06); brush.drawImage(seen.image, 0, 0, iw, ih); }
-          else { brush.transform(side / 100, side / 200, 0, side / 100, ox, oy); brush.fillStyle = colour; brush.fillRect(0, 0, 100, 100); brush.fillStyle = grain.paper; brush.fillRect(0, 0, 100, 100); }
-          brush.restore();
+          on.save();
+          if (image) { const iw = image.naturalWidth || image.width || 600; const ih = image.naturalHeight || image.height || 600; on.transform(side / iw, side / (2 * iw), 0, side / ih, ox, oy); on.fillStyle = "#efeae0"; on.fillRect(-iw * 0.03, -ih * 0.03, iw * 1.06, ih * 1.06); on.drawImage(image, 0, 0, iw, ih); }
+          else { on.transform(side / 100, side / 200, 0, side / 100, ox, oy); on.fillStyle = colour; on.fillRect(0, 0, 100, 100); rough(on, "paper", () => on.fillRect(0, 0, 100, 100)); }
+          on.restore();
         } else if (item.kind === "stack") {
           const [w, d] = item.size ?? [1.3, 1.3]; const r = noise(item.seed * 31); const count = item.count ?? 6; const tints = item.colours?.length ? item.colours : ["#c9b8a0", "#7f8fa6", "#b0695a", "#3f4a5a", "#d8c9a3"];
           for (let i = 0; i < count; i += 1) { const dx = (r() - 0.5) * 0.12; const dy = (r() - 0.5) * 0.12; const each = tints[Math.floor(r() * tints.length)]; const zz = z + i * 0.07;
-            face(Q(x + dx, y + dy + d, zz + 0.07), Q(x + dx + w, y + dy + d, zz + 0.07), Q(x + dx, y + dy + d, zz), w, 0.07, "paper", each, 0.25);
-            face(Q(x + dx + w, y + dy + d, zz + 0.07), Q(x + dx + w, y + dy, zz + 0.07), Q(x + dx + w, y + dy + d, zz), d, 0.07, "paper", each, 0.42);
-            if (i === count - 1) face(Q(x + dx, y + dy, zz + 0.07), Q(x + dx + w, y + dy, zz + 0.07), Q(x + dx, y + dy + d, zz + 0.07), w, d, "paper", each, 0, { upright: false }); }
+            face(on, Q(x + dx, y + dy + d, zz + 0.07), Q(x + dx + w, y + dy + d, zz + 0.07), Q(x + dx, y + dy + d, zz), w, 0.07, "paper", each, 0.25);
+            face(on, Q(x + dx + w, y + dy + d, zz + 0.07), Q(x + dx + w, y + dy, zz + 0.07), Q(x + dx + w, y + dy + d, zz), d, 0.07, "paper", each, 0.42);
+            if (i === count - 1) face(on, Q(x + dx, y + dy, zz + 0.07), Q(x + dx + w, y + dy, zz + 0.07), Q(x + dx, y + dy + d, zz + 0.07), w, d, "paper", each, 0, { upright: false }); }
         }
       }
     };
+    // The floor: boards along the right wall, each its own tone, with the wood's grain.
+    const floor = (on, look_) => {
+      const L = room.cols; const W = 12 * UNIT; const o = P(0, 0); const u = P(L, 0); const v = P(0, L);
+      on.save(); on.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / W, (v[1] - o[1]) / W, o[0], o[1]);
+      on.beginPath(); on.rect(0, 0, W, W); on.clip();
+      on.fillStyle = look_.floor; on.fillRect(0, 0, W, W);
+      if ((look_.floorKind ?? "boards") === "boards") {
+        const r = noise(5); const board = UNIT * 0.5;
+        for (let row = 0; row * board < W; row += 1) for (let x = -r() * 180; x < W;) { const long = 120 + r() * 200; on.fillStyle = r() > 0.5 ? `rgba(0,0,0,${r() * 0.13})` : `rgba(255,255,255,${r() * 0.08})`; on.fillRect(x, row * board, long, board); on.fillStyle = `rgba(20,12,8,${0.4 * quiet})`; on.fillRect(x + long - 1, row * board, 1.2, board); x += long; }
+        on.fillStyle = `rgba(20,12,8,${0.34 * quiet})`; for (let row = 1; row * board < W; row += 1) on.fillRect(0, row * board - 0.6, W, 1.2);
+        rough(on, "wood", () => on.fillRect(0, 0, W, W));
+      } else rough(on, look_.floorKind === "carpet" ? "wool" : "grit", () => { on.fillRect(0, 0, W, W); on.fillRect(0, 0, W, W); });
+      // The floor is darker where it meets the walls.
+      for (const along of [true, false]) { const dusk = along ? on.createLinearGradient(0, 0, 0, UNIT * 1.6) : on.createLinearGradient(0, 0, UNIT * 1.6, 0); dusk.addColorStop(0, "rgba(6,6,16,0.5)"); dusk.addColorStop(1, "rgba(6,6,16,0)"); on.fillStyle = dusk; on.fillRect(0, 0, along ? W : UNIT * 1.6, along ? UNIT * 1.6 : W); }
+      on.restore();
+    };
+    const shape = (on, points_, fill) => { on.beginPath(); points_.forEach((p, i) => { if (i) on.lineTo(p[0], p[1]); else on.moveTo(p[0], p[1]); }); on.closePath(); on.fillStyle = fill; on.fill(); };
+    // The room's still parts under the records: the floor, what darkens it, the walls and their trim.
+    const ground = (on) => {
+      const L = room.cols; const H = room.high; const look_ = palette();
+      floor(on, look_);
+      furnish(on, view.s, "shadows");
+      shape(on, [P(0, 0, 0), P(0, L, 0), P(0, L, H), P(0, 0, H)], look_.wall);
+      shape(on, [P(0, 0, 0), P(0, L, 0), P(0, L, H), P(0, 0, H)], "rgba(8,8,22,0.24)");
+      shape(on, [P(0, 0, 0), P(L, 0, 0), P(L, 0, H), P(0, 0, H)], look_.wall);
+      shape(on, [P(0, 0, 0), P(0, L, 0), P(0, L, BASE), P(0, 0, BASE)], look_.trim);
+      shape(on, [P(0, 0, 0), P(0, L, 0), P(0, L, BASE), P(0, 0, BASE)], "rgba(8,8,22,0.3)");
+      shape(on, [P(0, 0, 0), P(L, 0, 0), P(L, 0, BASE), P(0, 0, BASE)], look_.trim);
+    };
+    // The two walls of records, painted on every frame the scene is: the boards, the covers close up, the empty
+    // place of the record that plays, and the shade over what the host does not point at.
+    const shelves = (on, box, pointed, lit, read, ratio) => {
+      const s = view.s; const L = room.cols; const top = BASE + room.rows;
+      for (const [side, board] of boards.entries()) {
+        const T = board.tile; const scale = s / T;
+        on.save();
+        if (side) on.transform(scale, scale / 2, 0, scale, view.x, view.y - top * s);
+        else on.transform(scale, -scale / 2, 0, scale, view.x - L * s, view.y + L * s / 2 - top * s);
+        on.drawImage(board.pad, 0, 0);
+        // Close up, the covers themselves, as fine as they were made.
+        if (s > T * 0.7) for (const record of room.cells[side]) {
+          if (!record?.chip.cover) continue;
+          const [mx, my] = corners(record)[0];
+          if (mx < -MARGIN - s * 2 || mx > box.width + MARGIN + s || my < -MARGIN - s * 2 || my > box.height + MARGIN + s * 2) continue;
+          const image = near(record.chip.cover, { read, side: s * 0.88 * ratio });
+          if (image) on.drawImage(image, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
+        }
+        // The record that plays is out of its shelf: its sleeve stands by the deck, and its place is empty.
+        // It is an empty slot, in the slot's own colour, and the keyline over the print marks it.
+        for (const record of room.cells[side]) if (record?.chip.here) { on.fillStyle = WOOD[2]; on.fillRect(record.col * T + T * 0.04, record.row * T + T * 0.03, T * 0.92, T * 0.92); }
+        // A place that holds no record steps back toward the paper on a pale sheet, as the wall the host does not
+        // point at does: an empty shelf holds little ink, so a small library is not a dark slab beside its records.
+        if (!seen.dark && room.bare[side].length) {
+          on.beginPath(); for (const [col, row] of room.bare[side]) on.rect(col * T, row * T, T, T);
+          on.fillStyle = `rgb(${seen.ground.join(" ")} / ${BARE})`; on.fill();
+        }
+        // The records the host points at keep their light; the rest of the wall steps back. On pale paper it steps
+        // back toward the paper, so it holds less ink and prints finer; on a dark sheet it goes dark.
+        if (pointed.size) {
+          on.beginPath(); on.rect(0, 0, board.pad.width, board.pad.height);
+          for (const record of room.cells[side]) if (record && pointed.has(record)) on.rect(record.col * T + T * 0.03, record.row * T + T * 0.02, T * 0.94, T * 0.94);
+          on.fillStyle = seen.dark ? `rgba(6,6,14,${0.66 * lit})` : `rgb(${seen.ground.join(" ")} / ${0.62 * lit})`; on.fill("evenodd");
+        }
+        if (!side) {
+          // The left wall stands in its own shade.
+          on.fillStyle = "rgba(10,12,26,0.2)"; on.fillRect(0, 0, board.pad.width, board.pad.height);
+        }
+        // The shelves are darker toward the corner and toward the floor.
+        const nook = on.createLinearGradient(side ? 0 : board.pad.width, 0, side ? T * 2.2 : board.pad.width - T * 2.2, 0); nook.addColorStop(0, "rgba(6,6,16,0.45)"); nook.addColorStop(1, "rgba(6,6,16,0)");
+        on.fillStyle = nook; on.fillRect(0, 0, board.pad.width, board.pad.height);
+        const foot = on.createLinearGradient(0, board.pad.height - T * 1.5, 0, board.pad.height); foot.addColorStop(0, "rgba(6,6,16,0)"); foot.addColorStop(1, "rgba(6,6,16,0.3)");
+        on.fillStyle = foot; on.fillRect(0, 0, board.pad.width, board.pad.height);
+        on.restore();
+      }
+    };
+    // Light stays inside the room.
+    const lights = (on) => {
+      const L = room.cols; const H = room.high;
+      on.save(); on.beginPath();
+      [P(0, L, 0), P(0, L, H), P(0, 0, H), P(L, 0, H), P(L, 0, 0), P(L, L, 0)].forEach((p, i) => { if (i) on.lineTo(p[0], p[1]); else on.moveTo(p[0], p[1]); });
+      on.closePath(); on.clip();
+      furnish(on, view.s, "lights");
+      on.restore();
+    };
+    // The room's own dim air lies over everything in it, and lets go close up, where a cover shows as it is. The
+    // print lays it in the shader; only the flat room keeps this veil.
+    let veil = null;
+    const air = (strength, ambient) => {
+      if (strength <= 0) return;
+      veil ??= document.createElement("canvas");
+      if (veil.width !== scene.width || veil.height !== scene.height) { veil.width = scene.width; veil.height = scene.height; }
+      const on = veil.getContext("2d");
+      on.globalCompositeOperation = "source-over"; on.fillStyle = ambient; on.fillRect(0, 0, veil.width, veil.height);
+      on.globalCompositeOperation = "destination-in"; on.drawImage(scene, 0, 0);
+      brush.save(); brush.setTransform(1, 0, 0, 1, 0, 0); brush.globalCompositeOperation = "multiply"; brush.globalAlpha = strength; brush.drawImage(veil, 0, 0); brush.restore();
+    };
+    // While the view comes closer, moves away or travels, the still parts come from two layers painted once and
+    // laid down at the view's scale; they are painted again when the scale has changed by a quarter or no longer
+    // covers the glass. At rest the scene is painted at its true size and the layers are let go.
+    let layers = null;
+    const letGo = () => { if (!layers) return; layers.ground.width = layers.ground.height = layers.things.width = layers.things.height = 0; layers = null; };
+    const lend = () => {
+      layers ??= { ground: document.createElement("canvas"), things: document.createElement("canvas"), at: null };
+      for (const each of [layers.ground, layers.things]) if (each.width !== scene.width || each.height !== scene.height) { each.width = scene.width; each.height = scene.height; layers.at = null; }
+      return layers;
+    };
+
     function draw() {
       pending = 0;
-      if (!stage.isConnected) return;
+      if (asleep || !stage.isConnected || !room) return;
       const box = stage.getBoundingClientRect();
-      if (!box.width || !box.height || !records.length) return;
-      room ??= lay();
+      if (!box.width || !box.height) return;
+      seen ??= read();
+      // Two canvas pixels to a CSS px at most: a denser screen gains nothing the print would show.
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const margin = Math.round(MARGIN * ratio);
+      const wide = Math.round(box.width * ratio); const tall = Math.round(box.height * ratio);
+      if (sheet.width !== wide || sheet.height !== tall || scene.width !== wide + margin * 2) {
+        sheet.width = canvas.width = wide; sheet.height = canvas.height = tall;
+        scene.width = wide + margin * 2; scene.height = tall + margin * 2;
+        painted = null; letGo();
+      }
       view ??= { s: 0, x: 0, y: 0 };
       // Until the listener moves the view it is the opening view, also after the window changes its size.
       const sized = `${box.width}x${box.height}:${room.rows}x${room.cols}`;
@@ -669,189 +919,251 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!view.s || view.sized?.split(":")[1] !== sized.split(":")[1] || (!view.moved && view.sized !== sized)) { home(box); view.sized = sized; view.moved = false; }
       // What the host points at, as records on these walls. The first time, the view travels to them.
       const pointed = new Set(state.pointed ? records.filter((record) => record.side !== undefined && state.pointed.ids.has(record.chip.id)) : []);
-      if (state.pointed && !state.pointed.shown) {
+      if (pointed.size && !state.pointed.shown) {
+        beforePicks ??= { ...view };
         state.pointed.shown = true; state.pointed.at = performance.now();
-        if (pointed.size) {
-          const at = [...pointed].flatMap((record) => corners(record)).map(([x, y]) => [(x - view.x) / view.s, (y - view.y) / view.s]);
-          const xs = at.map((p) => p[0]); const ys = at.map((p) => p[1]);
-          const wide = Math.max(...xs) - Math.min(...xs); const tall = Math.max(...ys) - Math.min(...ys);
-          const s = Math.min(84, Math.max(fit(box), Math.min(box.width * 0.62 / wide, (box.height - PAD.top - PAD.bottom) * 0.7 / tall)));
-          view.moved = true;
-          travel = { from: { ...view }, to: { s, x: box.width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * s, y: (PAD.top + box.height - PAD.bottom) / 2 - (Math.max(...ys) + Math.min(...ys)) / 2 * s }, at: performance.now() };
-        }
+        const at = [...pointed].flatMap((record) => corners(record)).map(([x, y]) => [(x - view.x) / view.s, (y - view.y) / view.s]);
+        const xs = at.map((p) => p[0]); const ys = at.map((p) => p[1]);
+        const across = Math.max(...xs) - Math.min(...xs); const up = Math.max(...ys) - Math.min(...ys);
+        const s = Math.min(84, Math.max(fit(box), Math.min(box.width * 0.62 / across, (box.height - PAD.top - PAD.bottom) * 0.7 / up)));
+        view.moved = true;
+        travel = { from: { ...view }, to: { s, x: box.width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * s, y: (PAD.top + box.height - PAD.bottom) / 2 - (Math.max(...ys) + Math.min(...ys)) / 2 * s }, at: performance.now() };
       }
       if (travel) {
-        const raw = Math.min(1, (performance.now() - travel.at) / 650); const go = raw * raw * (3 - 2 * raw);
+        const raw = reduced() ? 1 : Math.min(1, (performance.now() - travel.at) / 650); const go = raw * raw * (3 - 2 * raw);
         view.s = travel.from.s * (travel.to.s / travel.from.s) ** go;
         view.x = travel.from.x + (travel.to.x - travel.from.x) * go; view.y = travel.from.y + (travel.to.y - travel.from.y) * go;
         if (raw >= 1) travel = null; else apply();
       }
-      const lit = state.pointed ? Math.min(1, (performance.now() - (state.pointed.at ?? 0)) / 400) : 0;
-      if (state.pointed && lit < 1) apply();
+      const lit = pointed.size ? (reduced() ? 1 : Math.min(1, (performance.now() - state.pointed.at) / 400)) : 0;
+      if (pointed.size && lit < 1) apply();
       hold(box);
-      const ratio = window.devicePixelRatio || 1;
-      for (const each of [sheet, canvas, scene]) if (each.width !== Math.round(box.width * ratio) || each.height !== Math.round(box.height * ratio)) { each.width = Math.round(box.width * ratio); each.height = Math.round(box.height * ratio); }
-      const look = getComputedStyle(stage);
-      const ink = look.getPropertyValue("--ink-rgb").trim().split(/[\s,]+/u).join(",") || "255,255,255";
-      const type = look.getPropertyValue("--sans").trim() || "-apple-system, sans-serif";
-      const dark = ink.split(",").reduce((sum, part) => sum + Number(part), 0) > 380;
+      // The room stands on a whole pixel, so a slid scene is read pixel for pixel and the screen's dots keep to
+      // pixel middles.
+      view.x = Math.round(view.x * ratio) / ratio; view.y = Math.round(view.y * ratio) / ratio;
       const s = view.s; const L = room.cols; const H = room.high; const top = BASE + room.rows;
       const ease = (from, to) => { const raw = Math.min(1, Math.max(0, (s - from) / (to - from))); return raw * raw * (3 - 2 * raw); };
-      stock();
+      const printed = 1 - ease(44, 120);
       // A changed room comes in over the room before it, in under a second.
       const FADE = 700; const from = state.roomFrom; const since = from ? performance.now() - from.at : FADE;
-      const fading = since < FADE; let printed = 0;
+      // The same room sent again changes nothing, so nothing fades.
+      if (from) from.same ??= JSON.stringify(from.room ?? null) === JSON.stringify(state.room ?? null);
+      const fading = since < FADE && !from.same;
       if (from && !fading) state.roomFrom = null;
-      const paint = () => {
-      // The scene, flat.
-      brush.setTransform(ratio, 0, 0, ratio, 0, 0);
-      brush.clearRect(0, 0, box.width, box.height);
-      brush.imageSmoothingQuality = "high";
-      const shape = (points_, fill) => { brush.beginPath(); points_.forEach((p, i) => { if (i) brush.lineTo(p[0], p[1]); else brush.moveTo(p[0], p[1]); }); brush.closePath(); brush.fillStyle = fill; brush.fill(); };
-      const look_ = { wall: "#5a6079", floor: "#8a6c5d", trim: "#33261f", ambient: "#9a9ebd", dim: 0.4, ...(scene_().palette ?? {}) };
-      // The floor: boards along the right wall, each its own tone, with the wood's grain.
-      {
-        const W = 12 * UNIT; const o = P(0, 0); const u = P(L, 0); const v = P(0, L);
-        brush.save(); brush.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / W, (v[1] - o[1]) / W, o[0], o[1]);
-        brush.beginPath(); brush.rect(0, 0, W, W); brush.clip();
-        brush.fillStyle = look_.floor; brush.fillRect(0, 0, W, W);
-        if ((look_.floorKind ?? "boards") === "boards") {
-          const r = noise(5); const board = UNIT * 0.5;
-          for (let row = 0; row * board < W; row += 1) for (let x = -r() * 180; x < W;) { const long = 120 + r() * 200; brush.fillStyle = r() > 0.5 ? `rgba(0,0,0,${r() * 0.13})` : `rgba(255,255,255,${r() * 0.08})`; brush.fillRect(x, row * board, long, board); brush.fillStyle = "rgba(20,12,8,0.4)"; brush.fillRect(x + long - 1, row * board, 1.2, board); x += long; }
-          brush.fillStyle = "rgba(20,12,8,0.34)"; for (let row = 1; row * board < W; row += 1) brush.fillRect(0, row * board - 0.6, W, 1.2);
-          brush.fillStyle = grain.wood; brush.fillRect(0, 0, W, W);
-        } else { brush.fillStyle = grain[look_.floorKind === "carpet" ? "wool" : "grit"]; brush.fillRect(0, 0, W, W); brush.fillRect(0, 0, W, W); }
-        // The floor is darker where it meets the walls.
-        for (const along of [true, false]) { const dusk = along ? brush.createLinearGradient(0, 0, 0, UNIT * 1.6) : brush.createLinearGradient(0, 0, UNIT * 1.6, 0); dusk.addColorStop(0, "rgba(6,6,16,0.5)"); dusk.addColorStop(1, "rgba(6,6,16,0)"); brush.fillStyle = dusk; brush.fillRect(0, 0, along ? W : UNIT * 1.6, along ? UNIT * 1.6 : W); }
-        brush.restore();
+      const now = scene_(); const pointing = state.pointed ?? null;
+      const slid = painted ? [Math.round((view.x - painted.x) * ratio), Math.round((view.y - painted.y) * ratio)] : [0, 0];
+      const zoomed = !painted || painted.s !== s;
+      // The same room sent again is the room the scene already holds.
+      if (painted && painted.room !== now) { if (from?.same) painted.room = now; else stale.still = true; }
+      // A scene laid down from its layers is sure of the glass only, not of the margin round it, so it is not slid.
+      const wanted = !painted || stale.scene || stale.still || settle || zoomed || fading || painted.fading || painted.lit !== lit || painted.pointing !== pointing
+        || Math.max(Math.abs(slid[0]), Math.abs(slid[1])) > (layers ? 0 : SLIP * ratio);
+      if (wanted) {
+        frame += 1;
+        quiet = 1 - 0.6 * printed;
+        const glass = (on) => on.setTransform(ratio, 0, 0, ratio, margin, margin);
+        const wipe = (on) => { on.setTransform(1, 0, 0, 1, 0, 0); on.clearRect(0, 0, on.canvas.width, on.canvas.height); glass(on); on.imageSmoothingQuality = "high"; };
+        const veiled = () => { if (!print) { const look_ = palette(); air(look_.dim * (0.3 + 0.7 * printed), look_.ambient); } };
+        const whole = () => { wipe(brush); ground(brush); shelves(brush, box, pointed, lit, true, ratio); furnish(brush, s, "things"); veiled(); lights(brush); };
+        if (fading) {
+          const keep = lend().ground; layers.at = null;
+          shown = from.room ?? null; whole();
+          const on = keep.getContext("2d"); on.setTransform(1, 0, 0, 1, 0, 0); on.clearRect(0, 0, keep.width, keep.height); on.drawImage(scene, 0, 0);
+          shown = undefined; whole();
+          const raw = since / FADE; const mix = raw * raw * (3 - 2 * raw);
+          brush.save(); brush.setTransform(1, 0, 0, 1, 0, 0); brush.globalAlpha = 1 - mix; brush.drawImage(keep, 0, 0); brush.restore();
+          apply();
+        } else if (painted && !settle && (zoomed || travel || (pointing && lit < 1))) {
+          lend();
+          // Where a layer painted at one view lies in the scene at this one.
+          const laidAt = () => { const k = s / layers.at.s; return [k, margin + ratio * view.x - k * (margin + ratio * layers.at.x), margin + ratio * view.y - k * (margin + ratio * layers.at.y)]; };
+          const covers = () => { const [k, x, y] = laidAt(); return k >= 0.8 && k <= 1.25 && x <= margin && y <= margin && x + k * scene.width >= margin + wide && y + k * scene.height >= margin + tall; };
+          if (!layers.at || stale.still || layers.at.room !== now || !covers()) {
+            const below = layers.ground.getContext("2d"); wipe(below); ground(below);
+            const above = layers.things.getContext("2d"); wipe(above); furnish(above, s, "things");
+            layers.at = { s, x: view.x, y: view.y, room: now };
+          }
+          const [k, x, y] = laidAt();
+          wipe(brush);
+          brush.setTransform(k, 0, 0, k, x, y); brush.drawImage(layers.ground, 0, 0); glass(brush);
+          shelves(brush, box, pointed, lit, false, ratio);
+          brush.setTransform(k, 0, 0, k, x, y); brush.drawImage(layers.things, 0, 0); glass(brush);
+          veiled(); lights(brush);
+        } else { whole(); letGo(); }
+        painted = { s, x: view.x, y: view.y, lit, pointing, room: now, fading };
+        stale.scene = stale.still = false; settle = false;
+        trim();
+        if (print) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
       }
-      furnish(s, "shadows");
-      shape([P(0, 0, 0), P(0, L, 0), P(0, L, H), P(0, 0, H)], look_.wall);
-      shape([P(0, 0, 0), P(0, L, 0), P(0, L, H), P(0, 0, H)], "rgba(8,8,22,0.24)");
-      shape([P(0, 0, 0), P(L, 0, 0), P(L, 0, H), P(0, 0, H)], look_.wall);
-      shape([P(0, 0, 0), P(0, L, 0), P(0, L, BASE), P(0, 0, BASE)], look_.trim);
-      shape([P(0, 0, 0), P(0, L, 0), P(0, L, BASE), P(0, 0, BASE)], "rgba(8,8,22,0.3)");
-      shape([P(0, 0, 0), P(L, 0, 0), P(L, 0, BASE), P(0, 0, BASE)], look_.trim);
-      for (const [side, board] of boards.entries()) {
-        const T = board.tile; const scale = s / T;
-        brush.save();
-        if (side) brush.transform(scale, scale / 2, 0, scale, view.x, view.y - top * s);
-        else brush.transform(scale, -scale / 2, 0, scale, view.x - L * s, view.y + L * s / 2 - top * s);
-        brush.drawImage(board.pad, 0, 0);
-        // Close up, the covers themselves, as fine as they were made.
-        if (s > T * 0.7) for (const record of room.cells[side]) {
-          if (!record?.chip.cover) continue;
-          const [mx, my] = corners(record)[0];
-          if (mx < -s * 2 || mx > box.width + s || my < -s * 2 || my > box.height + s * 2) continue;
-          const seen = picture(record.chip.cover);
-          if (seen) brush.drawImage(seen.image, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
-        }
-        // The record that plays is out of its shelf: its sleeve stands by the deck, and its place is empty.
-        for (const record of room.cells[side]) if (record?.chip.here) { brush.fillStyle = "#120d0b"; brush.fillRect(record.col * T + T * 0.04, record.row * T + T * 0.03, T * 0.92, T * 0.92); }
-        // The records the host points at keep their light; the rest of the wall steps back.
-        if (pointed.size) {
-          brush.beginPath(); brush.rect(0, 0, board.pad.width, board.pad.height);
-          for (const record of room.cells[side]) if (record && pointed.has(record)) brush.rect(record.col * T + T * 0.03, record.row * T + T * 0.02, T * 0.94, T * 0.94);
-          brush.fillStyle = `rgba(6,6,14,${0.66 * lit})`; brush.fill("evenodd");
-        }
-        if (!side) {
-          // The left wall stands in its own shade.
-          brush.fillStyle = "rgba(10,12,26,0.2)"; brush.fillRect(0, 0, board.pad.width, board.pad.height);
-        }
-        // The shelves are darker toward the corner and toward the floor.
-        const nook = brush.createLinearGradient(side ? 0 : board.pad.width, 0, side ? T * 2.2 : board.pad.width - T * 2.2, 0); nook.addColorStop(0, "rgba(6,6,16,0.45)"); nook.addColorStop(1, "rgba(6,6,16,0)");
-        brush.fillStyle = nook; brush.fillRect(0, 0, board.pad.width, board.pad.height);
-        const foot = brush.createLinearGradient(0, board.pad.height - T * 1.5, 0, board.pad.height); foot.addColorStop(0, "rgba(6,6,16,0)"); foot.addColorStop(1, "rgba(6,6,16,0.3)");
-        brush.fillStyle = foot; brush.fillRect(0, 0, board.pad.width, board.pad.height);
-        brush.restore();
-      }
-      furnish(s, "things");
-      printed = 1 - ease(44, 120);
-      // The room's own dim air lies over everything in it, and lets go close up, where a cover shows as it is.
-      const air = look_.dim * (0.3 + 0.7 * printed);
-      if (air > 0) {
-        veil.width = scene.width; veil.height = scene.height;
-        veilPen.globalCompositeOperation = "source-over"; veilPen.fillStyle = look_.ambient; veilPen.fillRect(0, 0, veil.width, veil.height);
-        veilPen.globalCompositeOperation = "destination-in"; veilPen.drawImage(scene, 0, 0);
-        brush.save(); brush.setTransform(1, 0, 0, 1, 0, 0); brush.globalCompositeOperation = "multiply"; brush.globalAlpha = air; brush.drawImage(veil, 0, 0); brush.restore();
-      }
-      // Light stays inside the room.
-      brush.save(); brush.beginPath();
-      [P(0, L, 0), P(0, L, H), P(0, 0, H), P(L, 0, H), P(L, 0, 0), P(L, L, 0)].forEach((p, i) => { if (i) brush.lineTo(p[0], p[1]); else brush.moveTo(p[0], p[1]); });
-      brush.closePath(); brush.clip();
-      furnish(s, "lights");
-      brush.restore();
-      };
-      if (fading) {
-        shown = from.room ?? null; paint();
-        if (veil2.width !== scene.width || veil2.height !== scene.height) { veil2.width = scene.width; veil2.height = scene.height; }
-        const keep = veil2.getContext("2d"); keep.clearRect(0, 0, veil2.width, veil2.height); keep.drawImage(scene, 0, 0);
-        shown = undefined; paint();
-        const raw = since / FADE; const mix = raw * raw * (3 - 2 * raw);
-        brush.save(); brush.setTransform(1, 0, 0, 1, 0, 0); brush.globalAlpha = 1 - mix; brush.drawImage(veil2, 0, 0); brush.restore();
-        apply();
-      } else paint();
+      // A scene that was slid, or laid down from its layers, is painted true once the view rests.
+      const slip = [Math.round((view.x - painted.x) * ratio), Math.round((view.y - painted.y) * ratio)];
+      clearTimeout(rest); rest = 0;
+      if (layers || slip[0] || slip[1]) rest = setTimeout(() => { rest = 0; settle = true; apply(); }, layers ? LINGER : REST);
       if (print) {
-        gl.viewport(0, 0, sheet.width, sheet.height);
-        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
-        gl.uniform2f(print.u.room, sheet.width, sheet.height); gl.uniform1f(print.u.ratio, ratio); gl.uniform2f(print.u.view, view.x, view.y);
-        { const m = L / TUNED; gl.uniform4f(print.u.shape, s * m, L / m, H / m, reachOut() / m); } gl.uniform1f(print.u.time, drift ? performance.now() / 1000 : 0); gl.uniform1f(print.u.pitch, PITCH); gl.uniform1f(print.u.print, printed); gl.uniform1f(print.u.dark, dark ? 1 : 0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const look_ = palette(); const m = L / TUNED; const T = screenTile(ratio); const span = s * m;
+        const shape_ = [span, L / m, H / m, reachOut() / m];
+        // The room's box on the glass with the farthest reach of a loose square, inside the bands where it shows.
+        const fade = [seen.bar + 18, seen.bar + 96, box.height - 40, box.height - 8];
+        const x0 = Math.max(0, view.x - (shape_[1] + 7.5) * span); const x1 = Math.min(box.width, view.x + (shape_[1] + 7.5) * span);
+        const y0 = Math.max(0, fade[0] - T.css * 3, view.y - (shape_[2] + 11) * span); const y1 = Math.min(box.height, fade[3] + T.css * 3, view.y + (shape_[3] + 13.5) * span);
+        const strength = seen.coverLight <= 0 ? 0.7 : seen.coverLight < 0.75 ? 0.5 : seen.coverLight < 1.35 ? 0.38 : 0.22;
+        show({ ratio, x: view.x, y: view.y, shift: [margin - slip[0], margin - slip[1]], printed, dark: seen.dark, shape: shape_,
+          // On a screen of two pixels to one the room's dots are the window's own; a coarser one keeps the pitch it had.
+          pitch: ratio >= 1.75 ? T.spacing : 2.2, tile: T.css,
+          // Album colour: how much of the covers' colour the far wall gives up to grey.
+          mute: strength * printed,
+          air: [...[1, 3, 5].map((at) => Number.parseInt(look_.ambient.slice(at, at + 2), 16) / 255), look_.dim * (0.3 + 0.7 * printed)],
+          // On pale paper the squares that left the room are fainter and stay nearer.
+          scatter: seen.dark ? [1, 1] : [0.6, 0.85], fade,
+          cut: [Math.floor(x0 * ratio), Math.floor(tall - y1 * ratio), Math.max(0, Math.ceil((x1 - x0) * ratio)), Math.max(0, Math.ceil((y1 - y0) * ratio))] });
       }
       // Over the print, sharp: the record that plays, the record under the pointer, and the groups' names.
       pen.setTransform(ratio, 0, 0, ratio, 0, 0);
       pen.clearRect(0, 0, box.width, box.height);
-      if (!print) pen.drawImage(scene, 0, 0, box.width, box.height);
-      const ring = (record, alpha, wide) => { const at = corners(record); pen.beginPath(); at.forEach((p, i) => { if (i) pen.lineTo(p[0], p[1]); else pen.moveTo(p[0], p[1]); }); pen.closePath(); pen.strokeStyle = `rgba(255,255,255,${alpha})`; pen.lineWidth = wide; pen.stroke(); };
-      for (const record of records) if (record.chip.here && record.side !== undefined) ring(record, 0.95, 2);
-      if (aimed && aimed.side !== undefined) ring(aimed, 0.7, 1.5);
-      for (const record of pointed) ring(record, 0.5 * lit, 1);
-      // A chosen record comes out of its shelf and turns to face the listener before it opens.
-      if (pull) {
-        const raw = Math.min(1, (performance.now() - pull.at) / 240); const go = 1 - (1 - raw) ** 3;
-        const from = corners(pull.record); const side = Math.max(s * 1.9, 132);
-        const cx = (from[0][0] + from[2][0]) / 2; const cy = (from[0][1] + from[2][1]) / 2 - side * 0.12;
-        const to = [[cx - side / 2, cy - side / 2], [cx + side / 2, cy - side / 2], [cx + side / 2, cy + side / 2], [cx - side / 2, cy + side / 2]];
-        const [a, b, , d] = from.map((p, i) => [p[0] + (to[i][0] - p[0]) * go, p[1] + (to[i][1] - p[1]) * go]);
-        const seen = pull.record.chip.cover ? picture(pull.record.chip.cover) : null;
-        pen.save(); pen.transform(b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]);
-        pen.shadowColor = `rgba(0,0,0,${0.5 * go})`; pen.shadowBlur = 24 * go; pen.shadowOffsetY = 10 * go;
-        pen.fillStyle = "#1a1512"; pen.fillRect(0, 0, 1, 1); pen.shadowColor = "transparent";
-        if (seen) pen.drawImage(seen.image, 0, 0, 1, 1);
-        pen.restore();
-        if (raw >= 1) { const open_ = pull.record.chip.open; pull = null; open_?.(); } else apply();
+      if (!print) pen.drawImage(scene, margin - slip[0], margin - slip[1], wide, tall, 0, 0, box.width, box.height);
+      // Where the print lets the room go at the top and the bottom, what lies over it goes too. The flat room's
+      // mask does this in the sheet.
+      const band = (a, b, y) => { const raw = Math.min(1, Math.max(0, (y - a) / (b - a))); return raw * raw * (3 - 2 * raw); };
+      const through = (y) => (print ? band(seen.bar + 18, seen.bar + 96, y) * (1 - band(box.height - 40, box.height - 8, y)) : 1);
+      const inkAt = (alpha) => `rgb(${seen.ink.join(" ")} / ${alpha})`;
+      const trace = (at) => { pen.beginPath(); at.forEach((p, i) => { if (i) pen.lineTo(p[0], p[1]); else pen.moveTo(p[0], p[1]); }); pen.closePath(); };
+      // A ring is a keyline: the ground's colour under a line of the ink, so it is found on a pale cover and on a
+      // dark one, on any sheet.
+      const ring = (record, under, line, alpha, strength = 1) => {
+        const at = corners(record); const share = strength * through((at[0][1] + at[2][1]) / 2); if (share <= 0) return;
+        trace(at);
+        pen.strokeStyle = `rgb(${seen.ground.join(" ")} / ${share})`; pen.lineWidth = under; pen.stroke();
+        pen.strokeStyle = inkAt(alpha * share); pen.lineWidth = line; pen.stroke();
+      };
+      for (const record of pointed) {
+        if (record.chip.id === state.pointed.active) ring(record, 5, 2.5, 1, lit);
+        else ring(record, 2.5, 1.25, 0.8, lit);
       }
-      const show = Math.min(1, Math.max(0, (90 - s) / 30));
-      if (show > 0) {
-        pen.textBaseline = "middle"; pen.textAlign = "center"; pen.font = `600 11px ${type}`; pen.letterSpacing = "2.2px";
-        const set = [];
-        for (const title of room.titles) {
-          const [x, y0_] = title.side ? P(title.col, 0, top + CROWN) : P(0, L - title.col, top + CROWN); const y = y0_ - 16;
-          if (x < -200 || x > box.width + 200 || y < 0 || y > box.height) continue;
-          const wide = pen.measureText(title.text).width + 20;
-          // A name that would lie on one already set is left out; the larger groups come first.
-          if (set.some((other) => Math.abs(other.x - x) < (other.wide + wide) / 2 + 6 && Math.abs(other.y - y) < 26)) continue;
-          set.push({ x, y, wide });
-          pen.globalAlpha = show * 0.82; pen.fillStyle = "rgb(12,14,17)";
-          pen.beginPath(); pen.roundRect(x - wide / 2, y - 11, wide, 22, 11); pen.fill();
-          pen.globalAlpha = show; pen.fillStyle = "rgba(255,255,255,0.92)"; pen.fillText(title.text, x + 1.1, y + 0.5);
+      for (const record of records) if (record.chip.here && record.side !== undefined) ring(record, 3, 1.25, 0.93);
+      // The record the keys hold shows the solid ring of the focus; the one under the pointer a finer line.
+      if (aimed && aimed.side !== undefined) { if (keyed) ring(aimed, 4, 2, 0.93); else ring(aimed, 2, 1, 0.8); }
+      // The tag follows the record the keys aim at, wherever the view took it.
+      if (repin || travel) { repin = false; if (aimed && keyed && !pull && !tag.hidden) pin(aimed, box); }
+      // A group's name is a paper slip over the wall's crown, in the words the host wrote. It keeps inside its own
+      // wall and inside the window, and under the search field and the +. Slips fade as the listener comes close:
+      // between 60 and 90 px a record, or a little past the opening view where a small library opens closer than that.
+      const whole = Math.max(60, opening(box) * 1.15);
+      const named = Math.min(1, Math.max(0, (whole * 1.5 - s) / (whole * 0.5)));
+      if (named > 0 && room.titles.length) {
+        pen.textBaseline = "middle"; pen.textAlign = "center"; pen.font = `500 12px ${seen.type}`; pen.letterSpacing = "0px";
+        // What lies over the room: a slip moves down from under the search field and the +, and one that a name being
+        // typed or the note of an empty library would cover is left out.
+        if (!kept) {
+          kept = [[finder, false], [add, false], [stage.parentNode?.querySelector(".map-typing"), true], [empty, true]].filter(([node]) => node).map(([node, covers]) => [node.getBoundingClientRect(), covers])
+            .filter(([each]) => each.width).map(([each, covers]) => ({ x0: each.left - box.left - 8, x1: each.right - box.left + 8, y1: each.bottom - box.top + 8, covers }));
         }
-        pen.globalAlpha = 1; pen.letterSpacing = "0px"; pen.textAlign = "left";
+        const set = []; const hair = 1 / ratio; const within = (value, low, high) => (low <= high ? Math.min(high, Math.max(low, value)) : (low + high) / 2);
+        for (const title of room.titles) {
+          let x = view.x + (title.side ? title.col : title.col - L) * s;
+          if (x < -200 || x > box.width + 200) continue;
+          const across = Math.ceil(pen.measureText(title.text).width) + 16; const half = across / 2;
+          const [start, end] = title.side ? [view.x, view.x + L * s] : [view.x - L * s, view.x];
+          x = within(within(x, start + half, end - half), 12 + half, box.width - 12 - half);
+          // The crown where the slip stands now, and the wall's foot under it.
+          const foot = view.y + Math.abs(x - view.x) / 2; let y = foot - (top + CROWN) * s - 16;
+          // Under the bar every slip keeps to one line, the one that clears the search field.
+          let least = seen.bar + 54;
+          for (const each of kept) if (!each.covers && x - half < each.x1 && x + half > each.x0) least = Math.max(least, each.y1);
+          y = Math.max(y, least + 11);
+          if (kept.some((each) => each.covers && x - half < each.x1 && x + half > each.x0 && y - 11 < each.y1)) continue;
+          // A slip is whole or it is not there: none stands off its wall, or where the room goes at the bottom.
+          if (y + 11 > foot || y + 11 > box.height - 40) continue;
+          // A name that would lie on one already set is left out; the larger groups come first.
+          if (set.some((other) => Math.abs(other.x - x) < (other.half + half) + 6 && Math.abs(other.y - y) < 26)) continue;
+          set.push({ x, y, half });
+          const x0 = Math.round((x - half) * ratio) / ratio; const y0 = Math.round((y - 11) * ratio) / ratio;
+          pen.globalAlpha = named;
+          pen.beginPath(); pen.roundRect(x0, y0, across, 22, 4); pen.fillStyle = `rgb(${seen.raised.join(" ")})`; pen.fill();
+          pen.beginPath(); pen.roundRect(x0 + hair / 2, y0 + hair / 2, across - hair, 22 - hair, 4 - hair / 2); pen.strokeStyle = inkAt(0.22); pen.lineWidth = hair; pen.stroke();
+          pen.fillStyle = inkAt(seen.text); pen.fillText(title.text, x0 + half, y0 + 11.5);
+        }
+        pen.globalAlpha = 1; pen.textAlign = "left";
+      }
+      // A chosen record comes off its shelf and travels to where the opened view keeps its sleeve, growing to that
+      // sleeve's size, and the view opens under it: the sleeve there is the one that left the wall. What opens no
+      // such view (a folder), and a record with no cover to show there, only steps out of its shelf. Nothing here is
+      // blurred; the cast is the screen's dots.
+      if (pull) {
+        const raw = pull.done ? 1 : Math.min(1, (performance.now() - pull.at) / (pull.to ? PULL : 240)); const go = 1 - (1 - raw) ** 3;
+        const from_ = corners(pull.record);
+        let to = null;
+        if (pull.to) { const { left, top, side } = pull.to; to = [[left, top], [left + side, top], [left + side, top + side], [left, top + side]]; }
+        else {
+          const side = Math.max(s * 1.9, 132); const cx = (from_[0][0] + from_[2][0]) / 2; const cy = (from_[0][1] + from_[2][1]) / 2 - side * 0.12;
+          to = [[cx - side / 2, cy - side / 2], [cx + side / 2, cy - side / 2], [cx + side / 2, cy + side / 2], [cx - side / 2, cy + side / 2]];
+        }
+        const [a, b, c, d] = from_.map((p, i) => [p[0] + (to[i][0] - p[0]) * go, p[1] + (to[i][1] - p[1]) * go]);
+        const across = Math.hypot(b[0] - a[0], b[1] - a[1]); const down = Math.hypot(d[0] - a[0], d[1] - a[1]);
+        // The corners round as it comes to rest, to the sleeve's own corner.
+        const round = { x: 4 * go / Math.max(1, across), y: 4 * go / Math.max(1, down) };
+        const cover = pull.record.chip.cover; const image = near(cover); const board = boards?.[pull.record.side];
+        pen.save(); pen.transform(b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]);
+        pen.beginPath(); pen.roundRect(0, 0, 1, 1, round); pen.clip();
+        // A record without a cover is a blank sleeve: the ground with a little of the ink, as the opened view shows it.
+        pen.fillStyle = `rgb(${seen.ground.join(" ")})`; pen.fillRect(0, 0, 1, 1);
+        pen.fillStyle = inkAt(0.045); pen.fillRect(0, 0, 1, 1);
+        // As fine as the sheet draws the sleeve it becomes.
+        pen.imageSmoothingQuality = "high";
+        if (image) pen.drawImage(image, 0, 0, 1, 1);
+        // Until the cover itself is read, the wall's small picture of it stands in.
+        else if (cover && board) { const T = board.tile; pen.drawImage(board.pad, pull.record.col * T + T * 0.06, pull.record.row * T + T * 0.05, T * 0.88, T * 0.88, 0, 0, 1, 1); }
+        pen.restore();
+        // The sleeve's hairline, just outside it, as the sheet draws one.
+        const mx = (a[0] + c[0]) / 2; const my = (a[1] + c[1]) / 2; const out = 1 + 0.5 / Math.max(1, (across + down) / 2);
+        const [ea, eb, , ed] = [a, b, c, d].map((p) => [mx + (p[0] - mx) * out, my + (p[1] - my) * out]);
+        pen.save(); pen.transform(eb[0] - ea[0], eb[1] - ea[1], ed[0] - ea[0], ed[1] - ea[1], ea[0], ea[1]);
+        pen.beginPath(); pen.roundRect(0, 0, 1, 1, round); pen.restore();
+        pen.strokeStyle = inkAt(seen.dark ? 0.24 : 0.22); pen.lineWidth = 0.5; pen.stroke();
+        // The cast grows under it as it comes to lie on the sheet.
+        const lies = Math.max(0, (go - 0.4) / 0.6);
+        if (lies > 0) {
+          const wide_ = Math.max(0, (Math.abs(c[0] - d[0]) - 20) * lies); const x = (c[0] + d[0]) / 2 - wide_ / 2; const y = Math.max(c[1], d[1]) + 1;
+          // The cast's dots are counted from its own corner, as the sheet counts the cast of the sleeve it becomes.
+          const ox = Math.round(((c[0] + d[0]) / 2 - (Math.abs(c[0] - d[0]) - 20) / 2) * ratio) / ratio; const oy = Math.round(y * ratio) / ratio;
+          pen.save(); pen.translate(ox, oy); castUnder(pen, x - ox, 0, wide_, seen, ratio); pen.restore();
+        }
+        if (pull.done) { if (performance.now() - pull.done > HELD) pull = null; apply(); }
+        else if (raw >= 1) { const record = pull.record; pull.done = performance.now(); apply(); hand(record); }
+        else apply();
       }
     }
-    const apply = () => { if (!pending) pending = requestAnimationFrame(draw); };
-    redraw = apply;
-    requestAnimationFrame(apply);
-    new ResizeObserver(apply).observe(stage);
+    const apply = () => { if (!pending && !asleep) pending = requestAnimationFrame(draw); };
+    new ResizeObserver(() => { kept = null; repin = true; apply(); }).observe(stage);
+    // A theme, the album colour and the screen's density change the print and what lies over it, not the scene.
+    // Only what steps back toward the paper is painted in the sheet's own colour: the wall the host does not point
+    // at, and the places that hold no record.
+    onLook(() => { seen = null; kept = null; if (state.pointed || room?.bare.some((wall) => wall.length)) stale.scene = true; apply(); });
+
+    // The loose squares move on their own. Only the sheet is printed again for that; the scene is not painted. The
+    // ticker runs only while the room shows, the window is in front and seen, and motion is wanted.
+    let ticker = 0;
+    const tick = () => { if (!pending && print && shownLast) show(shownLast); };
+    const wake = () => {
+      const on = !asleep && stage.isConnected && !root.hidden && !document.hidden && document.hasFocus() && !reduced();
+      if (on && !ticker) ticker = setInterval(tick, 80);
+      if (!on && ticker) { clearInterval(ticker); ticker = 0; }
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake); window.addEventListener("blur", wake);
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => { wake(); apply(); });
+
     // The wheel and the pinch both come closer and move away, round the place under the pointer.
+    const zoom = (px, py, to, box) => {
+      travel = beforePicks = null;
+      const s = Math.min(NEAR, Math.max(fit(box), to));
+      view.x = px - (px - view.x) * (s / view.s); view.y = py - (py - view.y) * (s / view.s); view.s = s; view.moved = true;
+    };
     stage.addEventListener("wheel", (event) => {
       if (!view?.s || !room) return;
       event.preventDefault();
+      if (pull) return;
       const box = stage.getBoundingClientRect();
-      const px = event.clientX - box.left; const py = event.clientY - box.top;
-      const s = Math.min(NEAR, Math.max(fit(box), view.s * Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0035))));
-      view.x = px - (px - view.x) * (s / view.s); view.y = py - (py - view.y) * (s / view.s); view.s = s; view.moved = true;
+      zoom(event.clientX - box.left, event.clientY - box.top, view.s * Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0035)), box);
       tag.hidden = true; apply();
     }, { passive: false });
     let drag = null;
@@ -861,8 +1173,34 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (!drag || !view) return;
       const dx = event.clientX - drag.x; const dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      travel = beforePicks = null;
       if (!drag.moved) { drag.moved = true; stage.classList.add("dragging"); tag.hidden = true; }
       view.x += dx; view.y += dy; view.moved = true; drag.x = event.clientX; drag.y = event.clientY;
+      apply();
+    };
+    // What a chosen record opens, told what lands there (shelf.mjs): the view opens with that sleeve in place, under
+    // the name and the line the wall already knows, so nothing moves when the songs arrive. A record without a cover
+    // has no sleeve to carry over.
+    const carries = (record) => Boolean(record.chip.opens && record.chip.cover);
+    const hand = (record) => {
+      const chip = record.chip;
+      if (carries(record)) land({ id: chip.opens, cover: chip.cover, title: chip.title, by: chip.line?.by ?? "", counted: chip.line?.counted ?? "", menu: chip.menu });
+      chip.open?.();
+    };
+    // A record is taken off the wall and opens. Without motion it opens at once.
+    const take = (record) => {
+      tag.hidden = true;
+      if (keyed) held = record;
+      if (reduced()) { hand(record); return; }
+      const box = stage.getBoundingClientRect();
+      pull = { record, at: performance.now(), to: carries(record) ? artBox(box.width, seen?.bar) : null, done: 0 };
+      apply();
+    };
+    const release = () => { if (!state.pointed) return false; onRelease(); return true; };
+    const restore = () => {
+      if (beforePicks) view = beforePicks;
+      travel = beforePicks = null;
+      repin = true;
       apply();
     };
     const drop = (event) => {
@@ -870,13 +1208,13 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       const moved = drag?.moved; drag = null; stage.classList.remove("dragging");
       if (moved || event.type !== "mouseup" || event.button !== 0 || !stage.contains(event.target)) return;
       const hit = under(event);
-      if (hit) { tag.hidden = true; pull = { record: hit, at: performance.now() }; apply(); }
+      if (hit) take(hit);
       // A click on the bare room lets go of what the host pointed at.
-      else if (state.pointed) { state.pointed = null; apply(); }
+      else release();
     };
     // The move and the release are heard on the window, so a drag goes on past the room's edge.
     stage.addEventListener("mousedown", (event) => {
-      if (event.button !== 0 || drag) return;
+      if (event.button !== 0 || drag || pull) return;
       drag = { x: event.clientX, y: event.clientY, moved: false };
       window.addEventListener("mousemove", haul); window.addEventListener("mouseup", drop);
     });
@@ -890,59 +1228,212 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       if (col < 0 || row < 0 || col >= room.cols || row >= room.rows) return null;
       return room.cells[side][row * room.cols + col];
     };
-    stage.addEventListener("mousemove", (event) => {
-      if (drag?.moved) return;
-      // The record under the pointer says what it is: its real cover with its name and its artist.
-      const hit = under(event);
-      stage.classList.toggle("aim", Boolean(hit));
-      if (hit !== aimed) { aimed = hit; apply(); }
-      if (!hit) { tag.hidden = true; return; }
-      const box = stage.getBoundingClientRect();
+    // The record under the pointer, or the one the keys aim at, says what it is: its real cover with its name and
+    // its artist. The tag is made when another record is aimed at, not on every move.
+    const label = (record) => {
       const words = make("span", "map-tag-words");
-      words.append(make("strong", "", hit.chip.title), make("span", "", hit.chip.sub ?? ""));
+      words.append(make("strong", "", record.chip.title), make("span", "", record.chip.sub ?? ""));
       const parts = [words];
-      if (hit.chip.cover) { const art = make("span", "tile-art"); drawCover(art, hit.chip.cover, "record"); parts.unshift(art); }
+      if (record.chip.cover) { const art = make("span", "tile-art"); drawCover(art, record.chip.cover, "record"); parts.unshift(art); }
       tag.replaceChildren(...parts);
-      const at = corners(hit);
+    };
+    const pin = (record, box = stage.getBoundingClientRect()) => {
+      const at = corners(record);
       tag.style.left = `${Math.min(box.width - 150, Math.max(150, (at[2][0] + at[3][0]) / 2))}px`;
       tag.style.top = `${Math.min(box.height - 90, Math.max(at[2][1], at[3][1]) + 10)}px`;
       tag.hidden = false;
+    };
+    // One record is aimed at, by the pointer or by the keys. Its cover is read now, so it is there if the record is
+    // pulled out.
+    const aim = (record, byKeys = false) => {
+      const was = keyed;
+      keyed = Boolean(record) && byKeys;
+      stage.classList.toggle("aim", Boolean(record) && !byKeys);
+      // The same record, passed between the keys and the pointer, changes only its ring.
+      if (record === aimed) { if (was !== keyed) apply(); return; }
+      aimed = record;
+      if (record) { label(record); near(record.chip.cover); }
+      if (byKeys) said.textContent = record ? [record.chip.title, record.chip.sub].filter(Boolean).join(", ") : "";
+      apply();
+    };
+    // A page that moves under a still pointer sends moves of its own; only a pointer that moved takes the aim.
+    let pointer = null;
+    stage.addEventListener("mousemove", (event) => {
+      if (drag?.moved || pull) return;
+      const still = pointer && pointer[0] === event.clientX && pointer[1] === event.clientY;
+      pointer = [event.clientX, event.clientY];
+      if (still && keyed) return;
+      const hit = under(event);
+      if (hit === aimed && !keyed && (!hit || !tag.hidden)) return;
+      aim(hit);
+      if (hit) pin(hit); else tag.hidden = true;
     });
-    stage.addEventListener("mouseleave", () => { tag.hidden = true; if (aimed) { aimed = null; apply(); } });
-    return stage;
+    const unaim = () => { tag.hidden = true; pointer = null; aim(null); };
+    stage.addEventListener("mouseleave", () => { pointer = null; if (!keyed) unaim(); });
+
+    // The keys. The arrows move the aim along the shelves, across both walls as the glass shows them; Return takes the
+    // record out; + and - come closer and move away round it; 0 goes back to the opening view; Escape lets go of what
+    // the host pointed at.
+    const middle = (record) => { const at = corners(record); return [(at[0][0] + at[2][0]) / 2, (at[0][1] + at[2][1]) / 2]; };
+    const cell = (place_, row) => room.cells[place_ < room.cols ? 0 : 1][row * room.cols + (place_ % room.cols)];
+    // The record nearest a point on the glass: where the keys start when nothing is aimed at.
+    const nearest = ([x, y]) => {
+      let best = null; let least = Infinity;
+      for (const record of records) { if (record.side === undefined) continue; const [cx, cy] = middle(record); const far_ = (cx - x) ** 2 + (cy - y) ** 2; if (far_ < least) { least = far_; best = record; } }
+      return best;
+    };
+    // The view moves just enough to keep the aimed record clear of the bar, the search field and the composer.
+    const reveal = (record, box) => {
+      const [cx, cy] = middle(record); const reach = view.s * 0.75;
+      const low = [48 + reach, (seen?.bar ?? 44) + 70 + reach]; const high = [box.width - 48 - reach, box.height - 150 - reach];
+      const dx = low[0] > high[0] ? box.width / 2 - cx : Math.max(0, low[0] - cx) + Math.min(0, high[0] - cx);
+      const dy = low[1] > high[1] ? box.height / 2 - cy : Math.max(0, low[1] - cy) + Math.min(0, high[1] - cy);
+      if (dx || dy) { view.x += dx; view.y += dy; view.moved = true; }
+    };
+    // Where the keys take up again: the record they held last, if it still stands there, else the one in the middle
+    // of the glass.
+    let held = null;
+    const resume = (box) => {
+      const there = held ? room.cells[held.side]?.[held.row * room.cols + held.col] : null;
+      return there?.sign === held?.sign && there ? there : nearest([box.width / 2, box.height / 2]);
+    };
+    const step = (dx, dy) => {
+      travel = beforePicks = null;
+      if (!records.some((record) => record.side !== undefined)) return false;
+      const box = stage.getBoundingClientRect();
+      let next = null;
+      if (!aimed || aimed.side === undefined) next = resume(box);
+      // The first arrow after the keys came to the room names the record they hold; the next ones move.
+      else if (keyed && tag.hidden) next = aimed;
+      else {
+        let place_ = (aimed.side ? room.cols : 0) + aimed.col + dx; let row = aimed.row + dy;
+        for (; !next && place_ >= 0 && place_ < room.cols * 2 && row >= 0 && row < room.rows; place_ += dx, row += dy) {
+          next = cell(place_, row);
+          // Along a shelf that ends early, the nearest record above it in the next column is the next one.
+          for (let up = row - 1; !next && dx && up >= 0; up -= 1) next = cell(place_, up);
+        }
+        if (!next) return false;
+      }
+      reveal(next, box); aim(next, true); repin = true; pin(next, box); apply();
+      return true;
+    };
+    stage.addEventListener("keydown", (event) => {
+      if (event.target !== stage || !room || !view?.s || pull || event.metaKey || event.ctrlKey || event.altKey) return;
+      const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (arrow) {
+        event.preventDefault();
+        // Past the top shelf is the search field, as from a grid's first row.
+        if (!step(...arrow) && event.key === "ArrowUp" && aimed?.row === 0) search.focus();
+      } else if (event.key === "Enter") {
+        if (aimed) { event.preventDefault(); take(aimed); }
+      } else if (["+", "=", "-", "_"].includes(event.key)) {
+        event.preventDefault();
+        const box = stage.getBoundingClientRect(); const [px, py] = aimed ? middle(aimed) : [box.width / 2, box.height / 2];
+        zoom(px, py, view.s * (event.key === "-" || event.key === "_" ? 0.8 : 1.25), box);
+        repin = true; apply();
+      } else if (event.key === "0") {
+        event.preventDefault(); travel = beforePicks = null; view.s = 0; view.moved = false; repin = true; apply();
+      } else if (event.key === "Escape" && release()) { event.preventDefault(); event.stopPropagation(); }
+    });
+    // When the keys come to the room, the record they will start from shows the ring; its tag waits for an arrow.
+    stage.addEventListener("focus", () => {
+      if (aimed || pull || !room || !view?.s || !stage.matches(":focus-visible")) return;
+      const box = stage.getBoundingClientRect(); const next = resume(box);
+      if (next) { reveal(next, box); aim(next, true); }
+    });
+    // An aim the keys set goes when the keys leave the room, and is where they take up again.
+    stage.addEventListener("blur", () => { if (keyed) { held = aimed; unaim(); } });
+
+    // The library as it is now. The records take their places again; a wall is stocked only where it changed, and
+    // a library that shows the same as before paints nothing.
+    const update = (points, groups) => {
+      const order = new Map(groups.map((group, at) => [group.id, at]));
+      records = points.slice().sort((a, b) => (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) || a.at.x - b.at.x || a.at.y - b.at.y)
+        .flatMap((point) => point.chips.map((chip) => ({ chip, point, sign: `${point.key}\n${chip.id ?? ""}\n${chip.cover ?? ""}` })));
+      room = lay(groups);
+      const now = JSON.stringify([room.titles, records.map((record) => [record.sign, record.point.group, record.chip.here ? 1 : 0])]);
+      if (now !== laid) { laid = now; stock(); stale.scene = stale.still = true; }
+      // What lies over the room (a name being typed, the note of an empty library) may have come or gone.
+      kept = null;
+      // A room with no record has nothing for the keys to hold, so the room itself shows the focus.
+      stage.classList.toggle("bare", !records.length);
+      // The record under the pointer is the one that stands there now, if it is still the same record.
+      if (aimed) {
+        const there = room.cells[aimed.side]?.[aimed.row * room.cols + aimed.col];
+        if (there?.sign === aimed.sign && there.chip.title === aimed.chip.title && there.chip.sub === aimed.chip.sub) aimed = there; else unaim();
+      }
+      // A record on its way out is the one that stands in its place now, or the way out ends.
+      if (pull) { const there = room.cells[pull.record.side]?.[pull.record.row * room.cols + pull.record.col]; if (there?.sign === pull.record.sign) pull.record = there; else pull = null; }
+      apply();
+    };
+    // Asleep, the room paints nothing, prints nothing and keeps no ticker; awake it shows what it last held.
+    const sleep = (on) => {
+      if (asleep === on) { wake(); return; }
+      asleep = on;
+      if (on) { clearTimeout(rest); rest = 0; letGo(); unaim(); pull = null; } else apply();
+      wake();
+    };
+    return { stage, update, sleep, release, restore, apply };
   }
+  // The room, made the first time the face shows it and kept for the life of the face.
+  let place = null;
+  // Where the map puts the artists, kept while the host's map and the library's artists stay the same, so a redraw
+  // does not place them again.
+  let placing = null;
+  const placed = (known) => {
+    const sign = JSON.stringify(known); const drawn = state.map ?? null;
+    if (placing?.map !== drawn || placing.sign !== sign) placing = { map: drawn, sign, places: placeMusicMap(drawn, known) };
+    return placing.places;
+  };
   function shop() {
     const { playlists } = library();
     const { albums, artists, made } = collection();
     const points = [];
     const point = (key, name_, group, chips, open_, extra = {}) => points.push({ key, name: name_, group, chips, open: open_, weight: 0.2, sub: "", room: artistRoom(chips.length), ...extra });
     const behind = new Map();
-    for (const each of albums) { const key = told(each.artist); behind.set(key, [...(behind.get(key) ?? []), each]); }
+    for (const each of albums) {
+      const key = told(each.artist);
+      if (!behind.has(key)) behind.set(key, []);
+      behind.get(key).push(each);
+    }
     const most = Math.max(1, ...[...behind.values()].map((held) => held.length));
-    const playing = told(playingNow?.album);
+    // Two different records can share a title. Take only the playing sleeve off the wall.
+    const title = told(playingNow?.album);
+    const candidates = title ? albums.filter((album) => told(album.name) === title) : [];
+    const playing = candidates.length === 1 ? candidates[0]
+      : candidates.find((album) => playingNow.image && coverUrl(album.cover) === playingNow.image)
+        ?? candidates.find((album) => playingNow.artists?.some((artist) => told(artist) === told(album.artist)));
     const known = [];
-    for (const held of behind.values()) {
+    // The artists by name, the first of a name as a search through them would find it.
+    const named = new Map();
+    for (const each of artists) { const key = told(each.name); if (!named.has(key)) named.set(key, each); }
+    for (const [key, held] of behind) {
       // An artist the library holds only albums of still gets a point, by the name on its albums.
-      const artist = artists.find((each) => told(each.name) === told(held[0].artist)) ?? { id: `artist:${told(held[0].artist)}`, name: held[0].artist };
-      const chips = held.map((each) => ({ id: each.id, title: each.name, sub: each.artist, cover: coverUrl(each.cover), open: () => open(each.id), here: Boolean(playing) && told(each.name) === playing }));
+      const artist = named.get(key) ?? { id: `artist:${key}`, name: held[0].artist };
+      const chips = held.map((each) => ({ id: each.id, opens: each.id, title: each.name, sub: each.artist, cover: coverUrl(each.cover), open: () => open(each.id), here: each === playing,
+        line: { by: each.artist ?? "", counted: each.count ? songsLine(each.count) : "" }, menu: false }));
       known.push({ id: artist.id, albums: held.length });
       point(artist.id, artist.name, null, chips, () => open(artist.id),
         { weight: Math.sqrt(held.length / most), sub: artist.count ? songsLine(artist.count) : "", here: chips.some((chip) => chip.here) });
     }
     // The core's places are used as they are; an artist it has not told of yet is placed here by the same rule.
-    const drawn = placeMusicMap(state.map ?? null, known);
+    const drawn = placed(known);
     for (const each of points) { each.at = drawn.places[each.key]; each.group = drawn.members[each.key]; }
     // The listener's own things stand together in rows above the artists.
     const own = [];
     const mine = (key, name_, chip, open_) => own.push({ key, name: name_, group: "yours", chips: [{ ...chip, title: name_, open: open_ }], open: open_, weight: 0.2, sub: chip.sub, room: artistRoom(1) });
     const saved = playlists.find((playlist) => playlist.saved);
-    if (saved) mine(`p:${saved.id}`, t()("saved"), { sub: songsLine(saved.count), cover: null }, () => open(saved.id));
-    if (made?.count) mine(made.id, t()("madeByMoondog"), { sub: songsLine(made.count), cover: coverUrl(made.cover) }, () => open(made.id));
+    // What opens as a playlist says which (opens), so its sleeve can land in that view, with the line that view shows
+    // under its name and whether it has a menu; a folder only steps in.
+    const counted = (node) => (node.count ? [songsLine(node.count), node.made ? t()("madeCount", { count: node.made }) : ""].filter(Boolean).join(" · ") : "");
+    if (saved) mine(`p:${saved.id}`, t()("saved"), { sub: songsLine(saved.count), cover: null, opens: saved.id }, () => open(saved.id));
+    if (made?.count) mine(made.id, t()("madeByMoondog"), { sub: songsLine(made.count), cover: coverUrl(made.cover), opens: made.id, line: { counted: songsLine(made.count) }, menu: false }, () => open(made.id));
     for (const { kind, node } of children(null)) {
       if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) continue;
       const go = kind === "folder" ? () => stepInto(node.id) : () => open(node.id);
       mine(`${kind === "folder" ? "f" : "p"}:${node.id}`, node.name,
-        { sub: kind === "folder" ? "" : songsLine(node.count), cover: kind === "folder" ? folderCovers(node.id)[0] ?? null : coverUrl(node.cover) }, go);
+        { sub: kind === "folder" ? "" : songsLine(node.count), cover: kind === "folder" ? folderCovers(node.id)[0] ?? null : coverUrl(node.cover), opens: kind === "folder" ? null : node.id,
+          ...(kind === "folder" ? {} : { line: { counted: counted(node) }, menu: actions.hasPlaylistMenu(node) }) }, go);
     }
     const top = points.length ? Math.min(...points.map((each) => each.at.y)) : 0;
     const middle = points.length ? (Math.min(...points.map((each) => each.at.x)) + Math.max(...points.map((each) => each.at.x))) / 2 : 0;
@@ -961,14 +1452,18 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     }
     for (const { kind, node } of children(null)) if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) typing.push(kind === "folder" ? folderTile(node) : playlistTile(node));
     if (typing.length) { const list = make("div", "tiles map-typing"); reconcile(list, typing); nodes.push(list); }
-    if (points.length) nodes.push(map(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]));
+    // A library that holds nothing still has its room: the walls stand with their shelves empty.
+    place ??= map();
+    if (place.stage.getAttribute("aria-label") !== t()("library")) place.stage.setAttribute("aria-label", t()("library"));
+    place.update(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]);
+    nodes.push(place.stage);
     return nodes;
   }
 
   function render() {
     const hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
     if (root.hidden !== hidden) root.hidden = hidden;
-    if (hidden) { shown = false; return; }
+    if (hidden) { shown = false; place?.sleep(true); return; }
     search.placeholder = t()("searchLibrary");
     search.setAttribute("aria-label", t()("searchLibrary"));
     name(add, t()("libraryNew"));
@@ -1006,18 +1501,28 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       );
     }
     const drawn = wanted.filter(Boolean);
-    sections.replaceChildren(...drawn);
+    // The room's stage stays where it is while the face shows it; away from the room it sleeps.
+    reconcile(sections, drawn);
+    place?.sleep(!drawn.includes(place.stage));
     for (const [key, entry] of tiles) if (!entry.node.isConnected) tiles.delete(key);
     // A search says it found nothing only once the core has answered for these words.
     const waiting = query && found.query !== query;
     empty.textContent = query ? t()("searchNothing", { query }) : t()("faceEmpty");
-    empty.hidden = Boolean(drawn.length) || Boolean(waiting);
+    // The room always stands, so over it the note shows when the library holds nothing, and not while a name is typed.
+    const bare = !albums.length && !collection().made?.count && !children(null).length && !library().playlists.some((playlist) => playlist.count > 0);
+    empty.hidden = drawn.includes(place?.stage) ? !bare || Boolean(draft) : Boolean(drawn.length) || Boolean(waiting);
     if (focused) sections.querySelector(`.tile${focusedForm ? `.${focusedForm}` : ""}[data-key="${CSS.escape(focused)}"] button.tile-open`)?.focus({ preventScroll: true });
     if (!shown) { shown = true; scroller.scrollTop = scrolled; }
   }
 
   return {
     render,
+    highlight(id) {
+      if (!state.pointed || state.pointed.active === id) return;
+      state.pointed.active = id;
+      place?.apply();
+    },
+    release() { place?.restore(); },
     get location() {
       if (query) return { ref: `search:${query}`, label: `“${query}”` };
       const folder = folderId && actions.folderOf(folderId);
@@ -1030,15 +1535,16 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     // Something new, named on a tile at the top level or in the folder that shows.
     startNew(kind) { startNew(kind, kind === "playlist" ? null : folderId); },
     found(data) { if (data.query === query) { found = { query: data.query, entries: data.entries ?? [] }; render(); } },
-    focus() { (sections.querySelector("button.tile-open") ?? search).focus({ preventScroll: true }); },
+    focus() { (first() ?? search).focus({ preventScroll: true }); },
     focusSearch() { search.focus(); search.select(); },
     get searching() { return document.activeElement === search; },
     // The player's song among a search's results shows its bars, as in a playlist.
     syncPlaying(now) {
-      const before = playingNow?.album;
+      const before = playingNow;
       playingNow = now ?? null;
       for (const row of rows.values()) row.setPlaying(playingNow);
-      if (before !== playingNow?.album && !root.hidden && !query && !folderId) render();
+      if (!root.hidden && !query && !folderId && (before?.album !== playingNow?.album || before?.image !== playingNow?.image ||
+          before?.artists?.join() !== playingNow?.artists?.join())) render();
     },
     setBusy(value) { add.classList.toggle("busy", Boolean(value)); },
   };

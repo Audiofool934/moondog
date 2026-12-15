@@ -3,6 +3,8 @@
 // the glyph sits whole on the label, as the dog does on the record. A pointer near the button lights the dots
 // closest to it, as a pointer near the tonearm lights the arm. While what the button started is going (music from
 // this playlist, a reply being written), two glints travel the grooves, as they do on the logo while music plays.
+import { SCREEN } from "./halftone.mjs";
+
 const SVG = "http://www.w3.org/2000/svg";
 const shape = (name, attributes, parent) => {
   const node = document.createElementNS(SVG, name);
@@ -10,11 +12,11 @@ const shape = (name, attributes, parent) => {
   parent?.append(node);
   return node;
 };
-// The record's dot pitch (record.mjs PITCH) and dot size; the rim's groove stands strongest, as on the record.
-const PITCH = 2;
-const DOT = 0.62;
-const RIM = 0.93;
-const GROOVE = 0.42;
+// The record's own dot pitch and dot size (halftone.mjs SCREEN); the rim's groove stands strongest, as on the record.
+const PITCH = SCREEN.pitch;
+const DOT = SCREEN.pitch * SCREEN.dot;
+const RIM = SCREEN.rim;
+const GROOVE = SCREEN.groove;
 // The pointer's light: how far it reaches, as a share of the button, how much it adds at its center, and
 // how much every groove gains while the pointer is on the button at all.
 const REACH = 0.62;

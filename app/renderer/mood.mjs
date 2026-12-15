@@ -94,7 +94,7 @@ function rgb(h, s, l) {
  */
 export function moodColours(palette, dark) {
   if (!palette) return ["transparent", "transparent", "transparent"];
-  const strength = dark ? [0.34, 0.24, 0.16] : [0.5, 0.38, 0.28];
+  const strength = dark ? [0.4, 0.28, 0.19] : [0.56, 0.44, 0.32];
   return palette.map(({ h, s, l }, index) => {
     const saturation = Math.min(s, dark ? 0.62 : 0.72) * (dark ? 0.9 : 0.95) * 100;
     const lightness = (dark ? 0.3 + l * 0.22 : 0.68 + l * 0.12) * 100;

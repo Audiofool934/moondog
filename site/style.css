@@ -53,24 +53,35 @@ a:hover { text-decoration-color: currentColor; }
 code, pre { font-family: var(--mono); font-size: 0.8em; }
 [hidden] { display: none !important; }
 
-/* The cover that is playing in the window lights the whole page, as it lights the app's window: three
-   faint fields of its colours (app/renderer/style.css), drifting in over a few seconds and moving as
-   slowly as weather while music plays. */
+/* The cover that is playing in the window lights the whole page, as it lights the app's window
+   (app/renderer/window.css): three smooth fields of its colours, printed once flat and faint and once
+   more only on the dots of one fine 45 degree screen. The light is still; only its colours change, over
+   a few seconds, when the song changes. A square tile of side --ht-T holds two round dots; page.mjs sets
+   the tile from the device's density, and these are the values at two device pixels to one. */
+:root { --ht-T: 3px; --ht-h: 0.25px; --ht-e: 0.17px; }
+@media (max-resolution: 1.4dppx) { :root { --ht-T: 4px; --ht-h: 0.5px; --ht-e: 0.3px; } }
 @property --mood-1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --mood-2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --mood-3 { syntax: "<color>"; inherits: true; initial-value: transparent; }
 .mood { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  --mood-fields:
+    radial-gradient(46% 52% at 86% 16%, var(--mood-1), color-mix(in srgb, var(--mood-1) 45%, transparent) 42%, color-mix(in srgb, var(--mood-1) 23%, transparent) 70%, color-mix(in srgb, var(--mood-1) 14%, transparent) 82.5%,
+      color-mix(in srgb, var(--mood-1) 7%, transparent) 95%, color-mix(in srgb, var(--mood-1) 2%, transparent) 107.5%, transparent 120%),
+    radial-gradient(50% 58% at 10% 82%, var(--mood-2), color-mix(in srgb, var(--mood-2) 45%, transparent) 42%, color-mix(in srgb, var(--mood-2) 23%, transparent) 70%, color-mix(in srgb, var(--mood-2) 14%, transparent) 82.5%,
+      color-mix(in srgb, var(--mood-2) 7%, transparent) 95%, color-mix(in srgb, var(--mood-2) 2%, transparent) 107.5%, transparent 120%),
+    radial-gradient(52% 58% at 44% 36%, var(--mood-3), color-mix(in srgb, var(--mood-3) 45%, transparent) 42%, color-mix(in srgb, var(--mood-3) 23%, transparent) 70%, color-mix(in srgb, var(--mood-3) 14%, transparent) 82.5%,
+      color-mix(in srgb, var(--mood-3) 7%, transparent) 95%, color-mix(in srgb, var(--mood-3) 2%, transparent) 107.5%, transparent 120%);
+  --mood-r: calc(var(--ht-T) * 0.24);
+  --mood-dot: radial-gradient(circle, #000 calc(var(--mood-r) - var(--ht-e)), transparent calc(var(--mood-r) + var(--ht-e)));
+  --mood-at: calc(var(--ht-h) + var(--ht-T) / 2);
   transition: --mood-1 2.4s cubic-bezier(0.4, 0, 0.2, 1), --mood-2 3.2s cubic-bezier(0.4, 0, 0.2, 1), --mood-3 4s cubic-bezier(0.4, 0, 0.2, 1); }
-.mood::before { content: ""; position: absolute; inset: -14%;
-  background:
-    radial-gradient(46% 52% at 86% 16%, var(--mood-1), color-mix(in srgb, var(--mood-1) 45%, transparent) 42%, transparent 100%),
-    radial-gradient(50% 58% at 10% 82%, var(--mood-2), color-mix(in srgb, var(--mood-2) 45%, transparent) 42%, transparent 100%),
-    radial-gradient(52% 58% at 44% 36%, var(--mood-3), color-mix(in srgb, var(--mood-3) 45%, transparent) 42%, transparent 100%);
-  animation: drift 56s ease-in-out infinite alternate paused; will-change: transform; }
-.mood.playing::before { animation-play-state: running; }
-@keyframes drift { to { transform: translate(-3%, 2.5%) scale(1.07) rotate(2deg); } }
+.mood::before, .mood::after { content: ""; position: absolute; inset: 0; background: var(--mood-fields); }
+.mood::before { opacity: 0.55; }
+.mood::after {
+  -webkit-mask: var(--mood-dot) var(--ht-h) var(--ht-h) / var(--ht-T) var(--ht-T), var(--mood-dot) var(--mood-at) var(--mood-at) / var(--ht-T) var(--ht-T);
+  mask: var(--mood-dot) var(--ht-h) var(--ht-h) / var(--ht-T) var(--ht-T), var(--mood-dot) var(--mood-at) var(--mood-at) / var(--ht-T) var(--ht-T); }
 @media (prefers-reduced-transparency: reduce) { .mood { display: none; } }
-@media (prefers-reduced-motion: reduce) { .mood { transition: none; } .mood::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .mood { transition: none; } }
 
 /* Masthead */
 .masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: var(--page); margin: 0 auto; padding: 18px 0; }

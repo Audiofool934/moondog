@@ -1,0 +1,244 @@
+/* A playlist in the room, in the conversation's place. */
+.room.shelving > .frame { display: none; }
+.room.shelving > .stage { position: absolute; visibility: hidden; pointer-events: none; }
+.room.shelving.empty { justify-content: flex-start; padding-bottom: 0; }
+.shelf { position: relative; flex: 1; min-height: 0; }
+.shelf, .face { --shelf: 920px; }
+.shelf-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px; container-type: inline-size;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+.shelf-head, .shelf-tracks, .shelf-empty { max-width: var(--shelf); margin-inline: auto; }
+.shelf-head { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
+/* The sleeve lies on the sheet: a hairline round it and the cast under it. A blank one is a patch of the screen. */
+.shelf-art { position: relative; width: 168px; aspect-ratio: 1; flex: none; border-radius: var(--r-1); overflow: visible; background: var(--hover); box-shadow: var(--sleeve); }
+.shelf-art img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; animation: cover-in 420ms var(--out) both; }
+/* The sleeve that came off the wall is here already (face.mjs, the pull): it does not arrive a second time. */
+.shelf-art.landed img { animation: none; }
+.shelf-art:not(.round, .blank-art)::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;
+  background: var(--cast); -webkit-mask-image: var(--cast-fade); mask-image: var(--cast-fade); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.shelf-art.blank-art { display: grid; place-items: center; color: var(--text-4); }
+.shelf-art.blank-art .icon { width: 44px; height: 44px; }
+.shelf-meta { min-width: 0; flex: 1; padding-bottom: 2px; }
+.shelf-name, .shelf-rename { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; color: var(--text);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shelf-rename { width: 100%; margin-inline-start: -6px; padding: 0 6px; border: 0; outline: 0; border-radius: var(--r-2); font-family: inherit;
+  background: var(--surface); box-shadow: var(--edge-strong); }
+.shelf-count { display: flex; gap: 0.4em; margin: 6px 0 0; font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.shelf-by { padding: 0; font: inherit; color: var(--text-2); }
+.shelf-by:not(:disabled):hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.shelf-by:not([hidden]) + span:not(:empty)::before { content: "· "; }
+.shelf-actions { display: flex; align-items: center; gap: 6px; margin-top: 16px; }
+.shelf-play { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--solid); color: var(--on-solid);
+  transition: transform var(--quick) var(--soft), background-color var(--quick) var(--soft); }
+.shelf-play:hover { background: var(--text); transform: scale(1.04); transition: none; }
+.shelf-play:active { transform: scale(0.97); }
+.shelf-play:disabled { opacity: 0.35; transform: none; pointer-events: none; }
+.shelf-play.disc:hover { transform: none; }
+.shelf-play .icon:not(.disc-glyph) { width: 16px; height: 16px; }
+.shelf-tracks { list-style: none; margin-block: 0; padding: 0; display: grid; gap: 1px; min-height: 40px; }
+.shelf-row { position: relative; display: flex; align-items: center; border-radius: var(--r-2); outline: 0; transition: background-color var(--quick) var(--soft); }
+.shelf-row:hover { background: var(--hover); transition: none; }
+.shelf-row.selected { background: var(--current); }
+.shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: 22px 36px minmax(0, 1fr); align-items: center; gap: 12px;
+  padding: 6px 38px 6px 6px; text-align: start; border-radius: var(--r-2); }
+/* The row's lead: its number, a play mark under the pointer, and three dots for the song the player holds. */
+.shelf-index { display: grid; place-items: center end; height: 22px; font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.shelf-index > * { grid-area: 1 / 1; }
+.shelf-go { width: 12px; height: 12px; color: var(--text); visibility: hidden; }
+.shelf-bars { display: flex; align-items: center; gap: 2px; height: 11px; visibility: hidden; }
+.shelf-bars i { width: 3px; height: 3px; border-radius: 50%; background: var(--text-2); transform-origin: center; transform: scale(0.7); }
+.shelf-bars i:nth-child(2) { transform: scale(1.1); }
+.shelf-bars i:nth-child(3) { transform: scale(0.85); }
+.shelf-row.current .shelf-number { visibility: hidden; }
+.shelf-row.current .shelf-bars { visibility: visible; }
+.shelf-row.current .shelf-words strong { font-weight: 600; }
+.shelf-row.sounding .shelf-bars i { animation: bars 900ms ease-in-out infinite alternate; }
+.shelf-row.sounding .shelf-bars i:nth-child(2) { animation-duration: 700ms; animation-delay: -300ms; }
+.shelf-row.sounding .shelf-bars i:nth-child(3) { animation-duration: 1100ms; animation-delay: -500ms; }
+@keyframes bars { from { transform: scale(0.6); } to { transform: scale(1.3); } }
+.shelf-row:not(.gone) .shelf-index:hover > * { visibility: hidden; }
+.shelf-row:not(.gone) .shelf-index:hover .shelf-go { visibility: visible; }
+.face-songs .shelf-row:not(.gone):hover .shelf-go { visibility: visible; }
+.face-songs .shelf-row:hover .shelf-bars { visibility: hidden; }
+.shelf-album { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--t-small); color: var(--text-3); }
+@container (min-width: 700px) {
+  .shelf-open { grid-template-columns: 22px 36px minmax(0, 1.1fr) minmax(0, 1fr); }
+  .shelf-album { display: block; }
+}
+.one-album .shelf-album { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .shelf-row.sounding .shelf-bars i { animation: none; } }
+.shelf-row .sleeve { width: 36px; height: 36px; border-radius: var(--r-sleeve); overflow: hidden; background: var(--hover); box-shadow: var(--edge); }
+.shelf-row .sleeve img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shelf-words { display: grid; min-width: 0; }
+.shelf-words strong, .shelf-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shelf-words strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
+.shelf-words span { font-size: var(--t-small); color: var(--text-3); }
+.shelf-row .more { position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 22px; height: 22px; display: grid; place-items: center;
+  border-radius: var(--r-1); color: var(--mark); opacity: 0; }
+.shelf-row:hover .more, .shelf-row.selected .more, .shelf-row .more:focus-visible { opacity: 1; }
+.shelf-row .more:hover { background: var(--press); color: var(--text); }
+/* A made track whose audio a stream already let go keeps its place and receipt: its name steps back and its sleeve is
+   printed thin. */
+.shelf-row.gone .shelf-words strong { color: var(--text-3); }
+.shelf-row.gone .sleeve img { filter: grayscale(1); opacity: 0.55; }
+/* Up one level, to the library's top: a chevron pointing back, where the playlist's sleeve begins. */
+.shelf-back { display: grid; margin: -14px 0 10px max(-6px, calc((100% - var(--shelf)) / 2 - 6px)); color: var(--mark); }
+.shelf-back .icon { width: 13px; height: 13px; }
+.chevron.back { transform: rotate(180deg); }
+.shelf-art.round, .tile.round .tile-art { border-radius: 50%; }
+
+/* The room's library face: the listener's own music at the conversation's level (face.mjs). Sleeves in a grid,
+   as wide as a playlist opened from it, under a quiet search field and the + that makes something new. */
+.face { position: relative; flex: 1; min-height: 0; }
+.face-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 12px) 44px 28px; container-type: inline-size;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 18px), #000 calc(var(--bar) + 10px), #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 18px), #000 calc(var(--bar) + 10px), #000 calc(100% - 24px), transparent); }
+.face-top, .face-sections, .face-empty { max-width: var(--shelf); margin-inline: auto; }
+/* The search field and the + stand in the middle, in the same place and on the same paper over the room, over what a
+   search found and inside a folder. They are opaque: nothing shows through them. */
+.face-top { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 26px; }
+.face-find { position: relative; display: flex; align-items: center; flex: 0 1 340px; min-width: 0; }
+.face-search-mark { position: absolute; z-index: 1; left: 12px; width: 14px; height: 14px; color: var(--text-3); pointer-events: none; transition: color var(--quick) var(--soft); }
+.face-find:focus-within .face-search-mark { color: var(--text-2); }
+.face-search { width: 100%; height: 34px; padding: 0 14px 0 34px; border: 0; outline: 0; border-radius: 17px; font: inherit; font-size: var(--t-ui);
+  color: var(--text); background: var(--surface); box-shadow: var(--edge); transition: box-shadow var(--quick) var(--soft); }
+.face-search::placeholder { color: var(--text-3); }
+.face-search:focus { box-shadow: var(--edge-strong); }
+.face-search::-webkit-search-cancel-button { display: none; }
+/* The + is paper too. Its hover and press tones lie on that paper, under the glyph, so no tone stands bare over the room. */
+.face-add, .face-add:hover, .face-add:active { position: relative; width: 34px; height: 34px; border-radius: 50%; background: var(--surface); box-shadow: var(--edge); }
+.face-add { color: var(--mark); }
+.face-add::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.face-add:hover::before { background: var(--hover); }
+.face-add:active::before { background: var(--press); }
+.face-add .icon { position: relative; }
+.face-add.busy .icon { animation: breathe 1.6s ease-in-out infinite; }
+.face-section + .face-section { margin-top: 32px; }
+.face-head { display: flex; align-items: center; gap: 4px; min-height: 22px; margin: 0 0 12px; font-size: var(--t-ui); font-weight: 600; color: var(--text-2); }
+.face-back { margin-block: -3px; margin-inline-start: -8px; color: var(--mark); }
+.face-back .icon { width: 12px; height: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 22px 18px; }
+.tile { position: relative; min-width: 0; container-type: inline-size; }
+.tile-open { display: grid; align-content: start; gap: 8px; width: 100%; min-width: 0; padding: 0; text-align: start; color: inherit; outline: 0; border-radius: var(--r-2); }
+.tile-art { position: relative; aspect-ratio: 1; display: grid; place-items: center; border-radius: var(--r-1); overflow: hidden; background: var(--hover);
+  box-shadow: var(--sleeve); }
+.tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; animation: cover-in 420ms var(--out) both; }
+.tile-art.blank-art { color: var(--text-4); }
+.tile-art.blank-art .icon { width: 30%; height: 30%; }
+/* A folder's sleeve: a stack, two more sleeves' edges showing above the top one, which carries four of the
+   covers inside it once it holds that many. */
+.tile.stack .tile-art { box-shadow: var(--sleeve), 0 -5px 0 -3px rgb(var(--ink-rgb) / 0.34), 0 -10px 0 -7px rgb(var(--ink-rgb) / 0.18); }
+.tile-art.mosaic { grid-template: 1fr 1fr / 1fr 1fr; place-items: stretch; }
+.tile-art.mosaic > span { min-width: 0; min-height: 0; overflow: hidden; }
+/* A sleeve does not rise under the pointer. The one picked up shows the cast under it: the one under the pointer, or
+   without a pointer on the grid the one the keys hold, so there is one cast at a time. */
+.tile:not(.typing, .round):hover::after, .tiles:not(:has(.tile:hover)) .tile:not(.typing, .round):focus-within::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100cqw + 1px); height: 7px; pointer-events: none;
+  background: var(--cast); -webkit-mask-image: var(--cast-fade); mask-image: var(--cast-fade); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.tile-open:focus-visible .tile-art { box-shadow: var(--sleeve), 0 0 0 2px var(--text-2); }
+.tile-words { display: grid; min-width: 0; }
+.tile-words strong, .tile-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tile-words strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
+.tile-words span { font-size: var(--t-small); color: var(--text-3); }
+.tile.round .tile-words { text-align: center; }
+/* Play, on the sleeve's corner while the pointer is over it; the keys reach it through the tile's menu. */
+.tile-play { position: absolute; top: calc(100cqw - 42px); right: 8px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--solid); color: var(--on-solid); box-shadow: 0 0 0 2px var(--canvas); opacity: 0; transform: translateY(2px);
+  transition: opacity var(--quick) var(--soft), transform var(--quick) var(--soft); }
+.tile-play .icon { width: 13px; height: 13px; }
+.tile:hover .tile-play, .tile-play:focus-visible { opacity: 1; transform: none; }
+.tile-play:hover { transform: scale(1.06); transition: none; }
+.tile-play:active { transform: scale(0.96); }
+.tile.round .tile-play { top: calc(100cqw - 36px); right: 4px; }
+.tile-rename { width: calc(100% + 8px); margin: -2px -4px; padding: 2px 4px; border: 0; outline: 0; border-radius: var(--r-1); font: inherit; font-size: var(--t-ui);
+  font-weight: 500; color: var(--text); background: var(--surface); box-shadow: var(--edge-strong); }
+/* The library's top level is the listener's music map (face.mjs, map), set in characters on one canvas: the
+   script draws every cell, and the page only places the canvas and the label of what stands under the pointer. */
+.face.mapped .face-scroll { padding: 0; overflow: hidden; }
+/* Over the room the search and the + lie on it, where they stand everywhere else. */
+.face.mapped .face-top { position: absolute; z-index: 3; top: calc(var(--bar) + 12px); left: 44px; right: 44px; pointer-events: none; }
+.face.mapped .face-top > * { pointer-events: auto; }
+.face.mapped .face-scroll { -webkit-mask-image: none; mask-image: none; }
+/* The print lets the room go in squares under the bar and above the composer (face.mjs). Only the flat room, drawn
+   without the print, still fades there. */
+.face.mapped .map[data-print="flat"] { -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--bar) + 18px), #000 calc(var(--bar) + 96px), #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, transparent calc(var(--bar) + 18px), #000 calc(var(--bar) + 96px), #000 calc(100% - 24px), transparent); }
+.face.mapped .face-sections { max-width: none; height: 100%; }
+/* A name being typed over the room, and the note of a library that holds nothing yet: paper under the search field. */
+.face.mapped .map-typing { position: absolute; z-index: 3; left: 50%; translate: -50% 0; top: calc(var(--bar) + 58px); width: 144px; padding: 8px; border-radius: var(--r-2); background: var(--raised); box-shadow: var(--edge); }
+.face.mapped .face-empty { position: absolute; z-index: 3; left: 50%; translate: -50% 0; top: calc(var(--bar) + 58px); width: max-content; max-width: min(560px, calc(100% - 88px)); margin: 0; padding: 6px 12px;
+  border-radius: var(--r-2); background: var(--raised); box-shadow: var(--edge); text-align: center; }
+.map { position: relative; height: 100%; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+/* The keys' focus is the ring round the record they hold (face.mjs). A room with no record shows the ring itself, just
+   inside its own edge, since it clips what lies past it. */
+.map:focus-visible { outline: none; }
+.map.bare:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: -4px; border-radius: var(--r-3); }
+/* What the keys aim at, said for a screen reader and never shown. */
+.map-said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.map.aim { cursor: pointer; }
+.map.dragging { cursor: grabbing; }
+.map-cells { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.map-tag { position: absolute; z-index: 3; margin: 0; translate: -50% 0; display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; border-radius: var(--r-2); white-space: nowrap; pointer-events: none;
+  background: var(--raised); box-shadow: var(--edge); }
+.map-tag .tile-art { width: 44px; flex: none; border-radius: var(--r-sleeve); }
+.map-tag .tile-art img { animation: none; }
+.map-tag-words { display: grid; padding-left: 4px; }
+.map-tag strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
+.map-tag span span { font-size: var(--t-small); color: var(--text-3); }
+/* Songs a search found carry no number: the play mark and the dots sit on the sleeve instead, on a veil of the ground. */
+.face-songs { max-width: none; margin-inline: -6px; }
+.face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1fr); }
+.face-songs .shelf-index { position: absolute; left: 6px; top: 6px; z-index: 1; width: 36px; height: 36px; place-items: center; border-radius: var(--r-sleeve); }
+.face-songs .shelf-row:not(.gone):hover .shelf-index, .face-songs .shelf-row.current .shelf-index { background: color-mix(in srgb, var(--canvas) 72%, transparent); }
+.face-songs .shelf-go { color: var(--text); }
+.face-songs .shelf-bars i { background: var(--text); }
+@container (min-width: 700px) { .face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1.1fr) minmax(0, 1fr); } }
+.face-note, .face-empty { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
+.face-empty { margin-top: 6px; }
+
+/* The switch between the room's two faces holds the middle of the bar alone; a folded record fades out under it. */
+.flip { display: flex; gap: 2px; pointer-events: auto; animation: rise var(--enter) var(--out) both; }
+.flip[hidden] { display: none; }
+.flip.cramped { visibility: hidden; }
+.flip .tool { color: var(--mark); }
+.flip .tool[aria-pressed="true"] { color: var(--text); background: var(--current); }
+/* The conversation's half is the host: the small logo, in the bar's ink. */
+.flip .flip-host { width: 19px; height: 19px; display: block; }
+.flip .flip-host svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.shelf-empty { margin-top: 6px; padding-inline-start: 6px; font-size: var(--t-ui); color: var(--text-3); }
+/* The host's short answer on the Library, above the composer: a paper slip, so it reads over the room's lower edge. */
+.library-reply { display: block; width: fit-content; max-width: var(--column); margin: 0 auto 6px; padding: 4px 12px; border-radius: var(--r-2); background: var(--surface); box-shadow: var(--edge);
+  text-align: start; font-size: var(--t-small); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-reply[hidden] { display: none; }
+.library-reply:hover { color: var(--text); }
+@media (max-width: 720px) {
+  .shelf-scroll { padding-inline: 24px; }
+  .shelf-art { width: 120px; }
+  .shelf-name, .shelf-rename { font-size: 20px; }
+}
+
+/* The albums in an answer, in the host's order. The same row sits below the lit wall. */
+.record-picks { container-type: inline-size; display: flex; align-items: center; gap: 4px; max-width: var(--column); margin: 12px 0 0; }
+.composer .record-picks { margin: 0 auto 6px; }
+.record-picks > .tool { color: var(--text-2); }
+.record-picks > .tool:disabled { opacity: 0.35; }
+.pick-prev .icon { transform: rotate(180deg); }
+.pick-list { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+.pick-album { position: relative; flex: 0 0 100%; min-width: 0; scroll-snap-align: start; padding: 3px; }
+@container (min-width: 460px) {
+  .pick-album:not(:only-child) { flex-basis: 50%; }
+  .record-picks:not(:has(.pick-album:nth-child(3))) :is(.pick-prev, .pick-next) { display: none; }
+}
+@container (min-width: 640px) {
+  .pick-list:has(.pick-album:nth-child(3)) .pick-album { flex-basis: calc(100% / 3); }
+  .record-picks:not(:has(.pick-album:nth-child(4))) :is(.pick-prev, .pick-next) { display: none; }
+}
+.pick-open { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px; border-radius: var(--r-2); text-align: start; }
+.pick-open:hover, .pick-album:focus-within .pick-open { background: var(--hover); }
+.pick-open .tile-art { width: 44px; flex: none; border-radius: var(--r-sleeve); box-shadow: var(--edge); }
+.pick-words { display: grid; min-width: 0; gap: 1px; }
+.pick-words > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-words strong { font-weight: 500; }
+.pick-words span { font-size: var(--t-small); color: var(--text-2); }
+.pick-play { position: absolute; left: 27px; bottom: 5px; width: 26px; height: 26px; border-radius: 50%; opacity: 0; pointer-events: none; }
+.pick-play, .pick-play:hover, .pick-play:active { background: var(--solid); color: var(--on-solid); }
+.pick-play .icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+.pick-album:hover .pick-play, .pick-play:focus-visible { opacity: 1; pointer-events: auto; }

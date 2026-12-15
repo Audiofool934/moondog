@@ -163,9 +163,15 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
   The library face is a listening room: two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
-  The wheel or a pinch comes closer, a drag moves the room, and a click takes a record out and opens it; the wall needs the pointer, while search and an opened folder also take the arrow keys and Enter.
+  Use the wheel or pinch to zoom, drag to move, and click a record to open it.
+  With the wall in focus, use the arrow keys to browse, Enter to open, + or - to zoom and 0 to return to the opening view.
   Ask in the box below to change the room ("make it warmer", "let's sit in the den"), and Moondog designs it, keeps several rooms and moves between them.
-  When Moondog's answer is about albums you own, it lights them on the wall and takes the view to them; a click on the bare room lets go.
+  Ask “Which records in my library would fit a late train home?” and Moondog can light up the albums it picks.
+  Their covers, titles and artists appear below the wall and stay with the reply while the window is open.
+  Click a title to open the album, or use the play button on the cover to hear the songs you saved from it.
+  From the empty search field, press Down to reach the picks, Left or Right to browse, and Enter to open one.
+  Press Escape in the row or click the bare room to dismiss the highlights.
+  Use the Library button beside the albums in the conversation to see them on the wall again.
   A folder is a stack of sleeves with the covers it holds on top; it steps in and shows only what it holds, with a back arrow to where it sits.
   A sleeve under the pointer shows a play button; a right-click or the menu key plays or shuffles it, and renames, moves, exports or deletes a playlist or a folder of your own, the name typed on the sleeve.
   The `+` beside the search field makes a playlist or a folder there, or reads a playlist link; `/playlist` names a new playlist on the face.
@@ -175,6 +181,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Open a song's menu and choose **Add to Up next** to put it after the songs already queued.
   This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
   The current song keeps its position, including when paused.
+  When the queue runs low, the player offers songs that could follow its last track.
+  Tell Moondog what to keep or change tonight and the suggestions follow your direction in this conversation.
+  A temporary direction expires after three hours of silence.
   Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
   On a mixed playlist, choose **Play mix with Apple Music** to hear the catalog recordings and local tracks in Library order while keeping your usual service selected.
   The window uses full Apple Music songs when available and previews where supported.
@@ -253,7 +262,13 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Each conversation that answers beside the first gets its own application and agent from `openConversation`, on the same memory and Spotify.
   Settings go through the services the terminal uses: `modelSettings` for providers, sign-in, the menu's list and endpoints, `rebuildRuntime`, `saveRuntimeSelection` for the default, `saveLanguage`, `savePlaybackService` and the import services.
 - `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs`, `face.mjs` and `shelf.mjs` (the library in the sidebar, the room's library face and a playlist open on it) with `library-parts.mjs` (the covers, song row and menus they share), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
-  Every colour, size, corner and duration is a token in `tokens.css`; `style.css` and `sheet.css` use only the tokens.
+  Every colour, size, corner and duration is a token in `tokens.css`; the sheets use only the tokens: `sheet.css` (Settings and the first run), `window.css` (base, cover light, bar), `panels.css` (sidebar, taste, player), `library.css`, and `style.css` (the conversation and composer), which imports `tokens.css` and then the others in that order.
+  That order is the cascade order: where two rules of equal weight in different sheets set the same property, the later sheet wins.
+  The window is printed, not glazed: flat paper, one ink, and no blur or soft shadow.
+  `--hover`, `--press` and `--current` are tones of one fine 45 degree screen of dots, written as whole backgrounds, so a rule sets one with `background`, never `background-color`, and never puts a tone on a tone.
+  The ink has four strengths: `--text`, `--text-2` and `--text-3` for words, `--mark` for icons at rest, and `--text-4` for chevrons, ticks and disabled glyphs only.
+  `themes.mjs` works out `--a-2`, `--a-3` and `--a-mark` for each theme, so its greys keep 4.5:1 for words and 3:1 for marks on its own grounds.
+  `halftone.mjs` holds the same screen for what a script draws: the lattice at a density (`tile`), the look now (`look`, `onLook`), the record family's numbers (`SCREEN`), the cast for a canvas, and the screen for a shader; `theme.mjs` starts it, so the tile is a whole, even number of device pixels at every density.
   Replies render from Markdown into DOM text nodes (`markdown.mjs`), so a reply can't inject markup.
 - Menus for a conversation and the model, device and service pickers are native menus, built in `main.mjs` from plain items the page sends.
 - One message port carries everything between the core and the window, including the previews the agent plays.
@@ -283,12 +298,16 @@ To ask it directly, run `"native/build/apps.noindex/Moondog Music.app/Contents/M
 `npm run harness` draws the window against a stand-in core (`harness-preload.cjs`) with fictional songs and conversations, and saves a picture of each state, in light and dark, to `release/harness/`.
 It needs no model, no music service and none of your data.
 `MOONDOG_HARNESS_STATES=empty,reply` picks states, `MOONDOG_HARNESS_SIZE=900x700` changes the size, `MOONDOG_HARNESS_LOCALE=zh` the language, and `MOONDOG_HARNESS_SHOW=1` opens a window to try by hand.
+`MOONDOG_HARNESS_THEME=nord` draws one theme once, in its own scheme, `MOONDOG_HARNESS_COVER=strong` sets the album colour strength, and both go into the file name (`reply-nord-strong.png`).
+`MOONDOG_HARNESS_SCALE=1` sets the device scale (1, 1.25, 1.5 or 2); the file name does not carry it, so give each scale its own `MOONDOG_HARNESS_OUT`.
 `MOONDOG_HARNESS_STATES=long MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness` checks tooltip timing and themes, the record handoff and corner placement, and pin feedback in both themes.
 With `first-run`, `first-run-model-only` and `first-run-netease` among the states, it also checks the first run: both steps from the keyboard, one ended in the terminal, and one skipped with Esc.
 With `first-run-fresh`, it checks a new install's model step: More providers unfolds, a key added there moves its provider up, and a model chosen under it ends the first run.
 The `first-run-*` states draw its steps, sign-ins and skip tooltip on their own.
 With `queued`, it checks the messages that wait while a reply runs: Enter adds one and stops nothing, Up and a click take one back, the mark drops one, and the send button still stops the reply.
 With the `on-air-*` states among them (`on-air-available`, `on-air-tip`, `on-air-starting`, `on-air-playing`, `on-air-waiting`), it checks On Air: going on air, stopping while starting, stopping from the mark and from the player, and the song the stream paused showing again.
+`MOONDOG_HARNESS_STATES=long,player,library-face,playlist,settings-appearance,first-run,taste MOONDOG_HARNESS_EVAL=check-halftone.mjs npm run harness` checks that the window is printed: no `backdrop-filter`, no blur, no shadow with a blur radius, a screen tile that is a whole, even number of device pixels, no visible text under 12px, and no visible text fainter than the theme's `--a-3` except on a disabled control.
+`MOONDOG_HARNESS_STATES=reply,playlist,library-face,library-face-search MOONDOG_HARNESS_EVAL=check-record-picks.mjs npm run harness` checks album picks from the conversation, a playlist, the wall and a search.
 An evaluation failure exits with a nonzero status.
 
 ## Build the app

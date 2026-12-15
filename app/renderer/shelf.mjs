@@ -9,6 +9,21 @@ import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
 import { icon, make, name } from "./ui.mjs";
 
+// Where the opened view keeps its sleeve, from the room's own corner, as it was last measured, with the room's width
+// then. A record pulled off the wall travels there (face.mjs). In a room of another width, or before any view was
+// opened, the place is worked out from the sheet's own measures (library.css).
+let measured = null;
+export function artBox(wide, bar = 44) {
+  if (measured && Math.abs(measured.wide - wide) < 0.5) return measured;
+  const narrow = globalThis.matchMedia?.("(max-width: 720px)").matches === true; const pad = narrow ? 24 : 44;
+  return { left: Math.max(pad, (wide - 920) / 2), top: bar + 50, side: narrow ? 120 : 168, wide };
+}
+// The record on its way from the wall: the playlist it opens, with the cover and the name it carries, the line under
+// the name (who made it, how many songs), and whether it has a menu.
+let coming = null;
+/** Says which playlist is about to open from the wall, so its view opens with that sleeve and those words in place. */
+export function land(record) { coming = record; }
+
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
@@ -193,6 +208,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       rows.clear();
       list.replaceChildren();
       turnIfPlaying();
+      measure();
       return;
     }
     if (!renaming && title.textContent !== shownName(current)) title.textContent = shownName(current);
@@ -217,6 +233,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
     if (first !== shownArt) {
       shownArt = first;
+      art.classList.remove("landed");
       drawCover(art, first, current.saved ? "saved" : "record");
     }
     // An album's rows would each repeat its name, so they leave it out.
@@ -229,12 +246,36 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     empty.hidden = Boolean(songs);
     paint();
     turnIfPlaying();
+    measure();
   }
   const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
+  // Where the sleeve stands with the list at its top, for a record that comes from the wall (artBox).
+  function measure() {
+    if (root.hidden) return;
+    const box = art.getBoundingClientRect(); const room = root.getBoundingClientRect();
+    if (box.width && room.width) measured = { left: box.left - room.left, top: box.top - room.top + scroller.scrollTop, side: box.width, wide: room.width };
+  }
 
   return {
     render,
-    reset() { selected.clear(); shownArt = undefined; scroller.scrollTop = 0; },
+    reset() {
+      selected.clear(); shownArt = undefined; scroller.scrollTop = 0;
+      // A record pulled off the wall is this view's sleeve: it is here, with its name and the line under it, before
+      // the songs are read, so nothing moves when they arrive.
+      const landed = coming?.id === state.shelf?.id ? coming : null;
+      coming = null;
+      if (!landed) return;
+      title.textContent = landed.title;
+      if (by.textContent !== landed.by) by.textContent = landed.by;
+      set(by, "hidden", !landed.by); set(by, "disabled", true);
+      counted.textContent = landed.counted;
+      set(count, "hidden", !landed.by && !landed.counted); set(empty, "hidden", true);
+      if (typeof landed.menu === "boolean") set(more, "hidden", !landed.menu);
+      art.classList.remove("round");
+      art.classList.add("landed");
+      shownArt = landed.cover;
+      drawCover(art, landed.cover, "record", { now: true });
+    },
     focus() { play.focus({ preventScroll: true }); },
     // The song playing now belongs to this playlist: its play button's glints turn. A paused song stills them.
     // The playlist can arrive after the player's news, so each draw of the playlist looks again.

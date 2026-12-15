@@ -42,7 +42,9 @@ Object.assign(window.moondogApp, {
 });
 // The window's look as the main process keeps it. The harness sets the theme itself, so a choice here only shows.
 let appearance = { theme: process.env.MOONDOG_HARNESS_THEME || "system", cover: process.env.MOONDOG_HARNESS_COVER || "normal", icon: "light" };
-Object.assign(window.moondogApp, { appearanceNow: appearance, appearance: async () => appearance, setAppearance: async (choice) => (appearance = { ...appearance, ...choice }) });
+Object.assign(window.moondogApp, { appearanceNow: appearance, appearance: async () => appearance,
+  // A theme chosen in Settings takes its scheme with it, as the main process sets it.
+  setAppearance: async (choice) => { appearance = { ...appearance, ...choice }; await ipcRenderer.invoke("harness-appearance", appearance).catch(() => {}); return appearance; } });
 // A stand-in for the Apple Music helper. It says it can play whole songs only in the state that asks
 // it to, as the real one does once MusicKit is enabled for the app, and plays them silently.
 const music = { whole: false, listeners: [], playing: null };
@@ -293,6 +295,8 @@ const LIBRARY = {
 };
 let libraryOpen = null;
 let entryCount = 100;
+// Set by the state of a listener who has kept nothing yet.
+let libraryEmpty = false;
 const coverOf = (playlist) => {
   for (const entry of playlist.entries) {
     if (entry.made_id) return { made_id: entry.made_id };
@@ -304,6 +308,12 @@ const REAL = (() => { try { return process.env.MOONDOG_HARNESS_LIBRARY ? JSON.pa
 // With a real library the record that plays is one of its own, so its sleeve shows in the room.
 if (REAL?.length) { const playing = TRACKS.find((track) => track.album === "Kind of Blue"); const pick = REAL.find((each) => /kind of blue/iu.test(each.name)) ?? REAL[0]; if (playing) { playing.album = pick.name; playing.artists = [pick.artist]; } }
 function sendLibrary() {
+  if (libraryEmpty) {
+    send({ type: "library", folders: [], savedRecordings: [], playlists: [{ id: "saved", folderId: null, name: "Saved", origin: "listener", saved: true, position: -1, count: 0, made: 0, cover: null, updatedAt: "2026-11-02T21:00:00.000Z" }] });
+    send({ type: "library-collection", songs: 0, albums: [], artists: [], made: { id: "made", count: 0, cover: null } });
+    send({ type: "library-map", version: 1, drawn: false, drawn_at: null, artists: 0, groups: [], members: {}, joins: [], places: {} });
+    return;
+  }
   send({ type: "library", folders: LIBRARY.folders, savedRecordings: LIBRARY.playlists.saved.entries.map(entry =>
     entry.keepRef ?? (entry.made_id ? `made:${entry.made_id}` : TRACKS.find(track => track.title === entry.title)?.keepRef)).filter(Boolean), playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
@@ -483,8 +493,13 @@ function library(data) {
     send({ type: "library-saved", selection: data.selection, playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: already ? 0 : 1, already: already ? 1 : 0 });
   }
   if (data.type === "library-play") {
-    send({ type: "library-played", state: "playing", player: "spotify", playlist: { id: data.playlistId }, playing: 4, left_out_made: 2 });
-    player({ index: 1, fraction: 0.05, playing: true });
+    const playlist = gathered(data.playlistId) ?? LIBRARY.playlists[data.playlistId];
+    const songs = playlist?.entries.filter((entry) => entry.kind === "song") ?? [];
+    const first = songs.find((entry) => entry.id === data.entryId) ?? songs[0];
+    const index = TRACKS.findIndex((track) => track.title === first?.title && track.album === first.album);
+    send({ type: "library-played", state: index < 0 ? "not_found" : "playing", player: "spotify", playlist: { id: data.playlistId },
+      playing: songs.length, left_out_made: (playlist?.entries.length ?? 0) - songs.length });
+    if (index >= 0) player({ index, fraction: 0.05, playing: true });
   }
   sendLibrary();
 }
@@ -744,16 +759,31 @@ const STATES = {
     const turn = () => { const button = document.querySelector('[data-face-button="library"]'); if (button && !button.closest("[hidden]")) { button.click(); then?.(); } else setTimeout(turn, 30); };
     setTimeout(turn, 60);
   },
-  "library-face-folder"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="f:lf1"] .tile-open')?.click(), 400)); },
-  "library-face-album"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="album:"] .tile-open')?.click(), 400)); },
-  "library-face-artist"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key^="artist:"] .tile-open')?.click(), 400)); },
-  "library-face-made"() { STATES["library-face"](() => setTimeout(() => document.querySelector('[data-face] .tile[data-key="made"] .tile-open')?.click(), 400)); },
+  // What opens from the wall opens as the room opens it: a folder from a message sent from inside it, by its
+  // mention; an album, an artist and the made tracks by the message that opens a playlist just made.
+  "library-face-folder"() {
+    ready({ transcript: [...conversation([["What have I been playing at night?", REPLY]]), { role: "user", text: "@Moods What here suits a slow evening?", entry: "e1", libraryRef: "folder:lf1" },
+      { role: "assistant", id: "t1", entry: "e1", text: "Start with Sunday kitchen, then step into After dark." }] });
+    player({ index: 1 });
+    const open = () => { const mention = document.querySelector("button.mention"); if (mention) mention.click(); else setTimeout(open, 30); };
+    setTimeout(open, 200);
+  },
+  "library-face-album"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "album:kind of blue|miles davis" }), 400)); },
+  "library-face-artist"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "artist:miles davis" }), 400)); },
+  "library-face-made"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "made" }), 400)); },
+  // A listener who has kept nothing yet, and the host pointing at records on the wall.
+  "library-face-empty"() { libraryEmpty = true; STATES["library-face"](); },
+  "library-face-point"() {
+    STATES["library-face"](() => setTimeout(() => send({ type: "library-point", ids: collection().albums.filter((album) => album.name.startsWith("Night ")).slice(0, 24).map((album) => album.id) }), 500));
+    return { wait: 1600 };
+  },
   "library-face-search"() {
     STATES["library-face"](() => setTimeout(() => {
       const field = document.querySelector("[data-face] .face-search");
       field.value = "a";
       field.dispatchEvent(new Event("input", { bubbles: true }));
     }, 400));
+    return { wait: 1200 };
   },
   // A new playlist being named on its tile, and a sleeve under the pointer with its play button.
   "library-face-new"() {
@@ -761,7 +791,7 @@ const STATES = {
     setTimeout(() => { const input = document.querySelector("[data-input]"); input.focus(); input.value = "/playlist"; input.dispatchEvent(new Event("input", { bubbles: true }));
       setTimeout(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), 150); }, 200);
   },
-  "library-face-hover"() { STATES["library-face"](); return { hover: '[data-face] .tile[data-key^="album:"] .tile-art', hoverAfter: 900 }; },
+  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .map", at: [0.3, 0.45], hoverAfter: 900 }; },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {
@@ -914,6 +944,12 @@ const STATES = {
     setTimeout(() => document.querySelector('.sheet [data-key="update-check"]')?.click(), 300);
   },
   "settings-appearance"() { STATES.reply(); slash("appearance"); },
+  // The listener's own theme chosen: its two colour wells under the themes, and the window in those colours.
+  "settings-appearance-custom"() {
+    STATES["settings-appearance"]();
+    const choose = () => { const custom = document.querySelector('.sheet [data-key="theme:custom"]'); if (custom) custom.click(); else setTimeout(choose, 30); };
+    setTimeout(choose, 200);
+  },
   "settings-model"() { STATES.reply(); slash("model"); },
   // A provider open to its models, each ticked when the menu offers it.
   "settings-model-provider"() {
@@ -1019,6 +1055,30 @@ const STATES = {
     send({ type: "preview", id: "g1", album: null, tracks: [{ title: "Unhurried dream pop", artist_credit: "", generated: true,
       media_url: "moondog-media://generated/6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 120 }] });
   },
+  // The player column with all that Up next can hold: two songs queued, the host's picks after them, and the row of
+  // a record being cut. The window shows picks and that row at different times (the row only on air), so the row
+  // is posed here, built as renderer.mjs builds it, to judge the three kinds of row side by side.
+  player() {
+    ready({ transcript: conversation([["What have I been playing at night?", REPLY]]) });
+    player({ index: 1, queue: 2 });
+    setTimeout(() => document.querySelector("[data-toggle-inspector]").click(), 150);
+    const pose = () => {
+      const pick = document.querySelector("[data-queue] li.proposal");
+      if (!pick) { setTimeout(pose, 30); return; }
+      const row = document.createElement("li");
+      row.className = "making";
+      const thumb = document.createElement("span");
+      thumb.className = "thumb";
+      const words = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = "Cutting the next record";
+      words.append(name);
+      row.append(thumb, words);
+      pick.before(row);
+    };
+    setTimeout(pose, 300);
+    return { wait: 400 };
+  },
   // On Air, Moondog's own channel: offered in the bar while music making and a model are ready, and named
   // in its tooltip; lit after a click, while the reply makes the stream's first track; on air with a made
   // track, the next one queued and the one after it being cut; and in the dry gap, where the record being
@@ -1081,7 +1141,12 @@ const STATES = {
       paragraphs: ["41,208 plays from March 2014 to October 2026", "3,114 artists, 9,870 songs", "Most played: Van Morrison, Nick Drake, Miles Davis"] } });
   },
   "hover-track"() { STATES.reply(); return { hover: "[data-track]" }; },
-  "hover-row"() { STATES.long(); return { hover: ".loose .row" }; },
+  // A conversation's row under the pointer; the sidebar opens first where the window starts without it.
+  "hover-row"() {
+    STATES.long();
+    setTimeout(() => { if (document.querySelector(".window.no-sidebar")) document.querySelector("[data-toggle-sidebar]").click(); }, 150);
+    return { hover: ".loose .row", hoverAfter: 700 };
+  },
   tooltip() { STATES.reply(); return { hover: "[data-new]" }; },
   "turn-tip"() { STATES.long(); return { hover: ".turns button:nth-child(2)" }; },
   narrow() { STATES.reply(); },
