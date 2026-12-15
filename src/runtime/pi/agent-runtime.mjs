@@ -24,6 +24,7 @@ import { withArgumentRepair } from "./tool-arguments.mjs";
 import { restateInLanguage } from "./reply-language.mjs";
 import { chooseRecordName, RECORD_NAME_RULES } from "./record-name.mjs";
 import { chooseNextSongs } from "./next-songs.mjs";
+import { backgroundRequestHeaders } from "./moondog-model.mjs";
 import { chooseMusicMap } from "./music-map.mjs";
 import { DEFAULT_ROOM, ROOM_FORMAT, ROOM_KINDS } from "../../core/listening-room.mjs";
 import {
@@ -8367,6 +8368,10 @@ export class PiAgentRuntime {
       },
       streamFn: (selectedModel, context, options) => {
         const promptState = this.activePromptState;
+        // Choosing from the shelf can outlast a streamed call through Moondog's gateway.
+        // Ask for that selection whole, then stream the introduction once the records are up.
+        const last = context.messages.at(-1);
+        const choosingRecords = last?.role === "toolResult" && last.toolName === "moondog_collection_list" && Array.isArray(last.details?.albums);
         // Pi's Google SDK adapters reject custom fetch implementations.
         const nativeGoogleTransport = selectedModel.api === "google-generative-ai" ||
           selectedModel.api === "google-vertex";
@@ -8378,6 +8383,7 @@ export class PiAgentRuntime {
               : message),
         }, {
           ...options,
+          ...(choosingRecords ? { headers: backgroundRequestHeaders(provider, options?.headers) } : {}),
           // Retry this HTTP request only; never restart the agent's tool loop.
           maxRetries: 0,
           fetch: nativeGoogleTransport ? undefined : createModelFetch({

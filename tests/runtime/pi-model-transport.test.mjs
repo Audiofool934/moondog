@@ -3,10 +3,13 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { ProfileBuildRuntime } from "../../src/runtime/pi/profile-build-runtime.mjs";
 import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
+import { addMoondogModel } from "../../src/runtime/pi/moondog-model.mjs";
 
 const provider = "deepseek";
 const modelId = "deepseek-v4-flash";
@@ -53,6 +56,32 @@ function spotifyNextResponse() {
     completionChunk({}, "tool_calls"),
   ].map(eventText).join(""), { headers: { "content-type": "text/event-stream" } });
 }
+
+test("Moondog gets a long album selection whole and streams the introduction without replaying tools", async t => {
+  const models = addMoondogModel(createPiModels(), { code: fixtureKey }, {});
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const application = new MoondogApplication({ libraryStore });
+  t.after(() => application.close());
+  libraryStore.savePlaylist({ name: "Homeward", entries: [{ kind: "song", title: "Ferry", artist_credit: "Mara Vale", album: "Low Tide" }] });
+  const [album] = libraryStore.collection().albums;
+  const shown = [];
+  application.onRecordsPointed(ids => shown.push(ids));
+  const delivery = [];
+  const runtime = new PiAgentRuntime({ application, models, provider: "moondog", modelId: "moondog", model: models.getModel("moondog", "moondog"),
+    modelFetch: async (input, init) => {
+      const request = new Request(input, init);
+      delivery.push(request.headers.get("x-moondog-delivery"));
+      if (delivery.length > 2) return textResponse("Listen for the bass on Ferry.");
+      const [name, args] = delivery.length === 1 ? ["moondog_collection_list", { group: "albums" }] : ["moondog_show_records", { albums: [album.id] }];
+      const call = { index: 0, id: "call_" + name, type: "function", function: { name, arguments: JSON.stringify(args) } };
+      return new Response([completionChunk({ tool_calls: [call] }), completionChunk({}, "tool_calls")].map(eventText).join(""),
+        { headers: { "content-type": "text/event-stream" } });
+    } });
+  const reply = await runtime.prompt("Show me one of my albums.");
+  assert.equal(reply.status, "completed");
+  assert.deepEqual(shown, [[album.id]]);
+  assert.deepEqual(delivery, [null, "whole", null]);
+});
 
 function applicationFixture({ spotify = false } = {}) {
   const writes = [];
