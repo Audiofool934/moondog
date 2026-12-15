@@ -2402,7 +2402,7 @@ function renderInspector() {
   set($("blank"), "textContent", limitedUntil ? spotifyLimited(limitedUntil) : t("nothingPlaying"));
   set($("song"), "textContent", now?.title ?? "");
   set($("artist"), "textContent", now ? (now.generated ? t("madeByMoondog") : now.artists.join(", ")) : "");
-  set($("album"), "textContent", now?.album ?? "");
+  set($("now-album"), "textContent", now?.album ?? "");
   const keep = $("keep");
   displayedKeepRef = now?.keepRef ?? null;
   set(keep, "hidden", !displayedKeepRef || Boolean(now.making) || !state.libraryReady);

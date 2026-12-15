@@ -45,6 +45,9 @@ const long = state === "reply";
 const text = long ? "Start with the piano on Blue in Green.\n\nThen listen to the guitar on Pink Moon." : "Start with the piano on Blue in Green.";
 send({ type: "turn", id, state: "end", text, status: "completed" });
 await waitFor(() => inReply() && find(".reply:last-child .text")?.textContent.includes("Blue in Green"), "The reply lost its records");
+const completeRow = (row) => [...row.querySelectorAll(".pick-album")].map(album =>
+  album.querySelector(".pick-open") && album.querySelector(".pick-play") ? album.dataset.album : null).join() === ids.join();
+check(completeRow(inReply()), "The player refresh removed a reply control");
 if (long) {
   await waitFor(() => face() === "conversation", "The longer answer is hidden");
   inReply().lastElementChild.click();
@@ -79,6 +82,8 @@ list.children[1].querySelector(".pick-play").click();
 await waitFor(() => plays().length, "Play did not reach the core");
 check(plays().length === 1 && plays()[0].playlistId === ids[1], "Play chose a different record");
 await waitFor(() => find("[data-song]").textContent === "Pink Moon", "The player did not follow the selected album");
+check(completeRow(picks()) && completeRow(inReply()), "A playback change damaged the records");
+check(find("[data-now] .album").textContent === "Pink Moon", "The player lost the album title");
 key(second, "Escape");
 check(picks().hidden && document.activeElement === input, "Escape did not dismiss the records");
 find('[data-face-button="conversation"]').click();
