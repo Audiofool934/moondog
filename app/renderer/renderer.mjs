@@ -1283,6 +1283,8 @@ function renderEmpty(empty) {
   if (empty) {
     recordFrame.style.removeProperty("transform");
     recordFrame.style.removeProperty("--shown");
+    // A record folded away in the last conversation stands in the new one.
+    recordFrame.style.removeProperty("visibility");
     record.shown(1);
     recordButton.style.removeProperty("opacity");
     room.style.removeProperty("--record");
@@ -2319,7 +2321,6 @@ function renderInspector() {
   face.syncPlaying(now);
   const art = $("art");
   showCover(art, now?.image ?? null, "cover");
-  showCover($("ambient"), now?.image ?? null, "glow");
   set($("blank"), "hidden", Boolean(now));
   art.classList.toggle("unplayed", !now);
   const limitedUntil = state.playbackService === "spotify" && state.spotifyLimitedUntil > Date.now() ? state.spotifyLimitedUntil : null;

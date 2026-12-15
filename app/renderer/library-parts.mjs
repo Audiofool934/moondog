@@ -26,13 +26,17 @@ export function coverUrl(cover) {
 }
 export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) : entry.refs?.artwork_url ?? null);
 
-/** Draws a cover into its holder, lazily; one that is missing or fails leaves the glyph, or nothing. */
-export function drawCover(holder, url, glyph = null) {
+/**
+ * Draws a cover into its holder, lazily; one that is missing or fails leaves the glyph, or nothing. `now` is for a
+ * cover the window has already read and shows this instant: it is not put off.
+ */
+export function drawCover(holder, url, glyph = null, { now = false } = {}) {
   const blank = () => { holder.replaceChildren(...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
   if (!url) { blank(); return; }
   const image = make("img");
   image.alt = "";
-  image.loading = "lazy";
+  image.loading = now ? "eager" : "lazy";
+  if (now) image.decoding = "sync";
   image.addEventListener("error", blank);
   image.src = url;
   holder.classList.remove("blank-art");

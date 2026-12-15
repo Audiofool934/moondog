@@ -6,12 +6,15 @@
 // a pinch or Enter opens one turn as its own record, and the trail above goes back out. Beside it, the liner
 // notes follow the turn under the needle: its plays, its song, and who moved across the range, read within the
 // range only. A name lights that artist's plays across the whole record. Moondog's own picks show hollow, apart.
-import { make } from "./ui.mjs";
+import { icon, make } from "./ui.mjs";
+import { look, onLook, snap } from "./halftone.mjs";
 
 const DAY = 86_400_000;
 const TAU = Math.PI * 2;
 const PITCH = 2; // between dot centres, in CSS pixels, as the record above the words
-const RIM = 0.95, LABEL_MIN = 0.27, BAND_MAX = 0.078;
+const ROUND = 0.564; // a round dot's radius for the area of a square of side 1
+// The label is never narrower than a third of the record, about an LP's own, so its 12px caption stands clear of the grooves.
+const RIM = 0.95, LABEL_MIN = 0.34, BAND_MAX = 0.078;
 // The arm's base at the top right corner of the square about the disc, long enough to reach the label.
 const PIVOT = [1, -1], ARM = 1.16;
 const UNIT_ORDER = ["year", "quarter", "month", "week"];
@@ -85,7 +88,9 @@ export function createPressing({ t, locale }) {
   const date = (ts, options) => new Intl.DateTimeFormat(lang(), { timeZone: "UTC", ...options }).format(ts);
   const number = (n) => Math.round(n).toLocaleString(lang());
   const playsText = (n) => (Math.round(n) === 1 ? say("tastePlay") : say("tastePlays", { count: number(n) }));
-  const ink = () => getComputedStyle(document.documentElement).getPropertyValue("--ink-rgb").trim().split(/\s+/).map(Number);
+  // The ink is read when the look changes, not on every frame.
+  let inkNow = null;
+  const ink = () => (inkNow ??= look().ink);
 
   function load(data) {
     history = data;
@@ -173,8 +178,9 @@ export function createPressing({ t, locale }) {
     R = Math.floor(width / 2.32);
     const w = Math.round(R * 2.32), h = Math.round(R * 2.3);
     dpr = devicePixelRatio || 1;
-    canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+    // The box is as wide as its bitmap's whole pixels, so the screen never stretches the dots.
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
     cx = R * 1.1; cy = R * 1.18;
     const list = [];
     for (let y = -R; y <= R; y += PITCH) for (let x = -R; x <= R; x += PITCH) {
@@ -185,15 +191,48 @@ export function createPressing({ t, locale }) {
     renderLabel();
     draw();
   }
-  // Laid out on the next frame, so resizing the canvas never re-enters the observer that asked for it.
-  let laying = 0;
-  new ResizeObserver(() => { cancelAnimationFrame(laying); laying = requestAnimationFrame(layout); }).observe(deck);
+  // The dots stand on pixel middles only when the record's box starts on a whole device pixel: a box centred on half
+  // a pixel smears each dot into the next, and the record prints as lines. So the platter is moved, by less than a
+  // pixel, onto the screen's own pixels, for where the page lies when its scroll rests on a whole one.
+  function seat() {
+    if (!R) return;
+    platter.style.translate = "";
+    const density = devicePixelRatio || 1, box = platter.getBoundingClientRect();
+    let scrolled = 0;
+    for (let at = root.parentElement; at; at = at.parentElement) scrolled += at.scrollTop - Math.round(at.scrollTop * density) / density;
+    const onto = (at) => Math.round(at * density) / density - at;
+    const dx = onto(box.left), dy = onto(box.top + scrolled);
+    if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) platter.style.translate = `${dx.toFixed(3)}px ${dy.toFixed(3)}px`;
+  }
+  // Laid out on the next frame, so resizing the canvas never re-enters the observer that asked for it. Anything
+  // above the record that changes size can move it, a line that wraps or a panel that opens, so each is watched.
+  let laying = 0, above = [];
+  const settle = () => {
+    const now = [];
+    for (let at = root.parentElement; at && at !== document.documentElement; at = at.parentElement) now.push(at);
+    if (now.length !== above.length || now.some((each, index) => each !== above[index])) {
+      for (const each of above) sizes.unobserve(each);
+      for (const each of now) sizes.observe(each);
+      above = now;
+    }
+    layout();
+    seat();
+  };
+  const sizes = new ResizeObserver(() => { cancelAnimationFrame(laying); laying = requestAnimationFrame(settle); });
+  sizes.observe(deck);
   function renderLabel() {
     if (!shown || !R) return;
     label.style.left = `${cx}px`; label.style.top = `${cy}px`;
     label.replaceChildren(make("strong", "", rangeName(shown)));
-    if (shown.N > 1) label.append(make("span", "", `${say("tasteTurns", { count: shown.N })} · ${say(`tasteEach.${shown.unit}`)}`));
+    const caption = shown.N > 1 ? make("span", "", `${say("tasteTurns", { count: shown.N })} · ${say(`tasteEach.${shown.unit}`)}`) : null;
+    if (caption) label.append(caption);
     label.hidden = INNER * R < 46;
+    // The caption stands under the spindle, where the label is narrower. On a record too small for it to stand clear
+    // of the first dots about the label, down to its words' own line, it is left out: no word lies on a dot.
+    if (caption && !label.hidden) {
+      const clear = (INNER - BAND * 0.6) * R, line = caption.offsetTop + caption.offsetHeight * 0.8 - label.offsetHeight / 2;
+      if (caption.offsetWidth / 2 + 1 > Math.sqrt(Math.max(0, clear ** 2 - line ** 2))) caption.remove();
+    }
   }
 
   // The arm swings about its base; its stylus meets the groove where a circle about the base crosses it, on
@@ -224,6 +263,8 @@ export function createPressing({ t, locale }) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const turn = turnAt(T), here = Math.min(shown.N - 1, Math.floor(T * shown.N)), a = focusIndex();
     const LEVELS = 14, paths = Array.from({ length: LEVELS }, () => new Path2D()), hollow = new Path2D();
+    // Each dot is round and stands on the middle of a device pixel, as the record's dots do.
+    const place = (v) => snap(v, PITCH, dpr);
     const half = Math.min(0.36, 0.022 / BAND); // a wide band keeps a groove no wider than an album's
     for (let i = 0; i < dots.length; i += 4) {
       const x = dots[i], y = dots[i + 1], r = dots[i + 2], angle = dots[i + 3];
@@ -238,15 +279,16 @@ export function createPressing({ t, locale }) {
           if (a < 0 && at.k === here) level += 0.06;
           level *= 1 - (at.off / half) ** 2 * 0.55;
           if (picks && shown.picked[at.k][at.b] > 0) {
-            if (at.off < half * 0.4 && ((x + y) / PITCH) % 4 === 0) { hollow.moveTo(cx + x + 1.3, cy + y); hollow.arc(cx + x, cy + y, 1.3, 0, TAU); }
+            if (at.off < half * 0.4 && ((x + y) / PITCH) % 4 === 0) { hollow.moveTo(place(cx + x) + 1.3, place(cy + y)); hollow.arc(place(cx + x), place(cy + y), 1.3, 0, TAU); }
             level *= 0.35;
           }
         }
       }
       const step = Math.max(0, Math.min(LEVELS - 1, Math.round(level * (LEVELS - 1))));
       if (!step) continue;
-      const size = 0.7 + 0.8 * (step / (LEVELS - 1));
-      paths[step].rect(cx + x - size / 2, cy + y - size / 2, size, size);
+      const radius = (0.7 + 0.8 * (step / (LEVELS - 1))) * ROUND, px = place(cx + x), py = place(cy + y);
+      paths[step].moveTo(px + radius, py);
+      paths[step].arc(px, py, radius, 0, TAU);
     }
     paths.forEach((path, step) => { if (step) { ctx.fillStyle = `rgb(${ir} ${ig} ${ib} / ${(step / (LEVELS - 1)).toFixed(3)})`; ctx.fill(path); } });
     if (picks) { ctx.strokeStyle = `rgb(${ir} ${ig} ${ib} / 0.7)`; ctx.lineWidth = 0.7; ctx.stroke(hollow); }
@@ -272,10 +314,11 @@ export function createPressing({ t, locale }) {
     const x0 = cx + Math.floor((Math.min(...xs) - 4 - cx) / PITCH) * PITCH, y0 = cy + Math.floor((Math.min(...ys) - 4 - cy) / PITCH) * PITCH;
     const x1 = Math.max(...xs) + 4, y1 = Math.max(...ys) + 4;
     const solid = new Path2D(), soft = new Path2D(), halo = new Path2D(), closed = [...head, head[0]];
+    const dot = (path, x, y) => { const px = snap(x, PITCH, dpr), py = snap(y, PITCH, dpr); path.moveTo(px + 1.5 * ROUND, py); path.arc(px, py, 1.5 * ROUND, 0, TAU); };
     for (let y = y0; y <= y1; y += PITCH) for (let x = x0; x <= x1; x += PITCH) {
       const d = Math.hypot(x - P[0], y - P[1]);
-      if (d <= hub && d > bore) { soft.rect(x - 0.75, y - 0.75, 1.5, 1.5); continue; }
-      if (insidePolygon(x, y, head) || insidePolygon(x, y, weight) || nearLine(x, y, tube, reach) || nearLine(x, y, lift, 0.006 * R)) { solid.rect(x - 0.75, y - 0.75, 1.5, 1.5); continue; }
+      if (d <= hub && d > bore) { dot(soft, x, y); continue; }
+      if (insidePolygon(x, y, head) || insidePolygon(x, y, weight) || nearLine(x, y, tube, reach) || nearLine(x, y, lift, 0.006 * R)) { dot(solid, x, y); continue; }
       if (d <= hub + CLEAR || nearLine(x, y, tube, reach + CLEAR) || nearLine(x, y, closed, CLEAR) || nearLine(x, y, lift, 0.006 * R + CLEAR)) halo.rect(x - PITCH / 2, y - PITCH / 2, PITCH, PITCH);
     }
     ctx.globalCompositeOperation = "destination-out";
@@ -323,7 +366,7 @@ export function createPressing({ t, locale }) {
       const current = index === trail.length - 1;
       button.setAttribute("aria-current", String(current));
       if (!current) button.addEventListener("click", () => back(index));
-      return index ? [make("span", "chev", "›"), button] : [button];
+      return index ? [icon("chevron", "icon chev"), button] : [button];
     }));
     presets.replaceChildren(...PRESETS.filter(([, days]) => END - START > days * DAY * 1.2).map(([key, days]) => {
       const name = say(key);
@@ -510,10 +553,12 @@ export function createPressing({ t, locale }) {
     // Escape goes back out of an opened turn first; at the whole record it closes the page as elsewhere.
     if (event.key === "Escape" && stack.length) { event.preventDefault(); back(); }
   });
-  // The theme can change under an open page; the record's ink follows it.
-  const redraw = () => { draw(); notes(true); };
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
-  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+  // The theme, the scheme or the screen's density can change under an open page; the record's ink and its dots follow.
+  onLook(() => {
+    inkNow = null;
+    if ((devicePixelRatio || 1) !== dpr) { width = 0; layout(); seat(); }
+    draw(); notes(true);
+  });
 
   return {
     node: root,

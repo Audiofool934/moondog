@@ -1,6 +1,8 @@
 /* Moondog's window: ink on paper by day, moonlight on night after dark. There is no accent colour;
    the cover and the record bring the only colour. Every colour, size, corner and duration lives
-   here, and the rules in the other sheets name these tokens instead of values. */
+   here, and the rules in the other sheets name these tokens instead of values.
+   The window is one printed sheet: flat paper and one ink. What was a blur, a glow or a soft shadow
+   is that ink held by one fine 45 degree screen of dots. */
 :root {
   /* Ink is one colour at several strengths, so text, lines and fills always agree. */
   --ink-rgb: 27 26 23;
@@ -9,48 +11,87 @@
   --surface: #FFFFFF;
   --raised: #FFFFFF;
   --bubble: #ECEAE4;
-  --shade-rgb: 31 27 20;
 
+  /* Four strengths of the ink. --text is for main words and --text-2 for secondary words. --text-3 is for
+     the faintest words: captions, credits, counts, placeholders. --mark is for icons and glyphs at rest.
+     --text-4 is for chevrons, ticks and disabled glyphs, never for words. A theme sets the three
+     alphas (app/themes.mjs), so its greys can be read on its own grounds. */
+  --a-2: 0.70;
+  --a-3: 0.62;
+  --a-mark: 0.48;
   --text: rgb(var(--ink-rgb) / 0.93);
-  --text-2: rgb(var(--ink-rgb) / 0.66);
-  --text-3: rgb(var(--ink-rgb) / 0.46);
+  --text-2: rgb(var(--ink-rgb) / var(--a-2));
+  --text-3: rgb(var(--ink-rgb) / var(--a-3));
+  --mark: rgb(var(--ink-rgb) / var(--a-mark));
   --text-4: rgb(var(--ink-rgb) / 0.3);
   /* Spotify's and Apple's marks may be drawn only in plain black or white, never in a grey of the ink. */
   --brand-mark: #000000;
   --line: rgb(var(--ink-rgb) / 0.085);
   --line-2: rgb(var(--ink-rgb) / 0.14);
-  /* Hover is a breath and the open thing a clear fill, so pointing at a row never looks like opening it. */
-  --hover: rgb(var(--ink-rgb) / 0.04);
-  --press: rgb(var(--ink-rgb) / 0.075);
-  --current: rgb(var(--ink-rgb) / 0.09);
+
+  /* The screen. A square tile of side T holds two round dots, one at its middle and one half a tile across
+     and down, so the dots stand at 45 degrees. T is a whole, even number of device pixels and each dot's
+     middle is on the middle of a device pixel. halftone.mjs sets the first three from the device's
+     density; these are the values at two device pixels to one. */
+  --ht-T: 3px;
+  --ht-h: 0.25px;
+  --ht-e: 0.17px;
+  /* One ink strength for every tone: the size of the dot carries the tone. */
+  --ht-a: 0.18;
+  --ht-cast-a: 0.28;
+  --ht-ink: rgb(var(--ink-rgb) / var(--ht-a));
+  --ht-size: var(--ht-T) var(--ht-T);
+  --ht-at-a: var(--ht-h) var(--ht-h);
+  --ht-at-b: calc(var(--ht-h) + var(--ht-T) / 2) calc(var(--ht-h) + var(--ht-T) / 2);
+  --ht-r1: calc(var(--ht-T) * 0.153);
+  --ht-r2: calc(var(--ht-T) * 0.21);
+  --ht-r3: calc(var(--ht-T) * 0.24);
+  --ht-r4: calc(var(--ht-T) * 0.283);
+  --dot-1: radial-gradient(circle, var(--ht-ink) calc(var(--ht-r1) - var(--ht-e)), transparent calc(var(--ht-r1) + var(--ht-e)));
+  --dot-2: radial-gradient(circle, var(--ht-ink) calc(var(--ht-r2) - var(--ht-e)), transparent calc(var(--ht-r2) + var(--ht-e)));
+  --dot-3: radial-gradient(circle, var(--ht-ink) calc(var(--ht-r3) - var(--ht-e)), transparent calc(var(--ht-r3) + var(--ht-e)));
+  --dot-4: radial-gradient(circle, rgb(var(--ink-rgb) / var(--ht-cast-a)) calc(var(--ht-r4) - var(--ht-e)), transparent calc(var(--ht-r4) + var(--ht-e)));
+  --dot-mask: radial-gradient(circle, #000 calc(var(--ht-r3) - var(--ht-e)), transparent calc(var(--ht-r3) + var(--ht-e)));
+
+  /* Tones 1 to 3: hover, press and tracks, the current thing. Each is two layers of dots over a thin flat
+     wash, a third of the tone. They are written as a whole background, so a rule names one with
+     background, never background-color. No tone lies on another tone and no tone is animated. */
+  --hover: var(--dot-1) var(--ht-at-a) / var(--ht-size), var(--dot-1) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.013);
+  --press: var(--dot-2) var(--ht-at-a) / var(--ht-size), var(--dot-2) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.025);
+  --current: var(--dot-3) var(--ht-at-a) / var(--ht-size), var(--dot-3) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.034);
+  /* Tone 4, the cast: the dotted lip under the few things that lie over the sheet. It is drawn on the
+     host's ::after, just under the box, and the fade thins it downward and at both ends. */
+  --cast: var(--dot-4) var(--ht-at-a) / var(--ht-size), var(--dot-4) var(--ht-at-b) / var(--ht-size);
+  --cast-fade: linear-gradient(to bottom, #000, transparent), linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+
+  /* A rule is one row, or one column, of the screen's dots. */
+  --rule: radial-gradient(circle, rgb(var(--ink-rgb) / 0.38) calc(var(--ht-r2) - var(--ht-e)), transparent calc(var(--ht-r2) + var(--ht-e))) var(--ht-h) 50% / var(--ht-T) 100% repeat-x;
+  --rule-v: radial-gradient(circle, rgb(var(--ink-rgb) / 0.38) calc(var(--ht-r2) - var(--ht-e)), transparent calc(var(--ht-r2) + var(--ht-e))) 50% var(--ht-h) / 100% var(--ht-T) repeat-y;
+  /* A line that is being played or downloaded: dots ahead, a solid line behind. */
+  --groove: radial-gradient(circle, rgb(var(--ink-rgb) / 0.42) 0.6px, transparent 0.9px) 0 50% / 4px 100% repeat-x;
+
   --solid: rgb(var(--ink-rgb) / 0.93);
   --on-solid: var(--canvas);
   /* The scrollbar only has to be there: a faint hairline that darkens a little when held. */
   --thumb: rgb(var(--ink-rgb) / 0.12);
   --thumb-held: rgb(var(--ink-rgb) / 0.26);
 
-  /* Elevation: a hairline that is the ink itself, and shadows that pool under the object. */
-  --edge: 0 0 0 1px rgb(var(--ink-rgb) / 0.07);
-  --lift: var(--edge), 0 1px 2px rgb(var(--shade-rgb) / 0.05), 0 8px 18px -8px rgb(var(--shade-rgb) / 0.12);
-  --float: var(--edge), 0 2px 4px rgb(var(--shade-rgb) / 0.04), 0 14px 28px -10px rgb(var(--shade-rgb) / 0.16), 0 36px 70px -28px rgb(var(--shade-rgb) / 0.22);
-  --sleeve: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 2px 4px rgb(0 0 0 / 0.06), 0 18px 38px -16px rgb(0 0 0 / 0.42);
-  --scrim: rgb(var(--shade-rgb) / 0.2);
-
-  /* The window is one pane of glass: no panel has a ground of its own, and what sits on the light
-     (the composer, your words, a floating control) is a thin film of it, never a card. */
-  /* By day the film catches the light: a bright inner rim, a brighter top edge, and a soft shadow
-     under it, so it reads as glass over the cover's colour rather than a paler patch of paper. */
-  --glass: rgb(255 255 255 / 0.52);
-  --glass-edge: inset 0 0 0 1px rgb(255 255 255 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 0.5px rgb(var(--ink-rgb) / 0.09),
-    0 1px 2px rgb(var(--shade-rgb) / 0.04), 0 10px 26px -14px rgb(var(--shade-rgb) / 0.16);
-  --glass-blur: blur(24px) saturate(1.6);
+  /* Elevation is a hairline of the ink and nothing else: no shadow is soft. What lies over the sheet
+     shows it with the cast. */
+  --edge: 0 0 0 0.5px rgb(var(--ink-rgb) / 0.22);
+  --edge-strong: 0 0 0 1px rgb(var(--ink-rgb) / 0.32);
+  --lift: var(--edge);
+  --float: var(--edge);
+  --sleeve: var(--edge);
+  /* The scrim is a flat veil of the ground, so words behind it stay whole. */
+  --scrim: color-mix(in srgb, var(--canvas) 80%, transparent);
 
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Noto Sans", "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", sans-serif;
   --serif: "New York", ui-serif, "Songti SC", "Songti TC", "Hiragino Mincho ProN", "AppleMyungjo", Georgia, serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
 
   /* Type: UI text is small and steady; Moondog's replies are the one place that reads like a page. */
-  --t-caption: 11px;
+  --t-caption: 12px;
   --t-small: 12px;
   --t-ui: 13px;
   --t-body: 14.5px;
@@ -63,6 +104,8 @@
   --r-2: 6px;
   --r-3: 9px;
   --r-4: 12px;
+  /* Every sleeve of 44px or less. */
+  --r-sleeve: 3px;
 
   --bar: 44px;
   --control: 28px;
@@ -81,6 +124,9 @@
   color-scheme: light;
 }
 
+/* At one device pixel to one the tile is four pixels, until halftone.mjs sets the device's own. */
+@media (max-resolution: 1.4dppx) { :root { --ht-T: 4px; --ht-h: 0.5px; --ht-e: 0.3px; } }
+
 @media (prefers-color-scheme: dark) {
   :root {
     --ink-rgb: 237 234 227;
@@ -89,24 +135,20 @@
     --surface: #1D1D1B;
     --raised: #222220;
     --bubble: #262624;
-    --shade-rgb: 0 0 0;
+    --a-2: 0.64;
+    --a-3: 0.54;
+    --a-mark: 0.42;
     --text: rgb(var(--ink-rgb) / 0.92);
-    --text-2: rgb(var(--ink-rgb) / 0.62);
-    --text-3: rgb(var(--ink-rgb) / 0.42);
     --text-4: rgb(var(--ink-rgb) / 0.26);
     --brand-mark: #FFFFFF;
     --line: rgb(var(--ink-rgb) / 0.08);
     --line-2: rgb(var(--ink-rgb) / 0.14);
-    --hover: rgb(var(--ink-rgb) / 0.045);
-    --press: rgb(var(--ink-rgb) / 0.085);
-    --current: rgb(var(--ink-rgb) / 0.11);
-    --edge: 0 0 0 1px rgb(var(--ink-rgb) / 0.08);
-    --lift: var(--edge), 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 22px -8px rgb(0 0 0 / 0.5);
-    --float: var(--edge), 0 2px 4px rgb(0 0 0 / 0.3), 0 16px 32px -10px rgb(0 0 0 / 0.55), 0 40px 80px -30px rgb(0 0 0 / 0.7);
-    --sleeve: 0 0 0 0.5px rgb(255 255 255 / 0.06), 0 2px 4px rgb(0 0 0 / 0.3), 0 22px 44px -16px rgb(0 0 0 / 0.85);
-    --scrim: rgb(0 0 0 / 0.42);
-    --glass: rgb(var(--ink-rgb) / 0.065);
-    --glass-edge: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.06);
+    --ht-a: 0.16;
+    --ht-cast-a: 0.22;
+    --hover: var(--dot-1) var(--ht-at-a) / var(--ht-size), var(--dot-1) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.016);
+    --press: var(--dot-2) var(--ht-at-a) / var(--ht-size), var(--dot-2) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.03);
+    --current: var(--dot-3) var(--ht-at-a) / var(--ht-size), var(--dot-3) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.042);
+    --edge: 0 0 0 0.5px rgb(var(--ink-rgb) / 0.24);
     color-scheme: dark;
   }
 }
