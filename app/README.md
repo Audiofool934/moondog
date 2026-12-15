@@ -168,7 +168,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Ask in the box below to change the room ("make it warmer", "let's sit in the den"), and Moondog designs it, keeps several rooms and moves between them.
   Ask “Which records in my library would fit a late train home?” and Moondog can light up the albums it picks.
   Their covers, titles and artists appear below the wall and stay with the reply while the window is open.
-  Click a title to open the album, or use the play button on the cover to listen.
+  Click a title to open the album, or use the play button on the cover to hear the songs you saved from it.
   From the empty search field, press Down to reach the picks, Left or Right to browse, and Enter to open one.
   Press Escape in the row or click the bare room to dismiss the highlights.
   Use the Library button beside the albums in the conversation to see them on the wall again.
@@ -181,6 +181,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Open a song's menu and choose **Add to Up next** to put it after the songs already queued.
   This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
   The current song keeps its position, including when paused.
+  When the queue runs low, the player offers songs that could follow its last track.
+  Tell Moondog what to keep or change tonight and the suggestions follow your direction in this conversation.
+  A temporary direction expires after three hours of silence.
   Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
   On a mixed playlist, choose **Play mix with Apple Music** to hear the catalog recordings and local tracks in Library order while keeping your usual service selected.
   The window uses full Apple Music songs when available and previews where supported.

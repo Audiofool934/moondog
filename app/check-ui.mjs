@@ -1,11 +1,41 @@
 // Page-side interaction checks for the fictional-data harness, not shipped with the app.
-// MOONDOG_HARNESS_STATES=long,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
+// MOONDOG_HARNESS_STATES=long,player,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const $ = (name) => document.querySelector(`[data-${name}]`);
 const over = (node) => node.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
 
 const harness = window.__harness;
+if (harness.state === "player") {
+  const requests = () => harness.sent.filter(message => message.type === "up-next-proposals");
+  const picks = () => $("queue").querySelectorAll(".proposal");
+  const waitUntil = async (test, message) => {
+    for (let i = 0; i < 100 && !test(); i += 1) await wait(30);
+    assert(test(), message);
+  };
+  const waitForPicks = () => waitUntil(() => picks().length === 2, "The player did not show the current picks");
+  await waitForPicks();
+  const [first] = requests();
+  const turn = { type: "turn", id: "reaction", session: first.session };
+  harness.send({ ...turn, state: "start", text: "Less busy tonight" });
+  harness.send({ type: "activity", id: turn.id, call: "moment", tool: "moondog_listening_moment", state: "done" });
+  await wait(50);
+  assert(requests().length === 1, "An unfinished reaction changed the picks");
+  harness.send({ ...turn, state: "end", status: "completed", text: "A little more space." });
+  await waitUntil(() => requests().length === 2, "Missing request after the reply");
+  const second = requests().at(-1);
+  assert(second.key !== first.key && second.offered.length === 2, "A reaction did not refresh the picks");
+  harness.send({ type: "up-next-proposals", key: first.key, songs: [{ ref: "stale", title: "Stale", artists: [] }] });
+  await wait(50);
+  assert(!$("queue").querySelector('[data-ref="stale"]'), "The previous answer replaced the current picks");
+  await waitForPicks();
+  harness.send({ type: "session", current: "s2", transcript: [] });
+  await waitUntil(() => requests().length === 3, "Missing request on a conversation switch");
+  const third = requests().at(-1);
+  assert(third.session === "s2" && !third.offered.length && !picks().length, "Picks crossed conversations");
+  await waitForPicks();
+  return { requests: requests().length, picks: picks().length };
+}
 if (["preview", "whole", "netease"].includes(harness.state)) {
   const stop = $("stop-previews");
   await wait(500);

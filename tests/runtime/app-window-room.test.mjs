@@ -533,6 +533,28 @@ test("a successful device transfer reads the device list after Spotify has caugh
   }
 });
 
+test("switching conversations retires Up next picks and discards late answers", async t => {
+  const desk = application("A");
+  const queued = [];
+  desk.queueUpNextProposal = async ref => { queued.push(ref); return { state: "queued" }; };
+  const agent = runtime();
+  const gate = deferred();
+  let calls = 0;
+  agent.proposeNextSongs = async () => ++calls === 1 ? [{ ref: "first" }] : gate.promise;
+  const harness = await openRoom({ application: desk, runtime: agent });
+  t.after(() => harness.stop());
+  const ask = key => harness.post({ type: "up-next-proposals", key, session: "A", where: "spotify", playing: { title: "Canal Glass" } });
+  await ask("initial");
+  const pending = ask("later");
+  await tick();
+  await harness.post({ type: "open", id: "B" });
+  gate.resolve([{ ref: "late" }]);
+  await pending;
+  await harness.post({ type: "up-next-queue", ref: "first" });
+  assert.deepEqual(queued, []);
+  assert.deepEqual(harness.messages.filter(m => m.type === "up-next-proposals").map(m => [m.session, m.key]), [["A", "initial"]]);
+});
+
 test("a confirmed Up next pick refreshes Spotify's queue even when it reports the add one read late", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const current = { uri: "spotify:track:current", name: "Canal Glass", artists: ["Fictional Harbor"], duration_ms: 120_000 };

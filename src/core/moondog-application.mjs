@@ -791,14 +791,18 @@ export class MoondogApplication {
     const library = this.requireLibrary();
     const wanted = [...new Set(ids)];
     const albums = new Map();
-    if (wanted.length) for (const album of library.collection().albums) albums.set(album.id, album);
+    if (wanted.length) {
+      const sampleAlbums = new Set(wanted.slice(0, 6));
+      for (const album of library.collection({ sampleAlbums }).albums) albums.set(album.id, album);
+    }
     const found = wanted.map((id) => albums.get(id)).filter(Boolean).slice(0, 60);
     const selected = found.map((album) => album.id);
     let window = false;
     for (const listener of this.recordPointListeners ?? []) {
       try { if (listener(selected) !== false) window = true; } catch { /* a surface that left */ }
     }
-    return { shown: found.map(({ id, name, artist }) => ({ id, name, artist })), missing: wanted.length - found.length, window };
+    const shown = found.map(({ id, name, artist, saved_songs }) => ({ id, name, artist, ...(saved_songs ? { saved_songs } : {}) }));
+    return { shown, missing: wanted.length - found.length, window };
   }
 
   /** A window receives the matched album ids and may return false while the conversation is in the background. */
@@ -1475,21 +1479,24 @@ export class MoondogApplication {
       : where === "spotify" ? this.playbackService === "spotify" && this.spotifyPlaybackReady()
         : where === "netease" ? this.playbackService === "netease" && this.neteaseReady() : false;
     if (!ready || typeof choose !== "function" || !playing?.title) return [];
+    const moment = this.#savedListeningMoment(this.memorySession?.session_id);
+    const directions = momentQuotes(moment).length
+      ? { situation: moment.situation, likes: [...moment.likes], avoids: [...moment.avoids] } : undefined;
     const profile = await this.getListenerProfile().then(compactListenerProfile).catch(() => null);
     const brief = profile?.summary ? JSON.stringify({ summary: profile.summary, claims: (profile.claims ?? []).slice(0, 8),
       ...(profile.listener_choices ? { listener_choices: profile.listener_choices } : {}) }) : null;
-    const picks = await choose({ playing, next, offered, profile: brief });
+    const picks = await choose({ playing, next, offered, profile: brief, directions });
     signal?.throwIfAborted();
-    const taken = new Set([playing, ...next].map((track) => `${track?.title ?? ""}`.toLowerCase()));
+    const taken = new Set([playing, ...next, ...offered].map((track) => (track?.title ?? "").toLowerCase()));
     const found = [];
     for (const pick of picks) {
       if (found.length >= 3) break;
       if (taken.has(pick.title.toLowerCase()) || !this.avoidAllows({ title: pick.title, artist_credit: pick.artist })) continue;
       const song = await this.#findUpNext(where, pick, { signal }).catch(() => null);
       signal?.throwIfAborted();
-      if (!song || !this.avoidAllows(upNextRecording(song))) continue;
+      if (!song || taken.has(song.title.toLowerCase()) || !this.avoidAllows(upNextRecording(song))) continue;
       taken.add(song.title.toLowerCase());
-      const ref = `p${this.#proposals.size}-${Date.now().toString(36)}`;
+      const ref = randomUUID();
       this.#proposals.set(ref, { where, ...song });
       while (this.#proposals.size > 30) this.#proposals.delete(this.#proposals.keys().next().value);
       found.push({ ref, title: song.title, artists: song.artists, image: song.image ?? null });
@@ -2924,6 +2931,15 @@ export class MoondogApplication {
     }
   }
 
+  #savedListeningMoment(sessionId) {
+    if (!sessionId) return null;
+    if (this.memoryStore) return this.memoryStore.readListeningMoment(sessionId);
+    const row = this.localConversations.get(sessionId);
+    const now = this.spotifyContextClock();
+    return restoreListeningMoment(row.entries.toReversed(), entry =>
+      Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS > now ? this.#localListeningMoments.get(entry) : null);
+  }
+
   beginConversationEntry(text, libraryRef = null, listenerText = text) {
     if (this.conversationEntry) throw new Error("A conversation turn is already active");
     if (typeof text !== 'string' || !text.trim() || text.length > 8_000) throw new TypeError("Conversation input is invalid");
@@ -2931,17 +2947,13 @@ export class MoondogApplication {
     const sessionId = this.ensureMemorySession().session_id;
     const entryId = this.memoryStore ? this.memoryStore.beginConversationEntry(sessionId, text, libraryRef, listenerText) : randomUUID();
     let moment;
-    if (this.memoryStore) {
-      try { moment = this.memoryStore.readListeningMoment(sessionId); }
-      catch (error) {
-        this.memoryStore.finishConversationEntry(sessionId, entryId, { status: "failed" });
-        throw error;
-      }
-    } else {
+    try { moment = this.#savedListeningMoment(sessionId); }
+    catch (error) {
+      this.memoryStore?.finishConversationEntry(sessionId, entryId, { status: "failed" });
+      throw error;
+    }
+    if (!this.memoryStore) {
       const row = this.localConversations.get(sessionId);
-      const now = this.spotifyContextClock();
-      moment = restoreListeningMoment(row.entries.toReversed(), entry =>
-        Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS > now ? this.#localListeningMoments.get(entry) : null);
       row.entries.push({ entry_id: entryId, user_text: text, ...(libraryRef ? { library_ref: libraryRef } : {}), assistant_text: '', outcome: 'running', transient: false, created_at: new Date(this.spotifyContextClock()).toISOString() });
       if (row.pending.draft === listenerText && (!row.pending.libraryLocation || row.pending.libraryLocation.ref === libraryRef)) {
         row.pending.draft = '';

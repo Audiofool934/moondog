@@ -630,31 +630,35 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     ? { title: track.title.slice(0, 200), artists: (Array.isArray(track.artists) ? track.artists : []).filter((name) => typeof name === "string").slice(0, 6) } : null);
   const songsOf = (tracks, limit) => (Array.isArray(tracks) ? tracks : []).slice(0, limit).map(songOf).filter(Boolean);
   async function proposeUpNext(data) {
+    const slot = current;
+    const session = sessionOf(slot);
+    if (data.session && data.session !== session) return;
     const key = String(data.key ?? "").slice(0, 2000);
     const where = ["moondog", "spotify", "netease"].includes(data.where) ? data.where : null;
-    if (!key || !where || proposing?.key === key) return;
+    if (!key || !where || (proposing?.key === key && proposing.session === session)) return;
     proposing?.controller.abort();
     const controller = new AbortController();
-    const slot = current;
-    proposing = { key, controller };
+    proposing = { key, session, controller };
     let songs = [];
     try {
       songs = await slot.runtime.proposeNextSongs?.({ playing: songOf(data.playing), next: songsOf(data.next, 10), offered: songsOf(data.offered, 20), where },
         { signal: controller.signal }) ?? [];
     } catch { songs = []; }
-    if (controller.signal.aborted) return;
-    for (const song of songs) proposalOwners.set(song.ref, slot.application);
+    if (controller.signal.aborted || closed || slot !== current || sessionOf(current) !== session) return;
+    for (const song of songs) proposalOwners.set(song.ref, { application: slot.application, session });
     while (proposalOwners.size > 30) proposalOwners.delete(proposalOwners.keys().next().value);
-    send({ type: "up-next-proposals", key, songs });
+    send({ type: "up-next-proposals", session, key, songs });
   }
   async function queueProposal(ref) {
-    const application = proposalOwners.get(ref);
-    if (!application) return send({ type: "up-next-queued", ref, state: "gone" });
+    const owner = proposalOwners.get(ref);
     proposalOwners.delete(ref);
+    if (!owner || owner.application !== current.application || owner.session !== sessionOf(current)) {
+      return send({ type: "up-next-queued", ref, state: "gone" });
+    }
     toolTrace?.record({ source: "window", tool: "up_next_queue", state: "start", args: {} });
     let queued = false;
     try {
-      const receipt = await application.queueUpNextProposal(ref);
+      const receipt = await owner.application.queueUpNextProposal(ref);
       queued = receipt.state === "queued";
       send({ type: "up-next-queued", ref, state: receipt.state });
     } catch (error) {
@@ -1966,6 +1970,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     let stopping = null;
     const stop = () => stopping ??= (async () => {
       closed = true;
+      proposing?.controller.abort();
       mapDrawing?.abort();
       const endingBuild = cancelTasteBuild();
       libraryPlay?.abort();

@@ -2287,22 +2287,27 @@ $("queue").addEventListener("keydown", (event) => {
   }
 });
 // Up next's picks: when the songs queued run low, the host offers what could come next, after them and quieter.
-// A click or Return adds one to the queue. The window asks once for each song that plays, so a pick added never
-// asks again; only the player Moondog can queue on is asked for, never the Music app the listener plays.
+// A click or Return adds one to the queue. Ask once per song unless the listener changes direction or conversation.
 let proposals = { key: null, songs: [] };
 let askedKey = null;
+let proposalRevision = 0;
 const offered = [];
+function resetProposals() {
+  proposalRevision += 1;
+  proposals = { key: null, songs: [] };
+  askedKey = null;
+}
 const proposalWhere = (now) => (!now || now.making || now.generated || state.onAir ? null
   : now.local ? (state.playbackService === "apple_music" ? "moondog" : null)
     : now.service === "netease" ? "netease" : now.service === "apple_music" ? null : "spotify");
-const proposalKey = (now, where) => JSON.stringify([where, now.title, now.artists ?? []]);
+const proposalKey = (now, where) => JSON.stringify([proposalRevision, where, now.title, now.artists ?? []]).slice(0, 2000);
 function askProposals(now, next) {
   const where = proposalWhere(now);
-  if (!where || next.length > 2 || !shown("inspector") || document.hidden) return;
+  if (!where || !state.ready || state.streaming || next.length > 2 || !shown("inspector") || document.hidden) return;
   const key = proposalKey(now, where);
   if (key === askedKey) return;
   askedKey = key;
-  send({ type: "up-next-proposals", key, where, playing: { title: now.title, artists: now.artists ?? [] },
+  send({ type: "up-next-proposals", session: state.current, key, where, playing: { title: now.title, artists: now.artists ?? [] },
     next: next.map((track) => ({ title: track.title, artists: track.artists ?? [] })), offered: offered.slice(-20) });
 }
 // The picks still worth offering: for the song playing now, and not queued already.
@@ -2904,6 +2909,7 @@ function receive({ data }) {
   }
   // The host's picks for the song playing now; a pick that couldn't be added says so.
   if (data.type === "up-next-proposals") {
+    if (!onScreen(data) || data.key !== askedKey) return;
     proposals = { key: data.key, songs: Array.isArray(data.songs) ? data.songs : [] };
     for (const song of proposals.songs) offered.push({ title: song.title, artists: song.artists });
     offered.splice(0, Math.max(0, offered.length - 20));
@@ -3056,7 +3062,12 @@ function receive({ data }) {
     renderComposer();
   }
   if (data.type === "ready" || data.type === "session") {
-    if (data.current !== state.current) { clearLibraryReply(); releaseRecords(); }
+    if (data.current !== state.current) {
+      clearLibraryReply();
+      releaseRecords();
+      resetProposals();
+      offered.length = 0;
+    }
     if (data.current !== composerSession) {
       const earlyText = !composerSession && input.value;
       composerSession = data.current ?? null;
@@ -3085,6 +3096,7 @@ function receive({ data }) {
     renderSessions();
     renderConversation({ redraw: true });
     syncMenu();
+    if (data.type === "session") renderInspector();
     // A session that only reloads, as after a saved draft, leaves the Taste search its focus.
     if (!settings.open && !document.activeElement?.matches?.(".taste-search")) input.focus();
   }
@@ -3168,6 +3180,7 @@ function receive({ data }) {
         const asked = state.turns[state.turns.indexOf(turn) - 1];
         if (data.entry && asked?.role === "user") { asked.entry = data.entry; turn.entry = data.entry; }
         if (data.state === "end") {
+          if (data.status === "completed" && turn.activity?.some(call => call.tool === "moondog_listening_moment" && call.state === "done")) resetProposals();
           turn.receipts = data.receipts ?? [];
           turn.text = data.text || turn.text || (data.status === "aborted" ? t("stopped") : "");
           if (data.status === "aborted" && !data.text) turn.failed = true;

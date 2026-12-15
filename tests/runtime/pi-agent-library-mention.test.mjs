@@ -92,8 +92,10 @@ test("the host gets exact ordered matches and knows when to name them in the ter
   libraryStore.savePlaylist({ name: "After dark", entries: [
     { kind: "song", title: "The River", artist_credit: "Luna Vale", album: "Evening" },
     { kind: "song", title: "The Station", artist_credit: "Mara Hale", album: "Evening" },
+    ...["A Path", "Still", "Out of Sight"].map(title => ({ kind: "song", title, artist_credit: "Mara Hale", album: "Evening" })),
   ] });
   const [first, second] = libraryStore.collection().albums;
+  assert.ok(!("saved_songs" in first) && !("saved_songs" in second));
   const ids = [second.id, "album:gone", second.id, first.id];
   const app = new MoondogApplication({ libraryStore });
   const faux = fauxProvider();
@@ -111,7 +113,8 @@ test("the host gets exact ordered matches and knows when to name them in the ter
   const events = [];
   const off = app.onRecordsPointed((matched) => events.push(matched));
   await agent.prompt("Show me again.");
-  const shown = [second, first].map(({ name, artist }) => ({ name, artist }));
+  const shown = [second, first].map(({ name, artist }) => ({ name, artist,
+    saved_songs: artist === "Mara Hale" ? ["The Station", "A Path", "Still"] : ["The River"] }));
   assert.deepEqual(results, [{ window: false, shown, missing: 1 }, { window: true, shown, missing: 1 }]);
   assert.deepEqual(app.pointAtRecords([]), { window: true, shown: [], missing: 0 });
   off();
