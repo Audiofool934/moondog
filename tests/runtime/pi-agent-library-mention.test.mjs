@@ -83,6 +83,8 @@ test("a Library message grounds the model in the exact album across an agent res
   ]);
   await agent().prompt("Find these albums and the artist in my library.");
   assert.deepEqual(pages[0].albums.map((item) => item.artist).sort(), ["Luna Vale", "Mara Hale"]);
+  assert.match(pages[0].display, /No records have been shown.*moondog_show_records/u);
+  assert.equal(pages[1].display, undefined);
   assert.deepEqual(pages[1].artists.map((item) => item.name), ["Mara Hale"]);
 });
 

@@ -6871,7 +6871,9 @@ function createToolFactories(
                 offset: parameters.offset ?? 0, total: playlist.entries.length } };
             }
             if (parameters.group === "albums" || parameters.group === "artists") {
-              return application.findLibraryShelves(parameters.group, parameters.query, parameters.offset);
+              const page = application.findLibraryShelves(parameters.group, parameters.query, parameters.offset);
+              if (page.albums?.length) return { ...page, display: "Private lookup only. No records have been shown. To present picks call moondog_show_records with the chosen album ids in listening order, then give one short connection." };
+              return page;
             }
             return { playlists: application.findLibraryPlaylists(parameters.query ?? "") };
           },
@@ -7324,6 +7326,7 @@ Public web research rules:
 Grounding and evidence rules:
 - Before naming or selecting tracks as present in the user's library, call moondog_library_search.
 - The listener's collection in Moondog (Saved and their own playlists, which can hold songs and tracks Moondog made) is separate from imported listening data and music service libraries. For an ordinary request to save, keep, collect or like music (收藏, 存下来), use moondog_collection_save. To play a playlist, find it with moondog_collection_list and play it with moondog_collection_play. To rename, remove songs or reorder it, use moondog_collection_edit. Import a supplied playlist link with moondog_collection_import. A music service can receive a copy if the listener names it.
+- To show or recommend records from that collection, look up the albums with moondog_collection_list, then call moondog_show_records with their exact ids before you answer. Only its window=true result means the records are visible. If so, the sleeves already give the names and order. Give just the musical connection unless asked for details.
 - When the listener asks to refresh a previously imported playlist, direct them to Refresh from link in its desktop Library menu or /library refresh in the terminal. They can preview the changes to that copy there. Importing the link again creates a second copy.
 - When the listener asks for a playlist file or a portable copy, direct them to Export playlist files… in its desktop Library menu or /library export-files <destination folder> in the terminal. The export includes ordered JSON, a UTF-8 M3U8 with known service links, and the available audio for tracks made in Moondog.
 - When personalization matters, call moondog_profile_summary instead of assuming a profile.
