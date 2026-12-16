@@ -162,16 +162,24 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
-  The library face is a listening room: two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
-  Use the wheel or pinch to zoom, drag to move, and click a record to open it.
+  The library opens on **All records**.
+  Click a sleeve to bring it forward, or use the wheel, drag across the covers or move the slider below them.
+  Click the front sleeve or its title to open it, or press its play button to start listening.
+  The note shows the track count, the current album or a pick from Moondog.
+  Press Down from the empty search field to focus the records, Left or Right to browse and Enter to open a record.
+  Click a paper divider to browse one group and click it again to return to all records.
+  The **All records** menu also lists the groups, your playlists and the **Listening room**.
+  Moondog remembers which of the two views you used last.
+  In the listening room, two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
+  Use the wheel or pinch there to zoom, drag to move, and click a record to open it.
   With the wall in focus, use the arrow keys to browse, Enter to open, + or - to zoom and 0 to return to the opening view.
   Ask in the box below to change the room ("make it warmer", "let's sit in the den"), and Moondog designs it, keeps several rooms and moves between them.
-  Ask “Which records in my library would fit a late train home?” and Moondog can light up the albums it picks.
-  Their covers, titles and artists appear below the wall and stay with the reply while the window is open.
+  Ask “Which records in my library would fit a late train home?” and Moondog can bring the albums it picks to the front.
+  Their covers, titles and artists appear above the message box and stay with the reply while the window is open.
   Click a title to open the album, or use the play button on the cover to hear the songs you saved from it.
   From the empty search field, press Down to reach the picks, Left or Right to browse, and Enter to open one.
-  Press Escape in the row or click the bare room to dismiss the highlights.
-  Use the Library button beside the albums in the conversation to see them on the wall again.
+  Press Escape in the row or click the empty space beside the sleeves to return to your place.
+  Use the Library button beside the albums in the conversation to see the picks again.
   A folder is a stack of sleeves with the covers it holds on top; it steps in and shows only what it holds, with a back arrow to where it sits.
   A sleeve under the pointer shows a play button; a right-click or the menu key plays or shuffles it, and renames, moves, exports or deletes a playlist or a folder of your own, the name typed on the sleeve.
   The `+` beside the search field makes a playlist or a folder there, or reads a playlist link; `/playlist` names a new playlist on the face.
@@ -229,7 +237,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The core (`src/integrations/netease/ncm-cli-player.mjs`) keeps the queue and plays one song at a time with ncm-cli, so the terminal and the window play the same way.
   Many songs, above all originals outside mainland China, are marked not playable, most often for copyright; Moondog never sends those and says so instead.
   Each search sends NetEase a short summary of the request, which Settings › Playback says.
-- No accent color. Cover art brings the color: the song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds; its cover glows from the player's corner across to the far edge.
+- No accent color.
+  The song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds.
+  In the Library the color comes from the sleeves, paper dividers and stamp.
   The window is one pane: no panel has a ground of its own, and the composer and your words sit on the light as a thin film, not as cards.
   Icon buttons name themselves, with their keys, after 650 ms of hovering, in a quiet tooltip matched to the light or dark theme.
   Moving to another button waits again; the record, expand, restore and pin controls keep accessible names without explanatory tooltips.

@@ -3,6 +3,7 @@
 @import "./window.css";
 @import "./panels.css";
 @import "./library.css";
+@import "./counter.css";
 
 /* ── The conversation ─────────────────────────────────────────────────────────────────────── */
 .room { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }

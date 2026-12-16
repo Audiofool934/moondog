@@ -12,6 +12,7 @@ import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, son
 import { castUnder, GLSL_SCREEN, look, onLook, reduced, tile as screenTile } from "./halftone.mjs";
 import { artBox, land } from "./shelf.mjs";
 import { icon, make, name } from "./ui.mjs";
+import { recordCounter } from "./counter.mjs";
 
 const SEARCH_WAIT_MS = 140;
 
@@ -110,7 +111,7 @@ const PRINT_FRAGMENT = `#version 300 es
     ink = vec4(colour * held, here.a * held);
   }`;
 
-export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, store, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -139,6 +140,11 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   let searchTimer = 0;
   let draft = null;
   let field = null;
+  const searchHint = () => {
+    search.placeholder = root.classList.contains("flipping") && !search.matches(":focus") ? "" : t()("searchLibrary");
+  };
+  search.addEventListener("focus", searchHint);
+  search.addEventListener("blur", searchHint);
   search.addEventListener("input", () => {
     query = search.value.replace(/\s+/gu, " ").trim();
     onLocationChange();
@@ -297,6 +303,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     return into;
   }
   const rename = (key) => { draft = { key }; field = null; render(); };
+  async function playlistOptions(playlist, event) {
+    if (await actions.playlistMenu(playlist, event, { plays: playlist.count > 0 }) === "rename") rename(`p:${playlist.id}`);
+  }
+  async function folderOptions(folder, event) {
+    const chosen = await actions.folderMenu(folder, event);
+    if (chosen?.startsWith("new-")) startNew(chosen.slice(4), folder.id);
+    if (chosen === "rename") rename(`f:${folder.id}`);
+  }
   function playlistTile(playlist, form) {
     const key = `p:${playlist.id}`;
     if (draft?.key === key) {
@@ -307,7 +321,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       title: playlist.saved ? t()("saved") : playlist.name, sub: songsLine(playlist.count), plays: playlist.count > 0, sign: [playlist.folderId, state.spotify],
       onOpen: () => open(playlist.id), onPlay: () => actions.play(playlist.id),
       onDelete: playlist.saved ? null : () => void actions.deletePlaylist(playlist),
-      onMenu: async (event) => { if (await actions.playlistMenu(playlist, event) === "rename") rename(key); } });
+      onMenu: (event) => playlistOptions(playlist, event) });
   }
   function folderTile(folder, form) {
     const key = `f:${folder.id}`;
@@ -318,11 +332,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const covers = folderCovers(folder.id);
     return tile({ key, form, covers, glyph: "folder", title: folder.name, sign: [folder.parentId],
       onOpen: () => stepInto(folder.id),
-      onMenu: async (event) => {
-        const chosen = await actions.folderMenu(folder, event);
-        if (chosen?.startsWith("new-")) startNew(chosen.slice(4), folder.id);
-        if (chosen === "rename") rename(key);
-      } });
+      onMenu: (event) => folderOptions(folder, event) });
   }
   // An album, an artist or the made tracks: read from the playlists, so its menu only plays.
   const gatheredTile = (props) => tile({ plays: true, onOpen: () => open(props.key), onPlay: () => actions.play(props.key),
@@ -1546,8 +1556,21 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     };
     return { stage, update, sleep, release, restore, apply };
   }
-  // The room, made the first time the face shows it and kept for the life of the face.
-  let place = null;
+  // Both views share the Library and the search field. Only build the WebGL room on demand.
+  let place = null; let walls = null;
+  let roomView = store.get("moondog.library.view") === "room";
+  const switchView = (room) => {
+    roomView = room;
+    store.set("moondog.library.view", room ? "room" : "records");
+    render(); onLocationChange();
+  };
+  const counter = recordCounter({ state, t, search, play: actions.play, onRelease, switchView,
+    onMenu: ({ key, chip }, event) => {
+      if (key.startsWith("f:")) return folderOptions(actions.folderOf(key.slice(2)), event);
+      if (key.startsWith("p:")) return playlistOptions(library().playlists.find((item) => item.id === chip.opens), event);
+      return actions.playlistMenu({ id: chip.opens }, event, { gathered: true });
+    } });
+  top.prepend(counter.picker);
   // Where the map puts the artists, kept while the host's map and the library's artists stay the same, so a redraw
   // does not place them again.
   let placing = null;
@@ -1597,14 +1620,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     // What opens as a playlist says which (opens), so its sleeve can land in that view, with the line that view shows
     // under its name and whether it has a menu; a folder only steps in.
     const counted = (node) => (node.count ? [songsLine(node.count), node.made ? t()("madeCount", { count: node.made }) : ""].filter(Boolean).join(" · ") : "");
-    if (saved) mine(`p:${saved.id}`, t()("saved"), { saved: true, sub: songsLine(saved.count), cover: null, opens: saved.id }, () => open(saved.id));
+    if (saved) mine(`p:${saved.id}`, t()("saved"), { saved: true, sub: songsLine(saved.count), cover: null, opens: saved.id, playable: saved.count > 0 }, () => open(saved.id));
     if (made?.count) mine(made.id, t()("madeByMoondog"), { sub: songsLine(made.count), cover: coverUrl(made.cover), opens: made.id, line: { counted: songsLine(made.count) }, menu: false }, () => open(made.id));
     for (const { kind, node } of children(null)) {
       if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) continue;
       const go = kind === "folder" ? () => stepInto(node.id) : () => open(node.id);
       mine(`${kind === "folder" ? "f" : "p"}:${node.id}`, node.name,
         { sub: kind === "folder" ? "" : songsLine(node.count), cover: kind === "folder" ? folderCovers(node.id)[0] ?? null : coverUrl(node.cover), opens: kind === "folder" ? null : node.id,
-          ...(kind === "folder" ? {} : { line: { counted: counted(node) }, menu: actions.hasPlaylistMenu(node) }) }, go);
+          ...(kind === "folder" ? {} : { playable: node.count > 0, line: { counted: counted(node) }, menu: actions.hasPlaylistMenu(node) }) }, go);
     }
     const top = points.length ? Math.min(...points.map((each) => each.at.y)) : 0;
     const middle = points.length ? (Math.min(...points.map((each) => each.at.x)) + Math.max(...points.map((each) => each.at.x))) / 2 : 0;
@@ -1623,10 +1646,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     }
     for (const { kind, node } of children(null)) if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) typing.push(kind === "folder" ? folderTile(node) : playlistTile(node));
     if (typing.length) { const list = make("div", "tiles map-typing"); reconcile(list, typing); nodes.push(list); }
-    // A library that holds nothing still has its room: the walls stand with their shelves empty.
-    place ??= map();
-    if (place.stage.getAttribute("aria-label") !== t()("library")) place.stage.setAttribute("aria-label", t()("library"));
-    place.update(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]);
+    counter.update(points, groups, roomView);
+    place = roomView ? (walls ??= map()) : counter;
+    if (roomView) {
+      place.stage.setAttribute("aria-label", t()("library"));
+      place.update(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]);
+    } else walls?.sleep(true);
     nodes.push(place.stage);
     return nodes;
   }
@@ -1635,7 +1660,6 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
     if (root.hidden !== hidden) root.hidden = hidden;
     if (hidden) { shown = false; place?.sleep(true); return; }
-    search.placeholder = t()("searchLibrary");
     search.setAttribute("aria-label", t()("searchLibrary"));
     name(add, t()("libraryNew"));
     // Updates wait while a name is being typed, so the field and its text stay.
@@ -1650,6 +1674,9 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const matches = matchLibraryNames(query);
     const wanted = [];
     root.classList.toggle("mapped", !query && !folder);
+    root.classList.toggle("flipping", !roomView && !query && !folder);
+    searchHint();
+    counter.picker.hidden = Boolean(query || folder);
     if (folder && !query) {
       // A folder shows only what it holds.
       const node = make("section", "face-section");
@@ -1681,6 +1708,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     empty.textContent = query ? t()("searchNothing", { query }) : t()("faceEmpty");
     // The room always stands, so over it the note shows when the library holds nothing, and not while a name is typed.
     const bare = !albums.length && !collection().made?.count && !children(null).length && !library().playlists.some((playlist) => playlist.count > 0);
+    counter.stage.classList.toggle("bare", bare);
     empty.hidden = drawn.includes(place?.stage) ? !bare || Boolean(draft) : Boolean(drawn.length) || Boolean(waiting);
     if (focused) sections.querySelector(`.tile${focusedForm ? `.${focusedForm}` : ""}[data-key="${CSS.escape(focused)}"] button.tile-open`)?.focus({ preventScroll: true });
     if (!shown) { shown = true; scroller.scrollTop = scrolled; }
@@ -1691,9 +1719,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     highlight(id) {
       if (!state.pointed || state.pointed.active === id) return;
       state.pointed.active = id;
-      place?.apply();
+      if (place === counter) counter.highlight(id);
+      else walls?.apply();
     },
-    release() { place?.restore(); },
+    release() { walls?.restore(); counter.restore(); },
+    get roomView() { return roomView; },
+    showRoom() { switchView(true); },
     get location() {
       if (query) return { ref: `search:${query}`, label: `“${query}”` };
       const folder = folderId && actions.folderOf(folderId);

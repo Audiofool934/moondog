@@ -193,7 +193,7 @@ const options = {
   outdir,
   inject: [shim("process.mjs")],
   plugins: [browserPlugin],
-  loader: { ".json": "json" },
+  loader: { ".json": "json", ".webp": "file" },
   minify: !flags.has("--dev"),
   sourcemap: true,
   metafile: true,

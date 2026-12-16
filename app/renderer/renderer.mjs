@@ -90,7 +90,7 @@ const library = createLibrary({ root: $("library"), state, send, t: tr, open: (i
   onExport: (playlist) => exportPlaylist(playlist) });
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
-const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
+const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
   onRelease: () => dismissRecords(),
   firstRecord: () => wallPicks.querySelector(".pick-open"),
@@ -328,7 +328,7 @@ function renderPlaceholder() {
   }
   const place = draftPlace === undefined ? where : draftPlace;
   // On the library itself the box also says the room can be changed there, since nothing else on the face does.
-  input.placeholder = place ? (place.ref === "library" ? t("askLibrary") : t("askAbout", { name: place.label })) : t("placeholder");
+  input.placeholder = place ? (place.ref === "library" ? t(face.roomView ? "askLibrary" : "askRecords") : t("askAbout", { name: place.label })) : t("placeholder");
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
@@ -2946,7 +2946,12 @@ function receive({ data }) {
     if (state.turns.some((turn) => turn.records?.length)) renderSoon();
   }
   if (data.type === "library-map") { state.map = data; face.render(); }
-    if (data.type === "library-room") { if (state.room !== undefined) state.roomFrom = { room: state.room, at: performance.now() }; state.room = data.room; face.render(); }
+  if (data.type === "library-room") {
+    const changed = state.room !== undefined && JSON.stringify(state.room) !== JSON.stringify(data.room);
+    if (changed) state.roomFrom = { room: state.room, at: performance.now() };
+    state.room = data.room;
+    if (changed) face.showRoom(); else face.render();
+  }
   // The matched albums belong to the answer. Bring the wall forward only if the listener
   // is still where they asked. The reply can always bring those records back by hand.
   if (data.type === "library-point" && onScreen(data)) {
