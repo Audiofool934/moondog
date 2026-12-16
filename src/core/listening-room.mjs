@@ -1,6 +1,4 @@
-// The listening room on the Library face: the two record walls are the app's, and everything else in the room is a
-// scene the host designs for the listener and changes when they ask. This file says what a scene may hold, checks one
-// the host wrote, and keeps the room Moondog opens with. The window draws a scene; it never decides one.
+// The app owns the two record walls. The host designs the rest of the room from the solids checked here.
 
 export const ROOM_FLOOR = 12;
 export const ROOM_KINDS = ["box", "cylinder", "cone", "rug", "plant", "record", "sleeve", "stack", "light"];
@@ -10,36 +8,39 @@ const MAX_ITEMS = 120;
 const MAX_HEIGHT = 8;
 
 /** The room before the host has designed one. */
-export const DEFAULT_ROOM = { name: "Listening room", note: "", palette: {}, items: [
-  { kind: "rug", at: [7, 7.2], radius: 3.4, colours: ["#6b4652", "#8a5f66", "#6b4652", "#9a7a6a"] },
-  { kind: "cylinder", at: [5.1, 4.1, 0], radius: 0.5, height: 0.9, material: "ceramic", colour: "#b9a48c" },
-  { kind: "plant", at: [5.1, 4.1, 0.9], height: 2.6, spread: 1.1, colour: "#4f7d5c" },
-  { kind: "cylinder", at: [9.56, 4.86, 0], radius: 0.45, height: 0.08, material: "metal", colour: "#1c1c20" },
-  { kind: "cylinder", at: [9.56, 4.86, 0], radius: 0.05, height: 4.0, material: "metal", colour: "#26262b" },
-  { kind: "cone", at: [9.56, 4.86, 3.9], radius: 0.62, top: 0.34, height: 1.0, material: "shade", colour: "#e9cf9c", glow: 0.55 },
-  { kind: "light", at: [9.56, 4.86, 4.2], reach: 6, strength: 0.55, colour: "#ffc478" },
-  { kind: "box", at: [8.6, 5.9, 0], size: [0.6, 2.6, 2.7], material: "fabric", colour: "#a77a5e", round: 0.2 },
-  { kind: "box", at: [6.5, 5.9, 0], size: [2.1, 2.6, 1.1], material: "fabric", colour: "#b98a6c", round: 0.18 },
-  { kind: "box", at: [6.5, 5.9, 1.1], size: [2.1, 0.45, 0.55], material: "fabric", colour: "#a77a5e", round: 0.3 },
-  { kind: "box", at: [6.5, 8.05, 1.1], size: [2.1, 0.45, 0.55], material: "fabric", colour: "#a77a5e", round: 0.3 },
-  { kind: "box", at: [3.1, 6.2, 0], size: [1.7, 4.4, 1.4], material: "wood", colour: "#70543f" },
-  { kind: "box", at: [3.4, 6.4, 1.4], size: [1, 0.8, 1.5], material: "rubber", colour: "#2d3036" },
-  { kind: "box", at: [3.4, 9.6, 1.4], size: [1, 0.8, 1.5], material: "rubber", colour: "#2d3036" },
-  { kind: "box", at: [3.25, 7.55, 1.4], size: [1.4, 1.6, 0.2], material: "metal", colour: "#2a2c32" },
-  { kind: "record", at: [3.95, 8.35, 1.62], radius: 0.6 },
+export const DEFAULT_ROOM = { name: "Listening room", note: "", palette: { floor: "#9e7253", trim: "#493125", wall: "#654532", dim: 0.3 }, items: [
+  { kind: "rug", at: [7, 7.2], radius: 3.4, colours: ["#233f49", "#53777a", "#325660", "#517378"] },
+  { kind: "cylinder", at: [5.1, 4.1, 0], radius: 0.5, height: 0.9, material: "ceramic", colour: "#e1c59e" },
+  { kind: "plant", at: [5.1, 4.1, 0.9], height: 2.6, spread: 1.1, colour: "#427357" },
+  { kind: "cylinder", at: [10.3, 5.25, 0], radius: 0.45, height: 0.08, material: "metal", colour: "#1c1c20" },
+  { kind: "cylinder", at: [10.3, 5.25, 0], radius: 0.06, height: 4.0, material: "metal", colour: "#5d3721" },
+  { kind: "cone", at: [10.3, 5.25, 3.9], radius: 0.7, top: 0.38, height: 1.0, material: "shade", colour: "#ffb955", glow: 0.35 },
+  { kind: "light", at: [10.3, 5.25, 4.2], reach: 6, strength: 0.74, colour: "#ffae4d" },
+  { kind: "box", at: [8.6, 5.9, 0], size: [0.6, 2.6, 2.7], material: "fabric", colour: "#ba5d31", round: 0.2 },
+  { kind: "box", at: [6.5, 5.9, 0], size: [2.1, 2.6, 1.1], material: "fabric", colour: "#e88b47", round: 0.18 },
+  { kind: "box", at: [6.5, 5.9, 1.1], size: [2.1, 0.45, 0.55], material: "fabric", colour: "#ba5d31", round: 0.3 },
+  { kind: "box", at: [6.5, 8.05, 1.1], size: [2.1, 0.45, 0.55], material: "fabric", colour: "#ba5d31", round: 0.3 },
+  { kind: "box", at: [3.1, 6.2, 0], size: [1.7, 4.4, 1.4], detail: "console", material: "wood", colour: "#99562e" },
+  { kind: "box", at: [3.4, 6.4, 1.4], size: [1, 0.8, 1.5], detail: "speaker", material: "rubber", colour: "#373231" },
+  { kind: "box", at: [3.4, 9.6, 1.4], size: [1, 0.8, 1.5], detail: "speaker", material: "rubber", colour: "#373231" },
+  { kind: "box", at: [3.25, 7.55, 1.4], size: [1.4, 1.6, 0.2], material: "metal", colour: "#888580" },
+  { kind: "record", at: [3.95, 8.35, 1.62], radius: 0.6, detail: "arm" },
   { kind: "sleeve", at: [5.0, 10.9, 0], size: 1.5, colour: "#c9b8a0" },
-  { kind: "box", at: [9.4, 8.9, 0], size: [1.1, 1.1, 1.2], material: "wood", colour: "#70543f" },
-  { kind: "cylinder", at: [9.95, 9.45, 1.2], radius: 0.2, height: 0.24, material: "ceramic", colour: "#ece6da" },
+  { kind: "cylinder", at: [9.95, 9.45, 1.05], radius: 0.72, height: 0.15, material: "wood", colour: "#a6592d" },
+  { kind: "cylinder", at: [9.95, 9.45, 1.2], radius: 0.23, height: 0.32, detail: "cup", material: "ceramic", colour: "#ece6da" },
   { kind: "stack", at: [8.2, 10.6, 0], size: [1.4, 1.4], count: 9 },
+  { kind: "cylinder", at: [9.58, 9.59, 0], radius: 0.07, height: 1.05, material: "wood", colour: "#562e21" },
+  { kind: "cylinder", at: [10.09, 9.08, 0], radius: 0.07, height: 1.05, material: "wood", colour: "#562e21" },
+  { kind: "cylinder", at: [10.23, 9.73, 0], radius: 0.07, height: 1.05, material: "wood", colour: "#562e21" },
 ] };
 
 /** What the host is told about a scene, in the words of the tool that writes one. */
 export const ROOM_FORMAT = [
   `The floor is ${ROOM_FLOOR} by ${ROOM_FLOOR} units, seen from above the open front toward the corner at (0, 0). x runs along the right wall, y along the left wall, z is up. Both walls are record shelves. One unit feels like 30 cm: a chair seat is about 1.1 high, a low cabinet 1.4, a floor lamp 4 to 5.`,
-  "The window opens on the walls and the floor near them, so keep the scene toward the corner: x + y at most 13 for everything that matters. Keep the walls and the floor mid-toned; the dim air already darkens them, and a floor near black hides the furniture. " +
+  "Keep the focus near the corner (x + y at most 13). Use mid-tones for the walls and floor. The room's dim air already darkens them. " +
   "Hard rule: nothing may hide a record. A thing whose top is at height h keeps both its x and its y at least h - 1. Low things may stand nearer the walls.",
   `A scene is { name, note, palette, items }. palette: wall, floor, trim and ambient are hex colours; floorKind is ${ROOM_FLOORS.join(", ")}; dim is 0 to 0.7, the strength of the room's dim air. A dim room with one or two warm lights reads as night.`,
-  `Every item has kind and at: [x, y, z]. Colours are hex. Materials: ${ROOM_MATERIALS.join(", ")}.`,
+  `Every item has kind and at: [x, y, z]. Optional detail: speaker or console for a box, arm for a record, cup for a cylinder. Colours are hex. Materials: ${ROOM_MATERIALS.join(", ")}.`,
   "box: size [w along x, d along y, h], material, colour, optional round (0 to 0.5, a soft top for cushions), optional glow (0 to 1, lit from inside); at is its corner nearest the room's corner.",
   "cylinder: radius, height, material, colour, optional glow; at is the centre of its foot. cone: a cylinder with top, the radius at its top; a lampshade is a cone of material shade with glow.",
   "rug: at [x, y]; round with radius and colours (outer to inner), or shape rect with size [w, d], colours and optional pattern stripes.",
@@ -116,7 +117,8 @@ export function checkListeningRoom(scene) {
     else if (raw.kind === "sleeve") { const size = need("size", 0.3, 3); colour(false); if (size !== null) top = z + size; }
     else if (raw.kind === "stack") { sizes(2, 4); need("count", 1, 40); colours(); }
     else if (raw.kind === "light") { need("reach", 0.5, 12); need("strength", 0, 1); colour(true); top = 0; }
-    // Nothing may hide a record: a thing as tall as h stands at least h - 1 from both shelf walls.
+    if ((raw.kind === "box" && ["console", "speaker"].includes(raw.detail)) ||
+      (raw.kind === "record" && raw.detail === "arm") || (raw.kind === "cylinder" && raw.detail === "cup")) item.detail = raw.detail;
     const clear = Math.round((top - 1) * 100) / 100;
     if (top > 1 && Math.min(near[0], near[1]) < clear - 0.05) fail(`its top is at ${Math.round(top * 100) / 100}, so it must keep x and y at least ${clear}; move it out from the walls or make it lower.`);
     items.push(item);
@@ -166,11 +168,7 @@ export function shelfWith(shelf, room) {
   return { current: room.name, rooms: [...others.slice(-(MAX_ROOMS - 1)), room] };
 }
 
-/**
- * A room with a few changes: palette holds the keys to set, set changes the given keys of the item at an index, remove takes items
- * out by index, add puts items at the end. Indexes are the room's own, before any of these changes. Returns
- * { room, problems } as checkListeningRoom does.
- */
+/** Edit by index in the original scene, then check the result. */
 export function changeListeningRoom(room, { palette = null, set = [], remove = [], add = [], name = null, note = null } = {}) {
   const problems = [];
   const items = room.items.map((item) => structuredClone(item));

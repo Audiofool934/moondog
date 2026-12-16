@@ -176,11 +176,12 @@
 .map.aim { cursor: pointer; }
 .map.dragging { cursor: grabbing; }
 .map-cells { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.map-tag { position: absolute; z-index: 3; margin: 0; translate: -50% 0; display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; border-radius: var(--r-2); white-space: nowrap; pointer-events: none;
+.map-tag { position: absolute; z-index: 3; margin: 0; translate: -50% 0; display: flex; align-items: center; gap: 10px; max-width: min(280px, calc(100% - 20px)); padding: 6px 10px 6px 6px; border-radius: var(--r-2); white-space: nowrap; pointer-events: none;
   background: var(--raised); box-shadow: var(--edge); }
 .map-tag .tile-art { width: 44px; flex: none; border-radius: var(--r-sleeve); }
 .map-tag .tile-art img { animation: none; }
-.map-tag-words { display: grid; padding-left: 4px; }
+.map-tag-words { display: grid; min-width: 0; padding-left: 4px; }
+.map-tag-words > * { overflow: hidden; text-overflow: ellipsis; }
 .map-tag strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
 .map-tag span span { font-size: var(--t-small); color: var(--text-3); }
 /* Songs a search found carry no number: the play mark and the dots sit on the sleeve instead, on a veil of the ground. */

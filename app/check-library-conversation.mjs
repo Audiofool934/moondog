@@ -28,6 +28,24 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
   await waitFor(() => find(".face-back"), "Folder did not open");
 } else if (state === "library-face-search") {
   await waitFor(() => find(".face-search").value === "a", "Search did not open");
+} else if (state === "library-face") {
+  await waitFor(() => find(".map-cells")?.width > 300, "The record walls did not open");
+  const stage = find(".map"); const tag = find(".map-tag");
+  const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  find(".face-search").focus();
+  press("ArrowDown");
+  await waitFor(() => document.activeElement === stage, "The search field did not lead to the record walls");
+  press("ArrowRight");
+  await waitFor(() => !tag.hidden && tag.textContent, "The focused sleeve has no label");
+  const title = tag.querySelector("strong").textContent;
+  for (const step of ["+", "-", "0"]) {
+    press(step);
+    await new Promise(requestAnimationFrame);
+    const box = stage.getBoundingClientRect(); const label = tag.getBoundingClientRect();
+    check(!tag.hidden && label.left >= box.left && label.right <= box.right && label.bottom <= box.bottom, "The record label left the room");
+    check(tag.querySelector("strong").textContent === title && find(".map-said").textContent.includes(title), "Zoom lost the focused sleeve");
+  }
+  stage.blur();
 }
 const prior = [...document.querySelectorAll(".you p")].map((p) => p.textContent);
 check(prior.length, "No earlier conversation to check");
