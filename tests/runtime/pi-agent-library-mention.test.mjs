@@ -88,6 +88,51 @@ test("a Library message grounds the model in the exact album across an agent res
   assert.deepEqual(pages[1].artists.map((item) => item.name), ["Mara Hale"]);
 });
 
+test("visible record picks can deliver their introduction with the selection, using ids local to that turn", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.savePlaylist({ name: "Dusk", entries: ["Evening", "Morning"].map(album =>
+    ({ kind: "song", title: "A " + album, artist_credit: "Mara Vale", album })) });
+  const [first, second] = libraryStore.collection().albums;
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const seen = [], displayed = [];
+  const off = app.onRecordsPointed(ids => displayed.push(ids));
+  const link = "The last guitar note becomes the first bass note.";
+  const list = query => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "albums", query })]);
+  const show = (albums, connection = link) => fauxAssistantMessage([fauxToolCall("moondog_show_records", { albums, connection })]);
+  const collect = (context, result) => {
+    seen.push(context.messages.at(-1).details.albums);
+    return result;
+  };
+  faux.setResponses([list(first.name), context => collect(context, list(second.name)),
+    context => collect(context, show(["2", "1"]))]);
+  const chunks = [];
+  const result = await runtime.prompt("Show me two records and the connection.", { onTextDelta: text => chunks.push(text) });
+  assert.deepEqual(seen.map(page => page.map(album => album.id)), [["1"], ["2"]]);
+  assert.deepEqual(displayed, [[second.id, first.id]]);
+  assert.equal(result.text, link);
+  assert.equal(chunks.join(""), link);
+  assert.equal(runtime.agent.state.messages.at(-1).content[0].text, link);
+
+  // The second id is gone after the turn. A partial display needs a follow-up.
+  const fallback = () => fauxAssistantMessage([fauxText("Only Evening is here.")]);
+  faux.setResponses([list(first.name), show(["1", "2"]), fallback]);
+  assert.equal((await runtime.prompt("Show them again.")).text, "Only Evening is here.");
+  assert.deepEqual(displayed.at(-1), [first.id]);
+  const detail = () => fauxAssistantMessage([fauxText("This record is Evening.")]);
+  faux.setResponses([list(first.name), show(["1"], "A long reply. ".repeat(20)), detail]);
+  assert.equal((await runtime.prompt("Tell me more.")).text, "This record is Evening.");
+  faux.setResponses([list(first.name), fauxAssistantMessage([fauxToolCall("moondog_source_status", {})]), show(["1"]), detail]);
+  assert.equal((await runtime.prompt("Check my source and show a record.")).text, "This record is Evening.");
+  off();
+  faux.setResponses([list(first.name), show(["1"]), detail]);
+  assert.equal((await runtime.prompt("Which record?")).text, "This record is Evening.");
+});
+
 test("the host gets exact ordered matches and knows when to name them in the terminal", async (t) => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   t.after(() => libraryStore.close());

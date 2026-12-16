@@ -103,6 +103,55 @@ test("Up next skips previous offers even when the catalog gives a different spel
   assert.deepEqual(picks, []);
 });
 
+test("Apple checks only the open Up next slots in parallel and offers playable matches in host order", async t => {
+  const searches = [], pending = new Map();
+  const controller = new AbortController();
+  const app = new MoondogApplication({ playbackService: "apple_music", musicPreviewPlayer: { enqueue() {} },
+    musicCatalog: { findPreview({ title }, { signal }) {
+      searches.push([title, signal]);
+      const request = Promise.withResolvers();
+      pending.set(title, request);
+      return request.promise;
+    } } });
+  t.after(() => app.close());
+  const offer = app.upNextProposals({ where: "moondog", playing: { title: "First" } }, {
+    signal: controller.signal,
+    choose: async () => ["First", "A", "B", "C", "D", "E"].map(title => ({ title, artist: "Dawn" })),
+  });
+  const resolve = title => pending.get(title).resolve({ state: "resolved", track: { title, artist_credit: "Dawn" } });
+  await new Promise(setImmediate);
+  assert.deepEqual(searches.map(([title]) => title), ["A", "B", "C"]);
+  resolve("C");
+  pending.get("B").reject(new Error("Unavailable"));
+  resolve("A");
+  await new Promise(setImmediate);
+  assert.deepEqual(searches.map(([title]) => title), ["A", "B", "C", "D"]);
+  assert.ok(searches.every(([, signal]) => signal === controller.signal));
+  resolve("D");
+  assert.deepEqual((await offer).map(song => song.title), ["A", "C", "D"]);
+  assert.equal(searches.length, 4);
+});
+
+test("cancelled Up next work neither starts inference nor looks for replacements", async t => {
+  const controller = new AbortController();
+  let choices = 0, searches = 0;
+  const app = new MoondogApplication({ playbackService: "apple_music", musicPreviewPlayer: { enqueue() {} },
+    musicCatalog: { async findPreview() {
+      searches++;
+      await Promise.resolve();
+      controller.abort();
+      return { state: "not_found" };
+    } } });
+  t.after(() => app.close());
+  const offer = () => app.upNextProposals({ where: "moondog", playing: { title: "First" } }, {
+    signal: controller.signal,
+    choose: async () => { choices++; return ["A", "B", "C", "D"].map(title => ({ title, artist: "Dawn" })); },
+  });
+  await assert.rejects(offer(), { name: "AbortError" });
+  await assert.rejects(offer(), { name: "AbortError" });
+  assert.deepEqual([choices, searches], [1, 3]);
+});
+
 test("an offered recording respects a new Avoid and a change of player before the listener clicks", async t => {
   const sent = [];
   const app = new MoondogApplication({ playbackService: "apple_music",

@@ -14,6 +14,13 @@ const messageText = (message) => typeof message.content === "string"
   : message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
 const queuedMessage = (text) => ({ role: "user", content: text, timestamp: 0 });
 
+function sessionMessages(context) {
+  const messages = context.messages.filter(message => message.role !== "system");
+  assert.equal(messages.at(-2).role, "user");
+  assert.match(messageText(messages.at(-2)), /^\[Trusted Moondog product context\]/u);
+  return messages.toSpliced(-2, 1).map(messageText);
+}
+
 function fixture() {
   const sessions = {
     A: [turn("user", "SESSION_A_REQUEST"), turn("assistant", "SESSION_A_ANSWER")],
@@ -65,8 +72,7 @@ test("restoring session B replaces session A and clears queued Pi messages befor
     },
     (context) => {
       assert.deepEqual(context.messages[0], systemMessage, "resume must retain the leading instructions and tools");
-      const messages = context.messages.filter(message => message.role !== "system").map(messageText);
-      assert.deepEqual(messages.slice(1), ["SESSION_B_REQUEST", "SESSION_B_ANSWER", "Continue B."]);
+      assert.deepEqual(sessionMessages(context), ["SESSION_B_REQUEST", "SESSION_B_ANSWER", "Continue B."]);
       assert.doesNotMatch(JSON.stringify(context), /SESSION_A_|STALE_STEER|STALE_FOLLOWUP/u);
       assert.deepEqual(state.promptState, {});
       return fauxAssistantMessage("SESSION_B_NEW_ANSWER");
@@ -156,7 +162,7 @@ test("model reload hydrates the selected session using the new model metadata", 
   faux.setResponses([
     (context, _options, _state, model) => {
       assert.equal(model.id, "faux-2");
-      assert.deepEqual(context.messages.filter(message => message.role !== "system").slice(1).map(messageText), ["SESSION_B_REQUEST", "SESSION_B_ANSWER", "Use the selected session."]);
+      assert.deepEqual(sessionMessages(context), ["SESSION_B_REQUEST", "SESSION_B_ANSWER", "Use the selected session."]);
       assert.doesNotMatch(JSON.stringify(context), /SESSION_A_/u);
       return fauxAssistantMessage("Session B, new model.");
     },
@@ -175,7 +181,7 @@ test("reset keeps a fresh context empty and offline restore remains a no-op", as
   faux.setResponses([
     (context) => {
       assert.deepEqual(context.messages[0], systemMessage, "new sessions must keep Moondog's instructions and tools");
-      assert.deepEqual(context.messages.filter(message => message.role !== "system").slice(1).map(messageText), ["Fresh session request."]);
+      assert.deepEqual(sessionMessages(context), ["Fresh session request."]);
       assert.doesNotMatch(JSON.stringify(context), /SESSION_A_|SESSION_B_|STALE_FOLLOWUP/u);
       return fauxAssistantMessage("Fresh session reply.");
     },
@@ -202,8 +208,7 @@ test("an agent reads what the other surface added before it answers, and saves i
   latest = "app-1";
   faux.setResponses([
     (context) => {
-      const messages = context.messages.filter(message => message.role !== "system").map(messageText);
-      assert.deepEqual(messages.slice(-3), ["FROM_THE_APP", "APP_ANSWER", "Next one."]);
+      assert.deepEqual(sessionMessages(context).slice(-3), ["FROM_THE_APP", "APP_ANSWER", "Next one."]);
       return fauxAssistantMessage("TERMINAL_ANSWER");
     },
     () => fauxAssistantMessage("SECOND_ANSWER"),

@@ -1485,21 +1485,32 @@ export class MoondogApplication {
     const profile = await this.getListenerProfile().then(compactListenerProfile).catch(() => null);
     const brief = profile?.summary ? JSON.stringify({ summary: profile.summary, claims: (profile.claims ?? []).slice(0, 8),
       ...(profile.listener_choices ? { listener_choices: profile.listener_choices } : {}) }) : null;
+    signal?.throwIfAborted();
     const picks = await choose({ playing, next, offered, profile: brief, directions });
     signal?.throwIfAborted();
     const taken = new Set([playing, ...next, ...offered].map((track) => (track?.title ?? "").toLowerCase()));
     const found = [];
-    for (const pick of picks) {
-      if (found.length >= 3) break;
-      if (taken.has(pick.title.toLowerCase()) || !this.avoidAllows({ title: pick.title, artist_credit: pick.artist })) continue;
-      const song = await this.#findUpNext(where, pick, { signal }).catch(() => null);
+    // Apple catalog reads are independent. Only search for the open slots and
+    // keep the host's order. The other players share state between lookups.
+    let index = 0;
+    while (index < picks.length && found.length < 3) {
+      const batch = [];
+      const slots = where === "moondog" ? 3 - found.length : 1;
+      while (index < picks.length && batch.length < slots) {
+        const pick = picks[index++];
+        if (taken.has(pick.title.toLowerCase()) || !this.avoidAllows({ title: pick.title, artist_credit: pick.artist })) continue;
+        batch.push(this.#findUpNext(where, pick, { signal }).catch(() => null));
+      }
+      const songs = await Promise.all(batch);
       signal?.throwIfAborted();
-      if (!song || taken.has(song.title.toLowerCase()) || !this.avoidAllows(upNextRecording(song))) continue;
-      taken.add(song.title.toLowerCase());
-      const ref = randomUUID();
-      this.#proposals.set(ref, { where, ...song });
-      while (this.#proposals.size > 30) this.#proposals.delete(this.#proposals.keys().next().value);
-      found.push({ ref, title: song.title, artists: song.artists, image: song.image ?? null });
+      for (const song of songs) {
+        if (!song || taken.has(song.title.toLowerCase()) || !this.avoidAllows(upNextRecording(song))) continue;
+        taken.add(song.title.toLowerCase());
+        const ref = randomUUID();
+        this.#proposals.set(ref, { where, ...song });
+        while (this.#proposals.size > 30) this.#proposals.delete(this.#proposals.keys().next().value);
+        found.push({ ref, title: song.title, artists: song.artists, image: song.image ?? null });
+      }
     }
     return found;
   }
@@ -1515,7 +1526,7 @@ export class MoondogApplication {
   async #findUpNext(where, { title, artist }, { signal, refs } = {}) {
     if (where === "moondog") {
       const result = await this.musicCatalog?.findPreview?.({ title, artist, ...(refs ? { exactRecording: true } : {}), ...(refs?.apple_music_id ? { catalogId: refs.apple_music_id } : {}),
-        ...(this.musicPreviewPlayer?.wholeSongs?.() === true ? { allowCatalogOnly: true } : {}) });
+        ...(this.musicPreviewPlayer?.wholeSongs?.() === true ? { allowCatalogOnly: true } : {}) }, { signal });
       if (result?.state !== "resolved") return null;
       const track = result.track;
       return { title: track.title, artists: [track.artist_credit].filter(Boolean), image: track.artwork_url ?? null, track };
