@@ -3,6 +3,7 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { PiAgentRuntime } from "./agent-runtime.mjs";
 import { createPiAuthContext } from "./authentication.mjs";
 import { readModelRoles } from "./model-roles.mjs";
+import { isMoondogProvider } from "./moondog-model.mjs";
 import { getPublicPiModelCatalog } from "./public-model-catalog.mjs";
 import { createPersistentCredentialStore } from "./persistent-credential-store.mjs";
 import { clampEffort, EFFORT_LEVELS, readPiRuntimeSelection } from "./runtime-settings.mjs";
@@ -106,10 +107,10 @@ export async function createConfiguredRuntime(
     model,
     provider,
     modelId,
-    // Without a saved effort, keep Pi's default and send no effort setting.
+    // Default to a quick reply on Moondog. Other providers keep Pi's default.
     effort,
     effortLevels: getSupportedThinkingLevels(model),
-    thinkingLevel: effort ? clampEffort(model, effort) : undefined,
+    thinkingLevel: effort ? clampEffort(model, effort) : isMoondogProvider(provider) ? "low" : undefined,
     ...(toolTrace ? { toolTrace } : {}),
     // Read at each message with images: the vision model from Settings, or null for the chat model.
     visionChoice: async () => (await readModelRoles(environment).catch(() => ({}))).vision ?? null,

@@ -150,7 +150,8 @@
 .sheet .segments { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--r-2); background: var(--press); }
 .sheet .segment { height: 24px; padding: 0 10px; border-radius: var(--r-1); font-size: var(--t-small); font-weight: 500; color: var(--text-2);
   transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft), box-shadow var(--quick) var(--soft); }
-.sheet .segment:hover { color: var(--text); transition: none; }
+.sheet .segment:enabled:not([aria-checked="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--surface) 66%, transparent); color: var(--text); transition: none; }
+.sheet .segment:enabled:active { box-shadow: inset var(--edge-strong); }
 .sheet .segment[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: var(--edge); }
 .sheet .segment:focus-visible { border-radius: var(--r-1); outline-offset: 0; }
 

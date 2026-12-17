@@ -27,6 +27,8 @@ await esbuild.build({
   format: "esm",
   platform: "browser",
   target: "chrome130",
+  loader: { ".webp": "file" },
+  assetNames: "static/[name]",
   outdir,
   sourcemap: true,
   logLevel: "warning",

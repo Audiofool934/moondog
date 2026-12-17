@@ -12,6 +12,7 @@ import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, son
 import { castUnder, GLSL_SCREEN, look, onLook, reduced, tile as screenTile } from "./halftone.mjs";
 import { artBox, land } from "./shelf.mjs";
 import { icon, make, name } from "./ui.mjs";
+import { recordCounter } from "./counter.mjs";
 
 const SEARCH_WAIT_MS = 140;
 
@@ -66,10 +67,10 @@ const PRINT_FRAGMENT = `#version 300 es
     vec2 d = (mid - uView) / s; float wide = abs(d.x); float w = min(wide, L);
     // The front is no clean line: it wanders in and out along its way.
     float front = L * 0.5 + (uShape.w - L * 0.5) * (1. - pow(w / L, 1.6))
-      + (wave(d.x * 0.22 + 7.) - 0.5) * 2.6 + (wave(d.x * 0.7 + 31.) - 0.5) * 1.3 + (wave(d.x * 2.1) - 0.5) * 0.5;
+      + (wave(d.x * 0.22 + 7.) - 0.5) * 0.9 + (wave(d.x * 0.7 + 31.) - 0.5) * 0.6 + (wave(d.x * 2.1) - 0.5) * 0.3;
     // Toward the wall ends the floor itself stops, in a straight line. The front keeps inside it there, by its
     // own uneven measure, so that line never shows.
-    front = min(front, L - w * 0.5 - 0.5 - 1.6 * wave(d.x * 0.9 + 53.) - 0.7 * wave(d.x * 2.7 + 11.));
+    front = min(front, L - w * 0.5 - 0.12 - 0.6 * wave(d.x * 0.9 + 53.) - 0.3 * wave(d.x * 2.7 + 11.));
     float out_ = (w * 0.5 - uShape.z) - d.y; int edge = 0;
     if (d.y - front > out_) { out_ = d.y - front; edge = 1; }
     if (wide - L > out_) { out_ = wide - L; edge = 2; }
@@ -77,7 +78,7 @@ const PRINT_FRAGMENT = `#version 300 es
     float column = chance(vec2(line, 3. + float(edge) * 4.));
     float breath = 0.78 + 0.22 * sin(uTime * (0.2 + column * 0.35) + column * 40.);
     float reach = (edge == 0 ? 1.4 + 9. * column * column : edge == 1 ? 1.6 + 9. * column * column : 1. + 6. * column * column) * breath * uScatter.y;
-    float bite = edge == 0 ? 0.2 + 0.8 * column : edge == 1 ? 0.4 + 1.8 * chance(vec2(line, 11.)) : 0.2 + 1.1 * column;
+    float bite = edge == 1 ? 0.2 + 0.65 * chance(vec2(line, 11.)) : 0.06 + 0.19 * column;
     float gone = floor(uTime * (0.5 + 1.5 * chance(vec2(line, 17.))));
     vec2 moving = edge == 2 ? vec2(block.x - sign(d.x) * gone, block.y) : vec2(block.x, block.y + (edge == 0 ? gone : -gone));
     float pick = chance(moving); float faint = through; bool loose = false; vec2 at = p;
@@ -110,7 +111,7 @@ const PRINT_FRAGMENT = `#version 300 es
     ink = vec4(colour * held, here.a * held);
   }`;
 
-export function createFace({ root, state, send, t, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, store, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -139,6 +140,11 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
   let searchTimer = 0;
   let draft = null;
   let field = null;
+  const searchHint = () => {
+    search.placeholder = root.classList.contains("flipping") && !search.matches(":focus") ? "" : t()("searchLibrary");
+  };
+  search.addEventListener("focus", searchHint);
+  search.addEventListener("blur", searchHint);
   search.addEventListener("input", () => {
     query = search.value.replace(/\s+/gu, " ").trim();
     onLocationChange();
@@ -297,6 +303,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     return into;
   }
   const rename = (key) => { draft = { key }; field = null; render(); };
+  async function playlistOptions(playlist, event) {
+    if (await actions.playlistMenu(playlist, event, { plays: playlist.count > 0 }) === "rename") rename(`p:${playlist.id}`);
+  }
+  async function folderOptions(folder, event) {
+    const chosen = await actions.folderMenu(folder, event);
+    if (chosen?.startsWith("new-")) startNew(chosen.slice(4), folder.id);
+    if (chosen === "rename") rename(`f:${folder.id}`);
+  }
   function playlistTile(playlist, form) {
     const key = `p:${playlist.id}`;
     if (draft?.key === key) {
@@ -307,7 +321,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       title: playlist.saved ? t()("saved") : playlist.name, sub: songsLine(playlist.count), plays: playlist.count > 0, sign: [playlist.folderId, state.spotify],
       onOpen: () => open(playlist.id), onPlay: () => actions.play(playlist.id),
       onDelete: playlist.saved ? null : () => void actions.deletePlaylist(playlist),
-      onMenu: async (event) => { if (await actions.playlistMenu(playlist, event) === "rename") rename(key); } });
+      onMenu: (event) => playlistOptions(playlist, event) });
   }
   function folderTile(folder, form) {
     const key = `f:${folder.id}`;
@@ -318,11 +332,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const covers = folderCovers(folder.id);
     return tile({ key, form, covers, glyph: "folder", title: folder.name, sign: [folder.parentId],
       onOpen: () => stepInto(folder.id),
-      onMenu: async (event) => {
-        const chosen = await actions.folderMenu(folder, event);
-        if (chosen?.startsWith("new-")) startNew(chosen.slice(4), folder.id);
-        if (chosen === "rename") rename(key);
-      } });
+      onMenu: (event) => folderOptions(folder, event) });
   }
   // An album, an artist or the made tracks: read from the playlists, so its menu only plays.
   const gatheredTile = (props) => tile({ plays: true, onOpen: () => open(props.key), onPlay: () => actions.play(props.key),
@@ -409,8 +419,18 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     stage.tabIndex = 0; stage.setAttribute("role", "application"); stage.setAttribute("aria-describedby", said.id);
     stage.append(sheet, canvas, tag, said);
     const pen = canvas.getContext("2d");
+    const letters = new Intl.Segmenter();
+    const slipText = (text, limit) => {
+      if (pen.measureText(text).width + 16 <= limit) return text;
+      let label = "";
+      for (const { segment } of letters.segment(text)) {
+        if (pen.measureText(label + segment + "…").width + 16 > limit) break;
+        label += segment;
+      }
+      return label.trimEnd() + "…";
+    };
     const scene = document.createElement("canvas"); const brush = scene.getContext("2d");
-    const BASE = 1; const CROWN = 0.45; const NEAR = 320; const FLOOR = 0.5; const NOOK = 0.8; const PAD = { top: 64, bottom: 84 };
+    const BASE = 1; const CROWN = 0.32; const NEAR = 320; const NOOK = 0.8; const PAD = { top: 120, bottom: 28 };
     // The scene is painted this far past the glass on every side, so a drag only slides it. It is painted again when
     // the slide passes SLIP, REST ms after a drag came to rest, and LINGER ms after a zoom did: a wheel's notches
     // come slower than a drag's moves, and the covers of a view are read only once it is the view that stays.
@@ -419,7 +439,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     // view has taken its place.
     const PULL = 320; const HELD = 400;
     // The print: how much of each dot's tone is held flat, the grain, and how many close covers are kept.
-    const FLAT = 0.5; const GRAIN = 0.08; const KEPT = 64;
+    const FLAT = 0.62; const GRAIN = 0.07; const KEPT = 64;
     let records = []; let room = null; let laid = ""; let view = null; let beforePicks = null;
     let pending = 0; let asleep = false; let aimed = null; let travel = null; let pull = null;
     // Whether the keys set the aim, and whether the tag must find its record again after the view moved.
@@ -439,8 +459,8 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     };
     // Side 0 is the left wall, filled from its far end to the corner; side 1 is the right wall, from the corner out.
     const lay = (groups) => {
-      const rows = Math.max(4, Math.round(Math.sqrt(records.length / 3.4)));
-      const cols = Math.max(5, Math.ceil(records.length / (2 * rows)));
+      const rows = Math.max(3, Math.round(Math.sqrt(records.length / 4.8)));
+      const cols = Math.max(7, Math.ceil(records.length / (2 * rows)));
       const cells = [new Array(cols * rows).fill(null), new Array(cols * rows).fill(null)];
       const sums = new Map(); let at = 0;
       for (let side = 0; side < 2; side += 1) for (let col = 0; col < cols; col += 1) for (let row = 0; row < rows; row += 1) {
@@ -458,14 +478,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       return { rows, cols, cells, bare, titles, high: BASE + rows + CROWN };
     };
     const fit = (box) => Math.min(box.width / (room.cols * 2 + 2), (box.height - PAD.top - PAD.bottom) / (room.high + room.cols));
-    // The view the room opens in: the two record walls fill the window, and only the floor near them shows. The
-    // front of the floor is left below the window; the farthest zoom still shows the whole room. A unit and a half
-    // of paper is left at each wall's end, for the squares that leave it.
-    const opening = (box) => Math.min(box.width / (room.cols * 2 + 3), (box.height - PAD.top - PAD.bottom) / (room.high + room.cols * FLOOR));
+    // Frame the whole furnished part of the floor between the search field and the composer. Reserve a little
+    // more headroom for the empty Library's note.
+    const headroom = () => PAD.top + (empty.hidden ? 0 : 32);
+    const opening = (box) => Math.min(box.width / (room.cols * 2 + 2), (box.height - headroom() - PAD.bottom) / (room.high + room.cols * NOOK));
     const home = (box) => {
-      const tall = box.height - PAD.top - PAD.bottom; const deep = room.high + room.cols * FLOOR;
+      const tall = box.height - headroom() - PAD.bottom; const deep = room.high + room.cols * NOOK;
       view.s = opening(box);
-      view.x = box.width / 2; view.y = PAD.top + room.high * view.s + Math.max(0, tall - deep * view.s) / 2;
+      view.x = box.width / 2; view.y = headroom() + room.high * view.s + Math.max(0, tall - deep * view.s) / 2;
     };
     const hold = (box) => {
       view.s = Math.min(NEAR, Math.max(fit(box), view.s));
@@ -532,18 +552,46 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     // Each wall's shelves as one picture: the wood, the boards, and every record's cover in its place. A wall is
     // stocked again only where a place holds another record than it did.
     let boards = null; let stocked = null;
-    const WOOD = ["#241a15", "#6f523f", "#33261f"];
+    const WOOD = ["#211817", "#956242", "#38231c"];
     // How far an empty place steps back toward the paper on a pale sheet.
-    const BARE = 0.62;
+    const BARE = 0.16;
     const TILE = { least: 16, most: 96, across: 4096 };
+    // A paper inner sleeve with the record label showing through it. An occupied place is visible even without art.
+    const heart = document.querySelector("#i-saved path")?.getAttribute("d");
+    const inner = (on, x, y, width, paper, saved = false) => {
+      on.save(); on.translate(x, y); on.scale(width, width);
+      on.fillStyle = paper; on.fillRect(0, 0, 1, 1);
+      if (saved && heart) {
+        on.translate(0.15, 0.15); on.scale(0.7 / 16, 0.7 / 16);
+        on.fillStyle = "#a4321d"; on.fill(new Path2D(heart));
+      } else {
+        for (const [radius, colour] of [[0.46, "#583b251c"], [0.175, "#382625"], [0.135, "#bc572c"], [0.024, paper]]) {
+          on.fillStyle = colour; on.beginPath(); on.arc(0.5, 0.5, radius, 0, Math.PI * 2); on.fill();
+        }
+      }
+      on.restore();
+    };
     // One place on a wall, without its cover: the wood, the record's slot, the shelf under it and a post beside it.
     const slot = (board, record, col, row) => {
       const { pen: on, tile: T } = board; const x = col * T; const y = row * T; const shelf = Math.max(2, T * 0.05);
       on.save(); on.beginPath(); on.rect(x, y, T, T); on.clip();
       on.fillStyle = WOOD[0]; on.fillRect(x, y, T, T);
-      if (record) { on.fillStyle = WOOD[2]; on.fillRect(x + T * 0.06, y + T * 0.05, T * 0.88, T * 0.88); }
+      if (record?.chip.cover) {
+        on.fillStyle = WOOD[2]; on.fillRect(x + T * 0.06, y + T * 0.05, T * 0.88, T * 0.88);
+      } else if (record) inner(on, x + T * 0.06, y + T * 0.05, T * 0.88, "#f2dcb2", record.chip.saved);
+      else {
+        const back = on.createLinearGradient(0, y, 0, y + T);
+        back.addColorStop(0, "#251719"); back.addColorStop(0.28, "#513327"); back.addColorStop(0.9, "#79513d"); back.addColorStop(0.91, "#b38057");
+        on.fillStyle = back; on.fillRect(x, y, T, T);
+      }
       on.fillStyle = WOOD[1]; on.fillRect(x, y + T - shelf, T, shelf);
-      for (const post of [col, col + 1]) if (post % 6 === 0) on.fillRect(Math.min(board.pad.width - 3, post * T) - (post ? 1.5 : 0), y, 3, T);
+      on.fillStyle = "#ffcc8b99"; on.fillRect(x, y + T - shelf, T, shelf * 0.28);
+      const bay = board.cols < 12 ? 3 : 6;
+      for (const post of [col, col + 1]) if (post % bay === 0 || post === board.cols) {
+        const left = Math.max(0, Math.min(board.pad.width - shelf, post * T - shelf / 2));
+        on.fillStyle = WOOD[1]; on.fillRect(left, y, shelf, T);
+        on.fillStyle = "#ffd49199"; on.fillRect(left, y, shelf * 0.32, T);
+      }
       on.restore();
     };
     // Covers that arrive are painted together, a few times a second, not one frame each.
@@ -560,8 +608,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         const image = new Image(); image.crossOrigin = "anonymous";
         const done = (ok) => {
           reading -= 1;
-          // A cover the page may not read stays in the ink.
-          if (ok && job.wanted()) { try { job.draw(image); arrive(); } catch { /* the slot stays */ } }
+          if (job.wanted()) {
+            try { job.draw(ok ? image : null); } catch { job.draw(null); }
+            arrive();
+          }
           readNext();
         };
         image.onload = () => done(true); image.onerror = () => done(false);
@@ -586,8 +636,9 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         const col = at % room.cols; const row = Math.floor(at / room.cols);
         slot(board, record, col, row);
         if (!record?.chip.cover) continue;
+        const x = col * T + T * 0.06; const y = row * T + T * 0.05; const width = T * 0.88;
         queue.push({ url: record.chip.cover, wanted: () => boards?.[side] === board && stocked[side][at] === want,
-          draw: (image) => board.pen.drawImage(image, col * T + T * 0.06, row * T + T * 0.05, T * 0.88, T * 0.88) });
+          draw: (image) => image ? board.pen.drawImage(image, x, y, width, width) : inner(board.pen, x, y, width, "#f2dcb2") });
       }
       readNext();
     };
@@ -647,20 +698,60 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     let quiet = 1;
     const rough = (on, material, fill) => { on.globalAlpha = quiet; on.fillStyle = grain[material] ?? grain.grit; fill(); on.globalAlpha = 1; };
     const UNIT = 48;
+    // In the plane of a cabinet's front. The small details stay with the box as it moves or changes size.
+    const cabinet = (on, W, H, detail) => {
+      on.save(); on.scale(W, H);
+      on.fillStyle = "#170f11"; on.fillRect(0.05, 0.07, 0.9, 0.84);
+      if (detail === "speaker") {
+        // A small tweeter over a large paper cone, with the light along the lower lip.
+        for (const [y, r] of [[0.26, 0.17], [0.63, 0.36]]) {
+          on.save(); on.translate(0.5, y); on.scale(r, Math.min(r * W / H, r * 0.56));
+          for (const [radius, tint] of [[1, "#bd9364"], [0.91, "#090808"], [0.74, "#69554a"], [0.61, "#393333"], [0.33, "#0d0c0e"]]) {
+            on.fillStyle = tint; on.beginPath(); on.arc(0, 0, radius, 0, Math.PI * 2); on.fill();
+          }
+          on.restore();
+        }
+      } else {
+        // Two bays of LP spines and a brushed metal receiver.
+        const r = noise(81); const spines = ["#c66c38", "#fee1a8", "#598783", "#612726", "#8e795c"];
+        for (const left of [0.05, 0.65]) {
+          for (let i = 0; i < 15; i += 1) {
+            const height = 0.63 + 0.14 * r();
+            on.fillStyle = spines[Math.floor(r() * spines.length)];
+            on.fillRect(left + 0.02 * i, 0.91 - height, 0.014, height);
+          }
+        }
+        on.fillStyle = "#bea587"; on.fillRect(0.36, 0.53, 0.28, 0.34);
+        on.fillStyle = "#302524"; on.fillRect(0.38, 0.59, 0.13, 0.16);
+        on.fillStyle = "#ffb447"; on.fillRect(0.395, 0.65, 0.065, 0.04);
+        for (const x of [0.55, 0.6]) {
+          on.beginPath(); on.ellipse(x, 0.7, 0.019, 0.06, 0, 0, Math.PI * 2); on.fillStyle = "#292121"; on.fill();
+        }
+      }
+      on.restore();
+    };
     // One flat face of a solid: its colour, its shade, its material's grain along it, a little dark toward its foot.
-    const face = (on, o, u, v, wide, high, material, colour, shade, { round = 0, upright = true, lit = 0 } = {}) => {
+    const face = (on, o, u, v, wide, high, material, colour, shade, { round = 0, upright = true, lit = 0, detail } = {}) => {
       const W = Math.max(1, wide * UNIT); const H = Math.max(1, high * UNIT);
       on.save();
       on.transform((u[0] - o[0]) / W, (u[1] - o[1]) / W, (v[0] - o[0]) / H, (v[1] - o[1]) / H, o[0], o[1]);
-      on.beginPath(); if (round) on.roundRect(0, 0, W, H, Math.min(W, H) * round); else on.rect(0, 0, W, H);
+      on.beginPath(); on.rect(0, 0, W, H);
       on.fillStyle = colour; on.fill();
       if (shade) { on.fillStyle = `rgba(8,8,20,${shade})`; on.fill(); }
       rough(on, material, () => on.fill());
-      const fall = on.createLinearGradient(0, 0, upright ? 0 : W, upright ? H : H);
+      const fall = on.createLinearGradient(0, 0, upright ? 0 : W, H);
       fall.addColorStop(0, `rgba(255,255,255,${upright ? 0.07 : 0.1})`); fall.addColorStop(0.5, "rgba(255,255,255,0)"); fall.addColorStop(1, `rgba(0,0,10,${upright ? 0.26 : 0.08})`);
       on.fillStyle = fall; on.fill();
       if (lit) { on.fillStyle = `rgba(255,236,190,${lit})`; on.fill(); }
       if (upright && !round) { on.fillStyle = "rgba(255,255,255,0.16)"; on.fillRect(0, 0, W, Math.max(1, UNIT * 0.035)); }
+      if (detail) cabinet(on, W, H, detail);
+      if (round && ["fabric", "leather", "wool"].includes(material)) {
+        // Piping pulled in from the edge, with a narrow band of reflected light.
+        const inset = Math.min(4, Math.min(W, H) * 0.12);
+        on.beginPath(); on.roundRect(inset, inset, W - 2 * inset, H - 2 * inset, Math.min(W, H) * round);
+        on.strokeStyle = "#42130952"; on.lineWidth = inset * 0.85; on.stroke();
+        on.strokeStyle = "#ffdf9666"; on.lineWidth = inset * 0.4; on.stroke();
+      }
       on.restore();
     };
     // How far out the floor's front point must stand, in the room's own measure, for everything in the scene to keep
@@ -681,10 +772,28 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       return Math.min(L, far_);
     };
     const furnish = (on, s, layer) => {
-      // The scene keeps to the corner, so the opening view can leave the front of the floor out.
+      // The scene takes up the same share of the floor at every library size.
       const k = room.cols * NOOK / 12; const room_ = scene_();
       const Q = (x, y, z = 0) => P(x * k, y * k, z * k);
       const far = (x) => x * k * s;
+      if (layer === "lights") {
+        on.save(); on.globalCompositeOperation = "screen";
+        for (const item of room_.items) {
+          if (item.kind !== "light") continue;
+          const [x, y, z = 0] = item.at; const reach = far(item.reach ?? 5); const strong = item.strength ?? 0.5;
+          const tint = item.colour ?? "#ffc478";
+          const glow = ([sx, sy], radius, squash, alpha) => {
+            on.save(); on.translate(sx, sy); on.scale(1, squash);
+            const g = on.createRadialGradient(0, 0, 0, 0, 0, radius);
+            g.addColorStop(0, tint); g.addColorStop(0.4, tint + "80"); g.addColorStop(1, tint + "00");
+            on.globalAlpha = alpha; on.fillStyle = g; on.fillRect(-radius, -radius, radius * 2, radius * 2); on.restore();
+          };
+          glow(Q(x, y, z), reach * 0.53, 1, strong * 0.76);
+          glow(Q(x, y), reach * 1.35, 0.5, strong * 0.52);
+        }
+        on.restore();
+        return;
+      }
       const items = room_.items.map((item, at) => ({ ...item, at: item.at ?? [6, 6, 0], seed: at + 11 }));
       const depth = (item) => { const [x, y, z = 0] = item.at; const size = Array.isArray(item.size) ? item.size : [0, 0, 0]; return item.kind === "rug" ? -1e6 : x + y + ((size[0] ?? 0) + (size[1] ?? 0)) / 2 + (item.kind === "sleeve" ? (item.size ?? 1.5) / 2 : 0) + z * 1.6; };
       // A thing that rests on another is drawn after it, wherever their middles fall.
@@ -700,49 +809,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       items.sort((a, b) => a.depth - b.depth);
       const ellipse = (x, y, z, r, fill, stroke = null) => { const [sx, sy] = Q(x, y, z); on.beginPath(); on.ellipse(sx, sy, far(r) * Math.SQRT2, far(r) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); if (fill) { on.fillStyle = fill; on.fill(); } if (stroke) { on.strokeStyle = stroke; on.stroke(); } };
       if (layer === "shadows") {
-        // Each thing darkens the floor it stands on, a little to the lamp's far side: a flat shape, which the screen
-        // prints as larger dots.
-        on.save(); on.fillStyle = "rgba(6,6,16,0.42)";
+        // The rug sits under the contact shadows too.
         for (const item of items) {
-          const [x, y, z = 0] = item.at; if (z > 0.6 || item.kind === "rug" || item.kind === "light") continue;
-          if (item.kind === "box" || item.kind === "stack") { const [w, d] = item.size ?? [1, 1]; const at = [Q(x - 0.1, y - 0.1), Q(x + w + 0.25, y - 0.1), Q(x + w + 0.25, y + d + 0.25), Q(x - 0.1, y + d + 0.25)]; on.beginPath(); at.forEach((p, i) => { if (i) on.lineTo(p[0], p[1]); else on.moveTo(p[0], p[1]); }); on.fill(); }
-          else if (item.radius) { const [sx, sy] = Q(x + 0.12, y + 0.12); on.beginPath(); on.ellipse(sx, sy, far(item.radius * 1.15) * Math.SQRT2, far(item.radius * 1.15) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); on.fill(); }
-        }
-        on.restore();
-        return;
-      }
-      if (layer === "lights") {
-        // A light warms the air round it and lays a pool on the floor under it.
-        on.save(); on.globalCompositeOperation = "lighter";
-        for (const item of items) {
-          if (item.kind !== "light") continue;
-          const [x, y, z = 0] = item.at; const reach = far(item.reach ?? 5); const strong = item.strength ?? 0.5; const tint = item.colour ?? "#ffc478";
-          const glow = (sx, sy, rx, squash, alpha) => { on.save(); on.translate(sx, sy); on.scale(1, squash); const g = on.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, tint); g.addColorStop(1, "rgba(0,0,0,0)"); on.globalAlpha = alpha; on.fillStyle = g; on.fillRect(-rx, -rx, rx * 2, rx * 2); on.restore(); };
-          const [ax, ay] = Q(x, y, z); glow(ax, ay, reach * 0.5, 1, strong * 0.42);
-          const [fx, fy] = Q(x, y, 0); glow(fx, fy, reach * 1.25, 0.5, strong * 0.4);
-        }
-        on.restore();
-        return;
-      }
-      for (const item of items) {
-        const [x, y, z = 0] = item.at; const colour = item.colour ?? "#8a6a55"; const material = item.material ?? "wood";
-        if (item.kind === "box") {
-          const [w, d, h] = item.size ?? [1, 1, 1]; const round = item.round ?? 0;
-          face(on, Q(x, y + d, z + h), Q(x + w, y + d, z + h), Q(x, y + d, z), w, h, material, colour, 0.2, { lit: item.glow ?? 0 });
-          face(on, Q(x + w, y + d, z + h), Q(x + w, y, z + h), Q(x + w, y + d, z), d, h, material, colour, 0.4, { lit: item.glow ?? 0 });
-          face(on, Q(x, y, z + h), Q(x + w, y, z + h), Q(x, y + d, z + h), w, d, material, colour, 0, { upright: false, round, lit: item.glow ?? 0 });
-        } else if (item.kind === "cylinder" || item.kind === "cone") {
-          const h = item.height ?? 1; const r0 = item.radius ?? 0.5; const r1 = item.kind === "cone" ? (item.top ?? r0 * 0.5) : r0;
-          const [bx, by] = Q(x, y, z); const [tx, ty] = Q(x, y, z + h); const w0 = Math.max(0.9, far(r0) * Math.SQRT2); const w1 = Math.max(0.9, far(r1) * Math.SQRT2);
-          on.beginPath(); on.moveTo(tx - w1, ty); on.lineTo(bx - w0, by); on.ellipse(bx, by, w0, w0 / 2, 0, Math.PI, 0, true); on.lineTo(tx + w1, ty); on.closePath();
-          on.fillStyle = colour; on.fill();
-          const turn = on.createLinearGradient(bx - w0, 0, bx + w0, 0);
-          turn.addColorStop(0, "rgba(255,255,255,0.1)"); turn.addColorStop(0.35, "rgba(255,255,255,0)"); turn.addColorStop(1, "rgba(6,6,18,0.5)");
-          on.fillStyle = turn; on.fill(); rough(on, material, () => on.fill());
-          if (item.glow) { on.fillStyle = `rgba(255,236,190,${item.glow})`; on.fill(); }
-          on.beginPath(); on.ellipse(tx, ty, w1, w1 / 2, 0, 0, Math.PI * 2); on.fillStyle = colour; on.fill();
-          on.fillStyle = item.glow ? `rgba(255,244,214,${item.glow})` : "rgba(255,255,255,0.1)"; on.fill();
-        } else if (item.kind === "rug") {
+          if (item.kind !== "rug") continue;
+          const [x, y] = item.at; const colour = item.colour ?? "#8a6a55";
           const colours = item.colours?.length ? item.colours : [colour];
           if (item.shape === "rect") {
             const [w, d] = item.size ?? [4, 3]; const W = w * UNIT; const H = d * UNIT;
@@ -755,38 +825,133 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
             on.restore();
           } else {
             const r = item.radius ?? 3;
-            colours.forEach((each, i) => ellipse(x, y, 0, r * (1 - i / (colours.length + 0.6)), each));
-            on.save(); const [sx, sy] = Q(x, y); on.beginPath(); on.ellipse(sx, sy, far(r) * Math.SQRT2, far(r) * Math.SQRT2 / 2, 0, 0, Math.PI * 2); on.clip(); rough(on, "wool", () => { on.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2); on.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2); }); on.restore();
+            colours.forEach((each, i) => ellipse(x, y, 0, r * (1 - i / (colours.length + 1)), each));
+            on.save(); on.lineWidth = far(r * 0.016);
+            ellipse(x, y, 0, r * 0.97, null, "#ffe2a491");
+            on.setLineDash([far(r * 0.02), far(r * 0.036)]);
+            on.lineWidth = far(r * 0.048); ellipse(x, y, 0, r * 0.9, null, "#ffe0aaa6");
+            on.setLineDash([]); on.lineWidth = far(r * 0.012);
+            ellipse(x, y, 0, r * 0.83, null, "#ffdc9b96");
+            ellipse(x, y, 0, r); on.clip();
+            const [sx, sy] = Q(x, y);
+            rough(on, "wool", () => on.fillRect(sx - far(r) * 2, sy - far(r), far(r) * 4, far(r) * 2));
+            on.restore();
+          }
+        }
+        const lamp = items.find((item) => item.kind === "light" && item.strength)?.at;
+        for (const item of items) {
+          const [x, y, z = 0] = item.at; if (z > 0.1 || item.kind === "rug" || item.kind === "light") continue;
+          const { x0, y0, x1, y1, z1 } = item.foot;
+          const dx = (x0 + x1) / 2 - (lamp?.[0] ?? x); const dy = (y0 + y1) / 2 - (lamp?.[1] ?? y);
+          const cast = Math.min(0.78, z1 * 0.44) / Math.max(1, Math.hypot(dx, dy));
+          const u = dx * cast; const v = dy * cast;
+          if (item.radius) {
+            ellipse(x + u, y + v, 0, item.radius, "#1e0f2044");
+            ellipse(x, y, 0, item.radius * 1.08, "#140c185e");
+          } else if (item.kind === "box" || item.kind === "stack" || item.kind === "sleeve") {
+            const [a, c] = u > 0 ? [x0, x1] : [x1, x0]; const [b, d] = v > 0 ? [y0, y1] : [y1, y0];
+            shape(on, [Q(a, b), Q(c, b), Q(c + u, b + v), Q(c + u, d + v), Q(a + u, d + v), Q(a, d)], "#200f1f50");
+            shape(on, [Q(x0, y0), Q(x1 + 0.09, y0), Q(x1 + 0.09, y1 + 0.09), Q(x0, y1 + 0.09)], "#160a1652");
+          }
+        }
+        return;
+      }
+      for (const item of items) {
+        const [x, y, z = 0] = item.at; const colour = item.colour ?? "#8a6a55"; const material = item.material ?? "wood";
+        if (item.kind === "box") {
+          const [w, d, h] = item.size ?? [1, 1, 1]; const round = item.round ?? 0;
+          if (round) {
+            // Round the whole silhouette in one pass. Rounding three faces separately leaves holes at the seams.
+            const rim = [Q(x, y, z + h), Q(x + w, y, z + h), Q(x + w, y, z), Q(x + w, y + d, z), Q(x, y + d, z), Q(x, y + d, z + h)];
+            const radius = far(Math.min(w, d, h) * round);
+            on.save(); on.beginPath(); on.moveTo(...Q(x + w / 2, y, z + h));
+            rim.forEach((_, i) => on.arcTo(...rim[(i + 1) % 6], ...rim[(i + 2) % 6], radius));
+            on.closePath(); on.clip();
+          }
+          face(on, Q(x, y + d, z + h), Q(x + w, y + d, z + h), Q(x, y + d, z), w, h, material, colour, 0.2, { lit: item.glow, round });
+          face(on, Q(x + w, y + d, z + h), Q(x + w, y, z + h), Q(x + w, y + d, z), d, h, material, colour, 0.32, { lit: item.glow, round, detail: item.detail });
+          face(on, Q(x, y, z + h), Q(x + w, y, z + h), Q(x, y + d, z + h), w, d, material, colour, 0, { upright: false, round, lit: item.glow ?? 0 });
+          if (round) on.restore();
+        } else if (item.kind === "cylinder" || item.kind === "cone") {
+          const h = item.height ?? 1; const r0 = item.radius ?? 0.5; const r1 = item.kind === "cone" ? (item.top ?? r0 * 0.5) : r0;
+          const [bx, by] = Q(x, y, z); const [tx, ty] = Q(x, y, z + h); const w0 = Math.max(0.9, far(r0) * Math.SQRT2); const w1 = Math.max(0.9, far(r1) * Math.SQRT2);
+          on.beginPath(); on.moveTo(tx - w1, ty); on.lineTo(bx - w0, by); on.ellipse(bx, by, w0, w0 / 2, 0, Math.PI, 0, true); on.lineTo(tx + w1, ty); on.closePath();
+          on.fillStyle = colour; on.fill();
+          const turn = on.createLinearGradient(bx - w0, 0, bx + w0, 0);
+          turn.addColorStop(0, "rgba(255,255,255,0.1)"); turn.addColorStop(0.35, "rgba(255,255,255,0)"); turn.addColorStop(1, "rgba(6,6,18,0.5)");
+          on.fillStyle = turn; on.fill(); rough(on, material, () => on.fill());
+          if (item.glow) { on.fillStyle = `rgba(255,236,190,${item.glow})`; on.fill(); }
+          if (material === "shade") {
+            // The folds follow the two curved rims of the shade.
+            on.save(); on.clip();
+            const rim = (w, cy, angle) => [tx + w * Math.cos(angle), cy + w * Math.sin(angle) / 2];
+            for (let i = 0; i < 24; i += 1) {
+              const a = Math.PI * i / 24; const b = Math.PI * (i + 1) / 24;
+              shape(on, [rim(w1, ty, a), rim(w0, by, a), rim(w0, by, b), rim(w1, ty, b)], i % 2 ? "#fff2be70" : "#7c340a54");
+            }
+            on.beginPath(); on.ellipse(bx, by, w0, w0 / 2, 0, 0, Math.PI);
+            on.strokeStyle = "#fff0ac"; on.lineWidth = w0 * 0.14; on.stroke(); on.restore();
+          }
+          on.beginPath(); on.ellipse(tx, ty, w1, w1 / 2, 0, 0, Math.PI * 2); on.fillStyle = colour; on.fill();
+          on.fillStyle = item.glow ? `rgba(255,244,214,${item.glow})` : "rgba(255,255,255,0.1)"; on.fill();
+          if (item.detail === "cup") {
+            on.save(); on.beginPath(); on.ellipse(tx - w1, (ty + by) / 2, w1 * 0.48, w1 * 0.4, 0, Math.PI / 2, Math.PI * 1.5);
+            on.strokeStyle = colour; on.lineWidth = w1 * 0.24; on.stroke(); on.restore();
+            ellipse(x, y, z + h, r1 * 0.76, "#3e2217");
           }
         } else if (item.kind === "plant") {
-          const r = noise(item.seed * 97); const high = item.height ?? 2; const spread = item.spread ?? 0.9; const long = item.leaf === "long";
-          const leaves = long ? 16 : 46;
+          const r = noise(item.seed * 97); const high = far(item.height ?? 2); const spread = far(item.spread ?? 0.9);
+          const long = item.leaf === "long"; const leaves = long ? 16 : 13;
+          on.save(); on.translate(...Q(x, y, z));
           for (let i = 0; i < leaves; i += 1) {
-            const up = long ? 0.35 + r() * 0.65 : 0.25 + r() * 0.75; const out = (long ? 0.25 + up * 0.5 : Math.sin(up * Math.PI) * 0.9 + 0.1) * spread * (0.5 + r() * 0.5); const turn = r() * Math.PI * 2;
-            const [sx, sy] = Q(x + Math.cos(turn) * out, y + Math.sin(turn) * out, z + high * up);
-            const [rx, ry] = Q(x, y, z);
-            on.fillStyle = `color-mix(in srgb, ${colour} ${62 + r() * 38}%, ${r() > 0.5 ? "#0c1a12" : "#d8e8b0"})`;
-            if (long) { on.beginPath(); on.moveTo(rx - far(0.07), ry); on.quadraticCurveTo((rx + sx) / 2 - far(0.12), (ry + sy) / 2, sx, sy); on.quadraticCurveTo((rx + sx) / 2 + far(0.12), (ry + sy) / 2, rx + far(0.07), ry); on.fill(); }
-            else { on.beginPath(); on.ellipse(sx, sy, far(0.3 + r() * 0.16), far(0.16 + r() * 0.08), r() * Math.PI, 0, Math.PI * 2); on.fill(); }
+            // Successive leaves sit lower and reach further out. Both halves meet along a curved midrib.
+            const level = i / leaves; const sign = i % 2 ? -1 : 1;
+            const dx = sign * spread * (0.15 + 1.1 * Math.sqrt(level)) * (0.58 + 0.5 * r());
+            const dy = -high * (1 - level * 0.82) * (0.84 + 0.16 * r());
+            const width = Math.min(spread, high) * (long ? 0.1 : 0.26 + r() * 0.16);
+            const sx = dx * (long ? 0 : 0.33); const sy = dy * (long ? 0 : 0.61);
+            const mx = dx * 0.58; const my = dy - high * 0.12;
+            on.beginPath(); on.moveTo(0, 0); on.quadraticCurveTo(sx * 0.28, sy, sx, sy);
+            on.strokeStyle = "#304933"; on.lineWidth = width * 0.14; on.stroke();
+            for (const half of [-1, 1]) {
+              const offset = width * half;
+              on.beginPath(); on.moveTo(sx, sy); on.quadraticCurveTo(mx, my, dx, dy);
+              on.bezierCurveTo(mx + sign * offset, my + offset, sx + sign * offset, sy + offset * 0.6, sx, sy);
+              on.fillStyle = `color-mix(in srgb, ${colour} ${58 + r() * 35}%, ${half < 0 ? "#e6d980" : "#062627"})`; on.fill();
+            }
           }
+          on.restore();
         } else if (item.kind === "record") {
           const r = item.radius ?? 0.6;
-          ellipse(x, y, z, r, "#0b0b0d"); on.lineWidth = Math.max(0.5, far(0.012));
-          for (const ring of [0.86, 0.7, 0.54]) ellipse(x, y, z, r * ring, null, "rgba(255,255,255,0.09)");
-          ellipse(x, y, z, r * 0.34, item.colour ?? "#e8c98a"); ellipse(x, y, z, r * 0.04, "#0b0b0d");
+          ellipse(x, y, z, r, "#0b0b0d"); on.lineWidth = far(r * 0.028);
+          for (const ring of [0.9, 0.76, 0.62, 0.48]) ellipse(x, y, z, r * ring, null, "#e0d9e538");
+          ellipse(x, y, z, r * 0.34, item.colour ?? "#ef762d"); ellipse(x, y, z, r * 0.05, "#fff2ce");
+          if (item.detail === "arm") {
+            const pivot = [x - r * 0.78, y - r * 0.96, z];
+            const needle = Q(x + r * 0.62, y - r * 0.3, z);
+            ellipse(...pivot, r * 0.18, "#191513");
+            on.beginPath(); on.moveTo(...Q(...pivot)); on.lineTo(...Q(x + r * 0.45, y - r * 0.77, z)); on.lineTo(...needle);
+            on.strokeStyle = "#171313"; on.lineWidth = far(r * 0.16); on.stroke();
+            on.strokeStyle = "#f4e9ca"; on.lineWidth *= 0.5; on.stroke();
+            on.fillStyle = "#e6a144"; on.fillRect(needle[0] - on.lineWidth, needle[1] - on.lineWidth, on.lineWidth * 2, on.lineWidth * 2);
+          }
         } else if (item.kind === "sleeve") {
           const here = records.find((record) => record.chip.here); const image = here ? near(here.chip.cover, { still: true }) : null; const size = item.size ?? 1.5;
           const [ox, oy] = Q(x, y, z + size); const side = far(size);
           on.save();
           if (image) { const iw = image.naturalWidth || image.width || 600; const ih = image.naturalHeight || image.height || 600; on.transform(side / iw, side / (2 * iw), 0, side / ih, ox, oy); on.fillStyle = "#efeae0"; on.fillRect(-iw * 0.03, -ih * 0.03, iw * 1.06, ih * 1.06); on.drawImage(image, 0, 0, iw, ih); }
-          else { on.transform(side / 100, side / 200, 0, side / 100, ox, oy); on.fillStyle = colour; on.fillRect(0, 0, 100, 100); rough(on, "paper", () => on.fillRect(0, 0, 100, 100)); }
+          else { on.transform(side / 100, side / 200, 0, side / 100, ox, oy); inner(on, 0, 0, 100, colour); rough(on, "paper", () => on.fillRect(0, 0, 100, 100)); }
           on.restore();
         } else if (item.kind === "stack") {
           const [w, d] = item.size ?? [1.3, 1.3]; const r = noise(item.seed * 31); const count = item.count ?? 6; const tints = item.colours?.length ? item.colours : ["#c9b8a0", "#7f8fa6", "#b0695a", "#3f4a5a", "#d8c9a3"];
           for (let i = 0; i < count; i += 1) { const dx = (r() - 0.5) * 0.12; const dy = (r() - 0.5) * 0.12; const each = tints[Math.floor(r() * tints.length)]; const zz = z + i * 0.07;
             face(on, Q(x + dx, y + dy + d, zz + 0.07), Q(x + dx + w, y + dy + d, zz + 0.07), Q(x + dx, y + dy + d, zz), w, 0.07, "paper", each, 0.25);
             face(on, Q(x + dx + w, y + dy + d, zz + 0.07), Q(x + dx + w, y + dy, zz + 0.07), Q(x + dx + w, y + dy + d, zz), d, 0.07, "paper", each, 0.42);
-            if (i === count - 1) face(on, Q(x + dx, y + dy, zz + 0.07), Q(x + dx + w, y + dy, zz + 0.07), Q(x + dx, y + dy + d, zz + 0.07), w, d, "paper", each, 0, { upright: false }); }
+            if (i === count - 1) {
+              on.save(); on.transform(far(w), far(w) / 2, -far(d), far(d) / 2, ...Q(x + dx, y + dy, zz + 0.07));
+              inner(on, 0, 0, 1, each); on.restore();
+            }
+          }
         }
       }
     };
@@ -836,6 +1001,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
           if (mx < -MARGIN - s * 2 || mx > box.width + MARGIN + s || my < -MARGIN - s * 2 || my > box.height + MARGIN + s * 2) continue;
           const image = near(record.chip.cover, { read, side: s * 0.88 * ratio });
           if (image) on.drawImage(image, record.col * T + T * 0.06, record.row * T + T * 0.05, T * 0.88, T * 0.88);
+        }
+        // Crown moulding above the sleeves and a low run of drawers below.
+        on.fillStyle = "#ffc28580"; on.fillRect(0, -T * 0.08, board.pad.width, T * 0.055);
+        on.fillStyle = "#1c101288"; on.fillRect(0, -T * 0.025, board.pad.width, T * 0.025);
+        const drawers = Math.ceil(L / 2); const w = board.pad.width / drawers;
+        for (let i = 0; i < drawers; i += 1) {
+          on.fillStyle = "#ffa66730"; on.fillRect(i * w + T * 0.018, board.pad.height + T * 0.03, w - T * 0.036, T * BASE * 0.75);
+          on.fillStyle = "#f1b66eb0"; on.fillRect(i * w + w / 2 - T * 0.14, board.pad.height + T * 0.2, T * 0.28, T * 0.04);
         }
         // The record that plays is out of its shelf: its sleeve stands by the deck, and its place is empty.
         // It is an empty slot, in the slot's own colour, and the keyline over the print marks it.
@@ -914,7 +1087,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
       }
       view ??= { s: 0, x: 0, y: 0 };
       // Until the listener moves the view it is the opening view, also after the window changes its size.
-      const sized = `${box.width}x${box.height}:${room.rows}x${room.cols}`;
+      const sized = `${box.width}x${box.height}x${headroom()}:${room.rows}x${room.cols}`;
       // A room that grew or shrank with the library opens afresh even after the listener moved, since its places changed.
       if (!view.s || view.sized?.split(":")[1] !== sized.split(":")[1] || (!view.moved && view.sized !== sized)) { home(box); view.sized = sized; view.moved = false; }
       // What the host points at, as records on these walls. The first time, the view travels to them.
@@ -1011,10 +1184,10 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
           // On a screen of two pixels to one the room's dots are the window's own; a coarser one keeps the pitch it had.
           pitch: ratio >= 1.75 ? T.spacing : 2.2, tile: T.css,
           // Album colour: how much of the covers' colour the far wall gives up to grey.
-          mute: strength * printed,
+          mute: strength * printed * 0.65,
           air: [...[1, 3, 5].map((at) => Number.parseInt(look_.ambient.slice(at, at + 2), 16) / 255), look_.dim * (0.3 + 0.7 * printed)],
           // On pale paper the squares that left the room are fainter and stay nearer.
-          scatter: seen.dark ? [1, 1] : [0.6, 0.85], fade,
+          scatter: seen.dark ? [0.68, 0.4] : [0.4, 0.32], fade,
           cut: [Math.floor(x0 * ratio), Math.floor(tall - y1 * ratio), Math.max(0, Math.ceil((x1 - x0) * ratio)), Math.max(0, Math.ceil((y1 - y0) * ratio))] });
       }
       // Over the print, sharp: the record that plays, the record under the pointer, and the groups' names.
@@ -1061,11 +1234,15 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
         for (const title of room.titles) {
           let x = view.x + (title.side ? title.col : title.col - L) * s;
           if (x < -200 || x > box.width + 200) continue;
-          const across = Math.ceil(pen.measureText(title.text).width) + 16; const half = across / 2;
+          // Keep the type at reading size even when a long group name would take the whole wall.
+          const limit = Math.min(184, box.width * 0.22, L * s / 2);
+          const label = slipText(title.text, limit);
+          const across = Math.ceil(pen.measureText(label).width) + 16; const half = across / 2;
           const [start, end] = title.side ? [view.x, view.x + L * s] : [view.x - L * s, view.x];
-          x = within(within(x, start + half, end - half), 12 + half, box.width - 12 - half);
+          x = within(within(x, start + half + 5, end - half - 5), 12 + half, box.width - 12 - half);
           // The crown where the slip stands now, and the wall's foot under it.
-          const foot = view.y + Math.abs(x - view.x) / 2; let y = foot - (top + CROWN) * s - 16;
+          const foot = view.y + Math.abs(x - view.x) / 2; const crown = foot - (top + CROWN) * s;
+          let y = crown - half / 2 - 19;
           // Under the bar every slip keeps to one line, the one that clears the search field.
           let least = seen.bar + 54;
           for (const each of kept) if (!each.covers && x - half < each.x1 && x + half > each.x0) least = Math.max(least, each.y1);
@@ -1078,9 +1255,13 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
           set.push({ x, y, half });
           const x0 = Math.round((x - half) * ratio) / ratio; const y0 = Math.round((y - 11) * ratio) / ratio;
           pen.globalAlpha = named;
+          if (crown > y + 15) {
+            pen.fillStyle = inkAt(0.42);
+            pen.fillRect(x0 + half, y0 + 22, Math.max(1, hair), crown - y0 - 22);
+          }
           pen.beginPath(); pen.roundRect(x0, y0, across, 22, 4); pen.fillStyle = `rgb(${seen.raised.join(" ")})`; pen.fill();
           pen.beginPath(); pen.roundRect(x0 + hair / 2, y0 + hair / 2, across - hair, 22 - hair, 4 - hair / 2); pen.strokeStyle = inkAt(0.22); pen.lineWidth = hair; pen.stroke();
-          pen.fillStyle = inkAt(seen.text); pen.fillText(title.text, x0 + half, y0 + 11.5);
+          pen.fillStyle = inkAt(seen.text); pen.fillText(label, x0 + half, y0 + 11.5);
         }
         pen.globalAlpha = 1; pen.textAlign = "left";
       }
@@ -1375,8 +1556,21 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     };
     return { stage, update, sleep, release, restore, apply };
   }
-  // The room, made the first time the face shows it and kept for the life of the face.
-  let place = null;
+  // Both views share the Library and the search field. Only build the WebGL room on demand.
+  let place = null; let walls = null;
+  let roomView = store.get("moondog.library.view") === "room";
+  const switchView = (room) => {
+    roomView = room;
+    store.set("moondog.library.view", room ? "room" : "records");
+    render(); onLocationChange();
+  };
+  const counter = recordCounter({ state, t, search, play: actions.play, onRelease, switchView,
+    onMenu: ({ key, chip }, event) => {
+      if (key.startsWith("f:")) return folderOptions(actions.folderOf(key.slice(2)), event);
+      if (key.startsWith("p:")) return playlistOptions(library().playlists.find((item) => item.id === chip.opens), event);
+      return actions.playlistMenu({ id: chip.opens }, event, { gathered: true });
+    } });
+  top.prepend(counter.picker);
   // Where the map puts the artists, kept while the host's map and the library's artists stay the same, so a redraw
   // does not place them again.
   let placing = null;
@@ -1426,14 +1620,14 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     // What opens as a playlist says which (opens), so its sleeve can land in that view, with the line that view shows
     // under its name and whether it has a menu; a folder only steps in.
     const counted = (node) => (node.count ? [songsLine(node.count), node.made ? t()("madeCount", { count: node.made }) : ""].filter(Boolean).join(" · ") : "");
-    if (saved) mine(`p:${saved.id}`, t()("saved"), { sub: songsLine(saved.count), cover: null, opens: saved.id }, () => open(saved.id));
+    if (saved) mine(`p:${saved.id}`, t()("saved"), { saved: true, sub: songsLine(saved.count), cover: null, opens: saved.id, playable: saved.count > 0 }, () => open(saved.id));
     if (made?.count) mine(made.id, t()("madeByMoondog"), { sub: songsLine(made.count), cover: coverUrl(made.cover), opens: made.id, line: { counted: songsLine(made.count) }, menu: false }, () => open(made.id));
     for (const { kind, node } of children(null)) {
       if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) continue;
       const go = kind === "folder" ? () => stepInto(node.id) : () => open(node.id);
       mine(`${kind === "folder" ? "f" : "p"}:${node.id}`, node.name,
         { sub: kind === "folder" ? "" : songsLine(node.count), cover: kind === "folder" ? folderCovers(node.id)[0] ?? null : coverUrl(node.cover), opens: kind === "folder" ? null : node.id,
-          ...(kind === "folder" ? {} : { line: { counted: counted(node) }, menu: actions.hasPlaylistMenu(node) }) }, go);
+          ...(kind === "folder" ? {} : { playable: node.count > 0, line: { counted: counted(node) }, menu: actions.hasPlaylistMenu(node) }) }, go);
     }
     const top = points.length ? Math.min(...points.map((each) => each.at.y)) : 0;
     const middle = points.length ? (Math.min(...points.map((each) => each.at.x)) + Math.max(...points.map((each) => each.at.x))) / 2 : 0;
@@ -1452,10 +1646,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     }
     for (const { kind, node } of children(null)) if (draft?.key === `${kind === "folder" ? "f" : "p"}:${node.id}`) typing.push(kind === "folder" ? folderTile(node) : playlistTile(node));
     if (typing.length) { const list = make("div", "tiles map-typing"); reconcile(list, typing); nodes.push(list); }
-    // A library that holds nothing still has its room: the walls stand with their shelves empty.
-    place ??= map();
-    if (place.stage.getAttribute("aria-label") !== t()("library")) place.stage.setAttribute("aria-label", t()("library"));
-    place.update(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]);
+    counter.update(points, groups, roomView);
+    place = roomView ? (walls ??= map()) : counter;
+    if (roomView) {
+      place.stage.setAttribute("aria-label", t()("library"));
+      place.update(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]);
+    } else walls?.sleep(true);
     nodes.push(place.stage);
     return nodes;
   }
@@ -1464,7 +1660,6 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
     if (root.hidden !== hidden) root.hidden = hidden;
     if (hidden) { shown = false; place?.sleep(true); return; }
-    search.placeholder = t()("searchLibrary");
     search.setAttribute("aria-label", t()("searchLibrary"));
     name(add, t()("libraryNew"));
     // Updates wait while a name is being typed, so the field and its text stay.
@@ -1479,6 +1674,9 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     const matches = matchLibraryNames(query);
     const wanted = [];
     root.classList.toggle("mapped", !query && !folder);
+    root.classList.toggle("flipping", !roomView && !query && !folder);
+    searchHint();
+    counter.picker.hidden = Boolean(query || folder);
     if (folder && !query) {
       // A folder shows only what it holds.
       const node = make("section", "face-section");
@@ -1510,6 +1708,7 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     empty.textContent = query ? t()("searchNothing", { query }) : t()("faceEmpty");
     // The room always stands, so over it the note shows when the library holds nothing, and not while a name is typed.
     const bare = !albums.length && !collection().made?.count && !children(null).length && !library().playlists.some((playlist) => playlist.count > 0);
+    counter.stage.classList.toggle("bare", bare);
     empty.hidden = drawn.includes(place?.stage) ? !bare || Boolean(draft) : Boolean(drawn.length) || Boolean(waiting);
     if (focused) sections.querySelector(`.tile${focusedForm ? `.${focusedForm}` : ""}[data-key="${CSS.escape(focused)}"] button.tile-open`)?.focus({ preventScroll: true });
     if (!shown) { shown = true; scroller.scrollTop = scrolled; }
@@ -1520,9 +1719,12 @@ export function createFace({ root, state, send, t, menuPoint, open, onLocationCh
     highlight(id) {
       if (!state.pointed || state.pointed.active === id) return;
       state.pointed.active = id;
-      place?.apply();
+      if (place === counter) counter.highlight(id);
+      else walls?.apply();
     },
-    release() { place?.restore(); },
+    release() { walls?.restore(); counter.restore(); },
+    get roomView() { return roomView; },
+    showRoom() { switchView(true); },
     get location() {
       if (query) return { ref: `search:${query}`, label: `“${query}”` };
       const folder = folderId && actions.folderOf(folderId);

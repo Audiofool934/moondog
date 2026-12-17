@@ -13,7 +13,7 @@ const key = (node, value) => node.dispatchEvent(new KeyboardEvent("keydown", { k
 const face = () => find("[data-face-button][aria-selected=true]")?.dataset.faceButton;
 const picks = () => find(".composer .record-picks");
 const inReply = () => find(".reply:last-child .record-picks");
-const wall = () => find(".map")?.offsetWidth && picks().offsetWidth;
+const wall = () => find(".counter")?.offsetWidth && picks().offsetWidth;
 const input = find("[data-input]");
 const search = find(".face-search");
 const ids = ["album:kind of blue|miles davis", "album:pink moon|nick drake", "album:harvest moon|neil young",
@@ -24,7 +24,9 @@ const ref = { reply: undefined, playlist: "lp1", "library-face": "library", "lib
 await waitFor(() => face() === (ref ? "library" : "conversation") && !find("[data-flip]").hidden, "The room did not open");
 if (state === "playlist") await waitFor(() => find(".shelf-name").textContent, "The playlist did not open");
 if (state === "library-face-search") await waitFor(() => search.value === "a", "Search did not open");
-const sheet = find(".map-cells");
+const sheet = find(".counter");
+const selected = () => find(".counter-caption strong")?.textContent;
+const prior = selected();
 let request;
 const id = "picks";
 window.__harness.onPrompt = (data) => {
@@ -40,7 +42,21 @@ check(request.libraryRef === ref, "The listener's location changed");
 send({ type: "library-point", id, ids, session: request.session });
 await waitFor(wall, "The records did not come forward");
 check(labels(picks()).join() === ids.join(), "The row lost a record or changed the order");
-if (sheet) check(sheet === find(".map-cells"), "The wall created another canvas");
+if (sheet) check(sheet === find(".counter"), "The picks replaced the counter");
+check(selected() === "Kind of Blue", "The first pick did not come forward");
+if (state === "library-face") {
+  const menu = find(".counter-menu");
+  const choose = (value) => { menu.value = value; menu.dispatchEvent(new Event("change")); };
+  choose("room");
+  await waitFor(() => find(".map-cells")?.width > 300 && picks().offsetWidth, "The picks did not reach the listening room");
+  const canvas = find(".map-cells");
+  check(labels(picks()).join() === ids.join(), "The room lost the order of the picks");
+  choose("");
+  choose("room");
+  check(canvas === find(".map-cells"), "The wall created another canvas");
+  choose("");
+  check(wall() && sheet === find(".counter") && selected() === "Kind of Blue", "Returning from the room lost the picks");
+}
 const long = state === "reply";
 const text = long ? "Start with the piano on Blue in Green.\n\nThen listen to the guitar on Pink Moon." : "Start with the piano on Blue in Green.";
 send({ type: "turn", id, state: "end", text, status: "completed" });
@@ -72,6 +88,9 @@ key(last, "Home");
 key(first, "ArrowRight");
 const second = list.children[1].querySelector(".pick-open");
 check(document.activeElement === second, "Right missed the second album");
+// Hidden Electron windows update activeElement without delivering focusin.
+if (!document.hasFocus()) second.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+check(selected() === "Pink Moon", "The counter did not follow the second pick");
 second.click();
 await waitFor(() => find(".shelf-name").textContent === "Pink Moon" && !find("[data-shelf]").hidden, "The album did not open");
 check(!plays().length, "Browsing started playback");
@@ -86,6 +105,7 @@ check(completeRow(picks()) && completeRow(inReply()), "A playback change damaged
 check(find("[data-now] .album").textContent === "Pink Moon", "The player lost the album title");
 key(second, "Escape");
 check(picks().hidden && document.activeElement === input, "Escape did not dismiss the records");
+if (prior) check(selected() === prior, "The counter lost the listener's place");
 find('[data-face-button="conversation"]').click();
 await waitFor(() => inReply()?.offsetWidth, "The records vanished from the reply");
 check(labels(inReply()).join() === ids.join(), "The answer forgot the host's order");

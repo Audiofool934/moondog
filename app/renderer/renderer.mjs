@@ -90,7 +90,7 @@ const library = createLibrary({ root: $("library"), state, send, t: tr, open: (i
   onExport: (playlist) => exportPlaylist(playlist) });
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
-const face = createFace({ root: $("face"), state, send, t: tr, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
+const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
   onRelease: () => dismissRecords(),
   firstRecord: () => wallPicks.querySelector(".pick-open"),
@@ -328,7 +328,7 @@ function renderPlaceholder() {
   }
   const place = draftPlace === undefined ? where : draftPlace;
   // On the library itself the box also says the room can be changed there, since nothing else on the face does.
-  input.placeholder = place ? (place.ref === "library" ? t("askLibrary") : t("askAbout", { name: place.label })) : t("placeholder");
+  input.placeholder = place ? (place.ref === "library" ? t(face.roomView ? "askLibrary" : "askRecords") : t("askAbout", { name: place.label })) : t("placeholder");
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
@@ -681,23 +681,32 @@ function drawReply(node, turn, index) {
     parts.action = action;
   }
 }
-// Under each message, shown while the pointer is on it: Copy; on your own saved messages Edit, which
+function copyButton(label, words) {
+  const copy = make("button", "tool");
+  copy.type = "button";
+  copy.append(icon("copy"));
+  name(copy, t(label));
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(words()); } catch { return notice(t("noticeFailed")); }
+    setIcon(copy, "check");
+    name(copy, t("copied"));
+    clearTimeout(copy.timer);
+    copy.timer = setTimeout(() => {
+      copy.timer = null;
+      setIcon(copy, "copy");
+      name(copy, t(label));
+    }, 1400);
+  });
+  return copy;
+}
+// Beside each message, shown while the pointer is on it: Copy; on your own saved messages Edit, which
 // changes the message in place; and on a saved reply Branch, which goes on from it in a new conversation.
 function messageTools(node, turn) {
   let tools = node.tools;
   if (!tools) {
     tools = node.tools = make("div", "message-tools");
-    const copy = make("button", "tool");
-    copy.type = "button";
+    const copy = copyButton("copy", () => node.turn?.text ?? "");
     copy.dataset.tipAt = "below";
-    copy.append(icon("copy"));
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(node.turn?.text ?? ""); } catch { return notice(t("noticeFailed")); }
-      setIcon(copy, "check");
-      name(copy, t("copied"));
-      clearTimeout(copy.timer);
-      copy.timer = setTimeout(() => { setIcon(copy, "copy"); name(copy, t("copy")); }, 1400);
-    });
     tools.copy = copy;
     tools.append(copy);
     if (turn.role === "user") {
@@ -709,6 +718,15 @@ function messageTools(node, turn) {
       tools.change = change;
       tools.append(change);
     } else {
+      // A reply can end inside the fade above the composer. Use the gap above that reply
+      // when its actions would be clipped, without moving the words or pulling the scroll.
+      const placeTools = () => {
+        const box = node.getBoundingClientRect();
+        const bottom = scroller.getBoundingClientRect().bottom;
+        tools.classList.toggle("above", box.bottom <= bottom && box.bottom + tools.offsetHeight > bottom - 22);
+      };
+      node.addEventListener("pointerenter", placeTools);
+      tools.addEventListener("focusin", placeTools);
       const branch = make("button", "tool");
       branch.type = "button";
       branch.dataset.tipAt = "below";
@@ -821,6 +839,47 @@ let lastTop = 0;
 const gap = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 const end = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 const selecting = () => { const selection = getSelection(); return selection && !selection.isCollapsed && column.contains(selection.anchorNode); };
+// One temporary reading mark. The copy button lives in the margin, never in the text flow.
+// A click only marks the paragraph. Only the button writes to the clipboard.
+const paragraph = ".reply:not(.streaming) .text > p";
+const paragraphCopy = () => column.querySelector(".paragraph-copy");
+function markParagraph(line) {
+  paragraphCopy()?.remove();
+  if (!line) return;
+  const copy = copyButton("copyParagraph", () => line.innerText);
+  copy.classList.add("paragraph-copy");
+  copy.dataset.tipAt = "left";
+  line.append(copy);
+  return copy;
+}
+room.addEventListener("click", (event) => {
+  if (event.button || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+      event.target.closest("a, button, code, input, textarea, [role=button]")) return;
+  const line = event.target.closest(paragraph);
+  markParagraph(event.detail > 1 || selecting() || paragraphCopy()?.parentElement === line ? null : line);
+});
+// From a reply's Copy button, Up reaches the last paragraph. No extra tab stop per paragraph.
+column.addEventListener("keydown", (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const reply = event.target.closest(".reply:not(.streaming)");
+  if (!reply) return;
+  const copy = reply.tools?.copy;
+  const onLine = event.target.matches(".paragraph-copy");
+  if (event.target !== copy && !onLine) return;
+  if (event.key === "Escape" && onLine && !state.streaming) {
+    event.preventDefault();
+    markParagraph(null);
+    copy.focus({ preventScroll: true });
+    return;
+  }
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const lines = [...reply.querySelectorAll(".text > p")];
+  const at = onLine ? lines.indexOf(event.target.parentElement) : lines.length;
+  const next = at + (event.key === "ArrowUp" ? -1 : 1);
+  if (next < 0 || next > lines.length) return;
+  event.preventDefault();
+  (markParagraph(lines[next]) ?? copy).focus();
+});
 const HOLD_GAP = 14;
 // An import starts a local exchange with its receipt, followed by the listening profile.
 function exchangeStart() {
@@ -1483,6 +1542,11 @@ function markTurn() {
 
 // ── The composer ─────────────────────────────────────────────────────────────────────────────
 const input = $("input");
+$("form").addEventListener("pointerdown", (event) => {
+  if (event.target !== event.currentTarget || event.button !== 0) return;
+  event.preventDefault();
+  input.focus();
+});
 // The models the menu offers, as Settings keeps them, and the default among them.
 let modelList = { models: [], default: null };
 // Claude models read as their family and version; others by the name their provider gives them.
@@ -2172,6 +2236,7 @@ function renderProgress(now, { jump = false } = {}) {
   track.classList.toggle("seekable", can(now, "seeking"));
   const fraction = Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
   const song = `${now.title}|${now.durationMs}|${now.local ? "w" : "s"}`;
+  if (song !== drawnSong || !track.classList.contains("seekable")) delete track.dataset.time;
   const still = jump || seeking || song !== drawnSong || !now.playing;
   drawnSong = song;
   track.classList.toggle("still", Boolean(still));
@@ -2213,7 +2278,13 @@ function queueItem(track, at) {
   item.append(thumb(track.image, true));
   const words = make("div");
   words.append(make("strong", "", track.title), make("span", "", track.generated ? t("madeByMoondog") : track.artists.join(", ")));
-  item.append(words);
+  const play = make("button", "queue-action");
+  play.type = "button";
+  play.tabIndex = -1;
+  play.append(icon("play", "icon fill"));
+  name(play, t("playNow"));
+  play.addEventListener("click", (event) => { if (event.detail <= 1) jumpTo(at); });
+  item.append(words, play);
   return item;
 }
 // A song in Up next plays at once: in the window by its place in the queue, elsewhere by how many skips reach it.
@@ -2247,7 +2318,10 @@ function removeAt(at) {
 const QUEUE_ROWS = "li[data-at], li[data-ref]";
 const queueRow = (event) => event.target.closest?.(`[data-queue] :is(${QUEUE_ROWS})`);
 $("queue").addEventListener("click", (event) => { const row = queueRow(event); if (row?.dataset.ref) addProposal(row.dataset.ref); });
-$("queue").addEventListener("dblclick", (event) => { const row = queueRow(event); if (row?.dataset.at) jumpTo(Number(row.dataset.at)); });
+$("queue").addEventListener("dblclick", (event) => {
+  const row = queueRow(event);
+  if (row?.dataset.at && !event.target.closest("button")) jumpTo(Number(row.dataset.at));
+});
 $("queue").addEventListener("contextmenu", async (event) => {
   const row = queueRow(event);
   if (!row) return;
@@ -2324,7 +2398,7 @@ function proposalItem(song) {
   item.append(thumb(song.image, true));
   const words = make("div");
   words.append(make("strong", "", song.title), make("span", "", song.artists.join(", ")));
-  item.append(words);
+  item.append(words, icon("plus", "icon queue-action"));
   item.dataset.tip = t("addToUpNext");
   return item;
 }
@@ -2453,6 +2527,7 @@ function renderInspector() {
   askProposals(now, next);
   const picks = now ? shownProposals(now, next) : [];
   set($("next-panel"), "hidden", !next.length && !cutting && !picks.length);
+  $("queue").classList.toggle("can-jump", canJump(now));
   const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.image]), cutting && t("makingNext"), picks.map((song) => song.ref)]);
   if (shownQueue !== drawnQueue) {
     drawnQueue = shownQueue;
@@ -2563,6 +2638,23 @@ function seekTo(positionMs, via) {
   renderInspector();
   renderProgress(nowPlaying(), { jump: true });
 }
+// Preview under the pointer without touching the playing position. A drag uses the same
+// coordinate and time, even when pointer capture carries it past the ends of the line.
+function previewTime(track, event, duration) {
+  const box = track.getBoundingClientRect();
+  const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+  track.style.setProperty("--preview-x", `${fraction * 100}%`);
+  track.dataset.time = clock(fraction * duration);
+  return fraction;
+}
+$("track").addEventListener("pointermove", (event) => {
+  const track = event.currentTarget;
+  if (track.matches(".seekable:not(.dragging)")) {
+    const now = nowPlaying();
+    if (now?.durationMs) previewTime(track, event, now.durationMs);
+  }
+});
+$("track").addEventListener("pointerleave", (event) => { delete event.currentTarget.dataset.time; });
 $("track").addEventListener("pointerdown", (event) => {
   const now = nowPlaying();
   const track = event.currentTarget;
@@ -2572,8 +2664,7 @@ $("track").addEventListener("pointerdown", (event) => {
   track.classList.add("dragging");
   const drag = new AbortController();
   const at = (moved) => {
-    const box = track.getBoundingClientRect();
-    seeking = { fraction: Math.min(1, Math.max(0, (moved.clientX - box.left) / box.width)) };
+    seeking = { fraction: previewTime(track, moved, now.durationMs) };
     renderProgress(nowPlaying());
   };
   at(event);
@@ -2581,6 +2672,7 @@ $("track").addEventListener("pointerdown", (event) => {
   const end = (commit) => () => {
     drag.abort();
     track.classList.remove("dragging");
+    delete track.dataset.time;
     const fraction = seeking?.fraction;
     seeking = null;
     if (commit && fraction !== undefined) seekTo(fraction * now.durationMs);
@@ -2589,6 +2681,7 @@ $("track").addEventListener("pointerdown", (event) => {
   track.addEventListener("pointermove", at, { signal: drag.signal });
   track.addEventListener("pointerup", end(true), { signal: drag.signal });
   track.addEventListener("pointercancel", end(false), { signal: drag.signal });
+  track.addEventListener("lostpointercapture", end(false), { signal: drag.signal });
 });
 // Held or repeated keys move the line at once and send one seek when the keys rest, so Spotify
 // gets one request instead of a burst, and a late read can't pull the line back mid-way.
@@ -2837,6 +2930,7 @@ document.addEventListener("keydown", (event) => {
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
   if (event.key === "Escape" && state.streaming) { send({ type: "cancel" }); return; }
+  if (event.key === "Escape" && state.face === "conversation" && !state.taste && paragraphCopy()) { markParagraph(null); return; }
   if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste) { closePlaylist(); return; }
   if (event.key === "Escape" && state.taste) { closeTaste(); return; }
   if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) input.focus();
@@ -2946,7 +3040,12 @@ function receive({ data }) {
     if (state.turns.some((turn) => turn.records?.length)) renderSoon();
   }
   if (data.type === "library-map") { state.map = data; face.render(); }
-    if (data.type === "library-room") { if (state.room !== undefined) state.roomFrom = { room: state.room, at: performance.now() }; state.room = data.room; face.render(); }
+  if (data.type === "library-room") {
+    const changed = state.room !== undefined && JSON.stringify(state.room) !== JSON.stringify(data.room);
+    if (changed) state.roomFrom = { room: state.room, at: performance.now() };
+    state.room = data.room;
+    if (changed) face.showRoom(); else face.render();
+  }
   // The matched albums belong to the answer. Bring the wall forward only if the listener
   // is still where they asked. The reply can always bring those records back by hand.
   if (data.type === "library-point" && onScreen(data)) {

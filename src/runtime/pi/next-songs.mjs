@@ -2,6 +2,7 @@
 // model once, with no tools and a small token budget. The window offers them; the listener adds one with a click.
 // The host finds each on the listener's service and drops any it can't play or the listener avoids.
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { moondogUsage } from "./moondog-model.mjs";
 
 const SYSTEM_PROMPT = [
   "You are Moondog, a late-night radio host for one listener. The songs queued are running out, and you pick what could come next.",
@@ -43,7 +44,7 @@ export function parseNextSongs(text) {
  * playing and the songs queued after it ({ title, artists }), the picks offered before for this listening, the
  * listener's profile in brief, their temporary directions and the listener's clock.
  */
-export async function chooseNextSongs({ models, model, context = {}, signal, maxTokens = 400 }) {
+export async function chooseNextSongs({ models, model, context = {}, signal, maxTokens = 400, toolTrace }) {
   if (typeof models?.completeSimple !== "function" || !model) return [];
   const lightest = clampThinkingLevel(model, "off");
   const list = (tracks, limit) => (Array.isArray(tracks) ? tracks : []).slice(0, limit).map(song).join("\n");
@@ -53,10 +54,10 @@ export async function chooseNextSongs({ models, model, context = {}, signal, max
       role: "user",
       content: [
         "Pick what could come next.",
+        context.profile ? `<listener_profile>${excerpt(context.profile, 3000)}</listener_profile>` : null,
         context.playing ? `<playing>${song(context.playing)}</playing>` : null,
         context.next?.length ? `<queued_after_it>\n${list(context.next, 10)}\n</queued_after_it>` : null,
         context.offered?.length ? `<offered_before>\n${list(context.offered, 20)}\n</offered_before>` : null,
-        context.profile ? `<listener_profile>${excerpt(context.profile, 3000)}</listener_profile>` : null,
         context.directions ? `<this_listening>${JSON.stringify(context.directions).replaceAll("<", "\\u003c")}</this_listening>` : null,
         clock(context.moment) ? `<listener_clock>${clock(context.moment)}</listener_clock>` : null,
       ].filter(Boolean).join("\n"),
@@ -66,6 +67,7 @@ export async function chooseNextSongs({ models, model, context = {}, signal, max
     maxTokens,
     maxRetries: 0,
     signal,
+    ...moondogUsage(model, toolTrace, "up_next"),
     ...(lightest !== "off" ? { reasoning: lightest } : {}),
   });
   if (!message || message.stopReason === "error" || message.stopReason === "aborted") return [];

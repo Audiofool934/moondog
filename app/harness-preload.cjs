@@ -785,13 +785,13 @@ const STATES = {
     }, 400));
     return { wait: 1200 };
   },
-  // A new playlist being named on its tile, and a sleeve under the pointer with its play button.
+  // A new playlist being named on its tile, and a sleeve lifted under the pointer.
   "library-face-new"() {
     STATES.reply();
     setTimeout(() => { const input = document.querySelector("[data-input]"); input.focus(); input.value = "/playlist"; input.dispatchEvent(new Event("input", { bubbles: true }));
       setTimeout(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), 150); }, 200);
   },
-  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .map", at: [0.3, 0.45], hoverAfter: 900 }; },
+  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .counter-jacket[data-offset='-1']", at: [0.1, 0.45], hoverAfter: 900 }; },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {

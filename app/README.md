@@ -87,7 +87,14 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - In a long conversation, a mark for each request sits at the right edge: hover one to read it, click to go back to it.
   The view rests at home while the conversation changes: a message you send, or a conversation you open, shows from its message, and a reply longer than the window grows below for you to scroll, with the round button showing.
   Scrolling to the end, or the round button, rests the view at the end instead, where a reply still being written stays in view. Only a hand on the scroll (the wheel, keys, the scrollbar) lets go, so the window never pulls the view back from under it. Page Up and Page Down scroll from the composer.
-  Under each message, while the pointer is on it, Copy copies its words.
+  Point at a message to see Copy.
+  The controls move above a reply if the composer would hide them.
+  Point at a paragraph in a finished reply to see a dotted line in the margin.
+  Click to mark the paragraph and show Copy paragraph.
+  This copies the displayed words, while Copy on the whole reply keeps its Markdown.
+  From the reply's Copy button, Up reaches the last paragraph.
+  Up and Down move between paragraphs.
+  Click the marked paragraph again, click empty space in the conversation or press Esc to clear the mark.
   Your own saved messages also have Edit, as `/rewind` in the terminal: the message opens in its own place, Enter sends the new words there and the replies after it go, and Esc leaves it as it was.
   Moondog's saved replies also have Branch, as `/branch`: a new conversation goes on from that reply, and the original stays among the conversations.
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
@@ -103,7 +110,12 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Paste or drop up to four PNG, JPEG, WebP or GIF images, and they wait above the composer and go with the next message.
   A vision model chosen in Settings describes them for the chat model; otherwise a chat model that can see gets them as they are; otherwise the message comes back with what to change.
   The conversation keeps only text: the description, or a short stand-in for the image.
-- What is playing on the right: a large cover that tints the panel with its own colours, the song, a progress line you can drag to move in the song (or focus it and use the arrow keys, five seconds a press, fifteen with Shift), previous, play or pause, and next.
+- On the right, the player shows the cover, song, progress line and playback controls.
+  Point at the progress line to preview a time.
+  Drag and release to move there.
+  With the line focused, the arrow keys move five seconds at a time, or fifteen with Shift.
+  In Up next, click the play mark on a queued song, double-click its row or press Return to play it.
+  A plus on a suggested song adds it to the queue.
   Where the music plays, under it, opens Spotify's devices and the choice among the services that can play now; while Apple Music plays, it reads Apple Music.
   A control Spotify won't take right now, such as skipping on a free account, is dimmed.
   Music you play yourself in the Music app on this Mac shows here too, with the next songs of its playlist, and the buttons act on it there.
@@ -162,16 +174,24 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
-  The library face is a listening room: two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
-  Use the wheel or pinch to zoom, drag to move, and click a record to open it.
+  The library opens on **All records**.
+  Click a sleeve to bring it forward, or use the wheel, drag across the covers or move the slider below them.
+  Click the front sleeve or its title to open it, or press its play button to start listening.
+  The note shows the track count, the current album or a pick from Moondog.
+  Press Down from the empty search field to focus the records, Left or Right to browse and Enter to open a record.
+  Click a paper divider to browse one group and click it again to return to all records.
+  The **All records** menu also lists the groups, your playlists and the **Listening room**.
+  Moondog remembers which of the two views you used last.
+  In the listening room, two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
+  Use the wheel or pinch there to zoom, drag to move, and click a record to open it.
   With the wall in focus, use the arrow keys to browse, Enter to open, + or - to zoom and 0 to return to the opening view.
   Ask in the box below to change the room ("make it warmer", "let's sit in the den"), and Moondog designs it, keeps several rooms and moves between them.
-  Ask “Which records in my library would fit a late train home?” and Moondog can light up the albums it picks.
-  Their covers, titles and artists appear below the wall and stay with the reply while the window is open.
+  Ask “Which records in my library would fit a late train home?” and Moondog can bring the albums it picks to the front.
+  Their covers, titles and artists appear above the message box and stay with the reply while the window is open.
   Click a title to open the album, or use the play button on the cover to hear the songs you saved from it.
   From the empty search field, press Down to reach the picks, Left or Right to browse, and Enter to open one.
-  Press Escape in the row or click the bare room to dismiss the highlights.
-  Use the Library button beside the albums in the conversation to see them on the wall again.
+  Press Escape in the row or click the empty space beside the sleeves to return to your place.
+  Use the Library button beside the albums in the conversation to see the picks again.
   A folder is a stack of sleeves with the covers it holds on top; it steps in and shows only what it holds, with a back arrow to where it sits.
   A sleeve under the pointer shows a play button; a right-click or the menu key plays or shuffles it, and renames, moves, exports or deletes a playlist or a folder of your own, the name typed on the sleeve.
   The `+` beside the search field makes a playlist or a folder there, or reads a playlist link; `/playlist` names a new playlist on the face.
@@ -229,7 +249,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The core (`src/integrations/netease/ncm-cli-player.mjs`) keeps the queue and plays one song at a time with ncm-cli, so the terminal and the window play the same way.
   Many songs, above all originals outside mainland China, are marked not playable, most often for copyright; Moondog never sends those and says so instead.
   Each search sends NetEase a short summary of the request, which Settings › Playback says.
-- No accent color. Cover art brings the color: the song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds; its cover glows from the player's corner across to the far edge.
+- No accent color.
+  The song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds.
+  In the Library the color comes from the sleeves, paper dividers and stamp.
   The window is one pane: no panel has a ground of its own, and the composer and your words sit on the light as a thin film, not as cards.
   Icon buttons name themselves, with their keys, after 650 ms of hovering, in a quiet tooltip matched to the light or dark theme.
   Moving to another button waits again; the record, expand, restore and pin controls keep accessible names without explanatory tooltips.

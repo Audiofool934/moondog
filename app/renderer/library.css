@@ -36,8 +36,9 @@
 .shelf-play .icon:not(.disc-glyph) { width: 16px; height: 16px; }
 .shelf-tracks { list-style: none; margin-block: 0; padding: 0; display: grid; gap: 1px; min-height: 40px; }
 .shelf-row { position: relative; display: flex; align-items: center; border-radius: var(--r-2); outline: 0; transition: background-color var(--quick) var(--soft); }
-.shelf-row:hover { background: var(--hover); transition: none; }
+.shelf-row:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .shelf-row.selected { background: var(--current); }
+.shelf-row:has(.shelf-open:active) { background: var(--press); }
 .shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: 22px 36px minmax(0, 1fr); align-items: center; gap: 12px;
   padding: 6px 38px 6px 6px; text-align: start; border-radius: var(--r-2); }
 /* The row's lead: its number, a play mark under the pointer, and three dots for the song the player holds. */
@@ -55,10 +56,10 @@
 .shelf-row.sounding .shelf-bars i:nth-child(2) { animation-duration: 700ms; animation-delay: -300ms; }
 .shelf-row.sounding .shelf-bars i:nth-child(3) { animation-duration: 1100ms; animation-delay: -500ms; }
 @keyframes bars { from { transform: scale(0.6); } to { transform: scale(1.3); } }
-.shelf-row:not(.gone) .shelf-index:hover > * { visibility: hidden; }
-.shelf-row:not(.gone) .shelf-index:hover .shelf-go { visibility: visible; }
-.face-songs .shelf-row:not(.gone):hover .shelf-go { visibility: visible; }
-.face-songs .shelf-row:hover .shelf-bars { visibility: hidden; }
+.shelf-row:not(.gone) .shelf-index { cursor: pointer; }
+.shelf-row:not(.gone) .shelf-open:is(:hover, :focus-visible) .shelf-index > * { visibility: hidden; }
+.shelf-row:not(.gone) .shelf-open:is(:hover, :focus-visible) .shelf-go { visibility: visible; }
+.shelf-row:not(.gone) .shelf-index:hover .shelf-go { fill: currentColor; }
 .shelf-album { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--t-small); color: var(--text-3); }
 @container (min-width: 700px) {
   .shelf-open { grid-template-columns: 22px 36px minmax(0, 1.1fr) minmax(0, 1fr); }
@@ -74,8 +75,8 @@
 .shelf-words span { font-size: var(--t-small); color: var(--text-3); }
 .shelf-row .more { position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 22px; height: 22px; display: grid; place-items: center;
   border-radius: var(--r-1); color: var(--mark); opacity: 0; }
-.shelf-row:hover .more, .shelf-row.selected .more, .shelf-row .more:focus-visible { opacity: 1; }
-.shelf-row .more:hover { background: var(--press); color: var(--text); }
+.shelf-row:is(:hover, .selected, :has(:focus-visible)) .more { opacity: 1; }
+.shelf-row .more:hover { background: var(--surface); box-shadow: var(--edge); color: var(--text); }
 /* A made track whose audio a stream already let go keeps its place and receipt: its name steps back and its sleeve is
    printed thin. */
 .shelf-row.gone .shelf-words strong { color: var(--text-3); }
@@ -98,7 +99,7 @@
 .face-top { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 26px; }
 .face-find { position: relative; display: flex; align-items: center; flex: 0 1 340px; min-width: 0; }
 .face-search-mark { position: absolute; z-index: 1; left: 12px; width: 14px; height: 14px; color: var(--text-3); pointer-events: none; transition: color var(--quick) var(--soft); }
-.face-find:focus-within .face-search-mark { color: var(--text-2); }
+.face-find:is(:hover, :focus-within) .face-search-mark { color: var(--text-2); }
 .face-search { width: 100%; height: 34px; padding: 0 14px 0 34px; border: 0; outline: 0; border-radius: 17px; font: inherit; font-size: var(--t-ui);
   color: var(--text); background: var(--surface); box-shadow: var(--edge); transition: box-shadow var(--quick) var(--soft); }
 .face-search::placeholder { color: var(--text-3); }
@@ -176,18 +177,20 @@
 .map.aim { cursor: pointer; }
 .map.dragging { cursor: grabbing; }
 .map-cells { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.map-tag { position: absolute; z-index: 3; margin: 0; translate: -50% 0; display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; border-radius: var(--r-2); white-space: nowrap; pointer-events: none;
+.map-tag { position: absolute; z-index: 3; margin: 0; translate: -50% 0; display: flex; align-items: center; gap: 10px; max-width: min(280px, calc(100% - 20px)); padding: 6px 10px 6px 6px; border-radius: var(--r-2); white-space: nowrap; pointer-events: none;
   background: var(--raised); box-shadow: var(--edge); }
 .map-tag .tile-art { width: 44px; flex: none; border-radius: var(--r-sleeve); }
 .map-tag .tile-art img { animation: none; }
-.map-tag-words { display: grid; padding-left: 4px; }
+.map-tag-words { display: grid; min-width: 0; padding-left: 4px; }
+.map-tag-words > * { overflow: hidden; text-overflow: ellipsis; }
 .map-tag strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
 .map-tag span span { font-size: var(--t-small); color: var(--text-3); }
 /* Songs a search found carry no number: the play mark and the dots sit on the sleeve instead, on a veil of the ground. */
 .face-songs { max-width: none; margin-inline: -6px; }
 .face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1fr); }
 .face-songs .shelf-index { position: absolute; left: 6px; top: 6px; z-index: 1; width: 36px; height: 36px; place-items: center; border-radius: var(--r-sleeve); }
-.face-songs .shelf-row:not(.gone):hover .shelf-index, .face-songs .shelf-row.current .shelf-index { background: color-mix(in srgb, var(--canvas) 72%, transparent); }
+.face-songs .shelf-row:not(.gone) .shelf-open:is(:hover, :focus-visible) .shelf-index,
+.face-songs .shelf-row.current .shelf-index { background: color-mix(in srgb, var(--canvas) 72%, transparent); }
 .face-songs .shelf-go { color: var(--text); }
 .face-songs .shelf-bars i { background: var(--text); }
 @container (min-width: 700px) { .face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1.1fr) minmax(0, 1fr); } }

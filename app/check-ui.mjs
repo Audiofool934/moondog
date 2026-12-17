@@ -15,6 +15,18 @@ if (harness.state === "player") {
   };
   const waitForPicks = () => waitUntil(() => picks().length === 2, "The player did not show the current picks");
   await waitForPicks();
+  const track = $("track");
+  await waitUntil(() => track.getBoundingClientRect().width > 0, "Missing progress line");
+  const box = track.getBoundingClientRect();
+  const sent = harness.sent.length;
+  const before = track.style.getPropertyValue("--f");
+  track.dispatchEvent(new PointerEvent("pointermove", { clientX: box.left + box.width / 2 }));
+  assert(track.dataset.time === "2:48" && before === track.style.getPropertyValue("--f"), "Preview the midpoint of Blue in Green without moving the song");
+  track.dispatchEvent(new PointerEvent("pointerleave"));
+  await wait(50);
+  assert(!track.dataset.time && !harness.sent.slice(sent).some((m) => m.action === "seek"), "Leaving clears the time without seeking");
+  assert($("queue").querySelector("[data-at] .queue-action use").getAttribute("href") === "#i-play" &&
+    picks()[0].querySelector(".queue-action use").getAttribute("href") === "#i-plus", "Queue rows distinguish playing from adding");
   const [first] = requests();
   const turn = { type: "turn", id: "reaction", session: first.session };
   harness.send({ ...turn, state: "start", text: "Less busy tonight" });
@@ -34,7 +46,12 @@ if (harness.state === "player") {
   const third = requests().at(-1);
   assert(third.session === "s2" && !third.offered.length && !picks().length, "Picks crossed conversations");
   await waitForPicks();
-  return { requests: requests().length, picks: picks().length };
+  const queued = $("queue").querySelector("[data-at] .queue-action");
+  queued.click();
+  await waitUntil(() => harness.sent.some((m) => m.action === "jump"), "The play mark did not send a jump");
+  const jumps = harness.sent.filter((m) => m.action === "jump");
+  assert(jumps.length === 1 && jumps[0].ahead === 1, "The play mark jumps to its song in one click");
+  return { requests: requests().length, jumps: jumps.length };
 }
 if (["preview", "whole", "netease"].includes(harness.state)) {
   const stop = $("stop-previews");

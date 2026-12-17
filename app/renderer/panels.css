@@ -45,13 +45,13 @@
 .sessions > h2:first-child, .sessions > .loose:first-child > h2:first-child { margin-top: 2px; }
 .row { position: relative; display: flex; align-items: center; height: var(--row); border-radius: var(--r-2); margin-bottom: 1px;
   transition: background-color var(--quick) var(--soft); }
-.row:hover { background: var(--hover); transition: none; }
+.row:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .row[aria-current="true"] { background: var(--current); }
 .row .open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px; text-align: start;
   font-size: var(--t-ui); color: var(--text-2); }
 /* The ⋯ button floats over the end of the title, which fades under it, so a title uses the whole row. */
 .row:hover .name, .row:focus-within .name, .row.answering .name { -webkit-mask-image: linear-gradient(to left, transparent 30px, #000 46px); }
-.row:hover .open, .row[aria-current="true"] .open { color: var(--text); }
+.row:hover .open, .row .open:focus-visible, .row[aria-current="true"] .open { color: var(--text); }
 .row .name { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rolling { text-overflow: clip !important; }
 /* A branch's number stays in sight: the title shortens before it, and the number steps clear of the ⋯ button
@@ -66,21 +66,23 @@
 .row .running { position: absolute; right: 13px; top: 12px; width: 6px; height: 6px; border-radius: 50%; background: var(--text); animation: breathe 1.6s ease-in-out infinite; }
 /* The open conversation already shows the working mark, so its dot is still: one thing moves at a time. */
 .row[aria-current="true"] .running { animation: none; }
-.row:hover .running { visibility: hidden; }
+.row:is(:hover, :focus-within) .running { visibility: hidden; }
 @keyframes breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
 .row .more, .folder-head .more { width: 22px; height: 22px; margin-inline-end: 4px; border-radius: var(--r-1); display: grid; place-items: center;
   color: var(--mark); opacity: 0; flex: none; }
 .row .more { position: absolute; right: 0; top: 4px; }
-.row:hover .more, .folder-head:hover .more, .more:focus-visible { opacity: 1; }
+:is(.row, .folder-head):is(:hover, :focus-within) .more { opacity: 1; }
 /* The row under it is already a tone, and no tone lies on a tone: the button is paper with a hairline. */
-.row .more:hover, .folder-head .more:hover { background: var(--surface); box-shadow: var(--edge); color: var(--text); }
+:is(.row, .folder-head) .more:is(:hover, :focus-visible) { background: var(--surface); box-shadow: var(--edge); color: var(--text); }
+:is(.row, .folder-head, .shelf-row) .more:active { background: var(--surface); box-shadow: var(--edge-strong); }
 .rename { width: 100%; height: var(--row); margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: var(--r-2); outline: 0;
   font-size: var(--t-ui); color: var(--text); background: var(--surface); box-shadow: var(--edge-strong); }
 .folder { margin-top: 18px; }
 .folder + .folder { margin-top: 2px; }
 .sessions > .folder:first-child { margin-top: 0; }
 .folder-head { display: flex; align-items: center; border-radius: var(--r-2); transition: background-color var(--quick) var(--soft); }
-.folder-head:hover { background: var(--hover); transition: none; }
+.folder-head:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
+.row:has(.open:active), .folder-head:has(.folder-toggle:active) { background: var(--press); transition: none; }
 .folder-toggle { flex: 1; min-width: 0; height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; text-align: start;
   font-size: var(--t-ui); color: var(--text-2); }
 .folder-toggle:hover { color: var(--text); }
@@ -168,7 +170,8 @@
 .taste-filter[aria-pressed="true"] .taste-count { color: var(--text-2); }
 .taste-list { list-style: none; margin: 0 0 0 -8px; padding: 0; display: grid; gap: 1px; }
 .taste-row { border-radius: var(--r-2); transition: background-color var(--quick) var(--soft); }
-.taste-row:hover, .taste-row.open { background: var(--hover); transition: none; }
+.taste-row:is(:hover, :has(:focus-visible), .open) { background: var(--hover); transition: none; }
+.taste-row:has(.taste-open:active) { background: var(--press); }
 .taste-open { width: 100%; min-height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 12px; border-radius: var(--r-2); text-align: start; }
 .taste-words { flex: 1; min-width: 0; display: grid; }
 .taste-words strong, .taste-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -307,7 +310,15 @@
 
 /* The progress is a thin line you can take hold of; it thickens under the pointer and a click seeks. */
 .progress { margin-top: 14px; }
-.track { --f: 0; position: relative; height: 16px; display: flex; align-items: center; touch-action: none; contain: strict; }
+.progress .track { --f: 0; position: relative; height: 16px; display: flex; align-items: center; touch-action: none; contain: size layout style; }
+.track.seekable { cursor: pointer; }
+.track.dragging { cursor: ew-resize; }
+.track.seekable[data-time]:is(:hover, .dragging)::after {
+  content: attr(data-time); position: absolute; bottom: 100%; left: clamp(24px, var(--preview-x), 100% - 24px);
+  translate: -50% 0; pointer-events: none; min-width: 40px; padding: 2px 6px; text-align: center;
+  font-size: var(--t-small); font-variant-numeric: tabular-nums; color: var(--text);
+  border-radius: var(--r-1); background: var(--raised); box-shadow: var(--edge);
+}
 /* What is still to play is a row of dots; what has played is a solid line over them. */
 .track::before { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 0; background: var(--groove); }
 /* The line is the ink mixed into the ground, not laid over it, so no dot shows through what has played. */
@@ -334,22 +345,32 @@
 
 .where { display: flex; align-items: center; gap: 2px; margin: 14px -8px 0; min-width: 0; }
 .device { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); color: var(--text-2); }
-.device:hover { background: var(--hover); color: var(--text); }
+.device:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
 .device .icon { width: 14px; height: 14px; }
 .device span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .where .repeat, .where .external { width: 26px; height: 26px; display: grid; place-items: center; flex: none; border-radius: var(--r-2); color: var(--mark); }
 .where { justify-content: flex-end; }
 .where .device { margin-inline-end: auto; }
-.where .external:hover { background: var(--hover); color: var(--text); }
+.where .external:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.where .device:enabled:active, .where .external:active { background: var(--press); }
 .where .repeat .icon, .where .external .icon { width: 14px; height: 14px; }
 .connect { margin-top: 16px; width: 100%; justify-content: center; height: 32px; }
 
 .next { margin-top: 30px; }
 .next h3 { margin: 0 0 8px; font-size: var(--t-caption); font-weight: 600; color: var(--text-3); letter-spacing: 0.01em; }
 .next ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.next li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 11px; align-items: center; padding: 4px 6px; margin-inline: -6px; border-radius: var(--r-2); }
-/* A song in Up next plays on a double-click or Return; the row it rests on shows quietly, as the sidebar's rows do. */
-.next li[data-at]:hover, .next li[data-at]:focus-visible { background: var(--hover); outline: none; }
+.next li { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 11px; align-items: center; padding: 4px 6px; margin-inline: -6px; border-radius: var(--r-2); }
+/* One click on the play mark, a double-click on the row or Return plays a queued song.
+   A host pick instead shows a plus and joins the queue on a click anywhere in the row. */
+.next li:is([data-at], .proposal):is(:hover, :focus-visible) { background: var(--hover); }
+.next li:is([data-at], .proposal):active { background: var(--press); }
+.next .queue-action {
+  display: none; place-items: center; position: absolute; left: 11px; width: 24px; height: 24px; padding: 4px; border-radius: 50%;
+  color: var(--text); background: var(--raised); box-shadow: var(--edge);
+}
+.next .can-jump li[data-at]:is(:hover, :focus-visible) .queue-action, .next li.proposal:is(:hover, :focus-visible) .queue-action { display: grid; }
+.next button.queue-action:hover { box-shadow: var(--edge-strong); cursor: pointer; }
+.next button.queue-action:active { color: var(--on-solid); background: var(--solid); }
 .next img, .next .thumb { width: 34px; height: 34px; border-radius: var(--r-sleeve); object-fit: cover; background: var(--hover); box-shadow: var(--edge); }
 /* A blank sleeve is not the scrollbar's thumb, whose rule shares its name. */
 .next .thumb { margin: 0; transition: none; }
@@ -360,7 +381,6 @@
 .next li.proposal strong { color: var(--text-2); }
 .next li.proposal span { color: var(--text-3); }
 .next li.proposal img, .next li.proposal .thumb { opacity: 0.5; filter: grayscale(0.6); box-shadow: none; }
-.next li.proposal:hover, .next li.proposal:focus-visible { background: var(--hover); outline: none; }
 .next li.proposal:is(:hover, :focus-visible) strong { color: var(--text); }
 .next li.proposal:is(:hover, :focus-visible) :is(img, .thumb) { opacity: 1; filter: none; }
 /* The record On Air is cutting: a blank sleeve in the second tone and its words, quieter than a record that exists. */

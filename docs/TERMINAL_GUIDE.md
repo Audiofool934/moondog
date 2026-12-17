@@ -955,9 +955,30 @@ A model without credentials stays offline and shows the matching authentication 
 `/effort` chooses how hard the model thinks, for example `/effort high`.
 Every model that thinks is offered the same levels: `off`, `low`, `medium`, `high`, `xhigh` and `max`.
 A level the model lacks reaches it as the nearest lighter level it has, never a heavier one and never no thinking; with nothing lighter, Moondog uses the lightest level it has.
-`/effort default` removes the setting. Thinking is then off where the model allows it; Claude 5.5 models use `high`.
+`/effort default` removes the setting.
+The built-in Moondog model defaults to `low` and also supports `high` and `max`.
+Up next and short names always use its lightest setting.
+Claude 5.5 models use `high` by default.
+Thinking is off by default where the model allows it.
 The effort applies to conversation and profile builds, is saved with the model, and carries over when you switch models with `/model`.
 `MOONDOG_EFFORT` sets it together with `MOONDOG_PROVIDER` and `MOONDOG_MODEL`.
+
+For the built-in model, the local daily trace under `traces/` in the state directory includes usage events for chat and Up next.
+Filter the JSON lines for `source` equal to `moondog` and group by `task` (`chat` or `up_next`).
+These rows contain timing and token counts.
+Other rows can contain private tool calls, so keep the file local.
+Set `MOONDOG_TRACE=off` to disable the trace.
+
+- `cachedTokens` counts reused input within `promptTokens`.
+  Divide their sums over rows reporting both to measure the share of input tokens served from cache.
+  Zero means a reported miss and `null` means the count was unavailable.
+  Requests without a usage event do not contribute a row.
+- `reasoningTokens` is part of `completionTokens`.
+  The invite allowance still counts the full input and output.
+  Neither count gives the provider bill.
+- `firstTextMs`, `firstToolMs` and `elapsedMs` measure time from one model request to its first text, first tool call and usage event.
+  For a whole reply, these events can arrive together.
+  A listener request can involve several model calls and additional time for catalog searches.
 
 | Model family | Provider ID | Environment variable instead of a saved API key |
 | --- | --- | --- |
