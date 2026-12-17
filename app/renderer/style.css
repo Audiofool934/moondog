@@ -196,11 +196,10 @@
 .queued-remove:hover { background: var(--hover); color: var(--text); }
 .field { position: relative; max-width: var(--column); margin: 0 auto; display: flex; align-items: flex-end; gap: 4px; padding: 8px 8px 8px 16px;
   border-radius: var(--r-4); background: var(--surface); box-shadow: var(--edge); transition: box-shadow 160ms var(--soft); }
-/* The field is a sheet of paper laid on the window: under its lower edge the screen prints a thin lip. */
-.field::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;
-  background: var(--cast);
-  -webkit-mask-image: var(--cast-fade); mask-image: var(--cast-fade);
-  -webkit-mask-composite: source-in; mask-composite: intersect; }
+/* The cast follows the straight part of the field's lower edge and tapers toward both corners. */
+.field::after { content: ""; position: absolute; inset-inline: var(--r-4); top: 100%; height: calc(var(--ht-T) * 2.5); pointer-events: none;
+  background: var(--field-cast); background-size: var(--ht-size); background-repeat: repeat-x;
+  -webkit-mask-image: var(--field-fade); mask-image: var(--field-fade); }
 /* The library's + stands where the words begin, so the field's left edge gives it the room. */
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }

@@ -63,6 +63,12 @@
      host's ::after, just under the box, and the fade thins it downward and at both ends. */
   --cast: var(--dot-4) var(--ht-at-a) / var(--ht-size), var(--dot-4) var(--ht-at-b) / var(--ht-size);
   --cast-fade: linear-gradient(to bottom, #000, transparent), linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  /* Under the long composer edge the dots shrink one tone per row. The second pair
+     starts one tile lower so the four rows stay on the same 45 degree screen. */
+  --field-cast: var(--dot-4) var(--ht-at-a), var(--dot-3) var(--ht-at-b),
+    var(--dot-2) var(--ht-h) calc(var(--ht-h) + var(--ht-T)),
+    var(--dot-1) calc(var(--ht-h) + var(--ht-T) / 2) calc(var(--ht-h) + var(--ht-T) * 1.5);
+  --field-fade: radial-gradient(ellipse 50% 100% at top, #000 24%, rgb(0 0 0 / 0.84) 50%, transparent);
 
   /* A rule is one row, or one column, of the screen's dots. */
   --rule: radial-gradient(circle, rgb(var(--ink-rgb) / 0.38) calc(var(--ht-r2) - var(--ht-e)), transparent calc(var(--ht-r2) + var(--ht-e))) var(--ht-h) 50% / var(--ht-T) 100% repeat-x;
