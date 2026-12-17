@@ -791,7 +791,7 @@ const STATES = {
     setTimeout(() => { const input = document.querySelector("[data-input]"); input.focus(); input.value = "/playlist"; input.dispatchEvent(new Event("input", { bubbles: true }));
       setTimeout(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), 150); }, 200);
   },
-  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .counter-jacket[data-offset='-1']", at: [0.1, 0.45], hoverAfter: 900 }; },
+  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .shop-bin .shop-open", at: [0.1, 0.45], hoverAfter: 900 }; },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {

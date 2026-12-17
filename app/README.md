@@ -174,14 +174,21 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
 - The room has two faces, the conversation and your library.
   The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
-  The library opens on **All records**.
-  Click a sleeve to bring it forward, or use the wheel, drag across the covers or move the slider below them.
+  The Library opens with the records grouped into bins and a few albums on the ledge above them.
+  Hover or focus a sleeve to play it or pin an album to the ledge.
+  The window remembers up to three pins on this device.
+  The host's latest picks can fill the free spaces.
+  Scroll over a bin to turn its records, or scroll sideways to see the other bins.
+  Each bin keeps its place while the window is open.
+  Click a divider or a cover to browse the group at full size.
+  Use the wheel, drag across the covers or move the slider below them.
   Click the front sleeve or its title to open it, or press its play button to start listening.
-  The note shows the track count, the current album or a pick from Moondog.
-  Press Down from the empty search field to focus the records, Left or Right to browse and Enter to open a record.
-  Click a paper divider to browse one group and click it again to return to all records.
-  The **All records** menu also lists the groups, your playlists and the **Listening room**.
-  Moondog remembers which of the two views you used last.
+  Use the back arrow or press Escape in the group to return to the bins.
+  Press Down from the empty search field to focus the records.
+  Use Left and Right to move across the display and Up and Down to flip through one bin.
+  Inside a group, use Left and Right to browse and Enter to open a record.
+  The Library menu beside Search also lists **All records**, the groups, your playlists and the **Listening room**.
+  Moondog remembers whether you used the records or the listening room last.
   In the listening room, two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
   Use the wheel or pinch there to zoom, drag to move, and click a record to open it.
   With the wall in focus, use the arrow keys to browse, Enter to open, + or - to zoom and 0 to return to the opening view.

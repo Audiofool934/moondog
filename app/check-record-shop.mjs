@@ -1,0 +1,66 @@
+// MOONDOG_HARNESS_STATES=library-face MOONDOG_HARNESS_EVAL=check-record-shop.mjs npm run harness
+const { sent, send } = window.__harness;
+const find = (selector) => document.querySelector(selector);
+const all = (selector) => [...document.querySelectorAll(selector)];
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+async function waitFor(read, message) {
+  const end = performance.now() + 5000;
+  while (!read()) {
+    check(performance.now() < end, message);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+const label = (item) => item.getAttribute("aria-label");
+const onWall = () => all(".shop-feature .shop-open").map(label);
+const plays = () => sent.filter((data) => data.type === "library-play");
+const front = () => label(find('.counter-jacket[data-offset="0"]'));
+await waitFor(() => find(".shop-bin .shop-open img")?.complete && onWall().length === 3, "Missing covers");
+const bins = all(".shop-bin .shop-open");
+const [a, b] = bins;
+check(new Set(onWall()).size === 3 && bins.length > 4, "Expected distinct picks and more than one page");
+check(all(".shop-bin img").length <= 32, "Loaded the hidden stacks");
+const row = find(".shop-row");
+for (const text of all(".shop-tab span")) check(text.scrollHeight <= text.clientHeight, "Clipped divider label");
+const labelA = label(a), labelB = label(b);
+a.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }));
+const moved = label(a);
+check(labelA !== moved && label(b) === labelB, "Turning one stack moved another");
+a.focus();
+press("ArrowRight");
+check(document.activeElement === b, "Keyboard missed the next stack");
+press("ArrowDown");
+check(label(b) !== labelB && label(a) === moved, "Down missed the next sleeve");
+press("ArrowUp");
+check(label(b) === labelB, "Up did not restore the sleeve");
+const firstPin = find(".shop-bin .shop-pin");
+firstPin.click();
+check(onWall()[0] === moved && firstPin.getAttribute("aria-pressed") === "true", "Pinned the wrong sleeve");
+find(".shop-feature .shop-open").click();
+check(front() === moved && !find(".counter-back").hidden, "A wall record opened the wrong stack");
+press("ArrowRight");
+const turned = front();
+press("Escape");
+check(find(".record-shop").offsetWidth && label(a) === turned && label(b) === labelB, "Back lost the independent places");
+check(onWall()[0] === moved, "Turning the stack displaced a pin");
+find(".shop-feature .shop-pin").click();
+check(firstPin.getAttribute("aria-pressed") === "false" && JSON.parse(localStorage.getItem("moondog.library.pins")).length === 0, "The pin remained");
+find(".shop-next").click();
+await waitFor(() => row.scrollLeft > 1 && !find(".shop-prev").disabled, "Last stacks unreachable");
+await waitFor(() => row.scrollLeft > row.clientWidth * 0.8, "Paging stalled");
+bins.at(-1).focus();
+await waitFor(() => bins.at(-1).querySelector(".counter-cover > *"), "The last bin never loaded");
+bins.at(-1).click();
+check(front() === label(bins.at(-1)), "The last stack opened the wrong record");
+find(".counter-back").click();
+check(!plays().length, "Browsing started playback");
+find(".shop-prev").click();
+a.focus();
+await waitFor(() => row.scrollLeft < 1, "The first stack was lost");
+check(label(a) === turned, "Paging reset a stack");
+find(".shop-bin .shop-play").click();
+await waitFor(() => plays().length, "The bin did not play");
+check(plays().length === 1 && plays()[0].playlistId.startsWith("album:"), "Play sent the wrong collection");
+send({ type: "library-collection", albums: [], artists: [], songs: 0, made: { count: 0 } });
+await waitFor(() => find(".shop-wall").hidden && all(".shop-bin").length === 1, "Removed albums stayed on the wall");
+return { bins: bins.length, pinned: moved, turned, played: plays()[0].playlistId };

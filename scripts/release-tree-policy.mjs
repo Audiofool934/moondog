@@ -156,10 +156,13 @@ const forbiddenBasenames = new Set([
 // The desktop players share the recording selection for Keep.
 // Learned practices add their guide beside the listening-room stack.
 // The Library's listening room adds its scene rules, and the music map its two modules.
-// The record counter uses two source files and four small paper textures.
+// The record counter and shop share four paper textures. Include the desktop interaction check.
 const counterFiles = [
   "app/renderer/counter.mjs",
   "app/renderer/counter.css",
+  "app/renderer/record-shop.mjs",
+  "app/renderer/record-shop.css",
+  "app/check-record-shop.mjs",
   "app/renderer/divider.webp",
   "app/renderer/note.webp",
   "app/renderer/paper.webp",

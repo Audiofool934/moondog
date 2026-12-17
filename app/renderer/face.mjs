@@ -1564,7 +1564,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     store.set("moondog.library.view", room ? "room" : "records");
     render(); onLocationChange();
   };
-  const counter = recordCounter({ state, t, search, play: actions.play, onRelease, switchView,
+  const counter = recordCounter({ state, t, store, search, play: actions.play, onRelease, switchView,
     onMenu: ({ key, chip }, event) => {
       if (key.startsWith("f:")) return folderOptions(actions.folderOf(key.slice(2)), event);
       if (key.startsWith("p:")) return playlistOptions(library().playlists.find((item) => item.id === chip.opens), event);

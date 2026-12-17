@@ -1,7 +1,7 @@
-// A second view of the same records as the listening room. Only the nine visible
-// jackets own images. Turning a page keeps the common ones on the counter.
-import { make, name, icon } from "./ui.mjs";
-import { drawCover, menuKey, reconcile } from "./library-parts.mjs";
+// The shop, an open bin and the listening room share one collection.
+import { printSleeve, recordLabel as label, recordShop } from "./record-shop.mjs";
+import { make, name, icon, setIcon } from "./ui.mjs";
+import { menuKey, reconcile } from "./library-parts.mjs";
 
 const wrap = (n, length) => (n % length + length) % length;
 const button = (style, glyph) => {
@@ -11,14 +11,15 @@ const button = (style, glyph) => {
   return node;
 };
 
-export function recordCounter({ state, t, play, search, onRelease, onMenu, switchView }) {
+export function recordCounter({ state, t, store, play, search, onRelease, onMenu, switchView }) {
   const picker = make("div", "counter-picker");
   const select = make("select", "counter-menu");
   const heading = make("span", "counter-heading");
   const count = make("span", "counter-count");
   const menu = make("label", "counter-choice");
   menu.append(heading, icon("chevron"), select);
-  picker.append(menu, count);
+  const back = button("counter-back", "chevron");
+  picker.append(back, menu, count);
   const stage = make("section", "counter");
   stage.tabIndex = -1;
   const fan = make("div", "counter-fan");
@@ -34,13 +35,17 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
   caption.append(title, credit);
   details.append(prev, now, caption, next);
   const ruler = make("div", "counter-ruler");
-  const steps = make("div", "counter-steps");
   const range = make("input");
   range.type = "range"; range.min = "0"; range.step = "1";
-  ruler.append(steps, range);
+  ruler.append(range);
   fan.append(tabs, jackets);
-  stage.append(fan, details, ruler);
+  const shop = recordShop({ store, t, play, search, onMenu, inspect(record) {
+    changeGroup(record.group, record.key);
+    stage.focus({ preventScroll: true });
+  } });
+  stage.append(shop.node, fan, details, ruler);
 
+  let bins = new Map();
   let all = []; let groups = []; let records = []; let at = 0; let filter = "";
   let picks = null; let beforePicks = null; let isRoom = false; let menuSign = "";
   let loaded = false;
@@ -50,17 +55,24 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     const index = records.findIndex((record) => record.key === key);
     at = Math.max(0, index);
   };
-  const label = (record) => [record.chip.title, record.chip.sub].filter(Boolean).join(", ");
   const open = () => selected()?.chip.open();
-  const changeGroup = (id, keep = selected()?.key) => {
-    filter = groups.some((group) => group.id === id) ? id : "";
-    records = filter ? all.filter((item) => item.group === filter) : all;
+  const changeGroup = (id, keep = selected()?.key, returning = false) => {
+    filter = id === "all" || groups.some((group) => group.id === id) ? id : "";
+    records = bins.get(filter) ?? all;
     choose(keep);
-    draw();
+    draw(returning ? selected() : null);
   };
+  back.onclick = () => { changeGroup("", selected()?.key, true); shop.focus(); };
   select.addEventListener("change", () => {
     const room = select.value === "room";
-    if (!room) changeGroup(select.value);
+    if (!room) {
+      // Changing the view keeps the host's selection. Only leaving the open
+      // records for the bins dismisses it.
+      const choice = select.value || (isRoom && state.pointed ? "all" : "");
+      const returning = !choice && !isRoom && !state.pointed;
+      if (!choice && state.pointed) onRelease();
+      changeGroup(choice, selected()?.key, returning);
+    }
     if (room !== isRoom) switchView(room);
   });
 
@@ -68,7 +80,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     const current = groups.findIndex((group) => group.id === selected()?.group);
     const index = Math.max(0, current);
     // A short row cannot cover the bottoms of the two outer dividers.
-    const wanted = records.length < 7 ? groups.slice(index, index + 1)
+    const wanted = filter !== "all" || records.length < 7 ? groups.slice(index, index + 1)
       : groups.length >= 3 ? [-1, 0, 1].map((d) => groups[wrap(index + d, groups.length)]) : groups;
     tabs.style.setProperty("--reach", Math.min(4, Math.floor((records.length - 1) / 2)));
     const existing = [...tabs.children];
@@ -80,7 +92,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
       tab.style.setProperty("--place", wanted.length === 2 ? (i ? 0.75 : -0.75) : i - (wanted.length - 1) / 2);
       tab.setAttribute("aria-current", String(group.id === selected()?.group));
       tab.setAttribute("aria-pressed", String(group.id === filter));
-      tab.onclick = () => changeGroup(filter === group.id ? "" : group.id);
+      tab.onclick = () => filter === group.id && !state.pointed ? back.click() : changeGroup(filter === group.id ? "all" : group.id);
       return tab;
     });
     reconcile(tabs, nodes);
@@ -88,11 +100,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
 
   const jacket = () => {
     const node = button("counter-jacket");
-    const sleeve = make("span", "counter-sleeve");
-    const cover = make("span", "counter-cover");
-    const blank = make("span", "counter-print");
-    const note = make("span", "counter-note");
-    sleeve.append(cover, blank, note);
+    const { sleeve, show } = printSleeve();
     node.append(sleeve);
     node.tabIndex = -1;
     node.onclick = () => {
@@ -101,16 +109,27 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
       else open();
     };
     jackets.append(node);
-    return { node, cover, blank, note, url: undefined };
+    return { node, show };
   };
-  const draw = () => {
+  const draw = (returned) => {
     const current = selected();
     stage.classList.toggle("vacant", !current);
     const active = groups.find((group) => group.id === filter);
-    heading.textContent = isRoom ? t()("listeningRoom") : active?.name ?? t()("allRecords");
+    const overview = !filter && !state.pointed;
+    heading.textContent = isRoom ? t()("listeningRoom") : overview ? t()("library") : active?.name ?? t()("allRecords");
+    picker.classList.toggle("overview", overview && !isRoom);
+    setIcon(menu, overview && !isRoom ? "library" : "chevron");
+    back.hidden = isRoom || overview || Boolean(state.pointed);
+    name(back, t()("back"));
     select.value = isRoom ? "room" : filter;
-    count.hidden = isRoom || Boolean(filter);
+    count.hidden = isRoom || filter !== "all";
     if (isRoom) return;
+    shop.node.hidden = !overview;
+    fan.hidden = details.hidden = ruler.hidden = overview;
+    if (overview) {
+      shop.update(groups, bins, returned, loaded);
+      return;
+    }
     showTabs();
     const seen = new Set();
     const left = Math.min(4, Math.floor((records.length - 1) / 2));
@@ -121,11 +140,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
       seen.add(key);
       if (!visible.has(key)) visible.set(key, jacket());
       const sleeve = visible.get(key);
-      const { node, cover, blank, note } = sleeve;
-      if (sleeve.url !== chip.cover) {
-        sleeve.url = chip.cover;
-        drawCover(cover, chip.cover, chip.saved ? "saved" : !chip.opens ? "folder" : "record", { now: true });
-      }
+      const { node } = sleeve;
       node.dataset.offset = offset;
       node.setAttribute("aria-label", label(record));
       node.setAttribute("aria-current", String(offset === 0));
@@ -134,14 +149,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
       node.style.setProperty("--direction", Math.sign(offset));
       node.style.setProperty("--tilt", [0, 1.4, -1.2, 0.8, -0.8][distance] * Math.sign(offset) + "deg");
       node.style.zIndex = 5 - distance;
-      blank.textContent = chip.title;
-      note.hidden = Boolean(offset);
-      if (!offset) {
-        const text = state.pointed?.ids.has(chip.id) ? t()("hostPick") : chip.here ? t()("nowPlaying")
-          : chip.line?.counted || chip.sub;
-        note.replaceChildren(make("span", "", text));
-        note.hidden = !note.textContent;
-      }
+      sleeve.show(record, offset ? "" : state.pointed?.ids.has(chip.id) ? t()("hostPick") : chip.here ? t()("nowPlaying") : "");
     }
     for (const [key, { node }] of visible) if (!seen.has(key)) { node.remove(); visible.delete(key); }
     if (!current) return;
@@ -154,8 +162,6 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     prev.disabled = next.disabled = range.disabled = records.length < 2;
     range.max = records.length - 1; range.value = at;
     range.setAttribute("aria-valuetext", label(current));
-    const ticks = Math.min(27, records.length);
-    if (ticks !== steps.childElementCount) steps.replaceChildren(...Array.from({ length: ticks }, () => make("i")));
     ruler.hidden = records.length < 2;
   };
   const turn = (by) => {
@@ -175,6 +181,15 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
   range.oninput = () => { at = range.valueAsNumber; draw(); };
   stage.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || !records.length) return;
+    if (!shop.node.hidden) {
+      if (event.target === stage && ["ArrowRight", "ArrowDown", "Enter"].includes(event.key)) {
+        event.preventDefault(); shop.focus();
+      } else if (event.target === stage && event.key === "ArrowUp") search.focus();
+      return;
+    }
+    if (event.key === "Escape" && !back.hidden) {
+      event.preventDefault(); event.stopPropagation(); back.click(); return;
+    }
     if (menuKey(event)) optionsFor(event);
     else if (event.key === "Escape" && release()) event.stopPropagation();
     else if (event.target === range) return;
@@ -225,7 +240,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     if (!id) return;
     const index = all.findIndex((record) => record.chip.id === id);
     if (index < 0) return;
-    filter = ""; records = all; at = index; draw();
+    filter = "all"; records = all; at = index; draw();
   };
   const restore = () => {
     if (beforePicks) changeGroup(beforePicks.filter, beforePicks.key);
@@ -236,7 +251,7 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     // On launch the playlists arrive ahead of the albums. Wait for both before keeping our place.
     const key = loaded ? selected()?.key : null;
     loaded = Boolean(state.collection);
-    const bins = new Map(names.map(({ id }) => [id, []]));
+    bins = new Map(names.map(({ id }) => [id, []]));
     let albums = 0;
     for (const { key: point, chips, group } of points) {
       if (!bins.has(group)) bins.set(group, []);
@@ -248,8 +263,8 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     count.textContent = albums === 1 ? t()("oneAlbum") : t()("albumCount", { count: albums });
     all = [...bins.values()].flat();
     groups = names.filter(({ id }) => bins.get(id).length).map((group) => group.name ? group : { ...group, name: t()("faceAlbums") });
-    if (!bins.get(filter)?.length) filter = "";
-    const options = [["", t()("allRecords")], ...groups.map((group) => [group.id, group.name]), ["room", t()("listeningRoom")]];
+    if (filter !== "all" && !bins.get(filter)?.length) filter = "";
+    const options = [["", t()("library")], ["all", t()("allRecords")], ...groups.map((group) => [group.id, group.name]), ["room", t()("listeningRoom")]];
     const nextMenu = JSON.stringify(options);
     if (menuSign !== nextMenu) {
       menuSign = nextMenu;
@@ -259,10 +274,11 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
     stage.setAttribute("aria-label", t()("library"));
     range.setAttribute("aria-label", t()("allRecords"));
     name(prev, t()("previous")); name(next, t()("next"));
-    records = filter ? bins.get(filter) : all;
+    records = bins.get(filter) ?? all;
     choose(records.some((record) => record.key === key) ? key : records.find((record) => record.chip.here)?.key);
     if (!isRoom && state.pointed && picks !== state.pointed) {
       picks = state.pointed;
+      shop.remember(picks.records);
       beforePicks ??= { filter, key: selected()?.key };
       highlight(picks.active || picks.records[0]);
     }

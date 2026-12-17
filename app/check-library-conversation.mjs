@@ -34,6 +34,8 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
   const choose = (value) => { menu.value = value; menu.dispatchEvent(new Event("change")); };
   const jacket = (step) => find(`.counter-jacket[data-offset="${step}"]`);
   const dial = find(".counter-ruler input");
+  await waitFor(() => find(".shop-bin .shop-open")?.offsetWidth, "The bins did not appear");
+  choose("all");
   await waitFor(() => jacket(4)?.offsetWidth && Number(dial.max) > 1000, "The collection did not reach the counter");
   const counter = find(".counter");
   const cover = () => jacket(0).getAttribute("aria-label");
@@ -56,7 +58,7 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
   const full = Number(dial.max);
   find(".counter-tab[aria-current=true]").click();
   check(menu.value && Number(dial.max) < full && cover() === first, "The selected divider lost its record");
-  choose("");
+  choose("all");
   check(Number(dial.max) === full && cover() === first, "All records did not keep the selected sleeve");
   choose("room");
   await waitFor(() => find(".map-cells")?.width > 300, "The record walls did not open");
@@ -75,7 +77,7 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
     check(tag.querySelector("strong").textContent === title && find(".map-said").textContent.includes(title), "Zoom lost the focused sleeve");
   }
   stage.blur();
-  choose("");
+  choose("all");
   check(counter.offsetWidth && cover() === first, "Returning from the room lost the selected record");
   find(".counter-fan").dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
   check(cover() === second, "The wheel missed the next sleeve");

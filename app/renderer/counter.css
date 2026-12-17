@@ -19,26 +19,32 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 .counter-heading { font-size: var(--t-body); line-height: 1.3; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .counter-count { flex: none; font-size: var(--t-body); color: var(--text-2); }
 .face.flipping .face-top {
-  top: var(--bar); left: 4%; right: 4%; justify-content: end; height: 66px; max-width: none;
-  border-bottom: 1px solid rgb(var(--ink-rgb) / 0.28); padding-top: 8px;
+  top: var(--bar); left: 4%; right: 4%; justify-content: end; height: 52px; max-width: none;
 }
-.flipping .counter-picker { position: static; margin-right: auto; max-width: 68%; }
-.flipping .counter-heading { font-size: 1.54rem; font-weight: 650; letter-spacing: -0.025em; }
-.flipping .counter-choice .icon { width: 21px; height: 21px; }
+.flipping .counter-picker { position: static; margin-right: auto; max-width: 68%; gap: 10px; }
+.flipping .counter-heading { font-size: var(--t-body); font-weight: 400; color: var(--text-2); }
+.flipping .counter-choice .icon { width: 14px; height: 14px; color: var(--text-2); }
+.counter-back { width: 28px; height: 28px; rotate: 180deg; border-radius: var(--r-1); }
+.counter-back:hover { background: var(--hover); }
+.flipping .counter-picker.overview { margin-right: 0; }
+.overview .counter-choice { width: 32px; height: 32px; justify-content: center; border-radius: var(--r-1); }
+.overview .counter-choice:hover { background: var(--hover); }
+.overview .counter-heading { display: none; }
+.overview .counter-choice .icon { width: 17px; height: 17px; transform: none; }
 .flipping .face-find:not(:focus-within) { flex: 0 0 34px; }
 .flipping .face-find:not(:focus-within) .face-search {
   box-shadow: none; padding: 0; background: none; cursor: pointer;
 }
-.flipping .face-find:not(:focus-within) .icon { width: 21px; height: 21px; left: 6px; color: var(--text); }
+.flipping .face-find:not(:focus-within) .icon { width: 17px; height: 17px; left: 8px; color: var(--text); }
 .flipping .face-find:not(:focus-within):hover .face-search { background: var(--hover); }
-.flipping .face-add { background: transparent; color: var(--text); width: 26px; height: 26px; flex: none; box-shadow: 0 0 0 1px var(--mark); }
+.flipping .face-add { background: transparent; color: var(--text); width: 30px; height: 30px; flex: none; box-shadow: none; }
 .flipping .face-add .icon { width: 17px; height: 17px; }
 .face.flipping .face-empty, .face.flipping .map-typing { top: calc(var(--bar) + 80px); }
 .face.flipping .face-empty { background: none; box-shadow: none; color: var(--text-2); }
 .counter {
   /* Ink on the fronts of the sleeves and tabs stays dark even in a dark room. */
   --print-ink: #27231d;
-  height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 64px 31px; padding: calc(var(--bar) + 66px) 0 8px;
+  height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 64px 31px; padding: calc(var(--bar) + 52px) 0 8px;
   outline: none; user-select: none;
 }
 .counter-fan { position: relative; container-type: size; touch-action: none; }
@@ -114,7 +120,7 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 .counter-note span { transform: rotate(-16deg); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .counter-details {
   display: flex; align-items: center; justify-content: center; gap: 24px; padding-top: 2px;
-  width: min(100% - 24px, max(320px, 32cqw), 520px); margin: 0 auto;
+  width: min(100% - 24px, max(440px, 48cqw), 690px); margin: 0 auto;
 }
 .counter-details button { cursor: pointer; }
 .counter-details button:focus-visible, .counter:focus-visible .counter-caption { outline: 2px solid var(--mark); outline-offset: 3px; border-radius: var(--r-1); }
@@ -125,8 +131,8 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 .counter-prev .icon, .counter-next .icon { width: 26px; height: 26px; stroke-width: 1.1; }
 .counter-prev .icon { rotate: 180deg; }
 .counter-details button:disabled { visibility: hidden; }
-.counter-play { width: 39px; height: 39px; border-radius: 50%; background: var(--text); color: var(--canvas); display: grid; place-items: center; }
-.counter-play .icon { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+.counter-play { width: 39px; height: 39px; border-radius: 50%; color: var(--text); display: grid; place-items: center; }
+.counter-play .icon { width: 20px; height: 20px; fill: currentColor; stroke: none; }
 .counter-play:hover { outline: 1px solid var(--mark); outline-offset: 3px; }
 .counter-play:active { outline-offset: 1px; }
 .counter-caption { text-align: left; min-width: 0; flex: 1; line-height: 1.35; }
@@ -134,16 +140,15 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 .counter-details:has(.counter-play[hidden]) .counter-prev { margin-right: 0; }
 .counter-caption > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .counter-caption strong {
-  font-size: 1.46rem; line-height: 1.1; letter-spacing: -0.025em; padding-bottom: 2px;
+  font: 400 1.33rem/1.16 var(--serif); padding-bottom: 2px;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere;
 }
-.counter-caption span { color: var(--text-2); font-size: 1.16rem; }
+.counter-caption span { color: var(--text-2); font-size: var(--t-body); }
 .counter-caption:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .counter-ruler { position: relative; margin: 0 auto; width: min(30cqw, 380px); }
-.counter-steps { position: absolute; inset: 0 2px; display: flex; align-items: center; justify-content: space-between; }
-.counter-steps i { height: 7px; border-left: 1px solid var(--text-2); }
+.counter-ruler::before { content: ""; position: absolute; inset: 50% 0 auto; height: 1px; background: var(--line-2); }
 .counter-ruler input { position: absolute; inset: 0; width: 100%; margin: 0; appearance: none; background: none; cursor: ew-resize; }
-.counter-ruler input::-webkit-slider-thumb { appearance: none; width: 4px; height: 14px; border-radius: 1px; background: var(--text); }
+.counter-ruler input::-webkit-slider-thumb { appearance: none; width: 15px; height: 3px; border-radius: 1px; background: var(--text-2); }
 .counter-ruler input:hover::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3px var(--mark); }
 .counter-ruler input:active::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--text); }
 .counter-ruler input:focus-visible { outline: 1px solid var(--mark); }
