@@ -88,10 +88,12 @@ export function recordCounter({ state, t, play, search, onRelease, onMenu, switc
 
   const jacket = () => {
     const node = button("counter-jacket");
+    const sleeve = make("span", "counter-sleeve");
     const cover = make("span", "counter-cover");
     const blank = make("span", "counter-print");
     const note = make("span", "counter-note");
-    node.append(cover, blank, note);
+    sleeve.append(cover, blank, note);
+    node.append(sleeve);
     node.tabIndex = -1;
     node.onclick = () => {
       const diff = Number(node.dataset.offset);

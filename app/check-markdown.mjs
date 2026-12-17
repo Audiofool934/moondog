@@ -16,6 +16,41 @@ assert(sample.querySelectorAll("tbody tr")[1].children[2].textContent === "", "S
 assert(sample.querySelectorAll("tbody tr")[2].children.length === 3 && !sample.querySelector("img"), "Extra cells should be ignored and HTML should remain text");
 sample = await showReply("A | B\n--- | invalid\nC | D");
 assert(!sample.querySelector("table"), "Ordinary pipes should remain text without a valid delimiter row");
+// Marking words must leave Markdown, text selection and the original whole-message copy intact.
+const original = "First **record**.\n\nSecond *side* with `code`.\n\nLast track.";
+sample = await showReply(original);
+const [first, second, last] = sample.querySelectorAll("p");
+const mark = () => sample.querySelector(".paragraph-copy");
+const press = (target, key) => target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+const messages = [];
+const write = navigator.clipboard.writeText;
+try {
+  navigator.clipboard.writeText = async (text) => { messages.push(text); };
+  const height = sample.offsetHeight;
+  first.querySelector("strong").click();
+  assert(mark()?.parentElement === first && !messages.length && sample.offsetHeight === height, "A mark must not copy or move text");
+  second.click();
+  assert(mark()?.parentElement === second && !first.querySelector("button"), "Only one paragraph carries the mark");
+  mark().click();
+  const copy = document.querySelector(".reply .message-tools button");
+  copy.click();
+  assert(messages[0] === "Second side with code." && messages[1] === original, "Copy paragraph uses the visible words and Copy keeps Markdown");
+  second.click();
+  second.querySelector("code").click();
+  assert(!mark(), "A second click clears the mark and inline code does not set one");
+  getSelection().selectAllChildren(second);
+  second.click();
+  assert(!mark() && getSelection().toString().includes("Second"), "Selecting text takes priority");
+  getSelection().removeAllRanges();
+  press(copy, "ArrowUp");
+  assert(mark()?.parentElement === last && document.activeElement === mark(), "Up reaches the last paragraph");
+  press(mark(), "ArrowUp");
+  assert(mark()?.parentElement === second, "Up moves the mark by one paragraph");
+  press(mark(), "Escape");
+  assert(!mark() && document.activeElement === copy, "Escape returns to the whole message");
+} finally {
+  navigator.clipboard.writeText = write;
+}
 send({ type: "session", current: "markdown-test", transcript: [] });
 send({ type: "turn", state: "start", id: "table-stream", text: "Compare", session: "markdown-test" });
 for (const delta of ["Before\n\n| A | B |\n", "|---|---|\n| one |", " two |\n\nAfter"]) {
@@ -23,6 +58,8 @@ for (const delta of ["Before\n\n| A | B |\n", "|---|---|\n| one |", " two |\n\nA
   await wait();
 }
 assert(document.querySelector(".reply td:last-child")?.textContent === "two", "Streamed table cells should update as text arrives");
+document.querySelector(".reply .text > p").click();
+assert(!document.querySelector(".paragraph-copy"), "A streaming paragraph must stay untouched");
 send({ type: "turn", state: "end", id: "table-stream", status: "complete", session: "markdown-test" });
 const source = `《银翼杀手》是前作，《银翼杀手 2049》是三十年后的续篇。
 

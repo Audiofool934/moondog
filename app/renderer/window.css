@@ -16,9 +16,14 @@ img { -webkit-user-drag: none; }
 /* An icon button: the glyph says what it is, the tooltip says it in words. Hover paints at once; the return eases. */
 .tool { width: var(--control); height: var(--control); display: inline-grid; place-items: center; flex: none; border-radius: var(--r-2);
   color: var(--mark); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
-.tool:hover { background: var(--hover); color: var(--text); transition: none; }
+.tool:hover, .tool:focus-visible { background: var(--hover); color: var(--text); transition: none; }
 .tool:active { background: var(--press); }
 .tool:disabled { color: var(--text-4); background: none; }
+/* The glyph gives under the pointer. The target and the provider artwork stay still. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(.tool, .more, .jump) > .icon { transition: scale 140ms var(--out); }
+  :where(.tool, .more, .jump):enabled:active > .icon { scale: 0.9; transition: none; }
+}
 
 /* Text buttons, in three weights: the one thing to do, a plain choice, and a quiet aside. */
 .button { height: 28px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-2);
@@ -33,7 +38,8 @@ img { -webkit-user-drag: none; }
 .button.small { height: 24px; padding: 0 9px; font-size: var(--t-small); }
 .button:disabled { opacity: 0.45; pointer-events: none; }
 .link-button { height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); font-weight: 500; color: var(--text-2); }
-.link-button:hover { background: var(--hover); color: var(--text); }
+.link-button:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.link-button:enabled:active { background: var(--press); }
 
 /* One quiet, theme-matched tooltip for the window, after the pointer settles. */
 .tip { position: fixed; z-index: 60; display: flex; align-items: baseline; gap: 8px; max-width: 320px; padding: 4px 8px 5px;
@@ -133,7 +139,8 @@ img { -webkit-user-drag: none; }
 .mini { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-end: 10px; animation: rise var(--enter) var(--out) both; }
 .mini-song { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(260px, 26vw, var(--mini-song-space, 260px)); height: 28px; padding: 0 10px 0 4px; border-radius: var(--r-2);
   color: var(--text-2); font-size: var(--t-small); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
-.mini-song:hover { background: var(--hover); color: var(--text); transition: none; }
+.mini-song:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
+.mini-song:active { background: var(--press); }
 .mini-song img { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
 .mini-song img:not([src]) { visibility: hidden; }
 .mini-song span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

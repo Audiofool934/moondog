@@ -14,6 +14,7 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 .counter-choice { position: relative; gap: 7px; padding: 4px 0; }
 .counter-choice:has(:focus-visible) { outline: 2px solid var(--mark); outline-offset: 3px; border-radius: var(--r-1); }
 .counter-choice .icon { transform: rotate(90deg); }
+.counter-choice:hover .counter-heading { text-decoration: underline; text-underline-offset: 4px; }
 .counter-menu { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .counter-heading { font-size: var(--t-body); line-height: 1.3; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .counter-count { flex: none; font-size: var(--t-body); color: var(--text-2); }
@@ -29,6 +30,7 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
   box-shadow: none; padding: 0; background: none; cursor: pointer;
 }
 .flipping .face-find:not(:focus-within) .icon { width: 21px; height: 21px; left: 6px; color: var(--text); }
+.flipping .face-find:not(:focus-within):hover .face-search { background: var(--hover); }
 .flipping .face-add { background: transparent; color: var(--text); width: 26px; height: 26px; flex: none; box-shadow: 0 0 0 1px var(--mark); }
 .flipping .face-add .icon { width: 17px; height: 17px; }
 .face.flipping .face-empty, .face.flipping .map-typing { top: calc(var(--bar) + 80px); }
@@ -70,24 +72,31 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
   position: absolute; top: 56%; left: 50%;
   transform: translate(calc(-50% + var(--x)), calc(-50% + min(1, var(--step)) * var(--side) * 0.025)) rotate(var(--tilt)) scale(var(--scale));
   transition: transform 240ms var(--out);
-  pointer-events: auto; isolation: isolate; border-radius: 1.7%;
-  background: url("./paper.webp") center / cover; box-shadow: 0 2px 0 rgb(41 36 27 / 0.58), 0 4px 0 rgb(41 36 27 / 0.21);
+  pointer-events: auto; border-radius: 1.7%;
   -webkit-user-drag: none; cursor: pointer;
 }
-.counter-jacket:not([aria-current="true"]):hover { translate: 0 -5px; }
-.counter-jacket > * { pointer-events: none; }
+/* Lift only the printed sleeve. The button stays under the pointer even at the bottom edge. */
+.counter-sleeve {
+  position: absolute; inset: 0; isolation: isolate; border-radius: inherit; pointer-events: none;
+  background: url("./paper.webp") center / cover; box-shadow: 0 2px 0 rgb(41 36 27 / 0.58), 0 4px 0 rgb(41 36 27 / 0.21);
+  transition: translate 160ms var(--out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .counter-jacket[aria-current="false"]:hover .counter-sleeve { translate: 0 -5px; }
+  .counter-jacket:enabled:active .counter-sleeve { translate: 0 1px; transition-duration: 55ms; }
+}
 .counter-cover, .counter-cover img { display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
 .counter-cover img { object-fit: cover; -webkit-user-drag: none; opacity: 0.93; }
-.counter-jacket::after, .counter-jacket::before {
+.counter-sleeve::after, .counter-sleeve::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   border-radius: inherit; mix-blend-mode: screen; background: url("./patina.webp") center / cover;
 }
-.counter-jacket::before {
+.counter-sleeve::before {
   z-index: 1; mix-blend-mode: multiply; opacity: 0.49; background-image: url("./paper.webp");
   border: 1px solid rgb(41 36 27 / 0.36);
 }
-.counter-jacket[data-offset="-1"]::after, .counter-jacket[data-offset="2"]::after { rotate: 90deg; }
-.counter-jacket[data-offset="1"]::after, .counter-jacket[data-offset="-3"]::after { rotate: 180deg; }
+:is([data-offset="-1"], [data-offset="2"]) .counter-sleeve::after { rotate: 90deg; }
+:is([data-offset="1"], [data-offset="-3"]) .counter-sleeve::after { rotate: 180deg; }
 .counter-cover.blank-art { display: grid; place-items: center; color: var(--print-ink); background: url("./paper.webp") center / cover; }
 .counter-cover.blank-art .icon { width: 27%; height: 27%; }
 .counter-print { display: none; }
@@ -109,13 +118,17 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 }
 .counter-details button { cursor: pointer; }
 .counter-details button:focus-visible, .counter:focus-visible .counter-caption { outline: 2px solid var(--mark); outline-offset: 3px; border-radius: var(--r-1); }
-.counter-prev, .counter-next { display: grid; place-items: center; width: 40px; height: 40px; }
+.counter-prev, .counter-next { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; }
+:is(.counter-prev, .counter-next):hover { background: var(--hover); }
+:is(.counter-prev, .counter-next):active { background: var(--press); }
 .counter-prev { margin-right: 26px; }
 .counter-prev .icon, .counter-next .icon { width: 26px; height: 26px; stroke-width: 1.1; }
 .counter-prev .icon { rotate: 180deg; }
 .counter-details button:disabled { visibility: hidden; }
 .counter-play { width: 39px; height: 39px; border-radius: 50%; background: var(--text); color: var(--canvas); display: grid; place-items: center; }
 .counter-play .icon { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+.counter-play:hover { outline: 1px solid var(--mark); outline-offset: 3px; }
+.counter-play:active { outline-offset: 1px; }
 .counter-caption { text-align: left; min-width: 0; flex: 1; line-height: 1.35; }
 .counter-play[hidden] + .counter-caption { text-align: center; }
 .counter-details:has(.counter-play[hidden]) .counter-prev { margin-right: 0; }
@@ -131,6 +144,8 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 .counter-steps i { height: 7px; border-left: 1px solid var(--text-2); }
 .counter-ruler input { position: absolute; inset: 0; width: 100%; margin: 0; appearance: none; background: none; cursor: ew-resize; }
 .counter-ruler input::-webkit-slider-thumb { appearance: none; width: 4px; height: 14px; border-radius: 1px; background: var(--text); }
+.counter-ruler input:hover::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3px var(--mark); }
+.counter-ruler input:active::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--text); }
 .counter-ruler input:focus-visible { outline: 1px solid var(--mark); }
 .counter.vacant > * { visibility: hidden; }
 .counter.bare .counter-tabs, .counter.bare .counter-note { display: none; }
@@ -151,4 +166,5 @@ body:has(.face.flipping:not([hidden])) .mood::after { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .counter-jacket { transition: none; }
+  .counter-jacket:is(:hover, :active) .counter-sleeve { outline: 1px solid var(--mark); }
 }

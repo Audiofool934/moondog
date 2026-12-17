@@ -87,7 +87,14 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - In a long conversation, a mark for each request sits at the right edge: hover one to read it, click to go back to it.
   The view rests at home while the conversation changes: a message you send, or a conversation you open, shows from its message, and a reply longer than the window grows below for you to scroll, with the round button showing.
   Scrolling to the end, or the round button, rests the view at the end instead, where a reply still being written stays in view. Only a hand on the scroll (the wheel, keys, the scrollbar) lets go, so the window never pulls the view back from under it. Page Up and Page Down scroll from the composer.
-  Under each message, while the pointer is on it, Copy copies its words.
+  Point at a message to see Copy.
+  The controls move above a reply if the composer would hide them.
+  Point at a paragraph in a finished reply to see a dotted line in the margin.
+  Click to mark the paragraph and show Copy paragraph.
+  This copies the displayed words, while Copy on the whole reply keeps its Markdown.
+  From the reply's Copy button, Up reaches the last paragraph.
+  Up and Down move between paragraphs.
+  Click the marked paragraph again, click empty space in the conversation or press Esc to clear the mark.
   Your own saved messages also have Edit, as `/rewind` in the terminal: the message opens in its own place, Enter sends the new words there and the replies after it go, and Esc leaves it as it was.
   Moondog's saved replies also have Branch, as `/branch`: a new conversation goes on from that reply, and the original stays among the conversations.
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
@@ -103,7 +110,12 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Paste or drop up to four PNG, JPEG, WebP or GIF images, and they wait above the composer and go with the next message.
   A vision model chosen in Settings describes them for the chat model; otherwise a chat model that can see gets them as they are; otherwise the message comes back with what to change.
   The conversation keeps only text: the description, or a short stand-in for the image.
-- What is playing on the right: a large cover that tints the panel with its own colours, the song, a progress line you can drag to move in the song (or focus it and use the arrow keys, five seconds a press, fifteen with Shift), previous, play or pause, and next.
+- On the right, the player shows the cover, song, progress line and playback controls.
+  Point at the progress line to preview a time.
+  Drag and release to move there.
+  With the line focused, the arrow keys move five seconds at a time, or fifteen with Shift.
+  In Up next, click the play mark on a queued song, double-click its row or press Return to play it.
+  A plus on a suggested song adds it to the queue.
   Where the music plays, under it, opens Spotify's devices and the choice among the services that can play now; while Apple Music plays, it reads Apple Music.
   A control Spotify won't take right now, such as skipping on a free account, is dimmed.
   Music you play yourself in the Music app on this Mac shows here too, with the next songs of its playlist, and the buttons act on it there.

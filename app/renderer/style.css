@@ -72,13 +72,15 @@
 .you-images img { max-width: 180px; max-height: 180px; border-radius: var(--r-4) var(--r-4) var(--r-1) var(--r-4); box-shadow: var(--edge); display: block; }
 /* Copy, Edit on your own messages and Branch on replies sit just under a message while the pointer is
    on it. They take no room of their own, so the conversation never shifts when they appear. */
-.message-tools { position: absolute; top: 100%; display: flex; gap: 2px; margin-top: 2px; opacity: 0;
+.message-tools { position: absolute; top: 100%; display: flex; gap: 2px; padding-top: 2px; opacity: 0; pointer-events: none;
   transition: opacity 180ms var(--soft); }
+.message-tools.above { top: auto; bottom: 100%; padding: 0 0 2px; }
 .you .message-tools { right: 0; }
 .reply .message-tools { left: -6px; }
-.message-tools .tool { width: 24px; height: 24px; }
-.message-tools .icon { width: 14px; height: 14px; }
-.you:hover .message-tools, .reply:hover .message-tools, .message-tools:focus-within { opacity: 1; transition: none; }
+.message-tools .tool, .paragraph-copy { width: 24px; height: 24px; }
+.message-tools .icon, .paragraph-copy .icon { width: 14px; height: 14px; }
+.you:has(> :is(p, .you-images):hover) .message-tools, .reply:hover .message-tools,
+.message-tools:is(:hover, :focus-within), .you.editing .edit-tools { opacity: 1; pointer-events: auto; transition: none; }
 .turn.reply { position: relative; }
 .you p { margin: 0; max-width: 78%; background: var(--bubble); box-shadow: none; border-radius: var(--r-4) var(--r-4) var(--r-1) var(--r-4); padding: 8px 14px 9px;
   font-size: var(--t-body); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -87,11 +89,19 @@
   box-shadow: var(--edge-strong); border-radius: var(--r-4) var(--r-4) var(--r-1) var(--r-4); padding: 8px 14px 9px;
   font-size: var(--t-body); line-height: 1.5; overflow-wrap: anywhere; field-sizing: content; max-height: 40vh; overflow-y: auto; scrollbar-width: none;
   scroll-margin: calc(var(--veil, 0px) + 14px) 0 48px; }
-.you.editing .edit-tools { opacity: 1; }
 .reply .text { font-family: var(--serif); font-size: var(--t-reply); line-height: 1.7; overflow-wrap: anywhere; text-wrap: pretty; }
 .reply .text > :first-child { margin-top: 0; }
 .reply .text > :last-child { margin-bottom: 0; }
 .reply .text p { margin: 0 0 0.85em; }
+/* A column of dots in the existing margin follows the pointer. Marking a paragraph inks
+   that line and puts Copy beside its first line. Neither changes the measure of the text. */
+.reply .text > p { position: relative; cursor: text; }
+.reply:not(.streaming) .text > p::before { content: ""; position: absolute; inset-block: 0.32em; left: -12px;
+  width: var(--ht-T); background: var(--rule-v); opacity: 0; pointer-events: none; transition: opacity 150ms var(--soft); }
+.reply:not(.streaming) .text > p:hover:not(:has(a:hover, code:hover))::before { opacity: 1; transition: none; }
+.reply:not(.streaming) .text > p:is(:active:not(:has(a:active, code:active)), :has(.paragraph-copy))::before {
+  opacity: 1; background: var(--text-2); width: 2px; border-radius: 1px; transition: none; }
+.paragraph-copy { position: absolute; left: -40px; top: calc(0.5lh - 12px); line-height: inherit; user-select: none; }
 .reply .text .markdown-table { max-width: 100%; overflow-x: auto; margin: 0 0 0.85em; }
 .reply .text table { width: 100%; border-collapse: collapse; text-wrap: wrap; }
 .reply .text th, .reply .text td { min-width: 6em; padding: 0.35em 0.8em; vertical-align: top; }
@@ -112,7 +122,8 @@
 .reply .text h1, .reply .text h2, .reply .text h3 { font-family: var(--sans); font-weight: 600; line-height: 1.35; margin: 1.3em 0 0.4em; }
 .reply .text h1 { font-size: 17px; } .reply .text h2 { font-size: 16px; } .reply .text h3 { font-size: 15px; }
 .reply .text a { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: text-decoration-color var(--quick); }
-.reply .text a:hover { text-decoration-color: var(--text); }
+.reply .text a:is(:hover, :focus-visible) { text-decoration-color: var(--text); }
+.reply .text a:active { text-decoration-thickness: 2px; }
 .reply .text hr { border: 0; height: var(--ht-T); background: var(--rule); margin: 1.4em 0; }
 .reply.local .text, .reply.failed .text { font-family: var(--sans); font-size: var(--t-body); line-height: 1.6; }
 .reply.failed .text { color: var(--text-2); }
@@ -194,7 +205,7 @@
 .queued-remove .icon { width: 12px; height: 12px; }
 .queued-message:hover .queued-remove, .queued-remove:focus-visible { opacity: 1; transition: none; }
 .queued-remove:hover { background: var(--hover); color: var(--text); }
-.field { position: relative; max-width: var(--column); margin: 0 auto; display: flex; align-items: flex-end; gap: 4px; padding: 8px 8px 8px 16px;
+.field { position: relative; max-width: var(--column); margin: 0 auto; display: flex; align-items: flex-end; gap: 4px; padding: 8px 8px 8px 16px; cursor: text;
   border-radius: var(--r-4); background: var(--surface); box-shadow: var(--edge); transition: box-shadow 160ms var(--soft); }
 /* The cast follows the straight part of the field's lower edge and tapers toward both corners. */
 .field::after { content: ""; position: absolute; inset-inline: var(--r-4); top: 100%; height: calc(var(--ht-T) * 2.5); pointer-events: none;
@@ -203,6 +214,7 @@
 /* The library's + stands where the words begin, so the field's left edge gives it the room. */
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }
+.field:hover { box-shadow: 0 0 0 1px rgb(var(--ink-rgb) / 0.22); }
 .field:focus-within { box-shadow: var(--edge-strong); }
 .field textarea { flex: 1; min-width: 96px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font-size: var(--t-body); line-height: 1.55;
   field-sizing: content; min-height: 28px; max-height: 40vh; padding: 3px 0 2px; overflow-y: auto; scrollbar-width: none; }
@@ -211,20 +223,21 @@
    is in the tooltip and the menu. One not chosen yet reads as the words that choose it. */
 .pick { height: 28px; min-width: 28px; max-width: 180px; padding: 0; border-radius: var(--r-2); display: inline-flex; align-items: center; justify-content: center; flex: 0 1 auto;
   font-size: var(--t-small); color: var(--mark); white-space: nowrap; transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
-.pick:hover { background: var(--hover); color: var(--text); transition: none; }
+.pick:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
+.pick:enabled:active, .queued-remove:active { background: var(--press); }
 /* The send record is 2px taller than the picks beside it; a 1px lift puts their marks on its center line. */
 .pick:is([data-service], [data-model]) { margin-bottom: 1px; }
 .pick .icon { width: 23px; height: 23px; }
 /* Service and model logos are quiet marks in the words' grey, smaller than the send record beside
    them, so the record is the one solid thing at the end of the field; they come up to ink under the pointer. */
 .pick .icon.fill { width: 21px; height: 21px; color: var(--mark); transition: color var(--quick) var(--soft); }
-.pick:hover .icon.fill { color: var(--text); transition: none; }
+.pick:enabled:is(:hover, :focus-visible) .icon.fill { color: var(--text); transition: none; }
 .pick[data-model] use[href="#i-kimi"],
 .pick[data-model] use[href="#i-deepseek"] { transform: translateX(1px); }
 .pick span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pick span:empty, .pick.needed .icon { display: none; }
 .pick.needed { padding: 0 9px; color: var(--text); background: var(--hover); font-weight: 500; }
-.pick.needed:hover { background: var(--press); }
+.pick.needed:enabled:hover { background: var(--press); }
 .pick[hidden] { display: none; }
 .send { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--solid); color: var(--on-solid);
   transition: background-color 140ms var(--soft), transform 90ms var(--soft); }
@@ -253,7 +266,8 @@
 .jump { position: absolute; left: 50%; bottom: calc(100% + 8px); width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; display: grid; place-items: center;
   background: var(--surface); color: var(--text-2); box-shadow: var(--edge);
   z-index: 3; animation: pop var(--enter) var(--out) both; }
-.jump:hover { color: var(--text); }
+.jump:hover { color: var(--text); box-shadow: var(--edge-strong); }
+.jump:active { background: var(--solid); color: var(--on-solid); }
 @keyframes pop { from { opacity: 0; transform: translateY(4px) scale(0.92); } }
 @keyframes rise { from { opacity: 0; transform: translateY(3px); } }
 
@@ -271,7 +285,7 @@
 .mention-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* What a message names from the library, in its own words. */
 .mention { display: inline; padding: 0; font: inherit; font-weight: 500; color: inherit; user-select: text; }
-button.mention:hover { text-decoration: underline; text-underline-offset: 2px; }
+button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 2px; }
 .palette-command { font: 12.5px var(--mono); color: var(--text); white-space: nowrap; }
 .palette-name { min-width: 0; margin-inline-start: auto; font-size: var(--t-small); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
