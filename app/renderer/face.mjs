@@ -141,7 +141,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   let draft = null;
   let field = null;
   const searchHint = () => {
-    search.placeholder = root.classList.contains("flipping") && !search.matches(":focus") ? "" : t()("searchLibrary");
+    search.placeholder = root.classList.contains("mapped") && !search.matches(":focus") ? "" : t()("searchLibrary");
   };
   search.addEventListener("focus", searchHint);
   search.addEventListener("blur", searchHint);
@@ -1070,6 +1070,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       return layers;
     };
 
+    let arriving;
     function draw() {
       pending = 0;
       if (asleep || !stage.isConnected || !room) return;
@@ -1090,6 +1091,15 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       const sized = `${box.width}x${box.height}x${headroom()}:${room.rows}x${room.cols}`;
       // A room that grew or shrank with the library opens afresh even after the listener moved, since its places changed.
       if (!view.s || view.sized?.split(":")[1] !== sized.split(":")[1] || (!view.moved && view.sized !== sized)) { home(box); view.sized = sized; view.moved = false; }
+      // Locate the sleeve only after the room has measured its walls.
+      if (arriving) {
+        const record = records.find(({ chip, point, side }) => side !== undefined && (chip.id ?? point.key) === arriving);
+        arriving = null;
+        if (record && !state.pointed) {
+          travel = null;
+          reveal(record, box); aim(record, true); pin(record, box);
+        }
+      }
       // What the host points at, as records on these walls. The first time, the view travels to them.
       const pointed = new Set(state.pointed ? records.filter((record) => record.side !== undefined && state.pointed.ids.has(record.chip.id)) : []);
       if (pointed.size && !state.pointed.shown) {
@@ -1227,7 +1237,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
         // What lies over the room: a slip moves down from under the search field and the +, and one that a name being
         // typed or the note of an empty library would cover is left out.
         if (!kept) {
-          kept = [[finder, false], [add, false], [stage.parentNode?.querySelector(".map-typing"), true], [empty, true]].filter(([node]) => node).map(([node, covers]) => [node.getBoundingClientRect(), covers])
+          kept = [[counter.picker, false], [finder, false], [add, false], [stage.parentNode?.querySelector(".map-typing"), true], [empty, true]].filter(([node]) => node).map(([node, covers]) => [node.getBoundingClientRect(), covers])
             .filter(([each]) => each.width).map(([each, covers]) => ({ x0: each.left - box.left - 8, x1: each.right - box.left + 8, y1: each.bottom - box.top + 8, covers }));
         }
         const set = []; const hair = 1 / ratio; const within = (value, low, high) => (low <= high ? Math.min(high, Math.max(low, value)) : (low + high) / 2);
@@ -1365,6 +1375,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     const carries = (record) => Boolean(record.chip.opens && record.chip.cover);
     const hand = (record) => {
       const chip = record.chip;
+      counter.follow(chip.id ?? record.point.key);
       if (carries(record)) land({ id: chip.opens, cover: chip.cover, title: chip.title, by: chip.line?.by ?? "", counted: chip.line?.counted ?? "", menu: chip.menu });
       chip.open?.();
     };
@@ -1514,7 +1525,10 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
         repin = true; apply();
       } else if (event.key === "0") {
         event.preventDefault(); travel = beforePicks = null; view.s = 0; view.moved = false; repin = true; apply();
-      } else if (event.key === "Escape" && release()) { event.preventDefault(); event.stopPropagation(); }
+      } else if (event.key === "Escape") {
+        event.preventDefault(); event.stopPropagation();
+        if (!release()) counter.back.click();
+      }
     });
     // When the keys come to the room, the record they will start from shows the ring; its tag waits for an arrow.
     stage.addEventListener("focus", () => {
@@ -1554,15 +1568,18 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       if (on) { clearTimeout(rest); rest = 0; letGo(); unaim(); pull = null; } else apply();
       wake();
     };
-    return { stage, update, sleep, release, restore, apply };
+    return { stage, update, sleep, release, restore, apply,
+      enter(key) { arriving = key; stage.focus({ preventScroll: true }); apply(); },
+    };
   }
   // Both views share the Library and the search field. Only build the WebGL room on demand.
   let place = null; let walls = null;
   let roomView = store.get("moondog.library.view") === "room";
-  const switchView = (room) => {
+  const switchView = (room, key) => {
     roomView = room;
     store.set("moondog.library.view", room ? "room" : "records");
     render(); onLocationChange();
+    if (room) walls?.enter(key);
   };
   const counter = recordCounter({ state, t, store, search, play: actions.play, onRelease, switchView,
     onMenu: ({ key, chip }, event) => {
@@ -1570,7 +1587,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       if (key.startsWith("p:")) return playlistOptions(library().playlists.find((item) => item.id === chip.opens), event);
       return actions.playlistMenu({ id: chip.opens }, event, { gathered: true });
     } });
-  top.prepend(counter.picker);
+  top.prepend(counter.picker, counter.listen);
   // Where the map puts the artists, kept while the host's map and the library's artists stay the same, so a redraw
   // does not place them again.
   let placing = null;
@@ -1659,6 +1676,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   function render() {
     const hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
     if (root.hidden !== hidden) root.hidden = hidden;
+    if (hidden || query || folderId) counter.closeMenu();
     if (hidden) { shown = false; place?.sleep(true); return; }
     search.setAttribute("aria-label", t()("searchLibrary"));
     name(add, t()("libraryNew"));
@@ -1677,6 +1695,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     root.classList.toggle("flipping", !roomView && !query && !folder);
     searchHint();
     counter.picker.hidden = Boolean(query || folder);
+    counter.listen.hidden = counter.picker.hidden || roomView;
     if (folder && !query) {
       // A folder shows only what it holds.
       const node = make("section", "face-section");

@@ -46,7 +46,10 @@ if (sheet) check(sheet === find(".counter"), "The picks replaced the counter");
 check(selected() === "Kind of Blue", "The first pick did not come forward");
 if (state === "library-face") {
   const menu = find(".counter-menu");
-  const choose = (value) => { menu.value = value; menu.dispatchEvent(new Event("change")); };
+  const choose = (id) => {
+    find(".counter-choice").click();
+    menu.querySelector(`[data-view="${id}"]`).click();
+  };
   choose("room");
   await waitFor(() => find(".map-cells")?.width > 300 && picks().offsetWidth, "The picks did not reach the listening room");
   const canvas = find(".map-cells");

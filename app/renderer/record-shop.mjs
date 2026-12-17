@@ -60,7 +60,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
   const bins = new Map();
   let pins = readPins(store);
   let latest = [];
-  let active;
+  let active, lastTurned;
   let albums = new Map();
   // Offscreen bins keep their place and keyboard controls, without fetching
   // eight covers per group just to show the first few groups.
@@ -72,6 +72,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
   }, { root: row });
 
   function pageButtons() {
+    if (!row.clientWidth) return;
     prev.disabled = row.scrollLeft <= 1;
     next.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
   }
@@ -80,15 +81,23 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
   prev.onclick = () => row.scrollBy({ left: -row.clientWidth });
   next.onclick = () => row.scrollBy({ left: row.clientWidth });
 
-  function identify(tile) {
-    const { record, open, pin, start } = tile;
-    const { chip, key } = record;
+  function labelPin(pin, { key, chip }) {
     const pinned = pins.includes(key);
-    name(open, recordLabel(record));
     name(pin, t()(pinned ? "unpin" : "pin") + " · " + chip.title);
     setIcon(pin, pinned ? "pin-filled" : "pin");
     pin.hidden = !chip.id || (!pinned && pins.length === capacity);
     pin.setAttribute("aria-pressed", String(pinned));
+  }
+
+  function togglePin({ key }) {
+    pins = pins.includes(key) ? pins.filter((id) => id !== key) : [...pins, key];
+    store.set(pinKey, JSON.stringify(pins));
+  }
+
+  function identify({ record, open, pin, start }) {
+    const { chip } = record;
+    name(open, recordLabel(record));
+    labelPin(pin, record);
     start.hidden = !chip.opens || chip.playable === false;
     name(start, t()("play") + " · " + chip.title);
   }
@@ -105,9 +114,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
     open.onclick = () => inspect(tile.record);
     start.onclick = () => play(tile.record.chip.opens);
     pin.onclick = () => {
-      const { key } = tile.record;
-      pins = pins.includes(key) ? pins.filter((id) => id !== key) : [...pins, key];
-      store.set(pinKey, JSON.stringify(pins));
+      togglePin(tile.record);
       display();
       for (const bin of bins.values()) identify(bin);
       if (!pin.isConnected || pin.hidden) (bins.get(tile.record.group) ?? active)?.open.focus({ preventScroll: true });
@@ -166,6 +173,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
       at = (index % items.length + items.length) % items.length;
       bin.record = items[at];
       identify(bin);
+      if (moving) lastTurned = id;
       if (moving || bin.painted) bin.paint(moving);
     }
     bin.paint = (moving = false) => {
@@ -233,7 +241,13 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
     else return;
     event.preventDefault();
   };
+  // The full-size view may visit several groups before the bins reappear.
+  const pending = new Map();
+  function last(id = lastTurned) {
+    return pending.get(id) ?? bins.get(id)?.record.key;
+  }
   function update(groups, contents, current, loaded) {
+    if (current) lastTurned = current.group;
     albums = new Map();
     const old = new Map(bins);
     bins.clear();
@@ -241,7 +255,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
       const items = contents.get(id);
       const bin = old.get(id) ?? createBin(id);
       for (const record of items) if (record.chip.id) albums.set(record.key, record);
-      bin.update(title, items, current?.group === id ? current.key : bin.record?.key);
+      bin.update(title, items, current?.group === id ? current.key : pending.get(id) ?? bin.record?.key);
       bins.set(id, bin);
       return bin.root;
     }));
@@ -250,12 +264,14 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
       pins = pins.filter((key) => albums.has(key));
       store.set(pinKey, JSON.stringify(pins));
     }
-    active = bins.get(current?.group) ?? bins.get(active?.id) ?? bins.values().next().value;
+    active = bins.get(current?.group ?? (pending.size ? lastTurned : active?.id)) ?? bins.values().next().value;
+    pending.clear();
     display();
     requestAnimationFrame(pageButtons);
   }
   return {
-    node, update,
+    node, update, last, labelPin, togglePin,
+    follow({ group, key }) { lastTurned = group; pending.set(group, key); },
     remember(ids) { latest = ids; },
     focus() { active?.open.focus(); },
   };

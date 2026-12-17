@@ -31,7 +31,10 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
 } else if (state === "library-face") {
   const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   const menu = find(".counter-menu");
-  const choose = (value) => { menu.value = value; menu.dispatchEvent(new Event("change")); };
+  const choose = (id) => {
+    find(".counter-choice").click();
+    menu.querySelector(`[data-view="${id}"]`).click();
+  };
   const jacket = (step) => find(`.counter-jacket[data-offset="${step}"]`);
   const dial = find(".counter-ruler input");
   await waitFor(() => find(".shop-bin .shop-open")?.offsetWidth, "The bins did not appear");
@@ -57,7 +60,7 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
   check(cover() === first, "The slider lost its place");
   const full = Number(dial.max);
   find(".counter-tab[aria-current=true]").click();
-  check(menu.value && Number(dial.max) < full && cover() === first, "The selected divider lost its record");
+  check(menu.querySelector('[aria-checked="true"]').dataset.view && Number(dial.max) < full && cover() === first, "The selected divider lost its record");
   choose("all");
   check(Number(dial.max) === full && cover() === first, "All records did not keep the selected sleeve");
   choose("room");

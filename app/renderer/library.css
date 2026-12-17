@@ -94,8 +94,7 @@
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 18px), #000 calc(var(--bar) + 10px), #000 calc(100% - 24px), transparent);
   mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 18px), #000 calc(var(--bar) + 10px), #000 calc(100% - 24px), transparent); }
 .face-top, .face-sections, .face-empty { max-width: var(--shelf); margin-inline: auto; }
-/* The search field and the + stand in the middle, in the same place and on the same paper over the room, over what a
-   search found and inside a folder. They are opaque: nothing shows through them. */
+/* Search results and folders keep the field open above their contents. */
 .face-top { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 26px; }
 .face-find { position: relative; display: flex; align-items: center; flex: 0 1 340px; min-width: 0; }
 .face-search-mark { position: absolute; z-index: 1; left: 12px; width: 14px; height: 14px; color: var(--text-3); pointer-events: none; transition: color var(--quick) var(--soft); }
@@ -154,8 +153,8 @@
 /* The library's top level is the listener's music map (face.mjs, map), set in characters on one canvas: the
    script draws every cell, and the page only places the canvas and the label of what stands under the pointer. */
 .face.mapped .face-scroll { padding: 0; overflow: hidden; }
-/* Over the room the search and the + lie on it, where they stand everywhere else. */
-.face.mapped .face-top { position: absolute; z-index: 3; top: calc(var(--bar) + 12px); left: 44px; right: 44px; pointer-events: none; }
+/* The record bins and listening room share one toolbar. */
+.face.mapped .face-top { position: absolute; z-index: 3; top: var(--bar); left: 4%; right: 4%; height: 52px; max-width: none; justify-content: end; pointer-events: none; }
 .face.mapped .face-top > * { pointer-events: auto; }
 .face.mapped .face-scroll { -webkit-mask-image: none; mask-image: none; }
 /* The print lets the room go in squares under the bar and above the composer (face.mjs). Only the flat room, drawn

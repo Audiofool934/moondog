@@ -11,15 +11,99 @@ const button = (style, glyph) => {
   return node;
 };
 
+// The two views stay at the top. The rest of the index follows the actual bins.
+function libraryIndex(trigger, choose) {
+  const menu = make("div", "counter-menu");
+  menu.id = "library-index";
+  menu.popover = "auto";
+  menu.setAttribute("role", "menu");
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", menu.id);
+  trigger.popoverTargetElement = menu;
+  let signature, prefix = "", lastKey = 0;
+  function update(entries, title) {
+    menu.setAttribute("aria-label", title);
+    const next = JSON.stringify(entries);
+    if (next === signature) return;
+    signature = next;
+    const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.view : null;
+    menu.replaceChildren(...entries.map(([id, text, glyph, total]) => {
+      const item = button("counter-entry");
+      item.dataset.view = id;
+      item.tabIndex = -1;
+      item.setAttribute("role", "menuitemradio");
+      item.append(icon("check"), make("span", "", text));
+      if (glyph) item.append(icon(glyph));
+      else item.append(make("small", "", total));
+      item.onclick = () => { menu.hidePopover(); choose(id); };
+      if (!glyph) item.title = text;
+      return item;
+    }));
+    if (focused != null) ([...menu.children].find((item) => item.dataset.view === focused) ?? menu.firstElementChild).focus();
+  }
+  const select = (id) => {
+    if (menu.querySelector('[aria-checked="true"]')?.dataset.view === id) return;
+    for (const item of menu.children) {
+      item.autofocus = item.dataset.view === id;
+      item.setAttribute("aria-checked", String(item.autofocus));
+    }
+  };
+  function position() {
+    const box = trigger.getBoundingClientRect();
+    const right = box.left > innerWidth / 2;
+    menu.style.left = right ? "auto" : Math.max(8, box.left - 6) + "px";
+    menu.style.right = right ? Math.max(8, innerWidth - box.right - 6) + "px" : "auto";
+    menu.style.top = box.bottom + 5 + "px";
+  }
+  menu.onbeforetoggle = ({ newState }) => {
+    const open = newState === "open";
+    trigger.setAttribute("aria-expanded", String(open));
+    if (open) {
+      prefix = "";
+      position();
+      window.addEventListener("resize", position);
+    } else window.removeEventListener("resize", position);
+  };
+  trigger.onkeydown = (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    if (!menu.matches(":popover-open")) trigger.click();
+  };
+  menu.onkeydown = (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const items = [...menu.children];
+    const index = items.indexOf(event.target);
+    let next;
+    if (event.key === "Escape" || event.key === "Tab") {
+      menu.hidePopover();
+      trigger.focus();
+      if (event.key === "Tab") return;
+    } else if (event.key === "Home") next = items[0];
+    else if (event.key === "End") next = items.at(-1);
+    else if (event.key === "ArrowDown") next = items[wrap(index + 1, items.length)];
+    else if (event.key === "ArrowUp") next = items[wrap(index - 1, items.length)];
+    else if (event.key.length === 1 && event.key !== " ") {
+      prefix = (event.timeStamp - lastKey < 600 ? prefix : "") + event.key.toLocaleLowerCase();
+      lastKey = event.timeStamp;
+      next = items.find((item) => item.querySelector("span").textContent.toLocaleLowerCase().startsWith(prefix));
+    } else return;
+    event.preventDefault(); event.stopPropagation();
+    next?.focus();
+  };
+  return { menu, update, select };
+}
+
 export function recordCounter({ state, t, store, play, search, onRelease, onMenu, switchView }) {
   const picker = make("div", "counter-picker");
-  const select = make("select", "counter-menu");
   const heading = make("span", "counter-heading");
   const count = make("span", "counter-count");
-  const menu = make("label", "counter-choice");
-  menu.append(heading, icon("chevron"), select);
+  const menu = button("counter-choice");
+  menu.append(heading, icon("chevron"));
+  const index = libraryIndex(menu, navigate);
+  const listen = button("counter-listen", "speaker");
   const back = button("counter-back", "chevron");
-  picker.append(back, menu, count);
+  picker.append(back, menu, count, index.menu);
   const stage = make("section", "counter");
   stage.tabIndex = -1;
   const fan = make("div", "counter-fan");
@@ -33,7 +117,8 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
   const caption = button("counter-caption");
   caption.setAttribute("aria-live", "polite"); caption.setAttribute("aria-atomic", "true");
   caption.append(title, credit);
-  details.append(prev, now, caption, next);
+  const pin = button("counter-pin", "pin");
+  details.append(prev, now, caption, pin, next);
   const ruler = make("div", "counter-ruler");
   const range = make("input");
   range.type = "range"; range.min = "0"; range.step = "1";
@@ -47,7 +132,7 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
 
   let bins = new Map();
   let all = []; let groups = []; let records = []; let at = 0; let filter = "";
-  let picks = null; let beforePicks = null; let isRoom = false; let menuSign = "";
+  let picks = null; let beforePicks = null; let isRoom = false;
   let loaded = false;
   const visible = new Map();
   const selected = () => records[at];
@@ -62,19 +147,36 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     choose(keep);
     draw(returning ? selected() : null);
   };
-  back.onclick = () => { changeGroup("", selected()?.key, true); shop.focus(); };
-  select.addEventListener("change", () => {
-    const room = select.value === "room";
-    if (!room) {
-      // Changing the view keeps the host's selection. Only leaving the open
-      // records for the bins dismisses it.
-      const choice = select.value || (isRoom && state.pointed ? "all" : "");
-      const returning = !choice && !isRoom && !state.pointed;
-      if (!choice && state.pointed) onRelease();
-      changeGroup(choice, selected()?.key, returning);
+  const focus = () => {
+    if (shop.node.hidden) stage.focus({ preventScroll: true });
+    else shop.focus();
+  };
+  const enter = () => {
+    const key = filter ? selected()?.key : shop.last();
+    switchView(true, state.pointed ? null : key);
+  };
+  listen.onclick = enter;
+  back.onclick = () => {
+    if (isRoom) switchView(false);
+    else changeGroup("", selected()?.key, true);
+    focus();
+  };
+  function navigate(id) {
+    if (id === "room") {
+      if (!isRoom) enter();
+      return;
     }
-    if (room !== isRoom) switchView(room);
-  });
+    // A room change keeps the host's offer. Returning to the bins dismisses it.
+    const choice = id || (isRoom && state.pointed ? "all" : "");
+    const returning = !choice && Boolean(filter) && !state.pointed;
+    if (!choice && state.pointed) onRelease();
+    const prior = selected();
+    if (filter && prior && !state.pointed) shop.follow(prior);
+    const keep = choice && choice !== "all" ? shop.last(choice) : filter ? prior?.key : shop.last();
+    changeGroup(choice, keep ?? prior?.key, returning && !isRoom);
+    if (isRoom) switchView(false);
+    focus();
+  }
 
   const showTabs = () => {
     const current = groups.findIndex((group) => group.id === selected()?.group);
@@ -119,9 +221,12 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     heading.textContent = isRoom ? t()("listeningRoom") : overview ? t()("library") : active?.name ?? t()("allRecords");
     picker.classList.toggle("overview", overview && !isRoom);
     setIcon(menu, overview && !isRoom ? "library" : "chevron");
-    back.hidden = isRoom || overview || Boolean(state.pointed);
+    back.hidden = !isRoom && (overview || Boolean(state.pointed));
+    listen.hidden = isRoom;
+    name(listen, t()("listeningRoom"));
+    menu.setAttribute("aria-label", heading.textContent);
     name(back, t()("back"));
-    select.value = isRoom ? "room" : filter;
+    index.select(isRoom ? "room" : filter);
     count.hidden = isRoom || filter !== "all";
     if (isRoom) return;
     shop.node.hidden = !overview;
@@ -157,6 +262,7 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     if (title.textContent !== chip.title) title.textContent = chip.title;
     if (credit.textContent !== chip.sub) credit.textContent = chip.sub;
     caption.title = label(current);
+    shop.labelPin(pin, current);
     name(now, t()("play") + " · " + chip.title);
     now.hidden = !chip.opens || chip.playable === false;
     prev.disabled = next.disabled = range.disabled = records.length < 2;
@@ -171,6 +277,10 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
   };
   prev.onclick = () => turn(-1); next.onclick = () => turn(1);
   caption.onclick = open;
+  pin.onclick = () => {
+    shop.togglePin(selected());
+    shop.labelPin(pin, selected());
+  };
   const optionsFor = (event) => {
     const offset = Number(event.target.closest(".counter-jacket")?.dataset.offset ?? 0);
     event.preventDefault();
@@ -264,13 +374,8 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     all = [...bins.values()].flat();
     groups = names.filter(({ id }) => bins.get(id).length).map((group) => group.name ? group : { ...group, name: t()("faceAlbums") });
     if (filter !== "all" && !bins.get(filter)?.length) filter = "";
-    const options = [["", t()("library")], ["all", t()("allRecords")], ...groups.map((group) => [group.id, group.name]), ["room", t()("listeningRoom")]];
-    const nextMenu = JSON.stringify(options);
-    if (menuSign !== nextMenu) {
-      menuSign = nextMenu;
-      select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
-    }
-    select.setAttribute("aria-label", t()("library"));
+    index.update([["", t()("library"), "library"], ["room", t()("listeningRoom"), "speaker"],
+      ["all", t()("allRecords"), "record"], ...groups.map((group) => [group.id, group.name, null, bins.get(group.id).length])], t()("library"));
     stage.setAttribute("aria-label", t()("library"));
     range.setAttribute("aria-label", t()("allRecords"));
     name(prev, t()("previous")); name(next, t()("next"));
@@ -284,5 +389,12 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     }
     draw();
   }
-  return { stage, picker, update, highlight, restore, release, sleep() { drag = null; } };
+  function follow(key) {
+    if (state.pointed) return;
+    const record = all.find((item) => item.key === key);
+    if (!record) return;
+    if (filter) changeGroup(filter === "all" ? filter : record.group, key);
+    else shop.follow(record);
+  }
+  return { stage, picker, back, listen, follow, closeMenu() { index.menu.hidePopover(); }, update, highlight, restore, release, sleep() { drag = null; } };
 }

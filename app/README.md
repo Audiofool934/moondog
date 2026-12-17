@@ -187,7 +187,11 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Press Down from the empty search field to focus the records.
   Use Left and Right to move across the display and Up and Down to flip through one bin.
   Inside a group, use Left and Right to browse and Enter to open a record.
-  The Library menu beside Search also lists **All records**, the groups, your playlists and the **Listening room**.
+  The pin beside a record's title adds it to the ledge or takes it down.
+  Open the Library menu or the current group name to jump between bins, **All records** and the **Listening room**.
+  The speaker beside Search takes you straight to the listening room and shows the last record you turned.
+  The back arrow returns to the bins or the open group.
+  Opening an album in the room brings that sleeve to the front when you return.
   Moondog remembers whether you used the records or the listening room last.
   In the listening room, two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
   Use the wheel or pinch there to zoom, drag to move, and click a record to open it.
