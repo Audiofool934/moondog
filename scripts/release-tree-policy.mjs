@@ -156,7 +156,8 @@ const forbiddenBasenames = new Set([
 // The desktop players share the recording selection for Keep.
 // Learned practices add their guide beside the listening-room stack.
 // The Library's listening room adds its scene rules, and the music map its two modules.
-export const maximumReleaseEntries = 610;
+// Returning listeners add the simulated host adapter, the visit runner and their integration tests.
+export const maximumReleaseEntries = 613;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
