@@ -34,11 +34,11 @@ test("the mix line reads right for one song, for an all-new set, and in the sing
   }
 });
 
-test("the prompt keeps plan size, queue brevity and movement dates in one voice", () => {
+test("the listener sets constraints on an open selection and history stays dated", () => {
   const prompt = runtimeWith(listAgentCapabilityDescriptors({})).agent.state.systemPrompt;
   assert.match(prompt, /For a playlist with a stated size, return that many tracks\. When the candidates cannot fill it with good fits, say so and ask before planning fewer\./u);
   assert.match(prompt, /Fewer, better: for a queue or an open pick/u);
-  assert.match(prompt, /For a queue, name the anchor and at most one or two highlights inside the short reply\./u);
+  assert.doesNotMatch(prompt, /one song in five|at most one or two highlights/iu);
   assert.match(prompt, /as of the latest stored listening/u);
   assert.match(prompt, /including plays Moondog never stored and songs Moondog itself played or queued/u);
   assert.match(prompt, /they asked to keep it out, and you can lift that if they want it now/u);

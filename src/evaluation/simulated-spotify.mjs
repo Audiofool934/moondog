@@ -85,6 +85,8 @@ const albumWords = (value) => [value.name, ...value.artists.map((artist) => arti
 const publicTrack = ({ aliases: _aliases, ...track }) => track;
 const publicAlbum = ({ aliases: _aliases, tracks: _tracks, ...value }) => value;
 
+export const catalogArtists = () => [...new Set(tracks.flatMap(song => song.artists.map(artist => artist.name)))];
+
 /** Every title, album and artist name in the catalog, longest first, for reading replies around them. */
 export function catalogNames() {
   const names = new Set();
@@ -106,7 +108,7 @@ export function createSimulatedSpotify({ devices = [
   // context is the album or list of songs being played, and contextIndex the song reached in it:
   // queued songs play first, then the context goes on from there.
   const state = { active, current: playing ? tracks.find((track) => track.id === playing) ?? null : null, playing: Boolean(playing),
-    progressMs: 42_000, queue: queue.map((id) => tracks.find((track) => track.id === id)).filter(Boolean),
+    progressMs: playing ? 42_000 : 0, queue: queue.map((id) => tracks.find((track) => track.id === id)).filter(Boolean),
     context: null, contextIndex: -1, contextUri: null, writes: [], unknown: [] };
   const json = (value, status = 200) => Response.json(value, { status });
   const empty = () => new Response(null, { status: 204 });
@@ -127,11 +129,27 @@ export function createSimulatedSpotify({ devices = [
   const offsetIndex = (list, offset) => (typeof offset?.uri === "string" ? list.findIndex((track) => track.uri === offset.uri) : Number(offset?.position ?? 0));
   const advance = () => {
     const next = state.queue.shift();
-    if (next) { state.current = next; state.progressMs = 0; return; }
-    if (state.context?.[state.contextIndex + 1]) { state.contextIndex += 1; state.current = state.context[state.contextIndex]; state.progressMs = 0; }
+    if (next) state.current = next;
+    else if (state.context?.[state.contextIndex + 1]) state.current = state.context[++state.contextIndex];
+    else { state.current = null; state.playing = false; }
+    state.progressMs = 0;
   };
   // Spotify's queue shows the listener's queue first, then the rest of what is playing.
   const upcoming = () => [...state.queue, ...(state.context ?? []).slice(state.contextIndex + 1)];
+
+  // Time passing and manual skips are listener events, never Spotify writes by the host.
+  function elapse(ms) {
+    if (!Number.isSafeInteger(ms) || ms < 0) throw new RangeError("Invalid elapsed time");
+    const finished = [];
+    while (state.playing && state.current && ms > 0) {
+      const left = Math.max(0, state.current.duration_ms - state.progressMs);
+      if (ms < left) { state.progressMs += ms; break; }
+      ms -= left;
+      finished.push(state.current);
+      advance();
+    }
+    return finished;
+  }
 
   async function fetchImpl(url, init = {}) {
     const parsed = new URL(url);
@@ -177,7 +195,7 @@ export function createSimulatedSpotify({ devices = [
       if (!state.active && path.startsWith("/me/player")) return respond(noDevice());
       // Like Spotify, pausing a paused player is refused.
       if (path === "/me/player/pause") { if (!state.playing) return respond(refused()); state.playing = false; return respond(empty()); }
-      if (path === "/me/player/next") { advance(); state.playing = true; return respond(empty()); }
+      if (path === "/me/player/next") { advance(); state.playing = Boolean(state.current); return respond(empty()); }
       if (path === "/me/player/previous") { state.progressMs = 0; return respond(empty()); }
       if (path === "/me/player/queue") {
         const item = tracks.find((track) => track.uri === query.uri);
@@ -236,5 +254,5 @@ export function createSimulatedSpotify({ devices = [
     return json({ error: { status: 404, message: `No simulated route for GET ${path}` } }, 404);
   }
 
-  return { fetchImpl, state, devices, findTrack: (id) => tracks.find((track) => track.id === id) ?? null };
+  return { fetchImpl, state, devices, upcoming, elapse, skip: advance, findTrack: (id) => tracks.find((track) => track.id === id) ?? null };
 }
