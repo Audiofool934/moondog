@@ -9,6 +9,7 @@ import { icon, make, name, scrollbar, setIcon } from "./ui.mjs";
 import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
 import { SCRATCH_MS, scratchMark } from "./mark.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
+import { motion } from "./music-motion.mjs";
 
 const SECTIONS = ["general", "appearance", "model", "playback", "library", "memory", "about"];
 // The thinking levels offered for every model that thinks; the core gives each model the nearest it has.
@@ -249,7 +250,10 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (section === "about" && !data.version) void window.moondogApp?.version?.().then((version) => { data.version = version; render(); });
     if (section === "about") void window.moondogApp?.updateChannel?.().then((channel) => { data.updates = channel; render(); }, () => {});
-    if (section === "appearance") void window.moondogApp?.appearance?.().then((value) => { data.appearance = value; render(); });
+    if (section === "appearance") {
+      void window.moondogApp?.appearance?.().then((value) => { data.appearance = value; render(); });
+      void motion.available().then((value) => { data.hearsMusic = value === true; render(); });
+    }
   }
 
   document.addEventListener("keydown", (event) => {
@@ -517,7 +521,26 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         + `<path class="icon-edge" d="${iconShape()}" clip-path="url(#${id}-inside)"/><path class="icon-ring" d="${iconShape(RING)}"/></svg>`;
       icons.append(option);
     }
-    return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), group(say("coverLight"), covers), isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+    return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), group(say("coverLight"), covers), motionGroup(choose),
+      isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+  }
+
+  // Moving with the music: off until the listener turns it on, since it asks macOS to let Moondog hear
+  // the music playing. Offered only where the Mac can, and while something in the window moves with it.
+  function motionGroup(choose) {
+    if (!data.hearsMusic || !motion.drawn) return null;
+    const segments = make("div", "segments");
+    segments.setAttribute("role", "radiogroup");
+    segments.setAttribute("aria-label", say("motion"));
+    for (const on of [false, true]) {
+      const chosen = (data.appearance.motion === true) === on;
+      const segment = button(say(on ? "motion.on" : "motion.off"), "segment", () => { if (!chosen) choose({ motion: on }); }, `motion:${on ? "on" : "off"}`);
+      segment.setAttribute("role", "radio");
+      segment.setAttribute("aria-checked", String(chosen));
+      segment.tabIndex = chosen ? 0 : -1;
+      segments.append(segment);
+    }
+    return group(say("motion"), segments, note(say("motionNote")));
   }
 
   function signInPanel() {

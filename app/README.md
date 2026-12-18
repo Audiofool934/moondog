@@ -138,6 +138,11 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Typing `/` lists commands by what they open (a mistyped one stays in the composer instead of going to Moondog): `/new`, `/model`, `/language`, `/appearance`, `/service`, `/device`, `/import`, `/taste` (or `/profile`), `/memory`, `/remember`, `/folder`, `/library`, `/playlist`, `/settings` and `/help`.
 - Settings (`⌘,`, or the button at the top right beside the player's) has Language, Appearance, Model, Playback, Import, Memory and About.
   Appearance sets the theme (System, Light or Dark) and the app icon.
+  On a Mac with macOS 14.2 or later, Appearance also has Move with the music, off by default.
+  Turned on, the dotted lip under the composer moves with the song playing: it lowers where the music's pitch classes lean, breathes with its loudness, ripples once a beat and sends a ring out at each attack.
+  The helper (`native/listen.swift`) hears only the processes music plays from: MusicKit's player service, the Music app, Spotify, the window itself and `mpv` for NetEase.
+  macOS asks once whether Moondog may record system audio; the sound stays in the helper, which sends the window only a few numbers about thirty times a second, and only while the window shows.
+  With reduced motion on, the lip stays still.
   Model lists the menu's models with the default named, one thinking scale for every model (a level a model lacks reaches it as the nearest lighter one), and the providers: OpenAI by a ChatGPT subscription or an API key, then Anthropic, Google and xAI by key, any other Pi provider once it has a key, and endpoints.
   More providers, one folded row after them, holds the other providers that take a key and have none yet: DeepSeek, Kimi (Moonshot AI, with its global and its China API), GLM (Z.AI) and OpenRouter, each with Add key.
   A key saved there moves its provider up among the others and opens it to its models, and removing the key folds it away again.

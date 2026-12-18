@@ -327,7 +327,9 @@ const saveBounds = () => {
 const appearanceFile = () => path.join(app.getPath("userData"), "appearance.json");
 const DOCK_ICONS = ["light", "dark"];
 // The theme is one of app/themes.mjs, with the listener's own two colours when they have made a theme.
-const appearanceOf = (value) => ({ ...themeChoice(value), cover: coverLight(value?.cover), icon: DOCK_ICONS.includes(value?.icon) ? value.icon : "light" });
+// motion: whether the window moves with the music playing, which needs listening (see updateHearing).
+const appearanceOf = (value) => ({ ...themeChoice(value), cover: coverLight(value?.cover), icon: DOCK_ICONS.includes(value?.icon) ? value.icon : "light",
+  motion: value?.motion === true });
 let appearance = appearanceOf(null);
 const iconFile = (name) => path.join(app.isPackaged ? path.join(process.resourcesPath, "brand") : path.join(here, "..", "assets", "brand"),
   `moondog-app-icon${name === "dark" ? "-dark" : ""}.png`);
@@ -385,6 +387,7 @@ function createWindow() {
   window.on("focus", () => core?.postMessage({ type: "focus" }));
   // Automated checks open the window without taking focus from the listener.
   window.once("ready-to-show", () => (process.env.MOONDOG_APP_DEBUG_PORT ? window.showInactive() : window.show()));
+  for (const change of ["show", "hide", "minimize", "restore", "closed"]) window.on(change, () => setImmediate(updateHearing));
   window.webContents.once("did-finish-load", () => {
     pageLoaded = true;
     void openCore();
@@ -467,6 +470,7 @@ ipcMain.on("appearance-now", (event) => { event.returnValue = appearance; });
 ipcMain.handle("set-appearance", (_event, choice) => {
   appearance = appearanceOf({ ...appearance, ...choice });
   applyAppearance();
+  updateHearing();
   try { writeFileSync(appearanceFile(), JSON.stringify(appearance)); } catch { /* The choice holds until Moondog quits. */ }
   return appearance;
 });
@@ -505,6 +509,7 @@ function startMusicHelper() {
       try { message = JSON.parse(line); } catch { continue; }
       if (message.type === "answer" && musicWaiting.has(message.id)) { musicWaiting.get(message.id)(message); musicWaiting.delete(message.id); }
       else if (message.type === "state") window?.webContents.send("apple-music", message);
+      else if (message.type === "sound") { if (hearing) window?.webContents.send("sound", message); }
       // The helper shares the app's identifier, so a quit meant for Moondog can reach it; the app quits.
       else if (message.type === "quit") app.quit();
     }
@@ -514,7 +519,7 @@ function startMusicHelper() {
   const lost = () => {
     if (gone) return;
     gone = true;
-    if (musicHelper === helper) musicHelper = null;
+    if (musicHelper === helper) { musicHelper = null; hearing = false; }
     for (const resolve of musicWaiting.values()) resolve({ error: "helperExited", canPlay: false });
     musicWaiting.clear();
     window?.webContents.send("apple-music", { type: "exited" });
@@ -546,6 +551,27 @@ ipcMain.handle("apple-music", (_event, command) => new Promise((resolve) => {
   // quickly or not at all.
   setTimeout(() => { if (musicWaiting.delete(message.id)) resolve({ error: "timeout", canPlay: false }); }, command.type === "authorize" ? 300_000 : command.type === "library" ? 180_000 : 20_000);
 }));
+
+// With Settings › Appearance › Move with the music on, the helper hears the players (native/listen.swift)
+// while the window shows, and the window gets a few numbers about thirty times a second. Process taps
+// came in macOS 14.2; macOS asks the listener once, the first time. A hidden window hears nothing.
+const [macMajor = 0, macMinor = 0] = isMac ? process.getSystemVersion().split(".").map(Number) : [];
+const canHearMusic = () => isMac && (macMajor > 14 || (macMajor === 14 && macMinor >= 2)) && existsSync(musicHelperFile());
+let hearing = false;
+function updateHearing() {
+  const shown = Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
+  const want = appearance.motion && shown && !quitting && canHearMusic();
+  if (want === hearing) return;
+  const helper = want ? startMusicHelper() : musicHelper;
+  hearing = Boolean(want && helper);
+  if (!helper) return;
+  const id = ++musicSequence;
+  // A failure stays quiet: the window keeps still, as it does with the setting off.
+  musicWaiting.set(id, (answer) => { if (answer?.error) console.warn(`Moondog could not hear the music: ${answer.error}`); });
+  helper.stdin.write(`${JSON.stringify({ type: "listen", id, on: want })}\n`);
+  if (!want) window?.webContents.send("sound", { type: "sound", quiet: true });
+}
+ipcMain.handle("hears-music", () => canHearMusic());
 
 // The page reports the language the core speaks, which a saved choice can set.
 ipcMain.on("language", (_event, value) => {
