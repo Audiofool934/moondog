@@ -111,7 +111,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
     open.append(front.sleeve);
     root.append(open, pin, start);
     const tile = { root, open, pin, start, front };
-    open.onclick = () => inspect(tile.record);
+    open.onclick = () => inspect(tile.record, open);
     start.onclick = () => play(tile.record.chip.opens);
     pin.onclick = () => {
       togglePin(tile.record);
@@ -195,7 +195,7 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
       }
     };
     inView.observe(bin.root);
-    tab.onclick = () => inspect(bin.record);
+    tab.onclick = () => inspect(bin.record, bin.open);
     bin.root.onfocusin = () => { active = bin; };
     let last = 0, distance = 0;
     bin.open.onwheel = (event) => {
@@ -270,9 +270,11 @@ export function recordShop({ store, t, search, inspect, onMenu, play }) {
     requestAnimationFrame(pageButtons);
   }
   return {
-    node, update, last, labelPin, togglePin,
+    node, update, last, labelPin, togglePin, wall, aisle,
+    front(id) { return bins.get(id)?.open; },
     follow({ group, key }) { lastTurned = group; pending.set(group, key); },
     remember(ids) { latest = ids; },
+    browse() { (bins.get(lastTurned) ?? active)?.open.click(); },
     focus() { active?.open.focus(); },
   };
 }

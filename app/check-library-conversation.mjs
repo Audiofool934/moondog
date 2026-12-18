@@ -63,7 +63,7 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
   check(menu.querySelector('[aria-checked="true"]').dataset.view && Number(dial.max) < full && cover() === first, "The selected divider lost its record");
   choose("all");
   check(Number(dial.max) === full && cover() === first, "All records did not keep the selected sleeve");
-  choose("room");
+  find(".counter-zoom").click();
   await waitFor(() => find(".map-cells")?.width > 300, "The record walls did not open");
   const stage = find(".map"); const tag = find(".map-tag");
   find(".face-search").focus();

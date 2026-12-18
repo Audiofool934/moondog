@@ -1,6 +1,7 @@
 // The shop, an open bin and the listening room share one collection.
 import { printSleeve, recordLabel as label, recordShop } from "./record-shop.mjs";
 import { make, name, icon, setIcon } from "./ui.mjs";
+import { reduced } from "./halftone.mjs";
 import { menuKey, reconcile } from "./library-parts.mjs";
 
 const wrap = (n, length) => (n % length + length) % length;
@@ -11,7 +12,7 @@ const button = (style, glyph) => {
   return node;
 };
 
-// The two views stay at the top. The rest of the index follows the actual bins.
+// The index only changes which records are in reach.
 function libraryIndex(trigger, choose) {
   const menu = make("div", "counter-menu");
   menu.id = "library-index";
@@ -101,7 +102,7 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
   const menu = button("counter-choice");
   menu.append(heading, icon("chevron"));
   const index = libraryIndex(menu, navigate);
-  const listen = button("counter-listen", "speaker");
+  const zoom = button("counter-zoom", "expand");
   const back = button("counter-back", "chevron");
   picker.append(back, menu, count, index.menu);
   const stage = make("section", "counter");
@@ -124,8 +125,23 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
   range.type = "range"; range.min = "0"; range.step = "1";
   ruler.append(range);
   fan.append(tabs, jackets);
-  const shop = recordShop({ store, t, play, search, onMenu, inspect(record) {
+  // Carry the front sleeve between the bin and the open fan. Only the cover
+  // moves, so the controls and their hit targets stay where they belong.
+  const carry = (from, to) => {
+    if (!from?.width || !to || reduced()) return;
+    const box = to.getBoundingClientRect();
+    if (!box.width || box.right < 0 || box.left > innerWidth) return;
+    const dx = from.left - box.left + (from.width - box.width) / 2;
+    const dy = from.top - box.top + (from.height - box.height) / 2;
+    to.querySelector(".counter-sleeve").animate([
+      { transform: `translate(${dx}px, ${dy}px) scale(${from.width / box.width})` },
+      { transform: "none" },
+    ], { duration: 265, easing: "cubic-bezier(.2,.72,.2,1)" });
+  };
+  const shop = recordShop({ store, t, play, search, onMenu, inspect(record, source) {
+    const from = source.getBoundingClientRect();
     changeGroup(record.group, record.key);
+    carry(from, visible.get(record.key)?.node);
     stage.focus({ preventScroll: true });
   } });
   stage.append(shop.node, fan, details, ruler);
@@ -152,22 +168,22 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     else shop.focus();
   };
   const enter = () => {
+    if (filter && selected() && !state.pointed) shop.follow(selected());
     const key = filter ? selected()?.key : shop.last();
     switchView(true, state.pointed ? null : key);
   };
-  listen.onclick = enter;
+  zoom.onclick = () => isRoom ? back.click() : enter();
   back.onclick = () => {
     if (isRoom) switchView(false);
-    else changeGroup("", selected()?.key, true);
+    else {
+      const record = selected();
+      const from = visible.get(record?.key)?.node.getBoundingClientRect();
+      changeGroup("", record?.key, true);
+      carry(from, shop.front(record?.group));
+    }
     focus();
   };
-  function navigate(id) {
-    if (id === "room") {
-      if (!isRoom) enter();
-      return;
-    }
-    // A room change keeps the host's offer. Returning to the bins dismisses it.
-    const choice = id || (isRoom && state.pointed ? "all" : "");
+  function navigate(choice) {
     const returning = !choice && Boolean(filter) && !state.pointed;
     if (!choice && state.pointed) onRelease();
     const prior = selected();
@@ -216,19 +232,20 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
   const draw = (returned) => {
     const current = selected();
     stage.classList.toggle("vacant", !current);
+    stage.inert = isRoom;
+    stage.classList.toggle("distant", isRoom);
     const active = groups.find((group) => group.id === filter);
-    const overview = !filter && !state.pointed;
-    heading.textContent = isRoom ? t()("listeningRoom") : overview ? t()("library") : active?.name ?? t()("allRecords");
-    picker.classList.toggle("overview", overview && !isRoom);
-    setIcon(menu, overview && !isRoom ? "library" : "chevron");
-    back.hidden = !isRoom && (overview || Boolean(state.pointed));
-    listen.hidden = isRoom;
-    name(listen, t()("listeningRoom"));
-    menu.setAttribute("aria-label", heading.textContent);
+    const overview = isRoom || (!filter && !state.pointed);
+    heading.textContent = overview ? t()("library") : active?.name ?? t()("allRecords");
+    picker.classList.toggle("overview", overview);
+    setIcon(menu, overview ? "library" : "chevron");
+    back.hidden = overview || Boolean(state.pointed);
+    setIcon(zoom, isRoom ? "restore" : "expand");
+    name(zoom, t()(isRoom ? "back" : "listeningRoom"));
+    name(menu, heading.textContent);
     name(back, t()("back"));
-    index.select(isRoom ? "room" : filter);
+    index.select(overview ? "" : filter);
     count.hidden = isRoom || filter !== "all";
-    if (isRoom) return;
     shop.node.hidden = !overview;
     fan.hidden = details.hidden = ruler.hidden = overview;
     if (overview) {
@@ -374,7 +391,7 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     all = [...bins.values()].flat();
     groups = names.filter(({ id }) => bins.get(id).length).map((group) => group.name ? group : { ...group, name: t()("faceAlbums") });
     if (filter !== "all" && !bins.get(filter)?.length) filter = "";
-    index.update([["", t()("library"), "library"], ["room", t()("listeningRoom"), "speaker"],
+    index.update([["", t()("library"), "library"],
       ["all", t()("allRecords"), "record"], ...groups.map((group) => [group.id, group.name, null, bins.get(group.id).length])], t()("library"));
     stage.setAttribute("aria-label", t()("library"));
     range.setAttribute("aria-label", t()("allRecords"));
@@ -393,8 +410,24 @@ export function recordCounter({ state, t, store, play, search, onRelease, onMenu
     if (state.pointed) return;
     const record = all.find((item) => item.key === key);
     if (!record) return;
+    shop.follow(record);
     if (filter) changeGroup(filter === "all" ? filter : record.group, key);
-    else shop.follow(record);
   }
-  return { stage, picker, back, listen, follow, closeMenu() { index.menu.hidePopover(); }, update, highlight, restore, release, sleep() { drag = null; } };
+  function step(out, target) {
+    if (isRoom) {
+      if (!out) back.click();
+    } else if (out) {
+      if (shop.node.hidden && !state.pointed) back.click();
+      else enter();
+    } else if (!shop.node.hidden) {
+      const tile = target.closest(".shop-tile") ?? document.activeElement.closest(".shop-tile");
+      if (tile) tile.querySelector(".shop-open").click();
+      else shop.browse();
+    }
+  }
+  return { stage, picker, back, zoom, step, display: shop.node, wall: shop.wall, aisle: shop.aisle,
+    follow, update, highlight, restore, release,
+    closeMenu() { index.menu.hidePopover(); },
+    sleep() { drag = null; },
+  };
 }

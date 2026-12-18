@@ -188,14 +188,17 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Use Left and Right to move across the display and Up and Down to flip through one bin.
   Inside a group, use Left and Right to browse and Enter to open a record.
   The pin beside a record's title adds it to the ledge or takes it down.
-  Open the Library menu or the current group name to jump between bins, **All records** and the **Listening room**.
-  The speaker beside Search takes you straight to the listening room and shows the last record you turned.
-  The back arrow returns to the bins or the open group.
-  Opening an album in the room brings that sleeve to the front when you return.
-  Moondog remembers whether you used the records or the listening room last.
-  In the listening room, two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
-  Use the wheel or pinch there to zoom, drag to move, and click a record to open it.
-  With the wall in focus, use the arrow keys to browse, Enter to open, + or - to zoom and 0 to return to the opening view.
+  The Library menu and the current group name open an index of the bins and **All records**.
+  Pinch inward to step back from an open sleeve to the bins and then to the whole listening room.
+  Pinch outward to come closer, or use the zoom button beside Search to see the room and return.
+  Click the right wall to come back to the display.
+  The ledge keeps your pins and each bin shows the record you left at the front.
+  The left wall holds the full collection, including folders, playlists and Saved.
+  Use the wheel to zoom the shelves, drag to move and click a record to open it.
+  Opening an album there brings that sleeve forward on your return.
+  With the records in focus, use + and - to change distance.
+  On the left wall, use the arrows to browse, Enter to open a record, + and - to inspect the shelf and 0 to reset the room.
+  Moondog remembers whether you last left the room close up or at a distance.
   Ask in the box below to change the room ("make it warmer", "let's sit in the den"), and Moondog designs it, keeps several rooms and moves between them.
   Ask “Which records in my library would fit a late train home?” and Moondog can bring the albums it picks to the front.
   Their covers, titles and artists appear above the message box and stay with the reply while the window is open.

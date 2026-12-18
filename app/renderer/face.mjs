@@ -395,17 +395,9 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   }
   let playingNow = null;
 
-  // The top level is the listener's listening room, drawn by map() below: two walls of shelves hold every record,
-  // in the order of the groups the host drew (state.map, src/core/music-map.mjs), and the floor holds a scene the
-  // host designed (state.room, src/core/listening-room.mjs). The wheel or a pinch comes closer and moves away
-  // round the pointer, a drag moves the room, and it opens where the listener left it. The listener's own
-  // playlists stand first on the wall. The arrow keys walk the shelves, Return opens a record, + and - come closer
-  // and move away, and 0 goes back to the opening view.
   const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
-  // The Library as a listening room, cut away and seen from above one corner. Two walls of shelves hold every
-  // record face out, in the host's order; the floor has the deck, a chair, a lamp. The room grows with the
-  // library. The whole scene is drawn flat, then printed: a fine newspaper screen over it that lets go as the
-  // listener comes close, so a sleeve up close is the cover itself.
+  // The collection runs along the left wall in music-map order. The right wall holds
+  // the very same DOM used to browse the bins. The floor carries the host's design.
   // The room is built once for the face: one stage, one print, one observer and one ticker. update() hands it the
   // library as it is now, and sleep() stops its work while the face shows something else.
   function map() {
@@ -457,21 +449,22 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       const style = getComputedStyle(document.documentElement);
       return { ...look(), type: style.getPropertyValue("--sans").trim() || "-apple-system, sans-serif", bar: Number.parseFloat(style.getPropertyValue("--bar")) || 44 };
     };
-    // Side 0 is the left wall, filled from its far end to the corner; side 1 is the right wall, from the corner out.
+    // The shelves on the left hold every record. The right wall carries the live ledge and bins.
     const lay = (groups) => {
-      const rows = Math.max(3, Math.round(Math.sqrt(records.length / 4.8)));
-      const cols = Math.max(7, Math.ceil(records.length / (2 * rows)));
-      const cells = [new Array(cols * rows).fill(null), new Array(cols * rows).fill(null)];
+      const rows = Math.max(3, Math.round(Math.sqrt(records.length / 1.85)));
+      const cols = Math.max(7, Math.ceil(records.length / rows));
+      const cells = [new Array(cols * rows).fill(null)];
       const sums = new Map(); let at = 0;
-      for (let side = 0; side < 2; side += 1) for (let col = 0; col < cols; col += 1) for (let row = 0; row < rows; row += 1) {
+      const side = 0;
+      for (let col = 0; col < cols; col += 1) for (let row = 0; row < rows; row += 1) {
         const record = records[at]; if (!record) continue; at += 1;
         cells[side][row * cols + col] = record; record.side = side; record.col = col; record.row = row;
-        const key = `${record.point.group}|${side}`; const sum = sums.get(key) ?? { group: record.point.group, side, col: 0, n: 0 };
+        const key = record.point.group; const sum = sums.get(key) ?? { group: key, col: 0, n: 0 };
         sum.col += col + 0.5; sum.n += 1; sums.set(key, sum);
       }
       const titles = groups.flatMap((group) => {
-        const best = [...sums.values()].filter((sum) => sum.group === group.id).sort((a, b) => b.n - a.n)[0];
-        return group.name && best ? [{ text: group.name, side: best.side, col: best.col / best.n }] : [];
+        const members = sums.get(group.id);
+        return group.name && members ? [{ group: group.id, text: group.name, col: members.col / members.n }] : [];
       });
       // The places that hold no record, wall by wall.
       const bare = cells.map((wall) => wall.flatMap((record, at) => (record ? [] : [[at % cols, Math.floor(at / cols)]])));
@@ -622,12 +615,12 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       const T = Math.max(TILE.least, Math.min(TILE.most, Math.floor(TILE.across / room.cols)));
       if (!boards || boards[0].tile !== T || boards[0].cols !== room.cols || boards[0].rows !== room.rows) {
         for (const old of boards ?? []) old.pad.width = old.pad.height = 0;
-        boards = [0, 1].map(() => {
+        boards = room.cells.map(() => {
           const pad = document.createElement("canvas"); pad.width = room.cols * T; pad.height = room.rows * T;
           const on = pad.getContext("2d"); on.imageSmoothingQuality = "high";
           return { pad, pen: on, tile: T, cols: room.cols, rows: room.rows };
         });
-        stocked = [[], []];
+        stocked = [[]];
       }
       for (const [side, board] of boards.entries()) for (let at = 0; at < room.cells[side].length; at += 1) {
         const record = room.cells[side][at]; const want = record?.sign ?? "";
@@ -984,7 +977,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       shape(on, [P(0, 0, 0), P(0, L, 0), P(0, L, BASE), P(0, 0, BASE)], "rgba(8,8,22,0.3)");
       shape(on, [P(0, 0, 0), P(L, 0, 0), P(L, 0, BASE), P(0, 0, BASE)], look_.trim);
     };
-    // The two walls of records, painted on every frame the scene is: the boards, the covers close up, the empty
+    // The collection shelves, painted on every frame the scene is: the boards, the covers close up, the empty
     // place of the record that plays, and the shade over what the host does not point at.
     const shelves = (on, box, pointed, lit, read, ratio) => {
       const s = view.s; const L = room.cols; const top = BASE + room.rows;
@@ -1126,6 +1119,9 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       view.x = Math.round(view.x * ratio) / ratio; view.y = Math.round(view.y * ratio) / ratio;
       const s = view.s; const L = room.cols; const H = room.high; const top = BASE + room.rows;
       const ease = (from, to) => { const raw = Math.min(1, Math.max(0, (s - from) / (to - from))); return raw * raw * (3 - 2 * raw); };
+      // Keep the live display on the right wall as the space pans, zooms or resizes.
+      const [wallX, wallY] = P(L / 2, 0, BASE + room.rows / 2);
+      project(wallX, wallY, L * s, room.rows * s);
       const printed = 1 - ease(44, 120);
       // A changed room comes in over the room before it, in under a second.
       const FADE = 700; const from = state.roomFrom; const since = from ? performance.now() - from.at : FADE;
@@ -1232,7 +1228,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       // between 60 and 90 px a record, or a little past the opening view where a small library opens closer than that.
       const whole = Math.max(60, opening(box) * 1.15);
       const named = Math.min(1, Math.max(0, (whole * 1.5 - s) / (whole * 0.5)));
-      if (named > 0 && room.titles.length) {
+      if (named > 0 && aimed && room.titles.length) {
         pen.textBaseline = "middle"; pen.textAlign = "center"; pen.font = `500 12px ${seen.type}`; pen.letterSpacing = "0px";
         // What lies over the room: a slip moves down from under the search field and the +, and one that a name being
         // typed or the note of an empty library would cover is left out.
@@ -1240,15 +1236,16 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
           kept = [[counter.picker, false], [finder, false], [add, false], [stage.parentNode?.querySelector(".map-typing"), true], [empty, true]].filter(([node]) => node).map(([node, covers]) => [node.getBoundingClientRect(), covers])
             .filter(([each]) => each.width).map(([each, covers]) => ({ x0: each.left - box.left - 8, x1: each.right - box.left + 8, y1: each.bottom - box.top + 8, covers }));
         }
-        const set = []; const hair = 1 / ratio; const within = (value, low, high) => (low <= high ? Math.min(high, Math.max(low, value)) : (low + high) / 2);
+        const hair = 1 / ratio; const within = (value, low, high) => (low <= high ? Math.min(high, Math.max(low, value)) : (low + high) / 2);
         for (const title of room.titles) {
-          let x = view.x + (title.side ? title.col : title.col - L) * s;
+          if (title.group !== aimed.point.group) continue;
+          let x = view.x + (title.col - L) * s;
           if (x < -200 || x > box.width + 200) continue;
           // Keep the type at reading size even when a long group name would take the whole wall.
           const limit = Math.min(184, box.width * 0.22, L * s / 2);
           const label = slipText(title.text, limit);
           const across = Math.ceil(pen.measureText(label).width) + 16; const half = across / 2;
-          const [start, end] = title.side ? [view.x, view.x + L * s] : [view.x - L * s, view.x];
+          const start = view.x - L * s; const end = view.x;
           x = within(within(x, start + half + 5, end - half - 5), 12 + half, box.width - 12 - half);
           // The crown where the slip stands now, and the wall's foot under it.
           const foot = view.y + Math.abs(x - view.x) / 2; const crown = foot - (top + CROWN) * s;
@@ -1260,9 +1257,6 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
           if (kept.some((each) => each.covers && x - half < each.x1 && x + half > each.x0 && y - 11 < each.y1)) continue;
           // A slip is whole or it is not there: none stands off its wall, or where the room goes at the bottom.
           if (y + 11 > foot || y + 11 > box.height - 40) continue;
-          // A name that would lie on one already set is left out; the larger groups come first.
-          if (set.some((other) => Math.abs(other.x - x) < (other.half + half) + 6 && Math.abs(other.y - y) < 26)) continue;
-          set.push({ x, y, half });
           const x0 = Math.round((x - half) * ratio) / ratio; const y0 = Math.round((y - 11) * ratio) / ratio;
           pen.globalAlpha = named;
           if (crown > y + 15) {
@@ -1343,7 +1337,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     window.addEventListener("focus", wake); window.addEventListener("blur", wake);
     window.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => { wake(); apply(); });
 
-    // The wheel and the pinch both come closer and move away, round the place under the pointer.
+    // The wheel zooms the collection around the pointer. A pinch moves between distances.
     const zoom = (px, py, to, box) => {
       travel = beforePicks = null;
       const s = Math.min(NEAR, Math.max(fit(box), to));
@@ -1354,7 +1348,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       event.preventDefault();
       if (pull) return;
       const box = stage.getBoundingClientRect();
-      zoom(event.clientX - box.left, event.clientY - box.top, view.s * Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0035)), box);
+      zoom(event.clientX - box.left, event.clientY - box.top, view.s * Math.exp(-event.deltaY * 0.0035), box);
       tag.hidden = true; apply();
     }, { passive: false });
     let drag = null;
@@ -1399,6 +1393,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       window.removeEventListener("mousemove", haul); window.removeEventListener("mouseup", drop);
       const moved = drag?.moved; drag = null; stage.classList.remove("dragging");
       if (moved || event.type !== "mouseup" || event.button !== 0 || !stage.contains(event.target)) return;
+      if (onDisplay(event)) { counter.step(false, stage); return; }
       const hit = under(event);
       if (hit) take(hit);
       // A click on the bare room lets go of what the host pointed at.
@@ -1410,7 +1405,14 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       drag = { x: event.clientX, y: event.clientY, moved: false };
       window.addEventListener("mousemove", haul); window.addEventListener("mouseup", drop);
     });
-    // The record at a place on the glass: the wall it is on, then its shelf and its place along it.
+    // Pick the same right-hand plane used by project().
+    const onDisplay = (event) => {
+      if (!room || !view?.s || !records.length) return false;
+      const box = stage.getBoundingClientRect();
+      const x = (event.clientX - box.left - view.x) / view.s;
+      const z = (view.y - event.clientY + box.top) / view.s + x / 2;
+      return x > 0 && x <= room.cols && z >= BASE && z <= room.high;
+    };
     const under = (event) => {
       if (!view?.s || !room) return null;
       const box = stage.getBoundingClientRect();
@@ -1418,7 +1420,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       const side = dx >= 0 ? 1 : 0; const along = Math.abs(dx);
       const row = Math.floor(BASE + room.rows - (along / 2 - dy)); const col = side ? Math.floor(along) : Math.floor(room.cols - along);
       if (col < 0 || row < 0 || col >= room.cols || row >= room.rows) return null;
-      return room.cells[side][row * room.cols + col];
+      return room.cells[side]?.[row * room.cols + col];
     };
     // The record under the pointer, or the one the keys aim at, says what it is: its real cover with its name and
     // its artist. The tag is made when another record is aimed at, not on every move.
@@ -1456,18 +1458,19 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       pointer = [event.clientX, event.clientY];
       if (still && keyed) return;
       const hit = under(event);
+      stage.classList.toggle("approach", !hit && onDisplay(event));
       if (hit === aimed && !keyed && (!hit || !tag.hidden)) return;
       aim(hit);
       if (hit) pin(hit); else tag.hidden = true;
     });
     const unaim = () => { tag.hidden = true; pointer = null; aim(null); };
-    stage.addEventListener("mouseleave", () => { pointer = null; if (!keyed) unaim(); });
+    stage.addEventListener("mouseleave", () => { stage.classList.remove("approach"); pointer = null; if (!keyed) unaim(); });
 
-    // The keys. The arrows move the aim along the shelves, across both walls as the glass shows them; Return takes the
+    // The keys. The arrows move the aim along the collection shelves. Return takes the
     // record out; + and - come closer and move away round it; 0 goes back to the opening view; Escape lets go of what
     // the host pointed at.
     const middle = (record) => { const at = corners(record); return [(at[0][0] + at[2][0]) / 2, (at[0][1] + at[2][1]) / 2]; };
-    const cell = (place_, row) => room.cells[place_ < room.cols ? 0 : 1][row * room.cols + (place_ % room.cols)];
+    const cell = (col, row) => room.cells[0][row * room.cols + col];
     // The record nearest a point on the glass: where the keys start when nothing is aimed at.
     const nearest = ([x, y]) => {
       let best = null; let least = Infinity;
@@ -1499,7 +1502,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       else if (keyed && tag.hidden) next = aimed;
       else {
         let place_ = (aimed.side ? room.cols : 0) + aimed.col + dx; let row = aimed.row + dy;
-        for (; !next && place_ >= 0 && place_ < room.cols * 2 && row >= 0 && row < room.rows; place_ += dx, row += dy) {
+        for (; !next && place_ >= 0 && place_ < room.cols && row >= 0 && row < room.rows; place_ += dx, row += dy) {
           next = cell(place_, row);
           // Along a shelf that ends early, the nearest record above it in the next column is the next one.
           for (let up = row - 1; !next && dx && up >= 0; up -= 1) next = cell(place_, up);
@@ -1569,10 +1572,39 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       wake();
     };
     return { stage, update, sleep, release, restore, apply,
+      get browsingShelf() { return Boolean(keyed && aimed && !tag.hidden); },
       enter(key) { arriving = key; stage.focus({ preventScroll: true }); apply(); },
     };
   }
-  // Both views share the Library and the search field. Only build the WebGL room on demand.
+  // One display, measured in its own plane. Project the same DOM onto the wall
+  // without recreating buttons, unloading covers or losing scroll positions.
+  let movement;
+  function moveDisplay(transform) {
+    const node = counter.display;
+    const from = node.style.transform;
+    if (!from && !transform) return;
+    node.style.transform = transform;
+    if (!from || !transform) {
+      movement?.cancel();
+      if (!reduced() && !node.hidden) movement = node.animate([
+        { transform: from || "none" }, { transform: transform || "none" },
+      ], { duration: 360, easing: "cubic-bezier(.2,.72,.2,1)" });
+    }
+  }
+  function project(x, y, width, height) {
+    const node = counter.display;
+    const { aisle, wall: ledge } = counter;
+    const span = aisle.offsetWidth;
+    const tall = aisle.offsetTop + aisle.offsetHeight - (ledge.hidden ? aisle : ledge).offsetTop;
+    if (!span || !tall) return;
+    const scale = Math.min(0.91 * width / span, 0.92 * height / tall);
+    const dx = x - node.offsetLeft - node.offsetWidth / 2;
+    const dy = y - node.offsetTop - node.offsetHeight / 2;
+    // The projected wall descends half a unit per unit of width.
+    moveDisplay(`translate(${dx}px, ${dy}px) skewY(26.565deg) scale(${scale})`);
+  }
+
+  // Only build the WebGL room when the listener steps away from the bins.
   let place = null; let walls = null;
   let roomView = store.get("moondog.library.view") === "room";
   const switchView = (room, key) => {
@@ -1587,7 +1619,27 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       if (key.startsWith("p:")) return playlistOptions(library().playlists.find((item) => item.id === chip.opens), event);
       return actions.playlistMenu({ id: chip.opens }, event, { gathered: true });
     } });
-  top.prepend(counter.picker, counter.listen);
+  top.prepend(counter.picker, counter.zoom);
+  // A pinch produces many wheel events. Spend each gesture on just one step.
+  let lastPinch = -Infinity, distance = 0, stepped = false;
+  sections.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey || !roomShows() || !event.deltaY) return;
+    event.preventDefault(); event.stopPropagation();
+    if (event.timeStamp - lastPinch > 220) { distance = 0; stepped = false; }
+    lastPinch = event.timeStamp;
+    distance += event.deltaY;
+    if (stepped || Math.abs(distance) < 8) return;
+    stepped = true;
+    counter.step(distance > 0, event.target);
+  }, { passive: false, capture: true });
+  sections.addEventListener("keydown", (event) => {
+    if (!roomShows() || event.altKey || event.metaKey || event.ctrlKey || event.target.closest("input, textarea")) return;
+    const out = ["-", "_"].includes(event.key);
+    if (!out && !["=", "+"].includes(event.key)) return;
+    if (roomView && (out || walls.browsingShelf)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (!event.repeat) counter.step(out, event.target);
+  }, true);
   // Where the map puts the artists, kept while the host's map and the library's artists stay the same, so a redraw
   // does not place them again.
   let placing = null;
@@ -1668,8 +1720,15 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     if (roomView) {
       place.stage.setAttribute("aria-label", t()("library"));
       place.update(points, [{ id: "yours", name: "" }, ...groups.filter((group) => group.id !== "yours")]);
-    } else walls?.sleep(true);
-    nodes.push(place.stage);
+    } else {
+      walls?.sleep(true);
+      moveDisplay("");
+    }
+    nodes.push(counter.stage);
+    if (walls) {
+      walls.stage.hidden = !roomView;
+      nodes.push(walls.stage);
+    }
     return nodes;
   }
 
@@ -1695,7 +1754,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     root.classList.toggle("flipping", !roomView && !query && !folder);
     searchHint();
     counter.picker.hidden = Boolean(query || folder);
-    counter.listen.hidden = counter.picker.hidden || roomView;
+    counter.zoom.hidden = counter.picker.hidden;
     if (folder && !query) {
       // A folder shows only what it holds.
       const node = make("section", "face-section");

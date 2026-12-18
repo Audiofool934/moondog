@@ -45,19 +45,15 @@ check(labels(picks()).join() === ids.join(), "The row lost a record or changed t
 if (sheet) check(sheet === find(".counter"), "The picks replaced the counter");
 check(selected() === "Kind of Blue", "The first pick did not come forward");
 if (state === "library-face") {
-  const menu = find(".counter-menu");
-  const choose = (id) => {
-    find(".counter-choice").click();
-    menu.querySelector(`[data-view="${id}"]`).click();
-  };
-  choose("room");
+  const zoom = find(".counter-zoom");
+  zoom.click();
   await waitFor(() => find(".map-cells")?.width > 300 && picks().offsetWidth, "The picks did not reach the listening room");
   const canvas = find(".map-cells");
   check(labels(picks()).join() === ids.join(), "The room lost the order of the picks");
-  choose("");
-  choose("room");
+  zoom.click();
+  zoom.click();
   check(canvas === find(".map-cells"), "The wall created another canvas");
-  choose("");
+  zoom.click();
   check(wall() && sheet === find(".counter") && selected() === "Kind of Blue", "Returning from the room lost the picks");
 }
 const long = state === "reply";
