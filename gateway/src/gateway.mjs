@@ -4,6 +4,7 @@
 // It keeps no conversation: only token counts per code per day.
 
 import { ADMIN_PAGE } from "./admin-page.mjs";
+import { invitePage } from "./invite-page.mjs";
 
 export const MODEL_ID = "moondog";
 export const INVITE_PATTERN = /^md-[0-9a-hjkmnp-tv-z]{24}$/u;
@@ -186,7 +187,7 @@ function wholeReplyStream(answer, record) {
   });
 }
 
-const adminPage = () => new Response(ADMIN_PAGE, {
+const page = (html) => new Response(html, {
   headers: {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
@@ -195,6 +196,7 @@ const adminPage = () => new Response(ADMIN_PAGE, {
     "x-robots-tag": "noindex",
   },
 });
+const adminPage = () => page(ADMIN_PAGE);
 
 /**
  * @param {object} options
@@ -428,6 +430,11 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
       }
       // The owner's page. It holds no data: it asks /admin/invites with the key the owner types.
       if (route === "GET /admin") return adminPage();
+      // An invite link opened in a browser: a page that hands the code to the app.
+      if (route.startsWith("GET /invite/")) {
+        const code = route.slice("GET /invite/".length).toLowerCase();
+        return INVITE_PATTERN.test(code) ? page(invitePage(code)) : refusal(404, "not_found", "Not found.");
+      }
       if (url.pathname.startsWith("/admin/")) return await admin(request, url);
       if (route === "GET /") return json(200, { service: "moondog-model", model: MODEL_ID });
       return refusal(404, "not_found", "Not found.");
