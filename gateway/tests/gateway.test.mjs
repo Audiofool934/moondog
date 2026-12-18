@@ -242,6 +242,18 @@ test("the admin page holds no data and asks for the key", async () => {
   assert.ok(!html.includes("first tester"));
 });
 
+test("an invite link opens a page that hands the code to the app", async () => {
+  const { call, code } = await setup({ upstreamReply: () => Response.json({}) });
+  const page = await call(`/invite/${code.toUpperCase()}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /text\/html/u);
+  const html = await page.text();
+  assert.ok(html.includes(`href="moondog://invite/${code}"`));
+  assert.ok(html.includes("https://moondog.audiofool.ai"));
+  assert.equal((await call("/invite/md-not-a-code")).status, 404);
+  assert.equal((await call("/invite/<script>")).status, 404);
+});
+
 test("an image goes to the vision model when the owner set one apart, and to the chat model otherwise", async () => {
   const image = { role: "user", content: [{ type: "text", text: "what is this cover?" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] };
   const answer = () => Response.json({ model: "x", choices: [{ message: { role: "assistant", content: "A record." } }], usage: { prompt_tokens: 10, completion_tokens: 2 } });
