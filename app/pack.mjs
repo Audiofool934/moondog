@@ -9,7 +9,7 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Arch, build, Platform } from "electron-builder";
-import { buildMusicHelper, MUSIC_USAGE } from "./native/build.mjs";
+import { buildMusicHelper, LISTEN_USAGE, MUSIC_USAGE } from "./native/build.mjs";
 import { desktopConfig, desktopTarget } from "./pack-config.mjs";
 import { builderSigningIdentity, command, digestFile, parseReleaseJson, phase, readJson, retryTimestampSigning, saveJson, signingIdentity, SIGNING_TEAM, RELEASE_REPO } from "./release-tools.mjs";
 import { assertProvenance, finalizeArtifacts, inspectApp, releaseNames, verifyArtifacts } from "./release-artifacts.mjs";
@@ -53,7 +53,7 @@ if (notarize) {
   if (existing && !existing.draft) throw new Error("This version is already public. Reuse its verified artifacts or publish a new version; do not rebuild it.");
 }
 const identity = sign ? await signingIdentity() : null;
-const configFor = (music) => desktopConfig({ root, version, buildNumber, output, target, sign, identity: builderSigningIdentity(identity), musicUsage: MUSIC_USAGE, music });
+const configFor = (music) => desktopConfig({ root, version, buildNumber, output, target, sign, identity: builderSigningIdentity(identity), musicUsage: MUSIC_USAGE, listenUsage: LISTEN_USAGE, music });
 let config = configFor(false);
 // npm.cmd cannot be spawned without a shell on Windows. Run npm's JavaScript entrypoint with this Node,
 // including when Node and npm live in a directory containing spaces.

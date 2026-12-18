@@ -9,6 +9,7 @@
 //   {"type":"pause"|"resume"|"next"|"previous"|"stop"}, {"type":"seek","ms":61000}
 //   {"id":4,"type":"library"}                    reads the listener's own Apple Music library: every song as
 //                                                {"title","artist","album","artwork","catalogId"}, in "songs"
+//   {"id":5,"type":"listen","on":true|false}     hears the music playing, for the window to move with (listen.swift)
 //
 // While a queue plays it reports {"type":"state","token":…} whenever the player changes and every few
 // seconds, with the index of the song in the window's list; {"status":"ended"} closes the queue.
@@ -238,6 +239,10 @@ final class Player {
       case "play":
         try await play(ids: command["ids"] as? [String] ?? [], start: command["start"] as? Int ?? 0, token: command["token"])
       case "library": answer.merge(try await library()) { _, new in new }
+      case "listen":
+        if let error = Listening.set(command["on"] as? Bool == true) { answer["error"] = error }
+        write(answer)
+        return
       case "stop": stop()
       // The rest act only on a queue of ours, never on whatever MusicKit held before.
       case "pause" where loaded: player.pause()

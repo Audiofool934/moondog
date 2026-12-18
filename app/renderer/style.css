@@ -211,6 +211,9 @@
 .field::after { content: ""; position: absolute; inset-inline: var(--r-4); top: 100%; height: calc(var(--ht-T) * 2.5); pointer-events: none;
   background: var(--field-cast); background-size: var(--ht-size); background-repeat: repeat-x;
   -webkit-mask-image: var(--field-fade); mask-image: var(--field-fade); }
+/* While the music moves it (music-motion.mjs), a canvas draws the lip on the same screen, deeper. */
+.field-motion { position: absolute; left: var(--r-4); top: 100%; width: calc(100% - 2 * var(--r-4)); height: calc(var(--ht-T) * 6); pointer-events: none; }
+.field.moving::after { visibility: hidden; }
 /* The library's + stands where the words begin, so the field's left edge gives it the room. */
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }

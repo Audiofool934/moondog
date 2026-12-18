@@ -165,7 +165,9 @@ const counterFiles = [
   "app/renderer/paper.webp",
   "app/renderer/patina.webp",
 ];
-export const maximumReleaseEntries = 611 + counterFiles.length;
+// Moving with the music adds the helper's listening, the window's motion and its test.
+const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
+export const maximumReleaseEntries = 611 + counterFiles.length + motionFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

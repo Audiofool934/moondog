@@ -16,6 +16,8 @@ const executable = path.join(out, "moondog-music");
 const bundle = path.join(out, "apps.noindex", "Moondog Music.app");
 
 export const MUSIC_USAGE = "Moondog plays the songs you ask for from Apple Music.";
+// Asked when the listener turns on Settings › Appearance › Move with the music; the sound stays on this Mac.
+export const LISTEN_USAGE = "Moondog listens to the music playing so the window can move with it. The sound stays on this Mac and is never recorded.";
 
 // The helper's Info.plist. It is also linked into the executable itself, so the packaged copy in
 // Contents/MacOS is signed as ai.audiofool.moondog like the app around it, however it is signed.
@@ -32,6 +34,7 @@ const INFO = `<?xml version="1.0" encoding="UTF-8"?>
   <key>LSUIElement</key><true/>
   <key>MoondogPublicPlaylistReader</key><true/>
   <key>NSAppleMusicUsageDescription</key><string>${MUSIC_USAGE}</string>
+  <key>NSAudioCaptureUsageDescription</key><string>${LISTEN_USAGE}</string>
 </dict></plist>
 `;
 
@@ -47,7 +50,7 @@ export async function buildMusicHelper({ bundle: withBundle = true, required = f
   try {
     await run("xcrun", ["swiftc", "-O", "-parse-as-library", "-swift-version", "5", "-target", "arm64-apple-macos14.0",
       "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", info,
-      path.join(here, "music.swift"), path.join(here, "catalog-playlist.swift"), "-o", executable], { maxBuffer: 8 * 1024 * 1024 });
+      path.join(here, "music.swift"), path.join(here, "catalog-playlist.swift"), path.join(here, "listen.swift"), "-o", executable], { maxBuffer: 8 * 1024 * 1024 });
   } catch (error) {
     if (required) throw new Error(`The release requires its Apple Music helper.\n${error.stderr || error.message}`);
     console.warn(`The Apple Music helper was not built, so the app plays previews: ${String(error.stderr || error.message).trim().split("\n")[0]}`);

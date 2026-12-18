@@ -11,7 +11,7 @@ export function desktopTarget(platform = process.platform, arch = process.arch) 
 }
 
 // identity is electron-builder's form of the Developer ID (builderSigningIdentity), or null to leave the app unsigned.
-export function desktopConfig({ root, version, buildNumber, output, target, sign = false, identity = null, musicUsage, music = false }) {
+export function desktopConfig({ root, version, buildNumber, output, target, sign = false, identity = null, musicUsage, listenUsage, music = false }) {
   const icon = path.join(root, "assets/brand/moondog-app-icon.png");
   return {
     appId: "ai.audiofool.moondog",
@@ -43,6 +43,7 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
       entitlements: "build-resources/entitlements.mac.plist",
       entitlementsInherit: "build-resources/entitlements.mac.plist",
       extendInfo: { ...(music ? { MoondogPublicPlaylistReader: true } : {}), NSAppleMusicUsageDescription: musicUsage,
+        ...(listenUsage ? { NSAudioCaptureUsageDescription: listenUsage } : {}),
         NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from." },
       identity,
       // pack.mjs notarizes the app and the DMG itself, so an interrupted submission can resume.
