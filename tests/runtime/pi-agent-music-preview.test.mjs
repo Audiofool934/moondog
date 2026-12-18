@@ -207,6 +207,68 @@ test("two occurrences from one cached catalog row can have different playback ou
   assert.deepEqual(logged.map(row => row.action), ["apple_music.preview"]);
 });
 
+test("a reaction to this song cannot set a direction or replace playback before the model sees the song", async t => {
+  const played = [];
+  const app = application({ played });
+  t.after(() => app.close());
+  app.musicPreviewPlayer.nowPlaying = () => ({
+    state: "playing", song: { title: "Fog Signal", artist_credit: "Night Crew" },
+    next: [{ title: "North Window", artist_credit: "Night Crew" }], position: 1, count: 2,
+  });
+  const { runtime, faux } = runtimeFor(app);
+  const calls = (...tools) => fauxAssistantMessage(tools, { stopReason: "toolUse" });
+  const say = text => fauxAssistantMessage([fauxText(text)]);
+  const now = () => fauxToolCall("moondog_listening_now", {});
+  const play = () => fauxToolCall("moondog_music_preview", {
+    mode: "play", tracks: [{ title: "Wind of Change", artist: "Scorpions" }],
+  });
+  const reaction = "这首挺带劲，金属";
+  const comment = "你说的金属味，是吉他那段吗？";
+  faux.setResponses([
+    calls(fauxToolCall("moondog_listening_moment", { source_text: reaction, likes: ["金属"] }), play()),
+    context => {
+      const results = context.messages.filter(message => message.role === "toolResult");
+      assert.deepEqual(results.map(message => message.isError), [true, true]);
+      assert.deepEqual(app.currentListeningMoment().likes, []);
+      assert.deepEqual(played, []);
+      return calls(now());
+    },
+    context => {
+      const read = context.messages.findLast(message => message.role === "toolResult");
+      const source = JSON.parse(read.content[0].text).sources[0];
+      assert.deepEqual([source.song.title, source.next[0].title], ["Fog Signal", "North Window"]);
+      return say(comment);
+    },
+  ]);
+  assert.equal((await runtime.prompt(reaction)).text, comment);
+  assert.deepEqual(played, []);
+
+  const direction = "这首继续放，这轮之后多选点金属";
+  faux.setResponses([
+    calls(now()),
+    calls(fauxToolCall("moondog_listening_moment", { source_text: direction, likes: ["金属"] })),
+    () => {
+      assert.deepEqual(app.currentListeningMoment().likes, ["金属"]);
+      return say("好，之后会多选些金属。");
+    },
+  ]);
+  assert.equal((await runtime.prompt(direction)).status, "completed");
+  assert.deepEqual(played, []);
+
+  // Neither last turn's read nor a simultaneous read informs the new choice.
+  faux.setResponses([
+    calls(now(), play()),
+    context => {
+      assert.equal(context.messages.findLast(message => message.role === "toolResult").isError, true);
+      assert.deepEqual(played, []);
+      return calls(play());
+    },
+    say("Playing Wind of Change."),
+  ]);
+  assert.equal((await runtime.prompt("Replace this song with Wind of Change now.")).status, "completed");
+  assert.equal(played.length, 1);
+});
+
 test("an unheard Apple Music request checks the resolved recording before playing", async t => {
   const played = [];
   const app = application({ played });
