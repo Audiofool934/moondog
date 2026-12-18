@@ -37,6 +37,9 @@ function checkRequest(context, { service, spotify, candidates }) {
   const tools = getCurrentTools(context.messages);
   const names = new Set(tools.map(tool => tool.name));
   const prompt = getCurrentSystemPrompt(context.messages);
+  assert.match(prompt, /Leave playback, the queue and preferences alone/u);
+  assert.match(prompt, /queue it and let this song finish/u);
+  assert.doesNotMatch(prompt, /When you recommend songs here, pass them to/u);
   // A registered discovery tool can itself name a playback tool that vanished in a service change.
   for (const text of [prompt, ...tools.map(tool => tool.description)]) {
     for (const [name] of text.matchAll(/\bmoondog_(?:(?:spotify|netease)_[a-z_]+|music_preview)\b/gu)) {

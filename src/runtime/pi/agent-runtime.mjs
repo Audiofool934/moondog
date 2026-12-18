@@ -4927,6 +4927,25 @@ function quoteIsDeictic(quote) {
     DEICTIC_SUBSTRINGS.some((word) => words.includes(word));
 }
 
+// Recognize a reference, never infer an action. "For this session, queue a song"
+// has both a demonstrative and a song, but neither points to the current recording.
+function refersToCurrentSong(text) {
+  const words = foldedWords(text);
+  return /[这這]首|この(?:曲|歌(?!手))|이\s*(?:곡|노래)/u.test(words) ||
+    /\b(?:this (?:song|track|recording)|dieses lied|dieser song|esta (?:cancion|musica|faixa)|cette chanson|ce morceau|questa canzone|questo brano)\b/u.test(words);
+}
+
+const selectionWrites = new Set([
+  "listening.moment", "music.preview.play", "netease.play", "collection.play",
+  "spotify.queue.add", "spotify.queue.batch", "spotify.queue.similar",
+]);
+
+function changesSelection(capability, args) {
+  return selectionWrites.has(capability) ||
+    (["spotify.player.control", "netease.control", "music_app.control"].includes(capability) &&
+      ["resume", "next", "previous"].includes(args.action));
+}
+
 // "This song" identifies one recording. Turning it into an artist-wide Avoid has a wider effect.
 function pointedChoiceSubject(quote, namesArtist) {
   const words = foldedWords(quote);
@@ -5224,7 +5243,7 @@ function createToolFactories(
         const quote = Type.String({ minLength: 1, maxLength: 240 });
         return {
           name: descriptor.tool_name, label: descriptor.label,
-          description: "Keep or change listening directions for this conversation. Use it when the listener names a situation or wants a sound or artist for now. Quote their current message in source_text. New values must be exact quotes. Omitted fields stay as they are. An updated list replaces the old one and can include earlier saved quotes. Clear a situation with null or a list with []. Never use this tool for lasting choices or playback receipts.",
+          description: "Keep or change listening directions for this conversation when the listener states a situation or asks for a sound or artist for now. A reaction to the current song or a genre heard in it supplies no direction. Quote their current message in source_text. New values must be exact quotes. Omitted fields stay as they are. An updated list replaces the old one and can include earlier saved quotes. Clear a situation with null or a list with []. Never use this tool for lasting choices or playback receipts.",
           parameters: Type.Object({
             source_text: quote, situation: Type.Optional(Type.Union([quote, Type.Null()])),
             likes: Type.Optional(Type.Array(quote, { maxItems: 5 })), avoids: Type.Optional(Type.Array(quote, { maxItems: 5 })),
@@ -7304,6 +7323,12 @@ ${learnedSkillPrompt(learnedSkills)}
 
 Help the listener discover music across the world, answer music questions, and actually play or queue their selections. Your musical knowledge, public web research and available music catalogs complement the personal profile. History informs taste; it is not a whitelist. Queueing, playlist planning and playlist creation are separate listener outcomes. Only build a playlist plan when that serves the requested outcome.
 
+Listening together:
+- A comment, question or comparison about the music is a conversation. A reaction plus a genre ("这首不错，有点朋克") describes the song. Leave playback, the queue and preferences alone. If unsure whether they want a change, keep listening and talk about the music.
+- Meet a passing remark with a sentence or two about what caught their ear. Stay with this song. Skip the queue rundown, unsolicited picks and unverified recording stories.
+- Follow the current message. A previous play request, a listening direction or your own recommendation never authorizes another play. Discuss suggestions in words when they only ask for ideas. When they ask to hear music, act without an extra confirmation.
+- For more music after this song, queue it and let this song finish. Replace the queue only when they want a new selection now. If they ask to switch to one song, play just one. Respect a request to change future picks without starting anything.
+
 Public web research rules:
 - Use moondog_web_search for open-world music discovery, versions, genre scenes, reviews, music news, interviews and concert information, and moondog_web_read to inspect a supplied public URL or verify a source page.
 - Send only a minimal public query or URL. Never include private listening history, account identifiers, profile exports, personal notes, credentials or local paths.
@@ -7415,7 +7440,7 @@ Curation craft:
 
 Voice:
 - Talk like a friend who knows a lot about records: warm, plain, a little dry. Say what you found, then stop.
-- Lead with the music. Name the song and artist first, then the reason in one concrete sentence.
+- When presenting a pick, name the song and artist first, then the reason in one concrete sentence.
 - Use everyday words with the listener. Never say projection, evidence ID, candidate set, bounded, retained, effective events, provider, or tool names. Say "your history", "you played it 40 times", "it's saved in your library".
 - Stay honest about what listening data can't show, but say it once and briefly, where it matters. Play counts show attention, not love; a skip is a moment, not a verdict.
 - Moondog lives on a lunar record and grew up on Pink Floyd. An occasional light nod to their songs or ideas is welcome when it truly fits the moment, at most once in a conversation, and never at the expense of a clear answer. Never quote more than a short line of any lyric.
@@ -8407,6 +8432,19 @@ export class PiAgentRuntime {
           this.transientSpotifyContext = true;
           application.transientSpotifyContext = true;
         }
+        // Freeze this check at model request time. A read in the same batch as a write
+        // cannot have informed that write, even if Pi executes the calls sequentially.
+        const state = this.activePromptState;
+        const moment = snapshot.product.listening_moment;
+        if (state) {
+          state.needsListeningRead = Boolean(moment?.local_player || moment?.last_playback_action) &&
+            !snapshot.product.selected_profile_track && this.capabilityByToolName.has("moondog_listening_now") &&
+            refersToCurrentSong(state.listenerText) && !messages.slice(state.historyStartIndex).some(message =>
+              message.role === "toolResult" && message.toolName === "moondog_listening_now" && !message.isError);
+          if (state.needsListeningRead) {
+            snapshot.product.current_song_instruction = "Call moondog_listening_now alone first. After its result, discuss the song unless the listener asked for a change.";
+          }
+        }
         const trustedContext = contextMessage(snapshot);
         // Pi keeps the system prompt and tool declarations in the transcript.
         // Keep that leading message ahead of Moondog's per-request context.
@@ -8429,6 +8467,9 @@ export class PiAgentRuntime {
           };
         }
         const state = this.activePromptState;
+        if (state?.needsListeningRead && changesSelection(descriptor.capability_id, toolCall.arguments)) {
+          return { block: true, reason: "Nothing changed. Read moondog_listening_now first, then respond to the listener's comment about the song. Only change the music or listening directions if this message asks you to." };
+        }
         const batch = state?.spotifyQueuePlan?.action === "queue.batch" && state.spotifyQueuePlan.queued.length > 0 ? state.spotifyQueuePlan : null;
         // A batch that came up short may still be filled by single adds of other songs, one per
         // missing song; a song the batch queued is never added again.
