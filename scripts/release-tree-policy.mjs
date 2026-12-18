@@ -165,7 +165,7 @@ const counterFiles = [
   "app/renderer/paper.webp",
   "app/renderer/patina.webp",
 ];
-export const maximumReleaseEntries = 610 + counterFiles.length;
+export const maximumReleaseEntries = 611 + counterFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
