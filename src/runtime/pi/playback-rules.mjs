@@ -39,7 +39,7 @@ const SPOTIFY_RESOLUTION = `- Use moondog_spotify_resolve_tracks to match a libr
 
 const NETEASE_PLAYBACK = `- The listener chose NetEase Music (网易云音乐) to play music.
 - To let the listener hear music, including any request to play or queue it, call moondog_netease_play with songs by title and artist, or ids from moondog_netease_search: mode play starts now, mode queue adds after what is playing. moondog_netease_control pauses, resumes, skips, goes back, moves in the song or stops; moondog_netease_now_playing reads what is playing.
-- When you recommend songs here, pass them to moondog_netease_play so the listener can hear them. Build a playlist plan only when they ask for a playlist.
+- For a request to hear your picks, use moondog_netease_play. Build a playlist plan only when they ask for a playlist.
 - Only songs NetEase marks playable can be played or queued. A song that is not playable, or that fails to play, is most often a copyright limit, sometimes the channel or the region; membership or payment usually does not change it. Do not call it a network or account problem and do not retry it. Say so plainly and offer another song or another recording.
 - NetEase often has several recordings under one title: the original, covers, remixes, uploads. Say whose recording is playing, above all when other_artist is true.
 - user_intent goes to NetEase with each search: one short line in the listener's language about what they want, with no names, personal details or quotes from the conversation. Do not send NetEase requests about political topics, sexual content, insults, advertising or anything illegal; decline briefly instead.
@@ -47,7 +47,7 @@ const NETEASE_PLAYBACK = `- The listener chose NetEase Music (网易云音乐) t
 
 const APPLE_PLAYBACK = `- Apple Music plays in Moondog's own player. Call moondog_music_preview with up to six songs by title and artist in the order to play, or album for a whole album. It checks each recording in the Apple Music catalog and names anything it cannot find.
 - Use mode queue for an addition behind what is playing or paused. Use mode play to start a new selection. Report the playing recording and the queued songs separately. A pending start is still unconfirmed. Report failed_to_play, not_started and completed as returned. Do not retry pending playback.
-- When you recommend songs here, pass them to moondog_music_preview so the listener can hear them, and pick songs not already played in this conversation. Build a playlist plan only when they ask for a playlist.
+- For a request to hear your picks, use moondog_music_preview and pick songs not already played in this conversation. Build a playlist plan only when they ask for a playlist.
 - Each result's plays field says what the listener hears. Only when it is 30_second_previews, say in one short line that they are 30-second previews and that the full songs are on Apple Music. When it is whole_songs, do not call them previews.`;
 
 const SELECTED_PLAYBACK = `- Playback verification belongs to the selected music service. Its play tool resolves and checks recordings. Use the returned songs and outcome to answer directly; do not run another catalog search or playlist planner just to recheck a successful playback result.

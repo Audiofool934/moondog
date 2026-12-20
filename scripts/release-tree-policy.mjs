@@ -167,7 +167,18 @@ const counterFiles = [
 ];
 // Moving with the music adds the helper's listening, the window's motion and its test.
 const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
-export const maximumReleaseEntries = 611 + counterFiles.length + motionFiles.length;
+// The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
+const listeningEvaluationFiles = [
+  "docs/LISTENING_EVAL.md",
+  "scripts/eval-listening.mjs",
+  "scripts/report-listening.mjs",
+  "src/evaluation/listening-host.mjs",
+  "src/evaluation/listening-relationship.mjs",
+  "src/evaluation/listening-session.mjs",
+  "tests/runtime/listening-relationship.test.mjs",
+  "tests/runtime/listening-session.test.mjs",
+];
+export const maximumReleaseEntries = 611 + counterFiles.length + motionFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

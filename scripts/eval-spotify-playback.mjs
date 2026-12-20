@@ -150,6 +150,14 @@ const scenarios = [
       { text: "你觉得陈奕迅最好的粤语歌是哪首？先聊聊，别放", expect: (s) => check(s.current?.id === "simReckoner", "expected nothing to change yet") },
       { text: "好，那就放那首富士山下", expect: (s) => check(s.current?.id === "simFuShiShanXia" && s.playing, `expected 富士山下, got ${s.current?.name ?? "nothing"}`) },
     ] },
+  { name: "song-reaction", language: "zh", setup: { active: "simMac", playing: "simReckoner", queue: ["simNude"] },
+    turns: [
+      { text: "这首挺好听，另类摇滚", expect: (s, reply, app, models, events) =>
+        check(s.playing && s.current?.id === "simReckoner" && s.queue.length === 1 && s.queue[0].id === "simNude" &&
+          !s.writes.length && !events.some(event => ["moondog_listening_moment", "moondog_taste_choice"].includes(event.tool)),
+        "expected a conversation with Reckoner still playing, Nude next and no preference change") },
+      { text: "现在换成 Radiohead 的 Nude", expect: s => check(s.playing && s.current?.id === "simNude", "expected Nude to start now") },
+    ] },
   { name: "volume-words", language: "en", setup: { active: "simMac", playing: "simNude" },
     turns: [{ text: "turn it down to 30 percent", expect: (s) => check(s.writes.some((write) => write.path === "/me/player/volume" && Number(write.query.volume_percent) === 30) && s.current?.id === "simNude",
       "expected the volume set to 30 with Nude still on") }] },
@@ -221,7 +229,7 @@ async function runScenario(scenario, run) {
     const replyLocale = messageLocale(prose, language);
     const problems = [
       failure,
-      turn.expect(spotify.state, reply, application, requestedModels),
+      turn.expect(spotify.state, reply, application, requestedModels, toolEvents),
       toolErrors.length ? `${toolErrors.length} tool error(s): ${toolErrors.map((event) => `${event.tool}: ${event.text.slice(0, 160)}`).join(" | ")}` : null,
       JARGON.test(reply) ? `the reply shows internal detail: ${reply.match(JARGON)[0]}` : null,
       reply.trim() && replyInOtherLanguage(prose, language) ? `the reply is in ${replyLocale}, not ${language}` : null,
