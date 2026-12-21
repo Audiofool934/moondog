@@ -94,15 +94,21 @@ const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (ev
 const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
   notice,
-  onSelection(before, after) {
+  onSelection(before, after, { drawn, cleared }) {
     // Only an explicit change to this draft's selection should retarget words already typed.
-    if (draftPlace?.ref === before.ref && input.value) {
+    if (drawn && !input.value && !photos.images.length && !photos.reading) {
+      input.value = t("albumAsk");
+      saveDraft();
+      renderComposer();
+    } else if (draftPlace?.ref === before.ref && input.value) {
       if (hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).replace(/^\n/u, "");
+      if (cleared && input.value === t("albumAsk")) input.value = "";
       draftPlace = after;
       visibleDraftHeader = false;
       saveDraft();
       renderComposer();
     }
+    if (drawn) input.focus();
     renderPlaceholder();
     renderWallPicks();
   },

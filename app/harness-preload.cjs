@@ -1413,15 +1413,19 @@ function reply({ text, key, libraryRef }, waited = null) {
   answering = true;
   send({ type: "turn", state: "start", id, key: key ?? waited, text, libraryRef, session: null, ...(waited ? { queued: waited } : {}) });
   send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "running", session: null });
-  // The hands-on album demo returns the selected sleeves, or three albums with playable fixtures.
+  // The demo stands in for a recommendation with a random pick from the attached albums.
   const demo = window.__harness.state === "library-albums" && document.querySelector(".album-browser:not([hidden])");
   let answer = REPLY;
   if (demo) {
     const selected = libraryRef?.startsWith("albums:") ? JSON.parse(libraryRef.slice(7)) : [];
-    const ids = selected.length ? selected : ["album:pink moon|nick drake", "album:harvest moon|neil young", "album:kind of blue|miles davis"];
+    const recommend = selected.length && text.includes(new URLSearchParams(location.search).get("albumAsk"));
+    const ids = recommend ? [selected[Math.floor(Math.random() * selected.length)]]
+      : selected.length ? selected : ["album:pink moon|nick drake", "album:harvest moon|neil young", "album:kind of blue|miles davis"];
     send({ type: "library-point", id, ids, session: null });
     const zh = document.documentElement.lang.startsWith("zh");
-    answer = selected.length
+    answer = recommend
+      ? (zh ? "这次抽到了这张。预览里是随机选的，还没接入模型。" : "Here’s the draw. This preview picks at random without a model.")
+      : selected.length
       ? (zh ? "已按你选择的顺序排好。点左上角返回原来的位置。" : "Here they are in the order you picked them. Go back to return to your place.")
       : (zh ? "从 Nick Drake 的木吉他开始，让 Neil Young 加一点摇摆，最后听 Miles Davis 的小号。" : "Start with Nick Drake’s guitar. Let Neil Young add a little swing before Miles Davis comes in.");
   }

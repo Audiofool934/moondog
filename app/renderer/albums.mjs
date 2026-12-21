@@ -40,7 +40,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
   const sizing = make("div", "album-sizing");
   const size = make("input", "album-size");
   size.type = "range";
-  size.min = "-2";
+  size.min = "-4";
   size.max = "2";
   size.value = String(Number(store.get("moondog.albums.size")) || 0);
   const smaller = button("tool", "", () => resize(size.valueAsNumber - 1));
@@ -50,7 +50,8 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
   sizing.append(smaller, size, larger);
   size.addEventListener("input", () => resize(size.valueAsNumber));
   size.addEventListener("dblclick", () => resize(0));
-  bar.append(exit, title, total, finder, sizing, order, view);
+  const draw = button("tool album-draw", "shuffle", drawAlbums);
+  bar.append(exit, title, total, finder, sizing, draw, order, view);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
@@ -75,7 +76,13 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     const q = search.value.trim();
     return q ? { ref: "search:" + q, label: "“" + q + "”" } : { ref: "library", label: t()("library") };
   };
+  let lastDraw;
+  function updateDraw() {
+    // A new draw can replace a random batch, never a selection made by hand.
+    draw.disabled = items.length < 2 || (chosen.length > 0 && albumSelectionRef(chosen) !== lastDraw);
+  }
   function renderSelection() {
+    updateDraw();
     const nodes = chosen.map((id) => {
       const album = index.get(id);
       const remove = button("album-ref", "", () => select(id));
@@ -96,12 +103,26 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       tile.querySelector(".album-select").setAttribute("aria-pressed", String(chosen.includes(tile.dataset.album)));
     }
   }
-  function change(ids) {
+  function drawAlbums() {
+    // Sample the whole result, including unmounted rows. Skip the last draw when possible.
+    const pool = items.map((album) => album.id);
+    const fresh = pool.filter((id) => !chosen.includes(id));
+    const candidates = fresh.length >= 3 ? fresh : pool;
+    const ids = [];
+    while (ids.length < 3 && candidates.length) {
+      const at = Math.floor(Math.random() * candidates.length);
+      ids.push(candidates.splice(at, 1)[0]);
+    }
+    anchor = undefined;
+    change(ids, true);
+  }
+  function change(ids, drawn = false) {
     if (ids.length && !albumSelectionRef(ids)) { notice(t()("albumLimit")); return; }
     const before = location();
     chosen = ids;
+    lastDraw = drawn ? albumSelectionRef(ids) : null;
     renderSelection();
-    onSelection(before, location());
+    onSelection(before, location(), { drawn, cleared: !ids.length });
   }
   function select(id, range = false) {
     const start = items.findIndex((album) => album.id === anchor);
@@ -127,7 +148,8 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     });
     enter.append(art, words);
     enter.tabIndex = at === focused ? 0 : -1;
-    enter.setAttribute("aria-label", label(album));
+    if (sheet.classList.contains("compact")) name(enter, label(album));
+    else enter.setAttribute("aria-label", label(album));
     enter.addEventListener("focus", () => {
       sheet.querySelector('.album-open[tabindex="0"]')?.setAttribute("tabindex", "-1");
       focused = at; enter.tabIndex = 0;
@@ -135,8 +157,6 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     const pick = button("album-select", "check", (event) => select(album.id, event.shiftKey));
     pick.setAttribute("aria-pressed", String(chosen.includes(album.id)));
     name(pick, t()("albumAttach") + " · " + label(album));
-    const play = button("album-play", "play", () => actions.play(album.id));
-    name(play, t()("play") + " · " + label(album));
     const more = (event) => { event.preventDefault(); void actions.playlistMenu(album, event, { gathered: true }); };
     item.addEventListener("contextmenu", more);
     enter.addEventListener("keydown", (event) => {
@@ -149,7 +169,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       if (next < 0) search.focus();
       else focusAt(Math.min(next, items.length - 1));
     });
-    item.append(enter, pick, play);
+    item.append(enter, pick);
     return item;
   }
   function focusAt(at) {
@@ -201,11 +221,15 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     sizeAnchor = pin;
     if (stage.hidden) return;
     const level = size.valueAsNumber;
-    smaller.disabled = level === -2;
-    larger.disabled = level === 2;
+    smaller.disabled = size.value === size.min;
+    larger.disabled = size.value === size.max;
     const featured = Boolean(!list && picks && items.length && items.length <= 4);
     stage.classList.toggle("featured", featured);
-    sheet.style.maxWidth = featured ? items.length * (255 + level * 50) + "px" : "";
+    const compact = !list && !featured && level < -2;
+    const artOnly = compact && level === -4;
+    sheet.classList.toggle("compact", compact);
+    sheet.classList.toggle("art-only", artOnly);
+    sheet.style.maxWidth = featured ? items.length * Math.max(100, 255 + level * 50) + "px" : "";
     if (!sheet.clientWidth) return;
     const hasFocus = retainFocus && sheet.contains(document.activeElement);
     width = sheet.clientWidth;
@@ -213,12 +237,14 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     // Vary the column count before spacing so a larger size never makes a cover smaller.
     const normal = Math.floor((width + (narrow ? 14 : 20)) / (narrow ? 134 : 153));
     const shift = Math.round(level * Math.max(1, normal / 5));
-    const limit = Math.max(1, Math.floor((width + 10) / 78));
+    const limit = Math.max(1, Math.floor((width + 8) / 56));
     columns = list ? 1 : Math.min(limit, Math.max(1, normal - shift));
     if (featured) columns = Math.min(columns, items.length);
-    const gap = featured ? 20 : narrow ? 14 + level * 2 : 20 + level * 4;
-    const cover = list ? 44 + level * 6 : Math.ceil((width + gap) / columns - gap);
-    pitch = list ? cover + 14 : cover + 65 + level * 4;
+    const gap = featured ? 20 : Math.max(8, narrow ? 14 + level * 2 : 20 + level * 4);
+    const listCover = level < -2 ? 40 + level * 4 : 44 + level * 6;
+    const cover = list ? listCover : Math.ceil((width + gap) / columns - gap);
+    const caption = artOnly ? gap : compact ? 34 : Math.max(57, 65 + level * 4);
+    pitch = cover + (list ? 14 : caption);
     sheet.style.setProperty("--row-cover", cover + "px");
     stage.classList.toggle("as-list", list);
     sheet.style.setProperty("--columns", columns);
@@ -260,6 +286,8 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     total.textContent = items.length.toLocaleString();
     order.hidden = Boolean(picks);
     order.setAttribute("aria-pressed", String(byArtist));
+    updateDraw();
+    name(draw, t()("albumDraw"));
     name(size, t()("albumSize"));
     name(smaller, t()("albumSmaller"));
     name(larger, t()("albumLarger"));

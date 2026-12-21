@@ -20,6 +20,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { windowStrings } from "./strings.mjs";
 import { windowChrome } from "./platform.mjs";
 import { THEMES, themeLook } from "./themes.mjs";
 import { drawCover } from "../src/integrations/stable-audio/cover.mjs";
@@ -95,7 +96,7 @@ app.whenReady().then(async () => {
   window.webContents.on("console-message", (event) => {
     if (event.level === "error" || event.level === "warning") process.stderr.write(`[page] ${event.message}\n`);
   });
-  const load = () => window.loadFile(path.join(here, "dist", "index.html"), { query: { locale } });
+  const load = () => window.loadFile(path.join(here, "dist", "index.html"), { query: { locale, albumAsk: windowStrings(locale)("albumAsk") } });
   // A theme chosen in Settings sets the scheme, as main.mjs does; System is the scheme this run draws.
   let drawing = themes[0] ?? "light";
   ipcMain.handle("harness-appearance", (_event, choice) => {
