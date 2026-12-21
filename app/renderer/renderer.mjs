@@ -12,7 +12,7 @@ import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
-import { isMac, platform, shortcuts } from "./platform.mjs";
+import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
 import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
@@ -93,6 +93,25 @@ const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (ev
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
+  notice,
+  onPick(scope, albumCandidates, again) {
+    if (!state.ready || state.streaming || state.turns.some(turn => turn.pending)) return;
+    if (state.model?.state !== "configured") { settings.show("model"); return; }
+    const words = t(again ? "albumAgain" : "albumDraw");
+    submitText(libraryDraftText(words, scope), [], scope.ref, { albumCandidates, previousAlbums: again ? state.pointed.records : undefined });
+  },
+  onSelection(before, after) {
+    // Only an explicit change to this draft's selection should retarget words already typed.
+    if (draftPlace?.ref === before.ref && input.value) {
+      if (hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).replace(/^\n/u, "");
+      draftPlace = after;
+      visibleDraftHeader = false;
+      saveDraft();
+      renderComposer();
+    }
+    renderPlaceholder();
+    renderWallPicks();
+  },
   onRelease: () => dismissRecords(),
   firstRecord: () => wallPicks.querySelector(".pick-open"),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
@@ -314,6 +333,13 @@ function libraryLocation() {
   return { ref: id, label };
 }
 function openLibraryRef(ref) {
+  if (ref.startsWith("albums:")) {
+    dismissRecords();
+    closePlaylist({ focus: false });
+    void flip("library", { focus: false });
+    face.showLocation(ref);
+    return;
+  }
   if (ref !== "library" && !ref.startsWith("folder:") && !ref.startsWith("search:")) return openPlaylist(ref);
   closePlaylist({ focus: false });
   face.showLocation(ref);
@@ -333,9 +359,9 @@ function renderPlaceholder() {
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
-  renderPlaceholder();
   shelf.render();
   face.render();
+  renderPlaceholder();
   renderWallPicks();
   taste.render();
   library.render();
@@ -533,10 +559,11 @@ let libraryTurn = null;
 const replyLine = $("library-reply");
 const wallPicks = make("div", "record-picks");
 wallPicks.hidden = true;
-replyLine.before(wallPicks);
+replyLine.before(wallPicks, face.tray);
 const renderRecordPicks = createRecordPicks({ state, send, t: tr, menu, open: openPlaylist,
   show: (ids) => showRecords(ids, { focus: true }), close: () => { dismissRecords(); input.focus(); } });
 function renderWallPicks() {
+  if (face.browsing) { wallPicks.hidden = true; return; }
   renderRecordPicks(wallPicks, state.pointed?.records, true);
   if (state.face !== "library" || state.shelf || state.taste || face.location.ref !== "library") wallPicks.hidden = true;
 }
@@ -554,9 +581,10 @@ function showRecords(records, { focus = false, turn = null } = {}) {
   if (!records.length) { releaseRecords(); return; }
   state.pointed = { records, ids: new Set(records), turn };
   if (state.shelf) closePlaylist({ focus: false });
-  if (face.location.ref !== "library") face.showLocation("library");
+  if (!face.browsing && face.location.ref !== "library") face.showLocation("library");
   flip("library", { focus: false });
-  if (focus) wallPicks.querySelector(".pick-open")?.focus({ preventScroll: true });
+  if (focus && face.browsing) face.focus();
+  else if (focus) wallPicks.querySelector(".pick-open")?.focus({ preventScroll: true });
 }
 for (const event of ["focusin", "pointerover"]) wallPicks.addEventListener(event, ({ target }) => face.highlight(target.closest("[data-album]")?.dataset.album));
 for (const event of ["focusout", "pointerleave"]) wallPicks.addEventListener(event, () => face.highlight(null));
@@ -578,7 +606,7 @@ function endLibraryReply() {
 function watchingLibraryReply(turn) {
   if (libraryTurn !== turn.id || state.taste) return false;
   const here = libraryLocation()?.ref;
-  return here && (turn.from === here || (here === "library" && state.pointed?.turn === turn.id));
+  return here && (turn.from === here || ((here === "library" || face.showingPicks) && state.pointed?.turn === turn.id));
 }
 replyLine.addEventListener("click", () => void flip("conversation"));
 const actionSteps = new Set(["play", "pause", "skip", "queue", "keep", "make", "previews", "move"]);
@@ -588,14 +616,18 @@ function renderLibraryReply() {
   const turn = state.turns[index];
   if (!turn || !watchingLibraryReply(turn)) { endLibraryReply(); return; }
   const answer = nodes[index]?.node.parts?.text;
-  const words = answer?.textContent.trim() || stepOf(turn) || playedTarget(turn)?.title || "";
+  const reply = face.browsing && answer?.children.length > 1
+    ? Array.from(answer.children, (block) => block.textContent.trim()).join("\n") : answer?.textContent.trim();
+  const words = reply || stepOf(turn) || playedTarget(turn)?.title || "";
   if (replyLine.textContent !== words) replyLine.textContent = words;
   replyLine.hidden = !words;
+  name(replyLine, t("faceConversation"));
   const acted = turn.records?.length || playedTarget(turn) || turn.activity?.some((call) => call.state === "done" && actionSteps.has(kindOf(call.tool, call.args)));
   // A paragraph can sit above the field. An explanation, list, table or answer too wide for
   // this window needs the conversation. Use the actual reply and the space the listener has.
   const needsRoom = turn.text && (answer?.children.length > 1 || answer?.querySelector("ul, ol, table, pre, blockquote, h1, h2, h3, a")
     || replyLine.scrollWidth > replyLine.clientWidth + 1);
+  if (face.browsing && words) return;
   if (needsRoom || (!turn.streaming && (!acted || turn.failed || !words))) void flip("conversation", { focus: false });
 }
 
@@ -1717,6 +1749,7 @@ function renderAttachments() {
 function renderComposer() {
   const button = $("send");
   const streaming = Boolean(state.streaming);
+  face.setPickWaiting(!state.ready || streaming || state.turns.some(turn => turn.pending));
   // An empty field leaves the button drawn as it is; sending nothing does nothing.
   button.disabled = !streaming && Boolean((state.waiting && !state.ready) || photos.reading);
   name(button, streaming ? t("stop") : t("send"), streaming ? shortcuts.stop : "↩");
@@ -1777,7 +1810,7 @@ function clearComposer(sentLibraryDraft = false) {
 }
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = images => images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })) } : {};
-function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null } = {}) {
+function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null, albumCandidates = null, previousAlbums } = {}) {
   if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
@@ -1804,9 +1837,14 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
   // While this conversation answers, the message waits above the composer; the core says so.
   photos.remember(composerSession, key, images);
   // Otherwise the words show at once; the core's start of the turn adopts them.
-  if (!state.streaming) { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
+  if (!state.streaming) {
+    // A second pick draws from the same shelf, even while looking at the last answer.
+    const from = albumCandidates ? libraryLocation()?.ref : null;
+    state.turns.push({ role: "user", text, pending: true, key, libraryRef, from, ...imagesFor(images) });
+    renderConversation();
+  }
   send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
-    ...(recovery ? { recovery } : {}),
+    ...(recovery ? { recovery } : {}), ...(albumCandidates ? { albumCandidates, previousAlbums } : {}),
     ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
@@ -2929,6 +2967,11 @@ document.addEventListener("keydown", (event) => {
   // Escape that just closed Settings is spent; it must not also stop the reply behind it.
   if (settings.open || event.defaultPrevented) return;
   if (immersed()) { if (event.key === "Escape" && !pinned) immerse(false); return; }
+  if (face.browsing && primaryModifier(event) && !event.altKey && !event.shiftKey && !event.isComposing) {
+    const key = event.key.toLowerCase();
+    if (key === "k" || key === "f") { event.preventDefault(); face.focusSearch(); return; }
+    if (key === "j") { event.preventDefault(); input.focus(); return; }
+  }
   if (event.key === "Escape" && state.taste && event.target.matches?.(".taste-search")) { closeTaste(); return; }
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
@@ -3038,7 +3081,9 @@ function receive({ data }) {
   }
   if (data.type === "library-collection") {
     state.collection = data;
+    if (state.shelf?.playlist?.collection === "album") shelf.render();
     face.render();
+    renderPlaceholder();
     renderWallPicks();
     if (state.turns.some((turn) => turn.records?.length)) renderSoon();
   }
@@ -3123,7 +3168,7 @@ function receive({ data }) {
     if ((data.code === "message_busy" || data.code === "prompt") && onScreen(data) && pending >= 0) {
       const [turn] = state.turns.splice(pending, 1);
       renderConversation();
-      if (!input.value.trim()) {
+      if (!turn.from && !input.value.trim()) {
         input.value = turn.text;
         returnedLocation = turn.libraryRef ? { ref: turn.libraryRef, label: headerOf(turn.text).slice(1) } : null;
         saveDraft(data.profileSeed);
@@ -3167,6 +3212,7 @@ function receive({ data }) {
     if (data.current !== state.current) {
       clearLibraryReply();
       releaseRecords();
+      face.resetSelection();
       resetProposals();
       offered.length = 0;
     }
@@ -3273,7 +3319,7 @@ function receive({ data }) {
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
       const waited = photos.take(data.session, data.key ?? data.queued);
       state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
-        { role: "assistant", id: data.id, text: "", activity: [], from: data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
+        { role: "assistant", id: data.id, text: "", activity: [], from: sent?.from ?? data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
     } else {
       const turn = streamingTurn(data.id);
       if (turn) {

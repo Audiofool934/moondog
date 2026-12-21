@@ -5,13 +5,14 @@
 // without typing and without the sidebar: every sleeve opens, plays from its own button, is renamed, moved and
 // deleted from its menu, the + makes a playlist or a folder or reads a link, and the arrow keys walk the grid.
 import { primaryModifier } from "./platform.mjs";
-import { matchLibraryNames } from "../../src/core/library-names.mjs";
+import { albumSleeves, matchLibraryNames } from "../../src/core/library-names.mjs";
 import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
 import { artistRoom, placeMusicMap } from "../../src/core/music-map.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
 import { castUnder, GLSL_SCREEN, look, onLook, reduced, tile as screenTile } from "./halftone.mjs";
 import { artBox, land } from "./shelf.mjs";
 import { icon, make, name } from "./ui.mjs";
+import { albumBrowser } from "./albums.mjs";
 import { recordCounter } from "./counter.mjs";
 
 const SEARCH_WAIT_MS = 140;
@@ -111,7 +112,7 @@ const PRINT_FRAGMENT = `#version 300 es
     ink = vec4(colour * held, here.a * held);
   }`;
 
-export function createFace({ root, state, send, t, store, menuPoint, open, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, store, menuPoint, open, onPick, onSelection, notice, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -126,7 +127,10 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   const add = make("button", "tool face-add");
   add.type = "button";
   add.append(icon("plus"));
-  top.append(finder, add);
+  const browse = make("button", "tool browse-albums");
+  browse.type = "button";
+  browse.append(icon("grid"));
+  top.append(finder, browse, add);
   const sections = make("div", "face-sections");
   const empty = make("p", "face-empty");
   scroller.append(top, sections, empty);
@@ -1558,8 +1562,23 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   }
   // Both views share the Library and the search field. Only build the WebGL room on demand.
   let place = null; let walls = null;
+  let browsing = store.get("moondog.library.view") === "albums";
+  const browser = albumBrowser({ state, t, store, open, actions, onRelease, onPick, onSelection, onLocationChange, notice,
+    back: () => {
+      if (state.pointed) { onRelease(); return; }
+      browsing = false;
+      store.set("moondog.library.view", roomView ? "room" : "records");
+      render(); onLocationChange(); browse.focus();
+    } });
+  root.append(browser.stage);
+  browse.addEventListener("click", () => {
+    browsing = true;
+    store.set("moondog.library.view", "albums");
+    render(); onLocationChange(); browser.focus();
+  });
   let roomView = store.get("moondog.library.view") === "room";
   const switchView = (room) => {
+    browsing = false;
     roomView = room;
     store.set("moondog.library.view", room ? "room" : "records");
     render(); onLocationChange();
@@ -1581,7 +1600,8 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   };
   function shop() {
     const { playlists } = library();
-    const { albums, artists, made } = collection();
+    const { artists, made } = collection();
+    const albums = albumSleeves(collection().albums);
     const points = [];
     const point = (key, name_, group, chips, open_, extra = {}) => points.push({ key, name: name_, group, chips, open: open_, weight: 0.2, sub: "", room: artistRoom(chips.length), ...extra });
     const behind = new Map();
@@ -1593,7 +1613,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
     const most = Math.max(1, ...[...behind.values()].map((held) => held.length));
     // Two different records can share a title. Take only the playing sleeve off the wall.
     const title = told(playingNow?.album);
-    const candidates = title ? albums.filter((album) => told(album.name) === title) : [];
+    const candidates = title ? albums.filter(album => (album.editions ?? [album]).some(release => told(release.name) === title)) : [];
     const playing = candidates.length === 1 ? candidates[0]
       : candidates.find((album) => playingNow.image && coverUrl(album.cover) === playingNow.image)
         ?? candidates.find((album) => playingNow.artists?.some((artist) => told(artist) === told(album.artist)));
@@ -1659,7 +1679,19 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
   function render() {
     const hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
     if (root.hidden !== hidden) root.hidden = hidden;
-    if (hidden) { shown = false; place?.sleep(true); return; }
+    if (hidden) { browser.hide(); shown = false; place?.sleep(true); return; }
+    const showAlbums = browsing && !folderId && !query && !draft;
+    scroller.hidden = showAlbums;
+    root.classList.toggle("browsing", showAlbums);
+    if (showAlbums) {
+      place?.sleep(true);
+      root.classList.remove("mapped", "flipping");
+      browser.update(collection().albums);
+      return;
+    }
+    browser.hide();
+    name(browse, t()("faceAlbums"));
+    browse.hidden = Boolean(query || folderId || draft || !collection().albums.length);
     search.setAttribute("aria-label", t()("searchLibrary"));
     name(add, t()("libraryNew"));
     // Updates wait while a name is being typed, so the field and its text stay.
@@ -1692,7 +1724,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       wanted.push(
         query ? section(t()("faceSongs"), songs, "shelf-tracks face-songs") : null,
         section(t()("facePlaylists"), playlistTiles(matches)),
-        section(t()("faceAlbums"), albums.filter((album) => matches(album.name, album.artist))
+        section(t()("faceAlbums"), albumSleeves(albums.filter((album) => matches(album.name, album.artist)))
           .map((album) => gatheredTile({ key: album.id, cover: coverUrl(album.cover), glyph: "record", title: album.name, sub: album.artist }))),
         section(t()("faceArtists"), artists.filter((artist) => matches(artist.name))
           .map((artist) => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) }))),
@@ -1722,24 +1754,40 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onLoc
       if (place === counter) counter.highlight(id);
       else walls?.apply();
     },
-    release() { walls?.restore(); counter.restore(); },
-    get roomView() { return roomView; },
+    release() {
+      walls?.restore(); counter.restore();
+      if (!browser.stage.hidden) { render(); onLocationChange(); }
+    },
+    tray: browser.tray,
+    setPickWaiting: browser.setWaiting,
+    resetSelection: browser.resetSelection,
+    get browsing() { return !browser.stage.hidden; },
+    get showingPicks() { return !browser.stage.hidden && browser.showingPicks; },
+    get roomView() { return !browsing && roomView; },
     showRoom() { switchView(true); },
     get location() {
+      if (!browser.stage.hidden) return browser.location();
       if (query) return { ref: `search:${query}`, label: `“${query}”` };
       const folder = folderId && actions.folderOf(folderId);
       return folder ? { ref: `folder:${folder.id}`, label: folder.name } : { ref: "library", label: t()("library") };
     },
     showLocation(ref) {
+      if (ref.startsWith("albums:")) {
+        browsing = true;
+        stepInto(null);
+        browser.restore(ref, collection().albums);
+        onLocationChange();
+        return;
+      }
       stepInto(ref.startsWith("folder:") ? ref.slice(7) : null);
       if (ref.startsWith("search:")) { search.value = ref.slice(7); search.dispatchEvent(new Event("input")); }
     },
     // Something new, named on a tile at the top level or in the folder that shows.
     startNew(kind) { startNew(kind, kind === "playlist" ? null : folderId); },
     found(data) { if (data.query === query) { found = { query: data.query, entries: data.entries ?? [] }; render(); } },
-    focus() { (first() ?? search).focus({ preventScroll: true }); },
-    focusSearch() { search.focus(); search.select(); },
-    get searching() { return document.activeElement === search; },
+    focus() { if (!browser.stage.hidden) return browser.focus(); (first() ?? search).focus({ preventScroll: true }); },
+    focusSearch() { const field = browser.stage.hidden ? search : browser.search; field.focus(); field.select(); },
+    get searching() { return document.activeElement === search || document.activeElement === browser.search; },
     // The player's song among a search's results shows its bars, as in a playlist.
     syncPlaying(now) {
       const before = playingNow;

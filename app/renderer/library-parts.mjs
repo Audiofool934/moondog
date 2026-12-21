@@ -73,7 +73,7 @@ export function songRow({ t, onPlay, onMenu }) {
   more.tabIndex = -1;
   more.append(icon("more"));
   item.append(button, more);
-  const row = { item, button, more, entry: null, cover: undefined };
+  const row = { item, button, more, album, credit: by, entry: null, cover: undefined };
   const playable = () => row.entry && (row.entry.kind !== "made" || row.entry.audio_kept);
   const play = () => { if (playable()) onPlay(row.entry); };
   // A click on the number plays; anywhere else on the row it is the caller's click.
@@ -90,6 +90,8 @@ export function songRow({ t, onPlay, onMenu }) {
     number.textContent = index === null ? "" : String(index + 1);
     if (song.textContent !== entry.title) song.textContent = entry.title;
     const credit = entry.kind === "made" ? t()("madeByMoondog") : entry.artist_credit;
+    by.hidden = false;
+    delete album.dataset.tip;
     if (by.textContent !== credit) by.textContent = credit;
     const from = entry.kind === "made" ? "" : entry.album ?? "";
     if (album.textContent !== from) album.textContent = from;
@@ -213,6 +215,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     return [{ id: "into:", label: t()("topLevel"), enabled: moving.parentId !== null }, ...(items.length ? [{ type: "separator" }, ...items] : [])];
   }
   const play = (id, { shuffle = false, entryId = null, withAppleMusic = false } = {}) => send({ type: "library-play", playlistId: id,
+    ...(state.shelf?.playlist?.id === id && state.shelf.playlist.catalogId ? { catalogId: state.shelf.playlist.catalogId } : {}),
     ...(shuffle ? { shuffle: true } : {}), ...(entryId ? { entryId } : {}), ...(withAppleMusic ? { withAppleMusic: true } : {}) });
   const canPlayMix = (playlist) => {
     if (!["spotify", "netease"].includes(state.playbackService)) return false;
@@ -293,7 +296,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     return entry.kind === "song" && service === state.playbackService && ["spotify", "netease"].includes(service) ? service : null;
   }
   async function entryMenu(entry, event, { from, now, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
-    const where = queuePlayer(entry, now);
+    const where = entry.catalogOnly ? null : queuePlayer(entry, now);
     const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
     const chosen = await menu([
       ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) },

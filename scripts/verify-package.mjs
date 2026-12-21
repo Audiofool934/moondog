@@ -73,7 +73,8 @@ const maximumPackedBytes = 2_600_000;
 // Apple XML imports recognize marked non-music rows and verify the original bytes of older mixed snapshots.
 // The Library's listening room: the scene rules, the host's groups, and the two tools that change and point.
 // The host reads the current song before it changes playback in answer to a comment about that song.
-const maximumUnpackedBytes = 5_680_000;
+// Album selections and recommendations share the library's edition and recording matches.
+const maximumUnpackedBytes = 5_690_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

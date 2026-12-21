@@ -1,5 +1,6 @@
 // A reply and the wall share one row of records. Only the core's matched ids, in the host's
 // order, can put a record here. Titles can repeat and a library can change during a reply.
+import { albumSleeves } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 
@@ -21,7 +22,7 @@ export function createRecordPicks({ state, send, t, menu, open, show, close }) {
     const prior = rendered.get(host);
     // Refreshing a sleeve can bring the whole collection back. Keep the buttons, focus and
     // scroll position if the albums in this answer still look the same.
-    const picks = ids.map((id) => albums.get(id)).filter(Boolean);
+    const picks = albumSleeves(ids.map((id) => albums.get(id)).filter(Boolean));
     host.hidden = !picks.length;
     if (prior?.ids === ids && prior.locale === state.locale && prior.picks.length === picks.length &&
         picks.every((album, at) => {

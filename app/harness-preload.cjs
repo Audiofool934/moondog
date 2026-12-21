@@ -371,7 +371,7 @@ function collection() {
     }
   }
   // PROTOTYPE (music map): a few hundred made-up albums, so the map can be judged at the size of a real library.
-  // They show and place, but they hold no songs and do not open.
+  // Only the album browser fixture supplies these covers with simulated tracks.
   const WORDS_A = ["Quiet", "Paper", "Night", "Glass", "Low", "Salt", "Northern", "Slow", "Borrowed", "Second", "Amber", "Open", "Small", "Last", "Winter", "Green", "Electric", "Soft", "Harbour", "Empty"];
   const WORDS_B = ["Rooms", "Rivers", "Signals", "Letters", "Gardens", "Hours", "Maps", "Windows", "Weather", "Stations", "Fields", "Songs", "Tides", "Lanterns"];
   const FIRST = ["Ada", "Kojo", "Ines", "Tomas", "Mei", "Sol", "Greta", "Idris", "Nana", "Emil", "Wren", "Odile"];
@@ -416,6 +416,22 @@ function gathered(id) {
   if (id === "made") return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
   if (id.startsWith("album:")) {
     const found = entries.filter((entry) => entry.album && `album:${fold(entry.album)}|${fold(lead(entry.artist_credit))}` === id);
+    // The extra covers in the browser fixture also need a detail page and a simulated player.
+    if (!found.length && window.__harness.state === "library-albums" && !REAL) {
+      const album = collection().albums.find((item) => item.id === id);
+      if (album) {
+        let start = TRACKS.findIndex((track) => track.keepRef === id);
+        if (start < 0) {
+          start = TRACKS.length;
+          for (let i = 0; i < album.count; i++) {
+            COVERS.push(album.cover.artwork_url);
+            TRACKS.push({ title: album.name + " / " + (i + 1), artists: [album.artist], album: album.name,
+              durationMs: 180000 + i * 16000, image: album.cover.artwork_url, keepRef: i ? id + ":" + i : id });
+          }
+        }
+        for (let i = 0; i < album.count; i++) found.push(song(start + i, "album-track-" + (start + i)));
+      }
+    }
     return found.length ? { id, name: found[0].album, artist: lead(found[0].artist_credit), collection: "album", entries: found } : null;
   }
   if (id.startsWith("artist:")) {
@@ -496,7 +512,7 @@ function library(data) {
     const playlist = gathered(data.playlistId) ?? LIBRARY.playlists[data.playlistId];
     const songs = playlist?.entries.filter((entry) => entry.kind === "song") ?? [];
     const first = songs.find((entry) => entry.id === data.entryId) ?? songs[0];
-    const index = TRACKS.findIndex((track) => track.title === first?.title && track.album === first.album);
+    const index = TRACKS.findIndex((track) => track.title === first?.title && track.album === first.album && track.artists.join(", ") === first.artist_credit);
     send({ type: "library-played", state: index < 0 ? "not_found" : "playing", player: "spotify", playlist: { id: data.playlistId },
       playing: songs.length, left_out_made: (playlist?.entries.length ?? 0) - songs.length });
     if (index >= 0) player({ index, fraction: 0.05, playing: true });
@@ -771,6 +787,20 @@ const STATES = {
   "library-face-album"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "album:kind of blue|miles davis" }), 400)); },
   "library-face-artist"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "artist:miles davis" }), 400)); },
   "library-face-made"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "made" }), 400)); },
+  "library-albums"() {
+    STATES["library-face"](() => {
+      const browse = () => {
+        const button = document.querySelector(".browse-albums:not([hidden])");
+        if (!button) { setTimeout(browse, 40); return; }
+        button.click();
+        if (handsOn) {
+          if (document.querySelector(".window.no-sidebar")) document.querySelector("[data-toggle-sidebar]").click();
+          if (document.querySelector(".window.no-inspector")) document.querySelector("[data-toggle-inspector]").click();
+        }
+      };
+      browse();
+    });
+  },
   // A listener who has kept nothing yet, and the host pointing at records on the wall.
   "library-face-empty"() { libraryEmpty = true; STATES["library-face"](); },
   "library-face-point"() {
@@ -1372,26 +1402,42 @@ core.onmessage = ({ data }) => {
   }
   // A message sent while a reply runs waits its turn.
   if (data.type === "prompt" && answering) {
-    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef });
+    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef, albumCandidates: data.albumCandidates });
     sendQueued();
   } else if (data.type === "prompt" || data.type === "edit") reply(data);
 };
 // A reply arriving word by word, so streaming can be watched rather than posed. The next waiting
 // message goes when it ends.
-function reply({ text, key, libraryRef }, waited = null) {
+function reply({ text, key, libraryRef, albumCandidates }, waited = null) {
   const id = `live-${Math.random().toString(36).slice(2)}`;
   answering = true;
   send({ type: "turn", state: "start", id, key: key ?? waited, text, libraryRef, session: null, ...(waited ? { queued: waited } : {}) });
-  send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "running", session: null });
-  const words = REPLY.split(" ");
+  const tool = albumCandidates ? "moondog_show_records" : "moondog_spotify_search";
+  send({ type: "activity", id, call: 1, tool, args: {}, state: "running", session: null });
+  // The preview varies the group size without pretending to know the listener's history.
+  const demo = window.__harness.state === "library-albums" && document.querySelector(".album-browser:not([hidden])");
+  let answer = REPLY;
+  if (demo) {
+    const selected = libraryRef?.startsWith("albums:") ? JSON.parse(libraryRef.slice(7)) : [];
+    const ids = albumCandidates ? albumCandidates.slice(0, 1 + Math.floor(Math.random() * 3))
+      : selected.length ? selected : ["album:pink moon|nick drake", "album:harvest moon|neil young", "album:kind of blue|miles davis"];
+    send({ type: "library-point", id, ids, session: null });
+    const zh = document.documentElement.lang.startsWith("zh");
+    answer = albumCandidates
+      ? (zh ? "这次从这里开始。预览使用随机选曲，未连接模型。" : "Start here. This preview uses random picks without a model.")
+      : selected.length
+      ? (zh ? "已按你选择的顺序排好。点左上角返回原来的位置。" : "Here they are in the order you picked them. Go back to return to your place.")
+      : (zh ? "从 Nick Drake 的木吉他开始，让 Neil Young 加一点摇摆，最后听 Miles Davis 的小号。" : "Start with Nick Drake’s guitar. Let Neil Young add a little swing before Miles Davis comes in.");
+  }
+  const words = answer.split(" ");
   let sent = 0;
   const timer = setInterval(() => {
-    if (sent === 9) send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "done", session: null });
+    if (sent === Math.min(9, Math.floor((words.length - 1) / 3) * 3)) send({ type: "activity", id, call: 1, tool, args: {}, state: "done", session: null });
     send({ type: "text", id, delta: `${words.slice(sent, sent + 3).join(" ")} `, session: null });
     sent += 3;
     if (sent >= words.length) {
       clearInterval(timer);
-      send({ type: "turn", state: "end", id, text: REPLY, status: "complete", receipts: played(1), session: null });
+      send({ type: "turn", state: "end", id, text: answer, status: "complete", receipts: demo ? [] : played(1), session: null });
       answering = false;
       const next = queued.shift();
       if (next) { sendQueued(); reply(next, next.id); }

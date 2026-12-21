@@ -774,16 +774,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!next) return;
     setQueued(session, rest);
     sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, profileSeed: next.profileSeed, origin: next.origin });
+    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, albumCandidates: next.albumCandidates, previousAlbums: next.previousAlbums, profileSeed: next.profileSeed, origin: next.origin });
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
   // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, profileSeed = null, origin = null } = {}) {
+  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, albumCandidates, previousAlbums, profileSeed = null, origin = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
     const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
-    const item = { id: key ?? randomUUID(), text, images, ...location, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
+    const picks = location.libraryRef && Array.isArray(albumCandidates) && albumCandidates.length
+      ? { albumCandidates: albumCandidates.slice(0, 20), previousAlbums: Array.isArray(previousAlbums) ? previousAlbums.slice(0, 60) : [] } : {};
+    const item = { id: key ?? randomUUID(), text, images, ...location, ...picks, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
     const takeDraft = () => { if (origin && !waited) slot.application.conversationPending({ draft: "" },
       { expectedDraft: origin.draft, expectedLibraryRef: origin.libraryLocation.ref }); };
     function originGone() {
@@ -855,7 +857,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }) ?? (() => {});
     try {
       const result = await slot.runtime.prompt(text, {
-        ...location,
+        ...location, ...picks,
         ...(profileSeed ? { profileSeed } : {}),
         ...(images.length ? { images } : {}),
         // The conversation keeps the words with each image's stand-in or description, so the saved
@@ -1445,6 +1447,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let mapDrawing = null;
   let playlistOpen = null;
   let playlistShown = null;
+  let albumView = null;
+  let albumLookup = null;
   let libraryTimer = null;
   let libraryPlay = null;
   async function sendPlaylist(force = false) {
@@ -1456,7 +1460,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const text = JSON.stringify(playlist);
     if (!force && text === playlistShown) return;
     playlistShown = text;
+    albumLookup?.abort();
+    albumView = null;
     send({ type: "library-playlist", id, playlist });
+    if (playlist?.collection !== "album" || !base.libraryAlbumDetail) return;
+    const lookup = new AbortController();
+    albumLookup = lookup;
+    void base.libraryAlbumDetail(playlist, { signal: lookup.signal }).then(detail => {
+      if (!detail || closed || lookup.signal.aborted || id !== playlistOpen) return;
+      albumView = detail;
+      send({ type: "library-playlist", id, playlist: detail });
+    }).catch(() => {}); // Offline or unavailable: keep the library's own tracks.
   }
   async function sendLibrary(force = false) {
     if (!library || closed) return;
@@ -1519,6 +1533,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     message: errorText(error) });
   const libraryHandlers = {
     "library-open": async (data) => {
+      albumLookup?.abort();
+      albumView = null;
       playlistOpen = data.id ? String(data.id) : null;
       playlistShown = null;
       void base.refreshLibraryCovers?.().catch(() => {});
@@ -1545,7 +1561,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.
     "library-entries-copy": (data) => {
-      const source = library.playlist(String(data.fromPlaylistId ?? ""));
+      const from = String(data.fromPlaylistId ?? "");
+      const source = albumView?.id === from ? albumView : library.playlist(from);
       const wanted = new Set(idsOf(data));
       const entries = (source?.entries ?? []).filter((entry) => wanted.has(entry.id)).map((entry) => (entry.kind === "made"
         ? { kind: "made", id: entry.made_id, title: entry.title } : { ...entry, refs: entry.refs }));
@@ -1610,8 +1627,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryPlay = request;
       try {
         const mode = data.withAppleMusic === true ? { withAppleMusic: true } : {};
+        const detail = data.catalogId && albumView?.id === data.playlistId && albumView.catalogId === data.catalogId ? albumView : null;
+        if (data.catalogId && !detail) return libraryNotice({ code: "library_recording_gone" });
         const played = await base.playLibrary({ playlistId: String(data.playlistId ?? ""), ...(data.entryId ? { entryId: String(data.entryId) } : {}),
-          shuffle: data.shuffle === true, ...mode }, { signal: request.signal });
+          shuffle: data.shuffle === true, ...mode }, { signal: request.signal, albumView: detail });
         if (request.signal.aborted) return;
         send({ type: "library-played", ...played, ...mode });
         await refreshPlayer({ queue: true });
@@ -1664,7 +1683,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         return;
       }
       return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {
-        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef, profileSeed, origin: data.libraryDraft ? pending : null,
+        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef, albumCandidates: data.albumCandidates, previousAlbums: data.previousAlbums, profileSeed, origin: data.libraryDraft ? pending : null,
       });
     },
     draft: saveDraft,
@@ -1972,6 +1991,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       closed = true;
       proposing?.controller.abort();
       mapDrawing?.abort();
+      albumLookup?.abort();
       const endingBuild = cancelTasteBuild();
       libraryPlay?.abort();
       hostPort?.off("message", hostRequest);

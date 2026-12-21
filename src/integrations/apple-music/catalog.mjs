@@ -721,7 +721,7 @@ export function createAppleMusicCatalog({
     },
 
     // One named album's playable recordings, in track order.
-    async findAlbumPreviews({ title, artist, allowCatalogOnly = false } = {}, { signal } = {}) {
+    async findAlbumPreviews({ title, artist, allowCatalogOnly = false, fullAlbum = false } = {}, { signal } = {}) {
       signal?.throwIfAborted();
       if (typeof client.searchAlbums !== "function" || typeof client.albumTracks !== "function") {
         fail("apple_music_catalog_unavailable", "Album previews are unavailable.");
@@ -746,7 +746,7 @@ export function createAppleMusicCatalog({
         const id = allowCatalogOnly && appleMusicSongId(track);
         if (id) return [{ ...track, catalog_id: id }];
         return track.preview_url ? [track] : [];
-      }).slice(0, 30) : [];
+      }).slice(0, fullAlbum ? 200 : 30) : [];
       signal?.throwIfAborted();
       return {
         state: tracks.length ? "resolved" : "not_found",
