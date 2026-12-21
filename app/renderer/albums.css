@@ -10,6 +10,8 @@
 .album-bar .face-search { padding-right: 30px; }
 .album-reset { position: absolute; right: 4px; border-radius: 50%; }
 .album-reset .icon { width: 13px; }
+.album-draw .icon { width: 20px; height: 20px; }
+.album-draw:enabled:hover { color: var(--text); }
 .album-sizing { display: flex; align-items: center; flex: none; }
 .album-sizing .tool { width: 22px; font-size: 15px; line-height: 1; }
 .album-size { appearance: none; width: clamp(54px, 10cqw, 92px); height: var(--control); margin: 0 4px;
@@ -22,6 +24,7 @@
 .album-sheet { position: relative; }
 .featured .album-pane { display: flex; flex-direction: column; }
 .featured .album-sheet { width: 100%; margin: auto; flex: none; }
+.featured .album-caption { text-align: center; }
 .featured .album-caption strong { font-size: var(--t-body); }
 .album-strip { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: var(--gap); }
 .album-item { position: relative; min-width: 0; }

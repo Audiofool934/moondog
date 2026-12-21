@@ -754,6 +754,20 @@ export class MoondogApplication {
     return this.libraryReady() ? this.libraryStore.collection() : null;
   }
 
+  // Refresh the sampled records when their turn starts. Keep the full scope for further lookups.
+  libraryAlbumCandidates(ref, ids) {
+    const sampleAlbums = new Set(ids.slice(0, 20));
+    const { albums } = this.requireLibrary().collection({ sampleAlbums });
+    let scope = null;
+    if (ref.startsWith("search:")) {
+      const matches = matchLibraryNames(ref.slice(7));
+      scope = new Set(albums.filter(album => matches(album.name, album.artist)).map(album => album.id));
+    } else if (ref !== "library") scope = new Set(selectedAlbums(ref) ?? []);
+    const index = new Map(albums.filter(album => sampleAlbums.has(album.id) && (!scope || scope.has(album.id)))
+      .map(album => [album.id, album]));
+    return { scope, candidates: [...sampleAlbums].map(id => index.get(id)).filter(Boolean) };
+  }
+
   /**
    * The listener's music map for the room's library face: the groups with their names, the joins, and a place for
    * every artist the library holds. An artist the library gained since the map was kept is placed now, beside the
@@ -1213,9 +1227,10 @@ export class MoondogApplication {
   }
 
   // The same album and artist shelves the desktop shows, paged for the host in either client.
-  findLibraryShelves(group, query, offset = 0) {
+  findLibraryShelves(group, query, offset = 0, albumScope = null) {
     const matches = matchLibraryNames(query);
-    const items = this.requireLibrary().collection()[group].filter((item) => matches(item.name, item.artist));
+    const items = this.requireLibrary().collection()[group].filter((item) =>
+      (group !== "albums" || !albumScope || albumScope.has(item.id)) && matches(item.name, item.artist));
     return { [group]: items.slice(offset, offset + 20).map(({ cover, ...item }) => item), offset, total: items.length };
   }
 

@@ -94,21 +94,21 @@ const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (ev
 const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
   notice,
-  onSelection(before, after, { drawn, cleared }) {
+  onPick(scope, albumCandidates, again) {
+    if (!state.ready || state.streaming || state.turns.some(turn => turn.pending)) return;
+    if (state.model?.state !== "configured") { settings.show("model"); return; }
+    const words = t(again ? "albumAgain" : "albumDraw");
+    submitText(libraryDraftText(words, scope), [], scope.ref, { albumCandidates });
+  },
+  onSelection(before, after) {
     // Only an explicit change to this draft's selection should retarget words already typed.
-    if (drawn && !input.value && !photos.images.length && !photos.reading) {
-      input.value = t("albumAsk");
-      saveDraft();
-      renderComposer();
-    } else if (draftPlace?.ref === before.ref && input.value) {
+    if (draftPlace?.ref === before.ref && input.value) {
       if (hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).replace(/^\n/u, "");
-      if (cleared && input.value === t("albumAsk")) input.value = "";
       draftPlace = after;
       visibleDraftHeader = false;
       saveDraft();
       renderComposer();
     }
-    if (drawn) input.focus();
     renderPlaceholder();
     renderWallPicks();
   },
@@ -1749,6 +1749,7 @@ function renderAttachments() {
 function renderComposer() {
   const button = $("send");
   const streaming = Boolean(state.streaming);
+  face.setPickWaiting(!state.ready || streaming || state.turns.some(turn => turn.pending));
   // An empty field leaves the button drawn as it is; sending nothing does nothing.
   button.disabled = !streaming && Boolean((state.waiting && !state.ready) || photos.reading);
   name(button, streaming ? t("stop") : t("send"), streaming ? shortcuts.stop : "↩");
@@ -1809,7 +1810,7 @@ function clearComposer(sentLibraryDraft = false) {
 }
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = images => images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })) } : {};
-function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null } = {}) {
+function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null, albumCandidates = null } = {}) {
   if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
@@ -1836,9 +1837,14 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
   // While this conversation answers, the message waits above the composer; the core says so.
   photos.remember(composerSession, key, images);
   // Otherwise the words show at once; the core's start of the turn adopts them.
-  if (!state.streaming) { state.turns.push({ role: "user", text, pending: true, key, libraryRef, ...imagesFor(images) }); renderConversation(); }
+  if (!state.streaming) {
+    // A second pick draws from the same shelf, even while looking at the last answer.
+    const from = albumCandidates ? libraryLocation()?.ref : null;
+    state.turns.push({ role: "user", text, pending: true, key, libraryRef, from, ...imagesFor(images) });
+    renderConversation();
+  }
   send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
-    ...(recovery ? { recovery } : {}),
+    ...(recovery ? { recovery } : {}), ...(albumCandidates ? { albumCandidates } : {}),
     ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
@@ -3161,7 +3167,7 @@ function receive({ data }) {
     if ((data.code === "message_busy" || data.code === "prompt") && onScreen(data) && pending >= 0) {
       const [turn] = state.turns.splice(pending, 1);
       renderConversation();
-      if (!input.value.trim()) {
+      if (!turn.from && !input.value.trim()) {
         input.value = turn.text;
         returnedLocation = turn.libraryRef ? { ref: turn.libraryRef, label: headerOf(turn.text).slice(1) } : null;
         saveDraft(data.profileSeed);
@@ -3312,7 +3318,7 @@ function receive({ data }) {
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
       const waited = photos.take(data.session, data.key ?? data.queued);
       state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
-        { role: "assistant", id: data.id, text: "", activity: [], from: data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
+        { role: "assistant", id: data.id, text: "", activity: [], from: sent?.from ?? data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
     } else {
       const turn = streamingTurn(data.id);
       if (turn) {

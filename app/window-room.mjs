@@ -774,16 +774,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!next) return;
     setQueued(session, rest);
     sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, profileSeed: next.profileSeed, origin: next.origin });
+    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, albumCandidates: next.albumCandidates, profileSeed: next.profileSeed, origin: next.origin });
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
   // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, profileSeed = null, origin = null } = {}) {
+  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, albumCandidates, profileSeed = null, origin = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
     const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
-    const item = { id: key ?? randomUUID(), text, images, ...location, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
+    const picks = location.libraryRef && Array.isArray(albumCandidates) && albumCandidates.length
+      ? { albumCandidates: albumCandidates.slice(0, 20) } : {};
+    const item = { id: key ?? randomUUID(), text, images, ...location, ...picks, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
     const takeDraft = () => { if (origin && !waited) slot.application.conversationPending({ draft: "" },
       { expectedDraft: origin.draft, expectedLibraryRef: origin.libraryLocation.ref }); };
     function originGone() {
@@ -855,7 +857,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }) ?? (() => {});
     try {
       const result = await slot.runtime.prompt(text, {
-        ...location,
+        ...location, ...picks,
         ...(profileSeed ? { profileSeed } : {}),
         ...(images.length ? { images } : {}),
         // The conversation keeps the words with each image's stand-in or description, so the saved
@@ -1664,7 +1666,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         return;
       }
       return prompt(text, Array.isArray(data.images) ? data.images.slice(0, 8) : [], {
-        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef, profileSeed, origin: data.libraryDraft ? pending : null,
+        key: typeof data.key === "string" && data.key ? data.key.slice(0, 64) : null, libraryRef: data.libraryRef, albumCandidates: data.albumCandidates, profileSeed, origin: data.libraryDraft ? pending : null,
       });
     },
     draft: saveDraft,

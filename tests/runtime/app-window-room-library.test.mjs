@@ -879,7 +879,9 @@ test("Library messages stay in the current conversation and keep their location 
   const app = { ...application(libraryStore), startNewSession() { opened += 1; this.sessionId = `new-${opened}`; } };
   const asked = [];
   const firstReply = Promise.withResolvers();
-  const answering = { ...runtime, async prompt(text, { libraryRef }) {
+  const batches = [];
+  const answering = { ...runtime, async prompt(text, { libraryRef, albumCandidates }) {
+    batches.push(albumCandidates);
     asked.push([app.sessionId, text, libraryRef]);
     if (asked.length === 1) await firstReply.promise;
     return { status: "completed", text: "ok" };
@@ -895,16 +897,17 @@ test("Library messages stay in the current conversation and keep their location 
   const first = asked.at(-1)[0];
   assert.equal(asked.at(-1)[1], "stays here");
 
-  listener({ data: { type: "prompt", key: "rain", text: "@Rain\ntoo loud", libraryRef: "artist:rain" } });
+  listener({ data: { type: "prompt", key: "rain", text: "@Library\nPick something", libraryRef: "library", albumCandidates: ["album:rain"] } });
   listener({ data: { type: "prompt", key: "saved", text: "@Saved\nplay this", libraryRef: "saved" } });
   await settle();
   assert.equal(asked.length, 1);
   assert.deepEqual(messages.findLast((message) => message.type === "queued").items.map((item) => item.id), ["rain", "saved"]);
   firstReply.resolve();
   await settle();
-  assert.deepEqual(asked.slice(1), [[first, "@Rain\ntoo loud", "artist:rain"], [first, "@Saved\nplay this", "saved"]]);
+  assert.deepEqual(asked.slice(1), [[first, "@Library\nPick something", "library"], [first, "@Saved\nplay this", "saved"]]);
   const starts = messages.filter((message) => message.type === "turn" && message.state === "start");
-  assert.deepEqual(starts.slice(1).map(({ key, libraryRef }) => [key, libraryRef]), [["rain", "artist:rain"], ["saved", "saved"]]);
+  assert.deepEqual(starts.slice(1).map(({ key, libraryRef }) => [key, libraryRef]), [["rain", "library"], ["saved", "saved"]]);
+  assert.deepEqual(batches, [undefined, ["album:rain"], undefined]);
 
   listener({ data: { type: "new" } });
   listener({ data: { type: "prompt", text: "another conversation" } });

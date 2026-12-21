@@ -112,7 +112,7 @@ const PRINT_FRAGMENT = `#version 300 es
     ink = vec4(colour * held, here.a * held);
   }`;
 
-export function createFace({ root, state, send, t, store, menuPoint, open, onSelection, notice, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
+export function createFace({ root, state, send, t, store, menuPoint, open, onPick, onSelection, notice, onLocationChange = () => {}, onRelease, firstRecord, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
@@ -1563,7 +1563,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onSel
   // Both views share the Library and the search field. Only build the WebGL room on demand.
   let place = null; let walls = null;
   let browsing = store.get("moondog.library.view") === "albums";
-  const browser = albumBrowser({ state, t, store, open, actions, onRelease, onSelection, onLocationChange, notice,
+  const browser = albumBrowser({ state, t, store, open, actions, onRelease, onPick, onSelection, onLocationChange, notice,
     back: () => {
       if (state.pointed) { onRelease(); return; }
       browsing = false;
@@ -1758,6 +1758,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onSel
       if (!browser.stage.hidden) { render(); onLocationChange(); }
     },
     tray: browser.tray,
+    setPickWaiting: browser.setWaiting,
     resetSelection: browser.resetSelection,
     get browsing() { return !browser.stage.hidden; },
     get showingPicks() { return !browser.stage.hidden && browser.showingPicks; },

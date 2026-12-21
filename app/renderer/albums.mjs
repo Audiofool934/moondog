@@ -14,7 +14,7 @@ function button(style, glyph, action) {
   return node;
 }
 
-export function albumBrowser({ state, t, store, open, actions, back, onRelease, onSelection, onLocationChange, notice }) {
+export function albumBrowser({ state, t, store, open, actions, back, onRelease, onPick, onSelection, onLocationChange, notice }) {
   const stage = make("section", "album-browser");
   const bar = make("div", "album-bar");
   const exit = button("tool album-exit", "chevron", back);
@@ -50,8 +50,8 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
   sizing.append(smaller, size, larger);
   size.addEventListener("input", () => resize(size.valueAsNumber));
   size.addEventListener("dblclick", () => resize(0));
-  const draw = button("tool album-draw", "shuffle", drawAlbums);
-  bar.append(exit, title, total, finder, sizing, draw, order, view);
+  const draw = button("tool album-draw", "moondog", pickAlbums);
+  bar.append(exit, title, total, finder, draw, sizing, order, view);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
@@ -76,10 +76,10 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     const q = search.value.trim();
     return q ? { ref: "search:" + q, label: "“" + q + "”" } : { ref: "library", label: t()("library") };
   };
-  let lastDraw;
+  let waiting = false;
   function updateDraw() {
-    // A new draw can replace a random batch, never a selection made by hand.
-    draw.disabled = items.length < 2 || (chosen.length > 0 && albumSelectionRef(chosen) !== lastDraw);
+    draw.disabled = waiting || (!chosen.length && !items.length);
+    name(draw, t()(picks && !chosen.length && !search.value ? "albumAgain" : "albumDraw"));
   }
   function renderSelection() {
     updateDraw();
@@ -103,26 +103,32 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       tile.querySelector(".album-select").setAttribute("aria-pressed", String(chosen.includes(tile.dataset.album)));
     }
   }
-  function drawAlbums() {
-    // Sample the whole result, including unmounted rows. Skip the last draw when possible.
-    const pool = items.map((album) => album.id);
-    const fresh = pool.filter((id) => !chosen.includes(id));
-    const candidates = fresh.length >= 3 ? fresh : pool;
-    const ids = [];
-    while (ids.length < 3 && candidates.length) {
+  function pickAlbums() {
+    // Another pick uses the original search or hand selection, not the last answer.
+    const repeat = Boolean(picks && !chosen.length && !search.value && previous);
+    const scope = repeat ? previous.scope : location();
+    const selected = repeat ? previous.chosen : chosen;
+    const matches = matchLibraryNames(repeat ? previous.query : search.value);
+    const pool = selected.length ? selected.filter(id => index.has(id))
+      : (repeat ? source.filter(album => matches(album.name, album.artist)) : items).map(album => album.id);
+    const fresh = repeat ? pool.filter(id => !state.pointed.ids.has(id)) : [];
+    const candidates = fresh.length ? fresh : pool;
+    // A page of possibilities for the host. Only its final picks appear on the wall.
+    const sample = [];
+    while (sample.length < 20 && candidates.length) {
       const at = Math.floor(Math.random() * candidates.length);
-      ids.push(candidates.splice(at, 1)[0]);
+      sample.push(candidates[at]);
+      candidates[at] = candidates.at(-1);
+      candidates.pop();
     }
-    anchor = undefined;
-    change(ids, true);
+    if (sample.length) onPick(scope, sample, repeat);
   }
-  function change(ids, drawn = false) {
+  function change(ids) {
     if (ids.length && !albumSelectionRef(ids)) { notice(t()("albumLimit")); return; }
     const before = location();
     chosen = ids;
-    lastDraw = drawn ? albumSelectionRef(ids) : null;
     renderSelection();
-    onSelection(before, location(), { drawn, cleared: !ids.length });
+    onSelection(before, location());
   }
   function select(id, range = false) {
     const start = items.findIndex((album) => album.id === anchor);
@@ -205,7 +211,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     }
   }
   // Keep the same album at the top through a drag, even when it moves to a different column.
-  let sizeAnchor;
+  let sizeAnchor, paneHeight;
   function resize(value) {
     if (!sizeAnchor || sizeAnchor.top !== pane.scrollTop) {
       const row = pane.scrollTop / pitch;
@@ -229,7 +235,11 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     const artOnly = compact && level === -4;
     sheet.classList.toggle("compact", compact);
     sheet.classList.toggle("art-only", artOnly);
-    sheet.style.maxWidth = featured ? items.length * Math.max(100, 255 + level * 50) + "px" : "";
+    paneHeight = pane.clientHeight;
+    const sleeve = items.length === 1 ? 320 : 248;
+    const room = Math.max(128, paneHeight - 94);
+    const target = Math.min(room, Math.max(150, sleeve + level * 32));
+    sheet.style.maxWidth = featured ? items.length * target + "px" : "";
     if (!sheet.clientWidth) return;
     const hasFocus = retainFocus && sheet.contains(document.activeElement);
     width = sheet.clientWidth;
@@ -239,7 +249,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     const shift = Math.round(level * Math.max(1, normal / 5));
     const limit = Math.max(1, Math.floor((width + 8) / 56));
     columns = list ? 1 : Math.min(limit, Math.max(1, normal - shift));
-    if (featured) columns = Math.min(columns, items.length);
+    if (featured) columns = Math.min(items.length, Math.max(1, Math.floor((width + 20) / 128)));
     const gap = featured ? 20 : Math.max(8, narrow ? 14 + level * 2 : 20 + level * 4);
     const listCover = level < -2 ? 40 + level * 4 : 44 + level * 6;
     const cover = list ? listCover : Math.ceil((width + gap) / columns - gap);
@@ -263,7 +273,10 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     position = pane.scrollTop / pitch * columns;
     paint();
   }, { passive: true });
-  new ResizeObserver(() => { if (width !== sheet.clientWidth) layout(); else paint(); }).observe(pane);
+  new ResizeObserver(() => {
+    if (width !== sheet.clientWidth || (picks && paneHeight !== pane.clientHeight)) layout();
+    else paint();
+  }).observe(pane);
 
   function rebuild(at) {
     const matches = matchLibraryNames(search.value.trim());
@@ -287,7 +300,6 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     order.hidden = Boolean(picks);
     order.setAttribute("aria-pressed", String(byArtist));
     updateDraw();
-    name(draw, t()("albumDraw"));
     name(size, t()("albumSize"));
     name(smaller, t()("albumSmaller"));
     name(larger, t()("albumLarger"));
@@ -330,7 +342,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       return;
     }
     locale = state.locale;
-    if (incoming && !picks) previous = { position: pane.scrollTop / pitch * columns, query: search.value, priorSearch, chosen };
+    if (incoming && !picks) previous = { position: pane.scrollTop / pitch * columns, query: search.value, priorSearch, chosen, scope: location() };
     if (incoming && incoming !== picks) {
       search.value = "";
       priorSearch = undefined;
@@ -357,6 +369,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
   }
   return {
     stage, tray, update, search, location,
+    setWaiting(value) { waiting = value; updateDraw(); },
     get showingPicks() { return Boolean(picks && !chosen.length && !search.value); },
     resetSelection() {
       chosen = [];

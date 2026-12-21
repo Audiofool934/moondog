@@ -193,8 +193,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The two smallest grid sizes show just titles or just covers. Hover over a cover for the album and artist.
   Double-click the slider to restore the default size.
   Open an album to see its songs and play it.
-  Use the shuffle icon beside the slider to draw up to three albums from the current results.
-  An empty composer fills with a request for one recommendation. Edit it or press Enter to ask Moondog.
+  Click the Moondog icon beside search to ask for a recommendation without sending your draft or starting playback.
+  Moondog picks from your checked albums, your search results or the whole collection.
+  Click again for a different direction, or ask about the picks in the composer.
   The back arrow returns to the records.
   Check a cover or ⌘-click it to attach it to the composer, even across searches.
   Shift-click to select a range, then press ⌘J to write about the selection.

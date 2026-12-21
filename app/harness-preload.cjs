@@ -1402,29 +1402,29 @@ core.onmessage = ({ data }) => {
   }
   // A message sent while a reply runs waits its turn.
   if (data.type === "prompt" && answering) {
-    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef });
+    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef, albumCandidates: data.albumCandidates });
     sendQueued();
   } else if (data.type === "prompt" || data.type === "edit") reply(data);
 };
 // A reply arriving word by word, so streaming can be watched rather than posed. The next waiting
 // message goes when it ends.
-function reply({ text, key, libraryRef }, waited = null) {
+function reply({ text, key, libraryRef, albumCandidates }, waited = null) {
   const id = `live-${Math.random().toString(36).slice(2)}`;
   answering = true;
   send({ type: "turn", state: "start", id, key: key ?? waited, text, libraryRef, session: null, ...(waited ? { queued: waited } : {}) });
-  send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "running", session: null });
-  // The demo stands in for a recommendation with a random pick from the attached albums.
+  const tool = albumCandidates ? "moondog_show_records" : "moondog_spotify_search";
+  send({ type: "activity", id, call: 1, tool, args: {}, state: "running", session: null });
+  // The preview varies the group size without pretending to know the listener's history.
   const demo = window.__harness.state === "library-albums" && document.querySelector(".album-browser:not([hidden])");
   let answer = REPLY;
   if (demo) {
     const selected = libraryRef?.startsWith("albums:") ? JSON.parse(libraryRef.slice(7)) : [];
-    const recommend = selected.length && text.includes(new URLSearchParams(location.search).get("albumAsk"));
-    const ids = recommend ? [selected[Math.floor(Math.random() * selected.length)]]
+    const ids = albumCandidates ? albumCandidates.slice(0, 1 + Math.floor(Math.random() * 3))
       : selected.length ? selected : ["album:pink moon|nick drake", "album:harvest moon|neil young", "album:kind of blue|miles davis"];
     send({ type: "library-point", id, ids, session: null });
     const zh = document.documentElement.lang.startsWith("zh");
-    answer = recommend
-      ? (zh ? "这次抽到了这张。预览里是随机选的，还没接入模型。" : "Here’s the draw. This preview picks at random without a model.")
+    answer = albumCandidates
+      ? (zh ? "这次从这里开始。预览使用随机选曲，未连接模型。" : "Start here. This preview uses random picks without a model.")
       : selected.length
       ? (zh ? "已按你选择的顺序排好。点左上角返回原来的位置。" : "Here they are in the order you picked them. Go back to return to your place.")
       : (zh ? "从 Nick Drake 的木吉他开始，让 Neil Young 加一点摇摆，最后听 Miles Davis 的小号。" : "Start with Nick Drake’s guitar. Let Neil Young add a little swing before Miles Davis comes in.");
@@ -1432,7 +1432,7 @@ function reply({ text, key, libraryRef }, waited = null) {
   const words = answer.split(" ");
   let sent = 0;
   const timer = setInterval(() => {
-    if (sent === Math.min(9, Math.floor((words.length - 1) / 3) * 3)) send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "done", session: null });
+    if (sent === Math.min(9, Math.floor((words.length - 1) / 3) * 3)) send({ type: "activity", id, call: 1, tool, args: {}, state: "done", session: null });
     send({ type: "text", id, delta: `${words.slice(sent, sent + 3).join(" ")} `, session: null });
     sent += 3;
     if (sent >= words.length) {
