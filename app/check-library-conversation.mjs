@@ -25,71 +25,16 @@ check(document.elementFromPoint(switchBox.x + switchBox.width / 2, switchBox.y +
 if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", "library-face-made"].includes(state)) {
   await waitFor(() => !find("[data-shelf]").hidden && find(".shelf-name").textContent, "Sleeve did not open");
 } else if (state === "library-face-folder") {
-  await waitFor(() => find(".face-back"), "Folder did not open");
+  await waitFor(() => find(".playlist-browser:not([hidden]) .album-exit"), "Folder did not open");
 } else if (state === "library-face-search") {
   await waitFor(() => find(".face-search").value === "a", "Search did not open");
 } else if (state === "library-face") {
-  const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-  const menu = find(".counter-menu");
-  const choose = (value) => { menu.value = value; menu.dispatchEvent(new Event("change")); };
-  const jacket = (step) => find(`.counter-jacket[data-offset="${step}"]`);
-  const dial = find(".counter-ruler input");
-  await waitFor(() => jacket(4)?.offsetWidth && Number(dial.max) > 1000, "The collection did not reach the counter");
-  const counter = find(".counter");
-  const cover = () => jacket(0).getAttribute("aria-label");
-  const first = cover(); const second = jacket(1).getAttribute("aria-label");
-  check(counter.querySelectorAll(".counter-jacket").length === 9, "The counter loaded jackets beyond the visible row");
-  find(".face-search").focus();
-  press("ArrowDown");
-  check(document.activeElement === counter, "The search field did not lead to the counter");
-  press("ArrowRight");
-  check(cover() === second && dial.getAttribute("aria-valuetext") === second, "Right missed the next sleeve");
-  jacket(-1).click();
-  check(cover() === first, "The neighboring sleeve did not come forward");
-  const position = dial.value;
-  press("End");
-  check(dial.value === dial.max, "End did not reach the last record");
-  find(".counter-next").click();
-  check(dial.value === "0", "Next did not wrap around to the first record");
-  dial.value = position; dial.dispatchEvent(new Event("input"));
-  check(cover() === first, "The slider lost its place");
-  const full = Number(dial.max);
-  find(".counter-tab[aria-current=true]").click();
-  check(menu.value && Number(dial.max) < full && cover() === first, "The selected divider lost its record");
-  choose("");
-  check(Number(dial.max) === full && cover() === first, "All records did not keep the selected sleeve");
-  choose("room");
-  await waitFor(() => find(".map-cells")?.width > 300, "The record walls did not open");
-  const stage = find(".map"); const tag = find(".map-tag");
-  find(".face-search").focus();
-  press("ArrowDown");
-  await waitFor(() => document.activeElement === stage, "The search field did not lead to the record walls");
-  press("ArrowRight");
-  await waitFor(() => !tag.hidden && tag.textContent, "The focused sleeve has no label");
-  const title = tag.querySelector("strong").textContent;
-  for (const step of ["+", "-", "0"]) {
-    press(step);
-    await new Promise(requestAnimationFrame);
-    const box = stage.getBoundingClientRect(); const label = tag.getBoundingClientRect();
-    check(!tag.hidden && label.left >= box.left && label.right <= box.right && label.bottom <= box.bottom, "The record label left the room");
-    check(tag.querySelector("strong").textContent === title && find(".map-said").textContent.includes(title), "Zoom lost the focused sleeve");
-  }
-  stage.blur();
-  choose("");
-  check(counter.offsetWidth && cover() === first, "Returning from the room lost the selected record");
-  find(".counter-fan").dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
-  check(cover() === second, "The wheel missed the next sleeve");
-  find(".counter-prev").click();
-  const plays = () => window.__harness.sent.filter((data) => data.type === "library-play");
-  counter.focus();
-  press("Enter");
-  await waitFor(() => !find("[data-shelf]").hidden && find(".shelf-name").textContent === "Kind of Blue", "Enter did not open the front sleeve");
-  find(".shelf-back").click();
-  await waitFor(() => counter.offsetWidth && cover() === first, "Closing an album lost the selected sleeve");
-  check(!plays().length, "Browsing started playback");
-  find(".counter-play").click();
-  await waitFor(() => plays().length, "The counter did not play the selected album");
-  check(plays().length === 1 && plays()[0].playlistId === "album:kind of blue|miles davis", "Play sent the wrong album");
+  await waitFor(() => find(".album-open")?.offsetWidth, "The Library did not open on albums");
+  check(!find(".counter, .map-cells, .browse-albums") && find(".album-browser .album-exit").hidden, "A second Library entry remains");
+  find(".album-playlists").click();
+  await waitFor(() => find(".playlist-browser .tile-open")?.offsetWidth, "Playlists are unreachable");
+  find(".playlist-browser .album-exit").click();
+  await waitFor(() => find(".album-open")?.offsetWidth, "Back did not return to albums");
 }
 const prior = [...document.querySelectorAll(".you p")].map((p) => p.textContent);
 check(prior.length, "No earlier conversation to check");
@@ -134,6 +79,9 @@ if (action) {
 } else if (manual) {
   await new Promise((resolve) => setTimeout(resolve, 450));
   check(face() === "library" && find("[data-library-reply]").hidden, "A late reply overrode the listener's choice");
+} else if (state === "library-face" || state === "library-face-search") {
+  await waitFor(() => find("[data-library-reply]").textContent.includes("piano figure"), "The answer did not reach the albums");
+  check(face() === "library" && !find("[data-library-reply]").hidden, "The answer displaced the albums");
 } else {
   await waitFor(() => face() === "conversation", "The substantive answer stayed hidden in the Library");
 }

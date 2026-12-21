@@ -1,15 +1,15 @@
-// A reply and the wall share one row of records. Only the core's matched ids, in the host's
+// A conversation reply can reopen its albums in the Library. Only the core's matched ids, in the host's
 // order, can put a record here. Titles can repeat and a library can change during a reply.
 import { albumSleeves } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 
-export function createRecordPicks({ state, send, t, menu, open, show, close }) {
+export function createRecordPicks({ state, send, t, menu, open, show }) {
   const actions = libraryActions({ state, send, t, menu });
   let collection;
   let albums = new Map();
   const rendered = new WeakMap();
-  return function render(host, ids, wall = false) {
+  return function render(host, ids) {
     if (!ids?.length) {
       host.hidden = true;
       if (rendered.delete(host)) host.replaceChildren();
@@ -95,7 +95,7 @@ export function createRecordPicks({ state, send, t, menu, open, show, close }) {
       new ResizeObserver(edges).observe(list);
       host.append(prev, list, next);
     } else host.append(list);
-    host.append(wall ? control("close", t()("close"), close) : control("library", t()("showRecords"), () => show(ids)));
+    host.append(control("library", t()("showRecords"), () => show(ids)));
     if (focused) buttons.find((button) => button.parentNode.dataset.album === focused)?.focus({ preventScroll: true });
   };
 }

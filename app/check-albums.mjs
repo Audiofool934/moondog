@@ -45,6 +45,14 @@ check(position > 0, "Letter index did not jump");
 const topAlbum = () => all(".album-strip").find(row => row.offsetTop + row.offsetHeight > pane.scrollTop)?.firstElementChild;
 const pinned = topAlbum().dataset.album;
 topAlbum().querySelector(".album-select").click();
+find(".album-playlists").click();
+await waitFor(() => find('.playlist-browser .tile[data-key="p:saved"]')?.offsetWidth, "Saved is unreachable");
+find('.playlist-browser .tile[data-key="f:lf1"] .tile-open').click();
+check(find(".playlist-browser strong").textContent === "Moods", "Folder did not open");
+find(".playlist-browser .album-exit").click();
+find(".playlist-browser .album-exit").click();
+check(Math.abs(pane.scrollTop - position) <= 1 && find('.album-select[aria-pressed="true"]')?.closest(".album-item").dataset.album === pinned,
+  "Visiting a folder lost the selection or the scroll position");
 let priorWidth = 0;
 for (const level of [-4, -3, -2, -1, 0, 1, 2]) {
   type(size, String(level));
@@ -63,6 +71,11 @@ check(localStorage.getItem("moondog.albums.size") === "2", "Cover size was not s
 size.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
 check(size.value === "0" && Math.abs(pane.scrollTop - position) <= 1, "Reset failed to restore the default and its row");
 find(".album-tray .tool").click();
+type(search, "Sunday kitchen");
+await waitFor(() => find('.album-results .tile-open')?.offsetWidth, "A playlist was missing from search");
+type(search, "Miles Davis");
+await waitFor(() => find('.album-results .tile[data-key="artist:miles davis"]')?.offsetWidth && find(".album-results .shelf-open")?.offsetWidth,
+  "Search did not include both the artist and the songs");
 type(search, "kind of blue");
 check(albums().length === 1, "The search did not narrow to an album");
 find(".album-open").click();

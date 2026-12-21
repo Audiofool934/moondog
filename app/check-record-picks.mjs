@@ -11,9 +11,9 @@ const waitFor = async (read, message) => {
 };
 const key = (node, value) => node.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
 const face = () => find("[data-face-button][aria-selected=true]")?.dataset.faceButton;
-const picks = () => find(".composer .record-picks");
+const picks = () => find(".album-browser");
 const inReply = () => find(".reply:last-child .record-picks");
-const wall = () => find(".counter")?.offsetWidth && picks().offsetWidth;
+const wall = () => picks()?.offsetWidth && !picks().querySelector(".album-exit").hidden;
 const input = find("[data-input]");
 const search = find(".face-search");
 const ids = ["album:kind of blue|miles davis", "album:pink moon|nick drake", "album:harvest moon|neil young",
@@ -24,9 +24,8 @@ const ref = { reply: undefined, playlist: "lp1", "library-face": "library", "lib
 await waitFor(() => face() === (ref ? "library" : "conversation") && !find("[data-flip]").hidden, "The room did not open");
 if (state === "playlist") await waitFor(() => find(".shelf-name").textContent, "The playlist did not open");
 if (state === "library-face-search") await waitFor(() => search.value === "a", "Search did not open");
-const sheet = find(".counter");
-const selected = () => find(".counter-caption strong")?.textContent;
-const prior = selected();
+const prior = search.value;
+const sheet = picks();
 let request;
 const id = "picks";
 window.__harness.onPrompt = (data) => {
@@ -42,21 +41,7 @@ check(request.libraryRef === ref, "The listener's location changed");
 send({ type: "library-point", id, ids, session: request.session });
 await waitFor(wall, "The records did not come forward");
 check(labels(picks()).join() === ids.join(), "The row lost a record or changed the order");
-if (sheet) check(sheet === find(".counter"), "The picks replaced the counter");
-check(selected() === "Kind of Blue", "The first pick did not come forward");
-if (state === "library-face") {
-  const menu = find(".counter-menu");
-  const choose = (value) => { menu.value = value; menu.dispatchEvent(new Event("change")); };
-  choose("room");
-  await waitFor(() => find(".map-cells")?.width > 300 && picks().offsetWidth, "The picks did not reach the listening room");
-  const canvas = find(".map-cells");
-  check(labels(picks()).join() === ids.join(), "The room lost the order of the picks");
-  choose("");
-  choose("room");
-  check(canvas === find(".map-cells"), "The wall created another canvas");
-  choose("");
-  check(wall() && sheet === find(".counter") && selected() === "Kind of Blue", "Returning from the room lost the picks");
-}
+check(sheet === picks(), "The picks replaced the Library");
 const long = state === "reply";
 const text = long ? "Start with the piano on Blue in Green.\n\nThen listen to the guitar on Pink Moon." : "Start with the piano on Blue in Green.";
 send({ type: "turn", id, state: "end", text, status: "completed" });
@@ -65,47 +50,38 @@ const completeRow = (row) => [...row.querySelectorAll(".pick-album")].map(album 
   album.querySelector(".pick-open") && album.querySelector(".pick-play") ? album.dataset.album : null).join() === ids.join();
 check(completeRow(inReply()), "The player refresh removed a reply control");
 if (long) {
-  await waitFor(() => face() === "conversation", "The longer answer is hidden");
+  await waitFor(() => find("[data-library-reply]").textContent.includes("Pink Moon"), "The longer answer is hidden");
+  find("[data-library-reply]").click();
+  await waitFor(() => face() === "conversation", "The reply did not open");
   inReply().lastElementChild.click();
   await waitFor(wall, "The reply could not show its records again");
 } else {
   check(wall() && find("[data-library-reply]").textContent === text, "A short answer hid the albums");
 }
-const list = picks().querySelector(".pick-list");
-const first = list.querySelector(".pick-open");
-const last = list.lastElementChild.querySelector(".pick-open");
-await waitFor(() => !picks().querySelector(".pick-next").disabled, "More records are unreachable");
-picks().querySelector(".pick-next").click();
-await waitFor(() => list.scrollLeft > 1 && !picks().querySelector(".pick-prev").disabled, "The next button did not page through the albums");
-picks().querySelector(".pick-prev").click();
-await waitFor(() => list.scrollLeft <= 1, "The previous button did not return to the start");
+const covers = () => picks().querySelectorAll(".album-open");
 search.focus();
 key(search, "ArrowDown");
-check(document.activeElement === first, "Down did not reach the first album");
-key(first, "End");
-await waitFor(() => document.activeElement === last && list.scrollLeft + list.clientWidth >= list.scrollWidth - 1, "The last album is out of sight");
-key(last, "Home");
-key(first, "ArrowRight");
-const second = list.children[1].querySelector(".pick-open");
+check(document.activeElement === covers()[0], "Down did not reach the first album");
+key(document.activeElement, "End");
+check(document.activeElement === covers()[ids.length - 1], "End missed the last album");
+key(document.activeElement, "Home");
+key(document.activeElement, "ArrowRight");
+const second = covers()[1];
 check(document.activeElement === second, "Right missed the second album");
-// Hidden Electron windows update activeElement without delivering focusin.
-if (!document.hasFocus()) second.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-check(selected() === "Pink Moon", "The counter did not follow the second pick");
 second.click();
 await waitFor(() => find(".shelf-name").textContent === "Pink Moon" && !find("[data-shelf]").hidden, "The album did not open");
 check(!plays().length, "Browsing started playback");
-find(".shelf-back").click();
-await waitFor(wall, "Back lost the records");
-check(document.activeElement === second, "Back lost the album in focus");
-list.children[1].querySelector(".pick-play").click();
+find(".shelf-play").click();
 await waitFor(() => plays().length, "Play did not reach the core");
 check(plays().length === 1 && plays()[0].playlistId === ids[1], "Play chose a different record");
 await waitFor(() => find("[data-song]").textContent === "Pink Moon", "The player did not follow the selected album");
-check(completeRow(picks()) && completeRow(inReply()), "A playback change damaged the records");
+find(".shelf-back").click();
+await waitFor(wall, "Back lost the records");
+check(document.activeElement === covers()[1], "Back lost the album in focus");
+check(labels(picks()).join() === ids.join() && completeRow(inReply()), "A playback change damaged the records");
 check(find("[data-now] .album").textContent === "Pink Moon", "The player lost the album title");
-key(second, "Escape");
-check(picks().hidden && document.activeElement === input, "Escape did not dismiss the records");
-if (prior) check(selected() === prior, "The counter lost the listener's place");
+key(covers()[1], "Escape");
+check(!wall() && search.value === prior, "Escape did not restore the Library");
 find('[data-face-button="conversation"]').click();
 await waitFor(() => inReply()?.offsetWidth, "The records vanished from the reply");
 check(labels(inReply()).join() === ids.join(), "The answer forgot the host's order");
