@@ -156,10 +156,8 @@ const forbiddenBasenames = new Set([
 // The desktop players share the recording selection for Keep.
 // Learned practices add their guide beside the listening-room stack.
 // The Library's listening room adds its scene rules, and the music map its two modules.
-// The record counter uses two source files and four small paper textures.
-const counterFiles = [
-  "app/renderer/counter.mjs",
-  "app/renderer/counter.css",
+// Original Library artwork and the album browser.
+const libraryArtwork = [
   "app/renderer/divider.webp",
   "app/renderer/note.webp",
   "app/renderer/paper.webp",
@@ -179,12 +177,12 @@ const listeningEvaluationFiles = [
   "tests/runtime/listening-relationship.test.mjs",
   "tests/runtime/listening-session.test.mjs",
 ];
-export const maximumReleaseEntries = 611 + counterFiles.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 611 + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
 export const requiredReleasePaths = new Set([
-  ...counterFiles,
+  ...libraryArtwork,
   ...albumBrowserFiles,
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/ISSUE_TEMPLATE/bug.yml",

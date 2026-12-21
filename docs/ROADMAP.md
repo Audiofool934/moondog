@@ -158,19 +158,14 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The message names the open playlist, folder, album, artist, search, made tracks or Library overview.
   Its reference still opens the same place after a restart.
 - [x] Keep a short action confirmation above the Library composer.
-- [x] Show the Library as a listening room (owner's direction, 2026-12-03 to 2026-12-05).
-  Two walls of shelves hold every album, face out, in the host's groups; the wheel comes closer and a drag moves the room.
-  The room is printed with a fine newspaper screen, and its edges break into small squares that drift and fade.
-  The record that plays leaves its place on the shelf, and its sleeve stands by the deck.
-- [x] Let the host design the room and change it by words: several rooms are kept, a switch is immediate, and a small change sends only what changes.
-- [x] Let the host light the albums it means on the wall and take the view to them.
+- [x] Open the desktop Library directly on albums in the existing window (2026-12-20).
+  The album browser replaces the record counter and the listening room.
+  The listener can adjust cover size, select records across searches and ask Moondog about them.
+  Moondog shows its picks in listening order and keeps the reply with the conversation.
 - [x] Bring the listener's own Apple Music library into the library from the Mac app (Settings › Import): a collection of its own, apart from Saved, that a second reading brings up to date.
   It adds nothing to the taste profile.
   Songs that share an album's name and cover count as one album, whoever each song credits.
-- [ ] Reach the records on the wall with the keyboard; today search and the folders do, and the wall needs the pointer.
-- [ ] Ask the listener for a first room when the Library first opens.
-- [ ] Check the host's grouping on real libraries; without it the wall stands in one group with no names.
-  An explanation opens the conversation as it grows, and the listener can open a confirmation to see the full exchange.
+- [x] Browse the album grid with the keyboard and return from a sleeve to the selected album.
 - [x] Browse albums, artists and playlists in the terminal with the same Library queries and conversation references as the desktop.
   The selected name appears above the input.
   `/library close` leaves that selection.

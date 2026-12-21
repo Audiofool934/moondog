@@ -624,21 +624,10 @@ const catalog = [
     version: "1",
     state: "enabled",
     effect: "read_local",
-    description: "Show the listener where albums stand on the record walls of their library: the window lights those records and goes to them.",
+    description: "Show an ordered selection of albums in the listener's Library.",
     agent_tool: {
       name: "moondog_show_records",
       label: N_("Show records on the wall"),
-    },
-  },
-  {
-    id: "collection.room",
-    version: "1",
-    state: "enabled",
-    effect: "write_local",
-    description: "Design the listening room the listener's library is shown in, or change it when they ask: its furniture, light and colours. The record walls stay the app's.",
-    agent_tool: {
-      name: "moondog_design_room",
-      label: N_("Design the listening room"),
     },
   },
   {

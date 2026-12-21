@@ -11,8 +11,6 @@
 /* The sleeve lies on the sheet: a hairline round it and the cast under it. A blank one is a patch of the screen. */
 .shelf-art { position: relative; width: 168px; aspect-ratio: 1; flex: none; border-radius: var(--r-1); overflow: visible; background: var(--hover); box-shadow: var(--sleeve); }
 .shelf-art img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; animation: cover-in 420ms var(--out) both; }
-/* The sleeve that came off the wall is here already (face.mjs, the pull): it does not arrive a second time. */
-.shelf-art.landed img { animation: none; }
 .shelf-art:not(.round, .blank-art, .album-art)::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;
   background: var(--cast); -webkit-mask-image: var(--cast-fade); mask-image: var(--cast-fade); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .shelf-art.blank-art { display: grid; place-items: center; color: var(--text-4); }
@@ -97,13 +95,10 @@
 /* The room's library face: the listener's own music at the conversation's level (face.mjs). Sleeves in a grid,
    as wide as a playlist opened from it, under a quiet search field and the + that makes something new. */
 .face { position: relative; flex: 1; min-height: 0; }
-.face-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 12px) 44px 28px; container-type: inline-size;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 18px), #000 calc(var(--bar) + 10px), #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 18px), #000 calc(var(--bar) + 10px), #000 calc(100% - 24px), transparent); }
-.face-top, .face-sections, .face-empty { max-width: var(--shelf); margin-inline: auto; }
-/* The search field and the + stand in the middle, in the same place and on the same paper over the room, over what a
-   search found and inside a folder. They are opaque: nothing shows through them. */
-.face-top { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 26px; }
+.playlist-browser { display: flex; flex-direction: column; height: 100%; padding-top: var(--bar); --pad: clamp(24px, 3vw, 44px); container-type: inline-size; }
+.playlist-browser .face-add { margin-left: auto; }
+.face-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: 6px var(--pad) 28px;
+  mask-image: linear-gradient(transparent, black 5px, black calc(100% - 24px), transparent); }
 .face-find { position: relative; display: flex; align-items: center; flex: 0 1 340px; min-width: 0; }
 .face-search-mark { position: absolute; z-index: 1; left: 12px; width: 14px; height: 14px; color: var(--text-3); pointer-events: none; transition: color var(--quick) var(--soft); }
 .face-find:is(:hover, :focus-within) .face-search-mark { color: var(--text-2); }
@@ -122,8 +117,6 @@
 .face-add.busy .icon { animation: breathe 1.6s ease-in-out infinite; }
 .face-section + .face-section { margin-top: 32px; }
 .face-head { display: flex; align-items: center; gap: 4px; min-height: 22px; margin: 0 0 12px; font-size: var(--t-ui); font-weight: 600; color: var(--text-2); }
-.face-back { margin-block: -3px; margin-inline-start: -8px; color: var(--mark); }
-.face-back .icon { width: 12px; height: 12px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 22px 18px; }
 .tile { position: relative; min-width: 0; container-type: inline-size; }
 .tile-open { display: grid; align-content: start; gap: 8px; width: 100%; min-width: 0; padding: 0; text-align: start; color: inherit; outline: 0; border-radius: var(--r-2); }
@@ -158,41 +151,6 @@
 .tile.round .tile-play { top: calc(100cqw - 36px); right: 4px; }
 .tile-rename { width: calc(100% + 8px); margin: -2px -4px; padding: 2px 4px; border: 0; outline: 0; border-radius: var(--r-1); font: inherit; font-size: var(--t-ui);
   font-weight: 500; color: var(--text); background: var(--surface); box-shadow: var(--edge-strong); }
-/* The library's top level is the listener's music map (face.mjs, map), set in characters on one canvas: the
-   script draws every cell, and the page only places the canvas and the label of what stands under the pointer. */
-.face.mapped .face-scroll { padding: 0; overflow: hidden; }
-/* Over the room the search and the + lie on it, where they stand everywhere else. */
-.face.mapped .face-top { position: absolute; z-index: 3; top: calc(var(--bar) + 12px); left: 44px; right: 44px; pointer-events: none; }
-.face.mapped .face-top > * { pointer-events: auto; }
-.face.mapped .face-scroll { -webkit-mask-image: none; mask-image: none; }
-/* The print lets the room go in squares under the bar and above the composer (face.mjs). Only the flat room, drawn
-   without the print, still fades there. */
-.face.mapped .map[data-print="flat"] { -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--bar) + 18px), #000 calc(var(--bar) + 96px), #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to bottom, transparent calc(var(--bar) + 18px), #000 calc(var(--bar) + 96px), #000 calc(100% - 24px), transparent); }
-.face.mapped .face-sections { max-width: none; height: 100%; }
-/* A name being typed over the room, and the note of a library that holds nothing yet: paper under the search field. */
-.face.mapped .map-typing { position: absolute; z-index: 3; left: 50%; translate: -50% 0; top: calc(var(--bar) + 58px); width: 144px; padding: 8px; border-radius: var(--r-2); background: var(--raised); box-shadow: var(--edge); }
-.face.mapped .face-empty { position: absolute; z-index: 3; left: 50%; translate: -50% 0; top: calc(var(--bar) + 58px); width: max-content; max-width: min(560px, calc(100% - 88px)); margin: 0; padding: 6px 12px;
-  border-radius: var(--r-2); background: var(--raised); box-shadow: var(--edge); text-align: center; }
-.map { position: relative; height: 100%; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
-/* The keys' focus is the ring round the record they hold (face.mjs). A room with no record shows the ring itself, just
-   inside its own edge, since it clips what lies past it. */
-.map:focus-visible { outline: none; }
-.map.bare:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: -4px; border-radius: var(--r-3); }
-/* What the keys aim at, said for a screen reader and never shown. */
-.map-said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.map.aim { cursor: pointer; }
-.map.dragging { cursor: grabbing; }
-.map-cells { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.map-tag { position: absolute; z-index: 3; margin: 0; translate: -50% 0; display: flex; align-items: center; gap: 10px; max-width: min(280px, calc(100% - 20px)); padding: 6px 10px 6px 6px; border-radius: var(--r-2); white-space: nowrap; pointer-events: none;
-  background: var(--raised); box-shadow: var(--edge); }
-.map-tag .tile-art { width: 44px; flex: none; border-radius: var(--r-sleeve); }
-.map-tag .tile-art img { animation: none; }
-.map-tag-words { display: grid; min-width: 0; padding-left: 4px; }
-.map-tag-words > * { overflow: hidden; text-overflow: ellipsis; }
-.map-tag strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
-.map-tag span span { font-size: var(--t-small); color: var(--text-3); }
-/* Songs a search found carry no number: the play mark and the dots sit on the sleeve instead, on a veil of the ground. */
 .face-songs { max-width: none; margin-inline: -6px; }
 .face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1fr); }
 .face-songs .shelf-index { position: absolute; left: 6px; top: 6px; z-index: 1; width: 36px; height: 36px; place-items: center; border-radius: var(--r-sleeve); }
@@ -225,9 +183,8 @@
   .shelf-name, .shelf-rename { font-size: 20px; }
 }
 
-/* The albums in an answer, in the host's order. The same row sits below the lit wall. */
+/* Albums in an answer, in the host's order. */
 .record-picks { container-type: inline-size; display: flex; align-items: center; gap: 4px; max-width: var(--column); margin: 12px 0 0; }
-.composer .record-picks { margin: 0 auto 6px; }
 .record-picks > .tool { color: var(--text-2); }
 .record-picks > .tool:disabled { opacity: 0.35; }
 .pick-prev .icon { transform: rotate(180deg); }

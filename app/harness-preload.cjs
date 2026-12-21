@@ -10,7 +10,11 @@ const announce = () => window.postMessage("moondog-room", "*", [channel.port2]);
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce, { once: true });
 else announce();
 // One run must not inherit another's panel widths or folded panels.
-try { localStorage.clear(); } catch { /* A private window starts empty anyway. */ }
+try {
+  localStorage.clear();
+  const priorView = process.env.MOONDOG_HARNESS_PRIOR_VIEW;
+  if (priorView) localStorage.setItem("moondog.library.view", priorView);
+} catch { /* A private window starts empty anyway. */ }
 // Previews play through an Audio element; this one plays silence, 30 seconds long, so the preview player can be seen.
 class FakeAudio extends EventTarget {
   constructor() { super(); this.paused = true; this.currentTime = 0; this.duration = 30; this.ended = false; this.preload = "auto"; this.src = ""; }
@@ -311,7 +315,6 @@ function sendLibrary() {
   if (libraryEmpty) {
     send({ type: "library", folders: [], savedRecordings: [], playlists: [{ id: "saved", folderId: null, name: "Saved", origin: "listener", saved: true, position: -1, count: 0, made: 0, cover: null, updatedAt: "2026-11-02T21:00:00.000Z" }] });
     send({ type: "library-collection", songs: 0, albums: [], artists: [], made: { id: "made", count: 0, cover: null } });
-    send({ type: "library-map", version: 1, drawn: false, drawn_at: null, artists: 0, groups: [], members: {}, joins: [], places: {} });
     return;
   }
   send({ type: "library", folders: LIBRARY.folders, savedRecordings: LIBRARY.playlists.saved.entries.map(entry =>
@@ -319,31 +322,14 @@ function sendLibrary() {
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
   const held = collection();
   send({ type: "library-collection", ...held });
-  // A room somebody designed, as a file named by MOONDOG_HARNESS_ROOM; without one the window draws its own.
-  try { if (process.env.MOONDOG_HARNESS_ROOM) send({ type: "library-room", room: JSON.parse(require("node:fs").readFileSync(process.env.MOONDOG_HARNESS_ROOM, "utf8")) }); } catch (error) { console.error("room file", error.message); }
   if (REAL) {
-    // No host has read this library: the groups are the genres its own files name, the largest first.
-    const tally = new Map(); const of = new Map();
-    for (const each of REAL) { const genre = each.genre || ""; tally.set(genre, (tally.get(genre) ?? 0) + 1); const key = `artist:${fold(each.artist)}`; const mine = of.get(key) ?? new Map(); mine.set(genre, (mine.get(genre) ?? 0) + 1); of.set(key, mine); }
-    const top = [...tally].filter(([genre]) => genre).sort((a, b) => b[1] - a[1]).slice(0, 9).map(([genre]) => genre);
-    const members = {};
-    for (const [key, mine] of of) { const genre = [...mine].sort((a, b) => b[1] - a[1])[0][0]; if (top.includes(genre)) members[key] = `g${top.indexOf(genre) + 1}`; }
     // The host pointing at records: albums whose name, artist or genre matches, a while after the room is up.
     if (process.env.MOONDOG_HARNESS_POINT && !sendLibrary.pointed) {
       sendLibrary.pointed = true;
       const wanted = new RegExp(process.env.MOONDOG_HARNESS_POINT, "iu");
       setTimeout(() => send({ type: "library-point", ids: REAL.filter((each) => wanted.test(`${each.name} ${each.artist} ${each.genre}`)).slice(0, 60).map((each) => `album:${fold(each.name)}|${fold(each.artist)}`) }), Number(process.env.MOONDOG_HARNESS_POINT_AFTER ?? 4000));
     }
-    send({ type: "library-map", version: 1, drawn: true, drawn_at: "2026-12-01T21:00:00.000Z", artists: held.artists.length, groups: top.map((name, at) => ({ id: `g${at + 1}`, name, near: [] })), members, joins: [], places: {} });
-    return;
   }
-  // The map as the host would have drawn it: made-up groups, names and joins; the window sets the places.
-  const GROUPS = [["Late trains", [2, 4]], ["What you return to", [1, 3]], ["Sunday kitchen", [2, 6]], ["Piano, no voices", [1]], ["Loud and fast", [7]], ["Cantonese Sundays", [3]], ["Not played since spring", [5]]];
-  const spot = (text) => { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return h >>> 0; };
-  const members = Object.fromEntries(held.artists.map((artist) => [artist.id, `g${(spot(artist.id) % GROUPS.length) + 1}`]));
-  const joins = GROUPS.flatMap((_, at) => { const inside = held.artists.filter((artist) => members[artist.id] === `g${at + 1}`); return inside.slice(1).filter((_, each) => each % 2 === 0).map((artist, each) => [inside[each].id, artist.id]); });
-  send({ type: "library-map", version: 1, drawn: true, drawn_at: "2026-12-01T21:00:00.000Z", artists: held.artists.length,
-    groups: GROUPS.map(([name, near], at) => ({ id: `g${at + 1}`, name, near: near.map((each) => `g${each}`) })), members, joins, places: {} });
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
 }
 // The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
@@ -789,16 +775,10 @@ const STATES = {
   "library-face-made"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "made" }), 400)); },
   "library-albums"() {
     STATES["library-face"](() => {
-      const browse = () => {
-        const button = document.querySelector(".browse-albums:not([hidden])");
-        if (!button) { setTimeout(browse, 40); return; }
-        button.click();
-        if (handsOn) {
-          if (document.querySelector(".window.no-sidebar")) document.querySelector("[data-toggle-sidebar]").click();
-          if (document.querySelector(".window.no-inspector")) document.querySelector("[data-toggle-inspector]").click();
-        }
-      };
-      browse();
+      if (handsOn) {
+        if (document.querySelector(".window.no-sidebar")) document.querySelector("[data-toggle-sidebar]").click();
+        if (document.querySelector(".window.no-inspector")) document.querySelector("[data-toggle-inspector]").click();
+      }
     });
   },
   // A listener who has kept nothing yet, and the host pointing at records on the wall.
@@ -821,7 +801,7 @@ const STATES = {
     setTimeout(() => { const input = document.querySelector("[data-input]"); input.focus(); input.value = "/playlist"; input.dispatchEvent(new Event("input", { bubbles: true }));
       setTimeout(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), 150); }, 200);
   },
-  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .counter-jacket[data-offset='-1']", at: [0.1, 0.45], hoverAfter: 900 }; },
+  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .album-open", at: [0.1, 0.45], hoverAfter: 900 }; },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {

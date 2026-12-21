@@ -92,7 +92,7 @@ const library = createLibrary({ root: $("library"), state, send, t: tr, open: (i
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
-  onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
+  onLocationChange: () => renderPlaceholder(),
   notice,
   onPick(scope, albumCandidates, again) {
     if (!state.ready || state.streaming || state.turns.some(turn => turn.pending)) return;
@@ -110,10 +110,8 @@ const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint:
       renderComposer();
     }
     renderPlaceholder();
-    renderWallPicks();
   },
   onRelease: () => dismissRecords(),
-  firstRecord: () => wallPicks.querySelector(".pick-open"),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(),
@@ -195,7 +193,6 @@ function applyLanguage(next) {
   window.moondogApp?.setLanguage?.(locale);
   palette?.refresh();
   renderSessions();
-  renderWallPicks();
   renderConversation({ redraw: true });
   renderInspector();
 }
@@ -307,16 +304,11 @@ function openPlaylist(id) {
 // Closing a playlist goes back up to the library's top level, still on the library face.
 function closePlaylist({ focus = true } = {}) {
   if (!state.shelf) return;
-  const { id } = state.shelf;
   state.shelf = null;
   if (focus) endLibraryReply();
   send({ type: "library-open", id: null });
   renderShelf();
-  if (focus) {
-    const pick = !wallPicks.hidden && wallPicks.querySelector(`[data-album="${CSS.escape(id)}"] .pick-open`);
-    if (pick) pick.focus();
-    else focusFace();
-  }
+  if (focus) focusFace();
 }
 // Capture the location when the listener sends. The name is visible in the message, the id remains
 // exact if two items share a name or the listener browses elsewhere while this message waits.
@@ -341,9 +333,11 @@ function openLibraryRef(ref) {
     return;
   }
   if (ref !== "library" && !ref.startsWith("folder:") && !ref.startsWith("search:")) return openPlaylist(ref);
+  dismissRecords();
   closePlaylist({ focus: false });
+  void flip("library", { focus: false });
   face.showLocation(ref);
-  void flip("library");
+  face.focus();
 }
 function renderPlaceholder() {
   const where = libraryLocation();
@@ -354,15 +348,13 @@ function renderPlaceholder() {
     visibleDraftHeader = true;
   }
   const place = draftPlace === undefined ? where : draftPlace;
-  // On the library itself the box also says the room can be changed there, since nothing else on the face does.
-  input.placeholder = place ? (place.ref === "library" ? t(face.roomView ? "askLibrary" : "askRecords") : t("askAbout", { name: place.label })) : t("placeholder");
+  input.placeholder = place ? (place.ref === "library" ? t("askRecords") : t("askAbout", { name: place.label })) : t("placeholder");
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
   shelf.render();
   face.render();
   renderPlaceholder();
-  renderWallPicks();
   taste.render();
   library.render();
   renderFlip();
@@ -557,20 +549,12 @@ function playedLine(turn) {
 const libraryRequests = new Set();
 let libraryTurn = null;
 const replyLine = $("library-reply");
-const wallPicks = make("div", "record-picks");
-wallPicks.hidden = true;
-replyLine.before(wallPicks, face.tray);
+replyLine.before(face.tray);
 const renderRecordPicks = createRecordPicks({ state, send, t: tr, menu, open: openPlaylist,
-  show: (ids) => showRecords(ids, { focus: true }), close: () => { dismissRecords(); input.focus(); } });
-function renderWallPicks() {
-  if (face.browsing) { wallPicks.hidden = true; return; }
-  renderRecordPicks(wallPicks, state.pointed?.records, true);
-  if (state.face !== "library" || state.shelf || state.taste || face.location.ref !== "library") wallPicks.hidden = true;
-}
+  show: (ids) => showRecords(ids, { focus: true }) });
 function releaseRecords() {
   if (!state.pointed) return;
   state.pointed = null;
-  renderWallPicks();
   face.release();
 }
 function dismissRecords() {
@@ -581,20 +565,9 @@ function showRecords(records, { focus = false, turn = null } = {}) {
   if (!records.length) { releaseRecords(); return; }
   state.pointed = { records, ids: new Set(records), turn };
   if (state.shelf) closePlaylist({ focus: false });
-  if (!face.browsing && face.location.ref !== "library") face.showLocation("library");
   flip("library", { focus: false });
-  if (focus && face.browsing) face.focus();
-  else if (focus) wallPicks.querySelector(".pick-open")?.focus({ preventScroll: true });
+  if (focus) face.focus();
 }
-for (const event of ["focusin", "pointerover"]) wallPicks.addEventListener(event, ({ target }) => face.highlight(target.closest("[data-album]")?.dataset.album));
-for (const event of ["focusout", "pointerleave"]) wallPicks.addEventListener(event, () => face.highlight(null));
-wallPicks.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowUp") { event.preventDefault(); face.focusSearch(); return; }
-  if (event.key !== "Escape") return;
-  event.preventDefault();
-  dismissRecords();
-  input.focus();
-});
 function clearLibraryReply() {
   libraryRequests.clear();
   endLibraryReply();
@@ -2924,6 +2897,7 @@ scrollbar($("sessions"), { left: true });
 scrollbar($("library"), { left: true });
 scrollbar($("shelf").querySelector(".shelf-scroll"));
 scrollbar($("face").querySelector(".face-scroll"));
+scrollbar($("face").querySelector(".album-pane"));
 scrollbar($("inspector-scroll"));
 // Long conversation names and long song lines roll into view under the pointer. A conversation's
 // name keeps clear of the ⋯ button that floats over its end; a branch's number already steps aside.
@@ -2967,7 +2941,7 @@ document.addEventListener("keydown", (event) => {
   // Escape that just closed Settings is spent; it must not also stop the reply behind it.
   if (settings.open || event.defaultPrevented) return;
   if (immersed()) { if (event.key === "Escape" && !pinned) immerse(false); return; }
-  if (face.browsing && primaryModifier(event) && !event.altKey && !event.shiftKey && !event.isComposing) {
+  if (state.face === "library" && !state.shelf && !state.taste && primaryModifier(event) && !event.altKey && !event.shiftKey && !event.isComposing) {
     const key = event.key.toLowerCase();
     if (key === "k" || key === "f") { event.preventDefault(); face.focusSearch(); return; }
     if (key === "j") { event.preventDefault(); input.focus(); return; }
@@ -3084,15 +3058,7 @@ function receive({ data }) {
     if (state.shelf?.playlist?.collection === "album") shelf.render();
     face.render();
     renderPlaceholder();
-    renderWallPicks();
     if (state.turns.some((turn) => turn.records?.length)) renderSoon();
-  }
-  if (data.type === "library-map") { state.map = data; face.render(); }
-  if (data.type === "library-room") {
-    const changed = state.room !== undefined && JSON.stringify(state.room) !== JSON.stringify(data.room);
-    if (changed) state.roomFrom = { room: state.room, at: performance.now() };
-    state.room = data.room;
-    if (changed) face.showRoom(); else face.render();
   }
   // The matched albums belong to the answer. Bring the wall forward only if the listener
   // is still where they asked. The reply can always bring those records back by hand.

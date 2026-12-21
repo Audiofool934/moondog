@@ -1,5 +1,4 @@
-// The browser uses the same albums as the counter. Keep one scroll position for the
-// listener's collection and return there after a search or the host's selection.
+// One album browser for the collection, search results and the host's picks.
 import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
 import { albumSleeves, matchLibraryNames } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, menuKey, reconcile } from "./library-parts.mjs";
@@ -14,10 +13,12 @@ function button(style, glyph, action) {
   return node;
 }
 
-export function albumBrowser({ state, t, store, open, actions, back, onRelease, onPick, onSelection, onLocationChange, notice }) {
+export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNew, onSearch, onRelease, onPick, onSelection, onLocationChange, notice }) {
   const stage = make("section", "album-browser");
   const bar = make("div", "album-bar");
-  const exit = button("tool album-exit", "chevron", back);
+  const exit = button("tool album-exit", "chevron", () => onRelease());
+  const playlists = button("tool album-playlists", "playlist", onPlaylists);
+  const add = button("tool face-add", "plus", onNew);
   const title = make("strong");
   const total = make("span", "album-total");
   const finder = make("label", "face-find");
@@ -51,12 +52,13 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
   size.addEventListener("input", () => resize(size.valueAsNumber));
   size.addEventListener("dblclick", () => resize(0));
   const draw = button("tool album-draw", "moondog", pickAlbums);
-  bar.append(exit, title, total, finder, draw, sizing, order, view);
+  bar.append(exit, title, total, finder, draw, sizing, order, view, playlists, add);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
   const rail = make("div", "album-rail");
-  pane.append(sheet, empty);
+  const results = make("div", "face-sections album-results");
+  pane.append(sheet, results, empty);
   stage.append(bar, pane, rail);
   const tray = make("div", "album-tray");
   tray.hidden = true;
@@ -150,16 +152,17 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     words.append(make("strong", "", album.name), make("span", "", album.artist));
     const enter = button("album-open", "", (event) => {
       if (primaryModifier(event) || event.shiftKey) select(album.id, event.shiftKey);
-      else open(album.id);
+      else { remember(); open(album.id); }
     });
     enter.append(art, words);
     enter.tabIndex = at === focused ? 0 : -1;
     if (sheet.classList.contains("compact")) name(enter, label(album));
     else enter.setAttribute("aria-label", label(album));
-    enter.addEventListener("focus", () => {
+    function remember() {
       sheet.querySelector('.album-open[tabindex="0"]')?.setAttribute("tabindex", "-1");
       focused = at; enter.tabIndex = 0;
-    });
+    }
+    enter.addEventListener("focus", remember);
     const pick = button("album-select", "check", (event) => select(album.id, event.shiftKey));
     pick.setAttribute("aria-pressed", String(chosen.includes(album.id)));
     name(pick, t()("albumAttach") + " · " + label(album));
@@ -173,6 +176,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       if (next === undefined) return;
       event.preventDefault();
       if (next < 0) search.focus();
+      else if (next >= items.length && results.firstChild) results.querySelector(".shelf-open, button.tile-open")?.focus();
       else focusAt(Math.min(next, items.length - 1));
     });
     item.append(enter, pick);
@@ -278,7 +282,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     else paint();
   }).observe(pane);
 
-  function rebuild(at) {
+  function rebuild(at, keep) {
     const matches = matchLibraryNames(search.value.trim());
     items = albumSleeves((picks ? picks.map((id) => index.get(id)).filter(Boolean) : source).filter((album) => matches(album.name, album.artist)));
     const key = (album) => byArtist ? album.artist || album.name : album.name;
@@ -295,6 +299,9 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       return jump;
     }));
     rail.hidden = Boolean(picks || items.length < 60 || stops.length < 3);
+    exit.hidden = !picks;
+    name(playlists, t()("facePlaylists"));
+    name(add, t()("libraryNew"));
     title.textContent = t()(picks ? "hostPick" : "faceAlbums");
     total.textContent = items.length.toLocaleString();
     order.hidden = Boolean(picks);
@@ -304,13 +311,14 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     name(smaller, t()("albumSmaller"));
     name(larger, t()("albumLarger"));
     name(order, t()(byArtist ? "faceAlbums" : "faceArtists"));
-    name(exit, t()(picks ? "backToLibrary" : "allRecords"));
-    search.placeholder = t()("albumFind");
+    name(exit, t()("backToLibrary"));
+    search.placeholder = t()(picks ? "albumFind" : "searchLibrary");
     search.setAttribute("aria-label", search.placeholder);
     reset.hidden = !search.value;
     empty.hidden = Boolean(items.length);
+    onSearch(picks ? "" : search.value.trim());
     empty.textContent = search.value ? t()("searchNothing", { query: search.value }) : t()("faceEmpty");
-    focused = 0;
+    focused = keep ? Math.max(0, items.findIndex((album) => album.id === keep)) : 0;
     layout(at, false);
   }
   function filter() {
@@ -322,7 +330,11 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
   search.addEventListener("input", filter);
   search.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
-    if (event.key === "ArrowDown") { event.preventDefault(); focusAt(0); }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (items.length) focusAt(0);
+      else results.querySelector(".shelf-open, button.tile-open")?.focus();
+    }
     if (event.key === "Escape" && search.value) { event.preventDefault(); event.stopPropagation(); reset.click(); }
   });
   stage.addEventListener("keydown", (event) => {
@@ -342,7 +354,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       return;
     }
     locale = state.locale;
-    if (incoming && !picks) previous = { position: pane.scrollTop / pitch * columns, query: search.value, priorSearch, chosen, scope: location() };
+    if (incoming && !picks) previous = { position, focused: items[focused]?.id, query: search.value, priorSearch, chosen, scope: location() };
     if (incoming && incoming !== picks) {
       search.value = "";
       priorSearch = undefined;
@@ -363,12 +375,22 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       chosen = chosen.filter((id) => index.has(id));
     }
     const at = restore ? restore.position : incoming !== picks ? 0 : position;
+    const keep = restore ? restore.focused : incoming === picks ? items[focused]?.id : null;
     picks = incoming;
-    rebuild(at);
+    rebuild(at, keep);
     renderSelection();
   }
   return {
-    stage, tray, update, search, location,
+    stage, tray, update, search, location, results, pane, add,
+    showMatches(nodes, waiting) {
+      reconcile(results, nodes);
+      empty.hidden = Boolean(items.length || nodes.length || waiting);
+    },
+    setQuery(value) {
+      if (chosen.length) change([]);
+      search.value = value;
+      filter();
+    },
     setWaiting(value) { waiting = value; updateDraw(); },
     get showingPicks() { return Boolean(picks && !chosen.length && !search.value); },
     resetSelection() {
