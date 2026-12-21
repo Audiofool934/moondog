@@ -189,6 +189,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The grid button beside search opens **Albums**.
   Moondog remembers the view you used last.
   Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
+  Drag the slider beside search to resize covers in the grid and list.
+  Double-click the slider to restore the default size.
   The back arrow returns to the records.
   Check a cover or ⌘-click it to attach it to the composer, even across searches.
   Shift-click to select a range, then press ⌘J to write about the selection.

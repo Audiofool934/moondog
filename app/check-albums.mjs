@@ -15,7 +15,8 @@ const type = (field, text) => { field.value = text; field.dispatchEvent(new Even
 const albums = () => all(".album-item").map((node) => node.dataset.album);
 await waitFor(() => find(".album-browser")?.offsetWidth && albums().length, "No albums");
 const pane = find(".album-pane");
-const search = find(".album-browser input");
+const search = find(".album-browser .face-search");
+const size = find(".album-size");
 const input = find("[data-input]");
 check(albums().length < 90 && pane.scrollHeight > 10000, "Unbounded rendering or missing albums");
 key(find(".album-open"), "End");
@@ -24,6 +25,10 @@ key(document.activeElement, "Home");
 check(pane.scrollTop === 0, "Home did not return to the first album");
 find(".album-view").click();
 check(find(".as-list") && albums().length < 40, "The list did not stay bounded");
+const initialHeight = find(".album-item").offsetHeight;
+find(".album-sizing button:last-child").click();
+check(find(".album-item").offsetHeight > initialHeight, "Larger covers did not resize list rows");
+find(".album-sizing button:first-child").click();
 find(".album-view").click();
 const first = albums()[0];
 const firstTitle = find(".album-caption strong").textContent;
@@ -37,6 +42,23 @@ check(albums()[0] === first, "Sort did not return to album order");
 find(".album-rail button:last-child").click();
 const position = pane.scrollTop;
 check(position > 0, "Letter index did not jump");
+const topAlbum = () => all(".album-strip").find(row => row.offsetTop + row.offsetHeight > pane.scrollTop)?.firstElementChild;
+const pinned = topAlbum().dataset.album;
+topAlbum().querySelector(".album-select").click();
+let priorWidth = 0;
+for (const level of [-2, -1, 0, 1, 2]) {
+  type(size, String(level));
+  const cover = find(".album-art").clientWidth;
+  check(cover >= priorWidth, "Increasing the size made the covers smaller");
+  priorWidth = cover;
+  const pin = find('.album-select[aria-pressed="true"]')?.closest(".album-item");
+  check(pin?.dataset.album === pinned && pin.getBoundingClientRect().top < pane.getBoundingClientRect().bottom,
+    "Changing density lost the listener's place or selection");
+}
+check(localStorage.getItem("moondog.albums.size") === "2", "Cover size was not saved");
+size.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+check(size.value === "0" && Math.abs(pane.scrollTop - position) <= 1, "Reset failed to restore the default and its row");
+find(".album-tray .tool").click();
 type(search, "kind of blue");
 check(albums().length === 1, "The search did not narrow to an album");
 find(".album-open").click();

@@ -37,7 +37,20 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     store.set("moondog.albums.list", String(list));
     layout();
   });
-  bar.append(exit, title, total, finder, order, view);
+  const sizing = make("div", "album-sizing");
+  const size = make("input", "album-size");
+  size.type = "range";
+  size.min = "-2";
+  size.max = "2";
+  size.value = String(Number(store.get("moondog.albums.size")) || 0);
+  const smaller = button("tool", "", () => resize(size.valueAsNumber - 1));
+  const larger = button("tool", "", () => resize(size.valueAsNumber + 1));
+  smaller.textContent = "−";
+  larger.textContent = "+";
+  sizing.append(smaller, size, larger);
+  size.addEventListener("input", () => resize(size.valueAsNumber));
+  size.addEventListener("dblclick", () => resize(0));
+  bar.append(exit, title, total, finder, sizing, order, view);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
@@ -171,18 +184,42 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
       visible[0].querySelector(".album-open").tabIndex = 0;
     }
   }
-  function layout(at = position, retainFocus = true) {
+  // Keep the same album at the top through a drag, even when it moves to a different column.
+  let sizeAnchor;
+  function resize(value) {
+    if (!sizeAnchor || sizeAnchor.top !== pane.scrollTop) {
+      const row = pane.scrollTop / pitch;
+      sizeAnchor = { index: Math.floor(row) * columns, fraction: row % 1 };
+    }
+    size.value = String(value);
+    store.set("moondog.albums.size", size.value);
+    layout(position, false, sizeAnchor);
+    sizeAnchor.top = pane.scrollTop;
+  }
+
+  function layout(at = position, retainFocus = true, pin = null) {
+    sizeAnchor = pin;
     if (stage.hidden) return;
+    const level = size.valueAsNumber;
+    smaller.disabled = level === -2;
+    larger.disabled = level === 2;
     const featured = Boolean(!list && picks && items.length && items.length <= 4);
     stage.classList.toggle("featured", featured);
-    sheet.style.maxWidth = featured ? items.length * 255 + "px" : "";
+    sheet.style.maxWidth = featured ? items.length * (255 + level * 50) + "px" : "";
     if (!sheet.clientWidth) return;
     const hasFocus = retainFocus && sheet.contains(document.activeElement);
     width = sheet.clientWidth;
-    const gap = width < 500 ? 14 : 20;
-    columns = list ? 1 : Math.max(1, Math.floor((width + gap) / (width < 500 ? 134 : 153)));
+    const narrow = width < 500;
+    // Vary the column count before spacing so a larger size never makes a cover smaller.
+    const normal = Math.floor((width + (narrow ? 14 : 20)) / (narrow ? 134 : 153));
+    const shift = Math.round(level * Math.max(1, normal / 5));
+    const limit = Math.max(1, Math.floor((width + 10) / 78));
+    columns = list ? 1 : Math.min(limit, Math.max(1, normal - shift));
     if (featured) columns = Math.min(columns, items.length);
-    pitch = list ? 58 : Math.ceil((width + gap) / columns - gap) + 65;
+    const gap = featured ? 20 : narrow ? 14 + level * 2 : 20 + level * 4;
+    const cover = list ? 44 + level * 6 : Math.ceil((width + gap) / columns - gap);
+    pitch = list ? cover + 14 : cover + 65 + level * 4;
+    sheet.style.setProperty("--row-cover", cover + "px");
     stage.classList.toggle("as-list", list);
     sheet.style.setProperty("--columns", columns);
     sheet.style.setProperty("--gap", gap + "px");
@@ -190,7 +227,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     rows.clear();
     setIcon(view, list ? "grid" : "rows");
     name(view, t()(list ? "albumGrid" : "albumList"));
-    pane.scrollTop = at / columns * pitch;
+    pane.scrollTop = (pin ? Math.floor(pin.index / columns) + pin.fraction : at / columns) * pitch;
     position = pane.scrollTop / pitch * columns;
     paint();
     if (hasFocus && items.length) focusAt(Math.min(focused, items.length - 1));
@@ -223,6 +260,9 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     total.textContent = items.length.toLocaleString();
     order.hidden = Boolean(picks);
     order.setAttribute("aria-pressed", String(byArtist));
+    name(size, t()("albumSize"));
+    name(smaller, t()("albumSmaller"));
+    name(larger, t()("albumLarger"));
     name(order, t()(byArtist ? "faceAlbums" : "faceArtists"));
     name(exit, t()(picks ? "backToLibrary" : "allRecords"));
     search.placeholder = t()("albumFind");
