@@ -344,7 +344,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     if (state.pointed && filing) { filing = false; folderId = null; }
     root.classList.toggle("browsing", !filing);
     playlists.hidden = !filing;
-    const toolbar = filing ? bar : browser.bar;
+    const toolbar = filing ? bar : browser.leading;
     if (navigation.parentNode !== toolbar) toolbar.prepend(navigation);
     navigation.setAttribute("aria-label", t()("library"));
     albumLabel.textContent = t()("faceAlbums");

@@ -18,6 +18,19 @@ const pane = find(".album-pane");
 const search = find(".album-browser .face-search");
 const size = find(".album-size");
 const input = find("[data-input]");
+function checkSearchPosition() {
+  const field = search.getBoundingClientRect();
+  const composer = find("[data-form]").getBoundingClientRect();
+  const center = box => box.left + box.width / 2;
+  check(field.width > 0 && Math.abs(center(field) - center(composer)) < 1, "Search is off the composer's centreline");
+  for (const control of all(".album-bar button, .album-size, .album-bar strong")) {
+    if (!control.offsetWidth || control.closest(".face-find")) continue;
+    const box = control.getBoundingClientRect();
+    check(box.bottom <= field.top || box.top >= field.bottom || box.right <= field.left || box.left >= field.right,
+      "A Library control overlaps search");
+  }
+}
+checkSearchPosition();
 check(albums().length < 90 && pane.scrollHeight > 10000, "Unbounded rendering or missing albums");
 key(find(".album-open"), "End");
 check(pane.scrollTop > 10000 && albums().length < 90, "End did not reach the last row");
@@ -124,6 +137,7 @@ check(request.libraryRef === ref && request.text.endsWith("What connects these t
 const picks = [...selected].reverse();
 send({ type: "library-point", id, ids: picks, session: request.session });
 await waitFor(() => albums().join() === picks.join(), "The host's order did not reach the browser");
+checkSearchPosition();
 const text = "Start with Pink Moon.\n\nThen listen to the space between the notes on Kind of Blue.";
 send({ type: "text", id, delta: text });
 send({ type: "turn", state: "end", id, status: "completed", text });

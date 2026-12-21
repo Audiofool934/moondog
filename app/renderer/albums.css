@@ -2,6 +2,10 @@
 .album-browser { --pad: clamp(24px, 3vw, 44px); height: 100%; container-type: inline-size;
   display: flex; flex-direction: column; padding-top: var(--bar); }
 .album-bar { display: flex; align-items: center; flex: none; gap: 8px; margin: 10px var(--pad) 16px; }
+/* Equal side columns keep search on the composer's centreline as the panels move. */
+.album-browser .album-bar { display: grid; grid-template-columns: minmax(0, 1fr) min(30%, 320px) minmax(0, 1fr); }
+.album-leading, .album-tools { display: flex; align-items: center; gap: inherit; min-width: 0; }
+.album-tools { justify-content: flex-end; }
 .library-switch { display: flex; flex: none; gap: 2px; margin-inline-start: -9px; }
 .library-switch .tool { display: flex; align-items: center; gap: 7px; width: auto; height: 34px; padding-inline: 9px;
   font-size: var(--t-title); font-weight: 600; letter-spacing: -0.025em; color: var(--text-3); }
@@ -13,15 +17,14 @@
 .album-exit .icon { transform: rotate(180deg); }
 .album-bar strong { font-size: var(--t-title); font-weight: 600; letter-spacing: -0.025em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .album-total { font-size: var(--t-ui); font-weight: 400; letter-spacing: 0; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.album-bar .face-find { margin-left: auto; flex: 0 1 245px; }
 .album-bar .face-search { padding-right: 30px; }
 .album-reset { position: absolute; right: 4px; border-radius: 50%; }
 .album-reset .icon { width: 13px; }
 .album-draw .icon { width: 20px; height: 20px; }
 .album-draw:enabled:hover { color: var(--text); }
-.album-sizing { display: flex; align-items: center; flex: none; }
+.album-sizing { display: flex; align-items: center; min-width: 0; }
 .album-sizing .tool { color: var(--text-3); width: 22px; font-size: 15px; line-height: 1; }
-.album-size { appearance: none; width: clamp(54px, 10cqw, 92px); height: var(--control); margin: 0 4px;
+.album-size { appearance: none; width: clamp(54px, 10cqw, 92px); min-width: 44px; height: var(--control); margin: 0 4px;
   background: linear-gradient(var(--mark), var(--mark)) center / 100% 1px no-repeat; cursor: ew-resize; }
 .album-size::-webkit-slider-thumb { appearance: none; width: 5px; height: 14px; border-radius: 1px; background: var(--text); }
 .album-size:hover::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3px var(--mark); }
@@ -89,28 +92,23 @@
 .room:has(.face.browsing:not([hidden])) .library-reply { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
   white-space: pre-line; overflow-wrap: anywhere; font-size: var(--t-ui); line-height: 1.55; padding: 7px 10px; width: 100%; box-shadow: none; background: none; }
 .room:has(.face.browsing:not([hidden])) .library-reply:hover { background: var(--hover); }
-@container (max-width: 740px) { .album-total { display: none; } }
-@container (max-width: 690px) {
+@container (max-width: 860px) {
+  .album-bar { gap: 4px; }
+  .album-browser .album-bar strong { display: none; }
+}
+@container (max-width: 790px) { .album-total { display: none; } }
+@container (640px < width <= 750px) or (width <= 500px) { .album-sizing .tool { display: none; } }
+@container (max-width: 720px) {
   .library-switch { margin-inline-start: -4px; }
   .library-switch .tool { width: var(--control); justify-content: center; padding: 0; }
   .library-switch .icon { display: block; }
   .library-switch .library-albums .icon { width: 20px; height: 20px; stroke-width: 3; }
   .library-switch span { display: none; }
 }
-@container (max-width: 560px) {
-  .album-bar { gap: 4px; }
-  .album-bar .face-find { flex-basis: 165px; }
-  .album-browser .album-bar strong { display: none; }
-}
-@container (max-width: 500px) {
-  .album-sizing .tool { display: none; }
-  .album-bar .face-search { padding-right: 18px; }
-}
-@container (max-width: 455px) {
-  .album-browser .album-bar { flex-wrap: wrap; }
-  .album-bar .face-find { flex-basis: 100%; order: 1; }
-  .album-draw { margin-left: auto; }
-  .album-rail { top: calc(var(--bar) + 114px); }
+@container (max-width: 640px) {
+  .album-browser .album-bar { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; }
+  .album-bar .face-find { grid-column: 1 / -1; grid-row: 2; }
+  .album-rail { top: calc(var(--bar) + 118px); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .album-select { transition: opacity var(--quick) var(--soft); }

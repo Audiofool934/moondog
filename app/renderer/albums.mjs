@@ -16,6 +16,8 @@ function button(style, glyph, action) {
 export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, onRelease, onPick, onSelection, onLocationChange, notice }) {
   const stage = make("section", "album-browser");
   const bar = make("div", "album-bar");
+  const leading = make("div", "album-leading");
+  const tools = make("div", "album-tools");
   const exit = button("tool album-exit", "chevron", () => onRelease());
   const add = button("tool face-add", "plus", onNew);
   const title = make("strong");
@@ -51,7 +53,9 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
   size.addEventListener("input", () => resize(size.valueAsNumber));
   size.addEventListener("dblclick", () => resize(0));
   const draw = button("tool album-draw", "moondog", pickAlbums);
-  bar.append(exit, title, finder, draw, sizing, order, view, add);
+  leading.append(exit, title);
+  tools.append(draw, sizing, order, view, add);
+  bar.append(leading, finder, tools);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
@@ -380,7 +384,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     renderSelection();
   }
   return {
-    stage, bar, total, tray, update, search, location, results, pane, add,
+    stage, leading, total, tray, update, search, location, results, pane, add,
     showMatches(nodes, waiting) {
       reconcile(results, nodes);
       empty.hidden = Boolean(items.length || nodes.length || waiting);
