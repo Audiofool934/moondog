@@ -25,7 +25,7 @@ check(document.elementFromPoint(switchBox.x + switchBox.width / 2, switchBox.y +
 if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", "library-face-made"].includes(state)) {
   await waitFor(() => !find("[data-shelf]").hidden && find(".shelf-name").textContent, "Sleeve did not open");
 } else if (state === "library-face-folder") {
-  await waitFor(() => find(".playlist-browser:not([hidden]) .album-exit"), "Folder did not open");
+  await waitFor(() => find(".playlist-browser:not([hidden]) .album-exit:not([hidden])"), "Folder did not open");
 } else if (state === "library-face-search") {
   await waitFor(() => find(".face-search").value === "a", "Search did not open");
 } else if (state === "library-face") {
@@ -33,7 +33,7 @@ if (["playlist", "playlist-saved", "library-face-album", "library-face-artist", 
   check(!find(".counter, .map-cells, .browse-albums") && find(".album-browser .album-exit").hidden, "A second Library entry remains");
   find(".album-playlists").click();
   await waitFor(() => find(".playlist-browser .tile-open")?.offsetWidth, "Playlists are unreachable");
-  find(".playlist-browser .album-exit").click();
+  find(".library-albums").click();
   await waitFor(() => find(".album-open")?.offsetWidth, "Back did not return to albums");
 }
 const prior = [...document.querySelectorAll(".you p")].map((p) => p.textContent);

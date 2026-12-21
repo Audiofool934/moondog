@@ -13,11 +13,10 @@ function button(style, glyph, action) {
   return node;
 }
 
-export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNew, onSearch, onRelease, onPick, onSelection, onLocationChange, notice }) {
+export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, onRelease, onPick, onSelection, onLocationChange, notice }) {
   const stage = make("section", "album-browser");
   const bar = make("div", "album-bar");
   const exit = button("tool album-exit", "chevron", () => onRelease());
-  const playlists = button("tool album-playlists", "playlist", onPlaylists);
   const add = button("tool face-add", "plus", onNew);
   const title = make("strong");
   const total = make("span", "album-total");
@@ -52,7 +51,7 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
   size.addEventListener("input", () => resize(size.valueAsNumber));
   size.addEventListener("dblclick", () => resize(0));
   const draw = button("tool album-draw", "moondog", pickAlbums);
-  bar.append(exit, title, total, finder, draw, sizing, order, view, playlists, add);
+  bar.append(exit, title, finder, draw, sizing, order, view, add);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
@@ -300,9 +299,9 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
     }));
     rail.hidden = Boolean(picks || items.length < 60 || stops.length < 3);
     exit.hidden = !picks;
-    name(playlists, t()("facePlaylists"));
+    title.hidden = !picks;
     name(add, t()("libraryNew"));
-    title.textContent = t()(picks ? "hostPick" : "faceAlbums");
+    title.textContent = t()("hostPick");
     total.textContent = items.length.toLocaleString();
     order.hidden = Boolean(picks);
     order.setAttribute("aria-pressed", String(byArtist));
@@ -381,7 +380,7 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
     renderSelection();
   }
   return {
-    stage, tray, update, search, location, results, pane, add,
+    stage, bar, total, tray, update, search, location, results, pane, add,
     showMatches(nodes, waiting) {
       reconcile(results, nodes);
       empty.hidden = Boolean(items.length || nodes.length || waiting);

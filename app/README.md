@@ -181,8 +181,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
   The Library opens on **Albums**.
   Press Down from search to focus the first album, use the arrow keys to browse and press Enter to open a sleeve.
-  Click the playlist button to find Saved, tracks Moondog made, your folders and your playlists.
-  Use the back arrow to return to your albums.
+  Switch between **Albums** and **Playlists** at the upper left.
+  Playlists holds Saved, tracks Moondog made, your folders and your playlists.
+  The back arrow inside a folder takes you up one level.
   Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
   Drag the slider beside search to resize covers in the grid and list.
   The two smallest grid sizes show just titles or just covers. Hover over a cover for the album and artist.

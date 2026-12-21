@@ -45,12 +45,31 @@ check(position > 0, "Letter index did not jump");
 const topAlbum = () => all(".album-strip").find(row => row.offsetTop + row.offsetHeight > pane.scrollTop)?.firstElementChild;
 const pinned = topAlbum().dataset.album;
 topAlbum().querySelector(".album-select").click();
+const tabs = () => all(".library-switch button");
+const tabPositions = () => tabs().map(tab => {
+  const box = tab.getBoundingClientRect();
+  check(box.width > 0 && box.height > 0 && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === tab,
+    "Library switch is unreachable");
+  return [box.x, box.y, box.width, box.height];
+});
+const start = tabPositions();
+check(start.length === 2 && start[0][0] < search.getBoundingClientRect().left && tabs()[0].ariaPressed === "true", "Missing upper-left navigation");
 find(".album-playlists").click();
 await waitFor(() => find('.playlist-browser .tile[data-key="p:saved"]')?.offsetWidth, "Saved is unreachable");
+check(JSON.stringify(tabPositions()) === JSON.stringify(start) && tabs()[1].ariaPressed === "true", "Switch moved on Playlists");
 find('.playlist-browser .tile[data-key="f:lf1"] .tile-open').click();
 check(find(".playlist-browser strong").textContent === "Moods", "Folder did not open");
+find(".library-albums").click();
+find(".album-playlists").click();
+check(find(".playlist-browser strong").textContent === "Moods", "Switching lost the folder");
 find(".playlist-browser .album-exit").click();
-find(".playlist-browser .album-exit").click();
+check(find(".playlist-browser .album-exit").hidden, "Playlist root still shows a back arrow");
+find(".library-albums").click();
+check(JSON.stringify(tabPositions()) === JSON.stringify(start), "Switch moved on return");
+key(tabs()[0], "ArrowRight");
+check(document.activeElement === tabs()[1] && tabs()[1].ariaPressed === "true", "Right did not switch to playlists");
+key(tabs()[1], "ArrowLeft");
+check(document.activeElement === tabs()[0] && tabs()[0].ariaPressed === "true", "Left did not switch back to albums");
 check(Math.abs(pane.scrollTop - position) <= 1 && find('.album-select[aria-pressed="true"]')?.closest(".album-item").dataset.album === pinned,
   "Visiting a folder lost the selection or the scroll position");
 let priorWidth = 0;
