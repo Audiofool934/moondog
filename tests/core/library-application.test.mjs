@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
@@ -539,6 +540,31 @@ test("the agent's library tools appear only with a library", async () => {
   assert.ok(withLibrary.agentCapabilityDescriptors().some((descriptor) => descriptor.tool_name === "moondog_collection_export"));
   withLibrary.close();
   without.close();
+});
+
+test("selected albums retain their order and exact credits through Library drafts and host notes", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  const application = new MoondogApplication({ libraryStore, playbackService: "apple_music" });
+  libraryStore.savePlaylist({ name: "Live", entries: ["A", "B"].map(artist_credit => ({
+    kind: "song", artist_credit, title: "Title", album: 'Home, "Live" | Vol. 1',
+  })) });
+  const ids = libraryStore.collection().albums.map(album => album.id).reverse();
+  assert.equal(ids.length, 2);
+  const ref = albumSelectionRef(ids);
+  assert.deepEqual(selectedAlbums(ref), ids);
+  assert.equal(application.libraryLocationAvailable(ref), true);
+  const note = application.libraryMentionNote([{ text: "@2 albums\nCompare these.", libraryRef: ref }]);
+  assert.ok(note.includes(ids[0]) && note.indexOf(ids[0]) < note.indexOf(ids[1]));
+  const missing = albumSelectionRef([...ids, "album:gone|a"]);
+  assert.equal(application.libraryLocationAvailable(missing), false);
+  assert.match(application.libraryMentionNote([{ text: "@3 albums", libraryRef: missing }]), /3\. No longer available/u);
+  assert.equal(albumSelectionRef([...ids, ids[0]]), null);
+  assert.equal(albumSelectionRef(["album:" + "x".repeat(2048)]), null);
+  for (const invalid of ["albums:[]", "albums:bad", 'albums:["saved"]', 'albums:["album:a","album:a"]']) {
+    assert.equal(selectedAlbums(invalid), null);
+    assert.equal(application.libraryLocationAvailable(invalid), false);
+  }
 });
 
 test("a message's @ names point at the library, and the agent edits a playlist by its songs' titles", async () => {

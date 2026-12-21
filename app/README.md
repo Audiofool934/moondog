@@ -186,7 +186,17 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Press Down from the empty search field to focus the records, Left or Right to browse and Enter to open a record.
   Click a paper divider to browse one group and click it again to return to all records.
   The **All records** menu also lists the groups, your playlists and the **Listening room**.
-  Moondog remembers which of the two views you used last.
+  The grid button beside search opens **Albums**.
+  Moondog remembers the view you used last.
+  Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
+  The back arrow returns to the records.
+  Check a cover or ⌘-click it to attach it to the composer, even across searches.
+  Shift-click to select a range, then press ⌘J to write about the selection.
+  On Windows and Linux use Ctrl in place of ⌘.
+  In Albums, Moondog’s picks appear in listening order in the browser.
+  The back arrow restores your search and selection.
+  Click the reply above the composer to read it in the conversation.
+  Click a selection in the transcript to reopen its albums.
   In the listening room, two walls of shelves hold Saved, what Moondog made, your folders and playlists, then every album your library holds, face out.
   Use the wheel or pinch there to zoom, drag to move, and click a record to open it.
   With the wall in focus, use the arrow keys to browse, Enter to open, + or - to zoom and 0 to return to the opening view.

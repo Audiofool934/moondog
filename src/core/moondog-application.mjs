@@ -31,7 +31,7 @@ import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
 import { cleanProfileTrack, profileSeedForDraft } from "./profile-discovery-draft.mjs";
-import { hasLibraryDraftHeader, libraryDraftLocation } from "./library-draft.mjs";
+import { hasLibraryDraftHeader, libraryDraftLocation, selectedAlbums } from "./library-draft.mjs";
 import { listenerWordsForMemory } from "./listening-scope.mjs";
 import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle, unfinishedConversationReply } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
@@ -740,6 +740,12 @@ export class MoondogApplication {
     if (!this.libraryReady() || typeof ref !== "string") return false;
     if (ref === "library" || ref === "made" || ref.startsWith("search:")) return true;
     if (ref.startsWith("folder:")) return this.libraryStore.view().folders.some(folder => folder.id === ref.slice(7));
+    if (ref.startsWith("albums:")) {
+      const ids = selectedAlbums(ref);
+      if (!ids) return false;
+      const available = new Set(this.libraryStore.collection().albums.map((album) => album.id));
+      return ids.every((id) => available.has(id));
+    }
     return Boolean(this.libraryStore.playlist(ref));
   }
 
@@ -903,6 +909,7 @@ export class MoondogApplication {
     const shownName = (playlist) => (playlist.saved ? "Saved" : plain(playlist.name, 120));
     const lines = [];
     let room = LIBRARY_NOTE_ENTRIES;
+    let selectionIndex;
     for (const { kind, id } of mentions) {
       if (kind === "library") {
         lines.push("- Library overview. moondog_collection_list can browse playlists, albums and artists.");
@@ -918,6 +925,18 @@ export class MoondogApplication {
         const held = holds(id, 1);
         lines.push(`- Folder "${plain(folder.name, 120)}"${held.length ? ", holding:" : ", empty."}`, ...held.slice(0, 40));
         if (held.length > 40) lines.push(`  - ${held.length - 40} more folders or playlists.`);
+        continue;
+      }
+      if (id.startsWith("albums:")) {
+        const ids = selectedAlbums(id);
+        if (!ids) { lines.push("- Invalid album selection."); continue; }
+        selectionIndex ??= new Map(library.collection().albums.map((album) => [album.id, album]));
+        lines.push("- Albums selected by the listener, in order:");
+        for (const [index, key] of ids.entries()) {
+          const album = selectionIndex.get(key);
+          const item = album ? 'Album "' + plain(album.name) + '" by "' + plain(album.artist) + '" (playlist_id ' + album.id + ')' : "No longer available";
+          lines.push("  " + (index + 1) + ". " + item);
+        }
         continue;
       }
       if (id.startsWith("search:")) {

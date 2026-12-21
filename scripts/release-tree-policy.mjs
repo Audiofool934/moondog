@@ -165,6 +165,7 @@ const counterFiles = [
   "app/renderer/paper.webp",
   "app/renderer/patina.webp",
 ];
+const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css", "app/check-albums.mjs"];
 // Moving with the music adds the helper's listening, the window's motion and its test.
 const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
 // The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
@@ -178,12 +179,13 @@ const listeningEvaluationFiles = [
   "tests/runtime/listening-relationship.test.mjs",
   "tests/runtime/listening-session.test.mjs",
 ];
-export const maximumReleaseEntries = 611 + counterFiles.length + motionFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 611 + counterFiles.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
 export const requiredReleasePaths = new Set([
   ...counterFiles,
+  ...albumBrowserFiles,
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/ISSUE_TEMPLATE/bug.yml",
   ".github/ISSUE_TEMPLATE/config.yml",

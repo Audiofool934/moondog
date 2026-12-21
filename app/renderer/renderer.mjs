@@ -12,7 +12,7 @@ import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
-import { isMac, platform, shortcuts } from "./platform.mjs";
+import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
 import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
@@ -93,6 +93,19 @@ const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (ev
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => { renderPlaceholder(); renderWallPicks(); },
+  notice,
+  onSelection(before, after) {
+    // Only an explicit change to this draft's selection should retarget words already typed.
+    if (draftPlace?.ref === before.ref && input.value) {
+      if (hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).replace(/^\n/u, "");
+      draftPlace = after;
+      visibleDraftHeader = false;
+      saveDraft();
+      renderComposer();
+    }
+    renderPlaceholder();
+    renderWallPicks();
+  },
   onRelease: () => dismissRecords(),
   firstRecord: () => wallPicks.querySelector(".pick-open"),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
@@ -314,6 +327,13 @@ function libraryLocation() {
   return { ref: id, label };
 }
 function openLibraryRef(ref) {
+  if (ref.startsWith("albums:")) {
+    dismissRecords();
+    closePlaylist({ focus: false });
+    void flip("library", { focus: false });
+    face.showLocation(ref);
+    return;
+  }
   if (ref !== "library" && !ref.startsWith("folder:") && !ref.startsWith("search:")) return openPlaylist(ref);
   closePlaylist({ focus: false });
   face.showLocation(ref);
@@ -333,9 +353,9 @@ function renderPlaceholder() {
 }
 function renderShelf() {
   room.classList.toggle("shelving", !conversationShown());
-  renderPlaceholder();
   shelf.render();
   face.render();
+  renderPlaceholder();
   renderWallPicks();
   taste.render();
   library.render();
@@ -533,10 +553,11 @@ let libraryTurn = null;
 const replyLine = $("library-reply");
 const wallPicks = make("div", "record-picks");
 wallPicks.hidden = true;
-replyLine.before(wallPicks);
+replyLine.before(wallPicks, face.tray);
 const renderRecordPicks = createRecordPicks({ state, send, t: tr, menu, open: openPlaylist,
   show: (ids) => showRecords(ids, { focus: true }), close: () => { dismissRecords(); input.focus(); } });
 function renderWallPicks() {
+  if (face.browsing) { wallPicks.hidden = true; return; }
   renderRecordPicks(wallPicks, state.pointed?.records, true);
   if (state.face !== "library" || state.shelf || state.taste || face.location.ref !== "library") wallPicks.hidden = true;
 }
@@ -554,9 +575,10 @@ function showRecords(records, { focus = false, turn = null } = {}) {
   if (!records.length) { releaseRecords(); return; }
   state.pointed = { records, ids: new Set(records), turn };
   if (state.shelf) closePlaylist({ focus: false });
-  if (face.location.ref !== "library") face.showLocation("library");
+  if (!face.browsing && face.location.ref !== "library") face.showLocation("library");
   flip("library", { focus: false });
-  if (focus) wallPicks.querySelector(".pick-open")?.focus({ preventScroll: true });
+  if (focus && face.browsing) face.focus();
+  else if (focus) wallPicks.querySelector(".pick-open")?.focus({ preventScroll: true });
 }
 for (const event of ["focusin", "pointerover"]) wallPicks.addEventListener(event, ({ target }) => face.highlight(target.closest("[data-album]")?.dataset.album));
 for (const event of ["focusout", "pointerleave"]) wallPicks.addEventListener(event, () => face.highlight(null));
@@ -578,7 +600,7 @@ function endLibraryReply() {
 function watchingLibraryReply(turn) {
   if (libraryTurn !== turn.id || state.taste) return false;
   const here = libraryLocation()?.ref;
-  return here && (turn.from === here || (here === "library" && state.pointed?.turn === turn.id));
+  return here && (turn.from === here || ((here === "library" || face.showingPicks) && state.pointed?.turn === turn.id));
 }
 replyLine.addEventListener("click", () => void flip("conversation"));
 const actionSteps = new Set(["play", "pause", "skip", "queue", "keep", "make", "previews", "move"]);
@@ -588,14 +610,18 @@ function renderLibraryReply() {
   const turn = state.turns[index];
   if (!turn || !watchingLibraryReply(turn)) { endLibraryReply(); return; }
   const answer = nodes[index]?.node.parts?.text;
-  const words = answer?.textContent.trim() || stepOf(turn) || playedTarget(turn)?.title || "";
+  const reply = face.browsing && answer?.children.length > 1
+    ? Array.from(answer.children, (block) => block.textContent.trim()).join("\n") : answer?.textContent.trim();
+  const words = reply || stepOf(turn) || playedTarget(turn)?.title || "";
   if (replyLine.textContent !== words) replyLine.textContent = words;
   replyLine.hidden = !words;
+  name(replyLine, t("faceConversation"));
   const acted = turn.records?.length || playedTarget(turn) || turn.activity?.some((call) => call.state === "done" && actionSteps.has(kindOf(call.tool, call.args)));
   // A paragraph can sit above the field. An explanation, list, table or answer too wide for
   // this window needs the conversation. Use the actual reply and the space the listener has.
   const needsRoom = turn.text && (answer?.children.length > 1 || answer?.querySelector("ul, ol, table, pre, blockquote, h1, h2, h3, a")
     || replyLine.scrollWidth > replyLine.clientWidth + 1);
+  if (face.browsing && words) return;
   if (needsRoom || (!turn.streaming && (!acted || turn.failed || !words))) void flip("conversation", { focus: false });
 }
 
@@ -2929,6 +2955,11 @@ document.addEventListener("keydown", (event) => {
   // Escape that just closed Settings is spent; it must not also stop the reply behind it.
   if (settings.open || event.defaultPrevented) return;
   if (immersed()) { if (event.key === "Escape" && !pinned) immerse(false); return; }
+  if (face.browsing && primaryModifier(event) && !event.altKey && !event.shiftKey && !event.isComposing) {
+    const key = event.key.toLowerCase();
+    if (key === "k" || key === "f") { event.preventDefault(); face.focusSearch(); return; }
+    if (key === "j") { event.preventDefault(); input.focus(); return; }
+  }
   if (event.key === "Escape" && state.taste && event.target.matches?.(".taste-search")) { closeTaste(); return; }
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
@@ -3039,6 +3070,7 @@ function receive({ data }) {
   if (data.type === "library-collection") {
     state.collection = data;
     face.render();
+    renderPlaceholder();
     renderWallPicks();
     if (state.turns.some((turn) => turn.records?.length)) renderSoon();
   }
@@ -3167,6 +3199,7 @@ function receive({ data }) {
     if (data.current !== state.current) {
       clearLibraryReply();
       releaseRecords();
+      face.resetSelection();
       resetProposals();
       offered.length = 0;
     }
