@@ -1447,6 +1447,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let mapDrawing = null;
   let playlistOpen = null;
   let playlistShown = null;
+  let albumView = null;
+  let albumLookup = null;
   let libraryTimer = null;
   let libraryPlay = null;
   async function sendPlaylist(force = false) {
@@ -1458,7 +1460,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const text = JSON.stringify(playlist);
     if (!force && text === playlistShown) return;
     playlistShown = text;
+    albumLookup?.abort();
+    albumView = null;
     send({ type: "library-playlist", id, playlist });
+    if (playlist?.collection !== "album" || !base.libraryAlbumDetail) return;
+    const lookup = new AbortController();
+    albumLookup = lookup;
+    void base.libraryAlbumDetail(playlist, { signal: lookup.signal }).then(detail => {
+      if (!detail || closed || lookup.signal.aborted || id !== playlistOpen) return;
+      albumView = detail;
+      send({ type: "library-playlist", id, playlist: detail });
+    }).catch(() => {}); // Offline or unavailable: keep the library's own tracks.
   }
   async function sendLibrary(force = false) {
     if (!library || closed) return;
@@ -1521,6 +1533,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     message: errorText(error) });
   const libraryHandlers = {
     "library-open": async (data) => {
+      albumLookup?.abort();
+      albumView = null;
       playlistOpen = data.id ? String(data.id) : null;
       playlistShown = null;
       void base.refreshLibraryCovers?.().catch(() => {});
@@ -1547,7 +1561,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.
     "library-entries-copy": (data) => {
-      const source = library.playlist(String(data.fromPlaylistId ?? ""));
+      const from = String(data.fromPlaylistId ?? "");
+      const source = albumView?.id === from ? albumView : library.playlist(from);
       const wanted = new Set(idsOf(data));
       const entries = (source?.entries ?? []).filter((entry) => wanted.has(entry.id)).map((entry) => (entry.kind === "made"
         ? { kind: "made", id: entry.made_id, title: entry.title } : { ...entry, refs: entry.refs }));
@@ -1612,8 +1627,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryPlay = request;
       try {
         const mode = data.withAppleMusic === true ? { withAppleMusic: true } : {};
+        const detail = data.catalogId && albumView?.id === data.playlistId && albumView.catalogId === data.catalogId ? albumView : null;
+        if (data.catalogId && !detail) return libraryNotice({ code: "library_recording_gone" });
         const played = await base.playLibrary({ playlistId: String(data.playlistId ?? ""), ...(data.entryId ? { entryId: String(data.entryId) } : {}),
-          shuffle: data.shuffle === true, ...mode }, { signal: request.signal });
+          shuffle: data.shuffle === true, ...mode }, { signal: request.signal, albumView: detail });
         if (request.signal.aborted) return;
         send({ type: "library-played", ...played, ...mode });
         await refreshPlayer({ queue: true });
@@ -1974,6 +1991,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       closed = true;
       proposing?.controller.abort();
       mapDrawing?.abort();
+      albumLookup?.abort();
       const endingBuild = cancelTasteBuild();
       libraryPlay?.abort();
       hostPort?.off("message", hostRequest);

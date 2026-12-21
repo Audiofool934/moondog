@@ -26,7 +26,7 @@ import { drawnMusicMap, placeMusicMap, readMusicMap } from "./music-map.mjs";
 
 // How many artists the host is asked to place in one answer; the rest are placed beside these.
 const MUSIC_MAP_ASKED = 240;
-import { matchLibraryNames } from "./library-names.mjs";
+import { albumFamily, albumSleeves, albumTitle, matchLibraryNames } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
@@ -759,10 +759,11 @@ export class MoondogApplication {
     const sampleAlbums = new Set(ids.slice(0, 20));
     const { albums } = this.requireLibrary().collection({ sampleAlbums });
     let scope = null;
-    if (ref.startsWith("search:")) {
-      const matches = matchLibraryNames(ref.slice(7));
-      scope = new Set(albums.filter(album => matches(album.name, album.artist)).map(album => album.id));
-    } else if (ref !== "library") scope = new Set(selectedAlbums(ref) ?? []);
+    if (ref === "library" || ref.startsWith("search:")) {
+      const matches = matchLibraryNames(ref === "library" ? "" : ref.slice(7));
+      const visible = albumSleeves(albums.filter(album => matches(album.name, album.artist)));
+      if (visible.length !== albums.length) scope = new Set(visible.map(album => album.id));
+    } else scope = new Set(selectedAlbums(ref) ?? []);
     // A wider lookup during a redraw should not bring back the records just shown.
     if (previous.length) {
       const skip = new Set(previous);
@@ -895,13 +896,44 @@ export class MoondogApplication {
     return playlist;
   }
 
+  // The open sleeve can show more than the songs kept in the library. Never substitute
+  // a different named edition, or lose a kept song to a missing or ambiguous match.
+  async libraryAlbumDetail(playlist, { signal } = {}) {
+    if (playlist?.collection !== "album" || !playlist.artist || !this.musicCatalog?.findAlbumPreviews) return null;
+    const { name, artist } = playlist;
+    const result = await this.musicCatalog.findAlbumPreviews({ title: name, artist, allowCatalogOnly: true, fullAlbum: true }, { signal });
+    const { album, tracks } = result;
+    if (result.state !== "resolved" || !album?.catalog_id || !tracks?.length ||
+        !sameCreditedArtist(artist, [album.artist_credit])) return null;
+    if (catalogNameKey(name) !== catalogNameKey(album.title) &&
+        (albumTitle(name) !== name || albumFamily(playlist) !== albumFamily({ name: album.title, artist }))) return null;
+
+    const entries = tracks.map(track => ({
+      id: "catalog:" + track.catalog_id, kind: "song", title: track.title, artist_credit: track.artist_credit,
+      album: name, catalogOnly: true, playlist_ids: playlist.relatedSources?.[track.catalog_id] ?? [],
+      refs: { apple_music_id: track.catalog_id, artwork_url: track.artwork_url },
+    }));
+    if (entries.some(entry => !entry.refs.apple_music_id) || new Set(entries.map(entry => entry.id)).size !== entries.length) return null;
+    for (const kept of playlist.entries) {
+      const id = kept.refs?.apple_music_id;
+      const matches = entries.filter(entry => (!id || entry.refs.apple_music_id === id) &&
+        matchesLibrarySong(kept, entry.title, [entry.artist_credit], true, Boolean(id)));
+      const exact = matches.filter(entry => catalogNameKey(entry.title) === catalogNameKey(kept.title));
+      const candidates = exact.length ? exact : matches;
+      if (candidates.length !== 1 || !candidates[0].catalogOnly) return null;
+      const match = candidates[0];
+      entries[entries.indexOf(match)] = { ...kept, refs: { ...match.refs, ...kept.refs } };
+    }
+    return { ...playlist, catalogId: album.catalog_id, catalogTitle: album.title, entries };
+  }
+
   // A song kept by its title and artist, as Moondog keeps what it picks, has no cover until one is found. The
   // catalog finds it after the playlist is read; the store's change redraws each surface showing it. A song
   // the catalog doesn't know is asked about once while the app runs.
   #coverAsked = new Set();
-  #findCovers(entries) {
+  #findCovers(entries, { fillAlbums = false } = {}) {
     if (!this.musicCatalog?.findPreview) return;
-    const missing = entries.filter((entry) => entry.kind === "song" && !entry.refs?.artwork_url && entry.artist_credit &&
+    const missing = entries.filter((entry) => entry.kind === "song" && (!entry.refs?.artwork_url || (fillAlbums && !entry.album)) && entry.artist_credit &&
       !this.#coverAsked.has(entry.id)).slice(0, 50);
     if (!missing.length) return;
     for (const entry of missing) this.#coverAsked.add(entry.id);
@@ -910,11 +942,15 @@ export class MoondogApplication {
       const result = await this.musicCatalog.findPreview({ title: entry.title, artist: entry.artist_credit,
         ...(catalogId ? { catalogId } : {}), exactRecording: true, allowCatalogOnly: true }).catch(() => null);
       const track = result?.state === "resolved" ? result.track : null;
-      if (!track?.artwork_url) return null;
+      if (!track || (catalogId && catalogId !== track.catalog_id && !entry.album)) return null;
+      const album = !entry.album && track.release?.length <= 200 &&
+        matchesLibrarySong(entry, track.title, [track.artist_credit]) ? track.release : null;
+      const cover = !entry.refs?.artwork_url && track.artwork_url;
+      if (!album && !cover) return null;
       // A song found by name instead of the stored ID, which this storefront may lack, needs the entry's album too.
       if (track.catalog_id !== catalogId && entry.album && catalogNameKey(entry.album) !== catalogNameKey(track.release)) return null;
       // Reading a playlist can fill its sleeve. Playback resolves and keeps recording IDs.
-      return { entryId: entry.id, refs: { artwork_url: track.artwork_url } };
+      return { entryId: entry.id, album, refs: cover ? { artwork_url: cover } : {} };
     }).then((found) => { if (this.libraryReady()) this.libraryStore.rememberRefs(found.filter(Boolean)); }).catch(() => {});
   }
 
@@ -1090,14 +1126,23 @@ export class MoondogApplication {
     if (!entries.length) throw Object.assign(new Error("There is nothing to save."), { code: "library_nothing_playing" });
     // The window passes the cover it shows for the song playing now.
     if (artwork && from === "now_playing" && !songs?.length && !madeTrackId && entries[0].kind === "song") entries[0].refs = { ...entries[0].refs, artwork_url: artwork };
+    // A named song without an album should reach the shelves even if Saved is never opened.
+    const fillAlbums = (playlist, added) => {
+      if (!added.added || !entries.some(entry => entry.kind === "song" && !entry.album)) return;
+      const fresh = new Set(added.entry_ids);
+      this.#findCovers(playlist.entries.filter(entry => fresh.has(entry.id) && !entry.album), { fillAlbums: true });
+    };
     if (!playlistId && playlistName) {
       const made = library.savePlaylist({ name: playlistName, folderId: folderId ?? null, origin: by === "moondog" ? "moondog" : "listener", entries, addedBy: by });
-      return { playlist: { id: made.id, name: library.playlist(made.id).name, created: true }, added: made.added, already: made.already,
+      const playlist = library.playlist(made.id);
+      fillAlbums(playlist, made);
+      return { playlist: { id: made.id, name: playlist.name, created: true }, added: made.added, already: made.already,
         titles: entries.map((entry) => entry.title) };
     }
     const target = playlistId ?? SAVED_PLAYLIST_ID;
     const added = library.addEntries(target, entries, { addedBy: by });
     const playlist = library.playlist(target);
+    fillAlbums(playlist, added);
     return { playlist: { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name, ...(playlist.saved ? { saved: true } : {}) },
       added: added.added, already: added.already, titles: entries.map((entry) => entry.title) };
   }
@@ -1255,8 +1300,8 @@ export class MoondogApplication {
    * songs and made tracks in one queue. Choosing a made row starts its local audio on any service.
    * The listener's own playlist is their pick, so nothing of it goes in the suggestions ledger.
    */
-  async playLibrary({ playlistId, entryId, shuffle = false, withAppleMusic = false } = {}, { signal } = {}) {
-    const playlist = await this.libraryPlaylist(playlistId);
+  async playLibrary({ playlistId, entryId, shuffle = false, withAppleMusic = false } = {}, { signal, albumView } = {}) {
+    const playlist = albumView?.id === playlistId && albumView?.catalogId ? albumView : await this.libraryPlaylist(playlistId);
     signal?.throwIfAborted();
     if (!playlist) throw Object.assign(new Error("That playlist is not in the library."), { code: "library_playlist_not_found" });
     const named = { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name };
@@ -1299,7 +1344,7 @@ export class MoondogApplication {
         // The catalog's recording can credit more than the entry named (a feature, a longer title); an Avoid still holds.
         if (!this.avoidAllows(song.track)) { avoidedFound.push(entry.id); return null; }
         if (!this.#isLibraryRecording(entry, song)) return null;
-        if (song.track.catalog_id) refs.push({ entryId: entry.id, refs: { apple_music_id: String(song.track.catalog_id),
+        if (!entry.catalogOnly && song.track.catalog_id) refs.push({ entryId: entry.id, refs: { apple_music_id: String(song.track.catalog_id),
           ...(entry.refs?.artwork_url || !song.track.artwork_url ? {} : { artwork_url: song.track.artwork_url }) } });
         return { ...song.track };
       });
@@ -1452,7 +1497,7 @@ export class MoondogApplication {
       const artists = known?.artists ?? matched[0]?.artists ?? [];
       if (!title || !matchesLibrarySong(entry, title, artists, sameRecording)) return null;
       const credit = artists.join(", ");
-      refs.push({ entryId: entry.id, refs: { spotify_uri: uri, spotify_title: title, spotify_credit: credit } });
+      if (!entry.catalogOnly) refs.push({ entryId: entry.id, refs: { spotify_uri: uri, spotify_title: title, spotify_credit: credit } });
       if (!allowed(title, credit)) { avoidedFound.push(entry.id); return null; }
       return uri;
     });

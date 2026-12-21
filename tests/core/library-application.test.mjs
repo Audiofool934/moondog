@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
+import { albumSleeves } from "../../src/core/library-names.mjs";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
@@ -769,3 +770,80 @@ test("a library playlist is exported to Spotify as one copy that later exports b
   application.close();
 });
 
+
+test("album sleeves group editions by artist, keeping performances and other works separate", () => {
+  const release = (name, artist = "Band") => ({ id: name + artist, name, artist });
+  const plain = release("Dusk");
+  const bonus = release("Dusk (Bonus Track Version)");
+  const others = [release("Dusk", "Another"), release("Dusk (Live)"), release("Dusk (Acoustic)"),
+    release("Dusk (Re-recorded)"), release("Dusk - Vol. 2"), release("Dusk (Remix)")];
+  const sleeves = albumSleeves([bonus, plain, release("Dusk [2018 Remaster]"), release("Dusk (30th Anniversary Super Deluxe Edition)"), ...others]);
+  assert.equal(sleeves[0].id, plain.id);
+  assert.equal(sleeves[0].editions.length, 4);
+  assert.deepEqual(sleeves.slice(1), others);
+  assert.deepEqual(albumSleeves([bonus]), [bonus]);
+});
+
+test("an album opens in catalog order with its sources and only explicit saves change the library", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = ownPlayer();
+  const artist = "Gary Moore";
+  const name = "Still Got The Blues";
+  const bonus = "Still Got the Blues (Bonus Track Version)";
+  const album = { title: bonus, artist_credit: artist, catalog_id: "100" };
+  const tracks = ["Moving On", "Oh Pretty Woman", "Walking By Myself", name].map((title, i) =>
+    ({ title, artist_credit: artist, release: bonus, catalog_id: String(101 + i) }));
+  const musicCatalog = {
+    async findAlbumPreviews(input) {
+      assert.equal(input.fullAlbum, true);
+      return { state: "resolved", album, tracks };
+    },
+    async findPreview({ catalogId }) { return { state: "resolved", track: tracks.find(track => track.catalog_id === catalogId) }; },
+  };
+  const app = new MoondogApplication({ libraryStore, musicCatalog, musicPreviewPlayer: player, playbackService: "apple_music" });
+  t.after(() => app.close());
+  const song = { title: name, artist_credit: artist, album: name };
+  libraryStore.addEntries("saved", song);
+  const one = libraryStore.savePlaylist({ name: "Blue", entries: [song] });
+  const two = libraryStore.savePlaylist({ name: "Late", entries: [{ ...song, album: bonus, refs: { apple_music_id: "104" } }] });
+  const ids = libraryStore.collection().albums.map(item => item.id);
+  const [sleeve] = albumSleeves(libraryStore.collection().albums);
+  assert.equal(app.libraryAlbumCandidates("library", ids).total, 1);
+  assert.equal(app.libraryAlbumCandidates("search:bonus", ids).candidates[0].name, bonus);
+  const local = libraryStore.playlist(sleeve.id);
+  const detail = await app.libraryAlbumDetail(local);
+  assert.deepEqual(detail.entries.map(entry => entry.title), tracks.map(track => track.title));
+  assert.deepEqual(new Set(detail.entries[3].playlist_ids), new Set(["saved", one.id, two.id]));
+  assert.equal(detail.entries[3].id, local.entries[0].id);
+  assert.equal(detail.entries[0].catalogOnly, true);
+  assert.equal(player.played.length, 0);
+  await app.playLibrary({ playlistId: sleeve.id, entryId: detail.entries[2].id }, { albumView: detail });
+  assert.deepEqual(player.played[0].map(track => track.catalog_id), ["103", "104"]);
+  assert.equal(libraryStore.playlist("saved").entries.length, 1);
+  assert.equal(libraryStore.playlist(sleeve.id).entries.length, 1);
+  libraryStore.addEntries("saved", { ...detail.entries[0], album: bonus });
+  assert.equal(libraryStore.playlist("saved").entries.length, 2);
+  assert.deepEqual((await app.libraryAlbumDetail(libraryStore.playlist(sleeve.id))).entries[0].playlist_ids, ["saved"]);
+  album.title = name + " (Live)";
+  assert.equal(await app.libraryAlbumDetail(local), null);
+  album.title = bonus;
+  tracks.push({ ...tracks[3], catalog_id: "111" });
+  assert.equal(await app.libraryAlbumDetail(local), null);
+});
+
+test("saving a song by name can fill its album without opening Saved or adding the other tracks", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, musicCatalog: { async findPreview({ title, artist }) {
+    return { state: "resolved", track: { title, artist_credit: artist, release: "The Division Bell" } };
+  } } });
+  t.after(() => app.close());
+  const ready = new Promise(resolve => {
+    const stop = libraryStore.subscribe(() => {
+      if (libraryStore.collection().albums.length) { stop(); resolve(); }
+    });
+  });
+  await app.saveToLibrary({ songs: [{ title: "High Hopes", artist: "Pink Floyd" }] });
+  await ready;
+  assert.deepEqual(libraryStore.collection().albums.map(album => album.name), ["The Division Bell"]);
+  assert.equal(libraryStore.playlist("saved").entries.length, 1);
+});

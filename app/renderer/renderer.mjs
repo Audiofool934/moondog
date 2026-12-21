@@ -3081,6 +3081,7 @@ function receive({ data }) {
   }
   if (data.type === "library-collection") {
     state.collection = data;
+    if (state.shelf?.playlist?.collection === "album") shelf.render();
     face.render();
     renderPlaceholder();
     renderWallPicks();

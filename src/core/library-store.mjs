@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
-import { namedLibraryRecording } from "./library-names.mjs";
+import { albumFamily, namedLibraryRecording } from "./library-names.mjs";
 import { parsePlaylistLink } from "../integrations/playlist-links.mjs";
 
 export const LIBRARY_SCHEMA_VERSION = 1;
@@ -494,7 +494,7 @@ export class LibraryStore {
 
   // Every song and made track in the library once, read across all its playlists: Saved first, then the playlists in
   // their order, so a song kept in several places is the one Saved holds. Each entry keeps the playlist it came from.
-  #everything() {
+  #everything(sources = false) {
     this.#open();
     const rows = this.#database.prepare(`SELECT e.*, p.position AS playlist_position FROM library_entries e
       JOIN library_playlists p ON p.playlist_id = e.playlist_id ORDER BY p.position, p.playlist_id, e.position, e.added_at`).all();
@@ -502,8 +502,9 @@ export class LibraryStore {
     const entries = [];
     for (const row of rows) {
       const entry = { ...entryOf(row), playlist_id: row.playlist_id };
-      if (row.playlist_id === SAVED_PLAYLIST_ID) entries.push(seen.register(entry));
-      else if (seen.keep(entry) === entry) entries.push(entry);
+      const kept = row.playlist_id === SAVED_PLAYLIST_ID ? seen.register(entry) : seen.keep(entry);
+      if (kept === entry) entries.push(entry);
+      if (sources && !(kept.playlist_ids ??= []).includes(row.playlist_id)) kept.playlist_ids.push(row.playlist_id);
     }
     return entries;
   }
@@ -617,7 +618,7 @@ export class LibraryStore {
   // A collection the face opens: an album, an artist, the made tracks, or a search, shaped as a playlist without a
   // place of its own. Its entries keep their real ids, so playing, keeping and copying them work as from a playlist.
   #gathered(id) {
-    const entries = this.#everything();
+    const entries = this.#everything(id.startsWith("album:"));
     const songs = (wanted) => entries.filter((entry) => entry.kind === "song" && wanted(entry));
     if (id === MADE_COLLECTION_ID) {
       return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
@@ -626,7 +627,25 @@ export class LibraryStore {
       const albumOf = albumNamer(entries);
       const found = songs((entry) => albumOf(entry)?.id === id);
       if (!found.length) return null;
-      return { id, name: found[0].album, artist: albumOf(found[0]).artist, collection: "album", entries: found };
+      const album = { id, name: found[0].album, artist: albumOf(found[0]).artist, collection: "album", entries: found };
+      // A title-only save can refer to a song on a named edition. Share provenance only
+      // for unambiguous matches, without changing either recording or its playlist.
+      const family = albumFamily(album);
+      const siblings = songs(entry => {
+        const release = albumOf(entry);
+        return release && release.id !== id && albumFamily({ ...release, name: entry.album }) === family;
+      });
+      // A catalog track may only have been kept on a sibling edition. Keep the
+      // recording id as evidence for the open album, never add it to its saved rows.
+      if (siblings.length) album.relatedSources = Object.fromEntries(siblings.filter(entry => entry.refs.apple_music_id)
+        .map(entry => [entry.refs.apple_music_id, entry.playlist_ids]));
+      for (const entry of found) {
+        const matches = siblings.filter(other => songNameKey(other) === songNameKey(entry) && compatibleRecordings(entry, other));
+        if (matches.length === 1 && found.filter(other => songNameKey(other) === songNameKey(entry)).length === 1) {
+          entry.playlist_ids = [...new Set([...entry.playlist_ids, ...matches[0].playlist_ids])];
+        }
+      }
+      return album;
     }
     if (id.startsWith("artist:")) {
       const found = songs((entry) => `artist:${fold(leadArtist(entry.artist_credit))}` === id);
@@ -1026,15 +1045,15 @@ export class LibraryStore {
     });
   }
 
-  /** Keeps the ids a service found for songs, so their next play skips the search. */
+  /** Keeps service ids and fills a missing release without replacing a named album. */
   rememberRefs(updates) {
     if (!Array.isArray(updates) || !updates.length) return;
     this.#transaction(() => {
       const read = this.#database.prepare("SELECT refs_json FROM library_entries WHERE entry_id = ?");
-      const write = this.#database.prepare("UPDATE library_entries SET refs_json = ? WHERE entry_id = ?");
-      for (const { entryId, refs } of updates) {
+      const write = this.#database.prepare("UPDATE library_entries SET refs_json = ?, album = COALESCE(album, ?) WHERE entry_id = ?");
+      for (const { entryId, refs, album } of updates) {
         const row = read.get(String(entryId));
-        if (row) write.run(JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...cleanRefs(refs) }), String(entryId));
+        if (row) write.run(JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...cleanRefs(refs) }), album ?? null, String(entryId));
       }
     });
   }

@@ -3,6 +3,7 @@
 // double-click or Enter plays from that entry. Entries drag to a new place in the list, or onto a playlist in the
 // sidebar to copy them there. An album, an artist or Moondog's made tracks open the same way, read only: what
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
+import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
 import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
@@ -41,7 +42,19 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   by.type = "button";
   const count = make("p", "shelf-count");
   const counted = make("span");
-  count.append(by, counted);
+  const editions = make("button", "shelf-by shelf-editions");
+  editions.type = "button";
+  editions.hidden = true;
+  editions.setAttribute("aria-haspopup", "menu");
+  const editionLabel = make("span");
+  editions.append(editionLabel, icon("chevron"));
+  let releases = [];
+  editions.addEventListener("click", async event => {
+    const id = playlist()?.id;
+    const choice = await menu(releases.map(record => ({ id: record.id, label: record.name, checked: record.id === id })), event);
+    if (choice && choice !== id && playlist()?.id === id) open(choice);
+  });
+  count.append(by, counted, editions);
   const buttons = make("div", "shelf-actions");
   const play = make("button", "shelf-play");
   play.type = "button";
@@ -68,6 +81,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   root.append(scroller);
 
   const rows = new Map();
+  const sources = new Map();
   const selected = new Set();
   let shownArt = undefined;
   let renaming = false;
@@ -186,6 +200,18 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       rows.set(entry.id, row);
     }
     row.update(entry, index);
+    if (playlist().collection === "album") {
+      const source = row.album;
+      row.credit.hidden = entry.artist_credit === playlist().artist;
+      const origins = (entry.playlist_ids ?? [entry.playlist_id]).map(id => sources.get(id)).filter(Boolean)
+        .sort((a, b) => Number(Boolean(b.saved)) - Number(Boolean(a.saved)));
+      const labels = origins.map(shownName).join(" · ");
+      source.replaceChildren();
+      if (origins.some(origin => origin.saved)) source.append(icon("saved-fill"));
+      source.append(make("span", "", labels));
+      if (labels) source.dataset.tip = labels;
+      else delete source.dataset.tip;
+    }
     return row.item;
   }
   // Dropping below the last entry moves the dragged ones to the end.
@@ -215,6 +241,12 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     const songs = current.entries.length;
     const made = current.entries.filter((entry) => entry.kind === "made").length;
     const artist = current.collection === "album" ? current.artist ?? "" : "";
+    const family = artist && albumFamily(current);
+    releases = family ? (state.collection?.albums ?? []).filter(record => albumFamily(record) === family) : [];
+    editions.hidden = releases.length < 2;
+    if (!editions.hidden) editionLabel.textContent = t()("albumEditions", { count: releases.length });
+    if (current.collection === "album") title.dataset.tip = current.catalogTitle ?? current.name;
+    else delete title.dataset.tip;
     if (by.textContent !== artist) by.textContent = artist;
     by.hidden = !artist;
     by.disabled = !artistOf(current);
@@ -230,13 +262,18 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     // The sleeve is its own cover from where it was imported, or the first cover in it, as in the sidebar; a playlist
     // with none shows the blank record.
     art.classList.toggle("round", current.collection === "artist");
+    art.classList.toggle("album-art", current.collection === "album");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
     if (first !== shownArt) {
       shownArt = first;
       art.classList.remove("landed");
       drawCover(art, first, current.saved ? "saved" : "record");
     }
-    // An album's rows would each repeat its name, so they leave it out.
+    // Where the album name would repeat, show where the listener kept the song.
+    sources.clear();
+    if (current.collection === "album") {
+      for (const origin of state.library?.playlists ?? []) sources.set(origin.id, origin);
+    }
     list.classList.toggle("one-album", current.collection === "album");
     const items = current.entries.map(rowFor);
     const ids = new Set(current.entries.map((entry) => entry.id));
@@ -259,6 +296,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   return {
     render,
     reset() {
+      editions.hidden = true;
       selected.clear(); shownArt = undefined; scroller.scrollTop = 0;
       // A record pulled off the wall is this view's sleeve: it is here, with its name and the line under it, before
       // the songs are read, so nothing moves when they arrive.
@@ -271,7 +309,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       counted.textContent = landed.counted;
       set(count, "hidden", !landed.by && !landed.counted); set(empty, "hidden", true);
       if (typeof landed.menu === "boolean") set(more, "hidden", !landed.menu);
-      art.classList.remove("round");
+      art.classList.remove("round", "album-art");
       art.classList.add("landed");
       shownArt = landed.cover;
       drawCover(art, landed.cover, "record", { now: true });

@@ -1,7 +1,7 @@
 // The browser uses the same albums as the counter. Keep one scroll position for the
 // listener's collection and return there after a search or the host's selection.
 import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
-import { matchLibraryNames } from "../../src/core/library-names.mjs";
+import { albumSleeves, matchLibraryNames } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, menuKey, reconcile } from "./library-parts.mjs";
 import { icon, make, name, setIcon } from "./ui.mjs";
 import { primaryModifier } from "./platform.mjs";
@@ -110,7 +110,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
     const selected = repeat ? previous.chosen : chosen;
     const matches = matchLibraryNames(repeat ? previous.query : search.value);
     const pool = selected.length ? selected.filter(id => index.has(id))
-      : (repeat ? source.filter(album => matches(album.name, album.artist)) : items).map(album => album.id);
+      : (repeat ? albumSleeves(source.filter(album => matches(album.name, album.artist))) : items).map(album => album.id);
     const fresh = repeat ? pool.filter(id => !state.pointed.ids.has(id)) : [];
     const candidates = fresh.length ? fresh : pool;
     // A page of possibilities for the host. Only its final picks appear on the wall.
@@ -280,7 +280,7 @@ export function albumBrowser({ state, t, store, open, actions, back, onRelease, 
 
   function rebuild(at) {
     const matches = matchLibraryNames(search.value.trim());
-    items = (picks ? picks.map((id) => index.get(id)).filter(Boolean) : source).filter((album) => matches(album.name, album.artist));
+    items = albumSleeves((picks ? picks.map((id) => index.get(id)).filter(Boolean) : source).filter((album) => matches(album.name, album.artist)));
     const key = (album) => byArtist ? album.artist || album.name : album.name;
     if (!picks && byArtist) items.sort((a, b) => key(a).localeCompare(key(b)));
     const initials = new Map();

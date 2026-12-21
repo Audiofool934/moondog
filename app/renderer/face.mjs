@@ -5,7 +5,7 @@
 // without typing and without the sidebar: every sleeve opens, plays from its own button, is renamed, moved and
 // deleted from its menu, the + makes a playlist or a folder or reads a link, and the arrow keys walk the grid.
 import { primaryModifier } from "./platform.mjs";
-import { matchLibraryNames } from "../../src/core/library-names.mjs";
+import { albumSleeves, matchLibraryNames } from "../../src/core/library-names.mjs";
 import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
 import { artistRoom, placeMusicMap } from "../../src/core/music-map.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
@@ -1600,7 +1600,8 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
   };
   function shop() {
     const { playlists } = library();
-    const { albums, artists, made } = collection();
+    const { artists, made } = collection();
+    const albums = albumSleeves(collection().albums);
     const points = [];
     const point = (key, name_, group, chips, open_, extra = {}) => points.push({ key, name: name_, group, chips, open: open_, weight: 0.2, sub: "", room: artistRoom(chips.length), ...extra });
     const behind = new Map();
@@ -1612,7 +1613,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     const most = Math.max(1, ...[...behind.values()].map((held) => held.length));
     // Two different records can share a title. Take only the playing sleeve off the wall.
     const title = told(playingNow?.album);
-    const candidates = title ? albums.filter((album) => told(album.name) === title) : [];
+    const candidates = title ? albums.filter(album => (album.editions ?? [album]).some(release => told(release.name) === title)) : [];
     const playing = candidates.length === 1 ? candidates[0]
       : candidates.find((album) => playingNow.image && coverUrl(album.cover) === playingNow.image)
         ?? candidates.find((album) => playingNow.artists?.some((artist) => told(artist) === told(album.artist)));
@@ -1723,7 +1724,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       wanted.push(
         query ? section(t()("faceSongs"), songs, "shelf-tracks face-songs") : null,
         section(t()("facePlaylists"), playlistTiles(matches)),
-        section(t()("faceAlbums"), albums.filter((album) => matches(album.name, album.artist))
+        section(t()("faceAlbums"), albumSleeves(albums.filter((album) => matches(album.name, album.artist)))
           .map((album) => gatheredTile({ key: album.id, cover: coverUrl(album.cover), glyph: "record", title: album.name, sub: album.artist }))),
         section(t()("faceArtists"), artists.filter((artist) => matches(artist.name))
           .map((artist) => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) }))),
