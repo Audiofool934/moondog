@@ -4,7 +4,7 @@
 
 <h1 align="center">Moondog</h1>
 
-<p align="center">Version 0.4.0-beta.9</p>
+<p align="center">Version 0.4.0-beta.10</p>
 
 <p align="center"><strong>On the air, just for you.</strong></p>
 
