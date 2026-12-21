@@ -755,7 +755,7 @@ export class MoondogApplication {
   }
 
   // Refresh the sampled records when their turn starts. Keep the full scope for further lookups.
-  libraryAlbumCandidates(ref, ids) {
+  libraryAlbumCandidates(ref, ids, previous = []) {
     const sampleAlbums = new Set(ids.slice(0, 20));
     const { albums } = this.requireLibrary().collection({ sampleAlbums });
     let scope = null;
@@ -763,9 +763,15 @@ export class MoondogApplication {
       const matches = matchLibraryNames(ref.slice(7));
       scope = new Set(albums.filter(album => matches(album.name, album.artist)).map(album => album.id));
     } else if (ref !== "library") scope = new Set(selectedAlbums(ref) ?? []);
+    // A wider lookup during a redraw should not bring back the records just shown.
+    if (previous.length) {
+      const skip = new Set(previous);
+      const fresh = albums.filter(album => !skip.has(album.id) && (!scope || scope.has(album.id)));
+      if (fresh.length) scope = new Set(fresh.map(album => album.id));
+    }
     const index = new Map(albums.filter(album => sampleAlbums.has(album.id) && (!scope || scope.has(album.id)))
       .map(album => [album.id, album]));
-    return { scope, candidates: [...sampleAlbums].map(id => index.get(id)).filter(Boolean) };
+    return { scope, total: scope?.size ?? albums.length, candidates: [...sampleAlbums].map(id => index.get(id)).filter(Boolean) };
   }
 
   /**
@@ -944,12 +950,21 @@ export class MoondogApplication {
       if (id.startsWith("albums:")) {
         const ids = selectedAlbums(id);
         if (!ids) { lines.push("- Invalid album selection."); continue; }
-        selectionIndex ??= new Map(library.collection().albums.map((album) => [album.id, album]));
-        lines.push("- Albums selected by the listener, in order:");
+        if (!selectionIndex) {
+          const sampleAlbums = new Set(mentions.flatMap(mention => selectedAlbums(mention.id) ?? []));
+          selectionIndex = new Map(library.collection({ sampleAlbums }).albums.map(album => [album.id, album]));
+        }
+        lines.push("- Albums in this Library selection, in order. Saved songs include tracks kept in playlists as well as Saved:");
         for (const [index, key] of ids.entries()) {
           const album = selectionIndex.get(key);
           const item = album ? 'Album "' + plain(album.name) + '" by "' + plain(album.artist) + '" (playlist_id ' + album.id + ')' : "No longer available";
           lines.push("  " + (index + 1) + ". " + item);
+          if (album) {
+            const tracks = (album.saved_songs ?? []).slice(0, room).map(title => plain(title));
+            room -= tracks.length;
+            const more = tracks.length < album.count ? " (read the rest with moondog_collection_list using playlist_id)" : "";
+            lines.push("     Saved songs (" + album.count + " total)" + more + ": " + JSON.stringify(tracks));
+          }
         }
         continue;
       }

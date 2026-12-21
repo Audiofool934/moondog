@@ -98,7 +98,7 @@ const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint:
     if (!state.ready || state.streaming || state.turns.some(turn => turn.pending)) return;
     if (state.model?.state !== "configured") { settings.show("model"); return; }
     const words = t(again ? "albumAgain" : "albumDraw");
-    submitText(libraryDraftText(words, scope), [], scope.ref, { albumCandidates });
+    submitText(libraryDraftText(words, scope), [], scope.ref, { albumCandidates, previousAlbums: again ? state.pointed.records : undefined });
   },
   onSelection(before, after) {
     // Only an explicit change to this draft's selection should retarget words already typed.
@@ -1810,7 +1810,7 @@ function clearComposer(sentLibraryDraft = false) {
 }
 // A message's images as the core takes them, and as its bubble shows them.
 const imagesFor = images => images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })) } : {};
-function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null, albumCandidates = null } = {}) {
+function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null, albumCandidates = null, previousAlbums } = {}) {
   if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
@@ -1844,7 +1844,7 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
     renderConversation();
   }
   send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
-    ...(recovery ? { recovery } : {}), ...(albumCandidates ? { albumCandidates } : {}),
+    ...(recovery ? { recovery } : {}), ...(albumCandidates ? { albumCandidates, previousAlbums } : {}),
     ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }

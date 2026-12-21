@@ -145,6 +145,7 @@ check(new Set(scoped.albumCandidates).size === 20 && scoped.albumCandidates.ever
 check(input.value.endsWith("Keep these words"), "Picking lost the draft");
 const firstPicks = albums();
 const next = await pick();
+check(next.previousAlbums?.join() === firstPicks.join(), "Further lookups lost the previous picks");
 check(next.libraryRef === scoped.libraryRef && next.albumCandidates.every(id => id.startsWith("album:amber") && !firstPicks.includes(id)), "Another pick lost the search or repeated the previous answer");
 find(".album-exit").click();
 check(search.value === "Amber" && input.value.endsWith("Keep these words"), "Back lost search or draft");

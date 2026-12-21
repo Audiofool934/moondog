@@ -556,6 +556,7 @@ test("selected albums retain their order and exact credits through Library draft
   assert.equal(application.libraryLocationAvailable(ref), true);
   const note = application.libraryMentionNote([{ text: "@2 albums\nCompare these.", libraryRef: ref }]);
   assert.ok(note.includes(ids[0]) && note.indexOf(ids[0]) < note.indexOf(ids[1]));
+  assert.equal(note.split('Saved songs (1 total): ["Title"]').length - 1, 2);
   const missing = albumSelectionRef([...ids, "album:gone|a"]);
   assert.equal(application.libraryLocationAvailable(missing), false);
   assert.match(application.libraryMentionNote([{ text: "@3 albums", libraryRef: missing }]), /3\. No longer available/u);
