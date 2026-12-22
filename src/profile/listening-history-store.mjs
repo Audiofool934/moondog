@@ -2977,13 +2977,15 @@ export class ListeningHistoryStore {
         createHash("sha256").update("SELECT record_json FROM listening_events WHERE subject_id = ? ORDER BY listening_event_id").update("\0");
       // The unary plus has SQLite walk the ID index instead of sorting every record. Its text is what
       // JSON.stringify({ record_json }) and a zero byte write, joined there to save a call for each row.
+      // Node 22.19 reads a text only up to its first zero byte, so a line break, which JSON never
+      // holds unescaped, stands in for it until here.
       const next = this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(id) AS id, group_concat(written, '') AS text FROM (
-        SELECT listening_event_id AS id, '{"record_json":' || json_quote(record_json) || '}' || char(0) AS written FROM listening_events
+        SELECT listening_event_id AS id, '{"record_json":' || json_quote(record_json) || '}' || char(10) AS written FROM listening_events
         WHERE +subject_id = ? AND listening_event_id > ? ORDER BY listening_event_id LIMIT ${HASHED_PLAYS})`);
       for (;;) {
         const { rows, id, text } = next.get(subjectId, points.at(-1)?.id ?? "");
         if (!rows) break;
-        digest.update(text);
+        digest.update(text.replaceAll("\n", "\0"));
         points = [...points, { id, digest: digest.copy() }];
       }
       this.#storedPlays = { subjectId, mark, points };
