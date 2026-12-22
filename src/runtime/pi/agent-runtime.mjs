@@ -26,6 +26,7 @@ import { chooseRecordName, RECORD_NAME_RULES } from "./record-name.mjs";
 import { chooseNextSongs } from "./next-songs.mjs";
 import { backgroundRequestHeaders, moondogUsage } from "./moondog-model.mjs";
 import { chooseMusicMap } from "./music-map.mjs";
+import { unfinishedConversationReply } from "../../memory/local-memory-store.mjs";
 import {
   createModelConnectionError,
   createModelFetch,
@@ -3067,7 +3068,7 @@ function safeDomainFailure(error) {
   const details = spotifyFailureDetails(error);
   const evidence = [details.status ? `HTTP ${details.status}` : "", details.reason].filter(Boolean);
   // The status is for the model's diagnosis; labelled so, it is not copied into a reply.
-  return new Error(`${code}: ${message}${evidence.length ? ` [diagnosis only, never for the listener: ${evidence.join("; ")}]` : ""}${details.not_sent ? " No Spotify write was dispatched for this attempt. Correct the arguments using retained host references; this is not an uncertain external effect." : ""}`);
+  return new Error(`${code}: ${message}${evidence.length ? ` [diagnosis only, never for the listener: ${evidence.join("; ")}]` : ""}${details.not_sent && code !== "playback_service_changed" ? " No Spotify write was dispatched for this attempt. Correct the arguments using retained host references; this is not an uncertain external effect." : ""}`);
 }
 
 function spotifyFailureDetails(error) {
@@ -3289,6 +3290,14 @@ function renderGeneratedTrack(value, t) {
   if (value?.state === "playing" && value.track && value.written_as_score) return t("generate.written", { title: value.track.title, length: trackLength(value.track.seconds) });
   return value?.state === "playing" && value.track
     ? t("generate.made", { title: value.track.title, length: trackLength(value.track.seconds), seed: value.track.seed }) : null;
+}
+
+// Songs played or queued outside Spotify, the playlist played from the library or a made track played
+// again, by name only: a turn that did not finish still says which music it was.
+function renderPlayedMusic(value) {
+  if (value.playlist || value.track) return `- ${value.playlist?.name ?? value.track.title}`;
+  const songs = value.songs ?? [...(value.completed ?? []), ...(value.playing_in_order ?? []), ...(value.queued_in_order ?? [])];
+  return songs.map((song) => `- ${song.title} - ${song.artist_credit ?? song.artists.join(", ")}`).join("\n");
 }
 
 function projectSpotifyDiscovery(value) {
@@ -5011,6 +5020,22 @@ function discardPromptHistory(agent, startIndex) {
   agent.state.messages = agent.state.messages.slice(0, startIndex);
 }
 
+// A long conversation goes back to the 20 turns a restart restores once it holds more than 40. One
+// large step now and then keeps the provider's cached prefix; trimming every turn would break it.
+const maximumLiveTurns = 40;
+const keptLiveTurns = 20;
+
+function trimLiveHistory(agent) {
+  const { messages } = agent.state;
+  const turns = messages.flatMap((message, index) => message.role === "user" ? [index] : []);
+  if (turns.length <= maximumLiveTurns) return;
+  const cut = turns.at(-keptLiveTurns);
+  // The system messages that leave are folded into the first one, so the declared prompt, tools and
+  // session section stay as they were.
+  const system = getCurrentSystemMessage(messages.slice(0, cut));
+  agent.state.messages = [...(system ? [system] : []), ...messages.slice(cut)];
+}
+
 function emptyUsage() {
   return {
     input: 0,
@@ -5070,6 +5095,8 @@ function createToolFactories(
     onSpotifyPlaylistEditWrite,
     onExternalCandidateSet,
     onMusicPlayback,
+    onLibraryPlayback,
+    onPlaybackAttempt,
     currentPrompt,
     onGeneratedTrack,
     onMadeTrackPlayed,
@@ -5552,6 +5579,7 @@ function createToolFactories(
             }),
             projectGeneratedTrack,
             onGeneratedTrack,
+            onPlaybackAttempt,
           ),
         };
       },
@@ -5639,6 +5667,7 @@ function createToolFactories(
             },
             projectGeneratedTrack,
             onGeneratedTrack,
+            onPlaybackAttempt,
           ),
         };
       },
@@ -5688,6 +5717,7 @@ function createToolFactories(
               return { ...projectGeneratedTrack({ ...value, state: "playing" }), state: "streaming", minutes: safeNonnegativeInteger(value.minutes ?? 0, "stream_minutes") };
             },
             onGeneratedTrack,
+            onPlaybackAttempt,
           ),
         };
       },
@@ -5735,6 +5765,7 @@ function createToolFactories(
             };
           },
           onMadeTrackPlayed,
+          onPlaybackAttempt,
         ),
       }),
     ],
@@ -6069,7 +6100,7 @@ function createToolFactories(
           (receipt, toolCallId, parameters) => {
             const playedRefs = songsPlayed.get(toolCallId);
             songsPlayed.delete(toolCallId);
-            if (receipt.ok === false) return;
+            if (receipt.ok === false) { onPlaybackAttempt?.(); return; }
             for (const preparation of receipt.preparation_effects ?? []) onSpotifyWriteReceipt?.(preparation);
             const { preparation_effects: _preparation, unmatched: _unmatched, ...playback } = receipt;
             onSpotifyWriteReceipt?.(playback);
@@ -7033,7 +7064,7 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Play a playlist from the listener's Library by its id from moondog_collection_list. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. playing, queued and completed count the recordings in each state. pending means a start is unconfirmed. failed_to_play counts player failures, not_found counts missing rows and remaining_count counts rows beyond the current batch.",
+          "Play a playlist from the listener's Library by its id from moondog_collection_list. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. playing, queued and completed count the recordings in each state. pending means a start is unconfirmed. failed_to_play counts player failures, not_found counts missing rows, unreached counts songs whose lookup failed, so they may still be there, and remaining_count counts rows beyond the current batch. State service_unreachable means nothing played because the service could not be reached: say so, and that they can try again in a moment. State not_found with chosen true means the one song the listener chose is missing, so nothing else was started. State cancelled with reason service_changed means the listener chose another music service meanwhile: it is not a failure, and do not play it again unless they ask.",
         parameters: Type.Object(
           {
             playlist_id: Type.String({ minLength: 1, maxLength: 2048 }),
@@ -7047,6 +7078,8 @@ function createToolFactories(
           async (_toolCallId, parameters, signal) => application.playLibrary({ playlistId: parameters.playlist_id,
             shuffle: parameters.shuffle === true, withAppleMusic: parameters.with_apple_music === true }, { signal }),
           (value) => structuredClone(value),
+          onLibraryPlayback,
+          onPlaybackAttempt,
         ),
       }),
     ],
@@ -7707,6 +7740,8 @@ function renderSpotifyPlaybackFailure(failure, t) {
     evidence: [failure.code, failure.status ? `HTTP ${failure.status}` : "", failure.reason].filter(Boolean).join("; ") });
   if (failure.code === "spotify_queue_request_required") return t("failure.queueRequestRequired");
   if (failure.code === "listener_avoid_blocked") return t("failure.avoided");
+  // The listener chose another service first: nothing was wrong with the song, and nothing needs asking again.
+  if (failure.code === "playback_service_changed") return t("failure.songNotSent").trim();
   if (failure.not_sent) return t("failure.notSent", { code: failure.code });
   const evidence = [failure.code, failure.status ? `HTTP ${failure.status}` : "", failure.reason].filter(Boolean).join("; ");
   const outcome = t(failure.action === "lookup" ? "failure.outcome.lookup" : failure.outcome_unknown ? "failure.outcome.unknown" : "failure.outcome.unconfirmed");
@@ -7794,6 +7829,7 @@ function renderPlaylistSave(saved, t) {
     renderSkippedAvoided(saved, t)].filter(Boolean);
 }
 
+const STARTS_MUSIC = new Set(["playback.resume", "playback.next", "playback.previous", "playback.queue.add"]);
 const WRITE_ACTIONS = new Set(["playback.resume", "playback.pause", "playback.next", "playback.previous", "playback.volume.set",
   "playback.seek", "playback.shuffle.set", "playback.repeat.set", "playback.transfer", "playback.queue.add", "library.remove",
   "library.save", "playlist.write", "playlist.edit", "playlist.rename", "playlist.unfollow", "playlist.remove_track"]);
@@ -8137,22 +8173,39 @@ export class PiAgentRuntime {
           this.activePromptState.spotifyPlaylistEditWrite = receipt;
         }
       },
+      // Music tried in this turn, whether or not it started.
+      onPlaybackAttempt: () => {
+        if (this.activePromptState) this.activePromptState.playbackAttempts += 1;
+      },
       onMusicPlayback: (value) => {
-        this.application.recordListeningAction?.(listeningAction("music", value));
+        const action = listeningAction("music", value);
+        this.application.recordListeningAction?.(action);
         if (this.activePromptState) {
           this.activePromptState.musicPlaybackResult = value;
+          if (value.state !== "stopped") this.activePromptState.playbackAttempts += 1;
+          if (action) this.activePromptState.playedMusic.push(value);
           if (value.playing_in_order?.length) this.activePromptState.previewsPlaying = true;
           if (value.state === "stopped") this.activePromptState.previewsPlaying = false;
         }
+      },
+      onLibraryPlayback: (value) => {
+        if (!this.activePromptState) return;
+        this.activePromptState.playbackAttempts += 1;
+        if (["playing", "queued", "completed"].includes(value.state)) this.activePromptState.playedMusic.push(value);
       },
       currentPrompt: () => this.activePromptState,
       // A track Moondog made, played again: a Like said while it plays is about Moondog's own record.
       onMadeTrackPlayed: (value) => {
         this.application.recordListeningAction?.(listeningAction("replay", value));
         if (typeof value?.track?.title === "string") this.generatedTitles.add(avoidKey(value.track.title));
+        if (this.activePromptState) {
+          this.activePromptState.playbackAttempts += 1;
+          this.activePromptState.playedMusic.push(value);
+        }
       },
       onGeneratedTrack: (value) => {
         this.application.recordListeningAction?.(listeningAction("generated", value));
+        if (this.activePromptState) this.activePromptState.playbackAttempts += 1;
         if (!["playing", "streaming"].includes(value?.state)) return;
         this.generatedTitles.add(avoidKey(value.track.title));
         this.activePromptState?.generatedTracks.push(structuredClone(value));
@@ -8222,23 +8275,30 @@ export class PiAgentRuntime {
         this.application.recordListeningAction?.(listeningAction("spotify_plan", receipt));
         if (this.activePromptState) {
           this.activePromptState.spotifyQueuePlan = receipt;
+          if (receipt.queued?.length) this.activePromptState.playbackAttempts += 1;
         }
       },
       onSpotifyPlayback: (receipt) => {
         this.application.recordListeningAction?.(listeningAction("spotify_playback", receipt));
         if (this.activePromptState) {
           this.activePromptState.spotifyPlayback.push(receipt);
+          this.activePromptState.playbackAttempts += 1;
         }
       },
       onSpotifyPlaybackFailure: (failure) => {
-        this.activePromptState?.spotifyPlaybackFailures.push(failure);
+        if (!this.activePromptState) return;
+        this.activePromptState.spotifyPlaybackFailures.push(failure);
+        this.activePromptState.playbackAttempts += 1;
       },
       onSpotifyLookupFailure: (failure) => {
         this.activePromptState?.spotifyLookupFailures.push(failure);
       },
       onSpotifyWriteReceipt: (receipt) => {
         this.application.recordListeningAction?.(listeningAction("spotify_write", receipt));
-        this.activePromptState?.spotifyWriteReceipts.push(receipt);
+        if (!this.activePromptState) return;
+        this.activePromptState.spotifyWriteReceipts.push(receipt);
+        // A pause, a volume change or a saved playlist is not music tried.
+        if (STARTS_MUSIC.has(receipt.action)) this.activePromptState.playbackAttempts += 1;
       },
       onMemoryRemember: (parameters) => {
         if (!this.activePromptState) {
@@ -8574,6 +8634,7 @@ export class PiAgentRuntime {
       throw Object.assign(new Error("Moondog is answering in this conversation in another window or terminal."), { code: "conversation_busy" });
     }
     if ((this.application?.latestConversationEntryId?.() ?? null) !== this.syncedEntryId) this.restoreSession();
+    trimLiveHistory(this.agent);
     // Attached images become text the conversation keeps, and, for a chat model that sees, the
     // images themselves. A vision model's description can take a few seconds, so the prompt counts
     // as running from here; Ctrl+C stops it.
@@ -8615,32 +8676,39 @@ export class PiAgentRuntime {
     this.promptInFlight = true;
     const settlement = Promise.withResolvers();
     this.promptSettlement = settlement.promise;
-    // A service chosen since the last reply applies from the first request. Pi declares the tool
-    // changes itself; the session section is set here, before this reply's history begins.
-    this.#refreshSurface();
-    this.loopSurfaceVersion = this.surfaceVersion;
-    this.onAirTurn = isOnAirRequest(text);
-    // Read exact library locations from the local journal. The visible words still travel with the conversation.
-    this.libraryNote = null;
-    if (this.application?.libraryReady?.() && (text.includes("@") || this.agent.state.messages.some((message) => message.role === "user" && extractMessageText(message).includes("@")))) {
-      const history = this.application.currentConversationTurns({ limit: 80 }).filter((message) => message.role === "user");
-      this.libraryNote = this.application.libraryMentionNote([...history, { text, libraryRef: callbacks.libraryRef }]);
-    }
-    let albumIds = [], albumScope = null;
+    let albumIds = [], albumScope = null, sessionUpdate, t;
     const pickingAlbums = Boolean(callbacks.albumCandidates?.length && callbacks.libraryRef);
-    if (pickingAlbums && this.application?.libraryReady?.()) {
-      const { scope, candidates, total } = this.application.libraryAlbumCandidates(callbacks.libraryRef, callbacks.albumCandidates, callbacks.previousAlbums);
-      albumIds = candidates.map(album => album.id);
-      albumScope = scope;
-      const note = albumPickNote(candidates, total);
-      this.libraryNote = [this.libraryNote, note].filter(Boolean).join("\n\n");
+    try {
+      // A service chosen since the last reply applies from the first request. Pi declares the tool
+      // changes itself; the session section is set here, before this reply's history begins.
+      this.#refreshSurface();
+      this.loopSurfaceVersion = this.surfaceVersion;
+      this.onAirTurn = isOnAirRequest(text);
+      // Read exact library locations from the local journal. The visible words still travel with the conversation.
+      this.libraryNote = null;
+      if (this.application?.libraryReady?.() && (text.includes("@") || this.agent.state.messages.some((message) => message.role === "user" && extractMessageText(message).includes("@")))) {
+        const history = this.application.currentConversationTurns({ limit: 80 }).filter((message) => message.role === "user");
+        this.libraryNote = this.application.libraryMentionNote([...history, { text, libraryRef: callbacks.libraryRef }]);
+      }
+      if (pickingAlbums && this.application?.libraryReady?.()) {
+        const { scope, candidates, total } = this.application.libraryAlbumCandidates(callbacks.libraryRef, callbacks.albumCandidates, callbacks.previousAlbums);
+        albumIds = candidates.map(album => album.id);
+        albumScope = scope;
+        const note = albumPickNote(candidates, total);
+        this.libraryNote = [this.libraryNote, note].filter(Boolean).join("\n\n");
+      }
+      sessionUpdate = this.#sessionUpdate(this.agent.state.messages);
+      if (sessionUpdate.length) this.agent.state.messages = [...this.agent.state.messages, ...sessionUpdate];
+      // One reply language per turn, from the message itself, the conversation or the listener's setting.
+      t = replyTranslator(text, this.application);
+      if (this.application) this.application.conversationLocale = t.locale;
+    } catch (error) {
+      // A library or journal that cannot be read fails this message only, not the ones after it.
+      this.promptInFlight = false;
+      settlement.resolve();
+      throw error;
     }
-    const sessionUpdate = this.#sessionUpdate(this.agent.state.messages);
-    if (sessionUpdate.length) this.agent.state.messages = [...this.agent.state.messages, ...sessionUpdate];
     const historyStartIndex = this.agent.state.messages.length;
-    // One reply language per turn, from the message itself, the conversation or the listener's setting.
-    const t = replyTranslator(text, this.application);
-    if (this.application) this.application.conversationLocale = t.locale;
     const promptState = {
       listenerText,
       historyStartIndex,
@@ -8651,6 +8719,8 @@ export class PiAgentRuntime {
       t,
       validatedPlaylistPlan: null,
       playlistPlanAttempted: false,
+      playbackAttempts: 0,
+      attemptsBeforePlan: 0,
       playlistSave: null,
       spotifyPlaylistEditPreview: null,
       spotifyPlaylistEditWrite: null,
@@ -8661,6 +8731,7 @@ export class PiAgentRuntime {
       playbackLookups: [],
       spotifyWriteReceipts: [],
       musicPlaybackResult: null,
+      playedMusic: [],
       externalCandidateSetCreated: false,
       externalCandidateSets: [],
       discoveryConnections: new Map(),
@@ -8751,6 +8822,8 @@ export class PiAgentRuntime {
       receipts.push(...unresolvedPlaybackFailures().map((failure) => renderSpotifyPlaybackFailure(failure, t)));
       return receipts;
     };
+    // Music that started can still be playing after the turn is cancelled or interrupted, so its lines stay.
+    const playedTexts = () => promptState.playedMusic.map(renderPlayedMusic);
     // A track that was made stays made, so its line stays when the turn is cancelled or interrupted too.
     const generatedTexts = () => promptState.generatedTracks.map((track) => renderGeneratedTrack(track, t)).filter(Boolean);
     // A choice is saved at once, so its line stays even when the turn is cancelled or interrupted.
@@ -8758,6 +8831,16 @@ export class PiAgentRuntime {
       title: choice.entity_type === "track" ? choice.label : "",
       artist: choice.entity_type === "track" ? choice.artist_credit : choice.label,
     }).trim());
+    // The next message has the words of a turn that did not finish, as the journal restores them after
+    // a restart. Its tool calls, results and plans leave. A turn the journal never had leaves whole.
+    const keepUnfinishedTurn = () => {
+      discardPromptHistory(this.agent, historyStartIndex);
+      if (!ownEntryId || typeof this.application.conversationEntryTurns !== "function") return;
+      const turns = this.application.conversationEntryTurns({ user_text: text, assistant_text: conversationOutcome.text,
+        outcome: conversationOutcome.status, created_at: new Date().toISOString() });
+      this.agent.state.messages = [...this.agent.state.messages, ...hydrateConversation(turns, {
+        model: this.model, provider: this.runtimeStatus.provider, modelId: this.runtimeStatus.model })];
+    };
     const completedResult = (resultText, extra = {}) => {
       const priorReceipt = this.application.spotifyQueueClarificationReceipt?.();
       const priorQueue = priorReceipt ? projectSpotifyQueuePlan(priorReceipt) : null;
@@ -8957,6 +9040,7 @@ export class PiAgentRuntime {
             }
             if (descriptor?.capability_id === "playlist.plan") {
               promptState.playlistPlanAttempted = true;
+              promptState.attemptsBeforePlan = promptState.playbackAttempts;
             }
             callbacks.onToolStart?.({
               toolCallId: event.toolCallId,
@@ -9027,8 +9111,11 @@ export class PiAgentRuntime {
         }
       });
 
-      if (nativeImages.length) await this.agent.prompt(text, nativeImages);
-      else await this.agent.prompt(text);
+      // Stop can come before the model is asked; then it is not asked at all.
+      if (!promptState.abortRequested) {
+        if (nativeImages.length) await this.agent.prompt(text, nativeImages);
+        else await this.agent.prompt(text);
+      }
       if (promptState.recordLink) {
         finalText = promptState.recordLink;
         if (textWasRendered) replaceRenderedText(finalText);
@@ -9066,9 +9153,7 @@ export class PiAgentRuntime {
 
       if (finalStopReason === "aborted" || promptState.abortRequested) {
         this.application.cancelSpotifyQueueRequest?.();
-        discardPromptHistory(this.agent, historyStartIndex);
-        historyFinalized = true;
-        const receipts = [...spotifyEffectTexts(), ...generatedTexts(), ...choiceTexts()];
+        const receipts = [...spotifyEffectTexts(), ...playedTexts(), ...generatedTexts(), ...choiceTexts()];
         const abortedText = receipts.length > 0
           ? [t("turn.cancelled"), ...receipts].join("\n\n")
           : promptState.toolExecutionStarted ? "" : streamedText || finalText;
@@ -9078,6 +9163,8 @@ export class PiAgentRuntime {
           callbacks.onTextDelta?.(abortedText);
         }
         conversationOutcome = { status: 'aborted', text: abortedText };
+        keepUnfinishedTurn();
+        historyFinalized = true;
         return {
           status: "aborted",
           text: abortedText,
@@ -9171,15 +9258,16 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
         promptState.externalCandidateSets.some((set) => !set.playbackLookup) &&
         !promptState.playlistPlanAttempted &&
         // A song the model played, queued or failed to play is reported in its own words, as is a track it made.
-        !promptState.musicPlaybackResult && !promptState.generatedTracks.length &&
-        !promptState.spotifyPlayback.length && !promptState.spotifyWriteReceipts.length && !promptState.spotifyPlaybackFailures.length
+        !promptState.playbackAttempts && !promptState.musicPlaybackResult && !promptState.spotifyWriteReceipts.length
       ) {
         const safeFailureText = [renderUnvalidatedPlaylistPlan(t), ...spotifyEffectTexts()].join("\n\n");
         replaceRenderedText(safeFailureText);
         return completedResult(safeFailureText);
       }
 
-      if (promptState.playlistPlanAttempted) {
+      // Music tried after a plan failed is what the reply is about, whether it played or not, so the model's
+      // words stand. Music from before the plan does not vouch for the track list.
+      if (promptState.playlistPlanAttempted && promptState.playbackAttempts === promptState.attemptsBeforePlan) {
         const safeFailureText = [renderUnvalidatedPlaylistPlan(t), ...spotifyEffectTexts()].join("\n\n");
         replaceRenderedText(safeFailureText);
         return completedResult(safeFailureText);
@@ -9215,19 +9303,29 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
 
       return completedResult(finalText || streamedText);
     } catch (error) {
+      // Asking again could do a second time what a tool already did, whatever ended the turn.
+      if (promptState.toolExecutionStarted && error instanceof Error) error.toolsExecuted = true;
       // A later model/renderer failure cannot undo an external action or erase
       // its receipt. Keep only host evidence; discard model claims and staged
       // memory/plans. The caller can still display the returned receipt if its
       // streaming callback itself was the source of the exception.
-      const receipts = [...spotifyEffectTexts(), ...generatedTexts(), ...choiceTexts()];
-      if (!receipts.length) throw error;
+      const receipts = [...spotifyEffectTexts(), ...playedTexts(), ...generatedTexts(), ...choiceTexts()];
+      if (!receipts.length) {
+        // The words the listener already read stay in the conversation. After a tool call they may claim
+        // what did not happen, so they leave, as when a turn is cancelled.
+        if (shownText && !promptState.toolExecutionStarted) conversationOutcome.text = unfinishedConversationReply(shownText);
+        throw error;
+      }
       const interruptedText = [t("turn.interrupted"), ...receipts].join("\n\n");
       compactCompletedPromptHistory(this.agent, historyStartIndex, interruptedText, { changesSomething: this.#changesSomething });
       historyFinalized = true;
       this.application.invalidateSpotifyQuickEditContext?.();
       try { replaceRenderedText(interruptedText); } catch { /* Return the receipt even if rendering is unavailable. */ }
       conversationOutcome = { status: 'interrupted', text: interruptedText };
+      // Why the reply stopped travels beside the receipt, so each surface says it in its own words.
       return { status: "interrupted", text: interruptedText, ...spotifyEffectDetails(),
+        ...(error && error === promptState.modelRefusal ? { refusal: { code: error.code, message: error.message } } : {}),
+        ...(error?.code === "model_connection_failed" ? { connectionFailed: true } : {}),
         memory_recorded: false, messages_in_process: this.agent.state.messages.length };
     } finally {
       unsubscribe();
@@ -9241,8 +9339,10 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
         }
         if (promptScopeStarted) this.application.endPrompt();
       } finally {
-        if (!historyFinalized) {
-          discardPromptHistory(this.agent, historyStartIndex);
+        if (!historyFinalized) keepUnfinishedTurn();
+        // The albums offered for a pick served this reply only; later messages do not carry the list.
+        if (pickingAlbums && sessionUpdate.length) {
+          this.agent.state.messages = this.agent.state.messages.filter((message) => message !== sessionUpdate[0]);
         }
         if (this.activePromptState === promptState) {
           this.activePromptState = null;

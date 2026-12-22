@@ -419,8 +419,7 @@ export function createNeteasePlayer({
       entry.discard();
       selected.splice(position, 1);
       ++readRevision;
-      onUnavailable?.(entry.song);
-      if (!selected[position]) return false;
+      if (onUnavailable?.(entry.song) === false || !selected[position]) return false;
       currentState = checked(await run(["state"]), "read what is playing").state;
       const idle = currentState?.status === "stopped" && !titleOf(currentState);
       if (queue !== selected || attempt !== playAttempt || active !== owner || (!idle && !isSong(currentState, owner?.song))) {
@@ -469,14 +468,20 @@ export function createNeteasePlayer({
      * allow(song) refuses, such as the listener's Avoids; those are only counted. Before a lookup,
      * allow gets the title and artist asked for, as { title, artist_credit }. beforePlay runs just
      * before a song starts, which a queue with nothing loaded does too. A Library item must
-     * match the saved title, credit and any retained original or encrypted recordingId.
+     * match the saved title, credit and any retained original or encrypted recordingId. When a
+     * Library lookup fails, that item and those after it are unreached, and what was found plays.
+     * chosen means the listener picked the first item: if it is missing or refused, nothing plays.
      */
-    async play({ items = [], mode = "play", intent, allow = () => true, knownTrack, beforePlay, startIfIdle = true, library = false, signal: callerSignal } = {}) {
+    async play({ items = [], mode = "play", intent, allow = () => true, knownTrack, beforePlay, startIfIdle = true, library = false, chosen = false, signal: callerSignal } = {}) {
       const signal = callerSignal ? AbortSignal.any([callerSignal, untilStop.signal]) : untilStop.signal;
       signal.throwIfAborted();
       const found = [];
       const unplayable = [];
       const notFound = [];
+      let unreached = [];
+      // The song found for the listener's own pick, unless an Avoid held it back.
+      let chosenSong = null;
+      let chosenMissing = false;
       let avoided = 0;
       let skippedKnown = 0;
       const accept = (song) => {
@@ -484,8 +489,10 @@ export function createNeteasePlayer({
         if (knownTrack?.(song)) { skippedKnown += 1; return false; }
         return true;
       };
-      for (const item of items.slice(0, 20)) {
+      const asked = items.slice(0, 20);
+      for (const [at, item] of asked.entries()) {
         signal.throwIfAborted();
+        if (chosenMissing) break;
         if (item?.id) {
           const song = known.get(String(item.id));
           if (!song || (library && !matchesSavedRecording(song, item))) notFound.push({ id: String(item.id) });
@@ -495,11 +502,24 @@ export function createNeteasePlayer({
         }
         const wanted = { title: String(item?.title ?? ""), artist: String(item?.artist ?? "") };
         if (!allow({ title: wanted.title, artist_credit: wanted.artist })) { avoided += 1; continue; }
-        const songs = await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent });
+        let songs;
+        try {
+          songs = await player.search({ query: `${wanted.title} ${wanted.artist}`.trim(), limit: 10, intent });
+        } catch (error) {
+          signal.throwIfAborted();
+          // Signed out or over the limit has its own words. Each song asked for offline can wait out the command's time.
+          if (!library || error.code !== "netease_failed") throw error;
+          unreached = asked.slice(at);
+          break;
+        }
         signal.throwIfAborted();
         const result = pick(songs, wanted, library ? item : null);
+        chosenMissing = chosen && at === 0 && !result.song;
         if (result.song) {
-          if (accept(result.song)) found.push(result);
+          if (accept(result.song)) {
+            found.push(result);
+            if (chosen && at === 0) chosenSong = result.song;
+          }
         }
         else if (result.unplayable) unplayable.push({ title: wanted.title, artists: [wanted.artist].filter(Boolean) });
         else notFound.push(wanted);
@@ -530,7 +550,14 @@ export function createNeteasePlayer({
               let refused = 0;
               try {
                 await playForward(0, true, { beforeDispatch: () => signal.throwIfAborted(),
-                  onUnavailable: song => { refused++; unplayable.push({ title: song.title, artists: song.artists }); } });
+                  onUnavailable: song => {
+                    refused++;
+                    unplayable.push({ title: song.title, artists: song.artists });
+                    if (song !== chosenSong) return;
+                    chosenMissing = true;
+                    refused = entries.length;
+                    return false;
+                  } });
                 entries = entries.slice(refused);
                 accepted = accepted.slice(refused);
               } finally {
@@ -554,6 +581,8 @@ export function createNeteasePlayer({
         songs: accepted.map(({ song, other_artist: otherArtist }) => ({ ...song, other_artist: otherArtist })),
         unplayable,
         not_found: notFound,
+        ...(unreached.length ? { unreached: unreached.map((item) => ({ title: item.title, artist: item.artist })) } : {}),
+        ...(chosenMissing ? { chosen_missing: true } : {}),
         ...(avoided ? { skipped_avoided_count: avoided } : {}),
         ...(skippedKnown ? { skipped_known_count: skippedKnown } : {}),
       };

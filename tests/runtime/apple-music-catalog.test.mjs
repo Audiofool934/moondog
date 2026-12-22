@@ -650,3 +650,40 @@ test("a song and an album the keyword index misses are found in the named artist
 
   assert.equal((await catalog.findPreview({ title: "不存在", artist: "刘森" })).state, "not_found");
 });
+
+test("known recordings and an open album are read together, and a refused request is not asked again song by song", async () => {
+  const requests = [];
+  let storefront = "US", refuse = false;
+  const raw = (id) => ({ ...trackResult({ trackId: id, trackName: `Song ${id}`, artistName: "Moon Band", collectionName: "Night" }),
+    collectionId: 9, discNumber: 1, trackNumber: id, previewUrl: `https://audio-ssl.itunes.apple.com/${id}.m4a` });
+  const client = createAppleMusicCatalogClient({ storefront: () => storefront, fetchImpl: async (input) => {
+    const { searchParams } = new URL(input);
+    requests.push([searchParams.get("country"), searchParams.get("id")]);
+    if (refuse) return jsonResponse({}, 403);
+    const ids = searchParams.get("id") === "9" ? [1, 2] : searchParams.get("id").split(",").map(Number).filter((id) => id !== 13);
+    return jsonResponse({ results: ids.map(raw).reverse() });
+  } });
+  const catalog = createAppleMusicCatalog({ client, storefront: () => storefront });
+  assert.deepEqual(await catalog.readTracks(["11", "12", "13", "11", "not an id"]), []);
+  assert.equal((await catalog.findPreview({ title: "Song 12", artist: "Moon Band", catalogId: "12", exactRecording: true })).track.title, "Song 12");
+  // The storefront lacks one, which is an answer.
+  assert.equal(await client.trackById("13"), null);
+  assert.deepEqual(requests, [["us", "11,12,13"]]);
+
+  // An album's songs are known once it has been opened.
+  assert.deepEqual((await client.albumTracks("9")).map((track) => track.title), ["Song 1", "Song 2"]);
+  assert.deepEqual(await catalog.readTracks(["1", "2"]), []);
+  assert.equal(requests.length, 2);
+
+  // Only IDs with no answer yet are asked for, and a refusal names them without keeping it as an answer.
+  refuse = true;
+  assert.deepEqual(await catalog.readTracks(["11", "21", "22"]), ["21", "22"]);
+  assert.deepEqual(requests.at(-1), ["us", "21,22"]);
+  refuse = false;
+  assert.deepEqual(await catalog.readTracks(["21", "22"]), []);
+  // Another storefront has its own recordings, and a long list goes out in parts.
+  storefront = "JP";
+  requests.length = 0;
+  await catalog.readTracks(Array.from({ length: 51 }, (_, index) => String(100 + index)));
+  assert.deepEqual(requests.map(([country, ids]) => [country, ids.split(",").length]), [["jp", 50], ["jp", 1]]);
+});

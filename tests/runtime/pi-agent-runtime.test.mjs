@@ -11,6 +11,7 @@ import {
   fauxText,
   fauxThinking,
   fauxToolCall,
+  getCurrentSystemMessage,
 } from "@earendil-works/pi-ai";
 
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
@@ -20,7 +21,7 @@ import {
   createSyntheticDomainServices,
   DomainServiceError,
 } from "../../src/core/synthetic-domain-services.mjs";
-import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
+import { openLocalMemoryStore, unfinishedConversationReply } from "../../src/memory/local-memory-store.mjs";
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { musicHash, prepareMusicBundle } from "../../src/profile/music-import-bundle.mjs";
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
@@ -641,6 +642,14 @@ function configuredRuntime(application, faux = fauxProvider()) {
       modelId: "faux-1",
     }),
   };
+}
+
+// What the model reads of the conversation, without the system messages and the trusted context.
+function plainMessages(messages) {
+  return messages.filter((message) => message.role !== "system").map((message) => {
+    const text = message.content.map((block) => block.text ?? `[${block.type}]`).join("");
+    return `${message.role}: ${text}`;
+  }).filter((line) => !line.startsWith("user: [Trusted"));
 }
 
 async function withPersistentApplication(callback) {
@@ -2293,7 +2302,8 @@ test("an aborted prompt never renders or retains a previously validated plan", a
       const serialized = JSON.stringify(context.messages);
       assert.equal(serialized.includes(abortedCandidateSetId), false);
       assert.equal(serialized.includes(abortedTrackTitle), false);
-      assert.equal(serialized.includes("Plan one track."), false);
+      assert.deepEqual(plainMessages(context.messages).slice(-3), ["user: Plan one track.", `assistant: ${unfinishedConversationReply()}`,
+        "user: Answer without searching."]);
       return fauxAssistantMessage([
         fauxText("A fresh response without an inherited track list."),
       ]);
@@ -2311,7 +2321,7 @@ test("an aborted prompt never renders or retains a previously validated plan", a
   assert.equal(result.status, "aborted");
   assert.equal("playlist_plan" in result, false);
   assert.equal(result.text, "");
-  assert.deepEqual(runtime.agent.state.messages.filter(message => message.role !== "system"), []);
+  assert.deepEqual(plainMessages(runtime.agent.state.messages), ["user: Plan one track.", `assistant: ${unfinishedConversationReply()}`]);
   assert.equal(application.pendingSpotifyPlaylistStatus().state, "none");
 
   const nextResult = await runtime.prompt("Answer without searching.");
@@ -2593,4 +2603,98 @@ test("empty search and a domain failure remain recoverable model turns", async (
   });
   assert.match(failureResult.text, /projection is unavailable/);
   assert.equal(failureEnds[0].isError, true);
+});
+
+test("a stopped or failed turn stays in the conversation, live as after a restart", async () => {
+  const notice = unfinishedConversationReply();
+  for (const outcome of ["aborted", "failed", "failed after words", "failed after a tool"]) {
+    const application = syntheticApplication();
+    const { faux, runtime } = configuredRuntime(application, fauxProvider({ tokensPerSecond: 400, tokenSize: { min: 1, max: 1 } }));
+    const broken = { stopReason: "error", errorMessage: "Synthetic provider outage." };
+    let shown = "";
+    const words = "Start with Journey in Satchidananda, then go on to the later records.";
+    faux.setResponses(outcome === "failed after a tool"
+      ? [fauxAssistantMessage([fauxText("Looking."), fauxToolCall("moondog_library_search", { query: "night", limit: 1 })], { stopReason: "toolUse" }),
+        fauxAssistantMessage([], broken)]
+      : [fauxAssistantMessage(outcome === "failed" ? [] : [fauxText(words)], outcome === "aborted" ? {} : broken)]);
+    const first = runtime.prompt("Tell me about Alice Coltrane.", {
+      onTextDelta: (delta) => { shown += delta; if (outcome === "aborted" && shown.length > 10) runtime.abort(); },
+      onTextReplace: (text) => { shown = text; },
+    });
+    if (outcome === "aborted") assert.equal((await first).status, "aborted");
+    else await assert.rejects(first, /provider outage/u);
+
+    const reply = { aborted: shown, failed: notice, "failed after words": `${words}\n\n${notice}`, "failed after a tool": notice }[outcome];
+    const expected = ["user: Tell me about Alice Coltrane.", `assistant: ${reply}`];
+    assert.ok(shown || outcome !== "aborted");
+    assert.deepEqual(plainMessages(runtime.agent.state.messages), expected, outcome);
+    const restarted = configuredRuntime(application).runtime;
+    restarted.restoreSession();
+    assert.deepEqual(plainMessages(restarted.agent.state.messages), expected, `${outcome}, restored`);
+
+    let seen;
+    faux.setResponses([(context) => { seen = plainMessages(context.messages); return fauxAssistantMessage([fauxText("Going on.")]); }]);
+    await runtime.prompt("sorry, go on");
+    assert.deepEqual(seen, [...expected, "user: sorry, go on"], outcome);
+    application.close();
+  }
+});
+
+test("a message that cannot be prepared fails alone", async () => {
+  const application = syntheticApplication();
+  const { faux, runtime } = configuredRuntime(application);
+  application.libraryReady = () => true;
+  application.libraryMentionNote = () => { throw new Error("database is locked"); };
+  await assert.rejects(runtime.prompt("@Rain what is this?"), /database is locked/u);
+  application.libraryMentionNote = () => null;
+  faux.setResponses([fauxAssistantMessage([fauxText("Hello.")])]);
+  assert.equal((await runtime.prompt("hello")).text, "Hello.");
+  assert.doesNotThrow(() => runtime.restoreSession());
+  application.close();
+});
+
+test("Stop before the model is asked leaves it unasked", async () => {
+  const application = syntheticApplication();
+  const { faux, runtime } = configuredRuntime(application);
+  const reading = Promise.withResolvers();
+  application.refreshMadeTracks = () => reading.promise;
+  let asked = 0;
+  faux.setResponses([() => { asked += 1; return fauxAssistantMessage([fauxText("Playing.")]); }]);
+  const pending = runtime.prompt("play something");
+  runtime.abort();
+  reading.resolve();
+  assert.equal((await pending).status, "aborted");
+  assert.equal(asked, 0);
+  assert.deepEqual(application.conversationEntries().map((entry) => entry.outcome), ["aborted"]);
+  assert.equal((await runtime.prompt("play something")).text, "Playing.");
+  application.close();
+});
+
+test("a long conversation is trimmed in one step and keeps its prompt, tools and session rules", async () => {
+  const application = syntheticApplication();
+  const { faux, runtime } = configuredRuntime(application);
+  application.pendingSpotifyPlaylist = { marker: "waiting for a yes" };
+  const requests = [];
+  for (let turn = 1; turn <= 65; turn += 1) {
+    // A change of session rules part-way must outlive the message that declared it.
+    if (turn === 10) runtime.sessionRules = "Session availability: changed part-way.";
+    faux.setResponses([(context) => { requests.push(context.messages); return fauxAssistantMessage([fauxText(`Reply ${turn}.`)]); }]);
+    await runtime.prompt(`Question ${turn}?`);
+  }
+  const lines = requests.map(plainMessages);
+  assert.ok(lines.every((request) => request.length <= 81), "at most 40 turns before the new message");
+  assert.equal(lines[40].length, 81);
+  assert.equal(lines[41].length, 41, "back to the 20 turns a restart keeps");
+  assert.equal(lines[41][0], "user: Question 22?");
+  // One trim, then the prefix only grows, so a provider's cache holds between trims.
+  const trims = lines.flatMap((request, index) => index && request[0] !== lines[index - 1][0] ? [index + 1] : []);
+  assert.deepEqual(trims, [42, 63]);
+  const declared = (messages) => {
+    const { content, sections, toolsAdded } = getCurrentSystemMessage(messages);
+    return { content, sections, toolsAdded };
+  };
+  assert.equal(declared(requests[41]).sections.session, "Session availability: changed part-way.");
+  for (const index of [41, 62]) assert.deepEqual(declared(requests[index]), declared(requests[index - 1]));
+  assert.deepEqual(application.pendingSpotifyPlaylist, { marker: "waiting for a yes" });
+  application.close();
 });

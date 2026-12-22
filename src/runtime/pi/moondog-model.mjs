@@ -27,6 +27,7 @@ const REFUSALS = Object.freeze({
   daily_allowance_used: "You've used today's Moondog allowance. It starts again at midnight, Beijing time.",
   beta_capacity_reached: "The Moondog model is at today's limit for all testers. It starts again at midnight, Beijing time.",
   rate_limited: "Too many requests in a minute. Wait a moment and try again.",
+  request_too_large: "The images in this conversation are too large for Moondog's model. Try a smaller copy, or start a new conversation.",
 });
 
 function inviteError(code, message, cause) {
@@ -182,7 +183,7 @@ export function addMoondogModel(models, invite, environment = process.env) {
  * words for the listener, or null when the answer is not one of the gateway's refusals.
  */
 export async function moondogRefusal(response) {
-  if (!response || response.ok || ![401, 403, 429].includes(response.status)) return null;
+  if (!response || response.ok || ![401, 403, 413, 429].includes(response.status)) return null;
   const body = await response.clone().json().catch(() => null);
   const code = body?.error?.code;
   if (!Object.hasOwn(REFUSALS, code)) return null;

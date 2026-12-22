@@ -262,6 +262,8 @@ test("the spoken Library request checks whole songs for one Apple play and keeps
     return { state: "resolved", track: { catalog_id: catalogId, title, artist_credit: artist } };
   };
   const tool = runtime.agent.state.tools.find(entry => entry.name === "moondog_collection_play");
+  // The model is told what each result of a Library play means.
+  for (const word of ["unreached", "service_unreachable", "chosen", "cancelled", "service_changed"]) assert.match(tool.description, new RegExp(`\\b${word}\\b`, "u"));
   const players = [];
   for (const parameters of [{}, { with_apple_music: true }, {}]) {
     const response = await tool.execute("play", { playlist_id: id, ...parameters }, new AbortController().signal);

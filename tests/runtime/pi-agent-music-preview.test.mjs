@@ -16,6 +16,7 @@ import { createSyntheticDomainServices } from "../../src/core/synthetic-domain-s
 import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
 import { createTerminalPreviewPlayer } from "../../src/integrations/apple-music/terminal-preview-player.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
+import { addMoondogModel } from "../../src/runtime/pi/moondog-model.mjs";
 
 const now = () => Date.parse("2026-10-08T05:00:00.000Z");
 
@@ -887,6 +888,166 @@ test("playing a song does not validate a separately requested playlist plan", as
   const result = await runtime.prompt("放首歌，再给我做个歌单方案");
   assert.match(result.text, /无法验证这次 playlist plan/u);
   assert.equal("playlist_plan" in result, false);
+});
+
+test("a song played after a plan failed is reported in the model's words", async (t) => {
+  for (const plays of [true, false]) {
+    const played = [];
+    const app = application({ played, discovery: true });
+    t.after(() => app.close());
+    const { faux, runtime } = runtimeFor(app);
+    const reply = "Playing Wind of Change by Scorpions.";
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("moondog_playlist_plan", {
+        intent: "Late night", requested_track_count: 1, candidate_set_ids: ["unregistered-candidates"],
+        track_refs: [{ track_ref_id: "unregistered-track", selection_reason: "Fits" }], ordering_notes: "One song",
+      })], { stopReason: "toolUse" }),
+      ...(plays ? [fauxAssistantMessage([fauxToolCall("moondog_music_preview", { tracks: [{ title: "Wind of Change", artist: "Scorpions" }] })], { stopReason: "toolUse" })] : []),
+      fauxAssistantMessage([fauxText(reply)]),
+    ]);
+    let shown = "";
+    const result = await runtime.prompt("Play me something late-night.", {
+      onTextDelta: (delta) => { shown += delta; }, onTextReplace: (text) => { shown = text; } });
+    assert.equal(played.length, plays ? 1 : 0);
+    if (plays) assert.equal(result.text, reply);
+    else assert.match(result.text, /could not validate this playlist plan/u);
+    assert.equal(shown, result.text);
+    assert.equal(runtime.agent.state.messages.at(-1).content[0].text, result.text);
+  }
+});
+
+test("music that could not play after a plan failed is explained in the model's words", async (t) => {
+  const song = { title: "Wind of Change", artist: "Scorpions" };
+  const missing = { title: "Not A Real Song", artist: "Scorpions" };
+  const record = "00000000-0000-4000-8000-000000000001";
+  for (const [label, tool, args, prepare] of [
+    ["not found", "moondog_music_preview", { tracks: [missing] }],
+    ["player failed", "moondog_music_preview", { tracks: [song] }, (app) => { app.musicPreviewPlayer.play = async () => { throw new Error("offline"); }; }],
+    ["library song not found", "moondog_collection_play", { playlist_id: "rain" }, (app) => { app.playLibrary = async () => ({ state: "not_found", not_found: 1 }); }],
+    ["library failed", "moondog_collection_play", { playlist_id: "rain" }, (app) => { app.playLibrary = async () => { throw new Error("offline"); }; }],
+    ["made track played", "moondog_play_made_track", { id: record }, (app) => { app.playMadeTrack = async () => ({ state: "playing", track: { id: record, title: "Night Bus" }, chosen_by: "listener" }); }],
+    ["made track gone", "moondog_play_made_track", { id: record }, (app) => { app.playMadeTrack = async () => { throw new Error("gone"); }; }],
+  ]) {
+    const app = application({ discovery: true });
+    t.after(() => app.close());
+    app.libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    app.localGenerator = { ready: () => true, recentTracks: () => [] };
+    app.musicPreviewPlayer.playGenerated = () => {};
+    prepare?.(app);
+    const { faux, runtime } = runtimeFor(app);
+    const reply = `What happened: ${label}.`;
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("moondog_playlist_plan", {
+        intent: "Late night", requested_track_count: 1, candidate_set_ids: ["unregistered-candidates"],
+        track_refs: [{ track_ref_id: "unregistered-track", selection_reason: "Fits" }], ordering_notes: "One song",
+      })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall(tool, args)], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxText(reply)]),
+    ]);
+    assert.equal((await runtime.prompt("Play me something late-night.")).text, reply, label);
+  }
+});
+
+test("a model refusal after music started keeps the song and the reason", async (t) => {
+  const run = async (title, finish) => {
+    const app = application();
+    t.after(() => app.close());
+    const models = addMoondogModel(createModels(), { code: "md-0123456789abcdefghjkmnpq" }, {});
+    let requests = 0;
+    const runtime = new PiAgentRuntime({ application: app, models, model: models.getModel("moondog", "moondog"), provider: "moondog", modelId: "moondog",
+      modelRetryDelay: async () => {},
+      modelFetch: async () => {
+        requests += 1;
+        if (requests > 1) return finish();
+        const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "moondog", choices: [{ index: 0, finish_reason: "tool_calls",
+          delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function",
+            function: { name: "moondog_music_preview", arguments: JSON.stringify({ tracks: [{ title, artist: "Scorpions" }] }) } }] } }] };
+        return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+      } });
+    return runtime.prompt("Play it.");
+  };
+  const refuse = () => Response.json({ error: { code: "daily_allowance_used", message: "used" } }, { status: 429 });
+  const refused = await run("Wind of Change", refuse);
+  assert.equal(refused.status, "interrupted");
+  assert.match(refused.text, /- Wind of Change - Scorpions$/u);
+  assert.equal(refused.refusal.code, "moondog_daily_allowance_used");
+  assert.match(refused.refusal.message, /today's Moondog allowance/u);
+  assert.equal("connectionFailed" in refused, false);
+
+  const dropped = await run("Wind of Change", () => { throw new TypeError("fetch failed"); });
+  assert.equal(dropped.status, "interrupted");
+  assert.match(dropped.text, /- Wind of Change - Scorpions$/u);
+  assert.equal(dropped.connectionFailed, true);
+  assert.equal("refusal" in dropped, false);
+
+  // Nothing played, so the error itself reaches the surface, and says that a tool ran.
+  await assert.rejects(run("Not A Real Song", refuse), { code: "moondog_daily_allowance_used", toolsExecuted: true });
+});
+
+test("any error after a tool ran says so, and one before any tool does not", async (t) => {
+  for (const ran of [true, false]) {
+    const app = application();
+    t.after(() => app.close());
+    const { faux, runtime } = runtimeFor(app);
+    faux.setResponses([
+      ...(ran ? [fauxAssistantMessage([fauxToolCall("moondog_music_preview", { tracks: [{ title: "Not A Real Song", artist: "Scorpions" }] })], { stopReason: "toolUse" })] : []),
+      fauxAssistantMessage([], { stopReason: "error", errorMessage: "400 bad request" }),
+    ]);
+    await assert.rejects(runtime.prompt("Play it."), (error) => {
+      assert.notEqual(error.code, "model_connection_failed");
+      assert.equal(error.toolsExecuted === true, ran);
+      return true;
+    });
+  }
+});
+
+test("a turn that breaks after music started still names the music", async (t) => {
+  const song = { title: "Wind of Change", artist: "Scorpions" };
+  for (const [service, [name, args], line] of [
+    ["apple_music", ["moondog_music_preview", { tracks: [song] }], "- Wind of Change - Scorpions"],
+    ["netease", ["moondog_netease_play", { songs: [song], user_intent: "play a song" }], "- Wind of Change - Scorpions"],
+    ["apple_music", ["moondog_collection_play", {}], "- Rain"],
+    ["apple_music", ["moondog_play_made_track", { id: "00000000-0000-4000-8000-000000000001" }], "- Night Bus"],
+  ]) for (const stops of [false, true]) {
+    const app = application({ neteasePlayer: { ready: () => true,
+      play: async () => ({ mode: "playing", songs: [{ title: song.title, artists: [song.artist], playable: true }] }) } });
+    t.after(() => app.close());
+    app.libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const rain = app.libraryStore.savePlaylist({ name: "Rain", entries: [{ kind: "song", title: song.title, artist_credit: song.artist }] });
+    app.musicPreviewPlayer.playList = async () => {};
+    app.localGenerator = { ready: () => true, recentTracks: () => [] };
+    app.musicPreviewPlayer.playGenerated = () => {};
+    app.playMadeTrack = async ({ id }) => ({ state: "playing", track: { id, title: "Night Bus" }, chosen_by: "listener" });
+    app.setPlaybackService(service);
+    const { faux, runtime } = runtimeFor(app);
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall(name, name === "moondog_collection_play" ? { playlist_id: rain.id } : args)], { stopReason: "toolUse" }),
+      () => {
+        if (stops) runtime.abort();
+        return fauxAssistantMessage([], { stopReason: "error", errorMessage: "fetch failed" });
+      },
+    ]);
+    const result = await runtime.prompt("Play it.");
+    const heading = stops ? "Cancelled further work." : "The reply was interrupted. Here is what Moondog recorded.";
+    assert.equal(result.status, stops ? "aborted" : "interrupted", name);
+    assert.equal(result.text, `${heading}\n\n${line}`);
+    let seen;
+    faux.setResponses([(context) => { seen = context.messages; return fauxAssistantMessage([fauxText("That one.")]); }]);
+    await runtime.prompt("Which song was that?");
+    assert.equal(seen.filter((message) => message.role === "assistant").at(-1).content[0].text, result.text);
+  }
+});
+
+test("a turn that breaks after nothing played still reports the lost connection and that a tool ran", async (t) => {
+  const app = application({});
+  t.after(() => app.close());
+  app.setPlaybackService("apple_music");
+  const { faux, runtime } = runtimeFor(app);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_music_preview", { tracks: [{ title: "Not A Real Song", artist: "Scorpions" }] })], { stopReason: "toolUse" }),
+    fauxAssistantMessage([], { stopReason: "error", errorMessage: "fetch failed" }),
+  ]);
+  await assert.rejects(runtime.prompt("Play it."), { code: "model_connection_failed", toolsExecuted: true });
 });
 
 test("host notes reach the agent's instructions, and the terminal passes none", async () => {

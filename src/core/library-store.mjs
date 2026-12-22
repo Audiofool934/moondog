@@ -95,13 +95,73 @@ export const isCollectionId = (id) => {
   const text = String(id ?? "");
   return text === MADE_COLLECTION_ID || /^(album|artist|search):/u.test(text);
 };
-// An album and an artist go by the first name a song credits; a duet stays under its first singer.
-const leadArtist = (credit) => String(credit ?? "").split(/\s*(?:,|;|、|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+)\s*/iu)[0].trim();
+// A credit without its guests, and the names it can stand for, shortest first: a comma can join two artists or
+// belong to one artist's own name ("Tyler, The Creator"). Past a comma, "&" can join a guest too. next is the one
+// name each goes on to.
+const billedArtist = (credit) => String(credit ?? "").split(/\s*(?:;|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+)\s*/iu)[0].trim();
+const creditKey = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/\s*[,、]\s*/gu, ",").replace(/\s+/gu, " ").trim();
+function creditNames(billed) {
+  const names = [];
+  for (const { 0: mark, index } of billed.matchAll(/\s*[,、]\s*|\s+&\s+/gu)) {
+    const comma = !mark.includes("&");
+    if (index && (comma || names.length)) names.push({ name: billed.slice(0, index), comma, next: billed.slice(index + mark.length).split(/\s*[,、]\s*|\s+&\s+/u)[0] });
+  }
+  return names;
+}
+
+// The part after a comma that finishes one artist's name: "Tyler, The Creator", "Harry Connick, Jr.".
+const NAME_GOES_ON = /,(?:the .+|[js]r\.?)$/u;
+
+// An album and an artist go by the first artist a song credits; a duet stays under its first singer. Where that
+// artist's name ends comes from the library's other songs: at a shorter credit another song has on its own, or where
+// the credits go on to different guests. A credit that has an album to itself, or that nothing explains, stays whole.
+function artistNamer(entries) {
+  const credits = new Set();
+  const nexts = new Map();
+  const albums = new Map();
+  for (const entry of entries) {
+    if (entry.kind !== "song") continue;
+    const billed = billedArtist(entry.artist_credit);
+    const key = creditKey(billed);
+    credits.add(key);
+    for (const { name, comma, next } of creditNames(billed)) {
+      const prefix = creditKey(name);
+      const following = nexts.get(prefix) ?? { names: new Set(), comma: false };
+      following.names.add(creditKey(next));
+      following.comma ||= comma;
+      nexts.set(prefix, following);
+    }
+    if (entry.album) {
+      const album = `${fold(entry.album)}|${creditKey(billed.split(/\s*[,、]/u)[0])}`;
+      const known = albums.get(album);
+      albums.set(album, { key: !known || known.key === key ? key : null, songs: (known?.songs ?? 0) + 1 });
+    }
+  }
+  const ownAlbum = new Set([...albums.values()].filter(({ songs }) => songs > 1).map(({ key }) => key));
+  // "Wind" and "Wind and Fire" go on the same way; two others make the name before them an artist. With only "&"
+  // after it, "Emerson, Lake" is as likely half of two bands, so the name has to read as a whole one.
+  const forks = new Set();
+  for (const [prefix, following] of nexts) {
+    if (!following.comma && !NAME_GOES_ON.test(prefix)) continue;
+    const [first, ...others] = [...following.names].sort();
+    if (others.some((next) => !next.startsWith(`${first} `))) forks.add(prefix);
+  }
+  const named = new Map();
+  return (credit) => {
+    const billed = billedArtist(credit);
+    if (named.has(billed)) return named.get(billed);
+    const names = [...creditNames(billed).map(({ name }) => name), billed];
+    let lead = names.find((name) => credits.has(creditKey(name)) || forks.has(creditKey(name)));
+    if (!lead || !credits.has(creditKey(lead))) lead = names.find((name) => ownAlbum.has(creditKey(name))) ?? lead ?? billed;
+    named.set(billed, lead);
+    return lead;
+  };
+}
 
 // An album can credit a different artist on every song, as a soundtrack or a collection does. Songs that share an
 // album's name and its cover are one album: it goes by the artist most of its songs credit, or by "Various Artists"
 // when no one credits half of them. Without a cover, a song's album goes by the song's own artist.
-function albumNamer(entries) {
+function albumNamer(entries, leadArtist = artistNamer(entries)) {
   const groups = new Map();
   const groupOf = (entry) => (entry.album && entry.refs?.artwork_url ? `${fold(entry.album)}|${entry.refs.artwork_url}` : null);
   for (const entry of entries) {
@@ -371,6 +431,7 @@ export class LibraryStore {
   #closed = false;
   #listeners = new Set();
   #refreshPlans = new WeakMap();
+  #currentIds = null;
 
   constructor(database, { clock = () => new Date() } = {}) {
     this.#database = database;
@@ -519,7 +580,8 @@ export class LibraryStore {
     const artists = new Map();
     const made = entries.filter((entry) => entry.kind === "made");
     const coverOf = (entry) => (entry.refs?.artwork_url ? { artwork_url: entry.refs.artwork_url } : null);
-    const albumOf = albumNamer(entries);
+    const leadArtist = artistNamer(entries);
+    const albumOf = albumNamer(entries, leadArtist);
     for (const entry of entries) {
       if (entry.kind !== "song") continue;
       const artist = leadArtist(entry.artist_credit);
@@ -560,6 +622,7 @@ export class LibraryStore {
     const albumsOf = new Map();
     for (const album of albums) { const key = `artist:${fold(album.artist)}`; albumsOf.set(key, (albumsOf.get(key) ?? 0) + 1); }
     const rows = this.#database.prepare("SELECT playlist_id, artist_credit FROM library_entries WHERE kind = 'song' AND playlist_id != ?").all(SAVED_PLAYLIST_ID);
+    const leadArtist = artistNamer(this.#everything());
     const filed = new Map();
     for (const row of rows) {
       const artist = leadArtist(row.artist_credit);
@@ -626,7 +689,7 @@ export class LibraryStore {
     if (id.startsWith("album:")) {
       const albumOf = albumNamer(entries);
       const found = songs((entry) => albumOf(entry)?.id === id);
-      if (!found.length) return null;
+      if (!found.length) return this.#renamed(id);
       const album = { id, name: found[0].album, artist: albumOf(found[0]).artist, collection: "album", entries: found };
       // A title-only save can refer to a song on a named edition. Share provenance only
       // for unambiguous matches, without changing either recording or its playlist.
@@ -648,8 +711,9 @@ export class LibraryStore {
       return album;
     }
     if (id.startsWith("artist:")) {
+      const leadArtist = artistNamer(entries);
       const found = songs((entry) => `artist:${fold(leadArtist(entry.artist_credit))}` === id);
-      if (!found.length) return null;
+      if (!found.length) return this.#renamed(id);
       // Album by album, then the loose songs, each in the order it was kept.
       const ordered = [...found].sort((a, b) => (a.album ? 0 : 1) - (b.album ? 0 : 1) || String(a.album ?? "").localeCompare(String(b.album ?? "")));
       return { id, name: leadArtist(found[0].artist_credit), collection: "artist", entries: ordered };
@@ -664,6 +728,47 @@ export class LibraryStore {
       return { id, name: id.slice(7), collection: "search", entries: found };
     }
     return null;
+  }
+
+  // An id kept in a conversation can name an artist by less or more of the credit than the library reads now.
+  #renamed(id) {
+    const now = this.currentCollectionId(id);
+    return now ? { ...this.#gathered(now), id } : null;
+  }
+
+  // Every id the library's albums and artists go by or could have gone by, with the one they go by now. A
+  // conversation asks for many of them each time it is shown, so they are read again only when the library changed.
+  #collectionIds() {
+    this.#open();
+    const { changes } = this.#database.prepare("SELECT total_changes() AS changes").get();
+    const version = `${this.dataVersion()}|${changes}`;
+    if (this.#currentIds?.version === version) return this.#currentIds.ids;
+    const entries = this.#everything().filter((entry) => entry.kind === "song");
+    const leadArtist = artistNamer(entries);
+    const albumOf = albumNamer(entries, leadArtist);
+    const artistId = (name) => `artist:${fold(name)}`;
+    const ids = new Map();
+    const former = new Map();
+    const keepFormer = (id, now) => { if (!former.has(id)) former.set(id, now); };
+    for (const entry of entries) {
+      const album = albumOf(entry)?.id;
+      const artist = artistId(leadArtist(entry.artist_credit));
+      ids.set(artist, artist);
+      if (album) ids.set(album, album);
+      const billed = billedArtist(entry.artist_credit);
+      for (const name of [...creditNames(billed).map((each) => each.name), billed]) {
+        keepFormer(artistId(name), artist);
+        if (album) keepFormer(`album:${fold(entry.album)}|${fold(name)}`, album);
+      }
+    }
+    for (const [id, now] of former) if (!ids.has(id)) ids.set(id, now);
+    this.#currentIds = { version, ids };
+    return ids;
+  }
+
+  /** The id an album or an artist goes by now, for an id kept while its credit was read another way; null when it is gone. */
+  currentCollectionId(id) {
+    return this.#collectionIds().get(id) ?? null;
   }
 
   /** Playlists whose names hold the words, best first, for the agent and the terminal. */
@@ -836,6 +941,7 @@ export class LibraryStore {
       }
       this.#renumberEntries([...order, ...own]);
       this.#touch(playlistId);
+      const leadArtist = artistNamer([...incoming.values()]);
       const albums = new Set([...incoming.values()].filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
       return { playlist_id: playlistId, songs: incoming.size, albums: albums.size, added, removed, kept: keptIds.size, unreadable, complete: complete === true };
     });

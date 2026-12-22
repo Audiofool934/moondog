@@ -7,7 +7,7 @@ import test from "node:test";
 import { startLocalGateway } from "../../gateway/dev-server.mjs";
 import { createModelSettings } from "../../src/runtime/pi/model-settings.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
-import { moondogModelUrl, parseInvite, readInvite } from "../../src/runtime/pi/moondog-model.mjs";
+import { moondogModelUrl, moondogRefusal, parseInvite, readInvite } from "../../src/runtime/pi/moondog-model.mjs";
 import { PersistentCredentialStore } from "../../src/runtime/pi/persistent-credential-store.mjs";
 import { PublicPiModelCatalog } from "../../src/runtime/pi/public-model-catalog.mjs";
 import { readPiRuntimeSelection, writePiRuntimeSelection } from "../../src/runtime/pi/runtime-settings.mjs";
@@ -98,6 +98,14 @@ test("the gateway's reason for refusing a request reaches the surface as a code"
   assert.equal(refusals[0].code, "moondog_daily_allowance_used");
   assert.match(refusals[0].message, /allowance/u);
   assert.equal((await refused.json()).error.code, "daily_allowance_used", "Pi still reads the response");
+});
+
+test("a request too large for the gateway is refused in plain words", async () => {
+  const answer = (code) => new Response(JSON.stringify({ error: { code } }), { status: 413 });
+  const refusal = await moondogRefusal(answer("request_too_large"));
+  assert.equal(refusal.code, "moondog_request_too_large");
+  assert.match(refusal.message, /images in this conversation are too large/u);
+  assert.equal(await moondogRefusal(answer("something_else")), null);
 });
 
 test("work out of sight gets the gateway's whole reply, and Pi reads its reasoning and tool call", async t => {

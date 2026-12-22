@@ -135,6 +135,60 @@ for (const status of [204, 400, 503]) {
   });
 }
 
+test("a play stopped by a change of music service is not offered to the model as something to correct", async t => {
+  const f = fixture(t);
+  f.runtime.application.spotifyControl = async () => {
+    throw Object.assign(new Error("The listener chose another music service before this was sent to Spotify, so it was not sent. Do not send it again unless they ask."),
+      { code: "playback_service_changed", actionNotDispatched: true });
+  };
+  let seen;
+  f.faux.setResponses([tool("moondog_spotify_player_control", { action: "resume" }), context => {
+    seen = context.messages.findLast(message => message.role === "toolResult").content[0].text;
+    return fauxAssistantMessage([], { stopReason: "error", errorMessage: "PRIVATE_MODEL_FAILURE" });
+  }]);
+  const result = await f.runtime.prompt("resume the music");
+  assert.match(seen, /^playback_service_changed: .*Do not send it again unless they ask\.$/u);
+  assert.equal(result.text, "The reply was interrupted. Here is what Moondog recorded.\n\nThe song play request was not sent.");
+  assert.equal(f.writes.length, 0);
+});
+
+test("a pause or a volume change after a plan failed does not vouch for its track list", async t => {
+  for (const action of ["pause", "volume"]) {
+    const app = new MoondogApplication({ importsRoot: "/private/none", domainServices: createSyntheticDomainServices({ subjectScope: "plan-control" }),
+      spotifyConnection: { ready: () => true, service: {}, publicStatus: () => ({ provider: "spotify", state: "configured" }) } });
+    t.after(() => app.close());
+    app.setPlaybackService("spotify");
+    app.spotifyDeviceTarget = async () => ({});
+    app.spotifyControl = async () => ({ provider: "spotify", ok: true, effect: "write_external", state: "accepted",
+      action: action === "volume" ? "playback.volume.set" : "playback.pause" });
+    const faux = fauxProvider(), models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("moondog_playlist_plan", { intent: "Late night", requested_track_count: 1, candidate_set_ids: ["unregistered"],
+        track_refs: [{ track_ref_id: "unregistered", selection_reason: "Fits" }], ordering_notes: "One song" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("moondog_spotify_player_control", { action, ...(action === "volume" ? { percent: 30 } : {}) })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxText("Your playlist: 1. Invented Song - Nobody")]),
+    ]);
+    const { text } = await runtime.prompt("Turn it down and make me a late-night playlist.");
+    assert.match(text, /could not validate this playlist plan/u, action);
+    assert.doesNotMatch(text, /Invented Song/u);
+  }
+});
+
+test("a song Spotify does not have after a plan failed is explained in the model's words", async t => {
+  const f = fixture(t, { title: "天长地久", artist: "刘森" });
+  f.faux.setResponses([
+    tool("moondog_playlist_plan", { intent: "Late night", requested_track_count: 1, candidate_set_ids: ["unregistered-candidates"],
+      track_refs: [{ track_ref_id: "unregistered-track", selection_reason: "Fits" }], ordering_notes: "One song" }),
+    tool("moondog_spotify_player_control", { action: "resume", songs: [{ title: "Another Song", artist: "Someone Else" }] }),
+    answer("Spotify does not have that one."),
+  ]);
+  const result = await f.runtime.prompt("play Another Song by Someone Else");
+  assert.equal(result.text, "Spotify does not have that one.");
+  assert.deepEqual(f.writes, []);
+});
+
 test("UI callback errors cannot erase accepted Spotify effects", async t => {
   const f = fixture(t);
   f.faux.setResponses(catalogTrace(f));
