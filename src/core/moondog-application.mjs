@@ -1447,7 +1447,7 @@ export class MoondogApplication {
       const list = songs.slice(0, 20);
       if (songs.length > list.length) extra.remaining_count = songs.length - list.length;
       const receipt = await player.play({ items: list.map((entry) => ({ title: entry.title, artist: entry.artist_credit,
-        ...(entry.refs?.netease_id ? { recordingId: entry.refs.netease_id } : {}) })), mode: "play", library: true, chosen: Boolean(chosen) && chosen === list[0],
+        ...(entry.refs?.netease_id ? { recordingId: entry.refs.netease_id } : {}) })), mode: "play", library: true, chosen: Boolean(chosen) && chosen === list[0], signal,
         intent: "播放听者自己的歌单", beforePlay: async () => {
           signal?.throwIfAborted();
           await this.quietOtherPlayers("netease", { signal });

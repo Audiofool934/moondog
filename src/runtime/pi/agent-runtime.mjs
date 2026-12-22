@@ -6104,6 +6104,8 @@ function createToolFactories(
             for (const preparation of receipt.preparation_effects ?? []) onSpotifyWriteReceipt?.(preparation);
             const { preparation_effects: _preparation, unmatched: _unmatched, ...playback } = receipt;
             onSpotifyWriteReceipt?.(playback);
+            // Going on with what was paused names no song, so it says nothing for a track list.
+            if (parameters.action === "resume" && PLAY_SOURCES.some((key) => parameters[key])) onPlaybackAttempt?.();
             const refs = playedRefs ?? parameters.track_refs;
             if (parameters.action === "resume" && refs?.length === 1) {
               onSpotifyPlayback?.({
@@ -7829,7 +7831,9 @@ function renderPlaylistSave(saved, t) {
     renderSkippedAvoided(saved, t)].filter(Boolean);
 }
 
-const STARTS_MUSIC = new Set(["playback.resume", "playback.next", "playback.previous", "playback.queue.add"]);
+// The Spotify controls that can name music. A skip, a pause or a volume change names none.
+const NAMES_MUSIC = new Set(["playback.resume", "playback.queue.add"]);
+const PLAY_SOURCES = ["songs", "track_refs", "item_ref_id", "uri", "context_uri", "context_ref_id", "pending_plan"];
 const WRITE_ACTIONS = new Set(["playback.resume", "playback.pause", "playback.next", "playback.previous", "playback.volume.set",
   "playback.seek", "playback.shuffle.set", "playback.repeat.set", "playback.transfer", "playback.queue.add", "library.remove",
   "library.save", "playlist.write", "playlist.edit", "playlist.rename", "playlist.unfollow", "playlist.remove_track"]);
@@ -8288,7 +8292,7 @@ export class PiAgentRuntime {
       onSpotifyPlaybackFailure: (failure) => {
         if (!this.activePromptState) return;
         this.activePromptState.spotifyPlaybackFailures.push(failure);
-        this.activePromptState.playbackAttempts += 1;
+        if (NAMES_MUSIC.has(failure.action)) this.activePromptState.playbackAttempts += 1;
       },
       onSpotifyLookupFailure: (failure) => {
         this.activePromptState?.spotifyLookupFailures.push(failure);
@@ -8297,8 +8301,7 @@ export class PiAgentRuntime {
         this.application.recordListeningAction?.(listeningAction("spotify_write", receipt));
         if (!this.activePromptState) return;
         this.activePromptState.spotifyWriteReceipts.push(receipt);
-        // A pause, a volume change or a saved playlist is not music tried.
-        if (STARTS_MUSIC.has(receipt.action)) this.activePromptState.playbackAttempts += 1;
+        if (receipt.action === "playback.queue.add") this.activePromptState.playbackAttempts += 1;
       },
       onMemoryRemember: (parameters) => {
         if (!this.activePromptState) {

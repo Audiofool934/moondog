@@ -152,15 +152,15 @@ test("a play stopped by a change of music service is not offered to the model as
   assert.equal(f.writes.length, 0);
 });
 
-test("a pause or a volume change after a plan failed does not vouch for its track list", async t => {
-  for (const action of ["pause", "volume"]) {
+test("a Spotify control that names no song after a plan failed does not vouch for its track list", async t => {
+  for (const action of ["pause", "volume", "next", "previous", "resume"]) {
     const app = new MoondogApplication({ importsRoot: "/private/none", domainServices: createSyntheticDomainServices({ subjectScope: "plan-control" }),
       spotifyConnection: { ready: () => true, service: {}, publicStatus: () => ({ provider: "spotify", state: "configured" }) } });
     t.after(() => app.close());
     app.setPlaybackService("spotify");
     app.spotifyDeviceTarget = async () => ({});
     app.spotifyControl = async () => ({ provider: "spotify", ok: true, effect: "write_external", state: "accepted",
-      action: action === "volume" ? "playback.volume.set" : "playback.pause" });
+      action: action === "volume" ? "playback.volume.set" : `playback.${action}` });
     const faux = fauxProvider(), models = createModels();
     models.setProvider(faux.provider);
     const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });

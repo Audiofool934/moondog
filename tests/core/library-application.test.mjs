@@ -957,7 +957,7 @@ test("a chosen song that is missing starts no other song, on any service", async
   const tooLong = await spotify.play();
   assert.deepEqual([tooLong.state, tooLong.chosen, tooLong.not_found, "unreached" in tooLong], ["not_found", true, 1, false]);
 
-  let stopNow = () => {}, commands = [], records = ["Second Song"], offline = () => false, now = { status: "stopped", position: 0, duration: 0 };
+  let stopNow = () => {}, onLost = () => {}, commands = [], records = ["Second Song"], offline = () => false, now = { status: "stopped", position: 0, duration: 0 };
   const neteasePlayer = createNeteasePlayer({ run: async args => {
     commands.push(args[0]);
     if (args[0] === "search") {
@@ -965,7 +965,7 @@ test("a chosen song that is missing starts no other song, on any service", async
       return { success: true, data: { records: records.map((name, index) => ({ id: name, originalId: index + 1, name, artists: [{ name: "Fold" }], visible: true })) } };
     }
     if (args[0] === "play") {
-      if (args.includes("Lost Song")) return { success: false, message: "歌曲无版权" };
+      if (args.includes("Lost Song")) { onLost(); return { success: false, message: "歌曲无版权" }; }
       now = { status: "playing", title: "Second Song", position: 0.5, duration: 100 };
       stopNow();
     }
@@ -986,10 +986,18 @@ test("a chosen song that is missing starts no other song, on any service", async
   assert.deepEqual([refused.state, refused.chosen, refused.playing, refused.not_found], ["not_found", true, 0, 1]);
   assert.equal(commands.filter(command => command === "play").length, 1);
 
+  // Stop pressed while NetEase refuses the first song: the next one does not start.
+  const { id: pairId } = netease.app.libraryStore.view().playlists.find(({ name }) => name === "Pair");
+  const refusing = new AbortController();
+  onLost = () => refusing.abort();
+  commands = [];
+  await assert.rejects(netease.app.playLibrary({ playlistId: pairId }, { signal: refusing.signal }), { name: "AbortError" });
+  assert.equal(commands.filter(command => command === "play").length, 1);
+  onLost = () => {};
+
   // Stop pressed while NetEase starts the song: it is playing, so the result still says so.
   const stopping = new AbortController();
   stopNow = () => stopping.abort();
-  const { id: pairId } = netease.app.libraryStore.view().playlists.find(({ name }) => name === "Pair");
   assert.equal((await netease.app.playLibrary({ playlistId: pairId }, { signal: stopping.signal })).state, "playing");
   stopNow = () => {};
   now = { status: "stopped", position: 0, duration: 0 };

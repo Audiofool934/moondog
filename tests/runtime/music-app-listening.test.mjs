@@ -320,7 +320,7 @@ test("rooms that each missed a different restart keep every play one of them hea
   assert.deepEqual(await counts([heard(0, 200, true), heard(3, 95), heard(115, 200, true), heard(201, 401, true)]), [2]);
   // Two plays of one listening can arrive in one write.
   const together = await openListeningHistoryStore({ databasePath: path.join(root, "together.sqlite"), boundaryRoot: root });
-  together.ingest(projectMusicAppPlays({ subjectId, plays: [heard(0, 150), heard(5, 150)] }));
+  together.ingest(projectMusicAppPlays({ subjectId, plays: [heard(0, 150), heard(5, 150), heard(5, 150)] }));
   assert.equal(together.subjectDataStatus({ subjectId }).effective_listening_events, 1);
   together.close();
   // The play across the restart also heard a minute and a half that neither of the others did, so it may be a third.

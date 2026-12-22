@@ -1722,7 +1722,9 @@ export class ListeningHistoryStore {
     if (bundle.windowFull && subjectId !== undefined && !overlaps) {
       recordCoverageGap(this.#database, { subjectId, sourceKey: bundle.sourceKey, before: times[0], detectedAt: bundle.capturedAt });
     }
-    const musicAppPlays = bundle.listeningEvents.filter((record) => isMusicAppPlay(record) && !statements.hasEvent.get(record.deduplication_key));
+    // A play listed twice in one write is stored, and linked, once.
+    const musicAppPlays = [...new Map(bundle.listeningEvents.filter((record) => isMusicAppPlay(record) && !statements.hasEvent.get(record.deduplication_key))
+      .map((record) => [record.deduplication_key, record])).values()];
     const { insertedTracks, insertedEvents } = insertBundleRecords(bundle, statements);
     const repeatedPlays = linkMusicAppMirrors(this.#database, subjectId, musicAppPlays, bundle.capturedAt);
     // A read that finds nothing new still moves the source's checked time.
