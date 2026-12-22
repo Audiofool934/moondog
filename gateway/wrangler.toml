@@ -9,6 +9,11 @@ routes = [{ pattern = "moondog-api.audiofool.ai", custom_domain = true }]
 [observability]
 enabled = true
 
+# An invocation log holds the address of each request, and an invite link's address holds the code.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 # Token counts per invite per day. Fill database_id from `wrangler d1 create moondog-model`.
 [[d1_databases]]
 binding = "DB"

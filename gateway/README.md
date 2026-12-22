@@ -17,6 +17,9 @@ The gateway holds the upstream provider's key, picks the upstream model, and cou
   The app sends this header for work that nobody watches, such as rebuilding the reading and memory reflection.
   Apps from before the header get the same treatment when the request carries the tools of that work.
   A reasoning model streams one event per token, and relaying thousands of events can use up the Worker's CPU limit and cut the reply.
+  The gateway drops `n`, `web_search_options` and any tool that is not a function, and holds `max_tokens` and `max_completion_tokens` to 8,192.
+  The gateway sets the model and the streaming fields itself, and `UPSTREAM_EXTRA_BODY` can set or replace any other field.
+  All other fields reach the upstream as they were sent.
 - `POST /v1/web/search` takes `{ query, count }` and answers `{ results: [{ title, url, snippet, published_at }] }`.
 - `POST /v1/web/read` takes `{ url }` and answers `{ status: "found", title, content }`, or `{ status: "unavailable" }` for a page it can't read.
   These two are the app's web search role. Each search or read counts as 20,000 tokens against the code's day and the day's total.
@@ -41,10 +44,15 @@ It refuses a request with an OpenAI-style error and one of these codes:
 
 The allowance day turns at midnight, Beijing time.
 
+The upstream's own token counts are what a request costs.
+When a listener stops a reply, the upstream reports none, so the gateway estimates: about one token for each event it passed on, a third of the request's characters without image data, and 1,500 tokens for each image.
+A request that the upstream refuses costs nothing.
+
 ## What it keeps
 
 The gateway keeps the SHA-256 of each invite code, the name and note the owner gave it, and token and request counts for each code and day.
 It does not keep or log any message, reply, tool call, search, or page address.
+Cloudflare's invocation logs are off in `wrangler.toml`, because they hold the address of each request, and an invite link's address holds the code.
 A request passes through to the upstream provider, which has its own retention terms.
 
 ## Settings

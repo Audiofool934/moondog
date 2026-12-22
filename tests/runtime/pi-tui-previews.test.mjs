@@ -242,7 +242,20 @@ test("Library play reports unconfirmed, finished and failed starts separately fr
   receipt = { state: "failed", queued: 0, failed_to_play: 2 };
   fixture.submit("/library play Reed beds");
   await until(() => fixture.body().includes("No tracks in this batch could play. 2 tracks couldn't play."));
+  receipt = { state: "service_unreachable", unreached: 4, not_found: 0 };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("The music service can't be reached right now. Try again in a moment."));
+  receipt = { state: "cancelled", reason: "service_changed" };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("Cancelled."));
+  receipt = { state: "not_found", not_found: 1, chosen: true };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("The song you chose couldn't be found, so nothing is playing."));
+  assert.doesNotMatch(fixture.body(), /None of its songs could be found|looked up just now/u);
   assert.doesNotMatch(fixture.body(), /Playing Reed beds\./u);
+  receipt = { state: "playing", playing: 1, not_found: 0, unreached: 3 };
+  fixture.submit("/library play Reed beds");
+  await until(() => fixture.body().includes("Playing Reed beds. 3 songs couldn't be looked up just now."));
 });
 
 // Stands in for the core's stream: the test moves it along, the room reads it, stops it, and asks for it.

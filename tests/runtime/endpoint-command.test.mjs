@@ -26,6 +26,20 @@ function terminal(answers) {
   return { input, output, shown: () => shown };
 }
 
+test("Ctrl+C at a question cancels the endpoint, and a request that times out does not read as a cancel", async () => {
+  const aborted = () => Object.assign(new Error("Aborted with Ctrl+C"), { name: "AbortError", code: "ABORT_ERR" });
+  const add = (screen, settings) => runEndpointCommand({ args: ["add"], environment: {}, input: screen.input, progressOutput: screen.output,
+    output: { write() {} }, signalTarget: new EventEmitter(), interactive: true, settings });
+  // A terminal's readline takes the key itself: the question rejects and no SIGINT arrives.
+  const stopped = terminal([]);
+  stopped.input.isTTY = true;
+  stopped.input.setRawMode = () => stopped.input;
+  stopped.output.on("data", (chunk) => { if (String(chunk).includes("Name (")) setImmediate(() => stopped.input.write("\x03")); });
+  await assert.rejects(add(stopped, { saveEndpoint: () => assert.fail("nothing is saved") }), { code: "endpoint_cancelled", message: "Adding the endpoint was cancelled." });
+  const answered = terminal(["Gateway", "https://gateway.example/v1", "openai", "", "house-model"]);
+  await assert.rejects(add(answered, { saveEndpoint: async () => { throw aborted(); } }), { code: "ABORT_ERR" });
+});
+
 test("an endpoint added in the terminal keeps its key out of sight and out of the output", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-endpoint-command-"));
   t.after(() => rm(root, { recursive: true, force: true }));

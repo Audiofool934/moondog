@@ -87,18 +87,22 @@ export async function runEndpointCommand({
   if (action !== "add") throw new Error("Unknown endpoint command. Use add, remove, list, or help.");
   if (rest.length) throw new Error("moondog endpoint add asks for everything it needs; type the key only at its hidden prompt.");
   if (!interactive) throw new Error("Adding an endpoint asks for its key out of sight, so it needs an interactive terminal.");
+  const cancelled = () => Object.assign(new Error("Adding the endpoint was cancelled."), { code: "endpoint_cancelled" });
   const controller = new AbortController();
   const stop = () => controller.abort();
   signalTarget.once("SIGINT", stop);
   try {
-    const answers = await askEndpoint({ input, output: progressOutput, signal: controller.signal });
+    const answers = await askEndpoint({ input, output: progressOutput, signal: controller.signal }).catch((error) => {
+      // Readline takes Ctrl+C itself and rejects the question before the signal reaches the controller.
+      throw error?.name === "AbortError" || error?.code === "ABORT_ERR" ? cancelled() : error;
+    });
     if (answers.models === "") line(progressOutput, "Asking the endpoint for its models...");
     const saved = await settings.saveEndpoint(answers);
     line(output, `Saved ${saved.name} as ${saved.id}, with ${saved.models.length} model${saved.models.length === 1 ? "" : "s"}${saved.keySaved ? " and its key" : ""}.`);
     line(output, `Next, pick one with /model ${saved.id}.`);
     return saved;
   } catch (error) {
-    if (controller.signal.aborted) throw Object.assign(new Error("Adding the endpoint was cancelled."), { code: "endpoint_cancelled" });
+    if (controller.signal.aborted) throw cancelled();
     throw error;
   } finally {
     signalTarget.removeListener("SIGINT", stop);
