@@ -167,6 +167,8 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     }
     enter.addEventListener("focus", remember);
     const pick = button("album-select", "check", (event) => select(album.id, event.shiftKey));
+    // Space on the cover selects, so the circle is no Tab stop: one per album would never let Tab out of the wall.
+    pick.tabIndex = -1;
     pick.setAttribute("aria-pressed", String(chosen.includes(album.id)));
     name(pick, t()("albumAttach") + " · " + label(album));
     const more = (event) => { event.preventDefault(); void actions.playlistMenu(album, event, { gathered: true }); };
@@ -315,6 +317,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     name(larger, t()("albumLarger"));
     name(order, t()(byArtist ? "faceAlbums" : "faceArtists"));
     name(exit, t()("backToLibrary"));
+    name(reset, t()("clearSearch"));
     search.placeholder = t()(picks ? "albumFind" : "searchLibrary");
     search.setAttribute("aria-label", search.placeholder);
     reset.hidden = !search.value;
@@ -379,9 +382,20 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     }
     const at = restore ? restore.position : incoming !== picks ? 0 : position;
     const keep = restore ? restore.focused : incoming === picks ? items[focused]?.id : null;
+    // An album saved elsewhere redraws the wall; the cover the listener is on keeps the focus, or the one now nearest.
+    const active = document.activeElement;
+    const held = incoming === picks && sheet.contains(active) ? active.closest(".album-item")?.dataset.album : null;
+    const place = held ? items.findIndex((album) => album.id === held) : -1;
     picks = incoming;
     rebuild(at, keep);
     renderSelection();
+    if (held) {
+      const now = items.findIndex((album) => album.id === held);
+      const index = now >= 0 ? now : Math.min(place, items.length - 1);
+      const tile = rows.get(Math.floor(index / columns))?.children[index % columns];
+      (tile?.querySelector(active.matches(".album-select") ? ".album-select" : ".album-open")
+        ?? sheet.querySelector('.album-open[tabindex="0"]') ?? search).focus({ preventScroll: true });
+    }
   }
   return {
     stage, leading, total, tray, update, search, location, results, pane, add,

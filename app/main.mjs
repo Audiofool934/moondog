@@ -17,7 +17,7 @@ import { windowLocale, windowStrings } from "./strings.mjs";
 import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
-import { installDownloadedUpdate } from "./lifecycle.mjs";
+import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -176,7 +176,7 @@ const updates = createUpdates({
   // stopped, and quit.
   ...(isMac ? {} : {
     quitAndInstall: () => {
-      installDownloadedUpdate({ updater: electronUpdater.autoUpdater, platform: process.platform, relaunch: (options) => app.relaunch(options), appImage: process.env.APPIMAGE });
+      installDownloadedUpdate({ updater: electronUpdater.autoUpdater, platform: process.platform, relaunch: (options) => app.relaunch(options ?? restartOptions({ argv: process.argv })), appImage: process.env.APPIMAGE });
       app.quit();
     },
   }),
@@ -392,6 +392,13 @@ function createWindow() {
     pageLoaded = true;
     void openCore();
     if (waitingInvite) { window.webContents.send("invite", waitingInvite); waitingInvite = null; }
+  });
+  window.webContents.on("render-process-gone", (_event, { reason }) => {
+    const next = pageGone({ reason, uptime: process.uptime(), quitting });
+    if (!next) return;
+    if (next === "restart") app.relaunch(restartOptions({ appImage: process.env.APPIMAGE, argv: process.argv }));
+    else dialog.showErrorBox("Moondog", windowStrings(locale)("windowStopped"));
+    app.quit();
   });
   // A Mac can return through the Dock. Other desktops quit, so no unreachable player stays alive.
   window.on("close", (event) => {

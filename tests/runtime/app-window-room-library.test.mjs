@@ -492,6 +492,16 @@ test("Apple mix receipts name the playback mode and report findings only for the
   assert.equal(playlistPlaybackNotice({ ...receipt, withAppleMusic: false }, t), t("noticeNothingFound"));
 });
 
+test("the Library tells a service that did not answer from songs it does not have", () => {
+  const t = windowStrings("en");
+  assert.equal(playlistPlaybackNotice({ state: "service_unreachable", unreached: 12 }, t), "Couldn't reach the music service.");
+  assert.equal(playlistPlaybackNotice({ state: "service_unreachable", withAppleMusic: true, unreached: 2, not_found: 1 }, t), "Couldn't reach the music service.");
+  assert.equal(playlistPlaybackNotice({ state: "not_found", chosen: true, not_found: 1 }, t), t("libraryQueueNotFound"));
+  assert.equal(playlistPlaybackNotice({ state: "not_found", chosen: true, withAppleMusic: true, not_found: 1, remaining_count: 3 }, t), t("libraryQueueNotFound"));
+  assert.equal(playlistPlaybackNotice({ state: "not_found", not_found: 4 }, t), t("noticeNothingFound"));
+  assert.equal(playlistPlaybackNotice({ state: "playing", playing: 1, not_found: 1, unreached: 2 }, t), "1 unavailable · Couldn't look up 2");
+});
+
 test("the Library keeps pending, finished and failed songs distinct from catalog misses", () => {
   const t = windowStrings("en");
   const local = { player: "moondog", whole_songs: false };

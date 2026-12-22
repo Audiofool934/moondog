@@ -32,10 +32,53 @@ function checkSearchPosition() {
 }
 checkSearchPosition();
 check(albums().length < 90 && pane.scrollHeight > 10000, "Unbounded rendering or missing albums");
+const stops = () => all(".album-sheet button").filter((node) => node.tabIndex === 0);
+check(stops().length === 1 && stops()[0].matches(".album-open"), "The wall is more than one Tab stop");
 key(find(".album-open"), "End");
 check(pane.scrollTop > 10000 && albums().length < 90, "End did not reach the last row");
+check(stops().length === 1, "Scrolling added Tab stops to the wall");
 key(document.activeElement, "Home");
 check(pane.scrollTop === 0, "Home did not return to the first album");
+// The collection changes elsewhere: the cover under the keyboard keeps the focus and the wall its place.
+const collectionNow = structuredClone(window.__harness.collection());
+const push = (change) => { const next = structuredClone(collectionNow); change(next.albums); send({ type: "library-collection", ...next }); };
+const onto = (selector) => { const row = all(".album-strip")[3]; const node = row.children[1].querySelector(selector); node.focus({ preventScroll: true }); return row.children[1].dataset.album; };
+const focusedAlbum = () => document.activeElement.closest(".album-item")?.dataset.album;
+for (let step = 0; step < 14; step += 1) key(document.activeElement, "ArrowDown");
+for (const selector of [".album-open", ".album-select"]) {
+  const mine = onto(selector);
+  const [node, top] = [document.activeElement, pane.scrollTop];
+  check(top > 0, "The wall did not scroll for the focus check");
+  push((albums) => { albums.at(-1).cover = null; });
+  await waitFor(() => !node.isConnected, "The changed collection was not drawn");
+  check(focusedAlbum() === mine && document.activeElement.matches(selector), "A change elsewhere in the Library took the keyboard off its album");
+  check(pane.scrollTop === top, "Keeping the focus moved the wall");
+  push(() => {});
+  await waitFor(() => document.activeElement !== node && document.activeElement.isConnected, "The collection did not come back");
+}
+const removed = onto(".album-open");
+push((albums) => { albums.splice(albums.findIndex((album) => album.id === removed), 1); });
+await waitFor(() => !albums().includes(removed), "The removed album stayed");
+check(document.activeElement.matches(".album-open"), "Removing the album under the keyboard dropped the focus from the wall");
+push(() => {});
+await waitFor(() => albums().includes(removed), "The removed album did not come back");
+// Coming back to the window, or the same conversation read again, leaves the focus in the Library.
+const again = () => { window.dispatchEvent(new Event("focus")); send({ type: "session", current: "s1", transcript: [] }); };
+for (const node of [find(".album-open[tabindex='0']"), search]) {
+  node.focus({ preventScroll: true });
+  again();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  check(document.activeElement === node, "The composer took the focus from the Library");
+}
+// An Escape that only dismisses an input method's candidates keeps the chosen albums; the next one lets them go.
+find(".album-select").click();
+search.focus();
+search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+check(all(".album-ref").length === 1, "Escape in an input method cleared the chosen albums");
+key(search, "Escape");
+check(!all(".album-ref").length, "Escape no longer clears the chosen albums");
+key(find(".album-open[tabindex='0']"), "Home");
+await new Promise((resolve) => setTimeout(resolve, 60));
 find(".album-view").click();
 check(find(".as-list") && !find(".album-play") && albums().length < 40, "The list did not stay bounded");
 const initialHeight = find(".album-item").offsetHeight;
@@ -110,6 +153,9 @@ await waitFor(() => find('.album-results .tile[data-key="artist:miles davis"]')?
   "Search did not include both the artist and the songs");
 type(search, "kind of blue");
 check(albums().length === 1, "The search did not narrow to an album");
+for (const control of all(".album-bar button, .album-bar input")) {
+  check(!control.offsetWidth || control.textContent.trim() || control.getAttribute("aria-label"), `A Library control has no name: ${control.className}`);
+}
 find(".album-open").click();
 await waitFor(() => !find("[data-shelf]").hidden && find(".shelf-name").textContent === "Kind of Blue", "Album did not open");
 find(".shelf-back").click();
@@ -200,4 +246,19 @@ find(".album-reset").click();
 const whole = await pick();
 check(whole.libraryRef === "library" && !input.value && new Set(whole.albumCandidates).size === 20, "Missing whole library pick");
 check(sent.filter(msg => msg.type === "library-play").length === 1, "Pick changed playback");
+// A pick that failed is asked for again as the same pick: its albums, which also keep it from starting music.
+find(".album-exit").click();
+window.__harness.onPrompt = (data) => {
+  send({ type: "turn", state: "start", id: `pick-${requests().length}`, key: data.key, text: data.text, libraryRef: data.libraryRef });
+  send({ type: "turn", state: "error", id: `pick-${requests().length}`, connection: true });
+};
+const asked = requests().length;
+draw.click();
+await waitFor(() => requests().length > asked && find(".reply:last-child .actions .button"), "A failed pick did not offer Try again");
+find("[data-face-button=conversation]").click();
+find(".reply:last-child .actions .button").click();
+await waitFor(() => sent.filter((msg) => msg.type === "prompt").length && requests().length === asked + 2, "Try again lost the albums of the pick");
+check(requests().at(-1).albumCandidates.join() === requests().at(-2).albumCandidates.join() && requests().at(-1).libraryRef === requests().at(-2).libraryRef,
+  "Try again asked for a different pick");
+window.__harness.onPrompt = null;
 return { mounted: albums().length, returned: true, sampled: whole.albumCandidates.length };

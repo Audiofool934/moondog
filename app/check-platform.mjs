@@ -32,6 +32,10 @@ if (!mac) assert(!document.querySelector('[data-key="apple-music:allow"]'), "Oth
 document.querySelector('[data-key="nav:about"]').click();
 await wait(150);
 assert(document.querySelector(".keys").textContent.includes(mac ? "⌘N" : "Ctrl+N"), "Settings lists the same shortcuts as the toolbar");
+const listed = [...document.querySelectorAll(".keys .key")].map((pair) => `${pair.querySelector("dd").textContent} ${pair.querySelector("kbd").textContent}`);
+for (const row of mac ? ["Library ⌥⌘L", "Taste ⌥⌘T", "Record ⌥⌘R"] : ["Library Ctrl+Shift+L", "Taste Ctrl+Shift+T", "Record Ctrl+Shift+R"]) {
+  assert(listed.includes(row), `Settings leaves out a shortcut of the View menu: ${row}`);
+}
 document.querySelector(".sheet-close").click();
 await wait(300);
 assert(document.documentElement.scrollWidth === innerWidth, "The room fits the viewport without horizontal overflow");

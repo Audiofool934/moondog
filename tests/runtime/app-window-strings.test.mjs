@@ -13,6 +13,24 @@ test("the window speaks every language the core replies in, with every string", 
   }
 });
 
+test("the Apple Music note names Saved as the library does, and French says vous throughout", () => {
+  for (const locale of WINDOW_LOCALES) {
+    const t = windowStrings(locale);
+    assert.ok(t("appleLibraryNote").includes(t("saved")), `${locale}: ${t("appleLibraryNote")}`);
+  }
+  const french = windowStrings("fr");
+  for (const key of windowStringKeys("fr")) {
+    assert.doesNotMatch(french(key), /(?<!\p{L})(?:tu|toi|te|ton|ta|tes)(?!\p{L})/iu, key);
+  }
+});
+
+test("Chinese calls the library and a playlist one thing each", () => {
+  for (const [locale, others] of [["zh", /音乐库|播放列表/u], ["zh-Hant", /音樂庫|播放列表|播放清單/u]]) {
+    const t = windowStrings(locale);
+    for (const key of windowStringKeys(locale)) assert.doesNotMatch(t(key), others, `${locale} ${key}`);
+  }
+});
+
 test("the window picks its language from the system's preferred list", () => {
   assert.equal(windowLocale(["zh-Hant-TW", "en-US"]), "zh-Hant");
   assert.equal(windowLocale(["zh-Hans-CN"]), "zh");

@@ -41,7 +41,9 @@ const LOOK_MS = { idle: 2_000, answering: 300 };
 const PLAYER_TOOLS = /^moondog_(?:spotify_(?:player_control|queue_add|queue_batch|queue_similar|device_transfer)|music_app_control)$/u;
 // At most this many conversations hold an agent at once; idle ones are reused first.
 const MAX_SLOTS = 4;
-const TRANSCRIPT_ENTRIES = 40;
+// How much of a reopened conversation the window draws, and how many conversations its list holds.
+const TRANSCRIPT_ENTRIES = 200;
+const SESSION_LIMIT = 5_000;
 // At most this many messages wait in one conversation, as in the terminal.
 const QUEUE_LIMIT = 30;
 
@@ -109,7 +111,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The window gets each waiting message's words and its images' names; the room keeps the images.
   const queuedShown = (session) => queuedOf(session).map(({ id, text, images }) => ({ id, text, images: images.map((image) => String(image?.name ?? "")) }));
   const sendQueued = (session) => send({ type: "queued", session, items: queuedShown(session) });
-  const sessions = () => (base.listSavedSessions?.({ limit: 200 }) ?? []).map((session) => ({
+  const sessions = () => (base.listSavedSessions?.({ limit: SESSION_LIMIT }) ?? []).map((session) => ({
     id: session.session_id, title: String(session.title ?? "").replace(/\s+/gu, " ").trim(),
     updatedAt: session.updated_at ?? session.started_at, branch: Boolean(session.parent_session_id),
     pinned: Boolean(session.pinned_at), folderId: session.folder_id ?? null, customTitle: session.custom_title === true,
@@ -828,6 +830,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const settled = Promise.withResolvers();
     let failed = false;
     slot.turn = { id, settled: settled.promise };
+    // Once a tool has started, asking again could do the same thing twice.
+    const ran = (error) => error?.toolsExecuted === true || slot.live?.activity.length > 0 ? { toolsExecuted: true } : {};
     slot.live = { id, user: text, text: "", activity: [], ...location };
     // Conversations have their own applications. A background answer keeps its picks with
     // that reply, without moving the wall in the conversation the listener is looking at.
@@ -875,13 +879,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         recordsByEntry.set(entry, slot.live.records);
         if (recordsByEntry.size > MAX_SLOTS * TRANSCRIPT_ENTRIES) recordsByEntry.delete(recordsByEntry.keys().next().value);
       }
-      send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry,
+      // Music started and the model then failed: the text names the music, and the reason goes beside it.
+      const { refusal = null, connectionFailed = false } = result;
+      failed = Boolean(refusal || connectionFailed);
+      send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry, ...ran(),
+        ...(refusal ? { code: refusal.code, message: refusal.message } : {}), ...(connectionFailed ? { connection: true } : {}),
         receipts: (result.spotify_write_receipts ?? []).map((receipt) => ({ action: receipt.action, state: receipt.state,
           targets: receipt.targets ?? [], device: receipt.device?.name ?? null })) });
     } catch (error) {
       failed = true;
       send({ type: "turn", session, id, state: "error", message: errorText(error), code: typeof error?.code === "string" ? error.code : null,
-        connection: error?.code === "model_connection_failed", entry: latestEntry(slot) });
+        connection: error?.code === "model_connection_failed", ...ran(error), entry: latestEntry(slot) });
     } finally {
       unsubscribePointed?.();
       unsubscribe();
@@ -1169,7 +1177,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const { title, notice, paragraphs } = view.pageContent();
     const empty = !preview.listeningEvents && !preview.tracks && !preview.profileEvidence && !preview.library ||
       preview.impact?.status === "legacy-unclassified";
-    const showEmptyDetails = empty && (preview.source === "spotify-extended" || preview.excludedNonMusic > 0);
+    const showEmptyDetails = empty && (preview.source === "spotify-extended" || preview.excludedNonMusic > 0 || preview.skippedRecords > 0);
     return { title, notice, paragraphs, empty, ...(showEmptyDetails ? { showEmptyDetails } : {}) };
   };
   async function prepare(kind, value) {

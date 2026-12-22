@@ -710,6 +710,100 @@ test("a showing window reads Spotify every 30 s, and once just after the playing
   }
 });
 
+test("a reply that failed after something ran says so to the window, and one that ran nothing does not", async () => {
+  const held = gatedRuntime();
+  const harness = await openRoom({ runtime: held });
+  try {
+    for (const toolsExecuted of [true, false]) {
+      harness.post({ type: "prompt", text: "play Pink Moon" });
+      await tick();
+      held.calls.at(-1).end(null, Object.assign(new Error("offline"), { code: "model_connection_failed", toolsExecuted }));
+      await tick();
+      const ended = harness.messages.findLast((message) => message.type === "turn");
+      assert.equal(ended.state, "error");
+      assert.equal(ended.connection, true);
+      assert.equal(ended.toolsExecuted === true, toolsExecuted);
+    }
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("whatever ends a reply after a tool started, the window hears that something may have run", async () => {
+  const held = gatedRuntime();
+  let emit;
+  held.agent = { subscribe(listener) { emit = listener; return () => {}; } };
+  const harness = await openRoom({ runtime: held });
+  const ends = [
+    [null, Object.assign(new Error("Too many requests"), { code: "moondog_rate_limited" })],
+    [null, new Error("The provider failed")],
+    [{ status: "aborted", text: "" }],
+  ];
+  try {
+    for (const started of [true, false]) {
+      for (const end of ends) {
+        harness.post({ type: "prompt", text: "play Pink Moon" });
+        await tick();
+        if (started) emit({ type: "tool_execution_start", toolCallId: "c", toolName: "moondog_music_play", args: {} });
+        held.calls.at(-1).end(...end);
+        await tick();
+        const ended = harness.messages.findLast((message) => message.type === "turn");
+        assert.notEqual(ended.state, "start");
+        assert.equal(ended.toolsExecuted === true, started);
+      }
+    }
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("a reply that broke after music started carries its reason, and the waiting messages stay", async () => {
+  for (const [broken, expected] of [
+    [{ refusal: { code: "moondog_daily_allowance_used", message: "Used" } }, { code: "moondog_daily_allowance_used", connection: undefined }],
+    [{ connectionFailed: true }, { code: undefined, connection: true }],
+  ]) {
+    const held = gatedRuntime();
+    const harness = await openRoom({ runtime: held });
+    try {
+      harness.post({ type: "prompt", text: "play Pink Moon" });
+      await tick();
+      harness.post({ type: "prompt", text: "and then?" });
+      await tick();
+      held.calls[0].end({ status: "interrupted", text: "Interrupted.\n\n- Pink Moon - Nick Drake", ...broken });
+      await tick();
+      const ended = harness.messages.findLast((message) => message.type === "turn");
+      assert.equal(ended.state, "end");
+      assert.match(ended.text, /Pink Moon/u);
+      assert.deepEqual({ code: ended.code, connection: ended.connection }, expected);
+      assert.deepEqual(startsOf(harness), ["play Pink Moon"]);
+      assert.deepEqual(queuedIn(harness, "A"), ["and then?"]);
+    } finally {
+      await harness.stop();
+    }
+  }
+});
+
+test("a long conversation opens from its first message, and the list asks for more conversations than fit one page", async () => {
+  const base = application("A");
+  const entries = Array.from({ length: 60 }, (_, index) => ({ entry_id: `e${index + 1}`, user_text: `message ${index + 1}`, assistant_text: `reply ${index + 1}`, outcome: "completed" }));
+  base.conversationEntries = ({ limit }) => entries.slice(-limit);
+  base.conversationEntryTurns = (entry) => [{ role: "user", text: entry.user_text }, { role: "assistant", text: entry.assistant_text }];
+  const saved = Array.from({ length: 260 }, (_, index) => ({ session_id: `s${index}`, title: `Conversation ${index}`, updated_at: "2026-10-23T08:00:00.000Z", folder_id: index === 259 ? "f1" : null }));
+  base.listSavedSessions = ({ limit }) => saved.slice(0, limit);
+  const harness = await openRoom({ application: base });
+  try {
+    await harness.post({ type: "open", id: "A" });
+    const { transcript } = harness.messages.findLast((message) => message.type === "session");
+    assert.equal(transcript[0].text, "message 1");
+    assert.equal(transcript.length, 120);
+    const ready = harness.messages.find((message) => message.type === "ready");
+    assert.equal(ready.sessions.length, 260);
+    assert.equal(ready.sessions.at(-1).folderId, "f1", "the oldest conversation stays in its folder");
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("a showing window picks up a conversation saved elsewhere, and sends nothing when the list is the same", async () => {
   const base = application("A");
   let saved = [];
@@ -1307,6 +1401,18 @@ test("the desktop empty Spotify preview keeps its explanation and offers no impo
   assert.equal(preview.empty, true);
   assert.equal(preview.showEmptyDetails, true);
   assert.match(preview.paragraphs.join("\n"), /No identifiable music plays[\s\S]+Podcast and audiobook entries left out 2 · Unidentified entries left out 1/u);
+});
+
+test("a file with nothing to import still says what was left out", async t => {
+  const room = await openRoom({ services: { prepareImport() { return { preview: {
+    source: "listenbrainz", fileName: "listens.json", listeningEvents: 0, tracks: 0, eventsWithPlayedMs: 0, profileEvidence: 0, skippedRecords: 3,
+  } }; } } });
+  t.after(() => room.stop());
+  await room.post({ type: "import-file", path: "listens.json" });
+  const { preview } = room.messages.findLast(m => m.stage === "preview");
+  assert.equal(preview.empty, true);
+  assert.equal(preview.showEmptyDetails, true);
+  assert.ok(preview.paragraphs.some(line => line.startsWith("Left out 3 ")));
 });
 
 test("desktop Apple previews explain unavailable imports, even when an old copy includes some songs", async t => {

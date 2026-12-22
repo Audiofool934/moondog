@@ -127,7 +127,9 @@ app.whenReady().then(async () => {
   await mkdir(out, { recursive: true });
   await load();
   // The debugger answers only once a page is there.
-  if (scale) window.webContents.debugger.attach();
+  if (scale || check) window.webContents.debugger.attach();
+  // A hidden window has no focus of its own; a check needs the page to act and draw as the one being typed in.
+  if (check) await window.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
   const scaled = () => (scale ? window.webContents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: scale, mobile: false }) : null);
   await scaled();
   // A state can carry its own size, as narrow does.

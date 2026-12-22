@@ -206,7 +206,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     const data = page();
     // The record is the same node across redraws; a control in it keeps the focus it had.
     const active = document.activeElement;
-    const held = pressing.node.contains(active) || imports.node.contains(active) || controls.contains(active) || active === readingHeading ? active : null;
+    let held = pressing.node.contains(active) || imports.node.contains(active) || controls.contains(active) || active === readingHeading ? active : null;
     const reportFocused = active?.dataset.key === "taste:report";
     const nodes = [head(data)];
     if (data?.importSourceHistory) { imports.update(data.importSourceHistory); nodes.push(imports.node); }
@@ -219,6 +219,8 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
       }
     } else {
       if (pressed !== data) { pressed = data; pressing.update(data, data.subjects); pressing.pin(pinned); } else pressing.language();
+      // The record drew its notes again and gave the focus to the same artist's new row.
+      if (pressing.node.contains(document.activeElement)) held = document.activeElement;
       if (data.history) nodes.push(pressing.node);
     }
     const saved = reading(data?.reading);

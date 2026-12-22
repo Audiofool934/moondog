@@ -144,6 +144,10 @@ img { -webkit-user-drag: none; }
 .mini-song img { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
 .mini-song img:not([src]) { visibility: hidden; }
 .mini-song span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Too little room for a few letters: the cover stands alone, and the words stay the button's name and tooltip. */
+.mini-song.cover-only:has(img[src]) { gap: 0; padding-inline: 4px; }
+.mini-song.cover-only:has(img[src]) span { width: 0; }
+.mini-song.cover-only img:not([src]) { display: none; }
 .mini .tool { color: var(--text-2); }
 .mini .tool .icon { width: 14px; height: 14px; }
 /* On Air, Moondog's own channel, stands evenly spaced with the window's own controls after it, so the

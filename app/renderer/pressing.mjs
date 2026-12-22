@@ -70,6 +70,10 @@ export function createPressing({ t, locale }) {
   const platter = make("div", "pressing-platter");
   const canvas = make("canvas");
   canvas.tabIndex = 0;
+  // The arrow keys move the needle through the history, so to a screen reader the record is a slider.
+  canvas.setAttribute("role", "slider");
+  canvas.setAttribute("aria-valuemin", "0");
+  canvas.setAttribute("aria-valuemax", "100");
   const label = make("div", "pressing-label");
   platter.append(canvas, label);
   const readout = make("div", "pressing-readout");
@@ -355,6 +359,9 @@ export function createPressing({ t, locale }) {
     const head = [isNow(at.k, at.b) ? say("tasteNow") : "", binName(at.k, at.b), preview ? say("tasteDropNeedle") : ""].filter(Boolean).join(" · ");
     const sub = [playsText(plays), top && top[1] > 1 ? say("tasteMost", { name: top[0].name }) : "", picks && started ? say("tasteStarted", { count: number(started) }) : ""].filter(Boolean).join(" · ");
     readout.replaceChildren(make("strong", "", head), make("span", "", sub));
+    if (preview) return;
+    canvas.setAttribute("aria-valuenow", String(Math.round(at.t * 100)));
+    canvas.setAttribute("aria-valuetext", [head, sub].filter(Boolean).join(" · "));
   }
 
   // The trail above the record, and the shortcuts to a recent stretch beside it.
@@ -382,6 +389,7 @@ export function createPressing({ t, locale }) {
       return button;
     }));
     hint.textContent = say("tastePressHint");
+    canvas.setAttribute("aria-label", say("tastePressAll"));
   }
 
   // The liner notes beside the record follow the turn under the stylus.
@@ -451,15 +459,21 @@ export function createPressing({ t, locale }) {
       artists.map((artist, a) => ({ artist, a, here: turnPlays(a, k), all: shown.turns.reduce((s, _, j) => s + turnPlays(a, j), 0) }))
       .filter((p) => singlePeriod ? p.here > 0 : p.all > 3).sort((x, y) => y.here - x.here || y.all - x.all).slice(0, 5);
     for (const { artist, a, here } of people) {
-      const row = make("li", `person${focus === artist.name ? " on" : ""}`);
+      const item = make("li");
+      const row = make("button", `person${focus === artist.name ? " on" : ""}`);
+      row.type = "button";
+      row.setAttribute("aria-pressed", String(pinned === artist.name));
       const stance = stances.get(artist.name.normalize("NFKC").toLocaleLowerCase());
       row.append(make("strong", "", artist.name),
         make("em", "", [now || singlePeriod ? playsText(here) : movement(a), stance === "like" ? say("tasteLiked") : stance === "avoid" ? say("tasteKeptOut") : ""].filter(Boolean).join(" · ")));
       if (!now && !singlePeriod) row.append(thread(a, k));
       row.addEventListener("mouseenter", () => setFocus(artist.name));
       row.addEventListener("mouseleave", () => setFocus(pinned));
+      row.addEventListener("focus", () => setFocus(artist.name));
+      row.addEventListener("blur", () => setFocus(pinned));
       row.addEventListener("click", () => { pinned = pinned === artist.name ? null : artist.name; setFocus(pinned); });
-      list.append(row);
+      item.append(row);
+      list.append(item);
     }
     if (people.length) {
       const heading = now ? say("tasteLately") : singlePeriod ? say("tasteArtists") : say("tasteWhoMoved", { range: rangeName(shown) });
@@ -474,11 +488,18 @@ export function createPressing({ t, locale }) {
       nodes.push(toggle);
       if (picks) nodes.push(make("p", "caption", say("tastePicksNote")));
     }
+    // The notes are drawn again as the needle moves; an artist reached with the keyboard keeps the focus.
+    const held = document.activeElement?.closest?.(".pressing-notes .person")?.querySelector("strong").textContent;
     notesRoot.replaceChildren(...nodes);
+    if (held) [...notesRoot.querySelectorAll(".person")].find((row) => row.querySelector("strong").textContent === held)?.focus({ preventScroll: true });
   }
   function setFocus(name) {
     focus = name ?? null;
-    for (const row of notesRoot.querySelectorAll(".person")) row.classList.toggle("on", row.querySelector("strong").textContent === focus);
+    for (const row of notesRoot.querySelectorAll(".person")) {
+      const artist = row.querySelector("strong").textContent;
+      row.classList.toggle("on", artist === focus);
+      row.setAttribute("aria-pressed", String(artist === pinned));
+    }
     draw();
   }
 

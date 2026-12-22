@@ -14,7 +14,7 @@ const outdir = path.join(here, "dist");
 await mkdir(outdir, { recursive: true });
 await copyFile(path.join(here, "renderer/index.html"), path.join(outdir, "index.html"));
 await esbuild.build({ entryPoints: { renderer: path.join(here, "renderer/renderer.mjs") }, bundle: true,
-  format: "esm", platform: "browser", target: "chrome130", outdir, sourcemap: true, logLevel: "warning" });
+  format: "esm", platform: "browser", target: "chrome130", loader: { ".webp": "file" }, assetNames: "static/[name]", outdir, sourcemap: true, logLevel: "warning" });
 const profile = await mkdtemp(path.join(os.tmpdir(), `moondog-record-check-${process.pid}-`));
 let child;
 try {

@@ -142,6 +142,10 @@ export function playlistImportReceipt(data, t) {
 
 export function playlistPlaybackNotice(data, t) {
   if (data.state === "empty") return t("playlistEmpty");
+  // The service didn't answer, which says nothing about the songs.
+  if (data.state === "service_unreachable") return t("noticePlaylistUnreachable");
+  // The one song the listener chose isn't there, so nothing plays in its place.
+  if (data.state === "not_found" && data.chosen) return t("libraryQueueNotFound");
   if (data.state === "not_found" && !(data.withAppleMusic && data.remaining_count)) return t("noticeNothingFound");
   const parts = [];
   if (data.player === "moondog") {
@@ -156,7 +160,8 @@ export function playlistPlaybackNotice(data, t) {
     if (data.failed_to_play) parts.push(t("localPlayFailures", { count: data.failed_to_play }));
     if (data.not_started) parts.push(t("localPlayUnattempted", { count: data.not_started }));
   }
-  if ((data.player === "moondog" || data.withAppleMusic) && data.not_found) parts.push(t("mixUnavailable", { count: data.not_found }));
+  if ((data.player === "moondog" || data.withAppleMusic || data.unreached) && data.not_found) parts.push(t("mixUnavailable", { count: data.not_found }));
+  if (data.unreached) parts.push(t("mixUnreached", { count: data.unreached }));
   if (data.withAppleMusic && data.remaining_count) parts.push(t("mixRemaining", { count: data.remaining_count }));
   if (parts.length) return parts.join(" · ");
   return data.left_out_made ? t("madeLeftOut", { action: t("playAppleMix") }) : data.not_found ? t("notFoundSome") : null;
