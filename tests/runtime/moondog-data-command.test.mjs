@@ -89,6 +89,8 @@ test("data CLI inspects, exports, and recoverably resets one explicit scope", as
   assert.equal(inspection.state, "ready");
   assert.equal(inspection.subject_id, subjectId);
   assert.equal(inspection.totals.components, 3);
+  // What each command leaves alone, so nobody takes their Library for backed up or cleared.
+  for (const name of ["music_library", "generated_tracks"]) assert.ok(inspection.excluded.includes(name), name);
 
   const outputPath = path.join(root, "export");
   const exported = JSON.parse(
@@ -107,6 +109,7 @@ test("data CLI inspects, exports, and recoverably resets one explicit scope", as
   );
   assert.equal(exported.path, outputPath);
   assert.equal(exported.source_changed, false);
+  assert.deepEqual(exported.excluded, inspection.excluded);
   await access(path.join(outputPath, "manifest.json"));
 
   await assert.rejects(
@@ -145,6 +148,7 @@ test("data CLI inspects, exports, and recoverably resets one explicit scope", as
   assert.equal(reset.state, "archived");
   assert.equal(reset.deletion, "none");
   assert.equal(reset.archives.length, 3);
+  assert.deepEqual(reset.excluded, inspection.excluded);
   await access(reset.manifest_path);
   await missing(path.join(stateRoot, "listening-history.sqlite"));
   await missing(path.join(stateRoot, "spotify-resolution-cache.sqlite"));

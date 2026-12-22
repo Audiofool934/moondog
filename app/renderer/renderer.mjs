@@ -98,6 +98,8 @@ const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint:
     if (!state.ready || state.streaming || state.turns.some(turn => turn.pending)) return;
     if (state.model?.state !== "configured") { settings.show("model"); return; }
     const words = t(again ? "albumAgain" : "albumDraw");
+    // The answer is what the conversation shows when the listener goes back to it.
+    rest();
     submitText(libraryDraftText(words, scope), [], scope.ref, { albumCandidates, previousAlbums: again ? state.pointed.records : undefined });
   },
   onSelection(before, after) {
@@ -358,7 +360,8 @@ function renderShelf() {
   taste.render();
   library.render();
   renderFlip();
-  if (conversationShown()) { renderConversation({ redraw: true }); placeSoon(); }
+  // The words were only hidden, so the reading place and a message being edited stay. What arrived meanwhile stands still.
+  if (conversationShown()) { for (const { node } of nodes) node.classList.remove("arrive"); renderConversation(); placeSoon(); }
 }
 // The taste page opens in the room as a playlist does, and asks the core for the profile each time it opens.
 // Opened from anywhere but its own view, it turns the sidebar to the taste view first, so the two show together.
@@ -394,6 +397,16 @@ function closeTaste({ quiet = false } = {}) {
 const toggleTaste = () => (state.taste ? closeTaste() : openTaste());
 let composerSession = null, savedDraft = "", draftSeed = null;
 let draftPlace, visibleDraftHeader = false, savedLibraryRef = null;
+// The core takes no message or draft over this many characters. Longer words stay here, by conversation, until they
+// are shortened or cleared; the core keeps their beginning, so the conversation stays in the list. Once the core has
+// another draft than that beginning, it was saved later in the terminal, and it wins.
+const MESSAGE_LIMIT = 8_000;
+const longDrafts = new Map();
+const tooLong = (text) => {
+  if (text.length <= MESSAGE_LIMIT) return false;
+  notice(t("noticeTooLong", { count: MESSAGE_LIMIT.toLocaleString(languageTag(locale)) }));
+  return true;
+};
 function restoreDraftPlace(pending) {
   draftPlace = pending?.libraryLocation ?? (pending?.draft ? null : undefined);
   visibleDraftHeader = Boolean(draftPlace);
@@ -414,6 +427,7 @@ let draftEdit = 0;
 function receiveDraft({ session, pending, edit }) {
   if (session !== composerSession || edit < draftEdit) return;
   if ((pending?.draft ?? "") === savedDraft && (pending?.libraryLocation?.ref ?? null) === savedLibraryRef) return;
+  longDrafts.delete(session);
   showDraft(pending);
 }
 function saveDraft(picked = null) {
@@ -424,9 +438,12 @@ function saveDraft(picked = null) {
   else if (draftPlace === undefined) draftPlace = !input.value.startsWith("/") && !draftSeed
     ? libraryDraftLocation(returnedLocation && hasLibraryDraftHeader(input.value, returnedLocation) ? returnedLocation : libraryLocation()) : null;
   visibleDraftHeader = Boolean(draftPlace && hasLibraryDraftHeader(input.value, draftPlace));
-  const text = draftPlace ? libraryDraftText(input.value, draftPlace) : input.value;
+  const words = draftPlace ? libraryDraftText(input.value, draftPlace) : input.value;
+  // A cut never leaves half of a character.
+  const text = words.length > MESSAGE_LIMIT ? words.slice(0, MESSAGE_LIMIT).replace(/[\uD800-\uDBFF]$/, "") : words;
+  if (text !== words) longDrafts.set(composerSession, { words: input.value, saved: text, place: draftPlace, header: visibleDraftHeader });
+  else longDrafts.delete(composerSession);
   if (!picked && text === savedDraft && (draftPlace?.ref ?? null) === savedLibraryRef) return;
-  if (text.length > 8_000) { draftSeed = null; return; }
   draftSeed = profileSeedForDraft(text, picked ?? draftSeed);
   send({ type: "draft", session: composerSession, text, edit: ++draftEdit,
     ...(draftPlace ? { libraryLocation: draftPlace } : {}), ...(draftSeed ? { profileSeed: draftSeed } : {}) });
@@ -671,8 +688,8 @@ function drawReply(node, turn, index) {
   }
   if (parts.records) renderRecordPicks(parts.records, turn.records);
   messageTools(node, turn);
-  // A reply that failed or stopped offers the one thing to do next.
-  const action = turn.offline ? "model" : turn.failed && !turn.local && index === state.turns.length - 1 && previousUser(index) ? "retry" : null;
+  // A reply that failed or stopped offers the one thing to do next, unless trying again could do something twice.
+  const action = turn.offline ? "model" : turn.failed && !turn.ran && !turn.local && index === state.turns.length - 1 && previousUser(index) ? "retry" : null;
   if (parts.action !== action) {
     parts.actions?.remove();
     parts.actions = null;
@@ -794,7 +811,7 @@ function editMessage(node) {
   };
   const commit = () => {
     const text = field.value.trim();
-    if (!text) return;
+    if (!text || tooLong(text)) return;
     if (state.streaming) return notice(t("waitForReply"));
     if (state.model?.state !== "configured") return notice(t("offline"));
     const index = state.turns.indexOf(turn);
@@ -823,7 +840,8 @@ function retry(index) {
   const [asked] = state.turns.splice(index - 1, 2);
   rest();
   renderConversation();
-  submitText(text, [], asked?.libraryRef);
+  // The same request again: its pictures, and the albums a pick was offered, which also keep it from starting music.
+  submitText(text, asked?.images ?? [], asked?.libraryRef, { albumCandidates: asked?.albumCandidates ?? null, previousAlbums: asked?.previousAlbums });
 }
 
 const scroller = $("scroll");
@@ -997,6 +1015,7 @@ function placeTitle() {
     const song = $("mini-open");
     const space = Math.max(34, Math.floor(song.getBoundingClientRect().right - middle - across - 12));
     song.style.setProperty("--mini-song-space", across ? `${space}px` : "260px");
+    song.classList.toggle("cover-only", Boolean(across) && space < 70);
     const label = $("mini-song");
     if (label.scrollWidth > label.clientWidth) song.dataset.tip = label.textContent;
     else delete song.dataset.tip;
@@ -1665,6 +1684,15 @@ function wordsOf(text, libraryRef) {
   }
   return words;
 }
+// The names in the messages follow the library as it changes, in place.
+function renderMentions() {
+  for (const { node } of nodes) {
+    const words = node.querySelector(":scope > p");
+    if (!words || node.editing || !node.turn?.text?.includes("@")) continue;
+    const named = wordsOf(node.turn.text, node.turn.libraryRef);
+    if (!named.isEqualNode(words)) words.replaceWith(named);
+  }
+}
 // A picture that opens at full size over the window; a click anywhere or Escape closes it.
 function imageButton(image, className) {
   const button = make("button", className);
@@ -1696,6 +1724,10 @@ function closeImage() {
   return true;
 }
 $("lightbox").addEventListener("click", () => closeImage());
+// An Escape that only dismisses an input method's candidates is spent there: it stops no reply and closes nothing.
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && (event.isComposing || event.keyCode === 229)) event.stopImmediatePropagation();
+}, true);
 // Escape closes the picture first, before it could stop a reply or close anything behind it.
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && closeImage()) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -1781,8 +1813,8 @@ function clearComposer(sentLibraryDraft = false) {
   // The sent message's bubble keeps its own copy of each picture.
   photos.clear();
 }
-// A message's images as the core takes them, and as its bubble shows them.
-const imagesFor = images => images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })) } : {};
+// A message's images, whole, so its bubble shows them and Try again can send them once more.
+const imagesFor = images => images.length ? { images: [...images] } : {};
 function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null, albumCandidates = null, previousAlbums } = {}) {
   if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
@@ -1813,7 +1845,7 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
   if (!state.streaming) {
     // A second pick draws from the same shelf, even while looking at the last answer.
     const from = albumCandidates ? libraryLocation()?.ref : null;
-    state.turns.push({ role: "user", text, pending: true, key, libraryRef, from, ...imagesFor(images) });
+    state.turns.push({ role: "user", text, pending: true, key, libraryRef, from, ...(albumCandidates ? { albumCandidates, previousAlbums } : {}), ...imagesFor(images) });
     renderConversation();
   }
   send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
@@ -1864,10 +1896,11 @@ function submit({ stop = true } = {}) {
   // A mistyped command stays in the composer instead of going to Moondog as a message.
   const command = text.match(/^\/([A-Za-z]+)$/u)?.[1];
   if (command && !COMMANDS.some((entry) => entry.name === command.toLowerCase())) { notice(t("unknownCommand", { name: command })); return; }
-  rest();
   const where = draftPlace === undefined ? (returnedLocation && hasLibraryDraftHeader(text, returnedLocation) ? returnedLocation : libraryLocation()) : draftPlace;
   const draft = where ? libraryDraftText(input.value, where) : input.value;
   const said = draft.trim();
+  if (tooLong(said)) return;
+  rest();
   const libraryDraft = Boolean(where && savedLibraryRef === where.ref && savedDraft.trim() === said);
   const recovery = said ? { ...(draft !== said ? { draft } : {}), ...(where ? { libraryLocation: where } : {}) } : null;
   if (submitText(said, attachments, where?.ref, { composer: true, tasteDraft: Boolean(draftSeed), libraryDraft, recovery })) {
@@ -2979,12 +3012,15 @@ window.moondogApp?.onInvite?.((code) => {
   settings.useInvite(code);
 });
 document.addEventListener("visibilitychange", () => send({ type: "visible", visible: !document.hidden }));
-window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !document.activeElement?.closest?.(".rename, .edit, .taste-search")) input.focus(); });
+// Another field being typed in, or a cover or playlist the listener is on in the Library, keeps the focus when the window comes back.
+const focusHeld = () => document.activeElement !== input && Boolean(document.activeElement?.closest?.("input, textarea, .album-browser, .playlist-browser"));
+window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !focusHeld()) input.focus(); });
 
 // ── Messages from the core ───────────────────────────────────────────────────────────────────
 // Why Moondog's own model refused a turn, in the words Settings uses for the same reasons.
 const MODEL_REFUSALS = { moondog_invite_invalid: "inviteInvalid", moondog_invite_revoked: "inviteRevoked", moondog_beta_ended: "moondogBetaEnded",
-  moondog_daily_allowance_used: "moondogAllowanceUsed", moondog_beta_capacity_reached: "moondogCapacity", moondog_rate_limited: "moondogRateLimited" };
+  moondog_daily_allowance_used: "moondogAllowanceUsed", moondog_beta_capacity_reached: "moondogCapacity", moondog_rate_limited: "moondogRateLimited",
+  moondog_request_too_large: "moondogTooLarge" };
 function streamingTurn(id) {
   return state.turns.find((turn) => turn.role === "assistant" && turn.id === id);
 }
@@ -3001,7 +3037,7 @@ function receive({ data }) {
     else void showDevices(data.devices ?? []);
   }
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
-  if (data.type === "sessions-deleted") { for (const id of data.ids) photos.forget(id); }
+  if (data.type === "sessions-deleted") { for (const id of data.ids) { photos.forget(id); longDrafts.delete(id); } }
   if (data.type === "composer-draft") receiveDraft(data);
   if (data.type === "library-draft-unavailable") {
     const images = photos.take(data.session, data.key);
@@ -3046,6 +3082,7 @@ function receive({ data }) {
       renderSidebarMode();
       renderShelf();
     }
+    renderMentions();
     renderInspector();
     set($("library-add"), "hidden", false);
     renderPlaceholder();
@@ -3175,7 +3212,8 @@ function receive({ data }) {
     renderComposer();
   }
   if (data.type === "ready" || data.type === "session") {
-    if (data.current !== state.current) {
+    const changed = (data.current ?? null) !== state.current;
+    if (changed) {
       clearLibraryReply();
       releaseRecords();
       face.resetSelection();
@@ -3193,6 +3231,9 @@ function receive({ data }) {
       draftSeed = earlyText ? null : data.pending?.profileSeed ?? null;
       restoreDraftPlace(earlyText ? null : data.pending);
       input.value = earlyText || savedDraft;
+      const long = !earlyText && longDrafts.get(composerSession);
+      if (long && long.saved !== savedDraft) longDrafts.delete(composerSession);
+      else if (long) { input.value = long.words; draftPlace = long.place; visibleDraftHeader = long.header; }
       renderPlaceholder();
     } else if (Object.hasOwn(data, "pending")) receiveDraft({ session: composerSession, pending: data.pending, edit: data.edit });
     // A message waiting for the core stays on screen until the core takes it.
@@ -3211,8 +3252,8 @@ function receive({ data }) {
     renderConversation({ redraw: true });
     syncMenu();
     if (data.type === "session") renderInspector();
-    // A session that only reloads, as after a saved draft, leaves the Taste search its focus.
-    if (!settings.open && !document.activeElement?.matches?.(".taste-search")) input.focus();
+    // A session that only reloads, as after a saved draft, leaves the focus where the listener is.
+    if (!settings.open && !(changed ? document.activeElement?.matches?.(".taste-search") : focusHeld())) input.focus();
   }
   if (data.type === "ready") {
     state.ready = true;
@@ -3284,7 +3325,8 @@ function receive({ data }) {
       // The bubble keeps the images the listener attached, also on a message that waited in the queue.
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
       const waited = photos.take(data.session, data.key ?? data.queued);
-      state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef, ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
+      state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef,
+        ...(sent?.albumCandidates ? { albumCandidates: sent.albumCandidates, previousAlbums: sent.previousAlbums } : {}), ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
         { role: "assistant", id: data.id, text: "", activity: [], from: sent?.from ?? data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
     } else {
       const turn = streamingTurn(data.id);
@@ -3298,11 +3340,14 @@ function receive({ data }) {
           turn.receipts = data.receipts ?? [];
           turn.text = data.text || turn.text || (data.status === "aborted" ? t("stopped") : "");
           if (data.status === "aborted" && !data.text) turn.failed = true;
+          const reason = data.connection ? "unreachable" : MODEL_REFUSALS[data.code];
+          if (reason) turn.text += `\n\n${t(reason)}`;
         } else {
-          if (data.message) console.warn(`[moondog] turn failed: ${data.message}`);
           turn.text = data.connection ? t("unreachable") : t(MODEL_REFUSALS[data.code] ?? "noticeFailed");
           turn.failed = true;
         }
+        if (data.message) console.warn(`[moondog] turn failed: ${data.message}`);
+        if (turn.failed && data.toolsExecuted) { turn.ran = true; turn.text += `\n\n${t("alreadyRan")}`; }
       }
       if (state.streaming === data.id) state.streaming = null;
     }

@@ -4,7 +4,7 @@
 
 <h1 align="center">Moondog</h1>
 
-<p align="center">Version 0.4.0-beta.11</p>
+<p align="center">Version 0.4.0-beta.12</p>
 
 <p align="center"><strong>On the air, just for you.</strong></p>
 
@@ -149,8 +149,9 @@ Under a set of songs, one line names the mix: how many you know well, how many c
 
 <p align="center"><sub>The real terminal room, in charcoal, with fictional data.</sub></p>
 
-The terminal opens on a record sleeve drawn in characters, with a lyric from music you have played.
-Moondog asks [LRCLIB](https://lrclib.net/) for the original words only, and sends nothing about you.
+The terminal opens on a record sleeve drawn in characters, with a lyric from music in your profile.
+Moondog asks [LRCLIB](https://lrclib.net/) for the original words only, by the title and artist of songs in your profile, and sends nothing else about you.
+Set `MOONDOG_LYRICS=off` and it stops asking.
 The room is black and white, like the moon: `/theme paper`, `/theme charcoal`, or `/theme terminal` for your own colors.
 Tab on an empty input steps onto the tracklist, and Ctrl+P searches every command.
 
@@ -170,8 +171,10 @@ The [terminal guide](docs/TERMINAL_GUIDE.md) has every command and key.
 
 ## Your data
 
-Your profile never touches the network.
-The agent talks only to the services you set up, and the profile builder sends a compact summary of your music evidence to your model only when you ask for a build.
+Your profile is stored on your computer.
+When you talk, your model gets your messages and the parts of your profile it needs to answer.
+The profile builder sends it a compact summary of your music evidence when you ask for a build, and again when Moondog refreshes a reading you already have.
+The agent talks only to the services you set up, and to public music catalogs to find songs and similar artists.
 Web search sends the question or the link you give it, and nothing from your profile, history, or files.
 An image you attach goes to the model that reads it.
 A Spotify ZIP does not need a Spotify sign-in.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -144,6 +144,15 @@ test("every screen sentence is translated in every language, with the same place
     }
     // A sentence the source no longer uses is dead weight that hides drift.
     for (const english of Object.keys(catalog)) assert.ok(sentences.has(english), `${locale} has an unused sentence: ${english.slice(0, 80)}`);
+  }
+});
+
+test("Chinese uses the window's words for the library and playlists", async () => {
+  // Two reply sentences in messages/zh.mjs still say 曲库, which pi-agent-music-catalog.test.mjs reads.
+  for (const [file, others] of [["screen/zh", /曲库|音乐库|播放列表/u], ["messages/zh", /音乐库|播放列表/u],
+    ["messages/zh-Hant", /曲庫|音樂庫|播放列表|播放清單/u], ["import-history", /曲库|音乐库|播放列表|曲庫|音樂庫|播放清單/u]]) {
+    const source = await readFile(new URL(`../../src/i18n/${file}.mjs`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, others, file);
   }
 });
 

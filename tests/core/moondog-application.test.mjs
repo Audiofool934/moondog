@@ -1066,3 +1066,23 @@ test("a model asked for in words comes from the listener's menu, signed in, and 
   assert.equal(requests.length, 3);
   await assert.rejects(new MoondogApplication({}).requestModel("deepseek-v4-pro", runtime), { code: "model_change_unavailable" });
 });
+
+test("a listener who has imported nothing is told how to begin, not to rebuild a projection", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-nothing-imported-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const domainServicesError of [null, "projection_subject_unavailable"]) {
+    const application = new MoondogApplication({ importsRoot: root, domainServicesError });
+    t.after(() => application.close());
+    for (const command of ["status", "profile"]) {
+      const output = formatLocalResult(command, await application.runLocalCommand(command));
+      assert.match(output, /Not ready yet\n.*\/import/u);
+      assert.doesNotMatch(output, /ProfileProjection|import batch/u);
+    }
+    await assert.rejects(application.runLocalCommand("taste"), /^Error: No listening history yet\. .*\/import/u);
+  }
+  // A projection that really is damaged still says so, for the person who has to rebuild it.
+  const damaged = new MoondogApplication({ importsRoot: root, domainServicesError: "projection_schema_incompatible" });
+  t.after(() => damaged.close());
+  assert.match((await damaged.profileStatus()).reason, /ProfileProjection/u);
+  await assert.rejects(damaged.runLocalCommand("taste"), /projection is not ready/u);
+});

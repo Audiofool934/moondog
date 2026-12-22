@@ -63,6 +63,10 @@ function importChanges(preview, receipt, tr, locale) {
   return paragraphs.join("\n\n");
 }
 
+/** The rows of an import that couldn't be used, from its bundle's or receipt's own counts. */
+export const leftOutRecords = ({ excluded_records: excluded }) => (excluded?.non_music ?? 0) + (excluded?.unidentified ?? 0);
+export const leftOutLine = (count) => `- Left out ${count === 1 ? "1 podcast, video, or incomplete entry" : `${count} podcasts, videos, or incomplete entries`}`;
+
 /** The result of one confirmed import, in the listener's language. The caller supplies its own heading. */
 export function formatImportReceipt(preview, receipt, tr = screenTranslator("en"), locale = tr.locale) {
   const dates = [];

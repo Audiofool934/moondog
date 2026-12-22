@@ -819,6 +819,7 @@ Read the [Private Tasteprint](PRIVATE_TASTEPRINT.md) contract before sharing an 
 `/taste` still opens immediately after an import and works without a model.
 For a durable model reading of everything you imported, connect a model with `/model` and run `/profile build`.
 This sends a compact summary of your music evidence to that configured model; it does not upload the original archive or enable playback or account tools.
+Moondog later refreshes a reading you already have in the same way, without being asked.
 
 ```text
 /profile build

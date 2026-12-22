@@ -94,7 +94,7 @@ export default {
   "action.playlist.remove_track": "歌单曲目移除",
   "action.other": "更改请求",
   "write.unknown": ({ action, target }) => `Spotify 的${action}${target ? `（「${target}」）` : ""}结果尚未确认。请先检查，再决定是否重试。`,
-  "write.unfollowed": ({ name }) => `已从你的 Spotify 音乐库移除歌单「${name}」（取消收藏）。歌单可能仍对其他听众存在；这不是全局删除。`,
+  "write.unfollowed": ({ name }) => `已从你的 Spotify 资料库移除歌单「${name}」（取消收藏）。歌单可能仍对其他听众存在；这不是全局删除。`,
   "write.renamed": ({ name }) => `Spotify 已接受歌单重命名为「${name}」。`,
   "write.trackRemoved": ({ name }) => `Spotify 已接受从「${name}」移除 1 首曲目。`,
   "write.accepted": ({ action, count, targets }) => `Spotify 已接受${action}${count === null ? "" : `（${count} 首）`}${targets ? `：${targets}` : ""}。`,

@@ -7,12 +7,13 @@ import { resolveMoondogStateDirectory } from "../core/state-directory.mjs";
 import { isUuid } from "../core/uuid-v5.mjs";
 import { historyAvoidArtists } from "../core/listener-avoids.mjs";
 import { LISTENBRAINZ_HISTORY_SOURCE, listenBrainzMsidTrackRefId } from "../integrations/listenbrainz/history-file.mjs";
-import { isPreviouslySkippedSpotifyHistoryMember } from "../integrations/spotify/extended-streaming-history.mjs";
+import { SPOTIFY_ACCOUNT_DATA_HISTORY_SOURCE } from "../integrations/spotify/account-data-history.mjs";
+import { isPreviouslySkippedSpotifyHistoryMember, SPOTIFY_EXTENDED_HISTORY_SOURCE } from "../integrations/spotify/extended-streaming-history.mjs";
 import {
   createListenerCorrection,
   createListenerCorrectionRetraction,
 } from "./listener-corrections.mjs";
-import { projectListeningProfile } from "./listening-profile-projection.mjs";
+import { analyzeListeningProfile, projectedPlay } from "./listening-profile-projection.mjs";
 import {
   listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, sameCompletedRecording, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
 } from "./moondog-suggestions.mjs";
@@ -36,26 +37,27 @@ const APPENDED_EVIDENCE_TABLES = Object.freeze([
   "spotify_profile_evidence", "taste_events",
 ]);
 const UPDATED_EVIDENCE_TABLES = Object.freeze(["import_batches", "profile_import_batches"]);
+// The ones that say nothing about plays, so a Like leaves the day counts as they were.
+const EVIDENCE_WITHOUT_PLAYS = new Set(["taste_events", "spotify_profile_evidence", "profile_import_batches"]);
 
-// Hash the actual collection, choices, and projected play rows held by each dated reading.
-// The query orders plays by timestamp and ID, so all saved cutoffs share one pass through the history.
-function historyDigestsThrough(cutoffs, rows, profileEvidence, tasteEvents) {
-  const dates = [...new Set(cutoffs.filter(Boolean))].sort();
-  const digests = {};
-  if (!dates.length) return digests;
-  const digest = createHash("sha256");
-  for (const group of [profileEvidence, tasteEvents]) {
-    for (const row of group) digest.update(JSON.stringify(row)).update("\n");
-    digest.update("\0");
+// The most plays kept in memory between reads. A longer history is read again for each change.
+const KEPT_PLAYS_LIMIT = 500_000;
+// More new plays than this are read together with the rest again.
+const ADDED_PLAYS_LIMIT = 1_000;
+const HASH_CHUNK = 1 << 20;
+const HASHED_PLAYS = 2_000;
+
+// Where a play belongs in the order the projection reads plays in: by time, then ID.
+function playPosition(rows, occurredAt, id) {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const { event } = rows[middle];
+    if (event.occurred_at < occurredAt || (event.occurred_at === occurredAt && event.listening_event_id < id)) low = middle + 1;
+    else high = middle;
   }
-  let index = 0;
-  for (const through of dates) {
-    while (index < rows.length && rows[index].event.occurred_at <= through) {
-      digest.update(JSON.stringify(rows[index++])).update("\n");
-    }
-    digests[through] = digest.copy().digest("hex");
-  }
-  return digests;
+  return low;
 }
 
 export function resolveListeningHistoryPath(environment = process.env) {
@@ -184,7 +186,9 @@ const schema = `
   ) STRICT;
 
   -- A Last.fm scrobble that repeats a play another service recorded stays stored,
-  -- linked to that play, and is left out of every count.
+  -- linked to that play, and is left out of every count. So does a Music app play that
+  -- another open window also kept, linked to the one that heard more of the song, and a
+  -- Spotify Account Data play that Extended History also holds under another spelling.
   CREATE TABLE IF NOT EXISTS listening_event_mirrors (
     mirror_event_id TEXT PRIMARY KEY NOT NULL,
     original_event_id TEXT NOT NULL UNIQUE,
@@ -755,12 +759,24 @@ function insertBundleRecords(bundle, statements) {
 }
 
 const MUSIC_APP_PLAY = "apple_music.music_app_play";
+// Two reads of one listening share more than this, or half of a shorter one. A song on repeat
+// ends and starts again within about two seconds.
+const SAME_LISTENING_MS = 5_000;
+// Rooms that heard a song to its end can place that end this far apart.
+const SONG_END_MS = 15_000;
+// The most of a play that no counted play heard before it is counted too. As COUNTED_PLAY_MS,
+// the shortest listening that is a play.
+const UNHEARD_MS = 30_000;
+// A play that runs across a restart its room missed lasts at least 10 s longer than the music it heard.
+const UNBROKEN_MS = 5_000;
+const SPOTIFY_ACCOUNT_PLAY = "spotify.account_data.play_history";
+const SPOTIFY_EXTENDED_PLAY = "spotify.extended_history.play";
 
 // Where stored plays came from, in words the agent can repeat. Others keep their kind.
 const COVERAGE_SOURCE_LABELS = {
   "spotify.play_history": "Spotify recent plays, read while Moondog runs",
-  "spotify.extended_history.play": "Spotify Extended Streaming History file",
-  "spotify.account_data.play_history": "Spotify Account Data file",
+  [SPOTIFY_EXTENDED_PLAY]: "Spotify Extended Streaming History file",
+  [SPOTIFY_ACCOUNT_PLAY]: "Spotify Account Data file",
   "listenbrainz.listen": "ListenBrainz export file",
   [MUSIC_APP_PLAY]: "Music app plays on this Mac, kept while Moondog runs",
 };
@@ -774,6 +790,115 @@ const DAY_MS = 86_400_000;
 function localDate(date) {
   const pad = (value) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+const isMusicAppPlay = (event) => event.provenance?.source_kind === "tool" &&
+  event.provenance.external_ref?.system === "apple_music" && event.provenance.external_ref.entity_type === MUSIC_APP_PLAY;
+
+function musicAppListening(event) {
+  const endMs = Date.parse(event.occurred_at);
+  const playedMs = Number.isSafeInteger(event.played_ms) ? event.played_ms : 0;
+  const observedMs = Date.parse(event.extensions?.["apple_music.first_observed_at"] ?? "");
+  return { id: event.listening_event_id, endMs, playedMs, startMs: Math.min(endMs - playedMs, Number.isFinite(observedMs) ? observedMs : Infinity),
+    completed: event.extensions?.["apple_music.completed"] === true, observed: Number.isFinite(observedMs) };
+}
+
+// Whether one room heard a listening without a break, and the other play is part of it.
+const holdsListening = (whole, part) => whole.observed && whole.endMs - whole.startMs - whole.playedMs < UNBROKEN_MS &&
+  whole.playedMs >= part.playedMs && part.startMs >= whole.startMs - SAME_LISTENING_MS && part.endMs <= whole.endMs + SONG_END_MS;
+
+function sameMusicAppListening(left, right) {
+  const shared = Math.min(left.endMs, right.endMs) - Math.max(left.startMs, right.startMs);
+  const shorter = Math.min(left.endMs - left.startMs, right.endMs - right.startMs);
+  if (shared <= Math.min(SAME_LISTENING_MS, shorter / 2)) return false;
+  // A song heard to its end was over. What a room heard well after that is another play.
+  const [first, last] = left.endMs <= right.endMs ? [left, right] : [right, left];
+  return !(first.completed && last.endMs - first.endMs > SONG_END_MS);
+}
+
+const mirrorOf = (database) => database.prepare("SELECT mirror_event_id AS id FROM listening_event_mirrors WHERE original_event_id = ?");
+
+// Whether the others together heard all of a play but moments too short to be a play.
+function heardByOthers(play, others) {
+  let heardTo = play.startMs;
+  for (const other of [...others].sort((left, right) => left.startMs - right.startMs)) {
+    if (other.startMs - heardTo >= UNHEARD_MS) return false;
+    heardTo = Math.max(heardTo, other.endMs);
+  }
+  return play.endMs - heardTo < UNHEARD_MS;
+}
+
+/**
+ * The terminal and the app each keep the Music app's plays while they are open, so one listening
+ * can arrive from both, cut short by one that opened or closed during the song. The play that
+ * heard the most counts, and each other is linked as its mirror. An event has at most one mirror,
+ * so a further one is linked to the last in that line. A play heard without a break takes in every
+ * part of it, such as two from an app reopened mid-song. A room that missed a restart keeps one play
+ * across two listenings: it never joins those two, and when in doubt both count. Called inside the
+ * write that stored them.
+ */
+function linkMusicAppMirrors(database, subjectId, events, createdAt) {
+  const counted = database.prepare(`SELECT record_json FROM listening_events e
+    WHERE e.subject_id = ? AND e.track_ref_id = ? AND e.occurred_at > ? AND e.listening_event_id <> ?
+      AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id)
+    ORDER BY e.occurred_at, e.listening_event_id`);
+  const next = database.prepare(`SELECT m.mirror_event_id AS id, e.record_json FROM listening_event_mirrors m
+    JOIN listening_events e ON e.listening_event_id = m.mirror_event_id WHERE m.original_event_id = ?`);
+  // Plays stored in the same write wait for their own turn.
+  const waiting = new Set(events.map((event) => event.listening_event_id));
+  const heardSince = (event, startMs) => counted.all(subjectId, event.track_ref_id, new Date(startMs).toISOString(), event.listening_event_id)
+    .map((row) => JSON.parse(row.record_json)).filter((other) => isMusicAppPlay(other) && !waiting.has(other.listening_event_id)).map(musicAppListening);
+  const link = database.prepare("INSERT INTO listening_event_mirrors (mirror_event_id, original_event_id, created_at) VALUES (?, ?, ?)");
+  const unlink = database.prepare("DELETE FROM listening_event_mirrors WHERE mirror_event_id = ?");
+  // A counted play, the Music app plays linked to it, and the last event in that line.
+  const lineOf = (kept) => {
+    const line = { kept, plays: [kept], last: kept.id };
+    for (let row = next.get(line.last); row; row = next.get(line.last)) {
+      const event = JSON.parse(row.record_json);
+      if (isMusicAppPlay(event)) line.plays.push(musicAppListening(event));
+      line.last = row.id;
+    }
+    return line;
+  };
+  let linked = 0;
+  for (const event of events) {
+    waiting.delete(event.listening_event_id);
+    const added = musicAppListening(event);
+    const others = heardSince(event, added.startMs);
+    const matched = others.filter((other) => sameMusicAppListening(added, other)).map(lineOf);
+    const whole = matched.find((line) => holdsListening(line.kept, added));
+    if (whole) {
+      linked += link.run(added.id, whole.last, createdAt).changes;
+      continue;
+    }
+    const parts = matched.filter((line) => holdsListening(added, line.kept));
+    let last = added.id;
+    for (const part of parts) {
+      linked += link.run(part.kept.id, last, createdAt).changes;
+      last = part.last;
+    }
+    const lines = matched.filter((line) => !parts.includes(line));
+    if (!lines.length) continue;
+    const joined = lines.find((line) => line.plays.every((play) => sameMusicAppListening(added, play)));
+    if (lines.length > 1) {
+      // It spans plays that are counted apart, so it is a mirror unless it heard a play they did not.
+      if (joined && heardByOthers(added, others)) linked += link.run(added.id, joined.last, createdAt).changes;
+    } else if (joined) {
+      const [mirror, original] = joined.kept.playedMs >= added.playedMs ? [added.id, joined.last] : [joined.kept.id, last];
+      linked += link.run(mirror, original, createdAt).changes;
+    } else {
+      // The counted play spans this one and an earlier one, which counts again in its place.
+      const [{ kept, plays, last: end }] = lines;
+      const earlier = plays.filter((play) => !sameMusicAppListening(added, play))
+        .reduce((longest, play) => play.playedMs > longest.playedMs ? play : longest);
+      const rest = heardSince(event, kept.startMs).filter((play) => play.id !== kept.id);
+      if (!heardByOthers(kept, [added, earlier, ...rest])) continue;
+      // The line turns round to start at the earlier play. Linked before unlinking, so a kept read sees the change.
+      link.run(kept.id, end, createdAt);
+      unlink.run(earlier.id);
+    }
+  }
+  return linked;
 }
 
 const foldLabel = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase("und")
@@ -793,7 +918,8 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
   if (!scrobbled) return 0;
   const rows = database.prepare(
     `SELECT e.listening_event_id AS id, e.occurred_at AS at,
-      e.record_json AS event_json, t.record_json AS track_json
+      e.record_json AS event_json, t.record_json AS track_json,
+      (SELECT mirror_event_id FROM listening_event_mirrors m WHERE m.original_event_id = e.listening_event_id) AS mirror_id
     FROM listening_events e
     JOIN track_refs t
       ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
@@ -805,13 +931,25 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
       AND NOT EXISTS (
         SELECT 1 FROM listening_event_mirrors m
         WHERE m.mirror_event_id = e.listening_event_id
-          OR m.original_event_id = e.listening_event_id
       )`,
   ).all(
     subjectId,
     new Date(Date.parse(earliest) - DAY_MS).toISOString(),
     new Date(Date.parse(latest) + DAY_MS).toISOString(),
   );
+  const mirror = mirrorOf(database);
+  const stored = database.prepare("SELECT record_json FROM listening_events WHERE listening_event_id = ?");
+  // A play that already has its scrobble is done. One that another window or Spotify's Account Data also
+  // kept takes its scrobble at the end of that line.
+  const openEnd = (id, mirrorId) => {
+    let last = id;
+    for (let next = mirrorId; next; next = mirror.get(last)?.id) {
+      const event = JSON.parse(stored.get(next).record_json);
+      if (!isMusicAppPlay(event) && event.provenance?.external_ref?.entity_type !== SPOTIFY_ACCOUNT_PLAY) return null;
+      last = next;
+    }
+    return last;
+  };
   const scrobbles = new Map();
   const plays = [];
   for (const row of rows) {
@@ -829,8 +967,10 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
       scrobbles.get(key).push({ id: row.id, start: at });
       continue;
     }
-    const musicApp = event.provenance?.source_kind === "tool" && system === "apple_music" && source.entity_type === MUSIC_APP_PLAY;
+    const musicApp = isMusicAppPlay(event);
     if (musicAppOnly && !musicApp) continue;
+    const id = openEnd(row.id, row.mirror_id);
+    if (!id) continue;
     let start = at;
     if (musicApp || system.startsWith("spotify")) {
       // The Music app watcher records the end and how long it actually heard the song.
@@ -840,7 +980,7 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
       if (!Number.isSafeInteger(duration) || duration < 0) continue;
       start -= duration;
     }
-    plays.push({ id: row.id, key, start });
+    plays.push({ id, key, start });
   }
   const pairs = [];
   for (const list of scrobbles.values()) list.sort((left, right) => left.start - right.start);
@@ -878,35 +1018,102 @@ function reconcileScrobbleMirrors(database, subjectId, earliest, latest, created
   return linked;
 }
 
-function repairEarlierMusicAppMirrors(database, maxPairs = Infinity) {
-  const key = "music_app_scrobble_starts";
+// Spotify's two exports spell some songs and artists differently: accents, punctuation, and words in brackets or after a dash.
+const foldSpotifyLabel = (value) => foldLabel(String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").normalize("NFC"));
+
+/**
+ * Spotify Account Data and Extended History hold the same plays. An import pairs the ones spelled
+ * alike exactly (reconciliation candidates). Here, one left over in each is one play when both were
+ * heard for the same time to the millisecond, the Extended one ended within the Account Data one's
+ * minute, their title or artist agrees, and neither has another possible partner. The Account Data
+ * play is linked as the mirror. Everything else stays as it is.
+ */
+function reconcileSpotifyExportMirrors(database, subjectId, earliest, latest, createdAt) {
+  if (!subjectId || !earliest || !latest) return 0;
+  const imported = database.prepare("SELECT 1 FROM import_batches WHERE subject_id = ? AND source_key = ? LIMIT 1");
+  if (![SPOTIFY_ACCOUNT_DATA_HISTORY_SOURCE, SPOTIFY_EXTENDED_HISTORY_SOURCE].every((source) => imported.get(subjectId, source))) return 0;
+  // Account Data keeps the minute a play ended in, and Extended History the second.
+  const minuteOf = (time) => Math.floor(Date.parse(time) / 60_000) * 60_000;
+  const unpaired = database.prepare(`SELECT e.listening_event_id AS id, e.occurred_at AS at, e.track_ref_id, e.track_ref_revision,
+      json_extract(e.record_json, '$.provenance.external_ref.entity_type') AS kind, json_extract(e.record_json, '$.played_ms') AS played_ms
+    FROM listening_events e
+    WHERE e.subject_id = ? AND e.occurred_at >= ? AND e.occurred_at < ?
+      AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions s WHERE s.superseded_event_id = e.listening_event_id)
+      AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions s WHERE s.superseding_event_id = e.listening_event_id)
+      AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id)
+      AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.original_event_id = e.listening_event_id)
+      AND json_extract(e.record_json, '$.provenance.external_ref.entity_type') IN ('${SPOTIFY_ACCOUNT_PLAY}', '${SPOTIFY_EXTENDED_PLAY}')
+      AND json_extract(e.record_json, '$.played_ms') > 0`);
+  const moments = new Map();
+  for (const row of unpaired.iterate(subjectId, new Date(minuteOf(earliest)).toISOString(), new Date(minuteOf(latest) + 60_000).toISOString())) {
+    const key = `${minuteOf(row.at)}:${row.played_ms}`;
+    if (!moments.has(key)) moments.set(key, { account: [], extended: [] });
+    moments.get(key)[row.kind === SPOTIFY_ACCOUNT_PLAY ? "account" : "extended"].push(row);
+  }
+  const readTrack = database.prepare("SELECT record_json FROM track_refs WHERE track_ref_id = ? AND revision = ?");
+  const labels = new Map();
+  const labelsOf = (row) => {
+    const key = `${row.track_ref_id}\0${row.track_ref_revision}`;
+    if (!labels.has(key)) {
+      const track = JSON.parse(readTrack.get(row.track_ref_id, row.track_ref_revision).record_json);
+      labels.set(key, [foldSpotifyLabel(track.title), foldSpotifyLabel(track.artist_credits?.[0]?.name)]);
+    }
+    return labels.get(key);
+  };
+  const same = (left, right) => {
+    const other = labelsOf(right);
+    return labelsOf(left).some((label, index) => label && label === other[index]);
+  };
+  const link = database.prepare("INSERT INTO listening_event_mirrors (mirror_event_id, original_event_id, created_at) VALUES (?, ?, ?)");
+  let linked = 0;
+  for (const { account, extended } of moments.values()) {
+    for (const play of account) {
+      const partners = extended.filter((other) => same(play, other));
+      if (partners.length !== 1 || account.filter((other) => same(other, partners[0])).length !== 1) continue;
+      linked += link.run(play.id, partners[0].id, createdAt).changes;
+    }
+  }
+  return linked;
+}
+
+// Runs a correction to what earlier versions stored, once for each history.
+function repairOnce(database, key, work) {
   if (database.prepare("SELECT 1 FROM listening_history_repairs WHERE repair_key = ?").get(key)) return;
   database.exec("BEGIN IMMEDIATE");
   try {
-    if (database.prepare("INSERT OR IGNORE INTO listening_history_repairs (repair_key) VALUES (?)").run(key).changes) {
-      const watched = `json_extract(record_json, '$.provenance.source_kind') = 'tool'
-        AND json_extract(record_json, '$.provenance.external_ref.system') = 'apple_music'
-        AND json_extract(record_json, '$.provenance.external_ref.entity_type') = '${MUSIC_APP_PLAY}'`;
-      const windows = database.prepare(`SELECT MIN(occurred_at) AS earliest, MAX(occurred_at) AS latest
-        FROM listening_events WHERE subject_id = ? AND ${watched} GROUP BY substr(occurred_at, 1, 7) ORDER BY earliest`);
-      const unlink = database.prepare(`DELETE FROM listening_event_mirrors WHERE original_event_id IN
-        (SELECT listening_event_id FROM listening_events WHERE subject_id = ? AND ${watched})`);
-      const now = new Date().toISOString();
-      for (const { subject_id } of database.prepare("SELECT DISTINCT subject_id FROM import_batches WHERE source_key = ?").all(SCROBBLE_SOURCE_KEY)) {
-        const months = windows.all(subject_id);
-        if (!months.length) continue;
-        // The old comparison could link the next scrobble to the previous play of the same song.
-        unlink.run(subject_id);
-        for (const { earliest, latest } of months) {
-          reconcileScrobbleMirrors(database, subject_id, earliest, latest, now, { musicAppOnly: true, maxPairs });
-        }
-      }
-    }
+    if (database.prepare("INSERT OR IGNORE INTO listening_history_repairs (repair_key) VALUES (?)").run(key).changes) work(new Date().toISOString());
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
   }
+}
+
+function repairEarlierMirrors(database, maxPairs = Infinity) {
+  repairOnce(database, "music_app_scrobble_starts", (now) => {
+    const watched = `json_extract(record_json, '$.provenance.source_kind') = 'tool'
+      AND json_extract(record_json, '$.provenance.external_ref.system') = 'apple_music'
+      AND json_extract(record_json, '$.provenance.external_ref.entity_type') = '${MUSIC_APP_PLAY}'`;
+    const windows = database.prepare(`SELECT MIN(occurred_at) AS earliest, MAX(occurred_at) AS latest
+      FROM listening_events WHERE subject_id = ? AND ${watched} GROUP BY substr(occurred_at, 1, 7) ORDER BY earliest`);
+    const unlink = database.prepare(`DELETE FROM listening_event_mirrors WHERE original_event_id IN
+      (SELECT listening_event_id FROM listening_events WHERE subject_id = ? AND ${watched})`);
+    for (const { subject_id } of database.prepare("SELECT DISTINCT subject_id FROM import_batches WHERE source_key = ?").all(SCROBBLE_SOURCE_KEY)) {
+      const months = windows.all(subject_id);
+      if (!months.length) continue;
+      // The old comparison could link the next scrobble to the previous play of the same song.
+      unlink.run(subject_id);
+      for (const { earliest, latest } of months) {
+        reconcileScrobbleMirrors(database, subject_id, earliest, latest, now, { musicAppOnly: true, maxPairs });
+      }
+    }
+  });
+  repairOnce(database, "spotify_export_spellings", (now) => {
+    for (const { subject_id, earliest, latest } of database.prepare(`SELECT subject_id, MIN(earliest_occurred_at) AS earliest,
+      MAX(latest_occurred_at) AS latest FROM import_batches WHERE source_key = ? GROUP BY subject_id`).all(SPOTIFY_ACCOUNT_DATA_HISTORY_SOURCE)) {
+      reconcileSpotifyExportMirrors(database, subject_id, earliest, latest, now);
+    }
+  });
 }
 
 const isListenBrainzEvent = `json_extract(e.record_json, '$.provenance.external_ref.system') = 'listenbrainz'
@@ -1076,9 +1283,13 @@ export class ListeningHistoryStore {
   #snapshot = null;
   #projection = null;
   #coverageSources = null;
+  #coverageCounts = null;
   #evidence = null;
   #ledgerChanges = 0;
   #listeningDays = null;
+  #plays = null;
+  #storedPlays = null;
+  #marked = null;
 
   constructor(database, { maxMirrorPairs = Infinity } = {}) {
     this.#database = database;
@@ -1108,7 +1319,7 @@ export class ListeningHistoryStore {
       throw new TypeError("A valid listening profile subject ID is required");
     }
     const normalized = subjectId.toLowerCase();
-    const effectiveListeningEvents = this.#database
+    const effectiveListeningEvents = this.#plays?.subjectId === normalized ? this.#effectivePlays(normalized).rows.length : this.#database
       .prepare(
         `SELECT COUNT(*) AS count FROM listening_events e
         WHERE e.subject_id = ?
@@ -1511,10 +1722,15 @@ export class ListeningHistoryStore {
     if (bundle.windowFull && subjectId !== undefined && !overlaps) {
       recordCoverageGap(this.#database, { subjectId, sourceKey: bundle.sourceKey, before: times[0], detectedAt: bundle.capturedAt });
     }
+    // A play listed twice in one write is stored, and linked, once.
+    const musicAppPlays = [...new Map(bundle.listeningEvents.filter((record) => isMusicAppPlay(record) && !statements.hasEvent.get(record.deduplication_key))
+      .map((record) => [record.deduplication_key, record])).values()];
     const { insertedTracks, insertedEvents } = insertBundleRecords(bundle, statements);
+    const repeatedPlays = linkMusicAppMirrors(this.#database, subjectId, musicAppPlays, bundle.capturedAt);
     // A read that finds nothing new still moves the source's checked time.
     statements.touchCursor.run(bundle.capturedAt, bundle.sourceKey);
-    const mirroredEvents = reconcileScrobbleMirrors(this.#database, subjectId, times[0], times.at(-1), bundle.capturedAt, { maxPairs: this.#maxMirrorPairs });
+    const mirroredEvents = repeatedPlays +
+      reconcileScrobbleMirrors(this.#database, subjectId, times[0], times.at(-1), bundle.capturedAt, { maxPairs: this.#maxMirrorPairs });
 
     return {
       state: "ready",
@@ -1569,6 +1785,7 @@ export class ListeningHistoryStore {
         superseded_event_id, superseding_event_id, import_batch_id, created_at
       ) VALUES (?, ?, ?, ?)`,
     );
+    const releaseMirror = this.#database.prepare("DELETE FROM listening_event_mirrors WHERE mirror_event_id = ?");
     const selectCandidateBySuperseded = this.#database.prepare(
       `SELECT superseding_event_id FROM listening_event_reconciliation_candidates
       WHERE superseded_event_id = ?`,
@@ -1757,12 +1974,15 @@ export class ListeningHistoryStore {
         );
       }
       if (!existingSuperseding && !existingSuperseded) {
-        supersededEvents += insertSupersession.run(
+        // An exact match replaces a looser one. That play was already left out of the count, so it is not counted out twice.
+        const alreadyMirrored = releaseMirror.run(supersededEventId).changes > 0;
+        const { changes } = insertSupersession.run(
           supersededEventId,
           supersedingEventId,
           candidate.import_batch_id,
           batch.importedAt,
-        ).changes;
+        );
+        if (!alreadyMirrored) supersededEvents += changes;
       }
     }
     if (bundle.profileImport) {
@@ -1816,7 +2036,9 @@ export class ListeningHistoryStore {
       supersededEvents += supersedeEarlierListenBrainzCopies(this.#database, bundle, importedAt);
       upgradedListens = upgradeListenBrainzRecordings(this.#database, batch.subjectId, bundle);
     }
-    const mirroredEvents = reconcileScrobbleMirrors(
+    const spellingMirrors = [SPOTIFY_ACCOUNT_DATA_HISTORY_SOURCE, SPOTIFY_EXTENDED_HISTORY_SOURCE].includes(bundle.sourceKey)
+      ? reconcileSpotifyExportMirrors(this.#database, batch.subjectId, batch.earliestOccurredAt, batch.latestOccurredAt, batch.importedAt) : 0;
+    const mirroredEvents = spellingMirrors + reconcileScrobbleMirrors(
       this.#database, batch.subjectId, batch.earliestOccurredAt, batch.latestOccurredAt, batch.importedAt,
       { maxPairs: this.#maxMirrorPairs },
     );
@@ -1861,7 +2083,7 @@ export class ListeningHistoryStore {
           }
         : {}),
       profile_effects:
-        insertedEvents > 0 || supersededEvents > 0 || insertedProfileEvidence > 0 || upgradedListens > 0
+        insertedEvents > 0 || supersededEvents > 0 || mirroredEvents > 0 || insertedProfileEvidence > 0 || upgradedListens > 0
           ? "updated"
           : "unchanged",
     };
@@ -1996,15 +2218,96 @@ export class ListeningHistoryStore {
       .map((row) => JSON.parse(row.record_json));
   }
 
-  #profileProjection({ subjectId, maxItems, readingThrough }) {
-    if (this.#closed) throw new Error("Listening history store is closed");
-    if (!isUuid(subjectId)) {
-      throw new TypeError("A valid listening profile subject ID is required");
+  // What the plays held when they were last read. Plays are added a row at a time; everything that
+  // changes stored ones, such as an import, also leaves a row in one of the other tables. Asked
+  // inside #readTogether, so the mark and the rows read with it are of one moment.
+  #playsMark() {
+    const version = this.profileDataVersion();
+    if (this.#marked?.version === version) return this.#marked;
+    const mark = (table) => this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(rowid) AS last FROM ${table}`).get();
+    this.#marked = { version, events: mark("listening_events"), mirrors: mark("listening_event_mirrors"),
+      rewrites: JSON.stringify([
+        ...["listening_event_supersessions", "listening_history_repairs", "listening_import_receipts"].map(mark),
+        this.#database.prepare("SELECT * FROM import_batches ORDER BY rowid").all(),
+      ]) };
+    return this.#marked;
+  }
+
+  // Whether plays and mirrors were only added since `before`.
+  #playsOnlyAdded(before, now) {
+    return before.rewrites === now.rewrites && [["listening_events", "events"], ["listening_event_mirrors", "mirrors"]].every(([table, key]) =>
+      now[key].rows - before[key].rows === (now[key].last === before[key].last ? 0
+        : this.#database.prepare(`SELECT COUNT(*) AS added FROM ${table} WHERE rowid > ?`).get(before[key].last ?? 0).added));
+  }
+
+  // One view of the tables, while another window may be writing.
+  #readTogether(work) {
+    this.#database.exec("BEGIN");
+    try {
+      return work();
+    } finally {
+      this.#database.exec("COMMIT");
     }
-    if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 50) {
-      throw new TypeError("Listening profile limit is invalid");
+  }
+
+  /**
+   * The subject's effective plays, in time order, as the projection reads them. They are kept
+   * between reads, so a song that just ended adds its row instead of reading a whole history again.
+   */
+  #effectivePlays(subjectId) {
+    return this.#readTogether(() => {
+      const mark = this.#playsMark();
+      const kept = this.#plays?.subjectId === subjectId ? this.#plays : null;
+      this.#plays = null;
+      const plays = kept && this.#addPlays(kept, mark) ? kept : this.#readPlays(subjectId);
+      plays.mark = mark;
+      if (plays.rows.length <= KEPT_PLAYS_LIMIT) this.#plays = plays;
+      return plays;
+    });
+  }
+
+  #playRow(plays, row) {
+    const linkedTrack = plays.exactTrackLinks.get(row.track_ref_id);
+    const key = `${row.track_ref_id}\0${row.track_ref_revision}`;
+    let track = linkedTrack ?? plays.tracks.get(key);
+    if (!track) {
+      track = JSON.parse(plays.readTrack.get(row.track_ref_id, row.track_ref_revision).record_json);
+      plays.tracks.set(key, track);
     }
-    const normalizedSubjectId = subjectId.toLowerCase();
+    return {
+      event: projectedPlay(JSON.parse(row.event_json), plays.shared),
+      track,
+      ...(linkedTrack
+        ? { cross_format_source_track_ref_id: row.track_ref_id }
+        : {}),
+      ...(!linkedTrack && plays.ambiguousTrackSources.has(row.track_ref_id)
+        ? { cross_format_ambiguous_track_ref_id: row.track_ref_id }
+        : {}),
+    };
+  }
+
+  #addPlays(plays, mark) {
+    if (!this.#playsOnlyAdded(plays.mark, mark) || mark.events.rows - plays.mark.events.rows > ADDED_PLAYS_LIMIT ||
+      mark.mirrors.rows - plays.mark.mirrors.rows > ADDED_PLAYS_LIMIT) return false;
+    const changed = (index) => { plays.changedFrom = Math.min(plays.changedFrom, index); };
+    for (const row of this.#database.prepare(`SELECT e.listening_event_id AS id, e.occurred_at, e.track_ref_id, e.track_ref_revision,
+      e.record_json AS event_json FROM listening_events e WHERE e.rowid > ? AND +e.subject_id = ?`).all(plays.mark.events.last ?? 0, plays.subjectId)) {
+      const index = playPosition(plays.rows, row.occurred_at, row.id);
+      plays.rows.splice(index, 0, this.#playRow(plays, row));
+      changed(index);
+    }
+    for (const row of this.#database.prepare(`SELECT e.listening_event_id AS id, e.occurred_at FROM listening_event_mirrors m
+      JOIN listening_events e ON e.listening_event_id = m.mirror_event_id
+      WHERE m.rowid > ? AND +e.subject_id = ?`).all(plays.mark.mirrors.last ?? 0, plays.subjectId)) {
+      const index = playPosition(plays.rows, row.occurred_at, row.id);
+      if (plays.rows[index]?.event.listening_event_id !== row.id) continue;
+      plays.rows.splice(index, 1);
+      changed(index);
+    }
+    return true;
+  }
+
+  #readPlays(subjectId) {
     const linkCandidates = this.#database
       .prepare(
         `SELECT
@@ -2031,7 +2334,7 @@ export class ListeningHistoryStore {
           superseding.track_ref_id,
           superseding.track_ref_revision`,
       )
-      .all(normalizedSubjectId, normalizedSubjectId);
+      .all(subjectId, subjectId);
     const groupedLinks = new Map();
     for (const row of linkCandidates) {
       const sourceTrack = JSON.parse(row.source_track_json);
@@ -2073,16 +2376,15 @@ export class ListeningHistoryStore {
       if (!target.resolved) continue;
       exactTrackLinks.set(sourceTrackRefId, target.track);
     }
-    const eventRows = this.#database
+    const plays = { subjectId, exactTrackLinks, ambiguousTrackSources, tracks: new Map(), shared: new Map(), changedFrom: Infinity, hashed: null,
+      readTrack: this.#database.prepare("SELECT record_json FROM track_refs WHERE track_ref_id = ? AND revision = ?") };
+    const stored = this.#database
       .prepare(
         `SELECT
           e.track_ref_id,
-          e.record_json AS event_json,
-          t.record_json AS track_json
+          e.track_ref_revision,
+          e.record_json AS event_json
         FROM listening_events e
-        JOIN track_refs t
-          ON t.track_ref_id = e.track_ref_id
-          AND t.revision = e.track_ref_revision
         WHERE e.subject_id = ?
           AND NOT EXISTS (
             SELECT 1 FROM listening_event_supersessions s
@@ -2094,28 +2396,20 @@ export class ListeningHistoryStore {
           )
         ORDER BY e.occurred_at, e.listening_event_id`,
       )
-      .all(normalizedSubjectId)
-      .map((row) => {
-        const originalTrack = JSON.parse(row.track_json);
-        const linkedTrack = exactTrackLinks.get(row.track_ref_id);
-        return {
-          event: JSON.parse(row.event_json),
-          track: linkedTrack ?? originalTrack,
-          ...(linkedTrack
-            ? { cross_format_source_track_ref_id: row.track_ref_id }
-            : {}),
-          ...(!linkedTrack && ambiguousTrackSources.has(row.track_ref_id)
-            ? { cross_format_ambiguous_track_ref_id: row.track_ref_id }
-            : {}),
-        };
-      });
+      .all(subjectId);
+    plays.rows = stored.map((row) => this.#playRow(plays, row));
+    return plays;
+  }
+
+  #profileProjection({ subjectId, readingThrough }) {
+    const plays = this.#effectivePlays(subjectId);
     const profileEvidence = this.#database
       .prepare(
         `SELECT record_json FROM spotify_profile_evidence
         WHERE subject_id = ?
         ORDER BY observed_at, profile_evidence_id`,
       )
-      .all(normalizedSubjectId)
+      .all(subjectId)
       .map((row) => JSON.parse(row.record_json));
     const tasteEvents = this.#database
       .prepare(
@@ -2123,23 +2417,67 @@ export class ListeningHistoryStore {
         WHERE subject_id = ?
         ORDER BY recorded_at, taste_event_id`,
       )
-      .all(normalizedSubjectId)
+      .all(subjectId)
       .map((row) => JSON.parse(row.record_json));
-    const { rows, adopted } = markMoondogStartedPlays(eventRows, this.#suggestionsForMatching());
-    const projected = projectListeningProfile({
-      subjectId: normalizedSubjectId,
+    const { rows, adopted } = markMoondogStartedPlays(plays.rows, this.#suggestionsForMatching());
+    const projected = analyzeListeningProfile({
+      subjectId,
       eventRows: rows,
       profileEvidence,
       tasteEvents,
-      maxItems,
       adoptedSuggestionIds: adopted,
     });
+    const { summary } = projected.view(1);
     return {
-      ...projected, adoptedSuggestionIds: adopted,
-      ...(readingThrough !== undefined ? { historyDigests: historyDigestsThrough(
-        [readingThrough, projected.summary.coverage.latest_played_at], rows, profileEvidence, tasteEvents,
-      ) } : {}),
+      ...projected, summary, adoptedSuggestionIds: adopted,
+      historyDigests: this.#historyDigests(plays, rows, [readingThrough, summary.coverage.latest_played_at], profileEvidence, tasteEvents),
     };
+  }
+
+  // Hash the actual collection, choices, and projected play rows held by each dated reading.
+  // Plays are ordered by timestamp and ID, so all saved cutoffs share one pass through the history,
+  // and plays that only came later continue the last pass. Saved readings hold these digests, so
+  // each row is hashed as { event, track, ... } with the stored records written out in full.
+  #historyDigests(plays, rows, cutoffs, profileEvidence, tasteEvents) {
+    const dates = [...new Set(cutoffs.filter(Boolean))].sort();
+    if (!dates.length) return {};
+    let digest = createHash("sha256");
+    for (const group of [profileEvidence, tasteEvents]) {
+      for (const row of group) digest.update(JSON.stringify(row)).update("\n");
+      digest.update("\0");
+    }
+    const evidence = digest.copy().digest("hex");
+    const startedBefore = (count) => JSON.stringify(rows === plays.rows ? [] : rows.slice(0, count)
+      .flatMap((row, index) => row.moondog_suggestion_id ? [[index, row.moondog_suggestion_id]] : []));
+    const last = plays.hashed;
+    const continues = last !== null && last.evidence === evidence && plays.changedFrom >= last.count &&
+      !(rows[last.count]?.event.occurred_at <= last.through) && last.started === startedBefore(last.count) &&
+      dates.every((date) => date > last.through || last.digests[date]);
+    let index = continues ? last.count : 0;
+    if (continues) digest = last.digest.copy();
+    const readEvent = this.#database.prepare("SELECT record_json FROM listening_events WHERE listening_event_id = ?");
+    const tracks = new Map();
+    const written = ({ event, track, ...extra }) => {
+      if (!tracks.has(track)) tracks.set(track, JSON.stringify(track));
+      const rest = JSON.stringify(extra).slice(1, -1);
+      return `{"event":${readEvent.get(event.listening_event_id).record_json},"track":${tracks.get(track)}${rest && `,${rest}`}}\n`;
+    };
+    const digests = {};
+    for (const through of dates) {
+      if (continues && last.digests[through]) {
+        digests[through] = last.digests[through];
+        continue;
+      }
+      let text = "";
+      while (index < rows.length && rows[index].event.occurred_at <= through) {
+        text += written(rows[index++]);
+        if (text.length > HASH_CHUNK) { digest.update(text); text = ""; }
+      }
+      digests[through] = digest.update(text).copy().digest("hex");
+    }
+    plays.hashed = { evidence, count: index, through: dates.at(-1), started: startedBefore(index), digest, digests };
+    plays.changedFrom = Infinity;
+    return digests;
   }
 
   #suggestionsForMatching() {
@@ -2280,18 +2618,29 @@ export class ListeningHistoryStore {
     });
   }
 
-  // One projection with a single item per list serves the status, the Avoids, the catalog, the
-  // mix and the suggestion history until the listening data changes. Callers copy what they return.
+  // One projection serves the status, the Avoids, the catalog, the mix, the suggestion history and
+  // every size of summary until the listening data changes. Callers copy what they return.
   #sharedProjection(subjectId, readingThrough) {
-    const version = `${subjectId}:${this.listeningDataVersion()}`;
+    if (this.#closed) throw new Error("Listening history store is closed");
+    if (!isUuid(subjectId)) {
+      throw new TypeError("A valid listening profile subject ID is required");
+    }
+    const subject = subjectId.toLowerCase();
+    const version = `${subject}:${this.listeningDataVersion()}`;
     const digests = this.#projection?.value.historyDigests;
     if (this.#projection?.version !== version || (readingThrough && !digests?.[readingThrough])) {
       // Status and the mix may open the current reading's source data before the host asks for it.
       const cutoff = readingThrough ?? this.#database.prepare(`SELECT json_extract(record_json, '$.coverage.coverage.latest_played_at') AS through
-        FROM listener_profile_revisions WHERE subject_id = ? ORDER BY sequence DESC LIMIT 1`).get(subjectId.toLowerCase())?.through ?? null;
-      this.#projection = { version, value: this.#profileProjection({ subjectId, maxItems: 1, readingThrough: cutoff }) };
+        FROM listener_profile_revisions WHERE subject_id = ? ORDER BY sequence DESC LIMIT 1`).get(subject)?.through ?? null;
+      // Let the previous one go first, so a long history is not held twice.
+      this.#projection = null;
+      this.#projection = { version, value: this.#profileProjection({ subjectId: subject, readingThrough: cutoff }) };
     }
     return this.#projection.value;
+  }
+
+  #summary(subjectId, maxItems) {
+    return this.#sharedProjection(subjectId).view(maxItems).summary;
   }
 
   #listeningSnapshot(subjectId) {
@@ -2353,8 +2702,7 @@ export class ListeningHistoryStore {
   }
 
   lyricProfile({ subjectId } = {}) {
-    const value = this.#profileProjection({ subjectId, maxItems: 50 });
-    return structuredClone({ ...value.summary, lyric_exclusions: value.lyricExclusions });
+    return structuredClone({ ...this.#summary(subjectId, 50), lyric_exclusions: this.#sharedProjection(subjectId).lyricExclusions });
   }
 
   activeAvoidances({ subjectId } = {}) {
@@ -2363,8 +2711,7 @@ export class ListeningHistoryStore {
   }
 
   profileSummary({ subjectId, maxItems = 10 } = {}) {
-    return structuredClone((maxItems === 1 ? this.#sharedProjection(subjectId)
-      : this.#profileProjection({ subjectId, maxItems })).summary);
+    return structuredClone(this.#summary(subjectId, maxItems));
   }
 
   profileCatalog({ subjectId, readingThrough } = {}) {
@@ -2440,7 +2787,7 @@ export class ListeningHistoryStore {
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     if (!Number.isSafeInteger(artists) || artists < 0 || artists > 20) throw new TypeError("Artist count is invalid");
     const subject = subjectId.toLowerCase();
-    const version = `${this.listeningDataVersion()}:${subject}:${artists}`;
+    const version = `${this.listeningDataVersion() && this.#evidence.plays}:${subject}:${artists}`;
     if (this.#listeningDays?.version === version) return structuredClone(this.#listeningDays.value);
     const suggestions = this.#suggestionsForMatching();
     const since = suggestions.length ? new Date(Date.parse(suggestions[0].requested_at) - SUGGESTION_WINDOW.beforeMs).toISOString() : null;
@@ -2487,13 +2834,10 @@ export class ListeningHistoryStore {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     const subject = subjectId.toLowerCase();
-    // Reading every play is the slow part, so it is kept until the listening data changes.
+    // Reading every play is the slow part, so its counts are kept, and new plays are added to them.
     const version = `${subject}:${this.listeningDataVersion()}`;
     if (this.#coverageSources?.version !== version) {
-      this.#coverageSources = { version, sources: this.#database.prepare(`SELECT
-        json_extract(record_json, '$.provenance.external_ref.entity_type') AS kind,
-        COUNT(*) AS plays, MIN(occurred_at) AS first_played_at, MAX(occurred_at) AS last_played_at
-        FROM listening_events WHERE subject_id = ? GROUP BY kind ORDER BY first_played_at`).all(subject) };
+      this.#coverageSources = { version, sources: this.#readTogether(() => this.#playsBySource(subject)) };
     }
     const { sources } = this.#coverageSources;
     // A history file imported later can fill a span that a sync missed.
@@ -2512,6 +2856,30 @@ export class ListeningHistoryStore {
       gaps: gaps.slice(-10),
       ...(checked ? { recent_plays_checked_at: checked.updated_at } : {}),
     });
+  }
+
+  // Every stored play by source. A Music app play that another window also kept is one play.
+  #playsBySource(subjectId) {
+    const mark = this.#playsMark();
+    const kept = this.#coverageCounts;
+    const from = kept?.subjectId === subjectId && this.#playsOnlyAdded(kept.mark, mark) ? kept : { sources: new Map(), mark: null };
+    const kind = "json_extract(e.record_json, '$.provenance.external_ref.entity_type')";
+    const sources = new Map(from.sources);
+    for (const row of this.#database.prepare(`SELECT ${kind} AS kind, COUNT(*) AS plays, MIN(e.occurred_at) AS first_played_at,
+      MAX(e.occurred_at) AS last_played_at FROM listening_events e WHERE +e.subject_id = ? AND e.rowid > ? GROUP BY kind`)
+      .all(subjectId, from.mark?.events.last ?? 0)) {
+      const counted = sources.get(row.kind);
+      sources.set(row.kind, !counted ? { ...row } : { kind: row.kind, plays: counted.plays + row.plays,
+        first_played_at: row.first_played_at < counted.first_played_at ? row.first_played_at : counted.first_played_at,
+        last_played_at: row.last_played_at > counted.last_played_at ? row.last_played_at : counted.last_played_at });
+    }
+    const { repeated } = this.#database.prepare(`SELECT COUNT(*) AS repeated FROM listening_event_mirrors m
+      JOIN listening_events e ON e.listening_event_id = m.mirror_event_id
+      WHERE m.rowid > ? AND +e.subject_id = ? AND ${kind} = '${MUSIC_APP_PLAY}'`).get(from.mark?.mirrors.last ?? 0, subjectId);
+    if (repeated) sources.set(MUSIC_APP_PLAY, { ...sources.get(MUSIC_APP_PLAY), plays: sources.get(MUSIC_APP_PLAY).plays - repeated });
+    this.#coverageCounts = { subjectId, mark, sources };
+    return [...sources.values()].sort((left, right) => lexicalCompare(left.first_played_at, right.first_played_at) ||
+      lexicalCompare(left.kind ?? "", right.kind ?? ""));
   }
 
   listenerProfileStorage({ subjectId } = {}) {
@@ -2539,30 +2907,34 @@ export class ListeningHistoryStore {
     const dataVersion = this.#database.prepare("PRAGMA data_version").get().data_version;
     const ownChanges = this.#database.prepare("SELECT total_changes() AS changes").get().changes - this.#ledgerChanges;
     if (this.#evidence?.dataVersion !== dataVersion || this.#evidence.ownChanges !== ownChanges) {
-      this.#evidence = { dataVersion, ownChanges, fingerprint: this.#evidenceFingerprint() };
+      this.#evidence = { dataVersion, ownChanges, ...this.#evidenceFingerprints() };
     }
     return this.#evidence.fingerprint;
   }
 
-  #evidenceFingerprint() {
-    const digest = createHash("sha256");
+  #evidenceFingerprints() {
+    const digests = [createHash("sha256"), createHash("sha256")];
+    const add = (table, row) => {
+      digests[0].update(JSON.stringify(row));
+      if (!EVIDENCE_WITHOUT_PLAYS.has(table)) digests[1].update(JSON.stringify(row));
+    };
     for (const table of APPENDED_EVIDENCE_TABLES) {
-      digest.update(JSON.stringify(this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(rowid) AS last FROM ${table}`).get()));
+      add(table, this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(rowid) AS last FROM ${table}`).get());
     }
     for (const table of UPDATED_EVIDENCE_TABLES) {
-      for (const row of this.#database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).iterate()) digest.update(JSON.stringify(row));
+      for (const row of this.#database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).iterate()) add(table, row);
     }
-    return digest.digest("hex");
+    const [fingerprint, plays] = digests.map((digest) => digest.digest("hex"));
+    return { fingerprint, plays };
   }
 
   profileEvidenceRevision({ subjectId } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
-    const digest = createHash("sha256");
+    const digest = this.#storedPlaysDigest(subjectId.toLowerCase());
     // Build artifacts never feed back into source evidence. Hash locally; raw
     // events, source identifiers and private import metadata do not go to Pi.
     const queries = [
-      "SELECT record_json FROM listening_events WHERE subject_id = ? ORDER BY listening_event_id",
       "SELECT record_json FROM spotify_profile_evidence WHERE subject_id = ? ORDER BY profile_evidence_id",
       "SELECT record_json FROM taste_events WHERE subject_id = ? ORDER BY taste_event_id",
       "SELECT * FROM import_batches WHERE subject_id = ? ORDER BY import_batch_id",
@@ -2590,6 +2962,39 @@ export class ListeningHistoryStore {
     return digest.digest("hex");
   }
 
+  // The first part of the revision: every stored play in ID order. It is most of the work and a new
+  // play's ID can fall anywhere, so points along the way are kept and the hash goes on from the
+  // last one before it. The text hashed is what every saved reading's digest was made from.
+  #storedPlaysDigest(subjectId) {
+    return this.#readTogether(() => {
+      const mark = this.#playsMark();
+      const kept = this.#storedPlays;
+      let points = [];
+      if (kept?.subjectId === subjectId && this.#playsOnlyAdded(kept.mark, mark)) {
+        const { first } = this.#database.prepare("SELECT MIN(listening_event_id) AS first FROM listening_events WHERE rowid > ? AND +subject_id = ?")
+          .get(kept.mark.events.last ?? 0, subjectId);
+        points = first === null ? kept.points : kept.points.filter((point) => point.id < first);
+      }
+      const digest = points.at(-1)?.digest.copy() ??
+        createHash("sha256").update("SELECT record_json FROM listening_events WHERE subject_id = ? ORDER BY listening_event_id").update("\0");
+      // The unary plus has SQLite walk the ID index instead of sorting every record. Its text is what
+      // JSON.stringify({ record_json }) and a zero byte write, joined there to save a call for each row.
+      // Node 22.19 reads a text only up to its first zero byte, so a line break, which JSON never
+      // holds unescaped, stands in for it until here.
+      const next = this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(id) AS id, group_concat(written, '') AS text FROM (
+        SELECT listening_event_id AS id, '{"record_json":' || json_quote(record_json) || '}' || char(10) AS written FROM listening_events
+        WHERE +subject_id = ? AND listening_event_id > ? ORDER BY listening_event_id LIMIT ${HASHED_PLAYS})`);
+      for (;;) {
+        const { rows, id, text } = next.get(subjectId, points.at(-1)?.id ?? "");
+        if (!rows) break;
+        digest.update(text.replaceAll("\n", "\0"));
+        points = [...points, { id, digest: digest.copy() }];
+      }
+      this.#storedPlays = { subjectId, mark, points };
+      return digest;
+    });
+  }
+
   // Resolve a history selection in its original listener scope. Older plans retained its
   // track reference and primary artist, which by itself cannot identify a featured artist.
   historyTrackArtists({ subjectId, trackRefId } = {}) {
@@ -2605,7 +3010,7 @@ export class ListeningHistoryStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 12) {
       throw new TypeError("Listening rediscovery limit is invalid");
     }
-    const summary = this.#profileProjection({ subjectId, maxItems: limit }).summary;
+    const summary = this.#summary(subjectId, limit);
     const candidates = summary.listening_behavior.rediscovery_tracks ?? [];
     const trackStatement = this.#database.prepare(
       `SELECT record_json FROM track_refs
@@ -2692,7 +3097,7 @@ export class ListeningHistoryStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 12) {
       throw new TypeError("Listening historical-return limit is invalid");
     }
-    const summary = this.#profileProjection({ subjectId, maxItems: limit }).summary;
+    const summary = this.#summary(subjectId, limit);
     const candidates =
       summary.listening_behavior.historical_return_tracks ?? [];
     const trackStatement = this.#database.prepare(
@@ -2784,7 +3189,7 @@ export class ListeningHistoryStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 12) {
       throw new TypeError("Listening back-to-back limit is invalid");
     }
-    const summary = this.#profileProjection({ subjectId, maxItems: limit }).summary;
+    const summary = this.#summary(subjectId, limit);
     const candidates = summary.listening_behavior.back_to_back_tracks ?? [];
     const trackStatement = this.#database.prepare(
       `SELECT record_json FROM track_refs
@@ -2870,7 +3275,7 @@ export class ListeningHistoryStore {
     if (!Number.isInteger(limit) || limit < 2 || limit > 12) {
       throw new TypeError("Listening time capsule limit is invalid");
     }
-    const summary = this.#profileProjection({ subjectId, maxItems: limit }).summary;
+    const summary = this.#summary(subjectId, limit);
     const candidates = summary.listening_behavior.time_capsule_tracks ?? [];
     const trackStatement = this.#database.prepare(
       `SELECT record_json FROM track_refs
@@ -2959,8 +3364,9 @@ export class ListeningHistoryStore {
     if (!isUuid(evidenceId)) {
       throw new TypeError("Listening profile evidence ID is invalid");
     }
-    const projected = this.#profileProjection({ subjectId, maxItems: 50 });
-    const value = projected.explanations.get(evidenceId.toLowerCase());
+    const projected = this.#sharedProjection(subjectId);
+    const id = evidenceId.toLowerCase();
+    const value = projected.explanations.get(id) ?? projected.view(50).capsuleExplanations.get(id);
     return value ? structuredClone(value) : null;
   }
 
@@ -3090,7 +3496,7 @@ async function initializeListeningHistoryDatabase(
   ).get();
   database.exec(schema);
   if (!recordsGaps) recordEarlierRecentSyncGaps(database);
-  repairEarlierMusicAppMirrors(database);
+  repairEarlierMirrors(database);
   recordEarlierImportReceipts(database);
   if (currentVersion < LISTENING_HISTORY_SCHEMA_VERSION) {
     database.exec(
@@ -3276,8 +3682,8 @@ async function comparePreparedListening({ bundle, libraryBundle, subjectId, quic
     const priorDays = new Set(listeningDays.all(subjectId).map(row => row.day));
     // A legacy database can still need the same one-shot repair as the normal
     // writer. Apply it only to the snapshot before predicting its receipt.
-    repairEarlierMusicAppMirrors(database, comparisonPairLimit);
-      const store = new ListeningHistoryStore(database, { maxMirrorPairs: comparisonPairLimit });
+    repairEarlierMirrors(database, comparisonPairLimit);
+    const store = new ListeningHistoryStore(database, { maxMirrorPairs: comparisonPairLimit });
     const receipt = quick
       ? store.ingestSpotifyQuick({ recentBundle: bundle, libraryBundle, subjectId })
       : store.ingestImport(bundle);

@@ -71,6 +71,20 @@ const generationStages = { starting: N_("warming up"), reading: N_("reading your
 export const hostLines = (tr) => [tr("Reading the room"), tr("Checking the request line"), tr("Finding the groove"), tr("Working the decks"),
   tr("Planning the segue"), tr("Mic check"), tr("Riding the faders"), tr("Finding the cue")];
 
+// Why Moondog's own model refused a request, by the code the runtime gives.
+const modelRefusals = {
+  moondog_invite_invalid: N_("Moondog doesn't know this invite code. Check it and enter it again."),
+  moondog_invite_revoked: N_("This invite code is no longer active."),
+  moondog_beta_ended: N_("The Moondog model's test period has ended."),
+  moondog_daily_allowance_used: N_("You've used today's Moondog allowance. It starts again at midnight, Beijing time."),
+  moondog_beta_capacity_reached: N_("The Moondog model is at today's limit for all testers. It starts again at midnight, Beijing time."),
+  moondog_rate_limited: N_("Too many requests in a minute. Wait a moment and try again."),
+  moondog_request_too_large: N_("The images in this conversation are too large for Moondog's model. Try a smaller copy, or start a new conversation."),
+};
+
+// Well above what a listener keeps, so /resume shows every conversation.
+const MAX_LISTED_CONVERSATIONS = 5000;
+
 const LAYOUT_NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
 
 /** Full-screen listening room. The conversation scrolls; the header and draft stay put. */
@@ -180,9 +194,11 @@ export function parseTuiArguments(text) {
       }
       started = true;
     } else if (quote) {
-      if (character === quote) quote = null;
+      if (character === quote && (quote === '"' || /^(?:\s|$)/u.test(text.slice(index + 1)))) quote = null;
       else value += character;
-    } else if (character === '"' || character === "'") {
+    } else if (!started && (character === '"' || (character === "'" && /'(?:\s|$)/u.test(text.slice(index + 1))))) {
+      // A quote opens only at the start of an argument, and a single one only when an apostrophe that
+      // ends a word can close it, so the apostrophe in "what's", "'til" or "don't" is text.
       quote = character;
       started = true;
     } else if (/\s/u.test(character)) {
@@ -1340,11 +1356,15 @@ export async function runMoondogTui({
       if (played.completed) detail.push(tr.n(played.completed, "{count} track finished.", "{count} tracks finished."));
       if (played.queued) detail.push(tr.n(played.queued, "{count} track is queued.", "{count} tracks are queued."));
       if (played.not_found && (mix || played.failed_to_play !== undefined)) detail.push(tr.n(played.not_found, "{count} track was unavailable.", "{count} tracks were unavailable."));
+      if (played.unreached && played.state !== "service_unreachable") detail.push(tr.n(played.unreached, "{count} song couldn't be looked up just now.", "{count} songs couldn't be looked up just now."));
       if (played.remaining_count) detail.push(tr.n(played.remaining_count, "{count} later track is outside this queue.", "{count} later tracks are outside this queue."));
       if (played.state !== "playing") {
         const reason = played.state === "empty" ? tr("{name} has nothing in it yet.", { name: nameOf(playlist) })
           : played.state === "pending" ? tr("The player hasn't confirmed a start for {name}.", { name: nameOf(playlist) })
           : played.state === "completed" ? tr("Playback finished.")
+          : played.state === "cancelled" ? tr("Cancelled.")
+          : played.state === "service_unreachable" ? tr("The music service can't be reached right now. Try again in a moment.")
+          : played.chosen ? tr("The song you chose couldn't be found, so nothing is playing.")
           : mix || played.state === "failed" ? tr("No tracks in this batch could play.") : tr("None of its songs could be found.");
         if (mix && played.state === "pending") detail.push(tr("Apple Music songs play as 30-second previews. Moondog's tracks play in full."));
         addMoondogMessage([reason, ...detail].join(" "));
@@ -2754,7 +2774,7 @@ export async function runMoondogTui({
     const currentId = application.ensureMemorySession?.()?.session_id;
     let selected = args[0] ? { value: args[0] } : undefined;
     if (!selected) {
-      const sessions = application.listSavedSessions({ limit: 200 });
+      const sessions = application.listSavedSessions({ limit: MAX_LISTED_CONVERSATIONS });
       if (!sessions.length) {
         setFooter(tr("No saved conversations yet."));
         return;
@@ -2793,7 +2813,7 @@ export async function runMoondogTui({
     markDrawn();
     restorePendingConversation();
     const savedTitle = selected.label ? undefined
-      : application.listSavedSessions({ limit: 200 }).find((session) => session.session_id === selected.value)?.title;
+      : application.listSavedSessions({ limit: MAX_LISTED_CONVERSATIONS }).find((session) => session.session_id === selected.value)?.title;
     const title = selected.label ?? savedTitle ?? turns.find((turn) => turn.role === "user")?.text ?? tr("Saved conversation");
     const resumed = String(title).replace(/\s+/gu, " ").trim();
     if (resumed && resumed !== tr("Saved conversation")) conversationTitle = Array.from(resumed).slice(0, 160).join("");
@@ -3182,15 +3202,17 @@ export async function runMoondogTui({
         if (cleanedUp) return;
         enterConversation();
         const cancelled = localCommandController?.signal.aborted;
-        // Ctrl+C during a sign-in is the listener's choice, not a failure.
+        // Ctrl+C during a sign-in or an endpoint's questions is the listener's choice, not a failure.
+        const endpointCancelled = !cancelled && error?.code === "endpoint_cancelled";
         const signInCancelled = !cancelled && ["auth_login_cancelled", "spotify_auth_aborted"].includes(error?.code);
         if (cancelled && command === "profile" && args[0] === "build" && !profileBuildStarted) {
           // Connecting to the model does not create a build. Up recalls the original request, including --force.
           addMoondogMessage(`${tr("Cancelled.")} ${tr("Press ↑ to bring your message back, then Enter to try again.")}`);
         } else {
-          addMoondogMessage(signInCancelled ? tr("Sign-in cancelled.") : cancelled ? command === "library" ? tr("Cancelled.") : command === "web" ? tr("Stopped the lookup.") : command === "model" ? tr("Stopped the catalog check. Model unchanged.") : command === "update" ? tr("Stopped the update check. No update installed.") : command === "profile" ? tr("Stopped the profile build. Saved progress and your previous reading are kept. Use /profile build to continue.") : tr("Stopped the lyric sync.") : tr("That didn't work: {error}", { error: error.message }));
+          addMoondogMessage(signInCancelled ? tr("Sign-in cancelled.") : endpointCancelled ? tr("Cancelled.") : cancelled ? command === "library" ? tr("Cancelled.") : command === "web" ? tr("Stopped the lookup.") : command === "model" ? tr("Stopped the catalog check. Model unchanged.") : command === "update" ? tr("Stopped the update check. No update installed.") : command === "profile" ? tr("Stopped the profile build. Saved progress and your previous reading are kept. Use /profile build to continue.") : tr("Stopped the lyric sync.") : tr("That didn't work: {error}", { error: error.message }));
         }
-        setFooter(cancelled || signInCancelled ? tr("Cancelled.") : tr("/{command} didn't work.", { command }), cancelled || signInCancelled ? dim : failure);
+        const stopped = cancelled || signInCancelled || endpointCancelled;
+        setFooter(stopped ? tr("Cancelled.") : tr("/{command} didn't work.", { command }), stopped ? dim : failure);
       } finally {
         localCommandController = null;
         setBusy(false);
@@ -3322,8 +3344,12 @@ export async function runMoondogTui({
         }
         setFooter(tr("Cancelled."));
       } else if (result.status === "interrupted") {
-        response.setText(sanitizeTerminalText(result.text));
-        setFooter(tr("Response interrupted. Spotify results are shown."), warning);
+        // Why it stopped goes under what already happened.
+        const refusal = result.refusal;
+        const reason = refusal ? modelRefusals[refusal.code] ? tr.marked(modelRefusals[refusal.code]) : refusal.message
+          : result.connectionFailed ? tr("The connection to the model dropped.") : "";
+        response.setText([result.text, reason].filter(Boolean).map(sanitizeTerminalText).join("\n\n"));
+        setFooter(tr("Response interrupted. What already happened is shown."), warning);
       } else {
         setFooter(tr("Up recalls this conversation."), success);
       }
@@ -3335,9 +3361,10 @@ export async function runMoondogTui({
           ? tr("Something already ran before the connection dropped. Check what happened before you ask again.")
           : tr("Press ↑ to bring your message back, then Enter to try again.")}`
         : tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) });
-      const appendedError = connectionFailed ? errorText : `_${errorText}_`;
+      const appendedError = connectionFailed ? errorText : [`_${errorText}_`,
+        error.toolsExecuted ? tr("Part of your request may already be done, so check before you ask again.") : ""].filter(Boolean).join("\n\n");
       response.setText(
-        streamedText.length > 0 ? `${streamedText}\n\n${appendedError}` : errorText,
+        streamedText.length > 0 ? `${streamedText}\n\n${appendedError}` : error.toolsExecuted ? appendedError : errorText,
       );
       setFooter(connectionFailed
         ? error.toolsExecuted

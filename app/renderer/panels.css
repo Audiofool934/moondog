@@ -239,6 +239,9 @@
 .pressing-crumbs .chev { width: 10px; height: 10px; color: var(--text-4); }
 .pressing-platter { position: relative; }
 .pressing-platter canvas { display: block; touch-action: none; outline: 0; transition: opacity 240ms var(--out), scale 420ms var(--out); }
+/* The keyboard's ring goes round the disc, which pressing.mjs draws at this place in its canvas; the arm reaches past it. */
+.pressing-platter:has(canvas:focus-visible)::after { content: ""; position: absolute; left: 4.3%; top: 7.8%; width: 86.2%; height: 87%; border-radius: 50%;
+  outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: 2px; pointer-events: none; }
 .pressing-platter canvas.grab { cursor: grab; }
 .pressing-platter canvas.dragging { cursor: grabbing; }
 .pressing-platter canvas.pressing-out { opacity: 0; scale: 0.97; transition-duration: 140ms; }
@@ -257,7 +260,7 @@
 .pressing-notes .song { margin: 0; font-family: var(--serif); font-size: var(--t-reply); line-height: 1.5; color: var(--text); }
 .pressing-notes .song span { display: block; font-family: var(--sans); font-size: var(--t-small); color: var(--text-3); }
 .pressing-notes .people { list-style: none; margin: 0 -8px; padding: 0; display: grid; gap: 1px; }
-.pressing-notes .person { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 6px 8px; border-radius: var(--r-2);
+.pressing-notes .person { width: 100%; text-align: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 6px 8px; border-radius: var(--r-2);
   transition: background-color var(--quick) var(--soft); }
 .pressing-notes .person:hover, .pressing-notes .person.on { background: var(--hover); transition: none; }
 .pressing-notes .person strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

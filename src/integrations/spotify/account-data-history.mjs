@@ -191,7 +191,9 @@ function normalizedMusicRows(records, capturedAt) {
     fail("Spotify music history contains too many records.");
   }
   const capturedMilliseconds = Date.parse(capturedAt);
-  return records.map((record, index) => {
+  const rows = [];
+  let firstProblem = null;
+  const readRow = (record, index) => {
     if (!record || typeof record !== "object" || Array.isArray(record)) {
       fail(`Spotify music history record ${index + 1} is invalid.`);
     }
@@ -216,7 +218,18 @@ function normalizedMusicRows(records, capturedAt) {
         playedMs: record.msPlayed,
       }),
     };
-  });
+  };
+  for (const [index, record] of records.entries()) {
+    try {
+      rows.push(readRow(record, index));
+    } catch (error) {
+      if (!(error instanceof SpotifyAccountDataHistoryError)) throw error;
+      firstProblem ??= error;
+    }
+  }
+  // One unusable play is left out and counted. A file with nothing usable in it is refused.
+  if (firstProblem && !rows.length) throw firstProblem;
+  return { rows, unidentified: records.length - rows.length };
 }
 
 function normalizedMemberNames(memberNames) {
@@ -267,9 +280,8 @@ export function projectSpotifyAccountDataHistory({
     fail("Spotify account-data archive size is invalid.");
   }
   const normalizedMembers = normalizedMemberNames(memberNames);
-  const rows = normalizedMusicRows(records, normalizedCapturedAt).sort(
-    (left, right) => lexicalCompare(left.tuple, right.tuple),
-  );
+  const { rows, unidentified } = normalizedMusicRows(records, normalizedCapturedAt);
+  rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple));
   const importBatchId = uuidV5(
     `${normalizedSubjectId}\0${archiveSha256}`,
     SPOTIFY_ACCOUNT_DATA_BATCH_NAMESPACE,
@@ -351,6 +363,7 @@ export function projectSpotifyAccountDataHistory({
       latestOccurredAt === null ? null : Date.parse(latestOccurredAt),
     track_refs: [...trackRefs.values()],
     listening_events: listeningEvents,
+    excluded_records: { non_music: 0, unidentified },
     import_batch: {
       import_batch_id: importBatchId,
       subject_id: normalizedSubjectId,
@@ -473,6 +486,7 @@ export async function readSpotifyAccountDataHistoryArchive({
   let profileMembers;
   const records = [];
   const documents = {};
+  let unreadableDocuments = 0;
   try {
     const listing = archive.names.join("\n");
     members = selectedMusicMembers(listing);
@@ -519,7 +533,8 @@ export async function readSpotifyAccountDataHistoryArchive({
           jsonText.replace(/^\uFEFF/u, ""),
         );
       } catch {
-        fail(`Spotify account-profile file ${member.basename} is invalid JSON.`);
+        // These files are optional, so the plays are kept without this one.
+        unreadableDocuments += 1;
       }
       onProgress?.({ stage: "files", count: ++count, total });
     }
@@ -536,7 +551,8 @@ export async function readSpotifyAccountDataHistoryArchive({
     memberNames: members.map(({ name }) => path.posix.basename(name)),
     capturedAt,
   });
-  if (profileMembers.length === 0) return historyBundle;
+  historyBundle.excluded_records.unidentified += unreadableDocuments;
+  if (Object.keys(documents).length === 0) return historyBundle;
   return mergeSpotifyAccountProfile(
     historyBundle,
     projectSpotifyAccountDataProfile({

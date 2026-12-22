@@ -17,7 +17,7 @@ import {
 } from "../../integrations/spotify/recent-activity.mjs";
 import { readSpotifyHistoryArchive } from "../../integrations/spotify/history-archive.mjs";
 import { projectSpotifyLibrarySnapshot } from "../../integrations/spotify/library-snapshot.mjs";
-import { formatImportReceipt, sanitizeTerminalText } from "./format-output.mjs";
+import { formatImportReceipt, leftOutLine, leftOutRecords, sanitizeTerminalText } from "./format-output.mjs";
 
 const readCommands = new Set(["account", "now", "devices", "queue", "recent", "library"]);
 const writeCommands = new Set([
@@ -374,9 +374,14 @@ function formatPlain(action, value) {
     ].join("\n");
   }
   if (action === "import-history") {
-    const heading = value.data_scope === "lifetime_extended_streaming_history"
+    const extended = value.data_scope === "lifetime_extended_streaming_history";
+    const heading = extended
       ? "# Your Spotify history is in" : "# Your Spotify account data is in";
-    const lines = [`- ${plays(value.input_records)} in the file`];
+    const leftOut = leftOutRecords(value);
+    // Account Data also leaves out library and playlist entries, which are not plays, so it has no total of plays.
+    const lines = !leftOut ? [`- ${plays(value.input_records)} in the file`]
+      : [extended ? `- ${value.input_records + leftOut} entries in the file, ${plays(value.input_records)} among them` : `- ${plays(value.input_records)} read from the file`,
+        leftOutLine(leftOut)];
     if (Number.isInteger(value.events_with_played_ms) && value.input_records > 0) {
       lines.push(`- Listening time is known for ${value.events_with_played_ms} of ${plays(value.input_records)}`);
     }
@@ -675,7 +680,8 @@ export async function runSpotifyCommand({
       "Spotify account-data history could not be stored.",
     );
     const receipt = Array.isArray(bundle.listening_events)
-      ? { ...result, events_with_played_ms: bundle.listening_events.filter(event => Number.isSafeInteger(event.played_ms)).length }
+      ? { ...result, ...(bundle.excluded_records ? { excluded_records: bundle.excluded_records } : {}),
+        events_with_played_ms: bundle.listening_events.filter(event => Number.isSafeInteger(event.played_ms)).length }
       : result;
     emit(stdout, action, receipt, options.json);
     return receipt;

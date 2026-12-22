@@ -1,5 +1,4 @@
-// Library opens directly on the listener's albums. Playlists and folders are a
-// drill-down, and a search also brings up kept songs, artists and playlists.
+// Library opens on albums. The same two buttons stay at the start of both toolbars.
 import { primaryModifier } from "./platform.mjs";
 import { matchLibraryNames } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
@@ -12,17 +11,35 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
   const actions = libraryActions({ state, send, t, menu, onExport });
   const { library, children } = actions;
   const browser = albumBrowser({ state, t, store, open, actions, onRelease, onPick, onSelection, onLocationChange, notice,
-    onPlaylists: () => stepInto(null), onNew: newMenu, onSearch: searchLibrary });
+    onNew: newMenu, onSearch: searchLibrary });
+  const navigation = make("div", "library-switch");
+  navigation.setAttribute("role", "group");
+  const albumsTab = make("button", "tool library-albums");
+  const playlistsTab = make("button", "tool album-playlists");
+  albumsTab.type = playlistsTab.type = "button";
+  const albumLabel = make("span");
+  const playlistLabel = make("span");
+  albumsTab.append(icon("record"), albumLabel, browser.total);
+  playlistsTab.append(icon("playlist"), playlistLabel);
+  navigation.append(albumsTab, playlistsTab);
+  albumsTab.addEventListener("click", () => switchTo(false));
+  playlistsTab.addEventListener("click", () => switchTo(true));
+  navigation.addEventListener("keydown", event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      switchTo(event.key === "ArrowRight");
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (filing) first().focus(); else browser.focus();
+    }
+  });
   const playlists = make("section", "playlist-browser");
   const bar = make("div", "album-bar");
   const back = make("button", "tool album-exit");
   back.type = "button";
   back.append(icon("chevron"));
-  back.addEventListener("click", () => {
-    const folder = actions.folderOf(folderId);
-    if (folder) stepInto(folder.parentId ?? null);
-    else showAlbums();
-  });
+  back.addEventListener("click", () => stepInto(actions.folderOf(folderId)?.parentId ?? null));
   const heading = make("strong");
   const add = make("button", "tool face-add");
   add.type = "button";
@@ -83,8 +100,19 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
   }
 
   async function newMenu(event) {
-    const chosen = await actions.newMenu(event, { folders: actions.depthOf(folderId) < 4 });
-    if (chosen) startNew(chosen, folderId);
+    const parent = filing ? folderId : null;
+    const chosen = await actions.newMenu(event, { folders: actions.depthOf(parent) < 4 });
+    if (chosen) startNew(chosen, parent);
+  }
+  function switchTo(toPlaylists) {
+    const tab = toPlaylists ? playlistsTab : albumsTab;
+    if (filing === toPlaylists) { tab.focus({ preventScroll: true }); return; }
+    if (state.pointed) onRelease();
+    filing = toPlaylists;
+    draft = field = null;
+    render();
+    onLocationChange();
+    tab.focus({ preventScroll: true });
   }
   function startNew(kind, parentId) {
     stepInto(parentId, { kind, parentId });
@@ -101,17 +129,13 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     if (!editing) first().focus({ preventScroll: true });
   }
   function showAlbums() {
-    filing = false;
-    folderId = null;
-    draft = field = null;
-    render();
-    onLocationChange();
+    switchTo(false);
     browser.focus();
   }
   playlists.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented && !draft) {
       event.preventDefault();
-      back.click();
+      if (folderId) back.click(); else showAlbums();
     }
   });
 
@@ -198,7 +222,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       const row = below ? Math.min(...ahead.map((each) => each.box.top)) : Math.max(...ahead.map((each) => each.box.top));
       next = ahead.filter((each) => Math.abs(each.box.top - row) < 4)
         .sort((a, b) => Math.abs(a.box.left + a.box.width / 2 - centre) - Math.abs(b.box.left + b.box.width / 2 - centre))[0]?.node;
-      if (!next && !below) { event.preventDefault(); if (filing) back.focus(); else browser.search.focus(); return; }
+      if (!next && !below) { event.preventDefault(); if (filing) (back.hidden ? playlistsTab : back).focus(); else browser.search.focus(); return; }
     }
     if (!next) return;
     event.preventDefault();
@@ -320,6 +344,15 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     if (state.pointed && filing) { filing = false; folderId = null; }
     root.classList.toggle("browsing", !filing);
     playlists.hidden = !filing;
+    const toolbar = filing ? bar : browser.leading;
+    if (navigation.parentNode !== toolbar) toolbar.prepend(navigation);
+    navigation.setAttribute("aria-label", t()("library"));
+    albumLabel.textContent = t()("faceAlbums");
+    playlistLabel.textContent = t()("facePlaylists");
+    name(albumsTab, albumLabel.textContent);
+    name(playlistsTab, playlistLabel.textContent);
+    albumsTab.setAttribute("aria-pressed", String(!filing));
+    playlistsTab.setAttribute("aria-pressed", String(filing));
     if (!filing) {
       browser.update(collection().albums);
     } else {
@@ -327,8 +360,9 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       if (field?.isConnected && document.activeElement === field) return;
       const folder = folderId && actions.folderOf(folderId);
       if (!folder) folderId = null;
-      heading.textContent = folder?.name ?? t()("facePlaylists");
-      name(back, folder ? actions.folderOf(folder.parentId)?.name ?? t()("facePlaylists") : t()("faceAlbums"));
+      back.hidden = heading.hidden = !folder;
+      heading.textContent = folder?.name ?? "";
+      if (folder) name(back, actions.folderOf(folder.parentId)?.name ?? t()("facePlaylists"));
       name(add, t()("libraryNew"));
       const items = playlistTiles();
       if (items.length) {
@@ -365,7 +399,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       else if (!state.pointed) browser.setQuery(ref.startsWith("search:") ? ref.slice(7) : "");
       onLocationChange();
     },
-    startNew(kind) { startNew(kind, kind === "playlist" ? null : folderId); },
+    startNew(kind) { startNew(kind, kind === "playlist" || !filing ? null : folderId); },
     found(data) {
       if (data.query !== query) return;
       found = { query, entries: data.entries ?? [] };

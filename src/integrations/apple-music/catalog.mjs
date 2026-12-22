@@ -13,6 +13,8 @@ export const APPLE_MUSIC_CATALOG_LIMITS = Object.freeze({
   discoveryQueriesMax: 3,
   trackSearchResultsMax: 12,
   outputTracksMax: 12,
+  // Apple gives no limit on the IDs in one lookup. This is a whole Library play.
+  trackLookupIdsMax: 50,
   artistSearchResultsMax: 10,
   exactArtistCandidatesMax: 4,
   releasesPerArtistMax: 50,
@@ -485,6 +487,9 @@ export function createAppleMusicCatalogClient({
       request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song", limit: 200 }));
   }
 
+  const trackKey = (catalogId, country = storefront()) => `track-id|${country}|${catalogId}`;
+  const isTrackId = (value) => typeof value === "string" && /^\d{1,20}$/u.test(value);
+
   return Object.freeze({
     async searchTracks(query) {
       const cleaned = cleanInputText(
@@ -509,12 +514,25 @@ export function createAppleMusicCatalogClient({
 
     // A recording imported from an Apple Music playlist already has its catalog identity.
     async trackById(catalogId) {
-      if (typeof catalogId !== "string" || !/^\d{1,20}$/u.test(catalogId)) return null;
-      const key = `track-id|${storefront()}|${catalogId}`;
-      return cachedRequest(cache, key, cacheTtlMs, now, async () => {
+      if (!isTrackId(catalogId)) return null;
+      return cachedRequest(cache, trackKey(catalogId), cacheTtlMs, now, async () => {
         const results = await request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song" });
         return normalizeTrack(results.find((track) => safeCatalogId(track?.trackId) === catalogId));
       });
+    },
+
+    // Reads several recordings in one request, for trackById to answer from. Returns the IDs whose request failed.
+    async readTracks(catalogIds) {
+      const ids = [...new Set(catalogIds)].filter(isTrackId);
+      const fresh = ids.filter((id) => !(cache.get(trackKey(id))?.expires_at_ms > now()));
+      for (let at = 0; at < fresh.length; at += APPLE_MUSIC_CATALOG_LIMITS.trackLookupIdsMax) {
+        const batch = fresh.slice(at, at + APPLE_MUSIC_CATALOG_LIMITS.trackLookupIdsMax);
+        const found = request("/lookup", { id: batch.join(","), country: storefront().toLowerCase(), entity: "song", limit: 200 })
+          .then((results) => new Map(results.map(normalizeTrack).filter(Boolean).map((track) => [track.catalog_id, track])));
+        for (const id of batch) void cachedRequest(cache, trackKey(id), cacheTtlMs, now, async () => (await found).get(id) ?? null);
+      }
+      const reads = await Promise.allSettled(ids.map((id) => cache.get(trackKey(id)).promise));
+      return ids.filter((_id, index) => reads[index].status === "rejected");
     },
 
     async searchAlbums(query) {
@@ -530,7 +548,8 @@ export function createAppleMusicCatalogClient({
     async albumTracks(albumId) {
       const catalogId = typeof albumId === "string" && /^\d{1,20}$/u.test(albumId) ? albumId : null;
       if (!catalogId) fail("apple_music_catalog_query_invalid", "The album identity is invalid.");
-      const key = `album-tracks|${storefront()}|${catalogId}`;
+      const country = storefront();
+      const key = `album-tracks|${country}|${catalogId}`;
       return cachedRequest(cache, key, cacheTtlMs, now, async () => {
         const results = await request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song", limit: 200 });
         const order = (raw) => (Number.isSafeInteger(raw?.discNumber) ? raw.discNumber : 1) * 1000 + (Number.isSafeInteger(raw?.trackNumber) ? raw.trackNumber : 999);
@@ -540,10 +559,13 @@ export function createAppleMusicCatalogClient({
         if (!songs.length && artistId) {
           songs = (await artistSongResults(artistId)).filter((raw) => song(raw) && safeCatalogId(raw.collectionId) === catalogId);
         }
-        return songs
+        const tracks = songs
           .sort((left, right) => order(left) - order(right))
           .map(normalizeTrack)
           .filter(Boolean);
+        // Playing the album asks for the same recordings by ID.
+        for (const track of tracks) void cachedRequest(cache, trackKey(track.catalog_id, country), cacheTtlMs, now, async () => track);
+        return tracks;
       });
     },
 
@@ -673,6 +695,14 @@ export function createAppleMusicCatalog({
         result_count: tracks.length,
         tracks,
       };
+    },
+
+    // Reads known recordings together before findPreview is asked for each. Returns the IDs that could not be read.
+    async readTracks(catalogIds, { signal } = {}) {
+      signal?.throwIfAborted();
+      const failed = await client.readTracks?.(catalogIds) ?? [];
+      signal?.throwIfAborted();
+      return failed;
     },
 
     // A preview, or an exact catalog recording for a player that can play whole songs.

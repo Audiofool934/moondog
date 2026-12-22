@@ -354,7 +354,7 @@ const messages = {
     quickLibrary: "Spotify 資料庫與最近播放",
     quickRecent: "Spotify 最近聆聽紀錄",
     readAt: "資料讀取日期",
-    playlist: "播放清單",
+    playlist: "歌單",
     heading: "匯入紀錄",
     none: "目前沒有匯入紀錄。",
     multiple: "此處已隱藏屬於不同聽眾檔案的 Apple Music 資料庫。",

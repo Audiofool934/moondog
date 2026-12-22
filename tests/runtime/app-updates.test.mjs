@@ -4,9 +4,23 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { createUpdates } from "../../app/updates.mjs";
-import { installDownloadedUpdate } from "../../app/lifecycle.mjs";
+import { installDownloadedUpdate, pageGone, restartOptions } from "../../app/lifecycle.mjs";
 import { createCoreShutdown } from "../../app/shutdown.mjs";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a lost page restarts Moondog, and one lost at once does not restart it again and again", () => {
+  assert.equal(pageGone({ reason: "crashed", uptime: 3_600, quitting: false }), "restart");
+  assert.equal(pageGone({ reason: "oom", uptime: 60, quitting: false }), "restart");
+  assert.equal(pageGone({ reason: "crashed", uptime: 5, quitting: false }), "quit");
+  assert.equal(pageGone({ reason: "crashed", uptime: 3_600, quitting: true }), null);
+  assert.equal(pageGone({ reason: "clean-exit", uptime: 3_600, quitting: false }), null);
+});
+
+test("a restart after a lost page does not open the invite link that started Moondog again", () => {
+  const link = "Moondog://invite/md-0123456789abcdefghijklmn";
+  assert.deepEqual(restartOptions({ argv: ["Moondog.exe", "--force-dark-mode", link] }), { args: ["--force-dark-mode"] });
+  assert.deepEqual(restartOptions({ appImage: "/apps/Moondog.AppImage", argv: ["moondog", link] }), { execPath: "/apps/Moondog.AppImage", args: [] });
+});
 
 // A stand-in for electron-updater's autoUpdater that records what the app asks of it.
 function fakeUpdater({ available = true } = {}) {

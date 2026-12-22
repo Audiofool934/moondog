@@ -204,6 +204,7 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
     throw error;
   }
   const extended = bundle.import_batch.data_scope === "lifetime_extended_streaming_history";
+  const skippedRecords = (bundle.excluded_records?.non_music ?? 0) + (bundle.excluded_records?.unidentified ?? 0);
   const eventsWithPlayedMs = bundle.listening_events.filter(event => Number.isSafeInteger(event.played_ms)).length;
   return {
     provider,
@@ -219,7 +220,8 @@ export async function prepareHistoryImport({ filePath, subjectId, provider: sele
       earliestListeningAt: bundle.import_batch.earliest_occurred_at,
       latestListeningAt: bundle.import_batch.latest_occurred_at,
       eventsWithPlayedMs,
-      ...(extended ? { excludedNonMusic: bundle.excluded_records.non_music, unidentifiedEntries: bundle.excluded_records.unidentified } : {}),
+      ...(extended ? { excludedNonMusic: bundle.excluded_records.non_music, unidentifiedEntries: bundle.excluded_records.unidentified }
+        : skippedRecords ? { skippedRecords } : {}),
       profileEvidence: bundle.profile_evidence?.length ?? 0,
       scopeNote: provider === "listenbrainz"
         ? (eventsWithPlayedMs < bundle.listening_events.length

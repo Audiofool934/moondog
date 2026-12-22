@@ -46,7 +46,8 @@ export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date()
         created_at: endedAt, resolved_at: endedAt,
       });
     }
-    const fingerprint = sha256(`apple_music.music_app\0${subject}\0${identity}\0${endedAt}`);
+    // Two rooms can hear one song end together after joining it at different times; the store tells which heard more.
+    const fingerprint = sha256(`apple_music.music_app\0${subject}\0${identity}\0${endedAt}\0${play.played_ms}`);
     listeningEvents.push({
       schema_version: 1, listening_event_id: uuidV5(fingerprint, EVENT_NAMESPACE), subject_id: subject,
       track_ref_id: trackRefId, track_ref_revision: 1,
@@ -54,7 +55,9 @@ export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date()
       // As Spotify's: when the play ended.
       occurred_at: endedAt, ingested_at: capturedAt, played_ms: play.played_ms, interaction_mode: "unknown",
       context: { context_type: play.playlist ? "playlist" : "unknown" },
-      extensions: { "apple_music.skipped": play.skipped, "apple_music.completed": play.completed },
+      extensions: { "apple_music.skipped": play.skipped, "apple_music.completed": play.completed,
+        // A pause makes a play span more time than it was heard for.
+        ...(Number.isFinite(play.first_observed_at) ? { "apple_music.first_observed_at": new Date(play.first_observed_at).toISOString() } : {}) },
       provenance: { source_kind: "tool", captured_at: capturedAt,
         external_ref: { system: "apple_music", entity_type: "apple_music.music_app_play", external_id: fingerprint } },
       deduplication_key: fingerprint,

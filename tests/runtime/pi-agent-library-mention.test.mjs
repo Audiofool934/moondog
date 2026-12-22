@@ -231,6 +231,32 @@ test("a Library pick supplies verified records for one turn and cannot start pla
   assert.deepEqual(displayed.at(-1), [third.id]);
 });
 
+test("each Library pick carries only its own albums, and later messages carry none", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.savePlaylist({ name: "Time", entries: ["Evening", "Morning", "Noon"].map(album =>
+    ({ kind: "song", title: "A " + album, artist_credit: "Mara Vale", album })) });
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const requests = [];
+  const say = context => { requests.push(context.messages); return fauxAssistantMessage([fauxText("Try this one.")]); };
+  const albums = ["Evening", "Morning", "Noon"];
+  for (const name of albums) {
+    faux.setResponses([say]);
+    const album = libraryStore.collection().albums.find(item => item.name === name);
+    await runtime.prompt("Pick something for me", { libraryRef: "library", albumCandidates: [album.id] });
+  }
+  faux.setResponses([say]);
+  await runtime.prompt("Thanks.");
+  const offered = requests.map(messages => albums.filter(name =>
+    JSON.stringify(messages.filter(message => message.role === "system")).includes("A " + name)));
+  assert.deepEqual(offered, [["Evening"], ["Morning"], ["Noon"], []]);
+  assert.equal(requests.at(-1).filter(message => message.role === "system").length, 1);
+});
+
 test("a follow-up has the songs kept across playlists and can read a whole album by either id", async t => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const entries = ["One", "Two", "Three", "Four"].map(title => ({

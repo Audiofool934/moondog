@@ -31,7 +31,7 @@ import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
 import { cleanProfileTrack, profileSeedForDraft } from "./profile-discovery-draft.mjs";
-import { hasLibraryDraftHeader, libraryDraftLocation, selectedAlbums } from "./library-draft.mjs";
+import { albumSelectionRef, hasLibraryDraftHeader, libraryDraftLocation, selectedAlbums } from "./library-draft.mjs";
 import { listenerWordsForMemory } from "./listening-scope.mjs";
 import { LISTENING_MOMENT_TTL_MS, normalizeConversationFolder, normalizeConversationLabel, normalizeMemoryContent, shortConversationTitle, unfinishedConversationReply } from "../memory/local-memory-store.mjs";
 import { queueListeningIntent, queueCancellationRequested, unheardRequested } from "./spotify-listening-intent.mjs";
@@ -129,6 +129,18 @@ function spotifyResolutionError(code, message) {
   error.code = code;
   error.actionNotDispatched = true;
   return error;
+}
+
+const serviceChangedError = () => spotifyResolutionError("playback_service_changed",
+  "The listener chose another music service before this was sent to Spotify, so it was not sent. Do not send it again unless they ask.");
+
+// Why a Library play starts nothing, or null when it can start: the song the listener chose is missing, or every
+// song is. A song an Avoid holds back is not missing, and one whose lookup failed may be there.
+function missingPlay(chosen, { list, found, avoidedFound, unreached }) {
+  const wanted = chosen && chosen === list[0] && !found[0] && !avoidedFound.includes(chosen.id);
+  if (wanted && !unreached.includes(chosen.id)) return { state: "not_found", chosen: true };
+  if (wanted || (unreached.length && !found.some(Boolean))) return { state: "service_unreachable" };
+  return found.some(Boolean) ? null : { state: "not_found" };
 }
 
 // A ledger entry's artists: its own list, or its credit whole and split into its artists.
@@ -569,7 +581,9 @@ export class MoondogApplication {
   requireProfileServices() {
     if (!this.profileServicesReady()) {
       throw new Error(
-        "Moondog's profile projection is not ready. Import Spotify history or rebuild the local Apple projection first.",
+        [null, "projection_subject_unavailable"].includes(this.domainServicesError)
+          ? "No listening history yet. Type /import in Moondog to bring yours in."
+          : "Moondog's profile projection is not ready. Import Spotify history or rebuild the local Apple projection first.",
       );
     }
     return this.domainServices;
@@ -742,9 +756,7 @@ export class MoondogApplication {
     if (ref.startsWith("folder:")) return this.libraryStore.view().folders.some(folder => folder.id === ref.slice(7));
     if (ref.startsWith("albums:")) {
       const ids = selectedAlbums(ref);
-      if (!ids) return false;
-      const available = new Set(this.libraryStore.collection().albums.map((album) => album.id));
-      return ids.every((id) => available.has(id));
+      return Boolean(ids) && ids.every((id) => this.libraryStore.currentCollectionId(id));
     }
     return Boolean(this.libraryStore.playlist(ref));
   }
@@ -754,19 +766,26 @@ export class MoondogApplication {
     return this.libraryReady() ? this.libraryStore.collection() : null;
   }
 
+  // Kept album ids as the library names those albums now. Two kept under different credits can be one album since;
+  // an id that is gone stays, so the caller can say so.
+  #currentAlbums(ids) {
+    return [...new Set(ids.map((id) => this.libraryStore.currentCollectionId(id) ?? id))];
+  }
+
   // Refresh the sampled records when their turn starts. Keep the full scope for further lookups.
   libraryAlbumCandidates(ref, ids, previous = []) {
-    const sampleAlbums = new Set(ids.slice(0, 20));
+    this.requireLibrary();
+    const sampleAlbums = new Set(this.#currentAlbums(ids.slice(0, 20)));
     const { albums } = this.requireLibrary().collection({ sampleAlbums });
     let scope = null;
     if (ref === "library" || ref.startsWith("search:")) {
       const matches = matchLibraryNames(ref === "library" ? "" : ref.slice(7));
       const visible = albumSleeves(albums.filter(album => matches(album.name, album.artist)));
       if (visible.length !== albums.length) scope = new Set(visible.map(album => album.id));
-    } else scope = new Set(selectedAlbums(ref) ?? []);
+    } else scope = new Set(this.#currentAlbums(selectedAlbums(ref) ?? []));
     // A wider lookup during a redraw should not bring back the records just shown.
     if (previous.length) {
-      const skip = new Set(previous);
+      const skip = new Set(this.#currentAlbums(previous));
       const fresh = albums.filter(album => !skip.has(album.id) && (!scope || scope.has(album.id)));
       if (fresh.length) scope = new Set(fresh.map(album => album.id));
     }
@@ -937,8 +956,9 @@ export class MoondogApplication {
       !this.#coverAsked.has(entry.id)).slice(0, 50);
     if (!missing.length) return;
     for (const entry of missing) this.#coverAsked.add(entry.id);
-    void mapLimited(missing, 4, async (entry) => {
+    void this.#readCatalogTracks(missing).then((failed) => mapLimited(missing, 4, async (entry) => {
       const catalogId = entry.refs?.apple_music_id;
+      if (failed.has(catalogId)) return null;
       const result = await this.musicCatalog.findPreview({ title: entry.title, artist: entry.artist_credit,
         ...(catalogId ? { catalogId } : {}), exactRecording: true, allowCatalogOnly: true }).catch(() => null);
       const track = result?.state === "resolved" ? result.track : null;
@@ -951,7 +971,14 @@ export class MoondogApplication {
       if (track.catalog_id !== catalogId && entry.album && catalogNameKey(entry.album) !== catalogNameKey(track.release)) return null;
       // Reading a playlist can fill its sleeve. Playback resolves and keeps recording IDs.
       return { entryId: entry.id, album, refs: cover ? { artwork_url: cover } : {} };
-    }).then((found) => { if (this.libraryReady()) this.libraryStore.rememberRefs(found.filter(Boolean)); }).catch(() => {});
+    })).then((found) => { if (this.libraryReady()) this.libraryStore.rememberRefs(found.filter(Boolean)); }).catch(() => {});
+  }
+
+  // Apple refuses a listener who asks too often, so the recordings already known by ID are read in one request.
+  // Returns the IDs that request failed for; asking for them one by one would only be refused again.
+  async #readCatalogTracks(entries, { signal } = {}) {
+    const ids = entries.map((entry) => entry.refs?.apple_music_id).filter(Boolean);
+    return new Set(ids.length ? await this.musicCatalog?.readTracks?.(ids, { signal }) : []);
   }
 
   // Resolve the listener's library references against the current collection before each reply.
@@ -987,11 +1014,11 @@ export class MoondogApplication {
         const ids = selectedAlbums(id);
         if (!ids) { lines.push("- Invalid album selection."); continue; }
         if (!selectionIndex) {
-          const sampleAlbums = new Set(mentions.flatMap(mention => selectedAlbums(mention.id) ?? []));
+          const sampleAlbums = new Set(this.#currentAlbums(mentions.flatMap(mention => selectedAlbums(mention.id) ?? [])));
           selectionIndex = new Map(library.collection({ sampleAlbums }).albums.map(album => [album.id, album]));
         }
         lines.push("- Albums in this Library selection, in order. Saved songs include tracks kept in playlists as well as Saved:");
-        for (const [index, key] of ids.entries()) {
+        for (const [index, key] of this.#currentAlbums(ids).entries()) {
           const album = selectionIndex.get(key);
           const item = album ? 'Album "' + plain(album.name) + '" by "' + plain(album.artist) + '" (playlist_id ' + album.id + ')' : "No longer available";
           lines.push("  " + (index + 1) + ". " + item);
@@ -1299,18 +1326,34 @@ export class MoondogApplication {
    * chosen service unless the listener asks to play this mix with Apple Music. Moondog can hold Apple
    * songs and made tracks in one queue. Choosing a made row starts its local audio on any service.
    * The listener's own playlist is their pick, so nothing of it goes in the suggestions ledger.
+   * A song whose lookup failed is counted as unreached, apart from one the service does not have. A song the
+   * listener chose plays or nothing does.
    */
-  async playLibrary({ playlistId, entryId, shuffle = false, withAppleMusic = false } = {}, { signal, albumView } = {}) {
+  async playLibrary(request = {}, { signal, albumView } = {}) {
+    // Finding the songs takes a while. A service chosen meanwhile is not the one this play was for.
+    const selection = request.withAppleMusic === true ? null : this.#watchPlaybackService(this.playbackService);
+    try {
+      return await this.#playLibrary(request, { signal, albumView, selection });
+    } catch (error) {
+      if (signal?.aborted || !selection?.signal.aborted || error?.outcomeUnknown) throw error;
+      return { state: "cancelled", reason: "service_changed", playlist: { id: String(request.playlistId) },
+        note: "The listener chose another music service meanwhile, so this is not playing." };
+    } finally { selection?.stop(); }
+  }
+
+  async #playLibrary({ playlistId, entryId, shuffle = false, withAppleMusic = false }, { signal: request, albumView, selection }) {
+    let signal = request;
     const playlist = albumView?.id === playlistId && albumView?.catalogId ? albumView : await this.libraryPlaylist(playlistId);
     signal?.throwIfAborted();
     if (!playlist) throw Object.assign(new Error("That playlist is not in the library."), { code: "library_playlist_not_found" });
     const named = { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name };
     const service = withAppleMusic === true ? "apple_music" : this.playbackService;
     const start = entryId ? playlist.entries.findIndex((entry) => entry.id === entryId) : 0;
-    if (start < 0) return { state: "not_found", playlist: named, not_found: 1 };
+    if (start < 0) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
     let entries = playlist.entries.slice(start);
+    const chosen = entryId && !shuffle ? entries[0] : null;
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
-    if (selectedMade && !entries[0].audio_kept) return { state: "not_found", playlist: named, not_found: 1 };
+    if (selectedMade && !entries[0].audio_kept) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
     if (selectedMade && service !== "apple_music") {
       // A double-click on a made track starts here. The local player can continue through
       // consecutive made tracks without sending a different recording to the selected service.
@@ -1324,6 +1367,9 @@ export class MoondogApplication {
     const extra = avoided.length ? { skipped_avoided_count: avoided.length } : {};
     if (!entries.length) return { state: missingMade ? "not_found" : "empty", playlist: named, ...(missingMade ? { not_found: missingMade } : {}), ...extra };
     const songs = entries.filter((entry) => entry.kind === "song");
+    // Made tracks play on any service, so only songs stop when the listener chooses another.
+    if (songs.length && selection) signal = request ? AbortSignal.any([request, selection.signal]) : selection.signal;
+    signal?.throwIfAborted();
     // Only made tracks, or Apple Music chosen: Moondog's own player, with both in one queue.
     if (!songs.length || service === "apple_music") {
       if (typeof this.musicPreviewPlayer?.playList !== "function") throw Object.assign(new Error("Moondog's local player is unavailable."), { code: "library_no_player" });
@@ -1333,13 +1379,21 @@ export class MoondogApplication {
       }
       const refs = [];
       const avoidedFound = [];
-      const found = await mapLimited(entries.slice(0, 50), 6, async (entry) => {
+      const unreached = [];
+      const list = entries.slice(0, 50);
+      const failed = await this.#readCatalogTracks(list, { signal });
+      const found = await mapLimited(list, 6, async (entry) => {
         signal?.throwIfAborted();
         if (entry.kind === "made") {
           const file = await this.localGenerator?.trackFile?.(entry.made_id);
           return file ? { generated: true, id: entry.made_id, title: entry.title, file } : null;
         }
-        const song = await this.#findUpNext("moondog", { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs }).catch(() => null);
+        if (failed.has(entry.refs?.apple_music_id)) { unreached.push(entry.id); return null; }
+        const song = await this.#findUpNext("moondog", { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs }).catch((error) => {
+          // A title the catalog can't be asked about is not found there; any other error leaves the song unknown.
+          if (error?.code !== "apple_music_catalog_query_invalid") unreached.push(entry.id);
+          return null;
+        });
         if (!song) return null;
         // The catalog's recording can credit more than the entry named (a feature, a longer title); an Avoid still holds.
         if (!this.avoidAllows(song.track)) { avoidedFound.push(entry.id); return null; }
@@ -1350,11 +1404,12 @@ export class MoondogApplication {
       });
       signal?.throwIfAborted();
       const tracks = found.filter(Boolean);
-      const notFound = missingMade + found.length - tracks.length - avoidedFound.length;
+      const notFound = missingMade + found.length - tracks.length - avoidedFound.length - unreached.length;
       const skipped = avoided.length + avoidedFound.length;
-      Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {});
+      Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {}, unreached.length ? { unreached: unreached.length } : {});
       if (entries.length > found.length) extra.remaining_count = entries.length - found.length;
-      if (!tracks.length || (selectedMade && !found[0])) return { state: "not_found", playlist: named, not_found: notFound, ...extra };
+      const missing = missingPlay(chosen, { list, found, avoidedFound, unreached });
+      if (missing) return { ...missing, playlist: named, not_found: notFound, ...extra };
       this.libraryStore.rememberRefs(refs);
       // A playlist replaces Moondog's stream and quiets the other players, as any music Moondog starts does.
       await this.#endStream("replaced");
@@ -1374,14 +1429,16 @@ export class MoondogApplication {
       if (!this.spotifyPlaybackReady()) throw Object.assign(new Error("Spotify is not ready to play here."), { code: "spotify_not_ready" });
       const list = songs.slice(0, 100);
       if (songs.length > list.length) extra.remaining_count = songs.length - list.length;
-      const { uris, avoidedFound } = await this.#spotifyUrisOf(list, { signal, sameRecording: true });
+      const { uris, avoidedFound, unreached } = await this.#spotifyUrisOf(list, { signal, sameRecording: true });
       const playable = uris.filter(Boolean);
       const skipped = avoided.length + avoidedFound.length;
-      Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {});
-      const unfound = missingMade + list.length - playable.length - avoidedFound.length;
-      if (!playable.length) return { state: "not_found", playlist: named, not_found: unfound, left_out_made: leftOut, ...extra };
+      Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {}, unreached.length ? { unreached: unreached.length } : {});
+      const unfound = missingMade + list.length - playable.length - avoidedFound.length - unreached.length;
+      const missing = missingPlay(chosen, { list, found: uris, avoidedFound, unreached });
+      if (missing) return { ...missing, playlist: named, not_found: unfound, left_out_made: leftOut, ...extra };
       signal?.throwIfAborted();
-      const receipt = await this.#resumeSpotifySelection({ uris: playable }, { signal, played: [] });
+      // The start itself watches the chosen service, so a write already sent is never reported as unknown.
+      const receipt = await this.#resumeSpotifySelection({ uris: playable }, { signal: request, played: [] });
       return { state: receipt.state === "accepted" ? "playing" : receipt.state, player: "spotify", playlist: named, playing: playable.length,
         not_found: unfound, left_out_made: leftOut, ...extra };
     }
@@ -1390,16 +1447,20 @@ export class MoondogApplication {
       const list = songs.slice(0, 20);
       if (songs.length > list.length) extra.remaining_count = songs.length - list.length;
       const receipt = await player.play({ items: list.map((entry) => ({ title: entry.title, artist: entry.artist_credit,
-        ...(entry.refs?.netease_id ? { recordingId: entry.refs.netease_id } : {}) })), mode: "play", library: true,
+        ...(entry.refs?.netease_id ? { recordingId: entry.refs.netease_id } : {}) })), mode: "play", library: true, chosen: Boolean(chosen) && chosen === list[0], signal,
         intent: "播放听者自己的歌单", beforePlay: async () => {
           signal?.throwIfAborted();
           await this.quietOtherPlayers("netease", { signal });
           signal?.throwIfAborted();
         }, allow: (song) => !signal?.aborted && this.avoidAllows(Array.isArray(song.artists)
           ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
+      // A song that started before the listener pressed Stop is playing, so it is still named.
+      if (receipt?.mode !== "playing" || selection?.signal.aborted) signal?.throwIfAborted();
       const skipped = avoided.length + (receipt?.skipped_avoided_count ?? 0);
       if (skipped) extra.skipped_avoided_count = skipped;
-      return { state: receipt?.mode === "playing" ? "playing" : "not_found", player: "netease", playlist: named,
+      if (receipt?.unreached) extra.unreached = receipt.unreached.length;
+      const state = receipt?.mode === "playing" ? "playing" : receipt?.chosen_missing ? "not_found" : receipt?.unreached ? "service_unreachable" : "not_found";
+      return { state, ...(receipt?.chosen_missing ? { chosen: true } : {}), player: "netease", playlist: named,
         playing: receipt?.songs?.length ?? 0, not_found: missingMade + (receipt?.not_found?.length ?? 0) + (receipt?.unplayable?.length ?? 0),
         left_out_made: leftOut, ...extra };
     }
@@ -1468,11 +1529,12 @@ export class MoondogApplication {
 
   // The Spotify recording of each library song, in the songs' order: the one a play or an export found before, or a
   // search by title and artist, kept on the entry for next time. null stands for a song Spotify doesn't have or an
-  // Avoid holds back; avoidedFound names the second kind. A play (sameRecording) keeps the entry's recording: a live
+  // Avoid holds back; avoidedFound names the second kind, and unreached the songs whose search failed. A play (sameRecording) keeps the entry's recording: a live
   // take or a remix for a studio song is not it. An export takes any title by the entry's artist, as it always has.
   async #spotifyUrisOf(list, { signal, sameRecording = false } = {}) {
     const refs = [];
     const avoidedFound = [];
+    const unreached = [];
     // A recording's own title and credit can name more than the entry does (a feature); an Avoid holds against it.
     const allowed = (title, credit) => this.avoidAllows({ title, artist_credit: credit });
     const uris = await mapLimited(list, 4, async (entry) => {
@@ -1487,7 +1549,12 @@ export class MoondogApplication {
         return null;
       }
       signal?.throwIfAborted();
-      const { matched } = await this.spotifyResolveSongs([{ title: entry.title, artist: entry.artist_credit }], { signal }).catch(() => ({ matched: [] }));
+      const { matched } = await this.spotifyResolveSongs([{ title: entry.title, artist: entry.artist_credit }], { signal })
+        .catch((error) => {
+          // A title too long to search for is not found there; any other error leaves the song unknown.
+          if (!["invalid_search_query", "invalid_spotify_songs"].includes(error?.code)) unreached.push(entry.id);
+          return { matched: [] };
+        });
       // A match reaches the model without its URI; the host keeps it under the match's reference.
       const ref = matched[0]?.item_ref_id;
       const known = ref ? this.spotifyHostReadItems().find((item) => item.item_ref_id === ref) : null;
@@ -1503,7 +1570,7 @@ export class MoondogApplication {
     });
     signal?.throwIfAborted();
     this.libraryStore.rememberRefs(refs);
-    return { uris, avoidedFound };
+    return { uris, avoidedFound, unreached };
   }
 
   /** Export exactly the local entries the listener kept, using their stored links and any retained audio. */
@@ -2123,6 +2190,17 @@ export class MoondogApplication {
     return this.playbackSelection.subscribe(listener);
   }
 
+  // Aborts when the listener leaves this service for another. A play under a service they had not chosen goes on.
+  #watchPlaybackService(service) {
+    const changed = new AbortController();
+    let selected = this.playbackService;
+    const stop = this.onPlaybackServiceChange((next) => {
+      if (selected === service && next !== service) changed.abort();
+      selected = next;
+    });
+    return { signal: changed.signal, stop, requireSelected() { if (changed.signal.aborted) throw serviceChangedError(); } };
+  }
+
   // What the agent can tell the listener about its own setup, and what it can change when asked.
   async settingsStatus(runtime = {}) {
     const playback = this.playbackStatus();
@@ -2517,6 +2595,8 @@ export class MoondogApplication {
     const projectionInvalid =
       this.domainServicesError !== null &&
       this.domainServicesError !== "projection_not_built";
+    // Someone who has imported nothing has no projection to rebuild, so there is no reason to give.
+    const nothingImported = source.state === "missing" && [null, "projection_subject_unavailable"].includes(this.domainServicesError);
     return {
       state: projectionInvalid ? "invalid" : "not_materialized",
       source_state: source.state,
@@ -2525,10 +2605,10 @@ export class MoondogApplication {
       ...(this.domainServicesError
         ? { error: this.domainServicesError }
         : {}),
-      reason:
+      ...(nothingImported ? {} : { reason:
         projectionInvalid
           ? "The local ProfileProjection is unavailable or invalid. Rebuild it from the verified Apple import batch before using library-aware tools."
-          : "The verified Apple library snapshot is canonical input, but its disposable ProfileProjection has not been built yet. Run the local projection rebuild before using library-aware tools.",
+          : "The verified Apple library snapshot is canonical input, but its disposable ProfileProjection has not been built yet. Run the local projection rebuild before using library-aware tools." }),
       next_contracts: [
         "library_track_observation",
         "profile_evidence_v2",
@@ -3105,8 +3185,11 @@ export class MoondogApplication {
 
   // One saved message and its reply as the screen shows them.
   conversationEntryTurns(entry) {
+    const albums = this.libraryReady() ? selectedAlbums(entry.library_ref) : null;
+    // A kept album selection opens by the ids its albums have now.
+    const libraryRef = albums ? albumSelectionRef(this.#currentAlbums(albums)) ?? entry.library_ref : entry.library_ref;
     return [
-      { role: 'user', text: entry.user_text, ...(entry.library_ref ? { libraryRef: entry.library_ref } : {}), created_at: entry.created_at, transient: entry.transient },
+      { role: 'user', text: entry.user_text, ...(libraryRef ? { libraryRef } : {}), created_at: entry.created_at, transient: entry.transient },
       // A reply still running holds only what it had shown so far.
       { role: 'assistant', text: entry.outcome === 'running' ? unfinishedConversationReply(entry.assistant_text)
         : entry.assistant_text || (entry.outcome === 'completed' ? '' : unfinishedConversationReply()),
@@ -3536,13 +3619,16 @@ export class MoondogApplication {
       .map(item => ({ providerTrackId: uri, isrc: item.isrc, title: item.name, artists: item.artists }))),
     ...(album ? [{ action: "play.album", release: album.type === "album" ? album.name : album.album, artists: album.artists }] : [])];
     const explicitDevice = parameters.deviceId !== undefined;
-    return this.requireSpotifyService().resume(parameters, { signal,
+    const service = this.requireSpotifyService();
+    const selection = this.#watchPlaybackService("spotify");
+    return service.resume(parameters, { signal,
       onPlaybackStarted: this.spotifyPlaybackStarted,
       preferredDeviceId: this.spotifyPreferredPlaybackDevice,
       allowDeviceSwitch: explicitDevice,
       // If Spotify will not start the album at this song, the song plays alone.
       trackFallback: parameters.offsetUri !== undefined,
       beforeDispatch: () => {
+        selection.requireSelected();
         if (transaction && attempt) this.#requireCurrentPlaybackAttempt(transaction, attempt);
         beforeDispatch?.();
       },
@@ -3566,7 +3652,7 @@ export class MoondogApplication {
       if (attempt) attempt.outcome = error.actionNotDispatched ? "not_sent" : error.outcomeUnknown ? "unknown" : "not_confirmed";
       error.playbackTargets = targets;
       throw error;
-    });
+    }).finally(selection.stop);
   }
 
   spotifyControl({ action, ...parameters }, { signal } = {}) {
@@ -5070,7 +5156,13 @@ export class MoondogApplication {
     return { ...receipt, ...skippedAvoided([...avoided, ...(receipt.skipped_avoided ?? [])]) };
   }
 
-  async #queueSpotifyTracks(tracks, resolvedByRef, { signal, deviceId, seenUris = null, limit = tracks.length, domainServices = null, knownTrack = null, rethrow = false, ledgerAction = "queue.add" } = {}) {
+  async #queueSpotifyTracks(tracks, resolvedByRef, options) {
+    const selection = this.#watchPlaybackService("spotify");
+    try { return await this.#queueSpotifyTracksOn(selection, tracks, resolvedByRef, options); }
+    finally { selection.stop(); }
+  }
+
+  async #queueSpotifyTracksOn(selection, tracks, resolvedByRef, { signal, deviceId, seenUris = null, limit = tracks.length, domainServices = null, knownTrack = null, rethrow = false, ledgerAction = "queue.add" } = {}) {
     const label = (track) => ({ title: track.title, artist_credit: track.artist_credit });
     // A remaster or a second copy of the same song is a duplicate too, not only the same URI.
     const seenSongs = new Set();
@@ -5104,6 +5196,7 @@ export class MoondogApplication {
       let dispatching = false;
       try {
         const requireAllowed = () => {
+          selection.requireSelected();
           if (domainServices?.filterDiscoveryTracks?.([track]).length === 0) throw listenerAvoidError();
         };
         requireAllowed();

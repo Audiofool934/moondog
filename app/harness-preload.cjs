@@ -1130,7 +1130,7 @@ const STATES = {
     STATES.taste();
     setTimeout(() => { const record = document.querySelector(".pressing canvas"); record?.focus(); for (let i = 0; i < 4; i += 1) record?.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })); }, 400);
   },
-  "taste-focus"() { STATES.taste(); return { hover: ".pressing .person:nth-child(4)" }; },
+  "taste-focus"() { STATES.taste(); return { hover: ".pressing li:nth-child(4) .person" }; },
   "settings-about"() { STATES.reply(); slash("help"); },
   "settings-offline"() { STATES.offline(); slash("service"); },
   // NetEase Cloud Music chosen and signed in, playing another artist's recording of a song.
@@ -1437,6 +1437,8 @@ window.__harness = {
   state: null,
   send,
   player,
+  collection,
+  tastePage,
   // What the window sent the stand-in core, for checks.
   sent: [],
 };

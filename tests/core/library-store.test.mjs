@@ -221,3 +221,63 @@ test("songs that share an album's name and cover are one album, whoever each son
   assert.equal(library.playlist(film.id).entries.length, 3);
   assert.equal(library.playlist(film.id).artist, "Various Artists");
 });
+
+test("an artist whose own name holds a comma keeps it, and a duet stays under its first singer", async t => {
+  const names = async credits => {
+    const library = await openLibraryStore({ databasePath: ":memory:" });
+    t.after(() => library.close());
+    library.savePlaylist({ name: "Fictional shelf", entries: credits.map((credit, index) => {
+      const [artist_credit, album] = [credit].flat();
+      return { title: `Song ${index}`, artist_credit, album: album ?? `Record ${index}` };
+    }) });
+    return { library, artists: library.collection().artists.map(artist => [artist.name, artist.count]) };
+  };
+  // A whole library of one credit has nothing to say its comma joins two artists.
+  assert.deepEqual((await names(["Earth, Wind & Fire"])).artists, [["Earth, Wind & Fire", 1]]);
+  // The shorter credit another song has is where the name ends, with a guest after a comma or an "&".
+  assert.deepEqual((await names(["Earth, Wind & Fire", "Tyler, The Creator", "Tyler, The Creator, Guest", "Tyler, The Creator & Other Guest", "Singer", "Singer, Guest",
+    "Singer, Guest feat. Someone"])).artists, [["Earth, Wind & Fire", 1], ["Singer", 3], ["Tyler, The Creator", 3]]);
+  // Real duets without the singer alone: two guests who are not one name going on.
+  assert.deepEqual((await names(["Singer, Ana", "Singer, Ben", "Singer、Cy"])).artists, [["Singer", 3]]);
+  assert.deepEqual((await names(["Tyler, The Creator, Ana", "Tyler, The Creator, Ben"])).artists, [["Tyler, The Creator", 2]]);
+  // Artists who share a first part stay apart, one name going on from another or each with an album to itself.
+  assert.deepEqual((await names(["Crosby, Stills & Nash", "Crosby, Stills, Nash & Young"])).artists, [["Crosby, Stills & Nash", 1], ["Crosby, Stills, Nash & Young", 1]]);
+  assert.deepEqual((await names([["Emerson, Lake & Palmer", "First"], ["Emerson, Lake & Palmer", "First"], ["Emerson, Lake & Powell", "Second"], ["Emerson, Lake & Powell", "Second"]])).artists,
+    [["Emerson, Lake & Palmer", 2], ["Emerson, Lake & Powell", 2]]);
+  // The same with one song each: "&" after a shared first part does not make "Emerson" or "Emerson, Lake" an artist.
+  assert.deepEqual((await names(["Emerson, Lake & Palmer", "Emerson, Lake & Powell"])).artists, [["Emerson, Lake & Palmer", 1], ["Emerson, Lake & Powell", 1]]);
+  // A name known only with its guests, after a comma or an "&".
+  assert.deepEqual((await names(["Tyler, The Creator & Ana", "Tyler, The Creator & Ben"])).artists, [["Tyler, The Creator", 2]]);
+  assert.deepEqual((await names(["Tyler, The Creator & Ana", "Tyler, The Creator, Ben", "Tyler, The Creator, Cy & Di", "Tyler, The Creator feat. Ed"])).artists, [["Tyler, The Creator", 4]]);
+  assert.deepEqual((await names(["Harry Connick, Jr. & Ana", "Harry Connick, Jr. & Ben"])).artists, [["Harry Connick, Jr.", 2]]);
+  assert.deepEqual((await names(["Earth, Wind & Fire & Ana", "Earth, Wind & Fire, Ben"])).artists, [["Earth, Wind & Fire", 2]]);
+  // A singer never credited alone, with some guests on more than one song.
+  assert.deepEqual((await names(["Singer, Ana", "Singer, Ana, Ben", "Singer, Cy", "Singer, Di & Ed"])).artists, [["Singer", 4]]);
+  // One album with a different guest on each song is its singer's.
+  const guests = await names([["Singer, Ana", "Duets"], ["Singer, Ben", "Duets"], ["Singer, Ana", "Duets"]]);
+  assert.deepEqual(guests.library.collection().albums.map(album => [album.name, album.artist, album.count]), [["Duets", "Singer", 3]]);
+  // The map reads playlists by the same names.
+  const { library } = await names(["Earth, Wind & Fire", "Singer", "Singer, Guest"]);
+  assert.deepEqual([...library.mapArtists().together.keys()].sort(), ["artist:earth wind fire", "artist:singer"]);
+  assert.equal(library.saveSourceLibrary("apple_music", [{ title: "One", artist_credit: "Singer", album: "LP" }, { title: "Two", artist_credit: "Singer, Guest", album: "LP" }],
+    { name: "Apple Music" }).albums, 1);
+});
+
+test("an album or artist kept under a shorter or longer credit still opens", async t => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => library.close());
+  library.savePlaylist({ name: "Shelf", entries: [{ title: "One", artist_credit: "Earth, Wind & Fire", album: "Sample LP" }, { title: "Two", artist_credit: "Singer, Guest", album: "Duet" }] });
+  const album = library.playlist("album:sample lp|earth");
+  assert.deepEqual([album.id, album.artist, album.entries.length], ["album:sample lp|earth", "Earth, Wind & Fire", 1]);
+  assert.equal(library.playlist("artist:earth").name, "Earth, Wind & Fire");
+  assert.equal(library.currentCollectionId("album:sample lp|earth"), "album:sample lp|earth wind fire");
+  assert.equal(library.currentCollectionId("album:sample lp|earth wind fire"), "album:sample lp|earth wind fire");
+  // The duet was an artist of its own until the singer's own song came in.
+  assert.equal(library.playlist("artist:singer guest").name, "Singer, Guest");
+  library.addEntries(SAVED_PLAYLIST_ID, [{ title: "Alone", artist_credit: "Singer" }]);
+  assert.equal(library.playlist("artist:singer guest").name, "Singer");
+  assert.equal(library.currentCollectionId("artist:singer guest"), "artist:singer");
+  assert.equal(library.playlist("album:duet|singer guest").artist, "Singer");
+  assert.equal(library.playlist("album:sample lp|wind"), null);
+  assert.equal(library.currentCollectionId("artist:nobody"), null);
+});

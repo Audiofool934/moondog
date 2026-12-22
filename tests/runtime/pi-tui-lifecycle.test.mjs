@@ -409,6 +409,24 @@ test("resume cancellation and an unmatched filter preserve the current conversat
   assert.deepEqual(runtime.prompts.at(-1), { text: draft, history: currentTurns, sessionId: currentId });
 });
 
+test("/resume lists every saved conversation and names the oldest one it reopens", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [{ user: "First winter request", assistant: "Fixture reply." }]);
+  const { application, terminal, saved } = fixture;
+  const [oldest] = application.listSavedSessions();
+  const rows = [...Array.from({ length: 1200 }, (_, index) => ({ ...oldest, session_id: `later-${index}`, title: `Later request ${index}` })),
+    { ...oldest, title: "First winter evening" }];
+  context.mock.method(application, "listSavedSessions", ({ limit = 200 } = {}) => rows.slice(0, limit));
+  await fixture.launch();
+  await fixture.submit("/resume", "Pick up where you left off");
+  terminal.output = "";
+  terminal.send("First winter");
+  await fixture.outputIncludes("First winter evening");
+  terminal.send("\r");
+  await fixture.outputIncludes("Back in: First winter evening");
+  await fixture.submit("/new", "A fresh start.");
+  await fixture.submit(`/resume ${saved[0].session_id}`, "Back in: First winter evening");
+});
+
 test("/resume with no saved conversations leaves the empty session and draft intact", async (context) => {
   const fixture = await createSavedConversationFixture(context);
   const { application, runtime, terminal } = fixture;
@@ -537,6 +555,17 @@ test("structured TUI arguments preserve quoted identities and never expand shell
   assert.deepEqual(parseTuiArguments('import-history /tmp/Music\\ Archive.zip'), ["import-history", "/tmp/Music Archive.zip"]);
   assert.throws(() => parseTuiArguments('correct --track "unfinished'), /Unclosed quote/);
   assert.throws(() => parseTuiArguments("correct --track unfinished\\"), /Incomplete escape/);
+});
+
+test("an apostrophe in a TUI argument is text, not the start of a quote", () => {
+  assert.deepEqual(parseTuiArguments("search what's new with Radiohead"), ["search", "what's", "new", "with", "Radiohead"]);
+  assert.deepEqual(parseTuiArguments("search what's Bowie's best"), ["search", "what's", "Bowie's", "best"]);
+  assert.deepEqual(parseTuiArguments("search 'til tuesday"), ["search", "'til", "tuesday"]);
+  assert.deepEqual(parseTuiArguments("search 'til tuesday don't stop"), ["search", "'til", "tuesday", "don't", "stop"]);
+  assert.deepEqual(parseTuiArguments("search '90s hits that aren't cheesy"), ["search", "'90s", "hits", "that", "aren't", "cheesy"]);
+  assert.deepEqual(parseTuiArguments("search 'Don't Stop' --by 'Fleetwood Mac'"), ["search", "Don't Stop", "--by", "Fleetwood Mac"]);
+  assert.deepEqual(parseTuiArguments("search 7\" singles"), ["search", '7"', "singles"]);
+  assert.deepEqual(parseTuiArguments("--track \"don't stop\""), ["--track", "don't stop"]);
 });
 
 test("TUI shows the listening profile after each import, then supports correction and retraction without a model", async (context) => {
@@ -1704,6 +1733,23 @@ for (const toolsExecuted of [false, true]) {
   });
 }
 
+test("TUI says a request may be partly done when the model refuses after a tool ran", async (context) => {
+  for (const toolsExecuted of [false, true]) {
+    const terminal = new FakeTerminal();
+    const signalTarget = new EventEmitter();
+    const runtime = { ...configuredFakeRuntime([]), async prompt() {
+      throw Object.assign(new Error("You've used today's allowance."), { code: "moondog_daily_allowance_used", toolsExecuted });
+    } };
+    const running = runMoondogTui({ application: fakeApplication(), runtime, terminal, signalTarget });
+    context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+    await waitForStart(terminal);
+    terminal.send("Save this playlist.");
+    terminal.send("\r");
+    await waitFor(() => terminal.output.includes("The model couldn't answer."));
+    assert.equal(/may already be done/u.test(stripVTControlCharacters(terminal.output)), toolsExecuted);
+  }
+});
+
 test("TUI can select a Pi model and use the rebuilt runtime", async () => {
   const terminal = new FakeTerminal();
   const signalTarget = new EventEmitter();
@@ -1863,8 +1909,9 @@ test("/endpoint lists endpoints, and adds one on the paused terminal so /model o
   await running;
 });
 
-for (const [command, code] of [["/auth deepseek", "auth_login_cancelled"], ["/spotify login", "spotify_auth_aborted"]]) {
-  test(`${command} redraws immediately and says the sign-in was cancelled`, async (context) => {
+for (const [command, code, said] of [["/auth deepseek", "auth_login_cancelled", "Sign-in cancelled."], ["/spotify login", "spotify_auth_aborted", "Sign-in cancelled."],
+  ["/endpoint add", "endpoint_cancelled", "Cancelled."]]) {
+  test(`${command} redraws immediately and says it was cancelled`, async (context) => {
     const terminal = new FakeTerminal();
     const signalTarget = new EventEmitter();
     let cancelLogin;
@@ -1873,6 +1920,7 @@ for (const [command, code] of [["/auth deepseek", "auth_login_cancelled"], ["/sp
       application: fakeApplication(), runtime: fakeRuntime(), terminal, signalTarget,
       runAuth: () => login,
       runSpotify: () => login,
+      runEndpoint: () => login,
       environment: { TERM: "xterm-256color", MOONDOG_MOTION: "off" },
     });
     context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
@@ -1884,9 +1932,10 @@ for (const [command, code] of [["/auth deepseek", "auth_login_cancelled"], ["/sp
     await new Promise((resolve) => setTimeout(resolve, 30));
     terminal.output = "";
     cancelLogin(Object.assign(new Error("Fixture login was cancelled."), { code }));
-    await waitFor(() => terminal.output.includes("Sign-in cancelled."));
+    await waitFor(() => terminal.output.includes(said));
     assert.equal(terminal.startCount, 2);
     assert.match(terminal.output, /Cancelled\./u);
+    assert.equal(terminal.output.includes("Sign-in cancelled."), said === "Sign-in cancelled.");
     assert.doesNotMatch(terminal.output, /didn't work/u, "a cancel the listener chose is not a failure");
     terminal.send("/help");
     terminal.send("\r");
@@ -2419,6 +2468,37 @@ test("/language switches and saves the reply language without a model call", asy
   terminal.send("\r");
   await waitFor(() => stripVTControlCharacters(terminal.output).includes("Usa /language"));
   assert.equal(application.locale, "es");
+});
+
+test("a reply that breaks after something happened says what happened and why it stopped", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  const receipt = "The reply was interrupted.\n\n- Wind of Change";
+  let frame;
+  const doRender = TuiAltScreen.prototype.doRender;
+  context.mock.method(TuiAltScreen.prototype, "doRender", function () {
+    doRender.call(this);
+    frame = this.captureRenderState();
+  });
+  const screen = () => frame?.previousLines.map(stripVTControlCharacters).join(" ").replace(/\s+/gu, " ") ?? "";
+  let result;
+  const running = runMoondogTui({
+    application: { ...fakeApplication(), locale: "en" }, terminal, signalTarget,
+    runtime: { ...configuredFakeRuntime([]), prompt: async () => ({ status: "interrupted", text: receipt, ...result }) },
+    environment: { TERM: "xterm-256color", MOONDOG_ART: "ascii", MOONDOG_MOTION: "off", MOONDOG_LANGUAGE: "en" },
+  });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  await waitForStart(terminal);
+  const breaks = async (value, expected) => {
+    result = value;
+    terminal.send("play it");
+    terminal.send("\r");
+    await waitFor(() => screen().includes(expected));
+    for (const words of ["Wind of Change", "Response interrupted. What already happened is shown."]) assert.ok(screen().includes(words), words);
+  };
+  await breaks({ refusal: { code: "moondog_daily_allowance_used", message: "raw words" } }, "You've used today's Moondog allowance.");
+  await breaks({ refusal: { code: "moondog_new_reason", message: "A reason with no words here yet." } }, "A reason with no words here yet.");
+  await breaks({ connectionFailed: true }, "The connection to the model dropped.");
 });
 
 test("the listening room switches its own screen text with /language, including wide Chinese text", async (context) => {

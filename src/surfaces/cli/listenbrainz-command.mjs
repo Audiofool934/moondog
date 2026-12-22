@@ -1,5 +1,5 @@
 import { readListenBrainzHistoryFile } from "../../integrations/listenbrainz/history-file.mjs";
-import { sanitizeTerminalText } from "./format-output.mjs";
+import { leftOutLine, leftOutRecords, sanitizeTerminalText } from "./format-output.mjs";
 
 export function listenBrainzHelpText() {
   return `# Moondog ListenBrainz
@@ -53,11 +53,13 @@ function exactArguments(action, rest, count, usage) {
 }
 
 function formatImport(value) {
+  const leftOut = leftOutRecords(value);
   const overlaps = (value.superseded_events ?? 0) + (value.mirrored_events ?? 0);
   const upgraded = value.upgraded_recording_events ?? 0;
   return [
     "# Your ListenBrainz history is in",
-    `- ${value.input_records ?? 0} listens in the file, from ${value.earliest_occurred_at?.slice(0, 10) ?? "an unknown date"} to ${value.latest_occurred_at?.slice(0, 10) ?? "an unknown date"}`,
+    `- ${(value.input_records ?? 0) + leftOut} listens in the file${leftOut ? `, ${value.input_records ?? 0} of them usable` : ""}, from ${value.earliest_occurred_at?.slice(0, 10) ?? "an unknown date"} to ${value.latest_occurred_at?.slice(0, 10) ?? "an unknown date"}`,
+    ...(leftOut ? [leftOutLine(leftOut)] : []),
     value.already_imported
       ? "- You imported this file before, so nothing new was added"
       : `- New source records ${value.inserted_events ?? 0} · Already recorded ${value.duplicate_events ?? 0}`,
@@ -117,6 +119,7 @@ export async function runListenBrainzCommand({
   const result = {
     provider: "listenbrainz",
     ...receipt,
+    ...(bundle.excluded_records ? { excluded_records: bundle.excluded_records } : {}),
     mapped_track_refs: bundle.track_refs.filter(
       (track) => track.identity_status === "resolved",
     ).length,

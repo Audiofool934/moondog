@@ -10,6 +10,7 @@ import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
 import { createPlayerNow, readListeningNow } from "../../src/core/listening-now.mjs";
 import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
+import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
 import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 
 const MADE = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
@@ -569,6 +570,28 @@ test("selected albums retain their order and exact credits through Library draft
   }
 });
 
+test("an album selection kept under older ids still finds, names and reopens its albums", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const application = new MoondogApplication({ libraryStore, ownsServices: false });
+  t.after(() => application.close());
+  libraryStore.savePlaylist({ name: "Shelf", entries: [{ title: "One", artist: "Earth, Wind & Fire", album: "Sample LP" }, { title: "Two", artist: "Vale", album: "Other" }] });
+  const now = "album:sample lp|earth wind fire", old = "album:sample lp|earth";
+  const ref = albumSelectionRef([old, "album:other|vale"]);
+  assert.equal(application.libraryLocationAvailable(ref), true);
+  // The window samples what it shows now, or what it showed before.
+  for (const sampled of [now, old]) {
+    const { total, candidates, scope } = application.libraryAlbumCandidates(ref, [sampled]);
+    assert.deepEqual([total, candidates.map(album => [album.id, album.saved_songs]), scope.has(now)], [2, [[now, ["One"]]], true]);
+  }
+  assert.deepEqual([...application.libraryAlbumCandidates(ref, [now], [old]).scope], ["album:other|vale"]);
+  assert.match(application.libraryMentionNote([{ text: "@2 albums", libraryRef: ref }]), /earth wind fire\)\n\s+Saved songs \(1 total\): \["One"\]/u);
+  // The transcript gives the window ids it can select. An album that is gone stays named.
+  const shown = (library_ref) => application.conversationEntryTurns({ user_text: "@2 albums", library_ref, outcome: "completed", assistant_text: "" })[0].libraryRef;
+  assert.deepEqual(selectedAlbums(shown(ref)), [now, "album:other|vale"]);
+  assert.deepEqual(selectedAlbums(shown(albumSelectionRef([old, now, "album:gone|a"]))), [now, "album:gone|a"]);
+  assert.equal(shown("search:one"), "search:one");
+});
+
 test("a message's @ names point at the library, and the agent edits a playlist by its songs' titles", async () => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const application = new MoondogApplication({ libraryStore, playbackService: "apple_music" });
@@ -846,4 +869,180 @@ test("saving a song by name can fill its album without opening Saved or adding t
   await ready;
   assert.deepEqual(libraryStore.collection().albums.map(album => album.name), ["The Division Bell"]);
   assert.equal(libraryStore.playlist("saved").entries.length, 1);
+});
+
+test("a Library play asks Apple for its stored songs in one request, in order, and tells a failed lookup from a missing song", async t => {
+  const artwork_url = "https://is1-ssl.mzstatic.com/a/300x300bb.jpg";
+  let requests = [], answer = () => true;
+  const raw = id => ({ wrapperType: "track", kind: "song", trackId: id, trackName: `Paper Song ${id}`, artistName: "Fold", collectionName: "Sheets",
+    trackViewUrl: `https://music.apple.com/us/album/x/1?i=${id}`, previewUrl: `https://audio-ssl.itunes.apple.com/${id}.m4a` });
+  const catalog = createAppleMusicCatalog({ storefront: () => "US", client: createAppleMusicCatalogClient({ storefront: () => "US", cacheTtlMs: 60_000, fetchImpl: async url => {
+    const id = url.searchParams.get("id"), term = url.searchParams.get("term");
+    requests.push(id ?? term);
+    if (!answer(id ?? term)) return { ok: false, status: 403 };
+    const found = id ? id.split(",").map(Number).filter(each => each < 900) : [Number(/Song (\d+)/u.exec(term)?.[1])].filter(each => each && each < 900);
+    return { ok: true, status: 200, json: async () => ({ results: url.searchParams.get("entity") === "song" ? found.map(raw).reverse() : [] }) };
+  } }) });
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = ownPlayer();
+  const app = new MoondogApplication({ libraryStore, musicCatalog: catalog, musicPreviewPlayer: player, playbackService: "apple_music" });
+  t.after(() => app.close());
+  app.avoidAllows = () => true;
+  app.quietOtherPlayers = async () => {};
+  const list = (name, songs) => libraryStore.savePlaylist({ name, entries: songs.map(([id, stored = true]) => ({ title: `Paper Song ${id}`, artist: "Fold",
+    refs: { artwork_url, ...(stored ? { apple_music_id: String(id) } : {}) } })) }).id;
+
+  const long = await app.playLibrary({ playlistId: list("Long", Array.from({ length: 50 }, (_, index) => [101 + index])) });
+  assert.equal(requests.length, 1);
+  assert.deepEqual([long.playing, long.not_found, "unreached" in long], [50, 0, false]);
+  assert.deepEqual(player.played[0].map(track => track.title), Array.from({ length: 50 }, (_, index) => `Paper Song ${101 + index}`));
+
+  // Refused: the songs with a stored ID are not asked for again one by one.
+  requests = [];
+  answer = asked => !String(asked).includes(",");
+  const partly = await app.playLibrary({ playlistId: list("Partly", [[101], [201], [202], [203, false], [950, false]]) });
+  assert.deepEqual([partly.state, partly.playing, partly.not_found, partly.unreached], ["playing", 2, 1, 2]);
+  assert.equal(requests.filter(asked => /^\d/u.test(asked)).length, 1);
+
+  // Nothing could play and a lookup failed, with a chosen song or without one.
+  answer = () => false;
+  const offline = list("Offline", [[301], [302], [303, false]]);
+  const before = player.played.length;
+  const unreachable = await app.playLibrary({ playlistId: offline });
+  assert.deepEqual([unreachable.state, unreachable.not_found, unreachable.unreached], ["service_unreachable", 0, 3]);
+  const mixed = list("Chosen", [[304, false], [101]]);
+  const [chosen] = libraryStore.playlist(mixed).entries;
+  assert.equal((await app.playLibrary({ playlistId: mixed, entryId: chosen.id })).state, "service_unreachable");
+  assert.equal(player.played.length, before);
+});
+
+test("a chosen song that is missing starts no other song, on any service", async t => {
+  const entries = ["Lost Song", "Second Song"].map(title => ({ title, artist: "Fold" }));
+  const open = async options => {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const { id } = libraryStore.savePlaylist({ name: "Pair", entries });
+    const app = new MoondogApplication({ libraryStore, ownsServices: false, ...options });
+    t.after(() => app.close());
+    app.avoidAllows = () => true;
+    app.quietOtherPlayers = async () => {};
+    return { app, play: () => app.playLibrary({ playlistId: id, entryId: libraryStore.playlist(id).entries[0].id }), all: () => app.playLibrary({ playlistId: id }) };
+  };
+  const player = ownPlayer();
+  const apple = await open({ playbackService: "apple_music", musicPreviewPlayer: player,
+    musicCatalog: { findPreview: async wanted => wanted.title === "Lost Song" ? { state: "not_found" } : catalog.findPreview(wanted) } });
+  const onApple = await apple.play();
+  assert.deepEqual([onApple.state, onApple.chosen, player.played.length], ["not_found", true, 0]);
+  // The playlist itself goes on past a song that is missing.
+  assert.deepEqual([(await apple.all()).state, player.played.length], ["playing", 1]);
+
+  const spotify = await open({ playbackService: "spotify" });
+  const resumed = [];
+  let fails = false;
+  spotify.app.spotifyPlaybackReady = () => true;
+  spotify.app.spotifyHostReadItems = () => [];
+  spotify.app.requireSpotifyService = () => ({ resume: async parameters => { resumed.push(parameters.uris); return { state: "accepted" }; } });
+  spotify.app.spotifyResolveSongs = async ([{ title, artist }]) => {
+    if (title === "Lost Song" && fails) throw Object.assign(new Error("offline"), { code: "spotify_network_error" });
+    return { matched: title === "Lost Song" ? [] : [{ uri: "spotify:track:second", name: title, artists: [artist] }], unmatched: [] };
+  };
+  const onSpotify = await spotify.play();
+  assert.deepEqual([onSpotify.state, onSpotify.chosen, onSpotify.not_found], ["not_found", true, 1]);
+  fails = true;
+  const failed = await spotify.play();
+  assert.deepEqual([failed.state, failed.not_found, failed.unreached], ["service_unreachable", 0, 1]);
+  assert.deepEqual(resumed, []);
+  assert.deepEqual([(await spotify.all()).unreached, resumed.length], [1, 1]);
+  // Words too long for Spotify's search are not found there, so trying again is not offered.
+  spotify.app.spotifyResolveSongs = async () => { throw Object.assign(new Error("too long"), { code: "invalid_search_query" }); };
+  const tooLong = await spotify.play();
+  assert.deepEqual([tooLong.state, tooLong.chosen, tooLong.not_found, "unreached" in tooLong], ["not_found", true, 1, false]);
+
+  let stopNow = () => {}, onLost = () => {}, commands = [], records = ["Second Song"], offline = () => false, now = { status: "stopped", position: 0, duration: 0 };
+  const neteasePlayer = createNeteasePlayer({ run: async args => {
+    commands.push(args[0]);
+    if (args[0] === "search") {
+      if (offline(args.join(" "))) throw Object.assign(new Error("offline"), { code: "netease_failed" });
+      return { success: true, data: { records: records.map((name, index) => ({ id: name, originalId: index + 1, name, artists: [{ name: "Fold" }], visible: true })) } };
+    }
+    if (args[0] === "play") {
+      if (args.includes("Lost Song")) { onLost(); return { success: false, message: "歌曲无版权" }; }
+      now = { status: "playing", title: "Second Song", position: 0.5, duration: 100 };
+      stopNow();
+    }
+    if (args[0] === "state") return { success: true, state: now };
+    return { success: true };
+  }, wait: async () => {} });
+  t.after(() => neteasePlayer.stop?.());
+  await neteasePlayer.check();
+  const netease = await open({ playbackService: "netease", neteasePlayer });
+  const onNetease = await netease.play();
+  assert.deepEqual([onNetease.state, onNetease.chosen, onNetease.not_found], ["not_found", true, 1]);
+  assert.equal(commands.includes("play"), false);
+
+  // Found, then refused when it is played.
+  records = ["Lost Song", "Second Song"];
+  commands = [];
+  const refused = await netease.play();
+  assert.deepEqual([refused.state, refused.chosen, refused.playing, refused.not_found], ["not_found", true, 0, 1]);
+  assert.equal(commands.filter(command => command === "play").length, 1);
+
+  // Stop pressed while NetEase refuses the first song: the next one does not start.
+  const { id: pairId } = netease.app.libraryStore.view().playlists.find(({ name }) => name === "Pair");
+  const refusing = new AbortController();
+  onLost = () => refusing.abort();
+  commands = [];
+  await assert.rejects(netease.app.playLibrary({ playlistId: pairId }, { signal: refusing.signal }), { name: "AbortError" });
+  assert.equal(commands.filter(command => command === "play").length, 1);
+  onLost = () => {};
+
+  // Stop pressed while NetEase starts the song: it is playing, so the result still says so.
+  const stopping = new AbortController();
+  stopNow = () => stopping.abort();
+  assert.equal((await netease.app.playLibrary({ playlistId: pairId }, { signal: stopping.signal })).state, "playing");
+  stopNow = () => {};
+  now = { status: "stopped", position: 0, duration: 0 };
+
+  // Out of reach: NetEase is asked once, and nothing plays.
+  offline = () => true;
+  commands = [];
+  for (const play of [netease.play, netease.all]) {
+    const failedPlay = await play();
+    assert.deepEqual([failedPlay.state, "chosen" in failedPlay, failedPlay.not_found, failedPlay.unreached], ["service_unreachable", false, 0, 2]);
+  }
+  assert.deepEqual(commands, ["search", "search"]);
+  // The playlist itself goes on past the refused song.
+  offline = () => false;
+  const whole = await netease.all();
+  assert.deepEqual([whole.state, whole.playing, whole.not_found], ["playing", 1, 1]);
+  // What was found before a lookup failed still plays.
+  records = ["Second Song"];
+  now = { status: "stopped", position: 0, duration: 0 };
+  offline = asked => asked.includes("Lost");
+  const { id: reversed } = netease.app.libraryStore.savePlaylist({ name: "Reversed", entries: [...entries].reverse() });
+  const partly = await netease.app.playLibrary({ playlistId: reversed });
+  assert.deepEqual([partly.state, partly.playing, partly.unreached], ["playing", 1, 1]);
+});
+
+test("a service chosen while a Library playlist is looked up stops that play, but not made tracks or an Apple Music request", async t => {
+  const start = async (options, request = {}) => {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const looking = Promise.withResolvers(), release = Promise.withResolvers();
+    const wait = async value => { looking.resolve(); await release.promise; return value; };
+    const player = ownPlayer();
+    const app = new MoondogApplication({ libraryStore, ownsServices: false, musicPreviewPlayer: player, playbackService: "apple_music",
+      localGenerator: { trackFile: () => wait("/fictional/made.wav") }, musicCatalog: { findPreview: async wanted => wait(await catalog.findPreview(wanted)) }, ...options });
+    t.after(() => app.close());
+    app.avoidAllows = () => true;
+    app.quietOtherPlayers = async () => {};
+    const { id } = libraryStore.savePlaylist({ name: "Slow", entries: request.made ? [{ kind: "made", id: MADE, title: "Tide glass" }]
+      : [{ title: "First Light", artist: "Luna Vale" }, { title: "Last", artist: "Mara Hale" }] });
+    const play = app.playLibrary({ playlistId: id, ...(request.withAppleMusic ? { withAppleMusic: true } : {}) });
+    await looking.promise;
+    await app.selectPlaybackService(app.playbackService === "spotify" ? "apple_music" : "spotify", { strict: false });
+    release.resolve();
+    return { result: await play, played: player.played.length };
+  };
+  const left = await start();
+  assert.deepEqual([left.result.state, left.result.reason, left.played], ["cancelled", "service_changed", 0]);
+  assert.deepEqual([(await start({ playbackService: "netease" }, { withAppleMusic: true })).played, (await start({}, { made: true })).played], [1, 1]);
 });

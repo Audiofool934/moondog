@@ -572,6 +572,24 @@ test("renamed, pinned and filed conversations round trip through the saved list"
   }, { clock: () => new Date(now += 1_000) });
 });
 
+test("a listener's oldest filed conversation is listed however many came after it", async () => {
+  let now = Date.parse("2026-10-20T10:00:00.000Z");
+  await withMemoryStore(async ({ store }) => {
+    const folder = store.saveConversationFolder({ name: "Evenings" });
+    let oldest;
+    for (let index = 0; index < 203; index += 1) {
+      const session = store.rotateSession();
+      store.appendCompletedTurn(session.session_id, { user: `Question ${index}`, assistant: "Here you go." });
+      oldest ??= session.session_id;
+    }
+    store.labelConversation(oldest, { folderId: folder.folder_id });
+    const listed = store.listSessions({ limit: 5_000 });
+    assert.equal(listed.length, 203);
+    assert.equal(listed.find((session) => session.session_id === oldest)?.folder_id, folder.folder_id);
+    assert.equal(store.listSessions().length, 200);
+  }, { clock: () => new Date(now += 1_000) });
+});
+
 test("deleting the only conversation behind a learned skill archives that practice", async () => {
   await withMemoryStore(async ({ store }) => {
     const session = store.startSession();

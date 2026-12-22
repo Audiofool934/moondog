@@ -13,11 +13,12 @@ function button(style, glyph, action) {
   return node;
 }
 
-export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNew, onSearch, onRelease, onPick, onSelection, onLocationChange, notice }) {
+export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, onRelease, onPick, onSelection, onLocationChange, notice }) {
   const stage = make("section", "album-browser");
   const bar = make("div", "album-bar");
+  const leading = make("div", "album-leading");
+  const tools = make("div", "album-tools");
   const exit = button("tool album-exit", "chevron", () => onRelease());
-  const playlists = button("tool album-playlists", "playlist", onPlaylists);
   const add = button("tool face-add", "plus", onNew);
   const title = make("strong");
   const total = make("span", "album-total");
@@ -52,7 +53,9 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
   size.addEventListener("input", () => resize(size.valueAsNumber));
   size.addEventListener("dblclick", () => resize(0));
   const draw = button("tool album-draw", "moondog", pickAlbums);
-  bar.append(exit, title, total, finder, draw, sizing, order, view, playlists, add);
+  leading.append(exit, title);
+  tools.append(draw, sizing, order, view, add);
+  bar.append(leading, finder, tools);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
   const empty = make("p", "album-empty");
@@ -164,6 +167,8 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
     }
     enter.addEventListener("focus", remember);
     const pick = button("album-select", "check", (event) => select(album.id, event.shiftKey));
+    // Space on the cover selects, so the circle is no Tab stop: one per album would never let Tab out of the wall.
+    pick.tabIndex = -1;
     pick.setAttribute("aria-pressed", String(chosen.includes(album.id)));
     name(pick, t()("albumAttach") + " · " + label(album));
     const more = (event) => { event.preventDefault(); void actions.playlistMenu(album, event, { gathered: true }); };
@@ -300,9 +305,9 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
     }));
     rail.hidden = Boolean(picks || items.length < 60 || stops.length < 3);
     exit.hidden = !picks;
-    name(playlists, t()("facePlaylists"));
+    title.hidden = !picks;
     name(add, t()("libraryNew"));
-    title.textContent = t()(picks ? "hostPick" : "faceAlbums");
+    title.textContent = t()("hostPick");
     total.textContent = items.length.toLocaleString();
     order.hidden = Boolean(picks);
     order.setAttribute("aria-pressed", String(byArtist));
@@ -312,6 +317,7 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
     name(larger, t()("albumLarger"));
     name(order, t()(byArtist ? "faceAlbums" : "faceArtists"));
     name(exit, t()("backToLibrary"));
+    name(reset, t()("clearSearch"));
     search.placeholder = t()(picks ? "albumFind" : "searchLibrary");
     search.setAttribute("aria-label", search.placeholder);
     reset.hidden = !search.value;
@@ -376,12 +382,23 @@ export function albumBrowser({ state, t, store, open, actions, onPlaylists, onNe
     }
     const at = restore ? restore.position : incoming !== picks ? 0 : position;
     const keep = restore ? restore.focused : incoming === picks ? items[focused]?.id : null;
+    // An album saved elsewhere redraws the wall; the cover the listener is on keeps the focus, or the one now nearest.
+    const active = document.activeElement;
+    const held = incoming === picks && sheet.contains(active) ? active.closest(".album-item")?.dataset.album : null;
+    const place = held ? items.findIndex((album) => album.id === held) : -1;
     picks = incoming;
     rebuild(at, keep);
     renderSelection();
+    if (held) {
+      const now = items.findIndex((album) => album.id === held);
+      const index = now >= 0 ? now : Math.min(place, items.length - 1);
+      const tile = rows.get(Math.floor(index / columns))?.children[index % columns];
+      (tile?.querySelector(active.matches(".album-select") ? ".album-select" : ".album-open")
+        ?? sheet.querySelector('.album-open[tabindex="0"]') ?? search).focus({ preventScroll: true });
+    }
   }
   return {
-    stage, tray, update, search, location, results, pane, add,
+    stage, leading, total, tray, update, search, location, results, pane, add,
     showMatches(nodes, waiting) {
       reconcile(results, nodes);
       empty.hidden = Boolean(items.length || nodes.length || waiting);

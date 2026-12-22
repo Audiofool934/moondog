@@ -32,6 +32,8 @@ const unsafeTextPattern =
   /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
+const UNUSABLE_LISTEN = "listenbrainz_listen_unusable";
+
 export class ListenBrainzHistoryError extends Error {
   constructor(message, code = "listenbrainz_history_invalid") {
     super(message);
@@ -42,6 +44,10 @@ export class ListenBrainzHistoryError extends Error {
 
 function fail(message, code) {
   throw new ListenBrainzHistoryError(message, code);
+}
+
+function unusable(message) {
+  fail(message, UNUSABLE_LISTEN);
 }
 
 function isPlainObject(value) {
@@ -63,24 +69,18 @@ function normalizedTimestamp(value, label) {
   return normalized;
 }
 
-function cleanText(value, maximum, label, index) {
-  if (typeof value !== "string") {
-    fail(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
-  }
+function cleanedText(value, maximum) {
+  if (typeof value !== "string") return null;
   const cleaned = value
     .normalize("NFC")
     .replace(unsafeTextPattern, " ")
     .replace(/\s+/gu, " ")
     .trim();
-  if (!cleaned || Array.from(cleaned).length > maximum) {
-    fail(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
-  }
-  return cleaned;
+  return cleaned && Array.from(cleaned).length <= maximum ? cleaned : null;
 }
 
-function optionalText(value, maximum, label, index) {
-  if (value === null || value === undefined) return null;
-  return cleanText(value, maximum, label, index);
+function cleanText(value, maximum, label, index) {
+  return cleanedText(value, maximum) ?? unusable(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
 }
 
 function normalizedIdentityText(value) {
@@ -103,82 +103,33 @@ function listenedAtTimestamp(value, capturedMilliseconds, index) {
     value < minimumListenedAt ||
     value > Math.floor(capturedMilliseconds / 1_000)
   ) {
-    fail(`ListenBrainz record ${index + 1} has an invalid listened_at.`);
+    unusable(`ListenBrainz record ${index + 1} has an invalid listened_at.`);
   }
   return new Date(value * 1_000).toISOString();
 }
 
-function millisecondsValue(value, label, index) {
-  if (
-    !Number.isSafeInteger(value) ||
-    value < 0 ||
-    value > LISTENBRAINZ_HISTORY_LIMITS.maximumDurationMs
-  ) {
-    fail(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
-  }
-  return value;
+// The album, IDs and durations are extra details: one that cannot be read is unknown, and the listen still counts.
+function durationValue(value, unitMs) {
+  const milliseconds = Number.isSafeInteger(value) ? value * unitMs : NaN;
+  return milliseconds >= 0 && milliseconds <= LISTENBRAINZ_HISTORY_LIMITS.maximumDurationMs ? milliseconds : null;
 }
 
-function secondsValue(value, label, index) {
-  if (
-    !Number.isSafeInteger(value) ||
-    value < 0 ||
-    value * 1_000 > LISTENBRAINZ_HISTORY_LIMITS.maximumDurationMs
-  ) {
-    fail(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
-  }
-  const milliseconds = Math.round(value * 1_000);
-  if (!Number.isSafeInteger(milliseconds)) {
-    fail(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
-  }
-  return milliseconds;
-}
-
-function durationFields(value, index) {
-  if (value === null || value === undefined) return {};
-  if (!isPlainObject(value)) {
-    fail(`ListenBrainz record ${index + 1} has invalid additional_info.`);
-  }
-  const durationMs =
-    value.duration_ms === undefined
-      ? null
-      : millisecondsValue(value.duration_ms, "duration_ms", index);
-  const legacyDurationMs =
-    value.duration === undefined
-      ? null
-      : secondsValue(value.duration, "duration", index);
-  if (
-    durationMs !== null &&
-    legacyDurationMs !== null
-  ) {
-    fail(`ListenBrainz record ${index + 1} supplies both duration_ms and duration.`);
-  }
-  const playedMs =
-    value.duration_played === undefined
-      ? null
-      : secondsValue(value.duration_played, "duration_played", index);
+function durationFields(value) {
+  if (!isPlainObject(value)) return {};
+  const durationMs = durationValue(value.duration_ms, 1);
+  const legacyDurationMs = durationValue(value.duration, 1_000);
+  const playedMs = durationValue(value.duration_played, 1_000);
   return {
-    ...(durationMs !== null || legacyDurationMs !== null
+    // ListenBrainz allows only one of the two, so with both there is no telling which one is right.
+    ...((durationMs === null) !== (legacyDurationMs === null)
       ? { durationMs: durationMs ?? legacyDurationMs }
       : {}),
     ...(playedMs !== null ? { playedMs } : {}),
   };
 }
 
-function optionalUuid(value, label, index) {
-  if (value === null || value === undefined) return null;
-  if (!isUuid(value)) {
-    fail(`ListenBrainz record ${index + 1} has an invalid ${label}.`);
-  }
-  return value.toLowerCase();
-}
-
-function serverRecordingMbid(value, index) {
-  if (value === null || value === undefined) return null;
-  if (!isPlainObject(value) || !isUuid(value.recording_mbid)) {
-    fail(`ListenBrainz record ${index + 1} has an invalid mbid_mapping.`);
-  }
-  return value.recording_mbid.toLowerCase();
+function optionalUuid(value) {
+  return isUuid(value) ? value.toLowerCase() : null;
 }
 
 function extractedListens(document) {
@@ -232,9 +183,9 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
     fail("ListenBrainz JSON contains too many records.");
   }
   const capturedMilliseconds = Date.parse(capturedAt);
-  const rows = records.map((record, index) => {
+  const readRow = (record, index) => {
     if (!isPlainObject(record) || !isPlainObject(record.track_metadata)) {
-      fail(`ListenBrainz record ${index + 1} is invalid.`);
+      unusable(`ListenBrainz record ${index + 1} is invalid.`);
     }
     if (
       !allowServerMappings &&
@@ -254,24 +205,15 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
     }
     const title = cleanText(metadata.track_name, 512, "track_name", index);
     const artist = cleanText(metadata.artist_name, 512, "artist_name", index);
-    const release = optionalText(
-      metadata.release_name,
-      512,
-      "release_name",
-      index,
-    );
+    const release = cleanedText(metadata.release_name, 512);
     const occurredAt = listenedAtTimestamp(
       record.listened_at,
       capturedMilliseconds,
       index,
     );
-    const recordingMsid = optionalUuid(
-      record.recording_msid,
-      "recording_msid",
-      index,
-    );
-    const recordingMbid = serverRecordingMbid(metadata.mbid_mapping, index);
-    const durations = durationFields(metadata.additional_info, index);
+    const recordingMsid = optionalUuid(record.recording_msid);
+    const recordingMbid = optionalUuid(metadata.mbid_mapping?.recording_mbid);
+    const durations = durationFields(metadata.additional_info);
     const labelFingerprint = hashParts(
       "listenbrainz-track-label-v1",
       normalizedIdentityText(artist),
@@ -301,7 +243,20 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
       tuple,
       ...durations,
     };
-  });
+  };
+  const rows = [];
+  let firstProblem = null;
+  for (const [index, record] of records.entries()) {
+    try {
+      rows.push(readRow(record, index));
+    } catch (error) {
+      if (error.code !== UNUSABLE_LISTEN) throw error;
+      firstProblem ??= error;
+    }
+  }
+  // A listen without a usable time, artist or title is left out and counted. A file with nothing else is refused.
+  if (firstProblem && !rows.length) fail(firstProblem.message);
+  const unidentified = records.length - rows.length;
   // 0.4.0-beta.3 and earlier keyed a mapped listen on its MusicBrainz
   // recording and numbered equal keys in file order. Mapped listens keep that
   // event ID, so either version recognizes a listen the other saved.
@@ -312,8 +267,9 @@ function normalizedRows(records, capturedAt, { allowServerMappings }) {
     row.legacyOrdinal = (legacyOrdinals.get(row.legacyTuple) ?? 0) + 1;
     legacyOrdinals.set(row.legacyTuple, row.legacyOrdinal);
   }
-  return rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple) ||
+  rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple) ||
     lexicalCompare(right.recordingMbid ?? "", left.recordingMbid ?? ""));
+  return { rows, unidentified };
 }
 
 export function listenBrainzMsidTrackRefId(msid) {
@@ -410,7 +366,7 @@ export function projectListenBrainzHistory({
     fail("ListenBrainz JSON file name is invalid.");
   }
   const source = extractedListens(document);
-  const rows = normalizedRows(source.records, normalizedCapturedAt, source);
+  const { rows, unidentified } = normalizedRows(source.records, normalizedCapturedAt, source);
   const importBatchId = uuidV5(
     `${normalizedSubjectId}\0${fileSha256}`,
     LISTENBRAINZ_BATCH_NAMESPACE,
@@ -501,6 +457,7 @@ export function projectListenBrainzHistory({
       latestOccurredAt === null ? null : Date.parse(latestOccurredAt),
     track_refs: [...trackRefs.values()],
     listening_events: listeningEvents,
+    excluded_records: { non_music: 0, unidentified },
     import_batch: {
       import_batch_id: importBatchId,
       subject_id: normalizedSubjectId,

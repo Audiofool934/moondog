@@ -80,7 +80,8 @@ const MORE_PROVIDERS = "providers:more";
 const INVITE_ERRORS ={ invite_invalid: "inviteInvalid", invite_revoked: "inviteRevoked", invite_unreachable: "inviteUnreachable", beta_ended: "moondogBetaEnded" };
 // Window keys on the left, player keys on the right.
 const SHORTCUTS = [[shortcuts.new, "newConversation"], [shortcuts.settings, "settings"], [shortcuts.stop, "stopReply"], ["/", "commands"], [shortcuts.sidebar, "conversations"],
-  [shortcuts.player, "player"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"]];
+  [shortcuts.library, "library"], [shortcuts.taste, "taste"],
+  [shortcuts.player, "player"], [shortcuts.record, "record"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"]];
 const warn = (what, message) => { if (message) console.warn(`[moondog] ${what}: ${message}`); };
 
 // Each control carries a key, so the focus comes back to it when the section redraws. A button
