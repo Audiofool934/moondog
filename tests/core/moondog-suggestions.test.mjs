@@ -517,11 +517,11 @@ test("a ledger write rebuilds neither the Avoid check nor the build input, and a
   assert.deepEqual(counts, { avoids: 3, catalogs: 3 });
 });
 
-// The listening profile projection reads every stored play with this query.
+// Each listening profile projection reads the listener's choices with this query. Its plays are kept between them.
 async function countProjections(t) {
   const { StatementSync } = await import("node:sqlite");
   const all = t.mock.method(StatementSync.prototype, "all");
-  return () => all.mock.calls.filter((call) => /AS event_json[\s\S]*ORDER BY e\.occurred_at/u.test(call.this.sourceSQL)).length;
+  return () => all.mock.calls.filter((call) => /FROM taste_events[\s\S]*ORDER BY recorded_at, taste_event_id/u.test(call.this.sourceSQL)).length;
 }
 
 test("one projection serves the status, the Avoids, the catalog and the mix until the listening data changes", async (t) => {

@@ -1348,6 +1348,115 @@ test("private profile projection combines listening, curation, and verified sear
   assert.match(explanation.interpretation_limit, /explicit current provider state/iu);
 });
 
+test("a store that keeps its plays between reads answers as one that reads them all again", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-kept-plays-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const open = async () => openListeningHistoryStore({ databasePath: path.join(root, "listening-history.sqlite") });
+  const kept = await open();
+  const other = await open();
+  t.after(() => { kept.close(); other.close(); });
+  const firstDay = Date.parse("2024-01-01T09:00:00.000Z");
+  const songs = Array.from({ length: 12 }, (_, index) => ({ id: String(index).padStart(22, "0"), name: `Song ${index}`, artist: `Artist ${index % 4}`, album: `Album ${index % 5}` }));
+  const at = (day, minute = 0) => new Date(firstDay + day * 86_400_000 + minute * 60_000).toISOString();
+  const play = (store, day, index) => store.ingest(projectSpotifyRecentActivity({ subjectId, capturedAt, page: { provider: "spotify",
+    cursor_after_ms: Date.parse(at(day)), items: [{ played_at: at(day), context_type: "album",
+      track: { id: songs[index].id, name: songs[index].name, artists: [songs[index].artist], album: songs[index].album, duration_ms: 200_000 } }] } }));
+  const extended = (store, name, days) => store.ingestImport(projectSpotifyExtendedStreamingHistory({ subjectId, capturedAt, archiveSha256: name.repeat(64),
+    archiveSizeBytes: 2048, memberNames: ["Streaming_History_Audio_2024.json"], records: days.map((day, index) => {
+      const song = songs[(day * 7 + index) % (index % 3 ? 4 : 12)];
+      return { ts: at(day).replace(".000Z", "Z"), ms_played: index % 6 ? 200_000 : 9_000, spotify_track_uri: `spotify:track:${song.id}`,
+        master_metadata_track_name: song.name, master_metadata_album_artist_name: song.artist, master_metadata_album_album_name: song.album,
+        reason_start: index % 2 ? "clickrow" : "trackdone", reason_end: "trackdone", shuffle: false, skipped: index % 6 === 0, offline: false,
+        incognito_mode: index % 40 === 39 };
+    }) }));
+  const account = (store, name, days) => store.ingestImport(projectSpotifyAccountDataHistory({ subjectId, capturedAt, archiveSha256: name.repeat(64),
+    archiveSizeBytes: 1024, memberNames: ["StreamingHistory_music_0.json"], records: days.map((day, index) => {
+      const song = songs[(day * 7 + index) % (index % 3 ? 4 : 12)];
+      return { endTime: at(day).slice(0, 16).replace("T", " "), artistName: song.artist, trackName: song.name, msPlayed: index % 6 ? 200_000 : 9_000 };
+    }) }));
+  const choose = (store, stance, artist, minute) => store.recordListenerCorrection({ subjectId, entityType: "artist", label: artist, stance,
+    occurredAt: at(900, minute), recordedAt: at(900, minute) });
+  const days = (from, count, step) => Array.from({ length: count }, (_, index) => from + index * step);
+
+  let readingThrough = null;
+  const answers = (store) => {
+    const summaries = [1, 3, 10, 50].map((maxItems) => store.profileSummary({ subjectId, maxItems }));
+    const catalog = structuredClone(store.profileCatalog({ subjectId, readingThrough }));
+    const latest = catalog.coverage.latest_played_at;
+    // A store may still hold the digest of a date asked for earlier.
+    catalog.historyDigests = [readingThrough, latest].map((date) => catalog.historyDigests[date]);
+    const evidenceIds = [...JSON.stringify(summaries.at(-1)).matchAll(/"evidence_id":"([^"]+)"/gu)].map((match) => match[1]);
+    assert.ok(evidenceIds.length > 0);
+    return structuredClone({ latest, value: { summaries, catalog, explanations: evidenceIds.map((evidenceId) => store.explainProfileEvidence({ subjectId, evidenceId })),
+      status: store.subjectDataStatus({ subjectId }), coverage: store.listeningCoverage({ subjectId }), days: store.listeningDays({ subjectId, artists: 3 }),
+      lyrics: store.lyricProfile({ subjectId }), avoids: store.activeAvoidances({ subjectId }), revision: store.profileEvidenceRevision({ subjectId }),
+      candidates: ["rediscoveryCandidates", "historicalReturnCandidates", "backToBackCandidates", "timeCapsuleCandidates"].map((name) => store[name]({ subjectId, limit: 6 })) } });
+  };
+  extended(kept, "a", days(0, 160, 2));
+  for (const [name, change] of [
+    ["the first import", () => {}],
+    ["nothing new", () => {}],
+    ["a new play", () => play(kept, 700, 3)],
+    ["the same song again", () => play(kept, 701, 3)],
+    ["a play from before the last one", () => play(kept, 500, 9)],
+    ["a Like", () => choose(kept, "like", "Artist 2", 0)],
+    ["an Avoid", () => choose(kept, "avoid", "Artist 1", 1)],
+    ["a new play in another window", () => play(other, 702, 5)],
+    ["an Avoid in another window", () => choose(other, "avoid", "Artist 3", 2)],
+    ["plays with names only", () => account(kept, "b", days(330, 40, 1))],
+    ["an import that replaces them, in another window", () => extended(other, "c", days(330, 25, 1))],
+    ["a play after the imports", () => play(kept, 703, 1)],
+    ["a song Moondog chose", () => {
+      other.recordMoondogSuggestions({ entries: [{ service: "spotify", action: "playback.play", provider_track_id: songs[6].id, title: songs[6].name,
+        artist_credit: songs[6].artist, artists: [songs[6].artist], requested_at: at(704, -1) }] });
+      play(kept, 704, 6);
+    }],
+  ]) {
+    change();
+    const fresh = await open();
+    const expected = answers(fresh);
+    fresh.close();
+    assert.deepEqual(answers(kept), expected, `${name}, in the window that has been open all along`);
+    assert.deepEqual(answers(other), expected, `${name}, in the other window`);
+    // What a caller does with an answer stays its own.
+    kept.profileSummary({ subjectId, maxItems: 10 }).listening_behavior.enduring_artists.length = 0;
+    readingThrough = expected.latest;
+  }
+});
+
+test("a new play or a Like does not read the whole history again", async (t) => {
+  const { StatementSync } = await import("node:sqlite");
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const page = recentPage();
+  const later = (hour) => ({ ...page, items: [{ ...page.items[0], played_at: `2026-08-29T0${hour}:30:00.000Z` }] });
+  store.ingest(projectSpotifyRecentActivity({ subjectId, page, capturedAt }));
+  let rowsRead = 0;
+  const all = StatementSync.prototype.all;
+  t.mock.method(StatementSync.prototype, "all", function (...values) {
+    const rows = all.apply(this, values);
+    if (/FROM listening_events e\b/u.test(this.sourceSQL) && /AS event_json/u.test(this.sourceSQL)) rowsRead += rows.length;
+    return rows;
+  });
+  const openTaste = () => {
+    for (const maxItems of [1, 10, 50]) store.profileSummary({ subjectId, maxItems });
+    const [artist] = store.profileSummary({ subjectId }).listening_behavior.enduring_artists;
+    store.explainProfileEvidence({ subjectId, evidenceId: artist.evidence_id });
+    return artist.play_count;
+  };
+  assert.equal(openTaste(), 2);
+  assert.equal(rowsRead, 2);
+  assert.equal(openTaste(), 2);
+  assert.equal(rowsRead, 2, "opening Taste again reads no play");
+  store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Pink Floyd", stance: "like", occurredAt: capturedAt, recordedAt: capturedAt });
+  openTaste();
+  assert.equal(rowsRead, 2, "a Like reads no play");
+  store.ingest(projectSpotifyRecentActivity({ subjectId, page: later(4), capturedAt }));
+  rowsRead = 0;
+  assert.equal(openTaste(), 3);
+  assert.equal(rowsRead, 1, "a new play reads one");
+});
+
 test("private-session plays stay out of recent attention and the daily Taste record", async t => {
   const store = await openEphemeralListeningHistoryStore();
   t.after(() => store.close());
@@ -1494,6 +1603,133 @@ test("archive previews use the real Spotify replacements and Last.fm mirrors wit
   assert.equal(repeat.newListeningDays, 0);
   assert.deepEqual([repeat.state, repeat.archiveCoverage, repeat.firstImportedAt, repeat.sourceRecordsAlreadyStored,
     repeat.insertedEvents, repeat.effectiveEventDelta, repeat.after], ["exact", "complete", saved.imported_at, 4, 0, 0, impact.after]);
+});
+
+const accountExport = (hash, rows) => projectSpotifyAccountDataHistory({ subjectId, capturedAt, archiveSha256: hash.repeat(64), archiveSizeBytes: 700,
+  memberNames: ["StreamingHistory_music_0.json"],
+  records: rows.map(([endTime, trackName, artistName, msPlayed]) => ({ endTime, trackName, artistName, msPlayed })) });
+const extendedExport = (hash, rows) => projectSpotifyExtendedStreamingHistory({ subjectId, capturedAt, archiveSha256: hash.repeat(64), archiveSizeBytes: 1_000,
+  memberNames: ["Streaming_History_Audio_2026.json"], records: rows.map(([ts, title, artist, ms_played]) => ({
+    ts, ms_played, master_metadata_track_name: title, master_metadata_album_artist_name: artist,
+    spotify_track_uri: `spotify:track:${Buffer.from(title).toString("hex").padEnd(22, "0").slice(0, 22)}`, shuffle: null, skipped: null, offline: null, incognito_mode: null })) });
+const countedPlays = (store) => store.subjectDataStatus({ subjectId }).effective_listening_events;
+
+const spelledApart = {
+  account: accountExport("1", [
+    ["2026-08-01 10:00", "Numb", "JA\u0178-Z", 201_001],
+    ["2026-08-01 10:10", "晴天", "周杰伦", 202_002],
+    ["2026-08-01 10:20", "Amber Loop - 2014 Remaster", "Fictional Transit", 203_003],
+    ["2026-08-01 10:30", "Blue Loop", "Second Name", 204_004],
+    ["2026-08-01 10:40", "Copper Loop", "Fictional Transit", 205_005],
+  ]),
+  extended: extendedExport("2", [
+    ["2026-08-01T10:00:00Z", "Numb", "JAY-Z", 201_001],
+    ["2026-08-01T10:10:59Z", "晴天", "周杰倫", 202_002],
+    ["2026-08-01T10:20:30Z", "Amber Loop (2014 Remaster)", "Fictional Transit & Co", 203_003],
+    ["2026-08-01T10:30:30Z", "Blue Loop", "First Name", 204_004],
+    ["2026-08-01T10:40:30Z", "Copper Loop", "Fictional Transit", 205_005],
+  ]),
+};
+
+test("a play both Spotify exports hold under different spellings counts once, whichever came first", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-spotify-spellings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [first, second] of [["account", "extended"], ["extended", "account"]]) {
+    const options = { databasePath: path.join(root, `${first}.sqlite`) };
+    const store = await openListeningHistoryStore(options);
+    t.after(() => store.close());
+    store.ingestImport(spelledApart[first]);
+    const impact = await compareListeningImport(spelledApart[second], options);
+    const receipt = store.ingestImport(spelledApart[second]);
+    assert.deepEqual([receipt.inserted_events, receipt.superseded_events, receipt.mirrored_events, receipt.effective_event_delta], [5, 1, 4, 0], first);
+    assert.deepEqual([impact.insertedEvents, impact.supersededEvents, impact.mirroredEvents, impact.effectiveEventDelta], [5, 1, 4, 0], first);
+    assert.equal(store.importSourceHistory({ subjectId }).items[0].mirroredEvents, 4);
+    assert.equal(countedPlays(store), 5);
+    assert.equal(store.status().listening_events, 10, "nothing is deleted");
+    const database = new DatabaseSync(options.databasePath, { readOnly: true });
+    t.after(() => database.close());
+    const kinds = database.prepare(`SELECT DISTINCT json_extract(m.record_json, '$.provenance.external_ref.entity_type') AS mirror,
+      json_extract(o.record_json, '$.provenance.external_ref.entity_type') AS original FROM listening_event_mirrors l
+      JOIN listening_events m ON m.listening_event_id = l.mirror_event_id JOIN listening_events o ON o.listening_event_id = l.original_event_id`).all();
+    assert.deepEqual(kinds.map((row) => ({ ...row })), [{ mirror: "spotify.account_data.play_history", original: "spotify.extended_history.play" }]);
+    for (const again of ["account", "extended"]) {
+      const repeat = store.ingestImport(spelledApart[again]);
+      assert.deepEqual([repeat.mirrored_events, repeat.superseded_events, repeat.effective_event_delta], [undefined, 0, 0]);
+    }
+    assert.equal(countedPlays(store), 5);
+  }
+});
+
+test("Spotify plays that only might be the same are both counted", async t => {
+  const at = "2026-08-01 10:00";
+  const extended = (second, title = "Amber Loop", artist = "Fictional Transit", ms = 200_000) => [`2026-08-01T10:${second}Z`, title, artist, ms];
+  for (const [name, account, other, expected] of [
+    ["another length", [[at, "Amber", "Fictional Transit", 200_001]], [extended("00:30")], 2],
+    ["no length", [[at, "Amber", "Fictional Transit", 0]], [extended("00:30", "Amber Loop", "Fictional Transit", 0)], 2],
+    ["the next minute", [[at, "Amber", "Fictional Transit", 200_000]], [extended("01:00")], 2],
+    ["the minute before", [[at, "Amber", "Fictional Transit", 200_000]], [["2026-08-01T09:59:59Z", "Amber Loop", "Fictional Transit", 200_000]], 2],
+    ["neither name alike", [[at, "Amber", "Someone Else", 200_000]], [extended("00:30")], 2],
+    ["names of signs alone", [[at, "!!!", "???", 200_000]], [extended("00:30", "***", "...")], 2],
+    ["two possible Extended plays", [[at, "Amber", "Fictional Transit", 200_000]], [extended("00:10"), extended("00:50")], 3],
+    ["two possible Account Data plays", [[at, "Amber", "Fictional Transit", 200_000], [at, "Loop", "Fictional Transit", 200_000]], [extended("00:30")], 3],
+    ["a partner already matched exactly", [[at, "Amber Loop", "Fictional Transit", 200_000], [at, "Amber", "Fictional Transit", 200_000]], [extended("00:30")], 2],
+  ]) {
+    for (const accountFirst of [true, false]) {
+      const store = await openEphemeralListeningHistoryStore();
+      t.after(() => store.close());
+      const bundles = [accountExport("1", account), extendedExport("2", other)];
+      for (const bundle of accountFirst ? bundles : bundles.toReversed()) store.ingestImport(bundle);
+      assert.equal(countedPlays(store), expected, `${name}, Account Data ${accountFirst ? "first" : "second"}`);
+    }
+  }
+});
+
+test("an exact Spotify match found later replaces a pair made by spelling, and every count stays true", async t => {
+  const store = await openEphemeralListeningHistoryStore();
+  t.after(() => store.close());
+  const change = (bundle) => {
+    const before = countedPlays(store);
+    const receipt = store.ingestImport(bundle);
+    assert.equal(receipt.effective_event_delta, countedPlays(store) - before);
+    assert.equal(store.importSourceHistory({ subjectId }).items[0].effectiveEventDelta, receipt.effective_event_delta);
+    return receipt;
+  };
+  const account = accountExport("1", [["2026-08-01 10:00", "Amber Loop", "Fictional Transit", 200_000]]);
+  const live = ["2026-08-01T10:00:10Z", "Amber Loop (Live)", "Fictional Transit", 200_000];
+  change(account);
+  assert.equal(change(extendedExport("2", [live])).mirrored_events, 1);
+  assert.equal(countedPlays(store), 1);
+  // A fuller export also holds the play under the very same names.
+  assert.equal(change(extendedExport("3", [live, ["2026-08-01T10:00:50Z", "Amber Loop", "Fictional Transit", 200_000]])).effective_event_delta, 1);
+  assert.equal(countedPlays(store), 2);
+  for (const bundle of [account, extendedExport("2", [live])]) assert.equal(change(bundle).effective_event_delta, 0);
+  assert.equal(countedPlays(store), 2);
+});
+
+test("a history from before spellings were compared is corrected once when it is opened", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-spotify-spellings-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { databasePath: path.join(root, "history.sqlite") };
+  const store = await openListeningHistoryStore(options);
+  store.ingestImport(spelledApart.account);
+  store.ingestImport(spelledApart.extended);
+  store.close();
+  const database = new DatabaseSync(options.databasePath);
+  t.after(() => database.close());
+  const links = () => database.prepare("SELECT mirror_event_id, original_event_id FROM listening_event_mirrors ORDER BY 1").all();
+  const linked = links();
+  const [byHand] = linked;
+  // One pair is already linked, as a listener's own correction would have left it.
+  database.prepare("DELETE FROM listening_event_mirrors WHERE mirror_event_id <> ?").run(byHand.mirror_event_id);
+  database.exec("DELETE FROM listening_history_repairs WHERE repair_key = 'spotify_export_spellings'");
+  const reopen = async () => {
+    const opened = await openListeningHistoryStore(options);
+    try { return countedPlays(opened); } finally { opened.close(); }
+  };
+  assert.equal(await reopen(), 5);
+  assert.deepEqual(links(), linked);
+  database.exec("DELETE FROM listening_event_mirrors");
+  assert.equal(await reopen(), 9, "the correction does not run again");
 });
 
 test("a newly covered UTC date can fall inside unchanged listening bounds", async t => {

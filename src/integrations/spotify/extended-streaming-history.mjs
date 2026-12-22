@@ -74,8 +74,13 @@ function cleanText(value, maximum, label, index) {
   return cleaned;
 }
 
+function isBlank(value) {
+  return value === null || value === undefined ||
+    (typeof value === "string" && !value.replace(unsafeTextPattern, " ").trim());
+}
+
 function optionalText(value, maximum, label, index) {
-  if (value === null || value === undefined) return null;
+  if (isBlank(value)) return null;
   return cleanText(value, maximum, label, index);
 }
 
@@ -117,7 +122,8 @@ function normalizedMusicRows(records, capturedAt) {
     if (!record || typeof record !== "object" || Array.isArray(record)) {
       fail(`Spotify Extended History record ${index + 1} is invalid.`);
     }
-    if (record.spotify_track_uri === null) {
+    // A file from the listener's own disk has a spotify:local: address, which names no Spotify track.
+    if (isBlank(record.spotify_track_uri) || String(record.spotify_track_uri).startsWith("spotify:local:")) {
       const named = [record.episode_name, record.episode_show_name, record.audiobook_title, record.audiobook_chapter_title]
         .some(value => typeof value === "string" && value.trim());
       const identified = [record.spotify_episode_uri, record.audiobook_uri, record.audiobook_chapter_uri]
@@ -137,6 +143,10 @@ function normalizedMusicRows(records, capturedAt) {
       fail(
         `Spotify Extended History record ${index + 1} has an invalid spotify_track_uri.`,
       );
+    }
+    if (isBlank(record.master_metadata_track_name) || isBlank(record.master_metadata_album_artist_name)) {
+      excluded.unidentified += 1;
+      continue;
     }
     const occurredAt = timestamp(
       record.ts,

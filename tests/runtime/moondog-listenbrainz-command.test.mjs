@@ -264,6 +264,20 @@ test("real CLI persists ListenBrainz history idempotently and enables a provider
   assert.equal(before.mtimeMs, after.mtimeMs);
 });
 
+test("the direct import says how many listens it left out", async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-listenbrainz-left-out-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const unusable = { listened_at: null, track_metadata: {} };
+  const file = await fixtureFile(root, "mixed", [exportedListen(0, emberMsid), ...Array(5).fill(unusable)]);
+  const store = await openListeningHistoryStore({ databasePath: path.join(root, "history.sqlite") });
+  context.after(() => store.close());
+  const stdout = captureStream();
+  const receipt = await runListenBrainzCommand({ args: ["import-history", file], historyStore: store, stdout, subjectId });
+  assert.deepEqual([receipt.input_records, receipt.excluded_records], [1, { non_music: 0, unidentified: 5 }]);
+  assert.match(stdout.value(), /^- 6 listens in the file, 1 of them usable, from/mu);
+  assert.match(stdout.value(), /^- Left out 5 podcasts, videos, or incomplete entries$/mu);
+});
+
 test("a server recording mapping preserves the same listens in the preview, receipt and first-build dossier", async (context) => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-listenbrainz-mapping-"));
   context.after(() => rm(root, { recursive: true, force: true }));

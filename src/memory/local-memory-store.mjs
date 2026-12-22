@@ -1293,7 +1293,7 @@ export class LocalMemoryStore {
     const route = cleanText(routeKey, 128, "Session route");
     const requestedLimit = Number(limit);
     const bounded = Number.isFinite(requestedLimit)
-      ? Math.max(1, Math.min(Math.trunc(requestedLimit), 200))
+      ? Math.max(1, Math.min(Math.trunc(requestedLimit), 5_000))
       : 200;
     return this.#database.prepare(`
       SELECT s.session_id, s.started_at,

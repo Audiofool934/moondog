@@ -161,6 +161,29 @@ test("Extended History rejects invalid track identities and behavior fields", ()
   );
 });
 
+test("Extended History keeps the good plays when some rows name no track", () => {
+  const at = (minute, overrides) => musicRecord({ ts: `2026-08-29T03:${minute}:00Z`, ...overrides });
+  const absent = at("18", {});
+  delete absent.spotify_track_uri;
+  const good = [at("10"), at("11"), at("12")];
+  const bundle = project([...good,
+    at("13", { reason_end: "" }), at("14", { master_metadata_album_album_name: "" }),
+    at("15", { master_metadata_track_name: null }), at("16", { spotify_track_uri: "spotify:local:A:B:C:200" }), absent,
+    at("19", { spotify_track_uri: "", episode_name: "A podcast" })]);
+  assert.equal(bundle.listening_events.length, 5);
+  assert.deepEqual(bundle.excluded_records, { non_music: 1, unidentified: 3 });
+  assert.equal(bundle.import_batch.input_records, 5);
+  const ended = bundle.listening_events.find((event) => event.occurred_at === "2026-08-29T03:13:00.000Z");
+  assert.equal("spotify.reason_end" in ended.extensions, false);
+  const ids = (records) => project(records).listening_events.map((event) => event.listening_event_id);
+  assert.deepEqual(ids(good), bundle.listening_events.slice(0, 3).map((event) => event.listening_event_id));
+  assert.deepEqual(ids([at("13", { reason_end: "" })]), ids([at("13", { reason_end: null })]));
+
+  const nothing = project([at("15", { master_metadata_track_name: " " }), at("16", { master_metadata_album_artist_name: "" })]);
+  assert.equal(nothing.listening_events.length, 0);
+  assert.equal(nothing.excluded_records.unidentified, 2);
+});
+
 test("guided and command-line imports read Spotify year ranges alongside individual years", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-spotify-year-ranges-"));
   t.after(() => rm(root, { recursive: true, force: true }));
