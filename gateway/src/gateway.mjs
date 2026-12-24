@@ -98,7 +98,8 @@ function withoutPaidExtras({ n: _n, web_search_options: _search, ...body }) {
  * Passes an upstream event stream through, naming the model "moondog" in every event and reading
  * the token counts from the last one. `settle` runs once, when the stream ends or the listener
  * hangs up, with the counts the upstream reported or null when it reported none, and the number of
- * events that passed: about one token each.
+ * events that passed: about one token each. It does not run for a stream that ends with no part of
+ * an answer in it: the upstream refused, and a refusal costs nothing.
  */
 // A model that reasons streams one event per token, thousands in a long answer. The Worker has
 // little CPU for each request, so events are rewritten as text, a block of lines at a time, and
@@ -114,16 +115,19 @@ export function relayEventStream(body, settle) {
   let pending = "";
   let usage = null;
   let events = 0;
+  let answered = false;
   let settled = false;
-  const finish = () => {
+  const finish = (ended = false) => {
     if (settled) return;
     settled = true;
+    if (ended && !answered && !usage) return;
     settle(usage, events);
   };
   const rewrite = (block) => {
     // A block starts at the start of a line.
     if (block.startsWith("data:")) events += 1;
     for (let at = block.indexOf("\ndata:"); at >= 0; at = block.indexOf("\ndata:", at + 6)) events += 1;
+    answered ||= block.includes('"choices"');
     if (USAGE_FIELD.test(block)) {
       for (const line of block.split("\n")) {
         if (!line.startsWith("data:") || !USAGE_FIELD.test(line)) continue;
@@ -141,7 +145,7 @@ export function relayEventStream(body, settle) {
             pending += decoder.decode();
             if (pending) controller.enqueue(encoder.encode(rewrite(pending)));
             controller.close();
-            finish();
+            finish(true);
             return;
           }
           pending += decoder.decode(value, { stream: true });
@@ -369,7 +373,9 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
       const headers = reply.headers.get("retry-after") ? { "retry-after": reply.headers.get("retry-after") } : {};
       return refusal(status, "upstream_error", "The Moondog model couldn't answer this request. Try again in a moment.", headers);
     }
-    if (streaming && reply.body) {
+    // An upstream can refuse a stream with status 200 and one JSON object. That is read below.
+    const events = !/^application\/json\b/iu.test(reply.headers.get("content-type") ?? "");
+    if (streaming && reply.body && events) {
       return new Response(relayEventStream(reply.body, record), {
         status: 200,
         headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" },
@@ -378,8 +384,9 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     const text = await reply.text();
     let completion;
     try { completion = JSON.parse(text); } catch { completion = null; }
-    record(completion?.usage, estimateTokens(text.length));
-    if (!completion) return refusal(502, "upstream_error", "The Moondog model couldn't answer this request. Try again in a moment.");
+    // Neither an answer nor a count: a refusal, whose words can name the upstream.
+    if (!completion?.choices?.length && !completion?.usage) return refusal(502, "upstream_error", "The Moondog model couldn't answer this request. Try again in a moment.");
+    record(completion.usage, estimateTokens(text.length));
     if (typeof completion.model === "string") completion.model = MODEL_ID;
     return json(200, completion);
   }
@@ -416,7 +423,7 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
       if (reply.status === 429 || reply.status >= 500) return refusal(502, "web_failed", "Moondog's web search couldn't answer. Try again in a moment.");
       return json(200, { status: "unavailable" });
     }
-    if (!reply.ok || !data) return refusal(502, "web_failed", "Moondog's web search couldn't answer. Try again in a moment.");
+    if (!reply.ok || !data || data.error) return refusal(502, "web_failed", "Moondog's web search couldn't answer. Try again in a moment.");
     context?.waitUntil?.(store.addUsage(admitted.invite.id, admitted.day, { input: WEB_CALL_TOKENS, output: 0 }).catch(() => {}));
     if (operation === "read") {
       const page = data.reader_result;
