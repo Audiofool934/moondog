@@ -271,7 +271,109 @@ for (const boundary of ["before", "after-transfer", "during-poll", "after-play"]
   f.state.onWrite = write => { if (boundary === "after-transfer" && write.route === "/v1/me/player" || boundary === "after-play" && write.route === "/v1/me/player/play") controller.abort(); };
   if (boundary === "after-play") assert.equal((await f.service.resume(source, { signal: controller.signal })).state, "accepted");
   else await assert.rejects(f.service.resume(source, { signal: controller.signal }), error => boundary === "before" || error.playbackPreparation.length === 1);
-  assert.equal(f.state.writes.length, boundary === "before" ? 0 : boundary === "after-play" ? 2 : 1);
+  assert.deepEqual(f.state.writes.map(write => write.route), { before: [], "after-play": ["/v1/me/player", "/v1/me/player/play", "/v1/me/player/pause"] }[boundary] ?? ["/v1/me/player"]);
+});
+
+// Spotify starts a song some time after it accepts the request, and refuses a pause sent before that.
+function slowStart(t, { startsAfter = 2, playing = song, before = { ...song, id: "old", uri: "spotify:track:old" }, refused = false } = {}) {
+  const f = fixture(t, { playback: { is_playing: false, device: device(), item: before } });
+  let sleeps = 0, requested = false;
+  f.state.onSleep = () => { if (requested && ++sleeps === startsAfter) f.state.playback = { is_playing: true, device: device(), item: playing }; };
+  f.state.onWrite = write => {
+    if (write.route === "/v1/me/player/play") { requested = true; if (refused) f.state.playStatuses = ["network"]; f.onPlay?.(); }
+    if (write.route === "/v1/me/player/pause") {
+      if (f.state.playback.is_playing) f.state.playback = { ...f.state.playback, is_playing: false };
+      else f.state.playStatuses = [403];
+    }
+  };
+  f.pauses = () => f.state.writes.filter(write => write.route === "/v1/me/player/pause");
+  return f;
+}
+for (const [name, options] of [["another song was loaded", {}], ["the same song was loaded", { before: song }],
+  ["Spotify plays a linked copy", { playing: { ...song, uri: "spotify:track:copy", linked_from: { uri: song.uri } } }]]) {
+  test(`Stop after Spotify took the play request pauses the song once it starts: ${name}`, async t => {
+    const f = slowStart(t, options);
+    const controller = new AbortController();
+    f.onPlay = () => controller.abort();
+    const started = [];
+    const receipt = await f.service.resume(source, { signal: controller.signal, onPlaybackStarted: () => started.push("started") });
+    assert.equal(receipt.stopped, true);
+    assert.equal(f.state.playback.is_playing, false);
+    assert.equal(f.pauses().length, 2);
+    assert.ok(f.pauses().every(write => write.device === "mac"));
+    assert.deepEqual(started, []);
+  });
+}
+
+test("Stop also pauses a song whose play request got no answer", async t => {
+  const f = slowStart(t, { refused: true });
+  const controller = new AbortController();
+  f.onPlay = () => controller.abort();
+  await assert.rejects(f.service.resume(source, { signal: controller.signal }), { code: "spotify_network_error", outcomeUnknown: true });
+  assert.equal(f.state.playback.is_playing, false);
+});
+
+test("Stop leaves music the listener started meanwhile playing, and does not claim a pause", async t => {
+  const f = slowStart(t, { startsAfter: 1, playing: { ...song, uri: "spotify:track:mine", name: "Mine" } });
+  const controller = new AbortController();
+  f.onPlay = () => controller.abort();
+  const receipt = await f.service.resume(source, { signal: controller.signal });
+  assert.equal(receipt.stopped, undefined);
+  assert.equal(f.state.playback.is_playing, true);
+  assert.equal(f.pauses().length, 1);
+});
+
+test("a reply stopped while its song starts says the song was paused", async t => {
+  const f = slowStart(t);
+  f.onPlay = () => f.runtime.abort();
+  const result = await f.prompt("Play 玫瑰少年 by JOLIN on Spotify.", playTrace());
+  assert.equal(result.status, "aborted");
+  assert.equal(f.state.playback.is_playing, false);
+  assert.deepEqual(result.spotify_write_receipts.map(receipt => [receipt.action, receipt.stopped]), [["playback.resume", true]]);
+  assert.match(result.text, /已将它暂停/u);
+  assert.doesNotMatch(result.text, /Spotify 已接受/u);
+});
+
+for (const [name, elapsed, before] of [["another song was loaded", 0, undefined], ["the same song was loaded", 0, song], ["the song had been playing a while", 2_500, undefined]]) {
+  test(`Stop after the play tool finished: ${name}`, async t => {
+    const f = slowStart(t, before ? { before } : {});
+    const [search, play] = playTrace();
+    const result = await f.prompt("Play 玫瑰少年 by JOLIN on Spotify.", [search, play, () => {
+      if (elapsed) { f.state.playback = { is_playing: true, device: device(), item: song }; f.app.spotifyRecentStart.start.acceptedAt -= elapsed; }
+      f.runtime.abort();
+      return say();
+    }]);
+    assert.equal(result.status, "aborted");
+    assert.equal(f.state.playback.is_playing, elapsed > 0);
+    assert.equal(result.spotify_write_receipts[0].stopped, elapsed ? undefined : true);
+    assert.equal(f.pauses().length > 0, !elapsed);
+    assert.match(result.text, elapsed ? /Spotify 已接受/u : /已将它暂停/u);
+  });
+}
+
+test("a stopped replay of the loaded song is confirmed by an accepted pause and two paused reads", async t => {
+  const f = slowStart(t, { before: song });
+  const controller = new AbortController();
+  f.onPlay = () => { f.state.playback = { is_playing: true, device: device(), item: song }; controller.abort(); };
+  f.state.onSleep = () => {};
+  assert.equal((await f.service.resume(source, { signal: controller.signal })).stopped, true);
+  assert.equal(f.pauses().length, 1);
+  assert.equal(f.state.sleeps, 2);
+});
+
+test("Stop during the sign-in lookup is a cancellation, not a failed match", async t => {
+  let stopAtToken = false;
+  const f = fixture(t, { tokenProvider: async () => {
+    if (!stopAtToken) return "FICTIONAL";
+    f.runtime.abort();
+    throw Object.assign(new Error("Spotify authentication was cancelled."), { code: "spotify_auth_aborted" });
+  } });
+  const [search, play] = playTrace();
+  const result = await f.prompt("Play 玫瑰少年 by JOLIN on Spotify.", [search, context => { stopAtToken = true; return play(context); }]);
+  assert.equal(result.status, "aborted");
+  assert.equal(f.state.writes.length, 0);
+  assert.equal(result.spotify_playback_failures, undefined);
+  assert.doesNotMatch(result.text, /spotify_auth_aborted|couldn't match|not confirmed/u);
 });
 
 test("cancelled preparation retains accepted transfer in runtime audit and truthful final text", async t => {
@@ -283,6 +385,7 @@ test("cancelled preparation retains accepted transfer in runtime audit and truth
   assert.equal(result.spotify_write_receipts[0].state, "accepted");
   assert.equal(f.state.writes.length, 1);
   assert.match(result.text, /设备切换/u);
+  assert.equal(result.spotify_playback_failures, undefined, "Stop is not a playback failure");
 });
 
 test("unknown transfer is audited only as transfer, never as dispatched song playback", async t => {

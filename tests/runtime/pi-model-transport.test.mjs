@@ -306,6 +306,24 @@ test("profile worker reports safe provider errors after bounded retries or termi
   }
 });
 
+test("a conversation's refused key carries a code each surface can explain, and other failures do not", async () => {
+  for (const [status, message, code] of [
+    [401, "Incorrect API key provided: PRIVATE_KEY_SENTINEL", "model_sign_in_refused"],
+    [401, "Not allowed", "model_sign_in_refused"],
+    [429, "insufficient_quota", undefined],
+    [429, "This API key is over its limit", undefined],
+  ]) {
+    const fixture = runtimeFixture(() => new Response(JSON.stringify({ error: { message } }), {
+      status, headers: { "content-type": "application/json" },
+    }));
+    await assert.rejects(fixture.runtime.prompt("Hello"), error => {
+      assert.equal(error.code, code);
+      assert.doesNotMatch(error.message, /PRIVATE_KEY_SENTINEL/u);
+      return true;
+    });
+  }
+});
+
 test("profile worker cancellation during connection backoff preserves the checkpoint without another request", async () => {
   const started = Promise.withResolvers();
   const session = profileSession();

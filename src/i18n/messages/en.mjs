@@ -99,6 +99,7 @@ export default {
   "write.renamed": ({ name }) => `Spotify accepted the playlist rename to "${name}".`,
   "write.trackRemoved": ({ name }) => `Spotify accepted removal of one track from "${name}".`,
   "write.accepted": ({ action, count, targets }) => `Spotify accepted the ${action}${count === null ? "" : ` (${count} tracks)`}${targets ? `: ${targets}` : ""}.`,
+  "write.stopped": ({ targets }) => `You pressed Stop while Spotify was starting ${targets || "the music"}, so I paused it.`,
 
   "plan.heading.private_library": ({ count }) => `${count}-track plan from your library:`,
   "plan.heading.private_history": ({ count }) => `${count}-track listen-again plan from your private history:`,

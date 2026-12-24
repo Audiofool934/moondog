@@ -98,6 +98,7 @@ export default {
   "write.renamed": ({ name }) => `Spotify 已接受把歌單重新命名為「${name}」。`,
   "write.trackRemoved": ({ name }) => `Spotify 已接受從「${name}」移除 1 首曲目。`,
   "write.accepted": ({ action, count, targets }) => `Spotify 已接受${action}${count === null ? "" : `（${count} 首）`}${targets ? `：${targets}` : ""}。`,
+  "write.stopped": ({ targets }) => `你在 Spotify 開始播放${targets || "音樂"}時按了停止，我已將它暫停。`,
 
   "plan.heading.private_library": ({ count }) => `來自你資料庫的 ${count} 首方案：`,
   "plan.heading.private_history": ({ count }) => `從你的聆聽紀錄挑出、值得再聽的 ${count} 首：`,

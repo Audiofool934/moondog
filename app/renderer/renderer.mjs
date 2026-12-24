@@ -3017,10 +3017,10 @@ const focusHeld = () => document.activeElement !== input && Boolean(document.act
 window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !focusHeld()) input.focus(); });
 
 // ── Messages from the core ───────────────────────────────────────────────────────────────────
-// Why Moondog's own model refused a turn, in the words Settings uses for the same reasons.
+// Why a model refused a turn. Moondog's own model has the words Settings uses for the same reasons.
 const MODEL_REFUSALS = { moondog_invite_invalid: "inviteInvalid", moondog_invite_revoked: "inviteRevoked", moondog_beta_ended: "moondogBetaEnded",
   moondog_daily_allowance_used: "moondogAllowanceUsed", moondog_beta_capacity_reached: "moondogCapacity", moondog_rate_limited: "moondogRateLimited",
-  moondog_request_too_large: "moondogTooLarge" };
+  moondog_request_too_large: "moondogTooLarge", model_sign_in_refused: "modelSignInRefused" };
 function streamingTurn(id) {
   return state.turns.find((turn) => turn.role === "assistant" && turn.id === id);
 }

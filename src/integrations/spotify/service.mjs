@@ -24,6 +24,10 @@ export const SPOTIFY_SERVICE_LIMITS = Object.freeze({
   playbackReadinessSnapshotsMax: 4,
   playbackReadinessTimeoutMs: 5_000,
   playbackReadinessPollMs: 250,
+  stoppedStartChecksMax: 6,
+  stoppedStartPollMs: 500,
+  stoppedStartTimeoutMs: 4_000,
+  startingWindowMs: 2_000,
 });
 
 const repeatStates = new Set(["off", "track", "context"]);
@@ -721,7 +725,52 @@ export function createSpotifyService(options = {}) {
   // Tests name the computer, or pass null for none; otherwise the system names it, once.
   const thisComputer = async () => (options.thisComputerName !== undefined ? options.thisComputerName : thisComputerName());
 
-  async function preparedResume(input, { signal, preferredDeviceId, allowDeviceSwitch = input.deviceId !== undefined, allowTransfer = true, excludedDeviceNames = [], onDeviceSelected, beforeDispatch, trackFallback = false } = {}) {
+  // Stop can come while Spotify already has the play request. The request settles, and then what it
+  // started is paused here. Spotify can start the song up to two seconds after accepting it, and a
+  // pause sent before that is refused or lost, so the player is read until it shows the song paused.
+  // Only what this request started is paused again: anything else playing is the listener's.
+  // Returns whether the song is known to be paused.
+  async function pauseStoppedStart(started, before) {
+    // Stop already aborted the turn's signal; these requests are what carry it out.
+    const signal = AbortSignal.timeout(SPOTIFY_SERVICE_LIMITS.stoppedStartTimeoutMs);
+    const ours = (player) => {
+      const item = player.item;
+      if (player.device?.id && player.device.id !== started.deviceId) return false;
+      if (started.contextUri) return player.context?.uri === started.contextUri;
+      const uris = started.uris ?? [before?.item?.uri].filter(Boolean);
+      return uris.includes(item?.uri) || uris.includes(item?.linked_uri);
+    };
+    const pause = async () => {
+      try { await client.pause({ deviceId: started.deviceId }, { signal }); accepted = true; } catch { /* The next read says whether it plays. */ }
+    };
+    // When the same song was loaded before, it also reads as paused until it starts, so one read proves
+    // nothing. An accepted pause and a second paused read do: Spotify refuses to pause what is not playing.
+    let settled = !(before && ours(before));
+    let accepted = false;
+    let paused = false;
+    let pausedReads = 0;
+    await pause();
+    for (let check = 0; check < SPOTIFY_SERVICE_LIMITS.stoppedStartChecksMax; check += 1) {
+      let player;
+      try {
+        await readinessSleep(SPOTIFY_SERVICE_LIMITS.stoppedStartPollMs, { signal });
+        player = await client.getCurrentPlayback({ signal });
+      } catch {
+        if (signal.aborted) return paused;
+        continue;
+      }
+      paused = player?.state === "available" && ours(player) && player.is_playing === false;
+      pausedReads = paused ? pausedReads + 1 : 0;
+      if (paused && (settled || (accepted && pausedReads > 1))) return true;
+      if (player?.state === "available" && ours(player) && player.is_playing === true) {
+        settled = true;
+        await pause();
+      }
+    }
+    return paused;
+  }
+
+  async function preparedResume(input, { signal, preferredDeviceId, allowDeviceSwitch = input.deviceId !== undefined, allowTransfer = true, excludedDeviceNames = [], onDeviceSelected, beforeDispatch, onAccepted, trackFallback = false } = {}) {
     const effects = [];
     const deadline = Date.now() + readinessTimeout;
     let snapshots = 0, readRecoveries = 0, playAttempts = 0, writeStarted = false, phase = "read";
@@ -842,13 +891,17 @@ export function createSpotifyService(options = {}) {
           }
           // A definite NO_ACTIVE_DEVICE rejection is the other recoverable
           // play response. No queue/skip/transfer or uncertain write is replayed.
+          if (signal?.aborted && error?.outcomeUnknown === true) await pauseStoppedStart(input, state.player);
           if (playAttempts !== 1 || error?.status !== 404 || error.reason !== "NO_ACTIVE_DEVICE" || error.outcomeUnknown !== false || signal?.aborted) throw error;
           recovered = true;
           state = await snapshot(true);
           await prepare(state, true);
         }
       }
+      if (!signal?.aborted) onAccepted?.({ target: input, before: state.player, acceptedAt: performance.now() });
+      const stopped = signal?.aborted === true && await pauseStoppedStart(input, state.player);
       return { ...actionReceipt("playback.resume"), device: { name: selected.name, type: selected.type ?? "unknown" },
+        ...(stopped ? { stopped: true } : {}),
         ...(effects.length ? { preparation_effects: effects } : {}), ...(recovered ? { recovered_no_active_device: true } : {}) };
     } catch (error) {
       // Retain accepted preparation even if a later read, cancellation, or play
@@ -1313,8 +1366,17 @@ export function createSpotifyService(options = {}) {
         offsetUri,
         positionMs: optionalPosition(input.positionMs, "invalid_position"),
       }, { signal, ...preparation });
-      if (!receipt.already) await onPlaybackStarted?.(receipt.device, { signal });
+      if (!receipt.already && !receipt.stopped) await onPlaybackStarted?.(receipt.device, { signal });
       return receipt;
+    },
+
+    /**
+     * Pauses a start that Spotify had accepted when Stop came, if the song was still starting then.
+     * start is what resume gave onAccepted. Returns whether the song is known to be paused.
+     */
+    async pauseStart(start, { stoppedAt = performance.now() } = {}) {
+      if (stoppedAt - start.acceptedAt > SPOTIFY_SERVICE_LIMITS.startingWindowMs) return false;
+      return pauseStoppedStart(start.target, start.before);
     },
 
     async pause(value, { signal } = {}) {

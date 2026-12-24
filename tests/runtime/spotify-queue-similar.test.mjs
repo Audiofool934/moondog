@@ -112,6 +112,15 @@ for (const accepted of [0, 1]) {
   });
 }
 
+test("a queue that started its first song on an idle player and was stopped reports nothing queued", async (context) => {
+  const controller = new AbortController();
+  const { application, service, calls } = await fixture(context);
+  service.queueTarget = async () => ({ active: false });
+  service.resume = async () => { controller.abort(); return { ok: true, state: "accepted", action: "playback.resume", stopped: true }; };
+  await assert.rejects(application.spotifyQueueSimilar({ count: 3 }, { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(calls.includes("write"), false);
+});
+
 test("runtime cancellation after one accepted similar-queue write renders the authoritative partial receipt", async (context) => {
   let runtime;
   const { application, calls } = await fixture(context, (stage) => { if (stage === "write") runtime.abort(); });

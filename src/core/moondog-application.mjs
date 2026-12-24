@@ -422,6 +422,7 @@ export class MoondogApplication {
     this.spotifyDeviceRefs = new Map();
     this.spotifyDisplayedChoices = null;
     this.spotifyPlaybackAttempt = null;
+    this.spotifyRecentStart = null;
     this.spotifyPreferredPlaybackDevice = null;
     this.spotifyQueueRequest = null;
     this.spotifyQuickEditContext = { playlist: null, track: null };
@@ -1918,6 +1919,15 @@ export class MoondogApplication {
     this.atmosphereStream?.stop?.("other_music");
     this.musicPreviewPlayer?.stop?.();
   };
+
+  // Spotify accepts a play request up to two seconds before the song sounds, so the tool that asked can be
+  // done when Stop comes. Pauses this turn's song if it was still starting; one already playing goes on.
+  async stopStartingSpotify({ stoppedAt } = {}) {
+    const recent = this.spotifyRecentStart;
+    this.spotifyRecentStart = null;
+    if (!recent || this.closed) return false;
+    try { return await recent.service.pauseStart?.(recent.start, { stoppedAt }) === true; } catch { return false; }
+  }
 
   // What the compiler may trace a descriptor to. Each cited finding is read from the saved reading.
   async #tasteContext({ descriptors, moment, request }) {
@@ -3623,6 +3633,7 @@ export class MoondogApplication {
     const selection = this.#watchPlaybackService("spotify");
     return service.resume(parameters, { signal,
       onPlaybackStarted: this.spotifyPlaybackStarted,
+      onAccepted: start => { this.spotifyRecentStart = { service, start }; },
       preferredDeviceId: this.spotifyPreferredPlaybackDevice,
       allowDeviceSwitch: explicitDevice,
       // If Spotify will not start the album at this song, the song plays alone.
@@ -5213,7 +5224,10 @@ export class MoondogApplication {
           dispatching = true;
           requestedAt = new Date(this.spotifyContextClock()).toISOString();
           const receipt = await service.resume({ uris: [uri], ...device }, { signal, beforeDispatch: requireAllowed,
-            onPlaybackStarted: this.spotifyPlaybackStarted });
+            onPlaybackStarted: this.spotifyPlaybackStarted,
+            onAccepted: accepted => { this.spotifyRecentStart = { service, start: accepted }; } });
+          // Stop came while the song was starting, and it is paused again: nothing was queued.
+          if (receipt?.stopped) throw Object.assign(new DOMException("Playback was stopped while it was starting.", "AbortError"), { outcomeUnknown: false });
           started = label(track);
           startedUri = uri;
           target = { ...target, active: true, ...(receipt?.device ? { device: receipt.device } : {}) };
@@ -5704,6 +5718,7 @@ export class MoondogApplication {
     if (this.pendingPlaylistPromptTransaction) {
       throw new Error("A Moondog prompt state transaction is already active.");
     }
+    this.spotifyRecentStart = null;
     this.spotifyContextTurn += 1;
     if (queueCancellationRequested(text)) this.cancelSpotifyQueueRequest();
     const previousQueue = this.#recentSpotifyContext(this.spotifyQueueRequest) ? this.spotifyQueueRequest : null;
