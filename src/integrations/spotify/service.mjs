@@ -27,6 +27,7 @@ export const SPOTIFY_SERVICE_LIMITS = Object.freeze({
   stoppedStartChecksMax: 6,
   stoppedStartPollMs: 500,
   stoppedStartTimeoutMs: 4_000,
+  startingWindowMs: 2_000,
 });
 
 const repeatStates = new Set(["off", "track", "context"]);
@@ -740,11 +741,14 @@ export function createSpotifyService(options = {}) {
       return uris.includes(item?.uri) || uris.includes(item?.linked_uri);
     };
     const pause = async () => {
-      try { await client.pause({ deviceId: started.deviceId }, { signal }); } catch { /* The next read says whether it plays. */ }
+      try { await client.pause({ deviceId: started.deviceId }, { signal }); accepted = true; } catch { /* The next read says whether it plays. */ }
     };
-    // When the same song was loaded before, it reads as paused until it starts, so an early read proves nothing.
+    // When the same song was loaded before, it also reads as paused until it starts, so one read proves
+    // nothing. An accepted pause and a second paused read do: Spotify refuses to pause what is not playing.
     let settled = !(before && ours(before));
+    let accepted = false;
     let paused = false;
+    let pausedReads = 0;
     await pause();
     for (let check = 0; check < SPOTIFY_SERVICE_LIMITS.stoppedStartChecksMax; check += 1) {
       let player;
@@ -752,11 +756,12 @@ export function createSpotifyService(options = {}) {
         await readinessSleep(SPOTIFY_SERVICE_LIMITS.stoppedStartPollMs, { signal });
         player = await client.getCurrentPlayback({ signal });
       } catch {
-        if (signal.aborted) return false;
+        if (signal.aborted) return paused;
         continue;
       }
       paused = player?.state === "available" && ours(player) && player.is_playing === false;
-      if (paused && settled) return true;
+      pausedReads = paused ? pausedReads + 1 : 0;
+      if (paused && (settled || (accepted && pausedReads > 1))) return true;
       if (player?.state === "available" && ours(player) && player.is_playing === true) {
         settled = true;
         await pause();
@@ -765,7 +770,7 @@ export function createSpotifyService(options = {}) {
     return paused;
   }
 
-  async function preparedResume(input, { signal, preferredDeviceId, allowDeviceSwitch = input.deviceId !== undefined, allowTransfer = true, excludedDeviceNames = [], onDeviceSelected, beforeDispatch, trackFallback = false } = {}) {
+  async function preparedResume(input, { signal, preferredDeviceId, allowDeviceSwitch = input.deviceId !== undefined, allowTransfer = true, excludedDeviceNames = [], onDeviceSelected, beforeDispatch, onAccepted, trackFallback = false } = {}) {
     const effects = [];
     const deadline = Date.now() + readinessTimeout;
     let snapshots = 0, readRecoveries = 0, playAttempts = 0, writeStarted = false, phase = "read";
@@ -893,6 +898,7 @@ export function createSpotifyService(options = {}) {
           await prepare(state, true);
         }
       }
+      if (!signal?.aborted) onAccepted?.({ target: input, before: state.player, acceptedAt: performance.now() });
       const stopped = signal?.aborted === true && await pauseStoppedStart(input, state.player);
       return { ...actionReceipt("playback.resume"), device: { name: selected.name, type: selected.type ?? "unknown" },
         ...(stopped ? { stopped: true } : {}),
@@ -1362,6 +1368,15 @@ export function createSpotifyService(options = {}) {
       }, { signal, ...preparation });
       if (!receipt.already && !receipt.stopped) await onPlaybackStarted?.(receipt.device, { signal });
       return receipt;
+    },
+
+    /**
+     * Pauses a start that Spotify had accepted when Stop came, if the song was still starting then.
+     * start is what resume gave onAccepted. Returns whether the song is known to be paused.
+     */
+    async pauseStart(start, { stoppedAt = performance.now() } = {}) {
+      if (stoppedAt - start.acceptedAt > SPOTIFY_SERVICE_LIMITS.startingWindowMs) return false;
+      return pauseStoppedStart(start.target, start.before);
     },
 
     async pause(value, { signal } = {}) {

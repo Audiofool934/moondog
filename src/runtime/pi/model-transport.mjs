@@ -23,15 +23,20 @@ const connectionMessagePattern = /^(?:fetch failed|failed to fetch|network (?:er
 const credentialMessagePattern = /(?:access|refresh|id)[_ -]?token|api[_ -]?key|authentication|unauthorized|forbidden|quota|billing/iu;
 const credentialBearingErrorPattern = /(?:access|refresh|id)[_ -]?token|api[_ -]?key|authorization\s*[:=]\s*bearer|oauth\s+(?:auth|refresh|token)|credential\s+store/iu;
 
+const unauthorizedPattern = /^\s*(?:HTTP\s*)?401\b/iu;
+// These can name the key too, but the key itself was accepted.
+const acceptedKeyPattern = /^\s*(?:HTTP\s*)?(?:402|429|5\d\d)\b|quota|billing|rate[ _-]?limit/iu;
+
 /** Whether the provider refused the saved sign-in or key itself, so asking again cannot help. */
-export function isModelSignInFailure(value) {
-  return typeof value === "string" && (/^\s*(?:HTTP\s*)?401\b/iu.test(value) || credentialBearingErrorPattern.test(value));
+export function isModelSignInRefusal(value) {
+  return typeof value === "string" && (unauthorizedPattern.test(value) ||
+    (credentialBearingErrorPattern.test(value) && !acceptedKeyPattern.test(value)));
 }
 
 export function safeProviderErrorMessage(value, provider) {
   const message = typeof value === "string" && value.trim()
     ? value.trim() : "The model provider request failed.";
-  if (isModelSignInFailure(message)) {
+  if (unauthorizedPattern.test(message) || credentialBearingErrorPattern.test(message)) {
     return `${provider === "openai" ? "OpenAI" : provider} authentication failed. Run moondog auth login ${provider}${provider === "openai" ? " --chatgpt, or with an API key," : ""} and try again.`;
   }
   return message;

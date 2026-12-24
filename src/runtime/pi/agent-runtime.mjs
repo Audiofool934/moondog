@@ -31,7 +31,7 @@ import {
   createModelConnectionError,
   createModelFetch,
   isModelConnectionFailure,
-  isModelSignInFailure,
+  isModelSignInRefusal,
   safeProviderErrorMessage,
 } from "./model-transport.mjs";
 
@@ -9161,7 +9161,11 @@ export class PiAgentRuntime {
 
       if (finalStopReason === "aborted" || promptState.abortRequested) {
         this.application.cancelSpotifyQueueRequest?.();
-        const receipts = [...spotifyEffectTexts(), ...playedTexts(), ...generatedTexts(), ...choiceTexts()];
+        const songPaused = await this.application.stopStartingSpotify?.({ stoppedAt: promptState.abortedAt }) === true;
+        const startReceipt = songPaused ? promptState.spotifyWriteReceipts.findLast((receipt) =>
+          receipt.action === "playback.resume" && receipt.state === "accepted") : null;
+        if (startReceipt) startReceipt.stopped = true;
+        const receipts = [...spotifyEffectTexts(), ...(songPaused && !startReceipt ? [t("write.stopped", { targets: "" })] : []), ...playedTexts(), ...generatedTexts(), ...choiceTexts()];
         const abortedText = receipts.length > 0
           ? [t("turn.cancelled"), ...receipts].join("\n\n")
           : promptState.toolExecutionStarted ? "" : streamedText || finalText;
@@ -9194,7 +9198,7 @@ export class PiAgentRuntime {
             toolsExecuted: promptState.toolExecutionStarted,
           });
         }
-        throw isModelSignInFailure(this.agent.state.errorMessage)
+        throw isModelSignInRefusal(this.agent.state.errorMessage)
           ? Object.assign(new Error(providerMessage), { code: "model_sign_in_refused" }) : new Error(providerMessage);
       }
 
@@ -9385,6 +9389,7 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
     this.imageAbort?.abort();
     if (this.activePromptState) {
       this.activePromptState.abortRequested = true;
+      this.activePromptState.abortedAt ??= performance.now();
       this.activePromptState.restatement?.abort();
     }
     this.agent.abort();

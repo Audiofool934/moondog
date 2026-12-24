@@ -334,6 +334,33 @@ test("a reply stopped while its song starts says the song was paused", async t =
   assert.doesNotMatch(result.text, /Spotify 已接受/u);
 });
 
+for (const [name, elapsed, before] of [["another song was loaded", 0, undefined], ["the same song was loaded", 0, song], ["the song had been playing a while", 2_500, undefined]]) {
+  test(`Stop after the play tool finished: ${name}`, async t => {
+    const f = slowStart(t, before ? { before } : {});
+    const [search, play] = playTrace();
+    const result = await f.prompt("Play 玫瑰少年 by JOLIN on Spotify.", [search, play, () => {
+      if (elapsed) { f.state.playback = { is_playing: true, device: device(), item: song }; f.app.spotifyRecentStart.start.acceptedAt -= elapsed; }
+      f.runtime.abort();
+      return say();
+    }]);
+    assert.equal(result.status, "aborted");
+    assert.equal(f.state.playback.is_playing, elapsed > 0);
+    assert.equal(result.spotify_write_receipts[0].stopped, elapsed ? undefined : true);
+    assert.equal(f.pauses().length > 0, !elapsed);
+    assert.match(result.text, elapsed ? /Spotify 已接受/u : /已将它暂停/u);
+  });
+}
+
+test("a stopped replay of the loaded song is confirmed by an accepted pause and two paused reads", async t => {
+  const f = slowStart(t, { before: song });
+  const controller = new AbortController();
+  f.onPlay = () => { f.state.playback = { is_playing: true, device: device(), item: song }; controller.abort(); };
+  f.state.onSleep = () => {};
+  assert.equal((await f.service.resume(source, { signal: controller.signal })).stopped, true);
+  assert.equal(f.pauses().length, 1);
+  assert.equal(f.state.sleeps, 2);
+});
+
 test("Stop during the sign-in lookup is a cancellation, not a failed match", async t => {
   let stopAtToken = false;
   const f = fixture(t, { tokenProvider: async () => {

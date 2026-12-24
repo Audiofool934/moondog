@@ -311,6 +311,7 @@ test("a conversation's refused key carries a code each surface can explain, and 
     [401, "Incorrect API key provided: PRIVATE_KEY_SENTINEL", "model_sign_in_refused"],
     [401, "Not allowed", "model_sign_in_refused"],
     [429, "insufficient_quota", undefined],
+    [429, "This API key is over its limit", undefined],
   ]) {
     const fixture = runtimeFixture(() => new Response(JSON.stringify({ error: { message } }), {
       status, headers: { "content-type": "application/json" },
