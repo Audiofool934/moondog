@@ -5214,6 +5214,8 @@ export class MoondogApplication {
           requestedAt = new Date(this.spotifyContextClock()).toISOString();
           const receipt = await service.resume({ uris: [uri], ...device }, { signal, beforeDispatch: requireAllowed,
             onPlaybackStarted: this.spotifyPlaybackStarted });
+          // Stop came while the song was starting, and it is paused again: nothing was queued.
+          if (receipt?.stopped) throw Object.assign(new DOMException("Playback was stopped while it was starting.", "AbortError"), { outcomeUnknown: false });
           started = label(track);
           startedUri = uri;
           target = { ...target, active: true, ...(receipt?.device ? { device: receipt.device } : {}) };

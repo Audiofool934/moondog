@@ -22,7 +22,7 @@ export function listeningAction(kind, receipt) {
   }
 
   // spotify_playback repeats a selection reference already covered by spotify_write.
-  if (receipt.provider !== "spotify" || receipt.effect !== "write_external" || receipt.ok !== true || receipt.already) return null;
+  if (receipt.provider !== "spotify" || receipt.effect !== "write_external" || receipt.ok !== true || receipt.already || receipt.stopped === true) return null;
   if (kind === "spotify_plan" && ["accepted", "partial"].includes(receipt.state)) {
     // A partial batch lists every accepted write in queued, including the first song if it started playback.
     return sequence("spotify", receipt.started_playback ? "started" : "queued", receipt.queued);

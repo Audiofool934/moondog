@@ -192,6 +192,9 @@ function normalizePlayableItem(raw) {
   const durationMs = safeInteger(raw.duration_ms, 0, 86_400_000);
 
   if (uri) item.uri = uri;
+  // The song that was asked for, when Spotify plays another copy of it in this market.
+  const linkedUri = safeText(raw.linked_from?.uri);
+  if (linkedUri) item.linked_uri = linkedUri;
   if (name) item.name = name;
   if (artists.length > 0) item.artists = artists;
   if (album) item.album = album;
@@ -655,6 +658,8 @@ export function createSpotifyWebApiClient({
       try {
         return normalizedToken(await operation());
       } catch (error) {
+        // Stop during the token lookup is the request's own cancellation, not a failed sign-in.
+        if (signal?.aborted) error = signal.reason;
         // Token lookup occurs before dispatch, or after a definite 401. Its
         // failure cannot turn the protected write into an unknown effect.
         if (!read && error && typeof error === "object") error.outcomeUnknown = false;

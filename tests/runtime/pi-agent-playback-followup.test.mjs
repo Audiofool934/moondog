@@ -29,7 +29,8 @@ function fixture(t, { status = 204, cancelOnWrite = false } = {}) {
       }
       if (parsed.pathname === "/v1/search") return Response.json({ tracks: { items: parsed.searchParams.get("q").includes("刘森") ? [songs[0]] : songs.slice(1) } });
       if (parsed.pathname === "/v1/me/player/devices") return Response.json({ devices: [{ id: "fictionalDevice", name: "Fictional speaker", type: "Speaker", is_active: true, is_restricted: false, supports_volume: true }] });
-      if (parsed.pathname === "/v1/me/player") return Response.json({ is_playing: false });
+      if (parsed.pathname === "/v1/me/player") return Response.json({ is_playing: false,
+        ...(cancelOnWrite && writes.length ? { item: { ...songs[1], type: "track" } } : {}) });
       throw new Error(`Unexpected fixture request: ${parsed.pathname}`);
     } });
   const application = new MoondogApplication({ importsRoot: "/private/moondog-synthetic-missing-source",
@@ -102,7 +103,8 @@ for (const cancelOnWrite of [false, true]) {
       const result = await f.prompt("播放选择的歌", [tool({ item_ref_id: item.item_ref_id }), answer()]);
       assert.equal(result.status, "aborted");
       assert.equal(result.spotify_write_receipts[0].state, "accepted");
-      assert.equal(f.writes.length, 1);
+      assert.equal(result.spotify_write_receipts[0].stopped, true);
+      assert.deepEqual(f.writes.map(write => write.path), ["/v1/me/player/play", "/v1/me/player/pause"]);
     }
   });
 }

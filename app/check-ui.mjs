@@ -471,6 +471,10 @@ if (harness.state === "reply") {
   await wait(60);
   assert(reply().textContent.includes("too large for Moondog's model") && reply().querySelector(".actions"), "A request too large is not explained");
   const again = async (text) => { type(input, text); key(input, "Enter"); await wait(60); };
+  await again("Is my key still good?");
+  harness.send({ type: "turn", state: "error", id: "r3b", code: "model_sign_in_refused" });
+  await wait(60);
+  assert(reply().textContent.includes("enter a new key in Settings › Models"), "A refused key is not explained");
   await again("Play Pink Moon");
   harness.send({ type: "turn", state: "end", status: "aborted", text: "", id: "r4", toolsExecuted: true });
   await wait(60);
