@@ -42,7 +42,7 @@ struct NowPlayingBar: View {
   var open: () -> Void
   // The cover sits the same distance from the bar's top, bottom and left edges.
   private static let inset: CGFloat = 8
-  private static let radius: CGFloat = 22
+  private static let radius: CGFloat = 24
 
   var body: some View {
     let state = room.player.state
@@ -74,7 +74,7 @@ struct NowPlayingBar: View {
     .padding(.leading, Self.inset)
     .padding(.trailing, 4)
     .padding(.vertical, Self.inset)
-    .glassEffect(.regular, in: .rect(cornerRadius: Self.radius))
+    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.radius))
   }
 }
 
@@ -132,24 +132,25 @@ struct NowPlayingView: View {
             saved = state.current
           }
           .disabled(!room.online || state.current == nil)
+          .glassEffect(.regular.interactive(), in: .circle)
         }
 
         Progress(player: room.player, playing: state.playing)
           .padding(.top, 22)
 
-        HStack {
-          Spacer()
+        GlassEffectContainer(spacing: 12) { HStack(spacing: 20) {
           PlayerButton(symbol: "backward.fill", label: "Previous song", size: 24) { room.control("previous") }
-          Spacer()
+            .glassEffect(.regular.interactive(), in: .circle)
           PlayerButton(symbol: state.playing ? "pause.fill" : "play.fill", label: state.playing ? "Pause" : "Play", size: 34) {
             room.control(state.playing ? "pause" : "resume")
           }
-          Spacer()
+          .glassEffect(.regular.interactive(), in: .circle)
           PlayerButton(symbol: "forward.fill", label: "Next song", size: 24) { room.control("next") }
             .disabled(state.upNext.isEmpty)
-          Spacer()
-        }
-        .padding(.vertical, 12)
+            .glassEffect(.regular.interactive(), in: .circle)
+        } }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 20)
 
         if !state.upNext.isEmpty {
           Text("Up next")

@@ -48,7 +48,7 @@ struct TasteView: View {
       }
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
-      .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+      .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
 
       if shown.isEmpty, filter == .choices {
         Text("Nothing here yet. Open an artist or a track to like it or keep it out.")
@@ -59,7 +59,8 @@ struct TasteView: View {
       }
       ForEach(shown) { subject in
         row(subject, taste)
-          .listRowBackground(open == subject.id ? Color.wash : Color.clear)
+          .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
+          .listRowBackground(RowWash(shown: open == subject.id))
           .listRowSeparator(.hidden)
       }
     }

@@ -56,7 +56,7 @@ struct SettingsView: View {
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .background(Color.paper)
+      .roomSheet(full: detent == .large)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button(role: .close) { dismiss() }
@@ -67,7 +67,6 @@ struct SettingsView: View {
     .tint(Color.text)
     .presentationDetents([.medium, .large], selection: $detent)
     .onChange(of: pairAgain) { _, again in if again { detent = .large } }
-    .presentationBackground(Color.paper)
   }
 
   private var link: LocalizedStringKey {

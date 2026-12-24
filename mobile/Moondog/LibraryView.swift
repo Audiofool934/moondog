@@ -23,7 +23,6 @@ struct LibraryView: View {
     }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
-    .background(Color.paper)
   }
 
   private func row(_ playlist: Playlist) -> some View {
@@ -42,6 +41,7 @@ struct LibraryView: View {
         }
       }
     }
+    .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
     .listRowBackground(Color.clear)
     .listRowSeparator(.hidden)
   }
@@ -102,7 +102,6 @@ private struct PlaylistView: View {
     }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
-    .background(Color.paper)
     .overlay {
       if detail?.entries.isEmpty == true {
         Text("Nothing here yet")

@@ -147,3 +147,38 @@ struct Mood: View {
     }
   }
 }
+
+extension View {
+  /// A sheet over the room. At half height it is the system's glass, with the room behind it; at full height
+  /// there is nothing left to see through, so it takes the room's own paper and light.
+  func roomSheet(full: Bool) -> some View { modifier(RoomSheet(full: full)) }
+}
+
+private struct RoomSheet: ViewModifier {
+  var full: Bool
+  @Environment(Room.self) private var room
+
+  func body(content: Content) -> some View {
+    content
+      .containerBackground(.clear, for: .navigation)
+      .background {
+        ZStack {
+          Color.paper
+          Mood(palette: room.player.state.current == nil ? nil : room.player.palette, playing: false)
+        }
+        .ignoresSafeArea()
+        .opacity(full ? 1 : 0)
+        .animation(.smooth(duration: 0.3), value: full)
+      }
+  }
+}
+
+/// The row that is open or shown: a wash of ink, inset and rounded so it sits inside the sheet's corners.
+struct RowWash: View {
+  var shown: Bool
+  var body: some View {
+    RoundedRectangle(cornerRadius: 16)
+      .fill(shown ? Color.wash : Color.clear)
+      .padding(.horizontal, 8)
+  }
+}

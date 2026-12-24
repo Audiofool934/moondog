@@ -16,10 +16,10 @@ struct RoomView: View {
   /// Where the record sits on screen, for the record alone to grow out of and return to.
   @State private var recordFrame = CGRect.zero
   @State private var viewport = CGSize.zero
-  /// Where the top bar ends and the bottom bar begins on screen, which the words fade toward.
+  /// Where the top bar ends on screen, which the words dim toward.
   @State private var topEdge: CGFloat = 0
-  @State private var bottomEdge: CGFloat = .infinity
   @Namespace private var space
+  @Namespace private var glass
   @FocusState private var composing: Bool
   @Environment(\.colorScheme) private var scheme
 
@@ -58,7 +58,10 @@ struct RoomView: View {
       draft = words
       room.returned = nil
     }
-    .sheet(isPresented: $nowPlaying) { NowPlayingView() }
+    .sheet(isPresented: $nowPlaying) {
+      // The song opens out of its bar and goes back into it.
+      NowPlayingView().navigationTransition(.zoom(sourceID: "song", in: space))
+    }
   }
 
   private func openRecord() {
@@ -97,49 +100,53 @@ struct RoomView: View {
       }
       .padding(.horizontal, 22)
       .padding(.top, empty ? 0 : 8)
-      .padding(.bottom, 16)
+      .padding(.bottom, 24)
       // A short conversation hangs from the bar rather than sinking to the composer.
       .frame(minHeight: viewport.height, alignment: .top)
       // A tap anywhere in the conversation puts the keyboard away.
       .contentShape(.rect)
       .onTapGesture { composing = false }
     }
-    // The mask below fades the words; the system's own edges would draw a line where the bars end.
-    .scrollEdgeEffectHidden(true, for: [.top, .bottom])
+    // Words pass under the bars, so their glass has something to bend; the soft edge keeps the controls readable.
+    .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+    // The top bar is mostly open space, so there the words also dim as they rise, and are gone by the status bar.
+    .mask {
+      GeometryReader { proxy in
+        let top = max(0, topEdge - proxy.frame(in: .global).minY)
+        VStack(spacing: 0) {
+          LinearGradient(stops: [
+            .init(color: .clear, location: 0.3),
+            .init(color: .black.opacity(0.3), location: 0.72),
+            .init(color: .black, location: 1),
+          ], startPoint: .top, endPoint: .bottom)
+          .frame(height: top + 12)
+          Color.black
+        }
+      }
+      .ignoresSafeArea()
+    }
     .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in
       viewport = size
     }
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(.bottom, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
-    // Words fade out as they reach the bars, with no line to mark where they end, and the room's light shows through.
-    // The fades follow the bars' own places on screen, which the keyboard moves, rather than safe-area numbers,
-    // which iOS versions count differently while the keyboard is up.
-    .mask {
-      GeometryReader { proxy in
-        let frame = proxy.frame(in: .global)
-        let top = min(max(0, topEdge - frame.minY), frame.height)
-        let bottom = min(max(0, frame.maxY - bottomEdge - 4), frame.height)
-        VStack(spacing: 0) {
-          Color.clear.frame(height: top)
-          LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
-          Color.black
-          LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-          Color.clear.frame(height: bottom)
-        }
-      }
-      .ignoresSafeArea()
-    }
     .safeAreaBar(edge: .bottom, spacing: 0) {
-      VStack(spacing: 6) {
-        if room.player.state.current != nil {
-          NowPlayingBar { nowPlaying = true }
+      // One piece of glass that parts in two when a song arrives, and closes again when it goes.
+      GlassEffectContainer(spacing: 8) {
+        VStack(spacing: 8) {
+          if room.player.state.current != nil {
+            NowPlayingBar { nowPlaying = true }
+              .glassEffectID("song", in: glass)
+              .matchedTransitionSource(id: "song", in: space)
+          }
+          composer
+            .glassEffectID("composer", in: glass)
         }
-        composer
       }
       .padding(.horizontal, 12)
       .padding(.bottom, 6)
-      .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { bottomEdge = $0 }
+      .animation(.smooth(duration: 0.45), value: room.player.state.current == nil)
     }
     .safeAreaBar(edge: .top, spacing: 0) {
       bar.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { topEdge = $0 }
@@ -153,8 +160,9 @@ struct RoomView: View {
   // conversation the record between them.
   private var bar: some View {
     ZStack {
-      HStack(spacing: 8) {
+      GlassEffectContainer(spacing: 8) { HStack(spacing: 8) {
         BarButton(symbol: "list.bullet", label: "Conversations") { conversations = true }
+          .glassEffectID("list", in: glass)
         // A room with nothing said is already a new conversation.
         if !empty {
           BarButton(symbol: "square.and.pencil", label: "New conversation") {
@@ -162,6 +170,7 @@ struct RoomView: View {
             room.newConversation()
           }
           .disabled(!room.online || room.turn != nil)
+          .glassEffectID("new", in: glass)
         }
         Spacer()
         if room.onAir != nil {
@@ -175,6 +184,7 @@ struct RoomView: View {
           }
           .buttonStyle(.plain)
           .glassEffect(.regular.interactive(), in: .capsule)
+          .glassEffectID("air", in: glass)
           .accessibilityHint(Text("Goes off air"))
         } else if room.canMakeMusic && room.model.configured {
           BarButton(symbol: "dot.radiowaves.left.and.right", label: "Go on air") {
@@ -182,10 +192,17 @@ struct RoomView: View {
             room.goOnAir()
           }
           .disabled(!room.online || room.turn != nil)
+          .glassEffectID("air", in: glass)
         }
         BarButton(symbol: "arrow.up.left.and.arrow.down.right", label: "The record alone") { openRecord() }
+          .glassEffectID("alone", in: glass)
+      } }
+      // A disc of glass under the small record keeps the words that pass behind it out of its dots.
+      if !empty {
+        record(width: Self.small)
+          .padding(5)
+          .glassEffect(.regular.interactive(), in: .circle)
       }
-      if !empty { record(width: Self.small) }
     }
     .foregroundStyle(Color.text)
     .padding(.horizontal, 16)
@@ -305,7 +322,7 @@ struct RoomView: View {
       .buttonStyle(SendButtonStyle())
       .padding(5)
     }
-    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
   }
 
   private func send() {
@@ -346,7 +363,8 @@ private struct SendButtonStyle: ButtonStyle {
   }
 }
 
-/// One message: the listener's words in a film of glass on the right, Moondog's as a page.
+/// One message: the listener's words on a wash of ink on the right, Moondog's as a page. Neither is glass:
+/// glass is for the controls that float over them.
 struct MessageView: View {
   var message: Message
 
@@ -359,7 +377,7 @@ struct MessageView: View {
         .textSelection(.enabled)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .glassEffect(.regular, in: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 5, topTrailingRadius: 16))
+        .background(Color.wash, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 48)
         .padding(.top, 28)

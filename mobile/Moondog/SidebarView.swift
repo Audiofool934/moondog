@@ -13,6 +13,7 @@ struct SidebarView: View {
   @Environment(Room.self) private var room
   @Environment(\.dismiss) private var dismiss
   @State private var pane = Pane.chats
+  @State private var detent = PresentationDetent.medium
   @State private var settings = false
   @State private var renaming: Conversation?
   @State private var title = ""
@@ -32,8 +33,8 @@ struct SidebarView: View {
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-      .background(Color.paper)
-      .safeAreaInset(edge: .top, spacing: 0) { header }
+      .roomSheet(full: detent == .large)
+      .safeAreaBar(edge: .top, spacing: 0) { header }
       .toolbarVisibility(.hidden, for: .navigationBar)
       .sheet(isPresented: $settings) { SettingsView() }
       .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
@@ -52,14 +53,14 @@ struct SidebarView: View {
       }
     }
     .tint(Color.text)
-    .presentationBackground(Color.paper)
+    .presentationDetents([.medium, .large], selection: $detent)
     .presentationDragIndicator(.visible)
   }
 
   // MARK: The top row
 
   private var header: some View {
-    HStack(spacing: 10) {
+    GlassEffectContainer(spacing: 8) { HStack(spacing: 10) {
       Button { settings = true } label: {
         Image(systemName: "gearshape")
           .font(.system(size: 17))
@@ -80,7 +81,7 @@ struct SidebarView: View {
       .controlSize(.large)
 
       add
-    }
+    } }
     .padding(.horizontal, 16)
     .padding(.top, 22)
     .padding(.bottom, 10)
@@ -258,7 +259,8 @@ struct SidebarView: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .listRowBackground(shown ? Color.wash : Color.clear)
+    .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
+    .listRowBackground(RowWash(shown: shown))
     .listRowSeparator(.hidden)
     .swipeActions(edge: .trailing) {
       Button { deleting = conversation } label: { Label("Delete", systemImage: "trash") }
