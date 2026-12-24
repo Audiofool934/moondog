@@ -91,6 +91,13 @@ function scripted(target, modelId = MODELS[0].model) {
       faux.setResponses([fauxAssistantMessage([fauxText('Made a short tone on the Mac for this demo; it plays from there.')])]);
       return prompt(text, options);
     }
+    if (/\badd\b/i.test(text)) {
+      // A song the catalog has without a preview joins what plays; the reply says what the phone answered.
+      const { trackName: title, artistName: artist_credit, trackId } = songs[3];
+      const added = await shared.musicPreviewPlayer.enqueuePreviews([{ title, artist_credit, catalog_id: String(trackId) }]);
+      faux.setResponses([fauxAssistantMessage([fauxText(added?.length ? `Added **${title}** to what plays.` : 'Nothing plays yet, so there is nothing to add to.')])]);
+      return prompt(text, options);
+    }
     faux.setResponses([
       fauxAssistantMessage([fauxToolCall('moondog_music_preview', { tracks: songs.slice(0, 3).map((s) => ({ title: s.trackName, artist: s.artistName })) })], { stopReason: 'toolUse' }),
       fauxAssistantMessage([fauxText(`Starting quiet: **Night Walk** by Test Trio, then *Low Tide* and Paper Moon Radio. All made up for this demo, answered by ${modelId}.`)]),

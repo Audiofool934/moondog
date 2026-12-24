@@ -176,7 +176,8 @@ test("rediscovery projection turns dormant attention into bounded listen-again p
 
   const explanation = projected.explanations.get(candidates[0].evidence_id);
   assert.equal(explanation.claim.dimension, "listening.rediscovery_candidate");
-  assert.match(explanation.basis_summary, /nothing for [0-9]+ days/iu);
+  assert.match(explanation.basis_summary, /no further plays recorded for [0-9]+ days, through the last play in this history on 2026-08-30 \(UTC\)/iu);
+  assert.match(projected.summary.limitations.join("\n"), /no recorded play for at least 90 days by the end of this history on 2026-08-30 \(UTC\)/u);
   assert.match(explanation.interpretation_limit, /not proof you liked it/iu);
 });
 

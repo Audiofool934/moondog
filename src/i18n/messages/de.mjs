@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ListenBrainz-Hörer-Nachbarn von ${seed}` : "ListenBrainz-Hörer-Nachbarn",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor} (Wikidata-Identität, CC0, abgerufen am ${date}; das ist keine klangliche Ähnlichkeit)`,
   "external.appleMusic": ({ date }) => `Titeltreffer bei Apple Music US (abgerufen am ${date})`,
-  "external.limit": "Ausgeschlossen ist nur, was in deiner importierten Bibliothek mit gleichem Titel und Künstler vorkommt; du hast diese Songs also nicht unbedingt noch nie gehört. Es sind Vorschläge zum Reinhören.",
+  "external.limit": "Deine Bibliothek und dein Hörverlauf erfassen einen Teil der Musik, die du gehört hast. Einige dieser Songs kennst du vielleicht schon.",
   "external.from": ({ parts, limit }) => `Aus ${parts.join(" und ")}. ${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `Der Gerätename ${noMatch ? "passte zu keinem Gerät" : "passte zu mehreren Geräten"}. Spotify zeigt gerade: ${names}. Sag „spiel es auf“ und dann den angezeigten Gerätenamen; der ausgewählte Song bleibt erhalten. Es wurde keine Wiedergabe-Anfrage gesendet. (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `Weggelassen, weil du sie nicht mehr hören wolltest: ${titles}.`,
   "queue.skippedKnown": ({ count }) => `${count} Titel aus deinem Hörverlauf übersprungen, wie gewünscht.`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `Laut deinem Hörverlauf: ${[familiar && `${familiar} gut bekannt`, returning && `${returning} nach längerer Zeit wieder`, heard && `${heard} ein- oder zweimal gehört`, knownArtist && `${knownArtist} neu von ${knownArtist === 1 ? "einem bekannten Künstler" : "bekannten Künstlern"}`, fresh && `${fresh} neu für dich`].filter(Boolean).join(", ")}.`,
+    `Laut deinem Hörverlauf: ${[familiar && `${familiar} gut bekannt`, returning && `${returning} nach längerer Zeit wieder`, heard && `${heard} schon gehört`, knownArtist && `${knownArtist} neu von ${knownArtist === 1 ? "einem bekannten Künstler" : "bekannten Künstlern"}`, fresh && `${fresh} neu für dich`].filter(Boolean).join(", ")}.`,
   "queue.observationTruncated": "Doppelungen wurden nur im begrenzten Ausschnitt der Warteschlange geprüft, den Spotify liefert; nicht sichtbare Einträge können noch doppelt sein.",
   "queue.notAddedHeading": "Nicht hinzugefügt:",
   "queue.earlierReceipt": "Das ist das Ergebnis der früheren Warteschlangen-Aktion; diese Klarstellung hat die Songs nicht erneut hinzugefügt.",
@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `Der Stream läuft auf diesem Computer weiter, jedes Mal mit einem neuen Stück, bis zu ${minutes} Minuten. Du kannst ihn jederzeit stoppen.`,
   "onAir.request": "Geh auf Sendung: Mach neue Musik für jetzt und lass sie weiterlaufen",
   "turn.cancelled": "Weitere Schritte abgebrochen.",
-  "turn.interrupted": "Die Antwort wurde unterbrochen. Die erfassten Spotify-Ergebnisse stehen unten; keine Aktion wurde wiederholt.",
+  "turn.interrupted": "Die Antwort wurde unterbrochen. Folgendes hat Moondog aufgezeichnet.",
 };

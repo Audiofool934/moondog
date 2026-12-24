@@ -7,7 +7,7 @@ import test from "node:test";
 import { startLocalGateway } from "../../gateway/dev-server.mjs";
 import { createModelSettings } from "../../src/runtime/pi/model-settings.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
-import { moondogModelUrl, parseInvite, readInvite } from "../../src/runtime/pi/moondog-model.mjs";
+import { moondogModelUrl, moondogRefusal, parseInvite, readInvite } from "../../src/runtime/pi/moondog-model.mjs";
 import { PersistentCredentialStore } from "../../src/runtime/pi/persistent-credential-store.mjs";
 import { PublicPiModelCatalog } from "../../src/runtime/pi/public-model-catalog.mjs";
 import { readPiRuntimeSelection, writePiRuntimeSelection } from "../../src/runtime/pi/runtime-settings.mjs";
@@ -98,4 +98,42 @@ test("the gateway's reason for refusing a request reaches the surface as a code"
   assert.equal(refusals[0].code, "moondog_daily_allowance_used");
   assert.match(refusals[0].message, /allowance/u);
   assert.equal((await refused.json()).error.code, "daily_allowance_used", "Pi still reads the response");
+});
+
+test("a request too large for the gateway is refused in plain words", async () => {
+  const answer = (code) => new Response(JSON.stringify({ error: { code } }), { status: 413 });
+  const refusal = await moondogRefusal(answer("request_too_large"));
+  assert.equal(refusal.code, "moondog_request_too_large");
+  assert.match(refusal.message, /images in this conversation are too large/u);
+  assert.equal(await moondogRefusal(answer("something_else")), null);
+});
+
+test("work out of sight gets the gateway's whole reply, and Pi reads its reasoning and tool call", async t => {
+  const upstream = [];
+  const gateway = await startLocalGateway({ environment: {}, fetch: async (_url, init) => {
+    const body = JSON.parse(init.body);
+    upstream.push(body);
+    return Response.json({ id: "u1", created: 1, model: "hidden-upstream", choices: [{ index: 0, finish_reason: "tool_calls", message: {
+      role: "assistant", content: null, reasoning_content: "The candidate holds together.",
+      tool_calls: [{ id: "call_1", type: "function", function: { name: "moondog_record_profile_check",
+        arguments: JSON.stringify({ candidate_id: "c1", verdict: "pass", issues: [] }) } }] } }],
+      usage: { prompt_tokens: 50, completion_tokens: 9 } });
+  } });
+  t.after(() => gateway.close());
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-whole-reply-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await chmod(root, 0o700);
+  const environment = { MOONDOG_CONFIG_HOME: root, MOONDOG_MODEL_URL: `${gateway.url}/v1` };
+  const catalog = new PublicPiModelCatalog({ environment, fetchImpl: async () => new Response("{}", { status: 503 }) });
+  await catalog.ready;
+  await createModelSettings({ environment, catalog }).saveInvite(gateway.code);
+  const { createConfiguredProfileBuildRuntime } = await import("../../src/runtime/pi/profile-build-runtime.mjs");
+  const runtime = await createConfiguredProfileBuildRuntime(environment, { catalog });
+  assert.equal(runtime.publicStatus().provider, "moondog");
+  const recorded = [];
+  await runtime.investigate({ phase: "check", dossier: {}, candidate: { candidate_id: "c1", summary: "You.", insights: [], cited_evidence: [] },
+    evidence: () => ({}), search: () => ({ items: [] }), record: args => { recorded.push(args); return { verdict: args.verdict, issues: 0 }; } });
+  assert.equal(upstream.length, 1);
+  assert.equal(upstream[0].stream, false, "the upstream answered once, not token by token");
+  assert.deepEqual(recorded, [{ candidate_id: "c1", verdict: "pass", issues: [] }]);
 });

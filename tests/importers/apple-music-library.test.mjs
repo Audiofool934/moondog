@@ -15,6 +15,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { canonicalizeJson } from "../../scripts/contract-semantics.mjs";
+import { listAppleLibraryImportHistory } from "../../src/core/apple-library-source-status.mjs";
 import {
   AppleMusicImportError,
   inspectAppleMusicLibraryFile,
@@ -41,6 +42,70 @@ async function normalizedFixture() {
 function assertImportError(error, code) {
   return error instanceof AppleMusicImportError && error.code === code;
 }
+
+test("Apple import history reads only manifests, scopes the listener and preserves legacy unknown save dates", async t => {
+  const boundaryRoot = await mkdtemp(path.join(tmpdir(), "moondog-apple-source-history-"));
+  t.after(() => rm(boundaryRoot, { recursive: true, force: true }));
+  const importsRoot = path.join(boundaryRoot, "imports");
+  const writerOptions = { outputRoot: importsRoot, boundaryRoot };
+  const history = (subjectId) => listAppleLibraryImportHistory({ importsRoot, subjectId });
+  assert.deepEqual(await history(), []);
+  await assert.rejects(history([subjectId]), TypeError);
+
+  const records = await normalizedFixture();
+  const [left, right] = await Promise.all([
+    writeAppleMusicImportBatch(records, writerOptions),
+    writeAppleMusicImportBatch(records, writerOptions),
+  ]);
+  assert.deepEqual([left.status, right.status].sort(), ["unchanged", "written"]);
+  const written = left.status === "written" ? left : right;
+  assert.ok([left, right].every(result => result.firstImportedAt == null || result.firstImportedAt === written.firstImportedAt));
+  assert.equal((await history())[0].importedAt, written.firstImportedAt);
+
+  const folder = path.join(importsRoot, records.manifest.import_batch_id);
+  const manifestPath = path.join(folder, "manifest.json");
+  const legacyText = JSON.stringify(written.manifest, null, 2) + "\n";
+  assert.equal(await readFile(manifestPath, "utf8"), legacyText);
+  assert.equal(Object.hasOwn(written.manifest, "first_imported_at"), false);
+  const receiptPath = `${folder}.saved-at`;
+  if (process.platform !== "win32") assert.equal((await stat(receiptPath)).mode & 0o777, 0o600);
+  await rm(receiptPath);
+  const repeat = await writeAppleMusicImportBatch(records, writerOptions);
+  assert.equal(repeat.firstImportedAt, null);
+  assert.equal(await readFile(manifestPath, "utf8"), legacyText);
+
+  const otherSubject = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  const foreign = await normalizeAppleMusicLibrary(parsedFixture(), { subjectId: otherSubject });
+  const other = await writeAppleMusicImportBatch(foreign, writerOptions);
+  await assert.rejects(history(), { code: "apple_library_multiple_subjects" });
+  assert.equal((await history(otherSubject))[0].importedAt, other.firstImportedAt);
+
+  // Source history needs only the manifest; the projection can verify its track data separately.
+  await rm(path.join(folder, "track-snapshots.ndjson"));
+  const [row] = await history(subjectId);
+  assert.deepEqual(row, { kind: "collection", sourceKey: "apple_music_library_xml", sourceFormat: "apple-music-library",
+    observedAt: records.manifest.source.captured_at, importedAt: null, trackCount: records.trackRefs.length });
+  await writeFile(manifestPath, "{}");
+  await writeFile(path.join(importsRoot, other.batchDirectoryName, "manifest.json"), "{}");
+  await assert.rejects(history(), { code: "apple_library_history_unavailable" });
+});
+
+test("failure to record an optional save date leaves a readable, successfully imported Apple batch", async t => {
+  const boundaryRoot = await mkdtemp(path.join(tmpdir(), "moondog-apple-missing-date-"));
+  t.after(() => rm(boundaryRoot, { recursive: true, force: true }));
+  const importsRoot = path.join(boundaryRoot, "imports");
+  const records = await normalizedFixture();
+  await mkdir(path.join(importsRoot, records.manifest.import_batch_id + ".saved-at"), { recursive: true, mode: 0o700 });
+  assert.deepEqual(await listAppleLibraryImportHistory({ importsRoot }), []);
+  const options = { outputRoot: importsRoot, boundaryRoot };
+  const saved = await writeAppleMusicImportBatch(records, options);
+  assert.equal(saved.status, "written");
+  assert.ok(saved.firstImportedAt);
+  assert.equal((await writeAppleMusicImportBatch(records, options)).firstImportedAt, null);
+  const rows = await listAppleLibraryImportHistory({ importsRoot });
+  assert.deepEqual(rows.map(row => [row.trackCount, row.importedAt]), [[3, null]]);
+  assert.ok((await readdir(importsRoot)).every(name => !name.startsWith(".")));
+});
 
 test("inspect returns only aggregate, non-writing information", async () => {
   const result = await inspectAppleMusicLibraryFile(fixturePath);

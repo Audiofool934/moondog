@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `vicini d'ascolto ListenBrainz di ${seed}` : "vicini d'ascolto ListenBrainz",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor} (identità Wikidata, CC0, consultata il ${date}; non è una somiglianza sonora)`,
   "external.appleMusic": ({ date }) => `corrispondenze di titoli su Apple Music US (consultate il ${date})`,
-  "external.limit": "È escluso solo ciò che compare nella tua libreria importata con lo stesso titolo e artista, quindi non significa che tu non li abbia mai sentiti. Sono suggerimenti d'ascolto.",
+  "external.limit": "La tua libreria e la cronologia coprono parte dei tuoi ascolti. Potresti già conoscere alcuni di questi brani.",
   "external.from": ({ parts, limit }) => `Da ${parts.join(" e ")}. ${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `Il nome del dispositivo ${noMatch ? "non corrisponde a nessun dispositivo" : "corrisponde a più dispositivi"}. Spotify al momento mostra: ${names}. Di' "riproducilo su" seguito dal nome mostrato; il brano scelto resta selezionato. Non è stata inviata alcuna richiesta di riproduzione. (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `Lasciati fuori, come mi hai chiesto: ${titles}.`,
   "queue.skippedKnown": ({ count }) => `Saltati ${count} brani già presenti nella tua cronologia, come richiesto.`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `Secondo la tua cronologia: ${[familiar && `${familiar} che conosci bene`, returning && `${returning} ${returning === 1 ? "che torna" : "che tornano"} dopo un po'`, heard && `${heard} ${heard === 1 ? "sentito" : "sentiti"} una o due volte`, knownArtist && `${knownArtist} ${knownArtist === 1 ? "nuovo da un artista" : "nuovi da artisti"} che conosci`, fresh && `${fresh} ${fresh === 1 ? "nuovo" : "nuovi"} per te`].filter(Boolean).join(", ")}.`,
+    `Secondo la tua cronologia: ${[familiar && `${familiar} che conosci bene`, returning && `${returning} ${returning === 1 ? "che torna" : "che tornano"} dopo un po'`, heard && `${heard} già ${heard === 1 ? "sentito" : "sentiti"}`, knownArtist && `${knownArtist} ${knownArtist === 1 ? "nuovo da un artista" : "nuovi da artisti"} che conosci`, fresh && `${fresh} ${fresh === 1 ? "nuovo" : "nuovi"} per te`].filter(Boolean).join(", ")}.`,
   "queue.observationTruncated": "Il controllo dei doppioni copre solo la parte limitata della coda restituita da Spotify; le voci non visibili potrebbero ancora essere doppioni.",
   "queue.notAddedHeading": "Non aggiunti:",
   "queue.earlierReceipt": "Questo è l'esito della richiesta di coda precedente; questo chiarimento non ha aggiunto di nuovo i brani.",
@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `Il flusso continua su questo computer, con un brano nuovo ogni volta, fino a ${minutes} minuti. Puoi fermarlo quando vuoi.`,
   "onAir.request": "Vai in onda: crea musica nuova per adesso e tienila accesa",
   "turn.cancelled": "Ho annullato il resto.",
-  "turn.interrupted": "La risposta si è interrotta. Gli esiti di Spotify registrati sono qui sotto; nessuna azione è stata ripetuta.",
+  "turn.interrupted": "La risposta si è interrotta. Ecco cosa ha registrato Moondog.",
 };

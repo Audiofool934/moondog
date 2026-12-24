@@ -13,6 +13,9 @@ import {
   watchPlaybackPreference,
   writePlaybackPreference,
 } from "../../src/core/playback-preferences.mjs";
+import { createSimulatedSpotify } from "../../src/evaluation/simulated-spotify.mjs";
+import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
+import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-api-client.mjs";
 import { resolveLanguagePreferenceFile } from "../../src/i18n/preferences.mjs";
 
 test("the chosen music service survives restarts, next to the language preference", async (t) => {
@@ -159,4 +162,45 @@ test("a service saved by one surface reaches the other's selection through the f
   await terminal.change("spotify");
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   assert.deepEqual(heard, ["apple_music", "netease"]);
+});
+
+test("choosing another service while Spotify is being started sends no play, and stops the queue where it is", async (t) => {
+  const spotifyApplication = (options, onRequest) => {
+    const spotify = createSimulatedSpotify(options);
+    const client = createSpotifyWebApiClient({ tokenProvider: async () => "fictional-token", fetchImpl: async (url, init) => {
+      const response = await spotify.fetchImpl(url, init);
+      await onRequest(`${init?.method ?? "GET"} ${new URL(url).pathname.replace("/v1", "")}`);
+      return response;
+    } });
+    const application = new MoondogApplication({ importsRoot: "/fictional/service-switch", ownsServices: false, playbackService: "spotify",
+      spotifyConnection: { service: createSpotifyService({ client, thisComputerName: "Fictional MacBook Pro" }), ready: () => true, missingScopes: () => [],
+        publicStatus: () => ({ provider: "spotify", state: "ready" }) } });
+    t.after(() => application.close());
+    return { application, spotify, plays: () => spotify.state.writes.filter((write) => /\/me\/player\/(?:play|queue)$/u.test(write.path)).map((write) => write.path) };
+  };
+  const mac = [{ id: "simMac", name: "Fictional MacBook Pro", type: "Computer" }];
+
+  let switched = false;
+  const starting = spotifyApplication({ devices: mac }, async (request) => {
+    if (request !== "GET /me/player" || switched) return;
+    switched = true;
+    await starting.application.selectPlaybackService("apple_music", { strict: false });
+  });
+  await assert.rejects(starting.application.spotifyControl({ action: "resume", uris: ["spotify:track:simNude"] }),
+    { code: "playback_service_changed", actionNotDispatched: true });
+  assert.deepEqual([starting.plays(), starting.spotify.state.playing], [[], false]);
+  // Asked for by name while another service is chosen, Spotify still plays.
+  await starting.application.spotifyControl({ action: "resume", uris: ["spotify:track:simNude"] });
+  assert.equal(starting.spotify.state.playing, true);
+
+  // The queue keeps what it added and stops there.
+  const queueing = spotifyApplication({ devices: mac, active: "simMac", playing: "simReckoner" }, async (request) => {
+    if (request.startsWith("POST /me/player/queue")) await queueing.application.selectPlaybackService("apple_music", { strict: false });
+  });
+  queueing.application.beginPrompt({ text: "queue two songs" });
+  const { matched } = await queueing.application.spotifyResolveSongs([{ title: "Nude", artist: "Radiohead" }, { title: "Weird Fishes/Arpeggi", artist: "Radiohead" }]);
+  const receipt = await queueing.application.spotifyQueueBatch({ itemRefs: matched.map((item) => item.item_ref_id) });
+  assert.deepEqual([receipt.state, receipt.queued.map((song) => song.title), receipt.failure.code, "outcome_unknown" in receipt],
+    ["partial", ["Nude"], "playback_service_changed", false]);
+  assert.equal(queueing.plays().length, 1);
 });

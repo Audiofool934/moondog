@@ -1,13 +1,81 @@
 // Page-side interaction checks for the fictional-data harness, not shipped with the app.
-// MOONDOG_HARNESS_STATES=long,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,generation-setup-agreement,generation-setup-both,generation-setup-error MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
+// MOONDOG_HARNESS_STATES=long,player,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error,reply,taste-view,taste@760x600 MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const $ = (name) => document.querySelector(`[data-${name}]`);
 const over = (node) => node.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
 
+const harness = window.__harness;
+if (harness.state === "player") {
+  const requests = () => harness.sent.filter(message => message.type === "up-next-proposals");
+  const picks = () => $("queue").querySelectorAll(".proposal");
+  const waitUntil = async (test, message) => {
+    for (let i = 0; i < 100 && !test(); i += 1) await wait(30);
+    assert(test(), message);
+  };
+  const waitForPicks = () => waitUntil(() => picks().length === 2, "The player did not show the current picks");
+  await waitForPicks();
+  const track = $("track");
+  await waitUntil(() => track.getBoundingClientRect().width > 0, "Missing progress line");
+  const box = track.getBoundingClientRect();
+  const sent = harness.sent.length;
+  const before = track.style.getPropertyValue("--f");
+  track.dispatchEvent(new PointerEvent("pointermove", { clientX: box.left + box.width / 2 }));
+  assert(track.dataset.time === "2:48" && before === track.style.getPropertyValue("--f"), "Preview the midpoint of Blue in Green without moving the song");
+  track.dispatchEvent(new PointerEvent("pointerleave"));
+  await wait(50);
+  assert(!track.dataset.time && !harness.sent.slice(sent).some((m) => m.action === "seek"), "Leaving clears the time without seeking");
+  assert($("queue").querySelector("[data-at] .queue-action use").getAttribute("href") === "#i-play" &&
+    picks()[0].querySelector(".queue-action use").getAttribute("href") === "#i-plus", "Queue rows distinguish playing from adding");
+  const [first] = requests();
+  const turn = { type: "turn", id: "reaction", session: first.session };
+  harness.send({ ...turn, state: "start", text: "Less busy tonight" });
+  harness.send({ type: "activity", id: turn.id, call: "moment", tool: "moondog_listening_moment", state: "done" });
+  await wait(50);
+  assert(requests().length === 1, "An unfinished reaction changed the picks");
+  harness.send({ ...turn, state: "end", status: "completed", text: "A little more space." });
+  await waitUntil(() => requests().length === 2, "Missing request after the reply");
+  const second = requests().at(-1);
+  assert(second.key !== first.key && second.offered.length === 2, "A reaction did not refresh the picks");
+  harness.send({ type: "up-next-proposals", key: first.key, songs: [{ ref: "stale", title: "Stale", artists: [] }] });
+  await wait(50);
+  assert(!$("queue").querySelector('[data-ref="stale"]'), "The previous answer replaced the current picks");
+  await waitForPicks();
+  harness.send({ type: "session", current: "s2", transcript: [] });
+  await waitUntil(() => requests().length === 3, "Missing request on a conversation switch");
+  const third = requests().at(-1);
+  assert(third.session === "s2" && !third.offered.length && !picks().length, "Picks crossed conversations");
+  await waitForPicks();
+  const queued = $("queue").querySelector("[data-at] .queue-action");
+  queued.click();
+  await waitUntil(() => harness.sent.some((m) => m.action === "jump"), "The play mark did not send a jump");
+  const jumps = harness.sent.filter((m) => m.action === "jump");
+  assert(jumps.length === 1 && jumps[0].ahead === 1, "The play mark jumps to its song in one click");
+  return { requests: requests().length, jumps: jumps.length };
+}
+if (["preview", "whole", "netease"].includes(harness.state)) {
+  const stop = $("stop-previews");
+  await wait(500);
+  assert(!stop.hidden, "The playing song offers Stop");
+  if (harness.state === "preview") {
+    $("toggle").click();
+    await wait(100);
+    assert(harness.sent.some(message => message.type === "preview-event" && message.event.type === "paused") && !stop.hidden,
+      "The paused local song still offers Stop");
+  }
+  const start = harness.sent.length;
+  stop.click();
+  await wait(100);
+  const messages = harness.sent.slice(start);
+  const localStop = messages.some(message => message.type === "local-playback-stop");
+  const serviceStop = messages.some(message => message.type === "control" && message.action === "stop");
+  assert(localStop === (harness.state !== "netease") && serviceStop === (harness.state === "netease"), "Stop addresses the song's own player");
+  assert(stop.hidden, "The stopped song leaves the player");
+  return { stopped: harness.state };
+}
+
 // The first run: asked once in the sheet, the service and then the model, from the keyboard; ended by the
 // core once both are answered, by the terminal from outside, or skipped with Escape.
-const harness = window.__harness;
 if (harness.state?.startsWith("first-run")) {
   await wait(700);
   const card = document.querySelector(".sheet-card");
@@ -173,6 +241,58 @@ if (harness.state?.startsWith("on-air")) {
   }
 }
 
+// Messages sent while a reply runs: they wait above the composer in order, Enter adds one without
+// stopping the reply, Up or a click takes one back to be changed, the mark drops one, and the next goes
+// when the reply ends. MOONDOG_HARNESS_STATES=queued
+if (harness.state === "queued") {
+  await wait(500);
+  const input = $("input");
+  const list = $("queued-messages");
+  const rows = () => [...list.querySelectorAll(".queued-words")].map((node) => node.textContent);
+  const sent = (type) => harness.sent.filter((message) => message.type === type);
+  const key = (name) => input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  const type = (text) => { input.value = text; input.dispatchEvent(new Event("input", { bubbles: true })); };
+  const bubbles = () => [...document.querySelectorAll("[data-column] .you")].length;
+  assert(!list.hidden && rows().length === 2 && rows()[0] === "Keep it instrumental if you can", "The waiting messages show above the composer, the first one first");
+  const row = list.querySelector(".queued-message");
+  assert(row.offsetHeight === 26 && list.querySelector(".queued-words").scrollWidth <= list.clientWidth, "Each waiting message takes one line");
+  const markShown = (node) => getComputedStyle(node.querySelector(".queued-remove")).opacity;
+  assert(markShown(row) === "0" && markShown(list.querySelector(".queued-message:last-child")) === "1", "The mark that drops one shows only on the message under the pointer");
+
+  // Enter queues the next one and leaves the reply running.
+  const before = bubbles();
+  type("One more for the last stop");
+  key("Enter");
+  await wait(150);
+  assert(sent("prompt").at(-1)?.text === "One more for the last stop" && !sent("cancel").length, "Enter while a reply runs sends the message and stops nothing");
+  assert(input.value === "" && rows().length === 3 && rows()[2] === "One more for the last stop", "The message waits last in the queue, and the composer is clear");
+  assert(bubbles() === before, "A waiting message is not drawn in the conversation yet");
+
+  // Up in the empty composer takes the last one back; with words in the composer it moves the caret as always.
+  key("ArrowUp");
+  await wait(150);
+  assert(input.value === "One more for the last stop" && rows().length === 2, "Up takes the last waiting message back into the composer");
+  key("ArrowUp");
+  await wait(100);
+  assert(rows().length === 2 && sent("unqueue").length === 1, "With words in the composer, Up takes nothing more");
+  type("");
+
+  // A click on a waiting message takes that one back; its mark drops one.
+  list.querySelectorAll(".queued-words")[1].click();
+  await wait(150);
+  assert(input.value.startsWith("And after that") && rows().length === 1, "A click on a waiting message takes it back");
+  type("");
+  list.querySelector(".queued-remove").click();
+  await wait(150);
+  assert(list.hidden && !rows().length && sent("unqueue").at(-1)?.back !== true, "The mark drops a waiting message, and the empty queue takes no room");
+
+  // The send button still stops the reply.
+  $("send").click();
+  await wait(100);
+  assert(sent("cancel").length === 1, "The send button stops the running reply");
+  return { queued: "checked" };
+}
+
 // One-click Stable Audio 3: the licenses asked for once, in the row, before the first download; progress
 // that moves without replacing the row under the pointer; Cancel, Use, and a Remove that asks first.
 if (harness.state?.startsWith("generation-setup")) {
@@ -230,6 +350,188 @@ if (harness.state?.startsWith("generation-setup")) {
   return { generation: "shown" };
 }
 
+// What the listener was doing in the conversation stays through a look at the Library, an input method's Escape, a
+// draft too long to send, and a reply that failed. MOONDOG_HARNESS_STATES=reply
+if (harness.state === "reply") {
+  await wait(500);
+  const input = $("input");
+  const scroll = $("scroll");
+  const find = (selector) => document.querySelector(selector);
+  const sent = (type) => harness.sent.filter((message) => message.type === type);
+  const type = (field, text) => { field.value = text; field.dispatchEvent(new Event("input", { bubbles: true })); };
+  const key = (target, name, extra = {}) => target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...extra }));
+  const face = async (name) => { find(`[data-face-button="${name}"]`).click(); await wait(120); };
+  const words = "A steady line that gives the reply some length on the page. ".repeat(12);
+  const transcript = Array.from({ length: 20 }, (_, index) => [{ role: "user", text: index ? `Question ${index}` : "What is in @Sunday kitchen?", entry: `h${index}` },
+    { role: "assistant", id: `h${index}`, text: words, entry: `h${index}` }]).flat();
+  harness.send({ type: "session", current: "s1", transcript, pending: null });
+  await wait(150);
+
+  // The reading place, and an edit under way.
+  scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+  scroll.scrollTop = 1200;
+  await wait(120);
+  find(".you").tools.change.click();
+  type(find("textarea.edit"), "Other words");
+  scroll.scrollTop = 1200;
+  await wait(120);
+  await face("library");
+  await face("conversation");
+  assert(scroll.scrollTop === 1200, `The Library moved the reading place to ${scroll.scrollTop}`);
+  assert(find("textarea.edit")?.value === "Other words", "The Library threw away an edit");
+  await face("conversation");
+  assert(scroll.scrollTop === 1200, "Conversation, pressed while there, moved the reading place");
+  key(find("textarea.edit"), "Escape", { isComposing: true });
+  assert(find("textarea.edit"), "Escape in an input method threw away an edit");
+  key(find("textarea.edit"), "Escape");
+  assert(!find("textarea.edit"), "Escape no longer leaves an edit");
+  assert(find(".you button.mention")?.textContent === "@Sunday kitchen", "A playlist named in a message is not a link");
+
+  // The focus comes back to the composer from a button, never from another field.
+  $("toggle").focus();
+  window.dispatchEvent(new Event("focus"));
+  assert(document.activeElement === input, "The composer no longer takes the focus back from a button");
+
+  // Words over the limit stay with their conversation and are refused aloud.
+  const long = "la ".repeat(2_800);
+  type(input, long);
+  harness.send({ type: "session", current: "s2", transcript: [], pending: null });
+  await wait(60);
+  assert(input.value === "", "A long draft followed the listener to another conversation");
+  const kept = sent("draft").at(-1);
+  assert(kept.session === "s1" && kept.text.length === 8_000, "The core lost the conversation's draft");
+  harness.send({ type: "session", current: "s1", transcript, pending: { draft: kept.text } });
+  await wait(60);
+  assert(input.value === long, `A long draft came back with ${input.value.length} characters`);
+  const prompts = sent("prompt").length;
+  const top = scroll.scrollTop = 1200;
+  await wait(60);
+  key(input, "Enter");
+  await wait(60);
+  assert(sent("prompt").length === prompts && input.value === long, "A message over the limit left the composer");
+  assert(!$("notice").hidden && $("notice").textContent.includes("8,000"), "A message over the limit was refused in silence");
+  assert(scroll.scrollTop === top, "A refused message moved the reading place");
+  type(input, "Short again");
+  harness.send({ type: "session", current: "s2", transcript: [], pending: null });
+  harness.send({ type: "session", current: "s1", transcript, pending: { draft: "Short again" } });
+  await wait(60);
+  assert(input.value === "Short again", "A shortened draft came back long");
+  // A draft saved later in the terminal wins over long words kept here, on screen and on the way back.
+  type(input, long);
+  await wait(60);
+  harness.send({ type: "composer-draft", session: "s1", pending: { draft: "From the terminal" }, edit: sent("draft").at(-1).edit });
+  await wait(60);
+  assert(input.value === "From the terminal", "Long words hid a newer draft from the terminal");
+  type(input, long);
+  harness.send({ type: "session", current: "s2", transcript: [], pending: null });
+  harness.send({ type: "session", current: "s1", transcript, pending: { draft: "Newer words" } });
+  await wait(60);
+  assert(input.value === "Newer words", "Long words came back over a newer draft");
+  harness.send({ type: "session", current: "s2", transcript: [], pending: null });
+  harness.send({ type: "session", current: "s1", transcript, pending: { draft: kept.text } });
+  await wait(60);
+  assert(input.value === kept.text, "Long words that lost to a newer draft came back later");
+
+  // An input method's Escape stops no reply; a plain one does. Try again sends a message's pictures too.
+  const answers = [];
+  harness.onPrompt = (data) => { answers.push(data); harness.send({ type: "turn", state: "start", id: `r${answers.length}`, key: data.key, text: data.text }); };
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  canvas.getContext("2d").fillRect(0, 0, 32, 32);
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([await new Promise((resolve) => canvas.toBlob(resolve, "image/png"))], "Sleeve.png", { type: "image/png" }));
+  input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  await wait(300);
+  type(input, "What record is this?");
+  key(input, "Enter");
+  await wait(60);
+  assert(answers.length === 1 && answers[0].images?.length === 1, "The picture did not go with its message");
+  key(input, "Escape", { isComposing: true });
+  await wait(60);
+  assert(!sent("cancel").length, "Escape in an input method stopped the reply");
+  key(input, "Escape");
+  await wait(60);
+  assert(sent("cancel").length === 1, "Escape no longer stops the reply");
+  const reply = () => find(".reply:last-child");
+  harness.send({ type: "turn", state: "error", id: "r1", connection: true });
+  await wait(60);
+  reply().querySelector(".actions .button").click();
+  await wait(60);
+  assert(answers.length === 2 && answers[1].text === answers[0].text && answers[1].images?.[0]?.data === answers[0].images[0].data && answers[1].images[0].mimeType === "image/png",
+    "Try again left the picture behind");
+
+  // Once something ran, the reply says so and offers no plain Try again. A refusal is in the window's own words.
+  harness.send({ type: "turn", state: "error", id: "r2", connection: true, toolsExecuted: true });
+  await wait(60);
+  assert(reply().textContent.includes("Part of your request may already be done") && !reply().querySelector(".actions"), "A reply that already did something offers to do it again");
+  type(input, "And this one?");
+  key(input, "Enter");
+  await wait(60);
+  harness.send({ type: "turn", state: "error", id: "r3", code: "moondog_request_too_large" });
+  await wait(60);
+  assert(reply().textContent.includes("too large for Moondog's model") && reply().querySelector(".actions"), "A request too large is not explained");
+  const again = async (text) => { type(input, text); key(input, "Enter"); await wait(60); };
+  await again("Play Pink Moon");
+  harness.send({ type: "turn", state: "end", status: "aborted", text: "", id: "r4", toolsExecuted: true });
+  await wait(60);
+  assert(reply().textContent.includes("Part of your request may already be done") && !reply().querySelector(".actions"), "A stopped reply that already did something offers to do it again");
+  // Music that started before the reply broke is named, with the reason beside it.
+  for (const [id, reason, said] of [["r5", { code: "moondog_daily_allowance_used" }, "allowance"], ["r6", { connection: true }, "reach"]]) {
+    await again("Play Pink Moon");
+    harness.send({ type: "turn", state: "end", status: "interrupted", text: "The reply was interrupted.\n\n- Pink Moon - Nick Drake", id, toolsExecuted: true, ...reason });
+    await wait(60);
+    assert(reply().textContent.includes("Pink Moon - Nick Drake") && reply().textContent.includes(said), `An interrupted reply hides its reason: ${reply().textContent}`);
+    assert(!reply().querySelector(".actions"), "An interrupted reply that played music offers to do it again");
+  }
+  harness.onPrompt = null;
+  return { conversation: "kept" };
+}
+
+// The taste record from the keyboard: a named slider with a ring, and artists that pin. MOONDOG_HARNESS_STATES=taste-view
+if (harness.state === "taste-view") {
+  await wait(1200);
+  const canvas = document.querySelector(".pressing-platter canvas");
+  const people = () => [...document.querySelectorAll(".pressing .person")];
+  $("input").focus();
+  canvas.focus({ focusVisible: true });
+  assert(canvas.getAttribute("role") === "slider" && canvas.getAttribute("aria-label") && canvas.getAttribute("aria-valuetext"), "The taste record has no name or value");
+  assert(canvas.matches(":focus-visible") && getComputedStyle(canvas.parentElement, "::after").outlineStyle === "solid", "The taste record shows no focus");
+  const before = canvas.getAttribute("aria-valuetext"), now = Number(canvas.getAttribute("aria-valuenow"));
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  await wait(900);
+  assert(canvas.getAttribute("aria-valuetext") !== before && Number(canvas.getAttribute("aria-valuenow")) < now, "The needle moved and its value did not");
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true }));
+  await wait(900);
+  assert(people().length > 1 && people().every((row) => row.tabIndex === 0), "The keyboard cannot reach the artists");
+  const who = people()[1].querySelector("strong").textContent;
+  const mine = () => document.activeElement.querySelector?.("strong")?.textContent === who;
+  people()[1].focus();
+  document.activeElement.click();
+  assert(mine() && document.activeElement.matches('.on[aria-pressed="true"]'), "An artist does not pin from the keyboard");
+  document.activeElement.blur();
+  assert(people().find((row) => row.querySelector("strong").textContent === who).matches(".on"), "A pinned artist went dark with the focus");
+  people().find((row) => row.querySelector("strong").textContent === who).focus();
+  const row = document.activeElement;
+  // A new page from the core draws the notes again.
+  harness.send(harness.tastePage());
+  await wait(200);
+  assert(!row.isConnected && mine(), "Drawing the notes again dropped the focus from the artist");
+  return { taste: "by keyboard" };
+}
+
+// The narrowest window: the bar holds either a readable part of the song or only its cover. MOONDOG_HARNESS_STATES=taste@760x600
+if (harness.state === "taste") {
+  await wait(1200);
+  const label = $("mini-song");
+  const song = $("mini-open");
+  assert(!$("mini").hidden, "The bar lost the song");
+  const width = label.getBoundingClientRect().width;
+  assert(width === 0 || width >= 24, `The bar shows ${width}px of the song`);
+  assert(song.getBoundingClientRect().width >= 26 && $("mini-cover").offsetWidth === 20, "The bar lost the song's cover");
+  assert(label.textContent.length > 3 && song.dataset.tip === label.textContent, "The song's button lost its name");
+  return { mini: Math.round(width) };
+}
+
 await wait(700);
 const tip = document.querySelector(".tip");
 over($("new"));
@@ -252,30 +554,32 @@ assert(!tip.hidden, "The next tooltip should open after its own delay");
 over(document.body);
 assert(tip.hidden, "Leaving a button must dismiss its tooltip immediately");
 
-// Watch the real fold animation frame by frame, not just its settled endpoints.
+// Watch the real fold animation frame by frame, not just its settled endpoints: the record rises into the
+// middle of the bar, fading all the way, and nothing of it is left there.
 const rect = (node) => node.getBoundingClientRect();
 const record = $("record-button");
-const mark = $("bar-record");
 record.click();
 const start = performance.now();
-let handoffs = 0;
+let folding = { top: Infinity, opacity: 2 };
+let frames = 0;
 while (performance.now() - start < 550) {
   await new Promise(requestAnimationFrame);
-  if (+getComputedStyle(record).opacity > 0.01 && +getComputedStyle(mark).opacity > 0.01) {
-    handoffs += 1;
-    const a = rect(record);
-    const b = rect(mark.firstChild);
-    assert(["x", "y", "width", "height"].every((key) => Math.abs(a[key] - b[key]) < 0.5), "The large record must reach the small mark before they crossfade");
-  }
+  const now = { top: rect(record).top, opacity: +getComputedStyle(record).opacity };
+  assert(now.top <= folding.top + 0.5 && now.opacity <= folding.opacity + 0.001, "A folding record only rises and fades");
+  if (now.opacity < folding.opacity) frames += 1;
+  folding = now;
 }
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) assert(handoffs > 0, "The animated fold should exercise the handoff");
-mark.click();
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) assert(frames > 2, "The animated fold should fade over several frames");
+assert(folding.opacity < 0.01 && getComputedStyle($("record-frame")).visibility === "hidden", "A folded record leaves nothing in the bar");
+assert(!document.querySelector("[data-bar-record]"), "The bar keeps no small copy of the logo");
+// The switch's conversation half, while the conversation shows, brings it back.
+document.querySelector('[data-face-button="conversation"]').click();
 await wait(650);
 const entry = rect($("expand"));
 const disc = rect(record);
 assert(Math.abs(entry.right - disc.right) < 0.5 && Math.abs(entry.bottom - disc.bottom) < 0.5, "The expand button belongs at the record square's bottom-right, not on the disc");
 assert($("expand").tabIndex === 0, "The expand button should be reachable by keyboard while the record is open");
-for (const name of ["record-button", "bar-record", "expand", "pin", "immersive"]) {
+for (const name of ["record-button", "expand", "pin", "immersive"]) {
   assert($(name).getAttribute("aria-label"), `${name} should keep its accessible name`);
   over($(name));
   await wait(700);

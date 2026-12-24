@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { createConfiguredRuntime } from "../../src/runtime/pi/configured-runtime.mjs";
-import { discoverModels, normalizeBaseUrl, readEndpoints, saveEndpoint } from "../../src/runtime/pi/custom-endpoints.mjs";
+import { addEndpoints, discoverModels, normalizeBaseUrl, readEndpoints, saveEndpoint } from "../../src/runtime/pi/custom-endpoints.mjs";
 import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { createModelSettings } from "../../src/runtime/pi/model-settings.mjs";
 import { PersistentCredentialStore } from "../../src/runtime/pi/persistent-credential-store.mjs";
@@ -122,6 +122,30 @@ test("an endpoint's address is normalized and checked, and its models can be dis
     { discover: async () => ["local-a"] });
   assert.deepEqual(saved.endpoint.models, ["local-a"]);
   assert.equal(saved.typedModels, false);
+});
+
+test("a discovered local serving window follows only its model and address", async t => {
+  const { environment } = await fixture(t);
+  const baseUrl = "http://127.0.0.1:1234/v1";
+  const data = [
+    { id: "deepseek-flash", max_model_len: 8192, context_length: 32768 },
+    { id: "local-a", context_length: 8000 },
+    { id: "local-b", context_length: -1, max_tokens: 512, meta: { n_ctx_train: 4096 } },
+  ];
+  const discover = (input, options) => discoverModels(input, { ...options, fetchImpl: async () => Response.json({ data }) });
+  const { endpoint } = await saveEndpoint({ name: "Mac", baseUrl }, environment, { discover });
+  const stored = (await readEndpoints(environment))[0];
+  assert.deepEqual(stored.contextWindows, { "deepseek-flash": 8192, "local-a": 8000 });
+  const models = addEndpoints(createPiModels(), [stored]);
+  assert.equal(models.getModel(endpoint.id, "deepseek-flash").contextWindow, 8192);
+  assert.equal(models.getModel(endpoint.id, "local-a").contextWindow, 8000);
+  assert.equal(models.getModel(endpoint.id, "local-a").contextWindowKnown, true);
+  assert.equal(models.getModel(endpoint.id, "local-b").contextWindow, 128000);
+  assert.equal(models.getModel(endpoint.id, "local-b").contextWindowKnown, false);
+  const retained = await saveEndpoint({ id: endpoint.id, name: "Renamed", baseUrl, models: ["local-a", "typed-only"] }, environment);
+  assert.deepEqual(retained.endpoint.contextWindows, { "local-a": 8000 });
+  const moved = await saveEndpoint({ id: endpoint.id, name: "Moved", baseUrl: "http://localhost:4321/v1", models: ["local-a"] }, environment);
+  assert.equal(moved.endpoint.contextWindows, undefined);
 });
 
 test("every thinking level reaches a model as the nearest one it has, never more", async () => {

@@ -57,7 +57,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A glide (the round button, a request mark) takes it straight from its size where the glide starts to its size where the glide ends.
   The room above the first words is what the record takes at the top of the conversation, so it changes when the conversation does, never while you scroll, and the words never move under your hand.
   Its dots are drawn at the size the window shows, on the screen's pixels, so a smaller record never shimmers with moiré.
-  A click on the record, or `⌥⌘R`, folds it into a small mark in the middle of the title bar and keeps it there; a click on the mark opens it and returns home under it.
+  A click on the record, or `⌥⌘R`, folds it up into the title bar, where it fades away; nothing of it stays there.
+  `⌥⌘R` again, or the conversation half of the switch while the conversation shows, opens it and returns home under it.
   Where the bar has no room between its controls, the title gives way first, then the mark.
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
   The full-window view can shrink to a small square; the pin turns upright and solid when it keeps the window on top.
@@ -65,10 +66,13 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Conversations on the left are the terminal's conversations, in both directions: one started here shows up in `/resume`, and the other way round.
   While the window shows, a conversation or folder saved in the terminal appears within about two seconds; the core asks SQLite whether another process wrote to the memory store, so nothing is sent when nothing changed.
   The window and the terminal show the same conversation: the one either opened last, with `/new`, `/resume`, `/branch`, Branch, the sidebar or a launch.
+  If you are typing in the terminal when the window switches, your message goes to the conversation where you started it.
+  Each conversation keeps its unsent draft, and the last save wins: a draft saved in the terminal shows here unless you have typed here since.
+  If another client switches chats just as you press Send, the message goes back as the draft of its original conversation, to edit or send from there.
   An edit made in either, with Edit here or `/rewind` there, shows in the other.
   A branch carries its place in the conversation's lineage until it is renamed, "Late night #2"; the number stays in sight when the title is cut short.
   A message sent in the terminal appears here, and its reply grows here as it is written; the other way round too.
-  One of them answers at a time: a message sent while the other answers comes back to the composer here and waits in the queue there.
+  One of them answers at a time: a message sent while the other answers waits in the queue, here as there, and goes when that reply ends.
   Pinned ones come first, then folders, then the rest by day.
   A row's `⋯` button or a right-click renames, pins, moves it to a folder, or deletes it after asking.
   Dragging a row onto a folder files it there. `⌘N` or the pencil in the title bar starts a new conversation.
@@ -83,17 +87,35 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - In a long conversation, a mark for each request sits at the right edge: hover one to read it, click to go back to it.
   The view rests at home while the conversation changes: a message you send, or a conversation you open, shows from its message, and a reply longer than the window grows below for you to scroll, with the round button showing.
   Scrolling to the end, or the round button, rests the view at the end instead, where a reply still being written stays in view. Only a hand on the scroll (the wheel, keys, the scrollbar) lets go, so the window never pulls the view back from under it. Page Up and Page Down scroll from the composer.
-  Under each message, while the pointer is on it, Copy copies its words.
+  Point at a message to see Copy.
+  The controls move above a reply if the composer would hide them.
+  Point at a paragraph in a finished reply to see a dotted line in the margin.
+  Click to mark the paragraph and show Copy paragraph.
+  This copies the displayed words, while Copy on the whole reply keeps its Markdown.
+  From the reply's Copy button, Up reaches the last paragraph.
+  Up and Down move between paragraphs.
+  Click the marked paragraph again, click empty space in the conversation or press Esc to clear the mark.
   Your own saved messages also have Edit, as `/rewind` in the terminal: the message opens in its own place, Enter sends the new words there and the replies after it go, and Esc leaves it as it was.
   Moondog's saved replies also have Branch, as `/branch`: a new conversation goes on from that reply, and the original stays among the conversations.
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
   The name stays in your words, and Moondog reads what it holds as it stands now, for each reply in that conversation, and can rename a playlist, take songs out or reorder it when you ask.
   In a sent message, a playlist's name opens it.
-- Writing from an open playlist starts a new conversation about it.
+- Writing from the Library continues the conversation you already have open.
+  The first line of the message names what you were looking at.
+  Click it to return to that playlist, album, artist, folder, search or Library overview.
+- A message sent while Moondog answers waits above the composer and goes when the reply ends, the first one first, as in the terminal's queue; up to 30 wait in a conversation.
+  The reply goes on: Enter never stops it. Stopping a reply lets the next waiting message go; after a reply that failed, the rest wait until the next reply that ends.
+  Up in an empty composer takes the last waiting message back to be changed, a click on one takes that one back, and the mark at its right, shown under the pointer, drops it.
+  The queue belongs to its conversation and goes on while another one shows. It is kept until the app quits, not after.
 - Paste or drop up to four PNG, JPEG, WebP or GIF images, and they wait above the composer and go with the next message.
   A vision model chosen in Settings describes them for the chat model; otherwise a chat model that can see gets them as they are; otherwise the message comes back with what to change.
   The conversation keeps only text: the description, or a short stand-in for the image.
-- What is playing on the right: a large cover that tints the panel with its own colours, the song, a progress line you can drag to move in the song (or focus it and use the arrow keys, five seconds a press, fifteen with Shift), previous, play or pause, and next.
+- On the right, the player shows the cover, song, progress line and playback controls.
+  Point at the progress line to preview a time.
+  Drag and release to move there.
+  With the line focused, the arrow keys move five seconds at a time, or fifteen with Shift.
+  In Up next, click the play mark on a queued song, double-click its row or press Return to play it.
+  A plus on a suggested song adds it to the queue.
   Where the music plays, under it, opens Spotify's devices and the choice among the services that can play now; while Apple Music plays, it reads Apple Music.
   A control Spotify won't take right now, such as skipping on a free account, is dimmed.
   Music you play yourself in the Music app on this Mac shows here too, with the next songs of its playlist, and the buttons act on it there.
@@ -116,6 +138,11 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Typing `/` lists commands by what they open (a mistyped one stays in the composer instead of going to Moondog): `/new`, `/model`, `/language`, `/appearance`, `/service`, `/device`, `/import`, `/taste` (or `/profile`), `/memory`, `/remember`, `/folder`, `/library`, `/playlist`, `/settings` and `/help`.
 - Settings (`⌘,`, or the button at the top right beside the player's) has Language, Appearance, Model, Playback, Import, Memory and About.
   Appearance sets the theme (System, Light or Dark) and the app icon.
+  On a Mac with macOS 14.2 or later, Appearance also has Move with the music, off by default.
+  Turned on, the dotted lip under the composer moves with the song playing: it lowers where the music's pitch classes lean, breathes with its loudness, ripples once a beat and sends a ring out at each attack.
+  The helper (`native/listen.swift`) hears only the processes music plays from: MusicKit's player service, the Music app, Spotify, the window itself and `mpv` for NetEase.
+  macOS asks once whether Moondog may record system audio; the sound stays in the helper, which sends the window only a few numbers about thirty times a second, and only while the window shows.
+  With reduced motion on, the lip stays still.
   Model lists the menu's models with the default named, one thinking scale for every model (a level a model lacks reaches it as the nearest lighter one), and the providers: OpenAI by a ChatGPT subscription or an API key, then Anthropic, Google and xAI by key, any other Pi provider once it has a key, and endpoints.
   More providers, one folded row after them, holds the other providers that take a key and have none yet: DeepSeek, Kimi (Moonshot AI, with its global and its China API), GLM (Z.AI) and OpenRouter, each with Add key.
   A key saved there moves its provider up among the others and opens it to its models, and removing the key folds it away again.
@@ -145,11 +172,58 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The menu's list is `models.json`, each conversation's own model is `conversation-models.json`, and endpoints are `endpoints.json` (mode 600, with their keys), beside `settings.json`, so older Moondogs that read `settings.json` by a fixed shape keep working.
   OpenAI keeps a ChatGPT sign-in or an API key in `auth.json`; Moondog 0.2.0-beta.7 and older can't read a ChatGPT sign-in there.
   A model or a sign-in saved in an open terminal reaches the window within a few seconds, and the other way round; a reply that is running keeps its model until it ends.
-- Import: choose a Spotify, Apple Music, YouTube Music, ListenBrainz or Last.fm export, read recent Spotify listening, read a Last.fm account (the window asks for your own API key only if Last.fm refuses Moondog's), or drop a file anywhere on the window.
+- Choose a music export in Settings or drop it anywhere on the window.
+  Moondog reads Spotify history ZIPs, Apple Music library XML, YouTube Music Takeout files (ZIP, CSV or JSON) and saved ListenBrainz JSON.
+  You can also read recent Spotify listening or enter your Last.fm username.
+  The window asks for your own Last.fm API key only if Last.fm refuses Moondog's.
   The preview uses the terminal's words, nothing is saved until you add it, and the updated profile then shows in the conversation.
-- The library is the sidebar's second view (`⌥⌘L`, `/library`): Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
+- The room has two faces, the conversation and your library.
+  The switch in the middle of the title bar, `⌥⌘L` or `/library` changes the room from one to the other at once, and the window opens on the face you left.
+  The Library opens on **Albums**.
+  Press Down from search to focus the first album, use the arrow keys to browse and press Enter to open a sleeve.
+  Switch between **Albums** and **Playlists** at the upper left.
+  Playlists holds Saved, tracks Moondog made, your folders and your playlists.
+  The back arrow inside a folder takes you up one level.
+  Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
+  Drag the slider beside search to resize covers in the grid and list.
+  The two smallest grid sizes show just titles or just covers. Hover over a cover for the album and artist.
+  Double-click the slider to restore the default size.
+  Open an album to see its songs and play it.
+  Click the Moondog icon beside search to ask for a recommendation without sending your draft or starting playback.
+  Moondog picks from your checked albums, your search results or the whole collection.
+  Click again for a different direction, or ask about the picks in the composer.
+  Check a cover or ⌘-click it to attach it to the composer, even across searches.
+  Shift-click to select a range, then press ⌘J to write about the selection.
+  On Windows and Linux use Ctrl in place of ⌘.
+  In Albums, Moondog’s picks appear in listening order in the browser.
+  The back arrow restores your search and selection.
+  Click the reply above the composer to read it in the conversation.
+  Click a selection in the transcript to reopen its albums.
+  Ask “Which records in my library would fit a late train home?” and Moondog can show its picks in the same space.
+  Press Escape to leave the picks, or use the Library button in a reply to open them again.
+  Open a folder to see its playlists and subfolders.
+  Right-click a playlist or folder to rename or move it.
+  The `+` button creates a playlist or folder or reads a playlist link.
+  Type `/playlist` to name a new playlist.
+  The search field finds playlists, albums, artists and songs at once; a click on a song's sleeve, a double-click or Enter plays it from the results.
+  A playlist, an album or an artist opens one level down, as wide as the face, with a back arrow and Escape to go up; the face comes back where you left it.
+  Its rows show each song's album when there is room, a play mark on the number under the pointer, and moving bars on the song that plays; an album names its artist, and the name opens that artist.
+  Open a song's menu and choose **Add to Up next** to put it after the songs already queued.
+  This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
+  The current song keeps its position, including when paused.
+  When the queue runs low, the player offers songs that could follow its last track.
+  Tell Moondog what to keep or change tonight and the suggestions follow your direction in this conversation.
+  A temporary direction expires after three hours of silence.
+  Albums, artists and made tracks are read from your playlists, so they can't be renamed or edited.
+  On a mixed playlist, choose **Play mix with Apple Music** to hear the catalog recordings and local tracks in Library order while keeping your usual service selected.
+  The window uses full Apple Music songs when available and previews where supported.
+  Selecting a made track directly plays its retained audio even when Spotify or NetEase is selected.
+  A short action confirmation appears above the composer while you browse.
+  Click the confirmation to open the exchange.
+  A longer reply or a question answered in words opens the conversation as it arrives.
+- The library is also the sidebar's second view: Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
   Its `+` makes a playlist or a folder, or imports a playlist from a Spotify, Apple Music, NetEase Music or QQ Music link; the window shows what it read and asks before it keeps the copy, and whether it should shape your taste.
-  A click opens a playlist in the room, and its `⋯` button or a right-click opens its menu.
+  The sidebar's tabs switch only the sidebar; a click on a playlist turns the room to the library and opens it there, and its `⋯` button or a right-click opens its menu.
   It is the same library as `/library` in the terminal, in `library.sqlite` in Moondog's state folder.
 - The sidebar's views show as tabs or split in two.
   Drag a tab or a header onto the upper or lower half of the sidebar to place it there, or onto the tab row or a header to stack them as tabs again; the layout is kept.
@@ -162,13 +236,22 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Beside it, the liner notes follow the turn under the needle: its plays, the song of the year as `/taste` picks it, and who moved across the range, each with a dot a turn. Rising, fading and returning are read within the range only, and a range under two years says only more or less lately, since a season can look like a change.
   A name lights that artist's plays across the whole record, and a finding in the reading that names an artist does the same. Moondog's picks shows the plays Moondog started as hollow dots, apart from your own.
   The core counts the plays a local day at a time from the listening history (`listeningDays`), with the plays Moondog started kept apart as everywhere else; only counts and artist names reach the window.
-  Under it, the saved reading a model wrote with `/profile build`, its summary and its findings, each marked measured, interpretation or your choice; until there is one, it says so.
-  The taste view lists every artist and track the profile rests on, filtered by All, Artists, Tracks and Your choices.
+  Under the record, choose **Build reading** to send a summary of the imported evidence to your configured model.
+  Taste shows progress while the model writes and checks the reading.
+  You can stop the build and continue it later.
+  The desktop and terminal share the saved summary and findings, each marked measured, interpretation or your choice.
+  The Taste search finds songs by title and artist across all pages, including songs from an imported Apple library with no play counts.
+  Use All, Artists, Tracks or Your choices to narrow the results.
+  Opening Taste from the View menu or with `/taste` focuses search when there are songs or artists to browse.
+  Returning to the conversation restores your previous sidebar layout.
   A click or Enter there unfolds one row at a time, opens the page if it was closed, and lights that artist across the record: where it comes from, Why it's here (the evidence and what it can't tell), I like this, Keep it out and Undo my choice, saved as `/profile correct` saves them, and for a track, Find more like this, which starts a request in the composer.
   The page asks the core again when it opens and after an import, a choice or a reply. Esc, a message sent or another conversation brings the conversation back; Up and Down move between rows.
 - Apple Music plays whole songs where it can and 30-second previews where it can't.
+  Stop also cancels Apple Music songs that Moondog is still looking up for playback in another conversation in the same window.
   Whole songs come from a small helper beside the app's executable (`native/music.swift`) that plays the Apple Music catalog through MusicKit, so they need an Apple Music subscription and the listener's permission, which Settings › Playback asks for once.
   Until the helper can play, the window plays previews in itself, with media keys and the system's Now Playing.
+  If a song falls back to a preview, the host reports the format that actually started.
+  A song still loading stays unconfirmed, and later songs stay in Up next.
 - NetEase Music (网易云音乐) plays through NetEase's own command line tool, for listeners in mainland China.
   Settings › Playback always lists it; until `npm install -g @music163/ncm-cli`, `brew install mpv` and `ncm-cli login` are done, its row says what is missing and unfolds the setup, whose Check again says why a check still fails.
   ncm-cli keeps its own key and sign-in, and Moondog never reads them.
@@ -176,18 +259,20 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The core (`src/integrations/netease/ncm-cli-player.mjs`) keeps the queue and plays one song at a time with ncm-cli, so the terminal and the window play the same way.
   Many songs, above all originals outside mainland China, are marked not playable, most often for copyright; Moondog never sends those and says so instead.
   Each search sends NetEase a short summary of the request, which Settings › Playback says.
-- No accent color. Cover art brings the color: the song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds; its cover glows from the player's corner across to the far edge.
+- No accent color.
+  The song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds.
+  In the Library the color comes from the album artwork under a worn paper texture.
   The window is one pane: no panel has a ground of its own, and the composer and your words sit on the light as a thin film, not as cards.
   Icon buttons name themselves, with their keys, after 650 ms of hovering, in a quiet tooltip matched to the light or dark theme.
   Moving to another button waits again; the record, expand, restore and pin controls keep accessible names without explanatory tooltips.
 - Controls for the whole window sit in the title bar, which never folds: the conversations and new conversation at the top left, Settings and the player at the top right.
   The side panels hold only their own content.
-- Keys: Enter sends and Shift+Enter starts a new line. `⌘.` or Esc stops a reply.
+- Keys: Enter sends, or queues the message while a reply runs, and Shift+Enter starts a new line. `⌘.` or Esc stops a reply.
   Typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat window is typed in all the time.
   `⌃⌘P` plays or pauses, and `⌃⌘→` and `⌃⌘←` skip, from the Playback menu; the media keys work too. `⌃⌘O` goes on or off the air.
-  `⌥⌘S` and `⌥⌘P` show or hide the conversations and the player; a narrow window folds them on its own. `⌥⌘L` shows or hides the library. `⌥⌘R` folds or opens the record. `⌥⌘T` opens or closes your taste.
+  `⌥⌘S` and `⌥⌘P` show or hide the conversations and the player; a narrow window folds them on its own. `⌥⌘L` turns the room between the conversation and the library. `⌥⌘R` folds or opens the record. `⌥⌘T` opens or closes your taste.
   On Windows and Linux, Control replaces Command in editing shortcuts, in New, Settings and Stop, and in selecting or deleting several rows.
-  There, Ctrl+Shift+S, Ctrl+Shift+L, Ctrl+Shift+P, Ctrl+Shift+R and Ctrl+Shift+T show or hide the conversations, the library, the player, the record and your taste.
+  There, Ctrl+Shift+S, Ctrl+Shift+P, Ctrl+Shift+R and Ctrl+Shift+T show or hide the conversations, the player, the record and your taste, and Ctrl+Shift+L turns the room to the library and back.
   Alt+Shift+P plays or pauses, and Alt+Shift+Right and Alt+Shift+Left skip.
   These keys avoid Control with Alt, which is AltGr on many Windows keyboards, and GNOME's keys for moving windows between workspaces (`platform.mjs`).
   Press Alt to open the application menu on Windows or Linux.
@@ -208,8 +293,14 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Every read counts against the listener's Spotify app quota; when Spotify answers that the quota is used up, the window reads nothing until the time Spotify gave and says so.
   Each conversation that answers beside the first gets its own application and agent from `openConversation`, on the same memory and Spotify.
   Settings go through the services the terminal uses: `modelSettings` for providers, sign-in, the menu's list and endpoints, `rebuildRuntime`, `saveRuntimeSelection` for the default, `saveLanguage`, `savePlaybackService` and the import services.
-- `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs` and `shelf.mjs` (the library and a playlist in the room), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
-  Every colour, size, corner and duration is a token in `tokens.css`; `style.css` and `sheet.css` use only the tokens.
+- `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs`, `face.mjs` and `shelf.mjs` (the library in the sidebar, the room's library face and a playlist open on it) with `library-parts.mjs` (the covers, song row and menus they share), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
+  Every colour, size, corner and duration is a token in `tokens.css`; the sheets use only the tokens: `sheet.css` (Settings and the first run), `window.css` (base, cover light, bar), `panels.css` (sidebar, taste, player), `library.css`, and `style.css` (the conversation and composer), which imports `tokens.css` and then the others in that order.
+  That order is the cascade order: where two rules of equal weight in different sheets set the same property, the later sheet wins.
+  The window is printed, not glazed: flat paper, one ink, and no blur or soft shadow.
+  `--hover`, `--press` and `--current` are tones of one fine 45 degree screen of dots, written as whole backgrounds, so a rule sets one with `background`, never `background-color`, and never puts a tone on a tone.
+  The ink has four strengths: `--text`, `--text-2` and `--text-3` for words, `--mark` for icons at rest, and `--text-4` for chevrons, ticks and disabled glyphs only.
+  `themes.mjs` works out `--a-2`, `--a-3` and `--a-mark` for each theme, so its greys keep 4.5:1 for words and 3:1 for marks on its own grounds.
+  `halftone.mjs` holds the same screen for what a script draws: the lattice at a density (`tile`), the look now (`look`, `onLook`), the record family's numbers (`SCREEN`), the cast for a canvas, and the screen for a shader; `theme.mjs` starts it, so the tile is a whole, even number of device pixels at every density.
   Replies render from Markdown into DOM text nodes (`markdown.mjs`), so a reply can't inject markup.
 - Menus for a conversation and the model, device and service pickers are native menus, built in `main.mjs` from plain items the page sends.
 - One message port carries everything between the core and the window, including the previews the agent plays.
@@ -239,11 +330,16 @@ To ask it directly, run `"native/build/apps.noindex/Moondog Music.app/Contents/M
 `npm run harness` draws the window against a stand-in core (`harness-preload.cjs`) with fictional songs and conversations, and saves a picture of each state, in light and dark, to `release/harness/`.
 It needs no model, no music service and none of your data.
 `MOONDOG_HARNESS_STATES=empty,reply` picks states, `MOONDOG_HARNESS_SIZE=900x700` changes the size, `MOONDOG_HARNESS_LOCALE=zh` the language, and `MOONDOG_HARNESS_SHOW=1` opens a window to try by hand.
+`MOONDOG_HARNESS_THEME=nord` draws one theme once, in its own scheme, `MOONDOG_HARNESS_COVER=strong` sets the album colour strength, and both go into the file name (`reply-nord-strong.png`).
+`MOONDOG_HARNESS_SCALE=1` sets the device scale (1, 1.25, 1.5 or 2); the file name does not carry it, so give each scale its own `MOONDOG_HARNESS_OUT`.
 `MOONDOG_HARNESS_STATES=long MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness` checks tooltip timing and themes, the record handoff and corner placement, and pin feedback in both themes.
 With `first-run`, `first-run-model-only` and `first-run-netease` among the states, it also checks the first run: both steps from the keyboard, one ended in the terminal, and one skipped with Esc.
 With `first-run-fresh`, it checks a new install's model step: More providers unfolds, a key added there moves its provider up, and a model chosen under it ends the first run.
 The `first-run-*` states draw its steps, sign-ins and skip tooltip on their own.
+With `queued`, it checks the messages that wait while a reply runs: Enter adds one and stops nothing, Up and a click take one back, the mark drops one, and the send button still stops the reply.
 With the `on-air-*` states among them (`on-air-available`, `on-air-tip`, `on-air-starting`, `on-air-playing`, `on-air-waiting`), it checks On Air: going on air, stopping while starting, stopping from the mark and from the player, and the song the stream paused showing again.
+`MOONDOG_HARNESS_STATES=long,player,library-face,playlist,settings-appearance,first-run,taste MOONDOG_HARNESS_EVAL=check-halftone.mjs npm run harness` checks that the window is printed: no `backdrop-filter`, no blur, no shadow with a blur radius, a screen tile that is a whole, even number of device pixels, no visible text under 12px, and no visible text fainter than the theme's `--a-3` except on a disabled control.
+`MOONDOG_HARNESS_STATES=reply,playlist,library-face,library-face-search MOONDOG_HARNESS_EVAL=check-record-picks.mjs npm run harness` checks album picks from the conversation, a playlist, the album grid and a search.
 An evaluation failure exits with a nonzero status.
 
 ## Build the app
@@ -269,10 +365,11 @@ It removes provider credentials from its environment and disables the system Mus
 
 `MOONDOG_SMOKE_EXECUTABLE` points the smoke check at an installed `Moondog.exe` or an AppImage instead.
 
-The [Desktop builds workflow](../.github/workflows/desktop.yml) builds on Windows and Linux, and saves the installers and update metadata as workflow artifacts.
+The [Desktop builds workflow](../.github/workflows/desktop.yml) builds on Windows and Linux for pull requests and `main`, and saves the installers and update metadata as workflow artifacts.
+A `v*` tag builds them in [Publish release](../.github/workflows/release.yml) instead, which publishes them with the Mac app.
 It runs the smoke check on what a listener gets: the app that the Windows installer installs, and the AppImage in extract-and-run mode.
 It does not publish a GitHub release.
-Windows CI builds are unsigned; a signed Windows release needs the maintainer's signing certificate configured through electron-builder's `CSC_LINK` and `CSC_KEY_PASSWORD`.
+Windows builds, released ones included, are unsigned; a signed Windows release needs the maintainer's signing certificate configured through electron-builder's `CSC_LINK` and `CSC_KEY_PASSWORD`.
 
 On a Mac, `node pack.mjs --dir --sign --no-notarize` leaves a signed QA app in `release/qa.noindex/<version>/` without submitting it to Apple.
 `npm run release` builds a signed, notarized app, ZIP and DMG, verifies the exact files, and records a release manifest in `release/`.
@@ -341,22 +438,23 @@ To publish an update:
    `Publish release` checks it, publishes or verifies the npm version, and prepares a GitHub draft.
    A beta version publishes on its own; a stable version first waits for the owner's approval in the `release-approval` environment.
    The desktop updater continues to see the previous complete release while the draft is prepared.
-3. The same run then builds the app on a macOS runner, in two jobs.
-   `Build, sign and notarize the Mac app` keeps the ZIP, blockmap, DMG, release manifest and update metadata as a workflow artifact.
-   `Upload and publish the Mac app` verifies them again, uploads the first four to the draft together and the update metadata last, then publishes the complete release and rebuilds the project page.
-   If the upload fails, rerun only the failed job: it takes the same notarized bytes.
-   If the build fails, nothing is on the draft yet, so rerun that job.
-4. For Windows and Linux, build that same tag through the Desktop builds workflow or on a native host, and check the smoke results.
-   Once the Mac release is published, upload the installer or AppImage and its blockmap, then that platform's update metadata last.
-   Rebuild the project page after uploading so it can offer the new platform downloads.
-   CI artifacts alone do not establish a signed, published, or manually tested desktop release.
+3. The same run builds all three platforms at once, each as a workflow artifact.
+   `Build, sign and notarize the Mac app` keeps the ZIP, blockmap, DMG, release manifest and `latest-mac.yml`.
+   `Build the windows x64 app` and `Build the linux x64 app` start right after the checks, unsigned; each runs the smoke check on what a listener gets, the installed app or the AppImage, and keeps the installer, its blockmap (Windows only; the AppImage carries its own) and `latest.yml` or `latest-linux.yml`.
+4. `Upload and publish the release` waits for all three builds.
+   It verifies the Mac artifacts again, checks that each Windows and Linux update file describes exactly the installer beside it, uploads every installer, ZIP, DMG, blockmap and the manifest together, and every platform's update metadata last.
+   Then it publishes the complete release and rebuilds the project page once.
+   If a build fails, nothing is on the draft yet: use Re-run failed jobs, which rebuilds only that platform and then uploads.
+   If the upload fails, rerun only that job: it takes the same built bytes, reuses what is already on the draft, and rejects different bytes under a name already there.
+   CI smoke checks do not establish a manually tested desktop release.
 
 The runner signs with secrets in the `mac-signing` environment, which only `v*` tags can use.
 `MAC_CERT_P12` is the Developer ID Application certificate and its private key as a base64 `.p12`, and `MAC_CERT_PASSWORD` is its password.
 `MAC_NOTARY_KEY` is the text of the App Store Connect API key's `.p8` file, and `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER` are its key ID and issuer ID.
 
-To publish from a Mac instead, cancel the workflow's Mac jobs first, then in a clean worktree at the tag run `npm ci` at the root and here, and `npm run publish-app`.
-It builds and verifies the artifacts, waits up to an hour for the npm version and the draft, then uploads and publishes as the second job does.
+To publish from a Mac instead, cancel the workflow's Mac build and upload jobs first, then in a clean worktree at the tag run `npm ci` at the root and here, and `npm run publish-app`.
+It builds and verifies the artifacts, waits up to an hour for the npm version and the draft, then uploads and publishes as the upload job does.
+To include Windows and Linux, download the run's `release-windows-x64` and `release-linux-x64` artifacts into one folder outside the checkout and add `-- --platforms <folder>`; without it the release has the Mac app only.
 
 These hold for both ways:
 
@@ -383,7 +481,6 @@ Extract test copies into a folder whose name ends in `.noindex`, so Spotlight do
 
 ## Not yet
 
-- A saved reading is built in the terminal (`/profile build`); the window shows it once it exists.
 - The terminal plays Apple Music previews; only the macOS window plays whole songs.
 - Builds from before the updater have none: install the first build with it by hand, as before.
 - Mac builds target Apple silicon; Windows and Linux builds target x64.

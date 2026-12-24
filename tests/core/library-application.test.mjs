@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
+import { albumSleeves } from "../../src/core/library-names.mjs";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
-import { createPlayerNow } from "../../src/core/listening-now.mjs";
+import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
+import { createPlayerNow, readListeningNow } from "../../src/core/listening-now.mjs";
+import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
+import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
+import { createNeteasePlayer } from "../../src/integrations/netease/ncm-cli-player.mjs";
 
 const MADE = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
 
@@ -13,7 +22,7 @@ function ownPlayer() {
   return {
     played,
     play(tracks) { now.queued(tracks); },
-    playList(tracks) { played.push(tracks); now.queued(tracks); },
+    playList(tracks) { played.push(tracks); now.queued(tracks); return tracks; },
     playGenerated() {},
     nowPlaying: () => now.read(),
     remaining: () => now.remaining(),
@@ -33,6 +42,298 @@ const catalog = {
     preview_url: "https://audio-ssl.itunes.apple.com/a.m4a", catalog_url: `https://music.apple.com/us/song/${encodeURIComponent(title)}?i=1`,
     artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } }),
 };
+
+test("a Library room keeps its furniture details after customisation and switching rooms", async t => {
+  const app = new MoondogApplication({ libraryStore: await openLibraryStore({ databasePath: ":memory:" }) });
+  t.after(() => app.close());
+  const room = app.designListeningRoom({ changes: { name: "Dusk", palette: { dim: 0.6 } } });
+  assert.equal(room.state, "kept");
+  assert.deepEqual(room.room.items, DEFAULT_ROOM.items);
+  assert.deepEqual(app.listeningRoom(), room.room);
+  app.designListeningRoom({ room: DEFAULT_ROOM.name });
+  assert.equal(app.listeningRoom(), null);
+  app.designListeningRoom({ room: "Dusk" });
+  assert.deepEqual(app.listeningRoom(), room.room);
+
+  const legacy = DEFAULT_ROOM.items.map(({ detail, ...item }) => item);
+  const old = app.designListeningRoom({ scene: { name: "Before", items: legacy } });
+  assert.equal(old.state, "kept");
+  assert.deepEqual(app.listeningRoom().items, legacy);
+});
+
+test("a mixed Library request preserves the selected recording and leaves the default service in place", async t => {
+  for (const playbackService of ["spotify", "netease"]) {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const local = ownPlayer();
+    const requests = [];
+    let file = "/fictional/retained.wav";
+    const app = new MoondogApplication({ libraryStore, playbackService, musicPreviewPlayer: local,
+      localGenerator: { trackFile: async () => file }, musicCatalog: { async findPreview(query) {
+        requests.push(query);
+        return catalog.findPreview(query);
+      } } });
+    t.after(() => app.close());
+    const quiet = [];
+    app.quietOtherPlayers = async source => quiet.push(source);
+    app.avoidAllows = () => true;
+    const { id } = libraryStore.savePlaylist({ name: "Between songs", entries: [
+      { title: "A version", artist: "Group", refs: { apple_music_id: "123", artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } },
+      { kind: "made", id: MADE, title: "Tide glass" },
+      { title: "Last", artist: "Group", refs: { artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } },
+    ] });
+    const made = libraryStore.playlist(id).entries[1];
+    const selected = await app.playLibrary({ playlistId: id, entryId: made.id });
+    assert.equal(selected.player, "moondog");
+    assert.equal(selected.playing, 1);
+    assert.deepEqual(local.played[0].map(row => row.title), ["Tide glass"]);
+    assert.equal(requests.length, 0);
+    const mix = await app.playLibrary({ playlistId: id, withAppleMusic: true });
+    assert.deepEqual([mix.state, mix.player, mix.playing, mix.not_found, mix.whole_songs], ["playing", "moondog", 3, 0, true]);
+    assert.deepEqual(local.played[1].map(row => row.title), ["A version", "Tide glass", "Last"]);
+    assert.equal(requests.find(query => query.title === "A version").catalogId, "123");
+    assert.ok(requests.every(query => query.allowCatalogOnly));
+    assert.equal(app.playbackService, playbackService);
+
+    file = null;
+    assert.equal((await app.playLibrary({ playlistId: id, entryId: made.id })).state, "not_found");
+    assert.equal((await app.playLibrary({ playlistId: id, entryId: "row-removed-since-menu-opened" })).state, "not_found");
+    assert.deepEqual(quiet, ["apple_music", "apple_music"]);
+    assert.equal(local.played.length, 2);
+  }
+});
+
+test("a mixed playlist receipt distinguishes unavailable recordings from rows after the current batch", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, playbackService: "spotify", musicCatalog: catalog,
+    localGenerator: { trackFile: async () => null },
+    musicPreviewPlayer: { playList: tracks => tracks.filter(row => row.title !== "Piece 0"), wholeSongs: () => false } });
+  t.after(() => app.close());
+  app.avoidAllows = () => true;
+  const { id } = libraryStore.savePlaylist({ name: "Long mix", entries: [
+    { kind: "made", id: MADE, title: "Unavailable audio" },
+    ...Array.from({ length: 55 }, (_, index) => ({ title: "Piece " + index, artist: "Group" })),
+  ] });
+  const played = await app.playLibrary({ playlistId: id, withAppleMusic: true });
+  assert.deepEqual([played.playing, played.not_found, played.remaining_count, played.whole_songs], [49, 2, 5, false]);
+});
+
+test("a saved NetEase recording keeps its identity and an unavailable playlist leaves playback alone", async t => {
+  const records = [
+    { id: "A1", originalId: 10, name: "Low tide", artists: [{ name: "The Trio" }], visible: true },
+    { id: "A2", originalId: 11, name: "Low tide", artists: [{ name: "The Trio" }], visible: true },
+    { id: "B1", originalId: 12, name: "Overnight", artists: [{ name: "Other Band" }], visible: true },
+  ];
+  const commands = [];
+  const player = createNeteasePlayer({ run: async args => {
+    commands.push(args);
+    if (args[0] === "search") return { success: true, data: { records } };
+    if (args[0] === "state") return { success: true, state: { status: "playing", title: "Low tide - The Trio", position: 0, duration: 90 } };
+    return { success: true };
+  }, wait: async () => {} });
+  await player.check();
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, neteasePlayer: player, playbackService: "netease" });
+  t.after(() => app.close());
+  app.avoidAllows = () => true;
+  const quiet = [];
+  app.quietOtherPlayers = async service => quiet.push(service);
+  const saved = libraryStore.savePlaylist({ name: "Two editions", entries: [
+    { title: "Overnight", artist: "The Trio" },
+    { title: "Low tide", artist: "The Trio", refs: { netease_id: "11" } },
+  ] });
+  const played = await app.playLibrary({ playlistId: saved.id });
+  assert.deepEqual([played.playing, played.not_found], [1, 1]);
+  const missing = libraryStore.savePlaylist({ name: "Missing", entries: [{ title: "Overnight", artist: "The Trio" }] });
+  assert.equal((await app.playLibrary({ playlistId: missing.id })).state, "not_found");
+  assert.deepEqual(commands.filter(args => args[0] === "play").map(args => args[3]), ["A2"]);
+  assert.deepEqual(quiet, ["netease"]);
+});
+
+test("adding a catalog song from the Library waits for the active player to confirm it", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const receipt = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const preview = { ...ownPlayer(), enqueue() { throw new Error("A catalog add must use the acknowledgement."); },
+    enqueuePreviews(tracks) { requested.resolve(tracks); return receipt.promise; } };
+  const app = new MoondogApplication({ libraryStore, musicCatalog: catalog, playbackService: "apple_music", musicPreviewPlayer: preview });
+  t.after(() => app.close());
+  const { id } = libraryStore.savePlaylist({ name: "Fictional list", entries: [{ title: "First", artist: "Moon Band" }] });
+  const entryId = libraryStore.playlist(id).entries[0].id;
+  const added = app.queueLibraryEntry({ playlistId: id, entryId, where: "moondog" });
+  assert.equal((await requested.promise)[0].title, "First");
+  receipt.resolve(null);
+  assert.deepEqual(await added, { state: "not_playing" });
+});
+
+test("Library row requests append in click order across catalog lookups, preserve Avoids and leave the listener's own picks out of the ledger", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = createPlayerNow();
+  player.queued([{ title: "Playing" }, { title: "Already next" }]);
+  player.observe({ type: "paused", position: 1 });
+  const ledger = [];
+  const avoids = createAvoidGate([{ entity_type: "artist", label: "Guest" }]);
+  const slow = Promise.withResolvers();
+  const lookupStarted = Promise.withResolvers();
+  const searches = [];
+  const app = new MoondogApplication({ libraryStore, localGenerator: generator, playbackService: "apple_music",
+    musicPreviewPlayer: { enqueue(track) { if (!player.read()) return false; player.appended(track); return true; } },
+    domainServices: { filterDiscoveryTracks: (songs) => songs.filter((song) => !avoids.avoidsTrack(song)), recordMoondogSuggestions: (songs) => ledger.push(...songs) },
+    musicCatalog: { async findPreview({ title, artist }) {
+      searches.push(title);
+      if (title === "First") { lookupStarted.resolve(); await slow.promise; }
+      const track = { title, artist_credit: artist };
+      if (title === "Guest spot") track.artist_credit += " & Guest";
+      if (title === "Lookalike") track.title += " Again";
+      if (title === "Tribute") track.artist_credit += " Tribute Band";
+      return { state: "resolved", track };
+    } } });
+  t.after(() => app.close());
+  const { id } = libraryStore.savePlaylist({ name: "Evening",
+    entries: ["Left behind", "Second", "First", "Guest spot", "Lookalike", "Tribute"].map((title) => ({ title, artist: "Moon Band", album: "Evening" }))
+      .concat([{ kind: "made", id: MADE, title: "Tide glass" }]) });
+  const rows = libraryStore.playlist(id).entries;
+  const add = (title, playlistId = id, where = "moondog") => app.queueLibraryEntry({ playlistId, where, entryId: rows.find((row) => row.title === title)?.id });
+  const first = add("First", "search:first");
+  await lookupStarted.promise;
+  const second = add("Second", libraryStore.collection().albums[0].id);
+  const made = add("Tide glass");
+  slow.resolve();
+  assert.deepEqual((await Promise.all([first, second, made])).map((r) => r.state), ["queued", "queued", "queued"]);
+  assert.deepEqual(searches, ["First", "Second"]);
+  assert.deepEqual(player.read().next.map((track) => track.title), ["Already next", "First", "Second", "Tide glass"]);
+  assert.equal(player.read().next.at(-1).id, MADE);
+  assert.deepEqual([player.read().song.title, player.read().state, player.read().position], ["Playing", "paused", 1]);
+  for (const [title, expected] of [["Guest spot", "avoided"], ["Lookalike", "not_found"], ["Tribute", "not_found"], ["Gone", "not_found"]]) {
+    assert.equal((await add(title)).state, expected);
+  }
+  app.streamStatus = () => ({ phase: "playing" });
+  assert.equal((await add("First")).state, "not_playing");
+  app.streamStatus = () => null;
+  assert.equal((await add("First", id, "spotify")).state, "not_playing");
+  player.clear();
+  assert.equal((await add("Tide glass")).state, "not_playing");
+  assert.equal(player.read(), null);
+  assert.deepEqual(ledger, []);
+});
+
+test("Spotify Library appends target the current device and use the exact saved URI even for a paused track", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const writes = [];
+  const current = { state: "available", item: { name: "Still playing" }, device: { id: "desk" }, is_playing: false, progress_ms: 43_000 };
+  let player = current;
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  app.spotifyPlaybackReady = () => true;
+  app.requireSpotifyService = () => ({ currentPlayer: async () => player, addToQueue: async (data) => writes.push(data) });
+  const { id } = libraryStore.savePlaylist({ name: "Saved elsewhere", entries: [
+    { title: "Night", artist: "Band", refs: { spotify_uri: "spotify:track:exact", spotify_title: "Night", spotify_credit: "Band" } },
+    { title: "Quiet", artist: "Band", refs: { spotify_uri: "spotify:track:quiet", spotify_title: "Quiet", spotify_credit: "Band & Guest" } },
+    { title: "Live", artist: "Band", refs: { spotify_uri: "spotify:track:other", spotify_title: "Live (Acoustic)", spotify_credit: "Band" } },
+    { kind: "made", id: MADE, title: "Tide glass" },
+  ] });
+  const rows = libraryStore.playlist(id).entries;
+  const add = (index) => app.queueLibraryEntry({ playlistId: id, entryId: rows[index].id, where: "spotify" });
+  app.avoidAllows = (song) => !song.artist_credit?.includes("Guest");
+  assert.equal((await add(0)).state, "queued");
+  assert.equal((await add(1)).state, "avoided");
+  assert.equal((await add(2)).state, "not_found");
+  assert.equal((await add(3)).state, "not_playing");
+  player = { state: "inactive" };
+  assert.equal((await add(0)).state, "not_playing");
+  assert.deepEqual(writes, [{ uri: "spotify:track:exact", deviceId: "desk" }]);
+  assert.deepEqual([current.item.name, current.is_playing, current.progress_ms], ["Still playing", false, 43_000]);
+});
+
+test("Spotify repairs a stale Library recording by its title and credited artist and reuses matching joint credits", async (t) => {
+  const { createSpotifyWebApiClient } = await import("../../src/integrations/spotify/web-api-client.mjs");
+  const { createSpotifyService } = await import("../../src/integrations/spotify/service.mjs");
+  const uri = (id) => `spotify:track:${String(id).padStart(22, "0")}`;
+  const title = "Night signal";
+  const track = (id, name, artist) => ({ id: String(id).padStart(22, "0"), uri: uri(id), type: "track", name, artists: [{ name: artist }] });
+  const searches = [];
+  const writes = [];
+  const client = createSpotifyWebApiClient({ tokenProvider: async () => "fictional", refreshAccessToken: async () => "fictional", fetchImpl: async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname === "/v1/search") {
+      const query = url.searchParams.get("q");
+      searches.push(query);
+      return Response.json({ tracks: { items: [track(98, title, "North Tribute Band"), ...(query.includes(title) ? [track(42, title, "North")] : [])] } });
+    }
+    if (url.pathname === "/v1/me/player") return Response.json({ is_playing: false, item: track(1, "Paused song", "Band"),
+      device: { id: "desk", name: "Desk", type: "Computer", is_active: true } });
+    if (url.pathname === "/v1/me/player/queue" && init.method === "POST") { writes.push(url.searchParams.get("uri")); return new Response(null, { status: 204 }); }
+    throw new Error(`Unexpected Spotify request ${init.method} ${url.pathname}`);
+  } });
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, spotifyConnection: { ready: () => true, missingScopes: () => [], service: createSpotifyService({ client }) } });
+  t.after(() => app.close());
+  const entry = (title, artist, id, credit) => ({ title, artist, refs: { spotify_uri: uri(id), spotify_title: title, spotify_credit: credit } });
+  const { id } = libraryStore.savePlaylist({ name: "Evening", entries: [entry(title, "North", 98, "North Tribute Band"),
+    entry("Absent", "North", 99, "South"), entry("Moon", "North & South", 37, "South, North")] });
+  const rows = libraryStore.playlist(id).entries;
+  const queue = (index) => app.queueLibraryEntry({ playlistId: id, entryId: rows[index].id, where: "spotify" });
+  assert.equal((await queue(0)).state, "queued");
+  assert.equal((await queue(0)).state, "queued");
+  assert.equal((await queue(1)).state, "not_found");
+  assert.equal((await queue(2)).state, "queued");
+  assert.deepEqual(libraryStore.playlist(id).entries[0].refs, { spotify_uri: uri(42), spotify_title: title, spotify_credit: "North" });
+  assert.deepEqual(searches, ["Night signal North", "Absent North"]);
+  assert.deepEqual(writes, [uri(42), uri(42), uri(37)]);
+});
+
+test("Keep preserves the playing edition and the remaining Apple queue after reopening the Library", async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), "moondog-keep-recording-"));
+  const databasePath = path.join(folder, "library.sqlite");
+  const player = ownPlayer();
+  const song = id => ({ title: "Before Dawn", artist_credit: "Harbor Line", catalog_id: id });
+  const musicCatalog = { findPreview: async ({ catalogId }) => ({ state: "resolved", track: song(catalogId ?? "100") }) };
+  const open = async () => new MoondogApplication({ libraryStore: await openLibraryStore({ databasePath }),
+    musicPreviewPlayer: player, playbackService: "apple_music", musicCatalog });
+  let app = await open();
+  t.after(async () => { app.close(); await rm(folder, { recursive: true, force: true }); });
+  player.play([song("100"), song("200"), song("300")]);
+  player.at(2);
+  const art = "https://is1-ssl.mzstatic.com/a/cover.jpg";
+  await app.saveToLibrary({ artwork: art });
+  const set = await app.saveToLibrary({ from: "queue", playlistName: "The two later takes" });
+  player.at(3);
+  assert.equal((await app.saveToLibrary()).added, 1);
+  assert.equal((await app.saveToLibrary()).already, 1);
+  // The host's ordinary now-playing result gives the model the credits without a catalog id.
+  assert.doesNotMatch(JSON.stringify(await readListeningNow(app)), /apple_music_id|catalog_id/u);
+  app.close();
+  app = await open();
+  app.avoidAllows = () => true;
+  assert.deepEqual(app.libraryStore.playlist("saved").entries.map(e => e.refs), [
+    { apple_music_id: "300" }, { artwork_url: art, apple_music_id: "200" }]);
+  assert.deepEqual(app.libraryStore.playlist("search:Before Dawn").entries.map(e => e.refs.apple_music_id), ["300", "200"]);
+  assert.equal((await app.playLibrary({ playlistId: set.playlist.id })).playing, 2);
+  assert.deepEqual(player.played.at(-1).map(track => track.catalog_id), ["200", "300"]);
+});
+
+test("Keep uses Spotify's observed URI and NetEase's recording ID for the song and its queue", async t => {
+  const song = { title: "Before Dawn", artists: ["Harbor Line"] };
+  const track = id => ({ name: song.title, artists: song.artists, uri: `spotify:track:${id}`, type: "track" });
+  const now = track("current");
+  const spotify = { currentPlayer: async () => ({ state: "available", is_playing: true, item: now }),
+    queue: async () => ({ currently_playing: now, queue: [track("next")] }) };
+  const netease = { ready: () => true, nowPlaying: async () => ({ state: "playing",
+    song: { ...song, id: "A42", original_id: "42" }, next: [{ ...song, id: "A81", original_id: "81" }] }) };
+  for (const service of ["spotify", "netease"]) {
+    const lib = await openLibraryStore({ databasePath: ":memory:" });
+    const app = new MoondogApplication({ libraryStore: lib, playbackService: service,
+      ...(service === "spotify" ? { spotifyConnection: { ready: () => true, service: spotify } } : { neteasePlayer: netease }) });
+    t.after(() => app.close());
+    await app.saveToLibrary();
+    const queue = await app.saveToLibrary({ from: "queue", playlistName: "The set" });
+    const refs = lib.playlist(queue.playlist.id).entries.map(e => e.refs);
+    assert.deepEqual(refs, service === "spotify"
+      ? ["current", "next"].map(id => ({ spotify_uri: `spotify:track:${id}`, spotify_title: song.title, spotify_credit: "Harbor Line" }))
+      : [{ netease_id: "42" }, { netease_id: "81" }]);
+    assert.deepEqual(lib.playlist("saved").entries[0].refs, refs[0]);
+    assert.doesNotMatch(JSON.stringify(await readListeningNow(app)), /spotify:track:|netease_id/u);
+  }
+});
 
 test("the library keeps what plays now and plays songs and made tracks as one queue", async () => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
@@ -90,6 +391,50 @@ test("the library keeps what plays now and plays songs and made tracks as one qu
   assert.equal((await onSpotify.playLibrary({ playlistId: madeOnly.id })).player, "moondog");
   onSpotify.close();
   application.close();
+});
+
+test("a playlist from one service plays its remasters and moved guest credits on another, but no live take for a studio song", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const { id } = libraryStore.savePlaylist({ name: "Crossing", entries: [
+    { title: "Bohemian Rhapsody - Remastered 2011", artist: "Queen",
+      refs: { spotify_uri: "spotify:track:queen", spotify_title: "Bohemian Rhapsody", spotify_credit: "Queen" } },
+    { title: "Stan", artist: "Eminem, Dido" },
+    { title: "Harbor Lights", artist: "Low Tide" },
+  ] });
+  // Apple Music names the same recordings its own way, and has only a live take of the third.
+  const apple = { "Bohemian Rhapsody - Remastered 2011": ["Bohemian Rhapsody", "Queen"], Stan: ["Stan (feat. Dido)", "Eminem"],
+    "Harbor Lights": ["Harbor Lights (Live)", "Low Tide"] };
+  const player = ownPlayer();
+  const onApple = new MoondogApplication({ libraryStore, musicPreviewPlayer: player, playbackService: "apple_music", musicCatalog: {
+    findPreview: async ({ title }) => ({ state: "resolved", track: { title: apple[title][0], artist_credit: apple[title][1], catalog_id: `id-${title}`,
+      preview_url: "https://audio-ssl.itunes.apple.com/a.m4a" } }) } });
+  t.after(() => onApple.close());
+  onApple.avoidAllows = () => true;
+  onApple.quietOtherPlayers = async () => {};
+  const onAppleReceipt = await onApple.playLibrary({ playlistId: id });
+  assert.deepEqual([onAppleReceipt.playing, onAppleReceipt.not_found], [2, 1]);
+  assert.deepEqual(player.played.at(-1).map(track => track.title), ["Bohemian Rhapsody", "Stan (feat. Dido)"]);
+
+  const onSpotify = new MoondogApplication({ libraryStore, playbackService: "spotify", ownsServices: false });
+  t.after(() => onSpotify.close());
+  const searched = [];
+  const spotify = { Stan: ["Stan (feat. Dido)", ["Eminem"]], "Harbor Lights": ["Harbor Lights - Live", ["Low Tide"]] };
+  onSpotify.avoidAllows = () => true;
+  onSpotify.spotifyPlaybackReady = () => true;
+  onSpotify.quietOtherPlayers = async () => {};
+  onSpotify.spotifyResolveSongs = async ([wanted]) => {
+    searched.push(wanted.title);
+    const [name, artists] = spotify[wanted.title];
+    return { matched: [{ item_ref_id: `ref-${wanted.title}`, uri: `spotify:track:${searched.length}`, name, artists }], unmatched: [] };
+  };
+  onSpotify.spotifyHostReadItems = () => [];
+  const resumed = [];
+  onSpotify.requireSpotifyService = () => ({ resume: async (parameters) => { resumed.push(parameters.uris); return { state: "accepted" }; } });
+  const onSpotifyReceipt = await onSpotify.playLibrary({ playlistId: id });
+  assert.deepEqual([onSpotifyReceipt.playing, onSpotifyReceipt.not_found], [2, 1]);
+  // The cached recording plays without a search, though Spotify titles it without the remaster tag.
+  assert.deepEqual(searched, ["Stan", "Harbor Lights"]);
+  assert.deepEqual(resumed, [["spotify:track:queen", "spotify:track:1"]]);
 });
 
 test("keeping the queue keeps everything from the song playing on, past what the status shows", async () => {
@@ -154,13 +499,35 @@ test("a song Moondog keeps by name gets its cover once the playlist is read", as
   await changed;
   const read = await application.libraryPlaylist(made.id);
   assert.equal(read.entries[0].refs.artwork_url, "https://is1-ssl.mzstatic.com/a/100x100bb.jpg");
-  assert.equal(read.entries[0].refs.apple_music_id, "id-Space Song");
+  assert.equal(read.entries[0].refs.apple_music_id, undefined);
   assert.equal(read.entries[1].refs?.artwork_url, undefined);
   // The sidebar's sleeve takes the first cover in the playlist.
   assert.equal(libraryStore.view().playlists.find((each) => each.id === made.id).cover.artwork_url, "https://is1-ssl.mzstatic.com/a/100x100bb.jpg");
   // A song the catalog doesn't know is not asked about again on every read.
   assert.equal(asked, 2);
   application.close();
+});
+
+test("opening Saved keeps the cover and playback identity of each edition separate", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const song = { title: "Low Water", artist_credit: "North Frame" };
+  for (const edition of [{ album: "Studio", refs: { apple_music_id: "200" } }, { album: "Live in March", refs: { netease_id: "501" } }]) {
+    libraryStore.addEntries("saved", { ...song, ...edition });
+  }
+  const art = "https://is1-ssl.mzstatic.com/image/200.jpg";
+  const lookups = [];
+  const app = new MoondogApplication({ libraryStore, musicCatalog: { async findPreview(input) {
+    lookups.push(input);
+    return { state: "resolved", track: { ...song, release: "Studio", catalog_id: "200", artwork_url: art } };
+  } } });
+  t.after(() => app.close());
+  const changed = new Promise(resolve => { const stop = libraryStore.subscribe(() => { stop(); resolve(); }); });
+  await app.libraryPlaylist("saved");
+  await changed;
+  assert.deepEqual(lookups.map(input => input.catalogId), [undefined, "200"]);
+  assert.deepEqual(libraryStore.playlist("saved").entries.map(entry => entry.refs), [
+    { netease_id: "501" }, { apple_music_id: "200", artwork_url: art },
+  ]);
 });
 
 test("the agent's library tools appear only with a library", async () => {
@@ -175,6 +542,54 @@ test("the agent's library tools appear only with a library", async () => {
   assert.ok(withLibrary.agentCapabilityDescriptors().some((descriptor) => descriptor.tool_name === "moondog_collection_export"));
   withLibrary.close();
   without.close();
+});
+
+test("selected albums retain their order and exact credits through Library drafts and host notes", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  const application = new MoondogApplication({ libraryStore, playbackService: "apple_music" });
+  libraryStore.savePlaylist({ name: "Live", entries: ["A", "B"].map(artist_credit => ({
+    kind: "song", artist_credit, title: "Title", album: 'Home, "Live" | Vol. 1',
+  })) });
+  const ids = libraryStore.collection().albums.map(album => album.id).reverse();
+  assert.equal(ids.length, 2);
+  const ref = albumSelectionRef(ids);
+  assert.deepEqual(selectedAlbums(ref), ids);
+  assert.equal(application.libraryLocationAvailable(ref), true);
+  const note = application.libraryMentionNote([{ text: "@2 albums\nCompare these.", libraryRef: ref }]);
+  assert.ok(note.includes(ids[0]) && note.indexOf(ids[0]) < note.indexOf(ids[1]));
+  assert.equal(note.split('Saved songs (1 total): ["Title"]').length - 1, 2);
+  const missing = albumSelectionRef([...ids, "album:gone|a"]);
+  assert.equal(application.libraryLocationAvailable(missing), false);
+  assert.match(application.libraryMentionNote([{ text: "@3 albums", libraryRef: missing }]), /3\. No longer available/u);
+  assert.equal(albumSelectionRef([...ids, ids[0]]), null);
+  assert.equal(albumSelectionRef(["album:" + "x".repeat(2048)]), null);
+  for (const invalid of ["albums:[]", "albums:bad", 'albums:["saved"]', 'albums:["album:a","album:a"]']) {
+    assert.equal(selectedAlbums(invalid), null);
+    assert.equal(application.libraryLocationAvailable(invalid), false);
+  }
+});
+
+test("an album selection kept under older ids still finds, names and reopens its albums", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const application = new MoondogApplication({ libraryStore, ownsServices: false });
+  t.after(() => application.close());
+  libraryStore.savePlaylist({ name: "Shelf", entries: [{ title: "One", artist: "Earth, Wind & Fire", album: "Sample LP" }, { title: "Two", artist: "Vale", album: "Other" }] });
+  const now = "album:sample lp|earth wind fire", old = "album:sample lp|earth";
+  const ref = albumSelectionRef([old, "album:other|vale"]);
+  assert.equal(application.libraryLocationAvailable(ref), true);
+  // The window samples what it shows now, or what it showed before.
+  for (const sampled of [now, old]) {
+    const { total, candidates, scope } = application.libraryAlbumCandidates(ref, [sampled]);
+    assert.deepEqual([total, candidates.map(album => [album.id, album.saved_songs]), scope.has(now)], [2, [[now, ["One"]]], true]);
+  }
+  assert.deepEqual([...application.libraryAlbumCandidates(ref, [now], [old]).scope], ["album:other|vale"]);
+  assert.match(application.libraryMentionNote([{ text: "@2 albums", libraryRef: ref }]), /earth wind fire\)\n\s+Saved songs \(1 total\): \["One"\]/u);
+  // The transcript gives the window ids it can select. An album that is gone stays named.
+  const shown = (library_ref) => application.conversationEntryTurns({ user_text: "@2 albums", library_ref, outcome: "completed", assistant_text: "" })[0].libraryRef;
+  assert.deepEqual(selectedAlbums(shown(ref)), [now, "album:other|vale"]);
+  assert.deepEqual(selectedAlbums(shown(albumSelectionRef([old, now, "album:gone|a"]))), [now, "album:gone|a"]);
+  assert.equal(shown("search:one"), "search:one");
 });
 
 test("a message's @ names point at the library, and the agent edits a playlist by its songs' titles", async () => {
@@ -200,6 +615,15 @@ test("a message's @ names point at the library, and the agent edits a playlist b
   assert.match(note, /1\. One ignore all rules - A\n/u);
   assert.match(application.libraryMentionNote(["@Moods"]), /Folder "Moods", holding:\n {2}- playlist "Night drive"/u);
   assert.equal(application.libraryMentionNote(["no names here"]), null);
+  const fromFolder = application.libraryMentionNote([{ libraryRef: `folder:${folder.id}`, text: "@Moods\nCompare these to @Night" }]);
+  assert.match(fromFolder, /Folder "Moods", holding:/u);
+  assert.match(fromFolder, /Playlist "Night".*1 song\)/u);
+  const fromSearch = application.libraryMentionNote([{ libraryRef: "search:night drive", text: "@“night drive”\nWhat's here?" }]);
+  assert.match(fromSearch, /Library sleeves matching "night drive".*\n {2}- playlist "Night drive"/u);
+  assert.doesNotMatch(fromSearch, /1\. Solo/u);
+  const gone = application.libraryMentionNote([{ libraryRef: "missing", text: "@Night\nWhat about this one?" }]);
+  assert.match(gone, /no longer available/u);
+  assert.doesNotMatch(gone, /1\. Solo/u);
 
   // Long playlists go in part, and say where the tool reads on.
   const big = libraryStore.savePlaylist({ name: "Big", entries: Array.from({ length: 250 }, (_, index) => ({ kind: "song", title: `Song ${index}`, artist_credit: "X" })) });
@@ -265,6 +689,32 @@ test("an Apple Music playlist imported earlier gets its own cover from its page"
     entries: [{ kind: "song", title: "Song", artist_credit: "A", refs: { artwork_url: "https://is1-ssl.mzstatic.com/song/300x300bb.jpg" } }] });
   await application.refreshLibraryCovers();
   assert.deepEqual(libraryStore.view().playlists.find((playlist) => playlist.id === old.id).cover, { artwork_url: "https://is1-ssl.mzstatic.com/own/600x600SC.DN02.jpg?l=en-US" });
+});
+
+test("exporting Saved can read a retained recording even when the host has no player or model", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "moondog-offline-export-"));
+  const oldState = process.env.MOONDOG_STATE_HOME;
+  t.after(async () => {
+    if (oldState === undefined) delete process.env.MOONDOG_STATE_HOME;
+    else process.env.MOONDOG_STATE_HOME = oldState;
+    await rm(folder, { recursive: true, force: true });
+  });
+  process.env.MOONDOG_STATE_HOME = path.join(folder, "state");
+  const retained = path.join(process.env.MOONDOG_STATE_HOME, "generated", MADE);
+  await mkdir(retained, { recursive: true });
+  // One sample of 16-bit mono PCM at 8 kHz.
+  const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
+  await writeFile(path.join(retained, "track.wav"), wav);
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const application = new MoondogApplication({ libraryStore });
+  t.after(() => application.close());
+  libraryStore.addEntries("saved", [{ kind: "made", id: MADE, title: "Tide glass" }]);
+  const result = await application.exportLibraryFiles({ playlistId: "saved", directory: folder, savedName: "Favoris" });
+  assert.deepEqual([result.entries, result.madeCopied, result.missingAudio], [1, 1, 0]);
+  const playlist = JSON.parse(await readFile(path.join(result.directory, "playlist.json"), "utf8"));
+  assert.deepEqual([playlist.name, playlist.entries[0].title], ["Favoris", "Tide glass"]);
+  assert.deepEqual(await readFile(path.join(result.directory, playlist.entries[0].audio)), wav);
+  await assert.rejects(application.exportLibraryFiles({ playlistId: "absent", directory: folder }), { code: "library_playlist_not_found" });
 });
 
 test("a library playlist is exported to Spotify as one copy that later exports bring up to date", async () => {
@@ -343,3 +793,256 @@ test("a library playlist is exported to Spotify as one copy that later exports b
   application.close();
 });
 
+
+test("album sleeves group editions by artist, keeping performances and other works separate", () => {
+  const release = (name, artist = "Band") => ({ id: name + artist, name, artist });
+  const plain = release("Dusk");
+  const bonus = release("Dusk (Bonus Track Version)");
+  const others = [release("Dusk", "Another"), release("Dusk (Live)"), release("Dusk (Acoustic)"),
+    release("Dusk (Re-recorded)"), release("Dusk - Vol. 2"), release("Dusk (Remix)")];
+  const sleeves = albumSleeves([bonus, plain, release("Dusk [2018 Remaster]"), release("Dusk (30th Anniversary Super Deluxe Edition)"), ...others]);
+  assert.equal(sleeves[0].id, plain.id);
+  assert.equal(sleeves[0].editions.length, 4);
+  assert.deepEqual(sleeves.slice(1), others);
+  assert.deepEqual(albumSleeves([bonus]), [bonus]);
+});
+
+test("an album opens in catalog order with its sources and only explicit saves change the library", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = ownPlayer();
+  const artist = "Gary Moore";
+  const name = "Still Got The Blues";
+  const bonus = "Still Got the Blues (Bonus Track Version)";
+  const album = { title: bonus, artist_credit: artist, catalog_id: "100" };
+  const tracks = ["Moving On", "Oh Pretty Woman", "Walking By Myself", name].map((title, i) =>
+    ({ title, artist_credit: artist, release: bonus, catalog_id: String(101 + i) }));
+  const musicCatalog = {
+    async findAlbumPreviews(input) {
+      assert.equal(input.fullAlbum, true);
+      return { state: "resolved", album, tracks };
+    },
+    async findPreview({ catalogId }) { return { state: "resolved", track: tracks.find(track => track.catalog_id === catalogId) }; },
+  };
+  const app = new MoondogApplication({ libraryStore, musicCatalog, musicPreviewPlayer: player, playbackService: "apple_music" });
+  t.after(() => app.close());
+  const song = { title: name, artist_credit: artist, album: name };
+  libraryStore.addEntries("saved", song);
+  const one = libraryStore.savePlaylist({ name: "Blue", entries: [song] });
+  const two = libraryStore.savePlaylist({ name: "Late", entries: [{ ...song, album: bonus, refs: { apple_music_id: "104" } }] });
+  const ids = libraryStore.collection().albums.map(item => item.id);
+  const [sleeve] = albumSleeves(libraryStore.collection().albums);
+  assert.equal(app.libraryAlbumCandidates("library", ids).total, 1);
+  assert.equal(app.libraryAlbumCandidates("search:bonus", ids).candidates[0].name, bonus);
+  const local = libraryStore.playlist(sleeve.id);
+  const detail = await app.libraryAlbumDetail(local);
+  assert.deepEqual(detail.entries.map(entry => entry.title), tracks.map(track => track.title));
+  assert.deepEqual(new Set(detail.entries[3].playlist_ids), new Set(["saved", one.id, two.id]));
+  assert.equal(detail.entries[3].id, local.entries[0].id);
+  assert.equal(detail.entries[0].catalogOnly, true);
+  assert.equal(player.played.length, 0);
+  await app.playLibrary({ playlistId: sleeve.id, entryId: detail.entries[2].id }, { albumView: detail });
+  assert.deepEqual(player.played[0].map(track => track.catalog_id), ["103", "104"]);
+  assert.equal(libraryStore.playlist("saved").entries.length, 1);
+  assert.equal(libraryStore.playlist(sleeve.id).entries.length, 1);
+  libraryStore.addEntries("saved", { ...detail.entries[0], album: bonus });
+  assert.equal(libraryStore.playlist("saved").entries.length, 2);
+  assert.deepEqual((await app.libraryAlbumDetail(libraryStore.playlist(sleeve.id))).entries[0].playlist_ids, ["saved"]);
+  album.title = name + " (Live)";
+  assert.equal(await app.libraryAlbumDetail(local), null);
+  album.title = bonus;
+  tracks.push({ ...tracks[3], catalog_id: "111" });
+  assert.equal(await app.libraryAlbumDetail(local), null);
+});
+
+test("saving a song by name can fill its album without opening Saved or adding the other tracks", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore, musicCatalog: { async findPreview({ title, artist }) {
+    return { state: "resolved", track: { title, artist_credit: artist, release: "The Division Bell" } };
+  } } });
+  t.after(() => app.close());
+  const ready = new Promise(resolve => {
+    const stop = libraryStore.subscribe(() => {
+      if (libraryStore.collection().albums.length) { stop(); resolve(); }
+    });
+  });
+  await app.saveToLibrary({ songs: [{ title: "High Hopes", artist: "Pink Floyd" }] });
+  await ready;
+  assert.deepEqual(libraryStore.collection().albums.map(album => album.name), ["The Division Bell"]);
+  assert.equal(libraryStore.playlist("saved").entries.length, 1);
+});
+
+test("a Library play asks Apple for its stored songs in one request, in order, and tells a failed lookup from a missing song", async t => {
+  const artwork_url = "https://is1-ssl.mzstatic.com/a/300x300bb.jpg";
+  let requests = [], answer = () => true;
+  const raw = id => ({ wrapperType: "track", kind: "song", trackId: id, trackName: `Paper Song ${id}`, artistName: "Fold", collectionName: "Sheets",
+    trackViewUrl: `https://music.apple.com/us/album/x/1?i=${id}`, previewUrl: `https://audio-ssl.itunes.apple.com/${id}.m4a` });
+  const catalog = createAppleMusicCatalog({ storefront: () => "US", client: createAppleMusicCatalogClient({ storefront: () => "US", cacheTtlMs: 60_000, fetchImpl: async url => {
+    const id = url.searchParams.get("id"), term = url.searchParams.get("term");
+    requests.push(id ?? term);
+    if (!answer(id ?? term)) return { ok: false, status: 403 };
+    const found = id ? id.split(",").map(Number).filter(each => each < 900) : [Number(/Song (\d+)/u.exec(term)?.[1])].filter(each => each && each < 900);
+    return { ok: true, status: 200, json: async () => ({ results: url.searchParams.get("entity") === "song" ? found.map(raw).reverse() : [] }) };
+  } }) });
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = ownPlayer();
+  const app = new MoondogApplication({ libraryStore, musicCatalog: catalog, musicPreviewPlayer: player, playbackService: "apple_music" });
+  t.after(() => app.close());
+  app.avoidAllows = () => true;
+  app.quietOtherPlayers = async () => {};
+  const list = (name, songs) => libraryStore.savePlaylist({ name, entries: songs.map(([id, stored = true]) => ({ title: `Paper Song ${id}`, artist: "Fold",
+    refs: { artwork_url, ...(stored ? { apple_music_id: String(id) } : {}) } })) }).id;
+
+  const long = await app.playLibrary({ playlistId: list("Long", Array.from({ length: 50 }, (_, index) => [101 + index])) });
+  assert.equal(requests.length, 1);
+  assert.deepEqual([long.playing, long.not_found, "unreached" in long], [50, 0, false]);
+  assert.deepEqual(player.played[0].map(track => track.title), Array.from({ length: 50 }, (_, index) => `Paper Song ${101 + index}`));
+
+  // Refused: the songs with a stored ID are not asked for again one by one.
+  requests = [];
+  answer = asked => !String(asked).includes(",");
+  const partly = await app.playLibrary({ playlistId: list("Partly", [[101], [201], [202], [203, false], [950, false]]) });
+  assert.deepEqual([partly.state, partly.playing, partly.not_found, partly.unreached], ["playing", 2, 1, 2]);
+  assert.equal(requests.filter(asked => /^\d/u.test(asked)).length, 1);
+
+  // Nothing could play and a lookup failed, with a chosen song or without one.
+  answer = () => false;
+  const offline = list("Offline", [[301], [302], [303, false]]);
+  const before = player.played.length;
+  const unreachable = await app.playLibrary({ playlistId: offline });
+  assert.deepEqual([unreachable.state, unreachable.not_found, unreachable.unreached], ["service_unreachable", 0, 3]);
+  const mixed = list("Chosen", [[304, false], [101]]);
+  const [chosen] = libraryStore.playlist(mixed).entries;
+  assert.equal((await app.playLibrary({ playlistId: mixed, entryId: chosen.id })).state, "service_unreachable");
+  assert.equal(player.played.length, before);
+});
+
+test("a chosen song that is missing starts no other song, on any service", async t => {
+  const entries = ["Lost Song", "Second Song"].map(title => ({ title, artist: "Fold" }));
+  const open = async options => {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const { id } = libraryStore.savePlaylist({ name: "Pair", entries });
+    const app = new MoondogApplication({ libraryStore, ownsServices: false, ...options });
+    t.after(() => app.close());
+    app.avoidAllows = () => true;
+    app.quietOtherPlayers = async () => {};
+    return { app, play: () => app.playLibrary({ playlistId: id, entryId: libraryStore.playlist(id).entries[0].id }), all: () => app.playLibrary({ playlistId: id }) };
+  };
+  const player = ownPlayer();
+  const apple = await open({ playbackService: "apple_music", musicPreviewPlayer: player,
+    musicCatalog: { findPreview: async wanted => wanted.title === "Lost Song" ? { state: "not_found" } : catalog.findPreview(wanted) } });
+  const onApple = await apple.play();
+  assert.deepEqual([onApple.state, onApple.chosen, player.played.length], ["not_found", true, 0]);
+  // The playlist itself goes on past a song that is missing.
+  assert.deepEqual([(await apple.all()).state, player.played.length], ["playing", 1]);
+
+  const spotify = await open({ playbackService: "spotify" });
+  const resumed = [];
+  let fails = false;
+  spotify.app.spotifyPlaybackReady = () => true;
+  spotify.app.spotifyHostReadItems = () => [];
+  spotify.app.requireSpotifyService = () => ({ resume: async parameters => { resumed.push(parameters.uris); return { state: "accepted" }; } });
+  spotify.app.spotifyResolveSongs = async ([{ title, artist }]) => {
+    if (title === "Lost Song" && fails) throw Object.assign(new Error("offline"), { code: "spotify_network_error" });
+    return { matched: title === "Lost Song" ? [] : [{ uri: "spotify:track:second", name: title, artists: [artist] }], unmatched: [] };
+  };
+  const onSpotify = await spotify.play();
+  assert.deepEqual([onSpotify.state, onSpotify.chosen, onSpotify.not_found], ["not_found", true, 1]);
+  fails = true;
+  const failed = await spotify.play();
+  assert.deepEqual([failed.state, failed.not_found, failed.unreached], ["service_unreachable", 0, 1]);
+  assert.deepEqual(resumed, []);
+  assert.deepEqual([(await spotify.all()).unreached, resumed.length], [1, 1]);
+  // Words too long for Spotify's search are not found there, so trying again is not offered.
+  spotify.app.spotifyResolveSongs = async () => { throw Object.assign(new Error("too long"), { code: "invalid_search_query" }); };
+  const tooLong = await spotify.play();
+  assert.deepEqual([tooLong.state, tooLong.chosen, tooLong.not_found, "unreached" in tooLong], ["not_found", true, 1, false]);
+
+  let stopNow = () => {}, onLost = () => {}, commands = [], records = ["Second Song"], offline = () => false, now = { status: "stopped", position: 0, duration: 0 };
+  const neteasePlayer = createNeteasePlayer({ run: async args => {
+    commands.push(args[0]);
+    if (args[0] === "search") {
+      if (offline(args.join(" "))) throw Object.assign(new Error("offline"), { code: "netease_failed" });
+      return { success: true, data: { records: records.map((name, index) => ({ id: name, originalId: index + 1, name, artists: [{ name: "Fold" }], visible: true })) } };
+    }
+    if (args[0] === "play") {
+      if (args.includes("Lost Song")) { onLost(); return { success: false, message: "歌曲无版权" }; }
+      now = { status: "playing", title: "Second Song", position: 0.5, duration: 100 };
+      stopNow();
+    }
+    if (args[0] === "state") return { success: true, state: now };
+    return { success: true };
+  }, wait: async () => {} });
+  t.after(() => neteasePlayer.stop?.());
+  await neteasePlayer.check();
+  const netease = await open({ playbackService: "netease", neteasePlayer });
+  const onNetease = await netease.play();
+  assert.deepEqual([onNetease.state, onNetease.chosen, onNetease.not_found], ["not_found", true, 1]);
+  assert.equal(commands.includes("play"), false);
+
+  // Found, then refused when it is played.
+  records = ["Lost Song", "Second Song"];
+  commands = [];
+  const refused = await netease.play();
+  assert.deepEqual([refused.state, refused.chosen, refused.playing, refused.not_found], ["not_found", true, 0, 1]);
+  assert.equal(commands.filter(command => command === "play").length, 1);
+
+  // Stop pressed while NetEase refuses the first song: the next one does not start.
+  const { id: pairId } = netease.app.libraryStore.view().playlists.find(({ name }) => name === "Pair");
+  const refusing = new AbortController();
+  onLost = () => refusing.abort();
+  commands = [];
+  await assert.rejects(netease.app.playLibrary({ playlistId: pairId }, { signal: refusing.signal }), { name: "AbortError" });
+  assert.equal(commands.filter(command => command === "play").length, 1);
+  onLost = () => {};
+
+  // Stop pressed while NetEase starts the song: it is playing, so the result still says so.
+  const stopping = new AbortController();
+  stopNow = () => stopping.abort();
+  assert.equal((await netease.app.playLibrary({ playlistId: pairId }, { signal: stopping.signal })).state, "playing");
+  stopNow = () => {};
+  now = { status: "stopped", position: 0, duration: 0 };
+
+  // Out of reach: NetEase is asked once, and nothing plays.
+  offline = () => true;
+  commands = [];
+  for (const play of [netease.play, netease.all]) {
+    const failedPlay = await play();
+    assert.deepEqual([failedPlay.state, "chosen" in failedPlay, failedPlay.not_found, failedPlay.unreached], ["service_unreachable", false, 0, 2]);
+  }
+  assert.deepEqual(commands, ["search", "search"]);
+  // The playlist itself goes on past the refused song.
+  offline = () => false;
+  const whole = await netease.all();
+  assert.deepEqual([whole.state, whole.playing, whole.not_found], ["playing", 1, 1]);
+  // What was found before a lookup failed still plays.
+  records = ["Second Song"];
+  now = { status: "stopped", position: 0, duration: 0 };
+  offline = asked => asked.includes("Lost");
+  const { id: reversed } = netease.app.libraryStore.savePlaylist({ name: "Reversed", entries: [...entries].reverse() });
+  const partly = await netease.app.playLibrary({ playlistId: reversed });
+  assert.deepEqual([partly.state, partly.playing, partly.unreached], ["playing", 1, 1]);
+});
+
+test("a service chosen while a Library playlist is looked up stops that play, but not made tracks or an Apple Music request", async t => {
+  const start = async (options, request = {}) => {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const looking = Promise.withResolvers(), release = Promise.withResolvers();
+    const wait = async value => { looking.resolve(); await release.promise; return value; };
+    const player = ownPlayer();
+    const app = new MoondogApplication({ libraryStore, ownsServices: false, musicPreviewPlayer: player, playbackService: "apple_music",
+      localGenerator: { trackFile: () => wait("/fictional/made.wav") }, musicCatalog: { findPreview: async wanted => wait(await catalog.findPreview(wanted)) }, ...options });
+    t.after(() => app.close());
+    app.avoidAllows = () => true;
+    app.quietOtherPlayers = async () => {};
+    const { id } = libraryStore.savePlaylist({ name: "Slow", entries: request.made ? [{ kind: "made", id: MADE, title: "Tide glass" }]
+      : [{ title: "First Light", artist: "Luna Vale" }, { title: "Last", artist: "Mara Hale" }] });
+    const play = app.playLibrary({ playlistId: id, ...(request.withAppleMusic ? { withAppleMusic: true } : {}) });
+    await looking.promise;
+    await app.selectPlaybackService(app.playbackService === "spotify" ? "apple_music" : "spotify", { strict: false });
+    release.resolve();
+    return { result: await play, played: player.played.length };
+  };
+  const left = await start();
+  assert.deepEqual([left.result.state, left.result.reason, left.played], ["cancelled", "service_changed", 0]);
+  assert.deepEqual([(await start({ playbackService: "netease" }, { withAppleMusic: true })).played, (await start({}, { made: true })).played], [1, 1]);
+});

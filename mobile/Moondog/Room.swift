@@ -89,6 +89,8 @@ struct TasteSubject: Identifiable, Equatable {
   var kind: String
   var stance: String?
   var chosen: Bool
+  /// The saved choice, named when it is undone.
+  var correctionID: String?
   var details: [String]
   var evidenceID: String?
   /// What a choice is about, sent back as it came.
@@ -428,9 +430,10 @@ final class Room {
     send(value)
   }
 
-  /// What plays now, kept in a playlist: Saved by default, as the desktop's save button does.
+  /// The song playing now, and only it, kept in a playlist: Saved by default, as the desktop's save button does.
   func savePlaying(to playlist: String = "saved") {
-    send(["type": "library-save", "from": "queue", "playlistId": playlist])
+    guard let selection = player.state.current?.keepRef else { return }
+    send(["type": "library-save", "selection": selection, "playlistId": playlist])
   }
 
   /// The profile, asked for each time the taste view opens, as on the desktop.
@@ -438,7 +441,9 @@ final class Room {
 
   /// I like this, Keep it out, or Undo my choice: saved on the Mac as the desktop saves it.
   func choose(_ stance: String, for subject: TasteSubject) {
-    send(["type": "taste-choice", "key": subject.id, "target": subject.target, "stance": stance])
+    var value: [String: Any] = ["type": "taste-choice", "key": subject.id, "target": subject.target, "stance": stance]
+    value["correctionId"] = subject.correctionID
+    send(value)
   }
 
   func explain(_ subject: TasteSubject) {
@@ -592,6 +597,7 @@ final class Room {
           let target = (raw["target"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
           return TasteSubject(id: key, label: raw["label"] as? String ?? "", subtitle: raw["subtitle"] as? String ?? "",
                               kind: raw["kind"] as? String ?? "", stance: raw["stance"] as? String, chosen: raw["chosen"] as? Bool == true,
+                              correctionID: raw["correctionId"] as? String,
                               details: (raw["details"] as? [String] ?? []).filter { !$0.isEmpty }, evidenceID: evidence, target: target)
         },
         canChoose: message["canChoose"] as? Bool == true,
@@ -600,7 +606,7 @@ final class Room {
       guard let evidence = message["evidenceId"] as? String else { return }
       tasteWhy[evidence] = TasteWhy(basis: message["basis"] as? String ?? "", limit: message["limit"] as? String ?? "",
                                     confidence: message["confidence"] as? Double)
-    case "preview", "preview-enqueue", "preview-control":
+    case "preview", "preview-enqueue", "preview-control", "preview-capability":
       player.receive(message)
     default:
       break

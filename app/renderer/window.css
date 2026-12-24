@@ -1,0 +1,192 @@
+/* ── Base ─────────────────────────────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--canvas); color: var(--text);
+  font: var(--t-ui)/1.45 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+::selection { background: rgb(var(--ink-rgb) / 0.16); }
+button, input, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: default; -webkit-app-region: no-drag; }
+a { color: inherit; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: 1px; border-radius: var(--r-1); }
+[hidden] { display: none !important; }
+svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
+svg.icon.fill { fill: currentColor; stroke: none; }
+img { -webkit-user-drag: none; }
+
+/* An icon button: the glyph says what it is, the tooltip says it in words. Hover paints at once; the return eases. */
+.tool { width: var(--control); height: var(--control); display: inline-grid; place-items: center; flex: none; border-radius: var(--r-2);
+  color: var(--mark); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
+.tool:hover, .tool:focus-visible { background: var(--hover); color: var(--text); transition: none; }
+.tool:active { background: var(--press); }
+.tool:disabled { color: var(--text-4); background: none; }
+/* The glyph gives under the pointer. The target and the provider artwork stay still. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(.tool, .more, .jump) > .icon { transition: scale 140ms var(--out); }
+  :where(.tool, .more, .jump):enabled:active > .icon { scale: 0.9; transition: none; }
+}
+
+/* Text buttons, in three weights: the one thing to do, a plain choice, and a quiet aside. */
+.button { height: 28px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-2);
+  font-size: var(--t-ui); font-weight: 500; white-space: nowrap; color: var(--text);
+  background: var(--hover); transition: background-color var(--quick) var(--soft), transform 90ms var(--soft); }
+.button:hover { background: var(--press); transition: none; }
+.button:active { transform: scale(0.98); }
+.button.primary { background: var(--solid); color: var(--on-solid); }
+.button.primary:hover { background: var(--text); }
+.button.quiet { background: none; color: var(--text-2); }
+.button.quiet:hover { background: var(--hover); color: var(--text); }
+.button.small { height: 24px; padding: 0 9px; font-size: var(--t-small); }
+.button:disabled { opacity: 0.45; pointer-events: none; }
+.link-button { height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); font-weight: 500; color: var(--text-2); }
+.link-button:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.link-button:enabled:active { background: var(--press); }
+
+/* One quiet, theme-matched tooltip for the window, after the pointer settles. */
+.tip { position: fixed; z-index: 60; display: flex; align-items: baseline; gap: 8px; max-width: 320px; padding: 4px 8px 5px;
+  border-radius: var(--r-1); background: color-mix(in srgb, var(--raised) 94%, transparent); color: var(--text-2); font-size: var(--t-caption); font-weight: 400; line-height: 1.35;
+  pointer-events: none; box-shadow: var(--lift); }
+.tip span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.tip kbd { font: inherit; opacity: 1; color: var(--text-3); letter-spacing: 0.04em; white-space: nowrap; }
+
+/* An overlay scrollbar: a thin thumb that shows while the list moves or the pointer reaches for it. */
+.frame { position: relative; min-height: 0; }
+.rail { position: absolute; right: 1px; width: 11px; z-index: 3; opacity: 0; transition: opacity 360ms var(--soft); }
+.rail.on, .rail:hover, .rail.held { opacity: 1; transition-duration: 90ms; }
+.rail.none { display: none; }
+.thumb { width: 3px; margin-left: auto; margin-right: 2px; border-radius: 2px; background: var(--thumb);
+  transition: width var(--quick) var(--soft), background-color var(--quick) var(--soft); }
+.rail:hover .thumb, .rail.held .thumb { width: 5px; background: var(--thumb-held); }
+/* At the left, beside the window's edge and away from the resize edge, the thumb is thinner still. */
+.rail.left { right: auto; left: 4px; }
+.rail.left .thumb { width: 2px; margin-left: 2px; margin-right: auto; }
+.rail.left:hover .thumb, .rail.left.held .thumb { width: 4px; }
+
+/* ── The room's light ─────────────────────────────────────────────────────────────────────── */
+/* The cover playing is the one colour plate. Its strongest colours are printed over the whole window as
+   three smooth fields, twice: once flat and faint, and once more only where the screen's dots stand, so
+   the light has the screen's tooth and the colour stays clear. Album colour strength is the size of
+   those dots. The light is still; only its colours change, over a few seconds, when the song changes.
+   Each field eases out past its own ellipse, so the light ends nowhere in an edge. It stays far too faint
+   to compete with the words. */
+@property --mood-1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --mood-2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --mood-3 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+.mood { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  opacity: min(1, calc(var(--cover-light, 1) * 1.6));
+  --mood-fields:
+    radial-gradient(46% 52% at 86% 16%, var(--mood-1), color-mix(in srgb, var(--mood-1) 45%, transparent) 42%, color-mix(in srgb, var(--mood-1) 23%, transparent) 70%, color-mix(in srgb, var(--mood-1) 14%, transparent) 82.5%,
+      color-mix(in srgb, var(--mood-1) 7%, transparent) 95%, color-mix(in srgb, var(--mood-1) 2%, transparent) 107.5%, transparent 120%),
+    radial-gradient(50% 58% at 10% 82%, var(--mood-2), color-mix(in srgb, var(--mood-2) 45%, transparent) 42%, color-mix(in srgb, var(--mood-2) 23%, transparent) 70%, color-mix(in srgb, var(--mood-2) 14%, transparent) 82.5%,
+      color-mix(in srgb, var(--mood-2) 7%, transparent) 95%, color-mix(in srgb, var(--mood-2) 2%, transparent) 107.5%, transparent 120%),
+    radial-gradient(52% 58% at 44% 36%, var(--mood-3), color-mix(in srgb, var(--mood-3) 45%, transparent) 42%, color-mix(in srgb, var(--mood-3) 23%, transparent) 70%, color-mix(in srgb, var(--mood-3) 14%, transparent) 82.5%,
+      color-mix(in srgb, var(--mood-3) 7%, transparent) 95%, color-mix(in srgb, var(--mood-3) 2%, transparent) 107.5%, transparent 120%);
+  --mood-r: calc(var(--ht-T) * (0.13 + 0.11 * var(--cover-light, 1)));
+  --mood-dot: radial-gradient(circle, #000 calc(var(--mood-r) - var(--ht-e)), transparent calc(var(--mood-r) + var(--ht-e)));
+  transition: --mood-1 2.4s var(--soft), --mood-2 3.2s var(--soft), --mood-3 4s var(--soft); }
+.mood::before, .mood::after { content: ""; position: absolute; inset: 0; background: var(--mood-fields); }
+/* The flat share of the light. */
+.mood::before { opacity: calc(0.35 + 0.2 * var(--cover-light, 1)); }
+/* The share the screen holds: the same colour, only on the dots. */
+.mood::after {
+  -webkit-mask: var(--mood-dot) var(--ht-at-a) / var(--ht-size), var(--mood-dot) var(--ht-at-b) / var(--ht-size);
+  mask: var(--mood-dot) var(--ht-at-a) / var(--ht-size), var(--mood-dot) var(--ht-at-b) / var(--ht-size); }
+.window.immersed .mood::before { opacity: calc(0.55 + 0.2 * var(--cover-light, 1)); }
+/* The cover itself is never spread behind the window. */
+.ambient { display: none; }
+@media (prefers-reduced-transparency: reduce) { .mood { display: none; } }
+
+/* ── The window ───────────────────────────────────────────────────────────────────────────── */
+.window { --sidebar: var(--sidebar-width, 248px); --inspector: var(--inspector-width, 320px);
+  position: relative; display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--inspector); height: 100vh; }
+.window.animating { transition: grid-template-columns var(--panel) var(--out); }
+.window.no-sidebar { --sidebar: 0px; }
+.window.no-inspector { --inspector: 0px; }
+/* Each panel keeps its own width while its column opens or closes, so it slides instead of reflowing. */
+.sidebar { position: relative; z-index: 1; grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; contain: layout paint; }
+.room { z-index: 1; grid-column: 2; grid-row: 1; }
+.inspector { z-index: 1; grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; contain: layout paint; }
+.sidebar > *, .inspector > .frame { width: var(--sidebar-width, 248px); }
+.inspector > .frame { width: var(--inspector-width, 320px); }
+.window.no-sidebar .sidebar, .window.no-inspector .inspector { visibility: hidden; }
+.window.animating .sidebar, .window.animating .inspector { visibility: visible; }
+
+/* The bar carries the traffic lights and drags the window. It sits over the panels, so they run to the top. */
+.bar { position: absolute; inset: 0 0 auto 0; height: var(--bar); z-index: 5; display: grid; align-items: center;
+  grid-template-columns: max(var(--sidebar), 152px) minmax(0, 1fr) minmax(max(var(--inspector), 52px), auto);
+  -webkit-app-region: drag; user-select: none; }
+.window.animating .bar { transition: grid-template-columns var(--panel) var(--out); }
+.bar-start { display: flex; align-items: center; gap: 2px; padding-inline-start: 92px; }
+.bar-start { grid-column: 1; }
+/* Windows and Linux keep their native title bar above the room, so no traffic-light gap is needed. */
+:root[data-platform="win32"] .bar-start, :root[data-platform="linux"] .bar-start { padding-inline-start: 10px; }
+.bar-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-inline-end: 10px; min-width: 0; }
+/* A folded record rises into the middle of the bar and fades there, and the open conversation's
+   name follows the new-conversation button, where the folded list of conversations would show it.
+   The controls come after the middle, in the page and in paint, so their buttons stay clickable over it. */
+.bar-start, .bar-end { position: relative; z-index: 1; }
+.bar-title { position: absolute; top: 0; bottom: 0; left: var(--sidebar); right: var(--inspector);
+  display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.bar-name { flex: none; min-width: 0; margin-inline-start: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--t-small); font-weight: 500; color: var(--text-3); pointer-events: none; animation: rise var(--enter) var(--out) both; }
+.bar-name:empty, .bar-name.tight { display: none; }
+
+/* The working mark (mark.mjs), at icon size. */
+.mark { flex: none; overflow: visible; }
+.mark .ink { fill: currentColor; }
+.window.animating .bar-title { transition: left var(--panel) var(--out), right var(--panel) var(--out); }
+/* With the player folded away, the song and its two most used controls stay in reach at the end
+   of the bar; the song itself opens the player. */
+.mini { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-end: 10px; animation: rise var(--enter) var(--out) both; }
+.mini-song { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(260px, 26vw, var(--mini-song-space, 260px)); height: 28px; padding: 0 10px 0 4px; border-radius: var(--r-2);
+  color: var(--text-2); font-size: var(--t-small); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
+.mini-song:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
+.mini-song:active { background: var(--press); }
+.mini-song img { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
+.mini-song img:not([src]) { visibility: hidden; }
+.mini-song span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Too little room for a few letters: the cover stands alone, and the words stay the button's name and tooltip. */
+.mini-song.cover-only:has(img[src]) { gap: 0; padding-inline: 4px; }
+.mini-song.cover-only:has(img[src]) span { width: 0; }
+.mini-song.cover-only img:not([src]) { display: none; }
+.mini .tool { color: var(--text-2); }
+.mini .tool .icon { width: 14px; height: 14px; }
+/* On Air, Moondog's own channel, stands evenly spaced with the window's own controls after it, so the
+   three icons at the right read as one row. Lit in ink while on air or on its way there, with no fill or
+   background of its own; while it waits for a record, renderer.mjs adds one short dip every few seconds,
+   so nothing loops. */
+.on-air { animation: rise var(--enter) var(--out) both; }
+.on-air.lit { color: var(--text); }
+.on-air.pulse .icon { animation: on-air-dip 400ms ease-in-out; }
+@keyframes on-air-dip { 50% { opacity: 0.5; } }
+/* A newer Moondog: a button the size of Settings, just before it. While it downloads, a ring of dots
+   around the arrow fills to a line as the download arrives; once it is ready the button turns to an inverted disc,
+   the one solid thing in the bar. The dots and the line are whole ink, and the ring as one carries the mark
+   grey, so a dot under the line does not print through it. */
+.update { position: relative; animation: rise var(--enter) var(--out) both; }
+.update .ring { position: absolute; inset: 2px; width: 24px; height: 24px; transform: rotate(-90deg); fill: none; stroke-width: 1.4;
+  color: rgb(var(--ink-rgb)); stroke: currentColor; stroke-linecap: round; opacity: var(--a-mark); }
+.update:hover .ring { color: inherit; opacity: 1; }
+.update .track { stroke-dasharray: 0 4.1667; }
+.update .done { transition: stroke-dasharray 300ms var(--soft); }
+.update .icon { width: 14px; height: 14px; }
+.update.solid { width: 22px; height: 22px; margin-inline: 3px; border-radius: 50%; background: var(--solid); color: var(--on-solid); }
+.update.solid:hover { background: var(--text); color: var(--on-solid); }
+.update.solid .ring { display: none; }
+/* Restarting dims the disc; a download in progress keeps its ring at full contrast. */
+.update.solid[aria-disabled="true"] { opacity: 0.55; }
+
+.grip { position: absolute; top: var(--bar); bottom: 0; width: 7px; z-index: 4; cursor: col-resize; }
+/* The sidebar's edge has nothing beside it to collide with, so its grip is wider and easy to find. */
+.grip[data-grip="sidebar"] { left: calc(var(--sidebar) - 6px); width: 13px; }
+.grip[data-grip="inspector"] { right: calc(var(--inspector) - 3px); }
+/* The edge shows only where the pointer is: a short line that fades out above and below it and follows
+   the pointer along the edge. Held, it darkens; dragged far enough inward, the panel dims and folds on release. */
+.grip { --y: 50%; color: var(--line-2); }
+.grip::after { content: ""; position: absolute; top: clamp(0px, calc(var(--y) - 64px), calc(100% - 128px)); left: calc(50% - 0.5px); width: 1px; height: 128px;
+  background: linear-gradient(to bottom, transparent, currentColor 35%, currentColor 65%, transparent); opacity: 0; transition: opacity 160ms var(--soft); }
+.grip:hover::after, .grip.dragging::after { opacity: 1; transition-delay: 80ms; }
+.grip.dragging { color: var(--text-4); }
+.grip.folding::after { opacity: 0.35; }
+.window.folding-sidebar .sidebar, .window.folding-inspector .inspector { opacity: 0.45; transition: opacity 160ms var(--soft); }
+.window.no-sidebar .grip[data-grip="sidebar"], .window.no-inspector .grip[data-grip="inspector"] { display: none; }
+.window.resizing, .window.resizing * { cursor: col-resize !important; user-select: none; }

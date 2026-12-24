@@ -11,15 +11,19 @@ import {
   fauxText,
   fauxThinking,
   fauxToolCall,
+  getCurrentSystemMessage,
 } from "@earendil-works/pi-ai";
 
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { createListeningProfileDomainServices } from "../../src/core/listening-profile-domain-services.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import {
   createSyntheticDomainServices,
   DomainServiceError,
 } from "../../src/core/synthetic-domain-services.mjs";
-import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
+import { openLocalMemoryStore, unfinishedConversationReply } from "../../src/memory/local-memory-store.mjs";
+import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { musicHash, prepareMusicBundle } from "../../src/profile/music-import-bundle.mjs";
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
 import { listenerClock, PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { OfflineAgentRuntime } from "../../src/runtime/pi/configured-runtime.mjs";
@@ -640,6 +644,14 @@ function configuredRuntime(application, faux = fauxProvider()) {
   };
 }
 
+// What the model reads of the conversation, without the system messages and the trusted context.
+function plainMessages(messages) {
+  return messages.filter((message) => message.role !== "system").map((message) => {
+    const text = message.content.map((block) => block.text ?? `[${block.type}]`).join("");
+    return `${message.role}: ${text}`;
+  }).filter((line) => !line.startsWith("user: [Trusted"));
+}
+
 async function withPersistentApplication(callback) {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-runtime-memory-"));
   const memoryStore = await openLocalMemoryStore({
@@ -668,6 +680,52 @@ function toolResults(context, toolName) {
     )
     .map((message) => JSON.parse(message.content[0].text));
 }
+
+test("a learned skill appears in the agent index, and its full instructions load only when read", async () => {
+  await withPersistentApplication(async (application) => {
+    const episode = application.memoryStore.recordEpisode({
+      kind: "dialogue", sourceKind: "turn",
+      summary: "Listener: When I ask for focus music, start instrumentally and offer three tracks.",
+    });
+    const run = application.memoryStore.beginReflection({ provider: "faux", model: "faux-1" });
+    application.memoryStore.completeReflection({
+      runId: run.run_id, leaseToken: run.lease_token,
+      proposals: [{
+        action: "candidate_skill", assertion_mode: "explicit", confidence: 0.96,
+        description: "Use when the listener asks for focus music without naming tracks.",
+        episode_ids: [episode.episode_id],
+        instructions: "Start with instrumental candidates.\nOffer three tracks before broadening the search.",
+        name: "focus-music-open-request", rationale: "The listener directly stated the sequence.",
+        source_quote: "When I ask for focus music, start instrumentally and offer three tracks.",
+      }],
+    });
+    const { faux, runtime } = configuredRuntime(application);
+    faux.setResponses([
+      (context) => {
+        const initial = JSON.stringify(context.messages[0]);
+        assert.match(initial, /focus-music-open-request/u);
+        assert.match(initial, /Use when the listener asks for focus music/u);
+        assert.doesNotMatch(initial, /Offer three tracks before broadening/u);
+        return fauxAssistantMessage(
+          [fauxToolCall("moondog_skill", { name: "focus-music-open-request" })],
+          { stopReason: "toolUse" },
+        );
+      },
+      (context) => {
+        const [skill] = toolResults(context, "moondog_skill");
+        assert.equal(skill.name, "focus-music-open-request");
+        assert.equal(skill.instructions, "Start with instrumental candidates.\nOffer three tracks before broadening the search.");
+        assert.equal(skill.revision, 1);
+        return fauxAssistantMessage([fauxText("I used the learned focus-music sequence.")]);
+      },
+    ]);
+
+    const result = await runtime.prompt("I want focus music for the next hour.");
+
+    assert.equal(result.text, "I used the learned focus-music sequence.");
+    assert.equal(faux.state.callCount, 2);
+  });
+});
 
 test("Pi adapter executes a trusted read-only diagnostic tool", async () => {
   const faux = fauxProvider();
@@ -700,6 +758,86 @@ test("Pi adapter executes a trusted read-only diagnostic tool", async () => {
   );
   assert.equal(faux.state.callCount, 2);
   assert.equal(runtime.publicStatus().external_effects, "disabled");
+});
+
+test("the source tool reads a bounded receipt page when the listener asks about imports", async () => {
+  const application = fakeApplication();
+  const requests = [];
+  const item = { kind: "listening", sourceFormat: "spotify_extended_streaming_history",
+    earliestOccurredAt: "2023-09-01T21:12:00.000Z", importedAt: "2026-11-30T12:00:00.000Z", effectiveEventDelta: 0 };
+  application.importSourceHistory = async (page) => {
+    requests.push(page);
+    return { offset: 2, items: [item], total: 3, nextOffset: null };
+  };
+  const faux = fauxProvider();
+  const { runtime } = configuredRuntime(application, faux);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_source_status", { view: "imports", offset: 2, limit: 1 })], { stopReason: "toolUse" }),
+    (context) => {
+      const [result] = toolResults(context, "moondog_source_status");
+      assert.deepEqual(result.items, [item]);
+      return fauxAssistantMessage([fauxText("That import added no plays.")]);
+    },
+  ]);
+  const result = await runtime.prompt("What changed when I imported that file?");
+  assert.equal(result.text, "That import added no plays.");
+  assert.deepEqual(requests, [{ offset: 2, limit: 1 }]);
+});
+
+test("Pi uses the dated Spotify ranking only within its window and keeps its reply out of general memory", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "moondog-pi-ranking-"));
+  const memoryStore = await openLocalMemoryStore({ databasePath: path.join(dir, "memory.sqlite") });
+  const start = Date.parse("2026-09-01T12:00:00Z");
+  let now = start, artist = "Juniper Room";
+  const stored = { plays: 1, top_artists: [{ name: "Paper Mills", plays: 1 }] };
+  const application = new MoondogApplication({
+    importsRoot: path.join(dir, "no-imports"), now: () => now, memoryStore,
+    domainServices: { recentAttention: () => stored }, spotifyTopArtists: {},
+    spotifyConnection: {
+      ready: () => true, publicStatus: () => ({ provider: "spotify", state: "ready" }),
+      service: { async topItems() {
+        if (!artist) throw new Error("Fictional outage");
+        return { items: [{ name: artist }] };
+      } },
+    },
+  });
+  t.after(async () => {
+    application.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const { faux, runtime } = configuredRuntime(application);
+  async function ask() {
+    let attention;
+    faux.setResponses([context => {
+      const trusted = context.messages.find(message => message.content?.[0]?.text?.startsWith("[Trusted Moondog product context]"));
+      const lines = trusted.content[0].text.split("\n");
+      const index = lines.findIndex(line => line.startsWith("[Trusted Moondog recent attention"));
+      attention = JSON.parse(lines[index + 1]);
+      const name = attention.spotify_top_artists_4_weeks?.artists[0] ?? attention.stored_plays.top_artists[0].name;
+      return fauxAssistantMessage([fauxText(`Your recent listening includes ${name}.`)]);
+    }]);
+    const result = await runtime.prompt("What have I listened to lately?");
+    assert.equal(result.status, "completed", result.text);
+    assert.deepEqual(attention.stored_plays, stored);
+    return attention.spotify_top_artists_4_weeks;
+  }
+  await application.refreshSpotifyTopArtists();
+  now += 3 * 86_400_000;
+  artist = null;
+  await assert.rejects(application.refreshSpotifyTopArtists(), /Fictional outage/u);
+  const fresh = await ask();
+  assert.deepEqual(fresh.artists, ["Juniper Room"]);
+  assert.equal(fresh.read_at, new Date(start).toISOString());
+  assert.match(application.conversationEntries().at(-1).assistant_text, /Juniper Room/u);
+  assert.match(application.currentSessionTurns().at(-1).text, /reply used Spotify data/u);
+  now = start + 28 * 86_400_000;
+  application.startNewSession();
+  runtime.restoreSession();
+  assert.equal(await ask(), undefined);
+  assert.match(application.currentSessionTurns().at(-1).text, /Paper Mills/u);
+  artist = "Canal Keys";
+  await application.refreshSpotifyTopArtists();
+  assert.deepEqual((await ask()).artists, ["Canal Keys"]);
 });
 
 test("Pi adapter exposes bounded useful Spotify status and one-shot controls when connected", async () => {
@@ -1551,6 +1689,39 @@ test("Time Machine tool creates a chronological private-history plan", async () 
   application.close();
 });
 
+test("a playlist-only profile gives the host each same-title recording and the collection counts", async (t) => {
+  const subjectId = "11111111-1111-4111-8111-111111111111";
+  const store = await openEphemeralListeningHistoryStore();
+  const domainServices = createListeningProfileDomainServices({ listeningHistoryStore: store, subjectId });
+  const application = new MoondogApplication({ domainServices, importsRoot: "/private/moondog-synthetic-missing-source" });
+  t.after(() => application.close());
+  const entries = [
+    ["1", "Night Ferry", "Mira Vale", "A"], ["2", "Night Ferry", "Lena Kestrel", "A"],
+    ["3", "Copper Wake", "North Room", "A"], ["3", "Copper Wake", "North Room", "B"],
+  ];
+  store.ingestImport(prepareMusicBundle({ provider: "netease", subjectId, capturedAt: "2025-07-01T00:00:00.000Z",
+    digest: musicHash(JSON.stringify(entries)), size: 400, members: ["fictional.json"],
+    rows: entries.map(([id, title, artist, playlistId], i) => ({
+      id, title, artist, playlistId, playlistName: `Mix ${playlistId}`, position: i + 1, member: "fictional.json",
+    })),
+  }).bundle);
+  const { faux, runtime } = configuredRuntime(application);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_profile_summary", { max_items: 10 })], { stopReason: "toolUse" }),
+    (context) => {
+      const [profile] = toolResults(context, "moondog_profile_summary");
+      assert.deepEqual(profile.strong_preferences.filter(item => item.label === "Night Ferry")
+        .map(item => [item.entity_type, item.artist_credit]).sort(), [["track", "Lena Kestrel"], ["track", "Mira Vale"]]);
+      assert.equal(profile.strong_preferences.filter(item => item.label === "Copper Wake").length, 1);
+      assert.deepEqual([profile.coverage.collection_tracks, profile.coverage.playlist_memberships,
+        profile.coverage.profiled_listening_events], [3, 4, 0]);
+      assert.deepEqual(profile.listener_assertions.active, []);
+      return fauxAssistantMessage([fauxText("Both recordings are in the collection.")]);
+    },
+  ]);
+  await runtime.prompt("Which recordings of Night Ferry are in my collection?");
+});
+
 test("profile tool projects private Spotify behavior and curation into model context", async () => {
   const base = createSyntheticDomainServices({
     subjectScope: { subjectId: "trusted-synthetic-subject" },
@@ -2131,7 +2302,8 @@ test("an aborted prompt never renders or retains a previously validated plan", a
       const serialized = JSON.stringify(context.messages);
       assert.equal(serialized.includes(abortedCandidateSetId), false);
       assert.equal(serialized.includes(abortedTrackTitle), false);
-      assert.equal(serialized.includes("Plan one track."), false);
+      assert.deepEqual(plainMessages(context.messages).slice(-3), ["user: Plan one track.", `assistant: ${unfinishedConversationReply()}`,
+        "user: Answer without searching."]);
       return fauxAssistantMessage([
         fauxText("A fresh response without an inherited track list."),
       ]);
@@ -2149,7 +2321,7 @@ test("an aborted prompt never renders or retains a previously validated plan", a
   assert.equal(result.status, "aborted");
   assert.equal("playlist_plan" in result, false);
   assert.equal(result.text, "");
-  assert.deepEqual(runtime.agent.state.messages.filter(message => message.role !== "system"), []);
+  assert.deepEqual(plainMessages(runtime.agent.state.messages), ["user: Plan one track.", `assistant: ${unfinishedConversationReply()}`]);
   assert.equal(application.pendingSpotifyPlaylistStatus().state, "none");
 
   const nextResult = await runtime.prompt("Answer without searching.");
@@ -2431,4 +2603,98 @@ test("empty search and a domain failure remain recoverable model turns", async (
   });
   assert.match(failureResult.text, /projection is unavailable/);
   assert.equal(failureEnds[0].isError, true);
+});
+
+test("a stopped or failed turn stays in the conversation, live as after a restart", async () => {
+  const notice = unfinishedConversationReply();
+  for (const outcome of ["aborted", "failed", "failed after words", "failed after a tool"]) {
+    const application = syntheticApplication();
+    const { faux, runtime } = configuredRuntime(application, fauxProvider({ tokensPerSecond: 400, tokenSize: { min: 1, max: 1 } }));
+    const broken = { stopReason: "error", errorMessage: "Synthetic provider outage." };
+    let shown = "";
+    const words = "Start with Journey in Satchidananda, then go on to the later records.";
+    faux.setResponses(outcome === "failed after a tool"
+      ? [fauxAssistantMessage([fauxText("Looking."), fauxToolCall("moondog_library_search", { query: "night", limit: 1 })], { stopReason: "toolUse" }),
+        fauxAssistantMessage([], broken)]
+      : [fauxAssistantMessage(outcome === "failed" ? [] : [fauxText(words)], outcome === "aborted" ? {} : broken)]);
+    const first = runtime.prompt("Tell me about Alice Coltrane.", {
+      onTextDelta: (delta) => { shown += delta; if (outcome === "aborted" && shown.length > 10) runtime.abort(); },
+      onTextReplace: (text) => { shown = text; },
+    });
+    if (outcome === "aborted") assert.equal((await first).status, "aborted");
+    else await assert.rejects(first, /provider outage/u);
+
+    const reply = { aborted: shown, failed: notice, "failed after words": `${words}\n\n${notice}`, "failed after a tool": notice }[outcome];
+    const expected = ["user: Tell me about Alice Coltrane.", `assistant: ${reply}`];
+    assert.ok(shown || outcome !== "aborted");
+    assert.deepEqual(plainMessages(runtime.agent.state.messages), expected, outcome);
+    const restarted = configuredRuntime(application).runtime;
+    restarted.restoreSession();
+    assert.deepEqual(plainMessages(restarted.agent.state.messages), expected, `${outcome}, restored`);
+
+    let seen;
+    faux.setResponses([(context) => { seen = plainMessages(context.messages); return fauxAssistantMessage([fauxText("Going on.")]); }]);
+    await runtime.prompt("sorry, go on");
+    assert.deepEqual(seen, [...expected, "user: sorry, go on"], outcome);
+    application.close();
+  }
+});
+
+test("a message that cannot be prepared fails alone", async () => {
+  const application = syntheticApplication();
+  const { faux, runtime } = configuredRuntime(application);
+  application.libraryReady = () => true;
+  application.libraryMentionNote = () => { throw new Error("database is locked"); };
+  await assert.rejects(runtime.prompt("@Rain what is this?"), /database is locked/u);
+  application.libraryMentionNote = () => null;
+  faux.setResponses([fauxAssistantMessage([fauxText("Hello.")])]);
+  assert.equal((await runtime.prompt("hello")).text, "Hello.");
+  assert.doesNotThrow(() => runtime.restoreSession());
+  application.close();
+});
+
+test("Stop before the model is asked leaves it unasked", async () => {
+  const application = syntheticApplication();
+  const { faux, runtime } = configuredRuntime(application);
+  const reading = Promise.withResolvers();
+  application.refreshMadeTracks = () => reading.promise;
+  let asked = 0;
+  faux.setResponses([() => { asked += 1; return fauxAssistantMessage([fauxText("Playing.")]); }]);
+  const pending = runtime.prompt("play something");
+  runtime.abort();
+  reading.resolve();
+  assert.equal((await pending).status, "aborted");
+  assert.equal(asked, 0);
+  assert.deepEqual(application.conversationEntries().map((entry) => entry.outcome), ["aborted"]);
+  assert.equal((await runtime.prompt("play something")).text, "Playing.");
+  application.close();
+});
+
+test("a long conversation is trimmed in one step and keeps its prompt, tools and session rules", async () => {
+  const application = syntheticApplication();
+  const { faux, runtime } = configuredRuntime(application);
+  application.pendingSpotifyPlaylist = { marker: "waiting for a yes" };
+  const requests = [];
+  for (let turn = 1; turn <= 65; turn += 1) {
+    // A change of session rules part-way must outlive the message that declared it.
+    if (turn === 10) runtime.sessionRules = "Session availability: changed part-way.";
+    faux.setResponses([(context) => { requests.push(context.messages); return fauxAssistantMessage([fauxText(`Reply ${turn}.`)]); }]);
+    await runtime.prompt(`Question ${turn}?`);
+  }
+  const lines = requests.map(plainMessages);
+  assert.ok(lines.every((request) => request.length <= 81), "at most 40 turns before the new message");
+  assert.equal(lines[40].length, 81);
+  assert.equal(lines[41].length, 41, "back to the 20 turns a restart keeps");
+  assert.equal(lines[41][0], "user: Question 22?");
+  // One trim, then the prefix only grows, so a provider's cache holds between trims.
+  const trims = lines.flatMap((request, index) => index && request[0] !== lines[index - 1][0] ? [index + 1] : []);
+  assert.deepEqual(trims, [42, 63]);
+  const declared = (messages) => {
+    const { content, sections, toolsAdded } = getCurrentSystemMessage(messages);
+    return { content, sections, toolsAdded };
+  };
+  assert.equal(declared(requests[41]).sections.session, "Session availability: changed part-way.");
+  for (const index of [41, 62]) assert.deepEqual(declared(requests[index]), declared(requests[index - 1]));
+  assert.deepEqual(application.pendingSpotifyPlaylist, { marker: "waiting for a yes" });
+  application.close();
 });

@@ -3,10 +3,15 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { listAgentCapabilityDescriptors } from "../../src/core/capability-catalog.mjs";
+import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
+import { createConfiguredRuntime } from "../../src/runtime/pi/configured-runtime.mjs";
+import { chooseNextSongs } from "../../src/runtime/pi/next-songs.mjs";
 import { ProfileBuildRuntime } from "../../src/runtime/pi/profile-build-runtime.mjs";
 import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
+import { addMoondogModel } from "../../src/runtime/pi/moondog-model.mjs";
 
 const provider = "deepseek";
 const modelId = "deepseek-v4-flash";
@@ -53,6 +58,32 @@ function spotifyNextResponse() {
     completionChunk({}, "tool_calls"),
   ].map(eventText).join(""), { headers: { "content-type": "text/event-stream" } });
 }
+
+test("Moondog gets a long album selection whole and streams the introduction without replaying tools", async t => {
+  const models = addMoondogModel(createPiModels(), { code: fixtureKey }, {});
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const application = new MoondogApplication({ libraryStore });
+  t.after(() => application.close());
+  libraryStore.savePlaylist({ name: "Homeward", entries: [{ kind: "song", title: "Ferry", artist_credit: "Mara Vale", album: "Low Tide" }] });
+  const [album] = libraryStore.collection().albums;
+  const shown = [];
+  application.onRecordsPointed(ids => shown.push(ids));
+  const delivery = [];
+  const runtime = new PiAgentRuntime({ application, models, provider: "moondog", modelId: "moondog", model: models.getModel("moondog", "moondog"),
+    modelFetch: async (input, init) => {
+      const request = new Request(input, init);
+      delivery.push(request.headers.get("x-moondog-delivery"));
+      if (delivery.length > 2) return textResponse("Listen for the bass on Ferry.");
+      const [name, args] = delivery.length === 1 ? ["moondog_collection_list", { group: "albums" }] : ["moondog_show_records", { albums: [album.id] }];
+      const call = { index: 0, id: "call_" + name, type: "function", function: { name, arguments: JSON.stringify(args) } };
+      return new Response([completionChunk({ tool_calls: [call] }), completionChunk({}, "tool_calls")].map(eventText).join(""),
+        { headers: { "content-type": "text/event-stream" } });
+    } });
+  const reply = await runtime.prompt("Show me one of my albums.");
+  assert.equal(reply.status, "completed");
+  assert.deepEqual(shown, [[album.id]]);
+  assert.deepEqual(delivery, [null, "whole", null]);
+});
 
 function applicationFixture({ spotify = false } = {}) {
   const writes = [];
@@ -105,6 +136,72 @@ function runtimeFixture(fetch, { spotify = false, wait, profile = false } = {}) 
   });
   return { runtime, requests, waits, writes: application.writes };
 }
+
+test("Moondog sends the supported effort and keeps completed history ahead of the changing clock", async () => {
+  const models = addMoondogModel(createPiModels(), { code: fixtureKey }, {});
+  const requests = [];
+  const traces = [];
+  const create = effort => createConfiguredRuntime(applicationFixture(), {}, {
+    selection: { provider: "moondog", model: "moondog", effort }, modelsFactory: () => models,
+    toolTrace: { record: row => traces.push(row) },
+    runtimeFactory: config => new PiAgentRuntime({ ...config,
+      clock: () => new Date(2026, 0, 3, 9 + requests.length),
+      modelFetch: async (input, init) => {
+        requests.push(await new Request(input, init).json());
+        const usage = { prompt_tokens: 1200, prompt_tokens_details: { cached_tokens: requests.length === 1 ? 0 : 1024 },
+          completion_tokens: 50, completion_tokens_details: { reasoning_tokens: 30 } };
+        return new Response([completionChunk({ reasoning_content: "PRIVATE_REASON" }), completionChunk({ content: "The ferry." }),
+          completionChunk({}, "stop"), { choices: [], usage }].map(eventText).join(""), { headers: { "content-type": "text/event-stream" } });
+      },
+    }),
+  });
+  const runtime = await create();
+  assert.equal(runtime.publicStatus().thinking_level, "low");
+  assert.equal(runtime.publicStatus().effort, undefined, "the default is not a saved choice");
+  for (const prompt of ["Good morning.", "One more.", "Another."]) await runtime.prompt(prompt);
+  for (const effort of ["off", "medium", "high", "max"]) await (await create(effort)).prompt("Good evening.");
+  assert.deepEqual(requests.map(r => r.reasoning_effort), ["low", "low", "low", "low", "low", "high", "max"]);
+  const [, second, third] = requests;
+  assert.deepEqual(second.messages.slice(0, 3), third.messages.slice(0, 3));
+  assert.deepEqual(second.messages.map(m => m.role), ["system", "user", "assistant", "user", "user"]);
+  assert.match(JSON.stringify(second.messages[1]), /Good morning/u);
+  assert.match(JSON.stringify(second.messages.at(-2).content), /Trusted Moondog product context/u);
+  assert.notDeepEqual(second.messages.at(-2), third.messages.at(-2));
+  assert.equal(traces.length, requests.length);
+  assert.equal(traces[0].cachedTokens, 0);
+  const { firstTextMs, elapsedMs, ...counts } = traces[1];
+  assert.ok(Number.isInteger(firstTextMs) && firstTextMs >= 0 && firstTextMs <= elapsedMs);
+  assert.deepEqual(counts, { source: "moondog", task: "chat", firstToolMs: null,
+    promptTokens: 1200, cachedTokens: 1024, completionTokens: 50, reasoningTokens: 30 });
+});
+
+test("Up next keeps the profile first, limits reasoning and distinguishes unreported cache reads from zero", async () => {
+  const catalog = addMoondogModel(createPiModels(), { code: fixtureKey }, {});
+  const requests = [], traces = [];
+  const fetch = async (input, init) => {
+    requests.push(await new Request(input, init).json());
+    const content = JSON.stringify([{ title: "Night", artist: "Ferry" }]);
+    return new Response([completionChunk({ content }), completionChunk({}, "stop"),
+      { choices: [], usage: { prompt_tokens: 550, completion_tokens: 20 } }].map(eventText).join(""),
+      { headers: { "content-type": "text/event-stream" } });
+  };
+  const models = { completeSimple: (model, context, options) => catalog.completeSimple(model, context, { ...options, fetch }) };
+  for (const title of ["River", "High Hill"]) {
+    const songs = await chooseNextSongs({ models, model: catalog.getModel("moondog", "moondog"),
+      context: { profile: "A warm bass", playing: { title } }, toolTrace: { record: row => traces.push(row) } });
+    assert.deepEqual(songs, [{ title: "Night", artist: "Ferry" }]);
+  }
+  const [a, b] = requests;
+  assert.equal(a.max_tokens, 400);
+  assert.equal(a.max_completion_tokens, undefined);
+  assert.equal(a.reasoning_effort, "low");
+  const prefix = request => JSON.stringify(request.messages).split("<playing>")[0];
+  assert.match(prefix(a), /A warm bass/u);
+  assert.equal(prefix(a), prefix(b));
+  assert.equal(traces[0].task, "up_next");
+  assert.equal(traces[0].cachedTokens, null);
+  assert.equal(traces[0].reasoningTokens, null);
+});
 
 function profileToolResponse(name, args) {
   return new Response([

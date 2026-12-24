@@ -5,21 +5,32 @@ import { renderMarkdown } from "./markdown.mjs";
 import { createFirstRun } from "./first-run.mjs";
 import { createPalette } from "./palette.mjs";
 import { createPreviews } from "./previews.mjs";
+import { createPhotoDrafts } from "./photo-drafts.mjs";
 import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
-import { createMark, scratchMark } from "./mark.mjs";
+import { scratchMark } from "./mark.mjs";
+import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
-import { isMac, platform, shortcuts } from "./platform.mjs";
-import { coverUrl, createLibrary } from "./library.mjs";
+import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
+import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
+import { createLibrary } from "./library.mjs";
+import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
+import { createFace } from "./face.mjs";
+import { createRecordPicks } from "./record-picks.mjs";
 import { createTaste } from "./taste.mjs";
 import { createTasteList } from "./taste-list.mjs";
+import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
 import { icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
+import { wearTheme } from "./theme.mjs";
+import { moveComposerLip } from "./music-motion.mjs";
 import "./style.css";
+
+wearTheme(window.moondogApp?.appearanceNow ?? null);
 
 const $ = (selector) => document.querySelector(`[data-${selector}]`);
 document.documentElement.dataset.platform = platform;
@@ -33,11 +44,16 @@ const tr = () => t;
 const state = { sessions: [], folders: [], running: [], current: null, turns: [], model: null, spotify: null, spotifyAccount: null,
   playbackService: "spotify", locale, locales: [], player: null, streaming: null, ready: false, waiting: null, update: { phase: "idle" }, firstRun: null,
   onAir: null,
+  // The messages sent while this conversation answers, waiting their turn: [{ id, text, images: [name] }].
+  queued: [],
   // The listener's library, and the playlist open in the room in the conversation's place ({ id, playlist }, or none).
   library: { folders: [], playlists: [] }, shelf: null,
+  // The room's face: the conversation or the listener's library (face.mjs), kept for the next launch; and the library
+  // read by albums, artists and made tracks for that face.
+  face: "conversation", collection: null,
   // The listener's taste: the core's latest page of it, for the taste view and the page, and the page open in the
   // room in the conversation's place ({} while open, or none).
-  tasteData: null, taste: null };
+  tasteData: null, tasteBuild: null, taste: null };
 const store = {
   get: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* A private window keeps the default. */ } },
@@ -56,8 +72,14 @@ let port = null;
 const outbox = [];
 const send = (message) => (port ? port.postMessage(message) : outbox.push(message));
 const previews = createPreviews({ send, onChange: () => renderInspector() });
+let savedSessionRows = [];
+const photos = createPhotoDrafts({ watch: (session, kept) => send({ type: "photo-draft", session, kept }), changed: active => {
+  if (active) { renderAttachments(); renderComposer(); }
+  renderSessions();
+} });
 // The composer's send button and the player's play button are record buttons (disc.mjs), as the playlist's play button is.
-const sendDisc = discButton($("send"), { size: 25, glyph: "send" });
+// Two grooves round a full label, as the player's record button has, at the size of the field's other marks.
+const sendDisc = discButton($("send"), { size: 30, glyph: "send", label: 0.3 });
 const playerDisc = discButton($("toggle"), { size: 46, glyph: "pause", fill: true });
 const settings = createSettings({ state, send, t: tr,
   appleMusic: { status: () => previews.fullStatus(), check: (command) => previews.check(command) }, onHide: () => firstRun.update() });
@@ -65,13 +87,39 @@ const settings = createSettings({ state, send, t: tr,
 const firstRun = createFirstRun({ settings, send, read: () => ({ run: state.firstRun, modelReady: state.model?.state === "configured" }) });
 const sidebar = createSidebar({ root: $("sessions"), state, send, t: tr, open: (id) => openSession(id), store, menuPoint: (event) => menuPoint(event) });
 const library = createLibrary({ root: $("library"), state, send, t: tr, open: (id) => openPlaylist(id), store, menuPoint: (event) => menuPoint(event),
-  onBusy: (value) => views.setBusy("library", value),
+  onBusy: (value) => { views.setBusy("library", value); face.setBusy(value); },
   onExport: (playlist) => exportPlaylist(playlist) });
-const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(),
+const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
   onExport: (playlist) => exportPlaylist(playlist) });
-const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste() });
+const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
+  onLocationChange: () => renderPlaceholder(),
+  notice,
+  onPick(scope, albumCandidates, again) {
+    if (!state.ready || state.streaming || state.turns.some(turn => turn.pending)) return;
+    if (state.model?.state !== "configured") { settings.show("model"); return; }
+    const words = t(again ? "albumAgain" : "albumDraw");
+    // The answer is what the conversation shows when the listener goes back to it.
+    rest();
+    submitText(libraryDraftText(words, scope), [], scope.ref, { albumCandidates, previousAlbums: again ? state.pointed.records : undefined });
+  },
+  onSelection(before, after) {
+    // Only an explicit change to this draft's selection should retarget words already typed.
+    if (draftPlace?.ref === before.ref && input.value) {
+      if (hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).replace(/^\n/u, "");
+      draftPlace = after;
+      visibleDraftHeader = false;
+      saveDraft();
+      renderComposer();
+    }
+    renderPlaceholder();
+  },
+  onRelease: () => dismissRecords(),
+  onReadLink: (link, folderId) => library.readLink(link, folderId),
+  onExport: (playlist) => exportPlaylist(playlist) });
+const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(),
+  onChooseModel: () => settings.show("model") });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
-const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: (text) => askFromTaste(text),
+const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: askFromTaste,
   onSelect: (name) => { if (name && !state.taste) openTaste({ fromView: true }); taste.pin(name); } });
 const tips = tooltips();
 // Native menus open as macOS opens them. A control's own menu, by a click, Enter or Space, drops below the
@@ -117,13 +165,14 @@ function applyLanguage(next) {
   document.documentElement.lang = languageTag(locale);
   renderPlaceholder();
   name($("library-add"), t("libraryAdd"), "@");
-  name($("toggle-sidebar"), t("conversations"), shortcuts.sidebar);
+  name($("toggle-sidebar"), t("sidebarName"), shortcuts.sidebar);
   name($("toggle-inspector"), t("player"), shortcuts.player);
   name($("new"), t("newConversation"), shortcuts.new);
   renderSidebarMode();
+  renderFlip();
   name($("keep"), t("saveToSaved"));
   // These self-explanatory controls keep accessible names without floating labels over the record.
-  for (const [node, key] of [[recordButton, "foldRecord"], [barRecord, "showRecord"], [$("expand"), "immerse"], [$("pin"), "keepOnTop"], [$("immersive"), "restore"]]) {
+  for (const [node, key] of [[recordButton, "foldRecord"], [$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [$("pin"), "keepOnTop"], [$("immersive"), "restore"]]) {
     node.setAttribute("aria-label", t(key));
   }
   name($("settings-button"), t("settings"), shortcuts.settings);
@@ -152,6 +201,7 @@ function applyLanguage(next) {
 
 // Conversations
 function renderSessions() {
+  state.sessions = photos.rows(savedSessionRows);
   sidebar.render();
   renderTitle();
 }
@@ -162,19 +212,26 @@ function renderTitle() {
   const title = (session?.title || first || "").replace(/\s+/gu, " ").trim();
   $("title").textContent = shown("sidebar") ? "" : title;
   document.title = title ? `${title.slice(0, 60)} - Moondog` : "Moondog";
-  // The folded record sits before the title, so it moves when the title does.
+  // The title stops short of the switch in the middle of the bar.
   placeSoon();
 }
 // The sidebar's views, conversations and the library, as tabs or split (views.mjs). The bar's own switch only shows
 // and hides the sidebar; which view shows is the sidebar's business, so the two never fight.
 const views = createSidebarViews({ root: $("sidebar"), store, t: tr, menu: (items, event, anchor) => menu(items, event, anchor), onShow: (view) => {
-  // Back to the conversations as the one tab is back to the conversation, so a playlist open in the room closes.
-  if (view === "conversations" && views?.layout.mode === "tabs" && state.shelf) closePlaylist();
   if (views?.showing("library")) library.render();
   // The taste view asks the core for the profile; as the one tab, it brings the taste page into the room, and
   // turning to another tab takes the page away, as the conversations take a playlist away.
   if (view === "taste") { send({ type: "taste" }); tasteList.render(); if (views?.layout.mode === "tabs") openTaste({ fromView: true }); }
-  else if (views?.layout.mode === "tabs" && state.taste) closeTaste();
+  else if (views?.layout.mode === "tabs" && state.taste) {
+    if (tasteSidebar) {
+      tasteSidebar = false;
+      panels.sidebar = true;
+      forced.sidebar = innerWidth < roomFor.sidebar;
+      makeRoom("sidebar");
+      slidePanels();
+    }
+    closeTaste();
+  }
 },
 // Each view's +: a folder for the conversations, and the library's menu (playlist, folder, import).
 onAdd: (view, event) => {
@@ -190,81 +247,233 @@ function renderSidebarMode() {
   views.render();
   if (views.showing("library")) library.render();
   if (views.showing("taste")) tasteList.render();
+  renderFlip();
 }
-// ⌥⌘L and the palette: the library's view, with the sidebar shown if it was folded away.
-function toggleLibrary() {
-  if (!shown("sidebar")) togglePanel("sidebar");
-  views.toggleLibrary();
-  (views.showing("library") && views.layout.active === "library" ? $("library") : $("sessions"))
-    .querySelector("[aria-current='true'] button, .row button")?.focus({ preventScroll: true });
-}
-// A playlist opens in the room in the conversation's place, and the conversation comes back when it closes.
-function openPlaylist(id) {
-  if (state.shelf?.id === id) { shelf.focus(); return; }
+// ⌥⌘L, the palette and the bar's switch: the room turns between the conversation and the library. The sidebar's
+// own tabs switch only the sidebar.
+const toggleLibrary = () => flip(state.face === "library" ? "conversation" : "library");
+const conversationShown = () => state.face !== "library" && !state.taste;
+const libraryFace = () => state.libraryReady === true;
+function flip(to, { focus = true } = {}) {
+  if (to === "library" && !libraryFace()) return;
+  if (to === "conversation") clearLibraryReply();
   if (state.taste) closeTaste({ quiet: true });
-  state.shelf = { id, playlist: null };
-  shelf.reset();
-  send({ type: "library-open", id });
+  if (state.face === to) { renderShelf(); if (focus) focusFace(); return; }
+  // The room changes face at once; a turn in between read as stiff (owner, 2026-12-03).
+  state.face = to;
+  store.set("moondog.room.face", to);
   renderShelf();
+  if (focus) focusFace();
 }
-function closePlaylist() {
+function focusFace() {
+  if (state.face !== "library") { input.focus({ preventScroll: true }); return; }
+  if (state.shelf) shelf.focus(); else face.focus();
+}
+function renderFlip() {
+  const node = $("flip");
+  const host = node.querySelector("[data-flip-host]");
+  if (!host.firstChild) host.innerHTML = logoSvg({ small: true, id: "flip-host-logo" });
+  node.hidden = !libraryFace();
+  for (const button of node.querySelectorAll("[data-face-button]")) {
+    const mine = button.dataset.faceButton === state.face && !state.taste;
+    button.setAttribute("aria-pressed", String(mine));
+    button.setAttribute("aria-selected", String(mine));
+    const unfolds = button.dataset.faceButton === "conversation" && mine && foldedByHand && talking();
+    name(button, button.dataset.faceButton === "library" ? t("library") : unfolds ? t("showRecord") : t("faceConversation"), unfolds ? shortcuts.record : shortcuts.library);
+  }
+  placeTitle();
+}
+$("flip").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-face-button]");
+  if (!button) return;
+  // Already on the conversation, its half brings back a folded record.
+  if (button.dataset.faceButton === "conversation" && state.face === "conversation" && !state.taste && foldedByHand) { foldRecord(false); renderFlip(); return; }
+  void flip(button.dataset.faceButton);
+});
+// A playlist, album or artist opens on the library face, which turns round first when the conversation shows.
+function openPlaylist(id) {
+  if (state.shelf?.id === id && state.face === "library" && !state.taste) { shelf.focus(); return; }
+  endLibraryReply();
+  if (state.taste) closeTaste({ quiet: true });
+  if (state.shelf?.id !== id) {
+    state.shelf = { id, playlist: null };
+    shelf.reset();
+    send({ type: "library-open", id });
+  }
+  if (state.face !== "library") void flip("library");
+  else { renderShelf(); shelf.focus(); }
+}
+// Closing a playlist goes back up to the library's top level, still on the library face.
+function closePlaylist({ focus = true } = {}) {
   if (!state.shelf) return;
   state.shelf = null;
+  if (focus) endLibraryReply();
   send({ type: "library-open", id: null });
   renderShelf();
-  input.focus();
+  if (focus) focusFace();
 }
-// The name a message from the open playlist goes by, as the sidebar shows it.
-function shelfName() {
-  if (!state.shelf) return null;
-  const open = state.shelf.playlist ?? state.library.playlists.find((each) => each.id === state.shelf.id);
-  return open ? (open.saved ? t("saved") : open.name) : null;
+// Capture the location when the listener sends. The name is visible in the message, the id remains
+// exact if two items share a name or the listener browses elsewhere while this message waits.
+function libraryLocation() {
+  if (state.face !== "library" || state.taste) return null;
+  if (!state.shelf) return face.location;
+  const { id, playlist } = state.shelf;
+  if (id === "made") return { ref: id, label: t("madeByMoondog") };
+  if (id.startsWith("search:")) return { ref: id, label: `“${id.slice(7)}”` };
+  const open = playlist ?? state.library.playlists.find((each) => each.id === id)
+    ?? state.collection?.albums?.find((each) => each.id === id) ?? state.collection?.artists?.find((each) => each.id === id);
+  if (!open) return null;
+  const label = open.saved ? t("saved") : [open.name, open.artist].filter(Boolean).join(" · ");
+  return { ref: id, label };
+}
+function openLibraryRef(ref) {
+  if (ref.startsWith("albums:")) {
+    dismissRecords();
+    closePlaylist({ focus: false });
+    void flip("library", { focus: false });
+    face.showLocation(ref);
+    return;
+  }
+  if (ref !== "library" && !ref.startsWith("folder:") && !ref.startsWith("search:")) return openPlaylist(ref);
+  dismissRecords();
+  closePlaylist({ focus: false });
+  void flip("library", { focus: false });
+  face.showLocation(ref);
+  face.focus();
 }
 function renderPlaceholder() {
-  const about = shelfName();
-  input.placeholder = about ? t("askAbout", { name: about }) : t("placeholder");
+  const where = libraryLocation();
+  // A draft taken away from its original sleeve keeps that sleeve visibly named. Removing
+  // the header releases it, including when another playlist has exactly the same name.
+  if (draftPlace && input.value && where?.ref !== draftPlace.ref && !hasLibraryDraftHeader(input.value, draftPlace)) {
+    input.setRangeText(`@${draftPlace.label}\n`, 0, 0, "preserve");
+    visibleDraftHeader = true;
+  }
+  const place = draftPlace === undefined ? where : draftPlace;
+  input.placeholder = place ? (place.ref === "library" ? t("askRecords") : t("askAbout", { name: place.label })) : t("placeholder");
 }
 function renderShelf() {
-  room.classList.toggle("shelving", Boolean(state.shelf || state.taste));
-  renderPlaceholder();
+  room.classList.toggle("shelving", !conversationShown());
   shelf.render();
+  face.render();
+  renderPlaceholder();
   taste.render();
   library.render();
-  if (!state.shelf && !state.taste) { renderConversation({ redraw: true }); placeSoon(); }
+  renderFlip();
+  // The words were only hidden, so the reading place and a message being edited stay. What arrived meanwhile stands still.
+  if (conversationShown()) { for (const { node } of nodes) node.classList.remove("arrive"); renderConversation(); placeSoon(); }
 }
 // The taste page opens in the room as a playlist does, and asks the core for the profile each time it opens.
 // Opened from anywhere but its own view, it turns the sidebar to the taste view first, so the two show together.
 function openTaste({ fromView = false } = {}) {
-  if (!fromView && state.libraryReady === true && !views.showing("taste")) { views.show("taste"); if (state.taste) return; }
-  if (state.shelf) { state.shelf = null; send({ type: "library-open", id: null }); }
+  clearLibraryReply();
+  if (!fromView && !state.taste && !shown("sidebar")) {
+    tasteSidebar = true;
+    slidePanels();
+    renderInspector();
+  }
+  if (!fromView && state.libraryReady === true && !views.showing("taste")) {
+    views.show("taste", { temporary: true });
+    if (state.taste) { tasteList.focusSearch(); return; }
+  }
   if (!state.taste) { state.taste = {}; taste.reset(); }
   send({ type: "taste" });
   renderShelf();
+  if (!fromView) tasteList.focusSearch();
 }
 function closeTaste({ quiet = false } = {}) {
   if (!state.taste) return;
   state.taste = null;
+  views.restoreTemporary();
+  if (tasteSidebar) {
+    tasteSidebar = false;
+    slidePanels();
+    renderInspector();
+  }
   if (quiet) return;
   renderShelf();
   input.focus();
 }
 const toggleTaste = () => (state.taste ? closeTaste() : openTaste());
-// Find more like this: the request waits in the composer with the track named, for the listener to edit and send.
-function askFromTaste(text) {
+let composerSession = null, savedDraft = "", draftSeed = null;
+let draftPlace, visibleDraftHeader = false, savedLibraryRef = null;
+// The core takes no message or draft over this many characters. Longer words stay here, by conversation, until they
+// are shortened or cleared; the core keeps their beginning, so the conversation stays in the list. Once the core has
+// another draft than that beginning, it was saved later in the terminal, and it wins.
+const MESSAGE_LIMIT = 8_000;
+const longDrafts = new Map();
+const tooLong = (text) => {
+  if (text.length <= MESSAGE_LIMIT) return false;
+  notice(t("noticeTooLong", { count: MESSAGE_LIMIT.toLocaleString(languageTag(locale)) }));
+  return true;
+};
+function restoreDraftPlace(pending) {
+  draftPlace = pending?.libraryLocation ?? (pending?.draft ? null : undefined);
+  visibleDraftHeader = Boolean(draftPlace);
+  savedLibraryRef = draftPlace?.ref ?? null;
+}
+function showDraft(pending) {
+  savedDraft = pending?.draft ?? "";
+  draftSeed = pending?.profileSeed ?? null;
+  restoreDraftPlace(pending);
+  input.value = savedDraft;
+  renderPlaceholder();
+  renderComposer();
+}
+// The last save wins. Each save from this window carries a number, and the core sends back the
+// number it last had; a draft saved elsewhere before the core had this window's latest words is
+// older than them, and those words are already on their way over it.
+let draftEdit = 0;
+function receiveDraft({ session, pending, edit }) {
+  if (session !== composerSession || edit < draftEdit) return;
+  if ((pending?.draft ?? "") === savedDraft && (pending?.libraryLocation?.ref ?? null) === savedLibraryRef) return;
+  longDrafts.delete(session);
+  showDraft(pending);
+}
+function saveDraft(picked = null) {
+  if (!state.ready || !composerSession || composerSession !== state.current) return;
+  if (picked && draftPlace && hasLibraryDraftHeader(input.value, draftPlace)) input.value = input.value.slice(draftPlace.label.length + 1).trimStart();
+  if (!input.value) draftPlace = undefined;
+  else if (picked || (visibleDraftHeader && draftPlace && !hasLibraryDraftHeader(input.value, draftPlace))) draftPlace = null;
+  else if (draftPlace === undefined) draftPlace = !input.value.startsWith("/") && !draftSeed
+    ? libraryDraftLocation(returnedLocation && hasLibraryDraftHeader(input.value, returnedLocation) ? returnedLocation : libraryLocation()) : null;
+  visibleDraftHeader = Boolean(draftPlace && hasLibraryDraftHeader(input.value, draftPlace));
+  const words = draftPlace ? libraryDraftText(input.value, draftPlace) : input.value;
+  // A cut never leaves half of a character.
+  const text = words.length > MESSAGE_LIMIT ? words.slice(0, MESSAGE_LIMIT).replace(/[\uD800-\uDBFF]$/, "") : words;
+  if (text !== words) longDrafts.set(composerSession, { words: input.value, saved: text, place: draftPlace, header: visibleDraftHeader });
+  else longDrafts.delete(composerSession);
+  if (!picked && text === savedDraft && (draftPlace?.ref ?? null) === savedLibraryRef) return;
+  draftSeed = profileSeedForDraft(text, picked ?? draftSeed);
+  send({ type: "draft", session: composerSession, text, edit: ++draftEdit,
+    ...(draftPlace ? { libraryLocation: draftPlace } : {}), ...(draftSeed ? { profileSeed: draftSeed } : {}) });
+  savedDraft = text;
+  savedLibraryRef = draftPlace?.ref ?? null;
+}
+// Only a track picked in Taste supplies a target. Its two visible lines can still be edited.
+function askFromTaste(defaultRequest, target) {
+  const draft = input.value;
+  const text = draftWithProfileTrack(draft, draftSeed, target, defaultRequest);
+  if (!text) return;
+  const caret = input.selectionStart;
   closeTaste();
+  if (state.face !== "conversation") void flip("conversation", { focus: false });
+  returnedLocation = null;
   input.value = text;
+  saveDraft(target);
   renderComposer();
   input.focus();
-  input.setSelectionRange(0, text.indexOf("\n") < 0 ? text.length : text.indexOf("\n"));
+  if (draft) input.setSelectionRange(caret, caret);
+  else input.setSelectionRange(0, defaultRequest.length);
 }
 // Another conversation can open while this one is still answering; it keeps going in the core.
 function openSession(id) {
-  // Opening a conversation, or a new one, puts the conversation back in the room.
-  if (state.shelf) closePlaylist();
-  if (state.taste) closeTaste();
+  // Opening a conversation, or a new one, turns the room to the conversation; the library keeps its place.
+  if (state.taste) closeTaste({ quiet: true });
+  if (state.face !== "conversation") void flip("conversation", { focus: false });
   if (id && id === state.current) return;
   // An empty new conversation is already the new conversation.
-  if (!id && !state.turns.length && !state.streaming) { input.focus(); return; }
+  if (!id && !state.turns.length && !state.streaming && !input.value && !photos.busy) { input.focus(); return; }
   send(id ? { type: "open", id } : { type: "new" });
 }
 
@@ -278,14 +487,16 @@ function notice(text) {
   if (text) noticeTimer = setTimeout(() => { node.hidden = true; }, 5000);
 }
 const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModelUnknown", waiting_for_import: "noticeWaitingForImport", message_busy: "noticeMessageBusy",
+  message_session_changed: "noticeSendRoomChanged",
   delete_running: "noticeDeleteRunning", delete_open_elsewhere: "noticeDeleteElsewhere", delete_failed: "noticeDeleteFailed", transfer_failed: "noticeTransferFailed",
   rewind_busy: "waitForReply", rewind_failed: "noticeFailed",
   library_nothing_playing: "noticeNothingToSave", library_too_deep: "noticeTooDeep", library_folder_cycle: "noticeFailed", library_full: "noticePlaylistFull",
-  library_playlist_not_found: "noticePlaylistGone", made_track_audio_not_kept: "receiptOnly", made_track_not_found: "receiptOnly",
+  library_playlist_not_found: "noticePlaylistGone", library_recording_gone: "libraryQueueNotFound", made_track_audio_not_kept: "receiptOnly", made_track_not_found: "receiptOnly",
   spotify_not_ready: "noticeSpotifyNotReady", library_no_player: "noticePlaybackFailed", library_not_ready: "noticeFailed",
   playlist_link_missing: "noticePlaylistLink", playlist_link_unsupported: "noticePlaylistLink", playlist_unavailable: "noticePlaylistUnavailable",
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
-  playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink" };
+  playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
+  playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -309,8 +520,8 @@ const KINDS = [
   [/^moondog_netease_now_playing$/u, "status"],
   [/^moondog_listening_now$/u, "status"],
   [/^moondog_collection_play$/u, "play"],
-  [/^moondog_collection_(?:save|edit)$/u, "keep"],
-  [/^moondog_collection_list$/u, "shelf"],
+  [/^moondog_collection_(?:save|edit|import|export)$/u, "keep"],
+  [/^moondog_(?:collection_list|show_records|design_room)$/u, "shelf"],
   [/^moondog_music_app_control$/u, (args) => ({ pause: "pause", next: "skip", previous: "skip" })[args?.action] ?? "play"],
   [/^moondog_(?:memory_|taste_choice$)/u, "memory"],
   [/^moondog_music_/u, "search"],
@@ -348,6 +559,66 @@ function playedLine(turn) {
   line.append(make("strong", "", target.title));
   if (target.artist_credit) line.append(make("span", "", target.artist_credit));
   return line;
+}
+
+// Only a reply requested on this face can turn the room. Leaving it hands that choice back
+// to the listener, including for requests still waiting in the conversation's queue.
+const libraryRequests = new Set();
+let libraryTurn = null;
+const replyLine = $("library-reply");
+replyLine.before(face.tray);
+const renderRecordPicks = createRecordPicks({ state, send, t: tr, menu, open: openPlaylist,
+  show: (ids) => showRecords(ids, { focus: true }) });
+function releaseRecords() {
+  if (!state.pointed) return;
+  state.pointed = null;
+  face.release();
+}
+function dismissRecords() {
+  if (libraryTurn && libraryTurn === state.pointed?.turn) endLibraryReply();
+  releaseRecords();
+}
+function showRecords(records, { focus = false, turn = null } = {}) {
+  if (!records.length) { releaseRecords(); return; }
+  state.pointed = { records, ids: new Set(records), turn };
+  if (state.shelf) closePlaylist({ focus: false });
+  flip("library", { focus: false });
+  if (focus) face.focus();
+}
+function clearLibraryReply() {
+  libraryRequests.clear();
+  endLibraryReply();
+}
+function endLibraryReply() {
+  libraryTurn = null;
+  replyLine.hidden = true;
+}
+function watchingLibraryReply(turn) {
+  if (libraryTurn !== turn.id || state.taste) return false;
+  const here = libraryLocation()?.ref;
+  return here && (turn.from === here || ((here === "library" || face.showingPicks) && state.pointed?.turn === turn.id));
+}
+replyLine.addEventListener("click", () => void flip("conversation"));
+const actionSteps = new Set(["play", "pause", "skip", "queue", "keep", "make", "previews", "move"]);
+function renderLibraryReply() {
+  if (!libraryTurn || state.face !== "library" || state.taste) return;
+  const index = state.turns.findIndex((each) => each.id === libraryTurn);
+  const turn = state.turns[index];
+  if (!turn || !watchingLibraryReply(turn)) { endLibraryReply(); return; }
+  const answer = nodes[index]?.node.parts?.text;
+  const reply = face.browsing && answer?.children.length > 1
+    ? Array.from(answer.children, (block) => block.textContent.trim()).join("\n") : answer?.textContent.trim();
+  const words = reply || stepOf(turn) || playedTarget(turn)?.title || "";
+  if (replyLine.textContent !== words) replyLine.textContent = words;
+  replyLine.hidden = !words;
+  name(replyLine, t("faceConversation"));
+  const acted = turn.records?.length || playedTarget(turn) || turn.activity?.some((call) => call.state === "done" && actionSteps.has(kindOf(call.tool, call.args)));
+  // A paragraph can sit above the field. An explanation, list, table or answer too wide for
+  // this window needs the conversation. Use the actual reply and the space the listener has.
+  const needsRoom = turn.text && (answer?.children.length > 1 || answer?.querySelector("ul, ol, table, pre, blockquote, h1, h2, h3, a")
+    || replyLine.scrollWidth > replyLine.clientWidth + 1);
+  if (face.browsing && words) return;
+  if (needsRoom || (!turn.streaming && (!acted || turn.failed || !words))) void flip("conversation", { focus: false });
 }
 
 // Streaming words redraw block by block: finished paragraphs stay as they are, only the growing one is redrawn.
@@ -411,9 +682,14 @@ function drawReply(node, turn, index) {
     patchText(parts.text, parts.memo, turn.text ?? "");
     parts.words = turn.text;
   }
+  if (turn.records?.length && !parts.records) {
+    parts.records = make("div", "record-picks");
+    parts.text.after(parts.records);
+  }
+  if (parts.records) renderRecordPicks(parts.records, turn.records);
   messageTools(node, turn);
-  // A reply that failed or stopped offers the one thing to do next.
-  const action = turn.offline ? "model" : turn.failed && !turn.local && index === state.turns.length - 1 && previousUser(index) ? "retry" : null;
+  // A reply that failed or stopped offers the one thing to do next, unless trying again could do something twice.
+  const action = turn.offline ? "model" : turn.failed && !turn.ran && !turn.local && index === state.turns.length - 1 && previousUser(index) ? "retry" : null;
   if (parts.action !== action) {
     parts.actions?.remove();
     parts.actions = null;
@@ -428,23 +704,32 @@ function drawReply(node, turn, index) {
     parts.action = action;
   }
 }
-// Under each message, shown while the pointer is on it: Copy; on your own saved messages Edit, which
+function copyButton(label, words) {
+  const copy = make("button", "tool");
+  copy.type = "button";
+  copy.append(icon("copy"));
+  name(copy, t(label));
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(words()); } catch { return notice(t("noticeFailed")); }
+    setIcon(copy, "check");
+    name(copy, t("copied"));
+    clearTimeout(copy.timer);
+    copy.timer = setTimeout(() => {
+      copy.timer = null;
+      setIcon(copy, "copy");
+      name(copy, t(label));
+    }, 1400);
+  });
+  return copy;
+}
+// Beside each message, shown while the pointer is on it: Copy; on your own saved messages Edit, which
 // changes the message in place; and on a saved reply Branch, which goes on from it in a new conversation.
 function messageTools(node, turn) {
   let tools = node.tools;
   if (!tools) {
     tools = node.tools = make("div", "message-tools");
-    const copy = make("button", "tool");
-    copy.type = "button";
+    const copy = copyButton("copy", () => node.turn?.text ?? "");
     copy.dataset.tipAt = "below";
-    copy.append(icon("copy"));
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(node.turn?.text ?? ""); } catch { return notice(t("noticeFailed")); }
-      setIcon(copy, "check");
-      name(copy, t("copied"));
-      clearTimeout(copy.timer);
-      copy.timer = setTimeout(() => { setIcon(copy, "copy"); name(copy, t("copy")); }, 1400);
-    });
     tools.copy = copy;
     tools.append(copy);
     if (turn.role === "user") {
@@ -456,6 +741,15 @@ function messageTools(node, turn) {
       tools.change = change;
       tools.append(change);
     } else {
+      // A reply can end inside the fade above the composer. Use the gap above that reply
+      // when its actions would be clipped, without moving the words or pulling the scroll.
+      const placeTools = () => {
+        const box = node.getBoundingClientRect();
+        const bottom = scroller.getBoundingClientRect().bottom;
+        tools.classList.toggle("above", box.bottom <= bottom && box.bottom + tools.offsetHeight > bottom - 22);
+      };
+      node.addEventListener("pointerenter", placeTools);
+      tools.addEventListener("focusin", placeTools);
       const branch = make("button", "tool");
       branch.type = "button";
       branch.dataset.tipAt = "below";
@@ -517,17 +811,18 @@ function editMessage(node) {
   };
   const commit = () => {
     const text = field.value.trim();
-    if (!text) return;
+    if (!text || tooLong(text)) return;
     if (state.streaming) return notice(t("waitForReply"));
     if (state.model?.state !== "configured") return notice(t("offline"));
     const index = state.turns.indexOf(turn);
     close();
     if (index < 0) return;
     // The new words show at once in the old one's place; the core's start of the turn adopts them.
-    state.turns.splice(index, state.turns.length - index, { role: "user", text, pending: true });
+    const libraryRef = headerOf(text) === headerOf(turn.text) ? turn.libraryRef : null;
+    state.turns.splice(index, state.turns.length - index, { role: "user", text, pending: true, libraryRef });
     rest();
     renderConversation();
-    send({ type: "edit", entry: turn.entry, text });
+    send({ type: "edit", entry: turn.entry, text, libraryRef });
     input.focus();
   };
   cancel.addEventListener("click", () => { close(); input.focus(); });
@@ -542,10 +837,11 @@ const previousUser = (index) => state.turns.slice(0, index).findLast((entry) => 
 function retry(index) {
   const text = previousUser(index);
   if (!text || state.streaming) return;
-  state.turns.splice(index - 1, 2);
+  const [asked] = state.turns.splice(index - 1, 2);
   rest();
   renderConversation();
-  submitText(text);
+  // The same request again: its pictures, and the albums a pick was offered, which also keep it from starting music.
+  submitText(text, asked?.images ?? [], asked?.libraryRef, { albumCandidates: asked?.albumCandidates ?? null, previousAlbums: asked?.previousAlbums });
 }
 
 const scroller = $("scroll");
@@ -567,12 +863,60 @@ let lastTop = 0;
 const gap = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 const end = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 const selecting = () => { const selection = getSelection(); return selection && !selection.isCollapsed && column.contains(selection.anchorNode); };
+// One temporary reading mark. The copy button lives in the margin, never in the text flow.
+// A click only marks the paragraph. Only the button writes to the clipboard.
+const paragraph = ".reply:not(.streaming) .text > p";
+const paragraphCopy = () => column.querySelector(".paragraph-copy");
+function markParagraph(line) {
+  paragraphCopy()?.remove();
+  if (!line) return;
+  const copy = copyButton("copyParagraph", () => line.innerText);
+  copy.classList.add("paragraph-copy");
+  copy.dataset.tipAt = "left";
+  line.append(copy);
+  return copy;
+}
+room.addEventListener("click", (event) => {
+  if (event.button || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+      event.target.closest("a, button, code, input, textarea, [role=button]")) return;
+  const line = event.target.closest(paragraph);
+  markParagraph(event.detail > 1 || selecting() || paragraphCopy()?.parentElement === line ? null : line);
+});
+// From a reply's Copy button, Up reaches the last paragraph. No extra tab stop per paragraph.
+column.addEventListener("keydown", (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const reply = event.target.closest(".reply:not(.streaming)");
+  if (!reply) return;
+  const copy = reply.tools?.copy;
+  const onLine = event.target.matches(".paragraph-copy");
+  if (event.target !== copy && !onLine) return;
+  if (event.key === "Escape" && onLine && !state.streaming) {
+    event.preventDefault();
+    markParagraph(null);
+    copy.focus({ preventScroll: true });
+    return;
+  }
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const lines = [...reply.querySelectorAll(".text > p")];
+  const at = onLine ? lines.indexOf(event.target.parentElement) : lines.length;
+  const next = at + (event.key === "ArrowUp" ? -1 : 1);
+  if (next < 0 || next > lines.length) return;
+  event.preventDefault();
+  (markParagraph(lines[next]) ?? copy).focus();
+});
 const HOLD_GAP = 14;
+// An import starts a local exchange with its receipt, followed by the listening profile.
+function exchangeStart() {
+  return nodes.findLast((entry, index) => {
+    const turn = state.turns[index];
+    return turn?.role === "user" || turn?.source === "import";
+  })?.node;
+}
 // Home, measured from layout rather than the screen, so a message still easing in counts where it settles.
 function home() {
-  const asked = nodes.findLast((entry, index) => state.turns[index]?.role === "user")?.node;
-  if (!asked?.isConnected) return end();
-  return Math.min(end(), Math.max(0, asked.offsetTop - homeVeil() - HOLD_GAP));
+  const start = exchangeStart();
+  if (!start?.isConnected) return end();
+  return Math.min(end(), Math.max(0, start.offsetTop - homeVeil() - HOLD_GAP));
 }
 const anchorTop = () => (anchor === "end" ? end() : home());
 function anchorTo(place) {
@@ -614,11 +958,9 @@ function keep() {
 const stage = $("stage");
 const recordFrame = $("record-frame");
 const recordButton = $("record-button");
-const barRecord = $("bar-record");
 const expand = $("expand");
+const miniPlayer = $("mini-player");
 const lead = $("lead");
-const mark = createMark();
-barRecord.append(mark.node);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const BAR = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar")) || 44;
 const RECORD_GAP = 4;
@@ -636,7 +978,7 @@ const shrinkAt = (distance, size = recordSize()) => {
 // A fold by hand, or opening again, takes this long, quick at first and settling at the end.
 const FOLD_MS = 300;
 let foldedByHand = store.get("moondog.record") === "folded";
-// The record as drawn: shrink, 0 full size to 1 half size above the words; dock, 0 above the words to 1 in the title bar.
+// The record as drawn: shrink, 0 full size to 1 half size above the words; dock, 0 above the words to 1 folded away in the title bar.
 let fold = { shrink: 0, dock: 0 };
 let tween = null;
 let placing = 0;
@@ -656,41 +998,54 @@ function refold() {
   placeSoon();
 }
 const placeSoon = () => { if (!placing) placing = requestAnimationFrame(placeRecord); };
-// The middle of the bar holds the folded record alone, centered on the conversation. The open
-// conversation's name follows the new-conversation button and shortens before it reaches the record
-// or the controls at the end. Where the middle has no room, the record folds away instead of into the bar.
+// The open conversation's name follows the new-conversation button and shortens before it reaches the
+// switch in the middle of the bar or the controls at the end.
 let titled = "";
 function placeTitle() {
-  const host = barRecord.parentElement.getBoundingClientRect();
+  const host = $("flip").parentElement.getBoundingClientRect();
   const name = $("title");
   const start = $("new").getBoundingClientRect().right;
   const first = [...$("mini").parentElement.children].find((node) => !node.hidden);
-  const end = (first ? first.getBoundingClientRect().left : host.right) - 12;
   const middle = host.left + host.width / 2;
-  const half = barRecord.offsetWidth / 2 || 14;
-  const cramped = middle - half < start + 12 || middle + half > end;
-  const stop = $("window").classList.contains("talking") && !cramped ? middle - half - 16 : end;
+  // The song title can give up some text to keep the switch within reach. Measure from the
+  // song button's right edge, which stays put as its label grows or shrinks.
+  const switcher = $("flip");
+  const across = switcher.hidden ? 0 : switcher.offsetWidth / 2;
+  if (first === $("mini")) {
+    const song = $("mini-open");
+    const space = Math.max(34, Math.floor(song.getBoundingClientRect().right - middle - across - 12));
+    song.style.setProperty("--mini-song-space", across ? `${space}px` : "260px");
+    song.classList.toggle("cover-only", Boolean(across) && space < 70);
+    const label = $("mini-song");
+    if (label.scrollWidth > label.clientWidth) song.dataset.tip = label.textContent;
+    else delete song.dataset.tip;
+  }
+  const end = (first ? first.getBoundingClientRect().left : host.right) - 12;
+  const squeezed = Boolean(across) && (middle - across < start + 12 || middle + across > end);
+  const stop = across && !squeezed ? middle - across - 16 : end;
   const room = Math.round(stop - start - 8);
-  const key = `${room}|${cramped}`;
+  const key = `${room}|${squeezed}`;
   if (key === titled) return;
   titled = key;
   name.style.maxWidth = `${Math.max(0, room)}px`;
   name.classList.toggle("tight", room < 60);
-  barRecord.classList.toggle("cramped", cramped);
+  switcher.classList.toggle("cramped", squeezed);
 }
-// Finish the travel before the crossfade, so the two drawings occupy the same box during handoff.
-const HANDOFF = 0.94;
-// The room and the mark in the bar, read once for each placing.
+// Folded, the record rises into the middle of the bar at this size and fades out there; nothing of it stays in
+// the bar. It fades over the last stretch of the travel, so it is gone before it reaches the switch.
+const FOLDED_SIZE = 24;
+const FADE_FROM = 0.35;
+const fadeAt = (dock) => { const x = Math.min(1, Math.max(0, (dock - FADE_FROM) / (1 - FADE_FROM))); return x * x * (3 - 2 * x); };
+// The room and where the folded record goes, read once for each placing.
 function measure() {
   const box = room.getBoundingClientRect();
-  const dock = mark.node.getBoundingClientRect();
-  return { width: box.width, left: dock.left - box.left, top: dock.top - box.top, size: dock.width };
+  return { width: box.width, left: box.width / 2 - FOLDED_SIZE / 2, top: (BAR - FOLDED_SIZE) / 2, size: FOLDED_SIZE };
 }
 // Where the record is drawn at a fold, in the room's coordinates: centered under the bar, as large as
-// the scroll leaves it, and from there to the mark in the bar as it docks. Its top stays put as it shrinks.
+// the scroll leaves it, and from there up into the bar as it folds. Its top stays put as it shrinks.
 function recordBox(at, size = recordSize(), where = measure()) {
   const open = size * lerp(1, SMALLEST, at.shrink);
-  const travel = Math.min(1, at.dock / HANDOFF);
+  const travel = Math.min(1, at.dock);
   return { x: lerp(where.width / 2 - open / 2 + open * 0.035, where.left, travel), y: lerp(BAR + RECORD_GAP, where.top, travel),
     size: lerp(open, where.size, travel) };
 }
@@ -707,10 +1062,10 @@ function homeVeil(where = measure()) {
 // It changes as the conversation does, never with the scroll, so the words never move under the hand.
 function leadFor(size, dock, where) {
   const reach = (shrink) => { const box = recordBox({ shrink, dock }, size, where); return Math.max(0, box.y + box.size - BAR); };
-  const asked = nodes.findLast((entry, index) => state.turns[index]?.role === "user")?.node;
+  const start = exchangeStart();
   // Home and the end without any room above the words.
   const below = scroller.scrollHeight - leadHeight - scroller.clientHeight;
-  const after = asked?.isConnected ? asked.offsetTop - leadHeight - homeVeil(where) - HOLD_GAP : Infinity;
+  const after = start?.isConnected ? start.offsetTop - leadHeight - homeVeil(where) - HOLD_GAP : Infinity;
   const homeWith = (room) => Math.max(0, room + Math.min(after, below));
   let [low, high] = [reach(1), reach(0)];
   for (let step = 0; step < 16; step += 1) {
@@ -794,16 +1149,16 @@ function placeRecord() {
   }
   fold = at;
   // Reads first, then writes, so a frame lays out once. The record travels from its place above the
-  // words to the mark in the bar, and the last stretch hands the drawing over to the mark. Its
-  // place snaps to the screen's pixels, so its dots land on them the same way wherever it stops.
+  // words up into the bar, fading as it goes. Its place snaps to the screen's pixels, so its dots land
+  // on them the same way wherever it stops.
   const { x, y, size: drawnSize } = recordBox(at, size, where);
   const reach = leadFor(size, at.dock, where);
   const pixel = 1 / (devicePixelRatio || 1);
   const [left, top] = [Math.round(x / pixel) * pixel, Math.round(y / pixel) * pixel];
-  const handoff = Math.min(1, Math.max(0, (at.dock - HANDOFF) / (1 - HANDOFF)));
+  const fading = fadeAt(at.dock);
   const away = at.dock > 0.6;
   const bottom = y + drawnSize;
-  const key = [size, left, top, drawnSize.toFixed(2), handoff.toFixed(3)].join("|");
+  const key = [size, left, top, drawnSize.toFixed(2), fading.toFixed(3)].join("|");
   if (key !== placed) {
     placed = key;
     // A record that moves under a still pointer was not put there by it.
@@ -812,14 +1167,11 @@ function placeRecord() {
     recordFrame.style.transform = `translate(${left}px, ${top}px) scale(${(drawnSize / size).toFixed(4)})`;
     recordFrame.style.setProperty("--shown", (drawnSize / size).toFixed(4));
     record.shown(drawnSize / size);
-    recordButton.style.opacity = (1 - handoff).toFixed(3);
-    barRecord.style.opacity = handoff.toFixed(3);
+    recordButton.style.opacity = (1 - fading).toFixed(3);
+    recordFrame.style.visibility = fading > 0.999 ? "hidden" : "";
     recordButton.classList.toggle("away", away);
-    expand.tabIndex = away ? -1 : 0;
+    expand.tabIndex = miniPlayer.tabIndex = away ? -1 : 0;
     recordButton.tabIndex = away ? -1 : 0;
-    const docked = at.dock > 0.9 && !barRecord.classList.contains("cramped");
-    barRecord.classList.toggle("docked", docked);
-    barRecord.tabIndex = docked ? 0 : -1;
     // The words fade out just under the record.
     scroller.style.setProperty("--veil", `${Math.max(BAR, bottom + 10).toFixed(1)}px`);
   }
@@ -845,10 +1197,12 @@ function foldRecord(on) {
   if (!talking()) return;
   foldedByHand = on;
   store.set("moondog.record", on ? "folded" : "open");
+  renderFlip();
   refold();
   if (!on) toHome();
 }
-// The record's own button folds it; the mark in the bar opens it, or brings the view home under it.
+// The record's own button folds it; ⌥⌘R, or the switch's conversation half while the conversation shows, opens it
+// again, or brings the view home under it.
 function toggleRecord() {
   if (fold.dock < 0.5) foldRecord(true);
   else if (foldedByHand) foldRecord(false);
@@ -856,7 +1210,7 @@ function toggleRecord() {
 }
 // The tonearm plays and pauses, as on a turntable: a click lifts it off the record and the music
 // stops; another sets it down and the music plays. A pointer near it lights it in its own dots, most
-// where the pointer is, and more the closer it comes. A click anywhere else on the record folds it into the bar. Before anything is said, the
+// where the pointer is, and more the closer it comes. A click anywhere else on the record folds it away into the bar. Before anything is said, the
 // record folds nowhere, so only its arm answers a click.
 // With nothing loaded on any player, a click on the arm asks Moondog for a song, as the words
 // "Play something for right now" would, in the conversation that is open. The arm goes down at once
@@ -907,7 +1261,7 @@ function cueing(now) {
   return Boolean(cue);
 }
 recordFrame.addEventListener("click", (event) => {
-  if (event.target.closest("[data-expand]")) return;
+  if (event.target.closest("[data-expand], [data-mini-player]")) return;
   // A key on the focused record has no place to point at; it folds.
   if (event.detail && onArm(record, event)) setArm();
   else if (event.target.closest("[data-record-button]")) foldRecord(true);
@@ -968,7 +1322,6 @@ function stopHanding() {
   cancelAnimationFrame(handing);
   handing = 0;
 }
-barRecord.addEventListener("click", toggleRecord);
 
 // The record alone: the window holds only the record, drawn large in the same mosaic, over the
 // cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
@@ -983,13 +1336,26 @@ function renderPin() {
   $("pin").setAttribute("aria-pressed", String(pinned));
   setIcon($("pin"), pinned ? "pin-filled" : "pin");
 }
-function immerse(on) {
-  if (on === immersed()) return;
+// The mini player is the record alone in a small square that floats above the others, pinned.
+// Going in or out of it, the main process fades the window out, resizes it and fades it back in;
+// the page changes only once the window is out of sight, so neither view is seen squeezed.
+const MINI_FADE = 120;
+let mini = false;
+let miniSwitch = 0;
+function immerse(on, { small = false } = {}) {
+  if (on === immersed() || miniSwitch) return;
+  const resizing = on ? small : mini;
+  mini = on && small;
+  window.moondogApp?.setImmersive?.(on, small);
+  if (resizing) {
+    miniSwitch = setTimeout(() => { miniSwitch = 0; showImmersed(on); }, MINI_FADE);
+  } else showImmersed(on);
+}
+function showImmersed(on) {
   immersive.hidden = !on;
   layout.classList.toggle("immersed", on);
-  window.moondogApp?.setImmersive?.(on);
   pinChange += 1;
-  pinned = false;
+  pinned = mini;
   renderPin();
   if (on) {
     record?.turn(false);
@@ -1011,6 +1377,7 @@ function immerse(on) {
   deep?.turn(on && Boolean(nowPlaying()?.playing));
 }
 expand.addEventListener("click", () => immerse(true));
+miniPlayer.addEventListener("click", () => immerse(true, { small: true }));
 // The main process moves the window while the button is held; a press that barely moved is a click.
 // A press on the arm stays with the arm, which plays and pauses here as it does above the words,
 // and the wheel anywhere scratches the record.
@@ -1061,12 +1428,14 @@ function renderEmpty(empty) {
   if (empty) {
     recordFrame.style.removeProperty("transform");
     recordFrame.style.removeProperty("--shown");
+    // A record folded away in the last conversation stands in the new one.
+    recordFrame.style.removeProperty("visibility");
     record.shown(1);
     recordButton.style.removeProperty("opacity");
     room.style.removeProperty("--record");
     recordButton.classList.remove("away");
     recordButton.tabIndex = -1;
-    expand.tabIndex = 0;
+    expand.tabIndex = miniPlayer.tabIndex = 0;
     leadHeight = 0;
     lead.style.height = "";
     scroller.style.removeProperty("--veil");
@@ -1093,7 +1462,7 @@ function renderConversation({ redraw = false } = {}) {
   if (opened) { column.replaceChildren(); nodes = []; drawnAsks = null; chosen = null; rest(); }
   renderEmpty(!state.turns.length);
   state.turns.forEach((turn, index) => {
-    const key = turn.role === "user" ? `u|${turn.text}|${turn.images?.length ?? 0}` : `a|${turn.id ?? index}|${turn.local ? "l" : ""}`;
+    const key = turn.role === "user" ? `u|${turn.text}|${turn.libraryRef ?? ""}|${turn.images?.length ?? 0}` : `a|${turn.id ?? index}|${turn.local ? "l" : ""}`;
     let entry = nodes[index];
     if (!entry || entry.key !== key) {
       const node = turn.role === "user" ? make("div", "you") : make("div", "turn reply");
@@ -1103,7 +1472,7 @@ function renderConversation({ redraw = false } = {}) {
         for (const image of turn.images) pictures.append(imageButton(image, "you-image"));
         node.append(pictures);
       }
-      if (turn.role === "user" && turn.text) node.append(wordsOf(turn.text));
+      if (turn.role === "user" && turn.text) node.append(wordsOf(turn.text, turn.libraryRef));
       // Only what just arrived moves; a conversation opened or redrawn stays still.
       if (!opened) node.classList.add("arrive");
       if (entry) entry.node.replaceWith(node); else column.append(node);
@@ -1116,6 +1485,7 @@ function renderConversation({ redraw = false } = {}) {
   renderTurns();
   renderTitle();
   renderComposer();
+  renderLibraryReply();
 }
 const renderSoon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderConversation(); }); };
 
@@ -1197,6 +1567,11 @@ function markTurn() {
 
 // ── The composer ─────────────────────────────────────────────────────────────────────────────
 const input = $("input");
+$("form").addEventListener("pointerdown", (event) => {
+  if (event.target !== event.currentTarget || event.button !== 0) return;
+  event.preventDefault();
+  input.focus();
+});
 // The models the menu offers, as Settings keeps them, and the default among them.
 let modelList = { models: [], default: null };
 // Claude models read as their family and version; others by the name their provider gives them.
@@ -1219,10 +1594,8 @@ function syncMenu() {
 // them to a model that sees, or to the vision model chosen in Settings (Auxiliary models). Large ones
 // are scaled down here first, so a phone screenshot or a camera photo stays a reasonable request.
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const IMAGE_LIMIT = 4;
 const IMAGE_SIDE = 2048;
 const IMAGE_KEEP_BYTES = 1_500_000;
-let attachments = [];
 const dataOf = (blob) => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.addEventListener("load", () => resolve(String(reader.result).split(",")[1] ?? ""), { once: true });
@@ -1250,13 +1623,10 @@ async function readImage(file) {
 }
 async function attachImages(files) {
   const images = [...files].filter((file) => IMAGE_TYPES.has(file.type));
-  for (const file of images) {
-    if (attachments.length >= IMAGE_LIMIT) { notice(t("noticeImageLimit", { count: IMAGE_LIMIT })); break; }
-    try { attachments.push(await readImage(file)); } catch { notice(t("noticeImageUnreadable")); }
-  }
-  renderAttachments();
-  renderComposer();
-  input.focus();
+  const stillHere = await photos.add(images, readImage, {
+    full: count => notice(t("noticeImageLimit", { count })), unreadable: () => notice(t("noticeImageUnreadable")),
+  });
+  if (stillHere && !settings.open && $("lightbox").hidden) input.focus();
 }
 // ── The library in the composer ──
 // What @ and the + offer: Saved, the playlists, then the folders, by the names the sidebar shows.
@@ -1268,6 +1638,8 @@ function libraryItems() {
   return [...named.filter((each) => each.saved), ...named.filter((each) => !each.saved).sort(byName),
     ...folders.map((each) => ({ kind: "folder", id: each.id, name: each.name })).sort(byName)];
 }
+// With Settings › Appearance › Move with the music on, the lip under the composer moves with the song.
+moveComposerLip($("form"));
 const mentions = createMentions({ input, anchor: $("form"), items: libraryItems, coverOf: (item) => coverUrl(item.cover) });
 // The + beside the words: the library as the sidebar lays it out, a folder opening onto what it holds.
 function libraryMenu(parent = null) {
@@ -1283,8 +1655,17 @@ $("library-add").addEventListener("click", async (event) => {
   if (chosen?.startsWith("@")) mentions.insert(chosen.slice(1));
 });
 // A message's words, with what it names from the library in the words: a playlist opens from there.
-function wordsOf(text) {
+function headerOf(text) { return text.split("\n", 1)[0]; }
+function wordsOf(text, libraryRef) {
   const words = make("p");
+  if (libraryRef && text.startsWith("@")) {
+    const header = headerOf(text);
+    const open = make("button", "mention", header);
+    open.type = "button";
+    open.addEventListener("click", () => openLibraryRef(libraryRef));
+    words.append(open);
+    text = text.slice(header.length);
+  }
   const items = text.includes("@") ? libraryItems().sort((a, b) => b.name.length - a.name.length) : [];
   let rest = text;
   while (rest) {
@@ -1302,6 +1683,15 @@ function wordsOf(text) {
     rest = rest.slice(found.at + label.length);
   }
   return words;
+}
+// The names in the messages follow the library as it changes, in place.
+function renderMentions() {
+  for (const { node } of nodes) {
+    const words = node.querySelector(":scope > p");
+    if (!words || node.editing || !node.turn?.text?.includes("@")) continue;
+    const named = wordsOf(node.turn.text, node.turn.libraryRef);
+    if (!named.isEqualNode(words)) words.replaceWith(named);
+  }
 }
 // A picture that opens at full size over the window; a click anywhere or Escape closes it.
 function imageButton(image, className) {
@@ -1334,12 +1724,17 @@ function closeImage() {
   return true;
 }
 $("lightbox").addEventListener("click", () => closeImage());
+// An Escape that only dismisses an input method's candidates is spent there: it stops no reply and closes nothing.
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && (event.isComposing || event.keyCode === 229)) event.stopImmediatePropagation();
+}, true);
 // Escape closes the picture first, before it could stop a reply or close anything behind it.
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && closeImage()) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);
 function renderAttachments() {
   const tray = $("attachments");
+  const attachments = photos.images;
   tray.hidden = !attachments.length;
   tray.replaceChildren(...attachments.map((image, index) => {
     const item = make("div", "attachment");
@@ -1349,9 +1744,7 @@ function renderAttachments() {
     remove.append(icon("close"));
     name(remove, t("removeImage"));
     remove.addEventListener("click", () => {
-      attachments = attachments.filter((_, kept) => kept !== index);
-      renderAttachments();
-      renderComposer();
+      photos.remove(index);
       input.focus();
     });
     item.append(picture, remove);
@@ -1361,8 +1754,9 @@ function renderAttachments() {
 function renderComposer() {
   const button = $("send");
   const streaming = Boolean(state.streaming);
+  face.setPickWaiting(!state.ready || streaming || state.turns.some(turn => turn.pending));
   // An empty field leaves the button drawn as it is; sending nothing does nothing.
-  button.disabled = !streaming && Boolean(state.waiting && !state.ready);
+  button.disabled = !streaming && Boolean((state.waiting && !state.ready) || photos.reading);
   name(button, streaming ? t("stop") : t("send"), streaming ? shortcuts.stop : "↩");
   setIcon(button, streaming ? "stop" : "send");
   // While Moondog writes its reply, the send button's glints turn, as the record's do while music plays.
@@ -1412,58 +1806,111 @@ function renderPicks() {
   drawPick($("model"), { mark: makerMark(model), label, words: model.model ? null : t("chooseModel") });
 }
 // The composer grows with its words up to 40% of the window (field-sizing in style.css), then scrolls.
-function clearComposer() {
+function clearComposer(sentLibraryDraft = false) {
   input.value = "";
+  if (sentLibraryDraft) { savedDraft = ""; draftSeed = null; restoreDraftPlace(null); }
+  else saveDraft();
   // The sent message's bubble keeps its own copy of each picture.
-  attachments = [];
-  renderAttachments();
+  photos.clear();
 }
-// A message's images as the core takes them, and as its bubble shows them.
-const imagesFor = (images) => (images.length ? { images: images.map(({ url, name: label }) => ({ url, name: label })),
-  attachments: images } : {});
-function submitText(text, images = [], { about = null } = {}) {
+// A message's images, whole, so its bubble shows them and Try again can send them once more.
+const imagesFor = images => images.length ? { images: [...images] } : {};
+function submitText(text, images = [], libraryRef = null, { composer = false, tasteDraft = false, libraryDraft = false, recovery = null, albumCandidates = null, previousAlbums } = {}) {
+  if (images.length && (!composerSession || composerSession !== state.current)) return false;
   // A message typed while the core starts waits for it, shown as sent; more stay in the composer.
   // Images wait in the composer until the core is ready.
   if (!state.ready) {
     if (state.waiting || images.length) return false;
-    state.waiting = text;
-    state.turns.push({ role: "user", text, waiting: true });
+    state.waiting = { text, libraryRef, composer, original: composer ? input.value : null };
+    state.turns.push({ role: "user", text, libraryRef, waiting: true });
     renderConversation();
-    return true;
+    renderComposer();
+    return !composer;
   }
+  const fromLibrary = Boolean(libraryRef && state.face === "library" && !state.taste && state.model?.state === "configured");
+  if (state.taste) closeTaste({ quiet: true });
+  if (!fromLibrary && state.face !== "conversation") void flip("conversation", { focus: false });
   if (state.model?.state !== "configured") {
-    state.turns.push({ role: "user", text, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
+    if (composer) { settings.show("model"); return false; }
+    state.turns.push({ role: "user", text, libraryRef, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
     renderConversation();
     return true;
   }
-  // Written from an open playlist, it asks about that playlist in a conversation of its own; a conversation with
-  // nothing in it yet is already one.
-  const fresh = Boolean(about && state.turns.length);
-  if (fresh) state.turns = [];
-  // A message sent while a playlist or the taste page is open brings the conversation back to show the reply.
-  if (state.shelf) closePlaylist();
-  if (state.taste) closeTaste();
-  // The words show at once; the core's start of the turn adopts them.
-  state.turns.push({ role: "user", text, pending: true, ...(fresh ? { fresh } : {}), ...imagesFor(images) });
-  renderConversation();
-  send({ type: "prompt", text, ...(fresh ? { fresh } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
+  // The core names the message by this key if it has to wait in the queue.
+  const key = crypto.randomUUID();
+  if (fromLibrary) libraryRequests.add(key);
+  // While this conversation answers, the message waits above the composer; the core says so.
+  photos.remember(composerSession, key, images);
+  // Otherwise the words show at once; the core's start of the turn adopts them.
+  if (!state.streaming) {
+    // A second pick draws from the same shelf, even while looking at the last answer.
+    const from = albumCandidates ? libraryLocation()?.ref : null;
+    state.turns.push({ role: "user", text, pending: true, key, libraryRef, from, ...(albumCandidates ? { albumCandidates, previousAlbums } : {}), ...imagesFor(images) });
+    renderConversation();
+  }
+  send({ type: "prompt", session: state.current, text, key, ...(tasteDraft ? { tasteDraft: true } : {}), ...(libraryDraft ? { libraryDraft: true } : {}),
+    ...(recovery ? { recovery } : {}), ...(albumCandidates ? { albumCandidates, previousAlbums } : {}),
+    ...(libraryRef ? { libraryRef } : {}), ...(images.length ? { images: images.map(({ data, mimeType, name: label }) => ({ data, mimeType, name: label })) } : {}) });
   return true;
 }
-function submit() {
-  if (state.streaming) { send({ type: "cancel" }); return; }
+// ── Messages waiting their turn ──
+// A message sent while Moondog answers waits above the composer and goes when the reply ends, the
+// first one first, as in the terminal. Each leaves by its mark; a click on its words, or Up in an
+// empty composer for the last one, takes it back to be changed.
+const QUEUED_LIMIT = 30;
+let returnedLocation = null;
+const composerEmpty = () => !input.value.trim() && !photos.busy;
+function takeBack(id) {
+  input.focus();
+  if (composerEmpty()) send({ type: "unqueue", session: composerSession, id, back: true });
+}
+function renderQueued() {
+  const list = $("queued-messages");
+  list.hidden = !state.queued.length;
+  list.replaceChildren(...state.queued.map((item) => {
+    const row = make("div", "queued-message");
+    const words = make("button", "queued-words");
+    words.type = "button";
+    words.textContent = (item.text || (item.images ?? []).join(", ")).replace(/\s+/gu, " ").trim();
+    words.addEventListener("click", () => takeBack(item.id));
+    const remove = make("button", "queued-remove");
+    remove.type = "button";
+    remove.append(icon("close"));
+    name(remove, t("remove"));
+    remove.addEventListener("click", () => { photos.take(composerSession, item.id); libraryRequests.delete(item.id); send({ type: "unqueue", session: composerSession, id: item.id }); input.focus(); });
+    row.append(words, remove);
+    return row;
+  }));
+  // More than a few scroll; the last one, which Up takes back, stays next to the composer.
+  list.scrollTop = list.scrollHeight;
+}
+// `stop` is the send button's press: while a reply runs the button stops it. Enter never stops a reply.
+function submit({ stop = true } = {}) {
+  if (state.streaming && stop) { send({ type: "cancel" }); return; }
+  if (photos.reading) return;
   const text = input.value.trim();
+  const attachments = photos.images;
   if (!text && !attachments.length) return;
+  // A full queue leaves the words in the composer.
+  if (state.streaming && state.queued.length >= QUEUED_LIMIT) return;
   // A mistyped command stays in the composer instead of going to Moondog as a message.
   const command = text.match(/^\/([A-Za-z]+)$/u)?.[1];
   if (command && !COMMANDS.some((entry) => entry.name === command.toLowerCase())) { notice(t("unknownCommand", { name: command })); return; }
+  const where = draftPlace === undefined ? (returnedLocation && hasLibraryDraftHeader(text, returnedLocation) ? returnedLocation : libraryLocation()) : draftPlace;
+  const draft = where ? libraryDraftText(input.value, where) : input.value;
+  const said = draft.trim();
+  if (tooLong(said)) return;
   rest();
-  const about = shelfName();
-  const said = about && !text.includes(`@${about}`) ? `@${about} ${text}`.trim() : text;
-  if (submitText(said, attachments, { about })) clearComposer();
+  const libraryDraft = Boolean(where && savedLibraryRef === where.ref && savedDraft.trim() === said);
+  const recovery = said ? { ...(draft !== said ? { draft } : {}), ...(where ? { libraryLocation: where } : {}) } : null;
+  if (submitText(said, attachments, where?.ref, { composer: true, tasteDraft: Boolean(draftSeed), libraryDraft, recovery })) {
+    returnedLocation = null;
+    clearComposer(libraryDraft);
+  }
   renderComposer();
 }
 $("form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
-input.addEventListener("input", () => renderComposer());
+input.addEventListener("input", () => { saveDraft(); renderComposer(); });
 // A pasted image waits above the composer; words pasted with it still go into the composer.
 input.addEventListener("paste", (event) => {
   const files = [...(event.clipboardData?.files ?? [])].filter((file) => IMAGE_TYPES.has(file.type));
@@ -1472,10 +1919,12 @@ input.addEventListener("paste", (event) => {
   void attachImages(files);
 });
 input.addEventListener("keydown", (event) => {
-  // Enter sends; while a reply runs it does nothing, so a typed follow-up waits instead of stopping the reply.
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!state.streaming) submit(); }
+  // Enter sends. While a reply runs, the message waits its turn in the queue, and the reply goes on.
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit({ stop: false }); }
+  // Up in an empty composer takes the last waiting message back.
+  if (event.key === "ArrowUp" && state.queued.length && composerEmpty() && !event.isComposing) { event.preventDefault(); takeBack(state.queued.at(-1).id); }
   if (event.key === "Escape" && state.streaming) { event.preventDefault(); send({ type: "cancel" }); }
-  else if (event.key === "Escape" && state.shelf && !input.value) { event.preventDefault(); closePlaylist(); }
+  else if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste && !input.value) { event.preventDefault(); closePlaylist(); }
   else if (event.key === "Escape" && state.taste && !input.value) { event.preventDefault(); closeTaste(); }
   // The conversation scrolls from the composer, so reading back never needs the mouse.
   if (event.key === "PageUp" || event.key === "PageDown") {
@@ -1498,7 +1947,11 @@ const COMMANDS = [
   { name: "device", label: "devices", run: () => pickDevice(null) },
   { name: "import", label: "importHistory", run: () => settings.show("library") },
   { name: "taste", label: "taste", run: () => openTaste() },
-  { name: "profile", label: "taste", run: () => openTaste() },
+  { name: "profile", label: "taste", run: (argument) => {
+    if (argument && argument.toLowerCase() !== "build") return notice(t("tasteBuildCommandHelp"));
+    openTaste();
+    if (argument && state.tasteBuild?.state !== "running") send({ type: "taste-build" });
+  } },
   { name: "memory", label: "memory", run: () => settings.show("memory") },
   { name: "remember", label: "remember", argument: "cmdRememberArgument", run: (text) => { if (text) { send({ type: "remember", text }); notice(t("remembered")); } } },
   { name: "folder", label: "newFolder", run: () => {
@@ -1506,10 +1959,12 @@ const COMMANDS = [
     if (views.showing("library") && views.layout.active === "library") library.startNew("folder", null); else sidebar.startNewFolder();
   } },
   { name: "library", label: "library", run: () => toggleLibrary() },
-  { name: "playlist", label: "newPlaylist", run: () => {
-    if (!views.showing("library")) toggleLibrary();
-    else if (!shown("sidebar")) togglePanel("sidebar");
-    library.startNew("playlist", null);
+  // A new playlist is named on the library face, at its top level, which the room turns to first.
+  { name: "playlist", label: "newPlaylist", run: async () => {
+    if (!libraryFace()) return;
+    if (state.shelf) closePlaylist({ focus: false });
+    await flip("library", { focus: false });
+    face.startNew("playlist");
   } },
   { name: "settings", label: "settings", run: () => settings.show() },
   { name: "help", label: "shortcuts", run: () => settings.show("about") },
@@ -1828,6 +2283,7 @@ function renderProgress(now, { jump = false } = {}) {
   track.classList.toggle("seekable", can(now, "seeking"));
   const fraction = Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
   const song = `${now.title}|${now.durationMs}|${now.local ? "w" : "s"}`;
+  if (song !== drawnSong || !track.classList.contains("seekable")) delete track.dataset.time;
   const still = jump || seeking || song !== drawnSong || !now.playing;
   drawnSong = song;
   track.classList.toggle("still", Boolean(still));
@@ -1869,7 +2325,13 @@ function queueItem(track, at) {
   item.append(thumb(track.image, true));
   const words = make("div");
   words.append(make("strong", "", track.title), make("span", "", track.generated ? t("madeByMoondog") : track.artists.join(", ")));
-  item.append(words);
+  const play = make("button", "queue-action");
+  play.type = "button";
+  play.tabIndex = -1;
+  play.append(icon("play", "icon fill"));
+  name(play, t("playNow"));
+  play.addEventListener("click", (event) => { if (event.detail <= 1) jumpTo(at); });
+  item.append(words, play);
   return item;
 }
 // A song in Up next plays at once: in the window by its place in the queue, elsewhere by how many skips reach it.
@@ -1903,7 +2365,10 @@ function removeAt(at) {
 const QUEUE_ROWS = "li[data-at], li[data-ref]";
 const queueRow = (event) => event.target.closest?.(`[data-queue] :is(${QUEUE_ROWS})`);
 $("queue").addEventListener("click", (event) => { const row = queueRow(event); if (row?.dataset.ref) addProposal(row.dataset.ref); });
-$("queue").addEventListener("dblclick", (event) => { const row = queueRow(event); if (row?.dataset.at) jumpTo(Number(row.dataset.at)); });
+$("queue").addEventListener("dblclick", (event) => {
+  const row = queueRow(event);
+  if (row?.dataset.at && !event.target.closest("button")) jumpTo(Number(row.dataset.at));
+});
 $("queue").addEventListener("contextmenu", async (event) => {
   const row = queueRow(event);
   if (!row) return;
@@ -1943,22 +2408,27 @@ $("queue").addEventListener("keydown", (event) => {
   }
 });
 // Up next's picks: when the songs queued run low, the host offers what could come next, after them and quieter.
-// A click or Return adds one to the queue. The window asks once for each song that plays, so a pick added never
-// asks again; only the player Moondog can queue on is asked for, never the Music app the listener plays.
+// A click or Return adds one to the queue. Ask once per song unless the listener changes direction or conversation.
 let proposals = { key: null, songs: [] };
 let askedKey = null;
+let proposalRevision = 0;
 const offered = [];
+function resetProposals() {
+  proposalRevision += 1;
+  proposals = { key: null, songs: [] };
+  askedKey = null;
+}
 const proposalWhere = (now) => (!now || now.making || now.generated || state.onAir ? null
   : now.local ? (state.playbackService === "apple_music" ? "moondog" : null)
     : now.service === "netease" ? "netease" : now.service === "apple_music" ? null : "spotify");
-const proposalKey = (now, where) => JSON.stringify([where, now.title, now.artists ?? []]);
+const proposalKey = (now, where) => JSON.stringify([proposalRevision, where, now.title, now.artists ?? []]).slice(0, 2000);
 function askProposals(now, next) {
   const where = proposalWhere(now);
-  if (!where || next.length > 2 || !shown("inspector") || document.hidden) return;
+  if (!where || !state.ready || state.streaming || next.length > 2 || !shown("inspector") || document.hidden) return;
   const key = proposalKey(now, where);
   if (key === askedKey) return;
   askedKey = key;
-  send({ type: "up-next-proposals", key, where, playing: { title: now.title, artists: now.artists ?? [] },
+  send({ type: "up-next-proposals", session: state.current, key, where, playing: { title: now.title, artists: now.artists ?? [] },
     next: next.map((track) => ({ title: track.title, artists: track.artists ?? [] })), offered: offered.slice(-20) });
 }
 // The picks still worth offering: for the song playing now, and not queued already.
@@ -1975,7 +2445,7 @@ function proposalItem(song) {
   item.append(thumb(song.image, true));
   const words = make("div");
   words.append(make("strong", "", song.title), make("span", "", song.artists.join(", ")));
-  item.append(words);
+  item.append(words, icon("plus", "icon queue-action"));
   item.dataset.tip = t("addToUpNext");
   return item;
 }
@@ -1984,8 +2454,6 @@ function addProposal(ref) {
   if (!song) return;
   proposals = { ...proposals, songs: proposals.songs.filter((each) => each !== song) };
   send({ type: "up-next-queue", ref });
-  // Spotify and NetEase show it queued at once; the next read confirms it. The window's own player adds it itself.
-  if (!nowPlaying()?.local && state.player) state.player.next = [...(state.player.next ?? []), { title: song.title, artists: song.artists, image: song.image }];
   renderInspector();
 }
 // The record On Air is cutting, after what is queued: a blank sleeve, quieter than a real one.
@@ -2008,13 +2476,8 @@ function drawControls(now, toggle, next) {
   set(toggle, "disabled", !can(now, now.playing ? "pausing" : "resuming"));
   set(next, "disabled", !can(now, "skipping_next"));
 }
-const SERVICE_OF_PLAYLIST = { spotify: "Spotify", apple_music: "Apple Music", netease: "netease", qq_music: "qqMusic" };
 async function askImport(preview) {
-  const service = SERVICE_OF_PLAYLIST[preview.provider] ?? "";
-  const from = service === "netease" || service === "qqMusic" ? t(service) : service;
-  const count = preview.total && preview.total > preview.read ? t("importReadOf", { read: preview.read, total: preview.total }) : t("entries", { count: preview.read });
-  const answer = await window.moondogApp?.ask?.({ message: t("importQuestion", { name: preview.name }), detail: `${count} · ${from}\n${preview.sample.join("\n")}`,
-    confirm: t("importConfirm"), cancel: t("cancel"), checkbox: t("importShapesTaste"), checked: preview.owned === true });
+  const answer = await window.moondogApp?.ask?.(playlistImportQuestion(preview, t));
   if (!answer?.confirmed) { library.importDone(); return; }
   send({ type: "library-import", token: preview.token, taste: answer.checked === true, folderId: preview.folderId ?? null });
 }
@@ -2035,16 +2498,16 @@ async function exported(data) {
   if (data.state !== "created" && data.state !== "updated") { notice(t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound")); return; }
   notice([t(data.state === "updated" ? "exportUpdated" : "exportedPlaylist", { name }), data.not_found ? t("notFoundSome") : ""].filter(Boolean).join(" "));
 }
-// The song the heart last kept, by title and artists, so its heart shows filled while it plays.
-let keptNow = null;
-const songKey = (now) => `${now.title}\u0000${now.generated ? "moondog" : (now.artists ?? []).join(",")}`;
+// The heart reflects Saved for the recording currently displayed in the player.
+let savedRecordings = new Set();
+let displayedKeepRef = null;
 function renderInspector() {
   const now = nowPlaying();
   renderOnAir();
   shelf.syncPlaying(now);
+  face.syncPlaying(now);
   const art = $("art");
   showCover(art, now?.image ?? null, "cover");
-  showCover($("ambient"), now?.image ?? null, "glow");
   set($("blank"), "hidden", Boolean(now));
   art.classList.toggle("unplayed", !now);
   const limitedUntil = state.playbackService === "spotify" && state.spotifyLimitedUntil > Date.now() ? state.spotifyLimitedUntil : null;
@@ -2060,12 +2523,13 @@ function renderInspector() {
   set($("blank"), "textContent", limitedUntil ? spotifyLimited(limitedUntil) : t("nothingPlaying"));
   set($("song"), "textContent", now?.title ?? "");
   set($("artist"), "textContent", now ? (now.generated ? t("madeByMoondog") : now.artists.join(", ")) : "");
-  set($("album"), "textContent", now?.album ?? "");
-  // The heart keeps what plays now; it fills once this song is kept, until another one plays.
+  set($("now-album"), "textContent", now?.album ?? "");
   const keep = $("keep");
-  set(keep, "hidden", !now || Boolean(now.making) || !state.libraryReady || (!now.generated && !now.artists?.length));
-  setIcon(keep, now && keptNow === songKey(now) ? "saved-fill" : "saved");
-  keep.setAttribute("aria-pressed", String(Boolean(now) && keptNow === songKey(now)));
+  displayedKeepRef = now?.keepRef ?? null;
+  set(keep, "hidden", !displayedKeepRef || Boolean(now.making) || !state.libraryReady);
+  const kept = savedRecordings.has(displayedKeepRef);
+  setIcon(keep, kept ? "saved-fill" : "saved");
+  keep.setAttribute("aria-pressed", String(kept));
   renderProgress(now);
 
   // The record On Air is cutting can't be played, paused or skipped, so it offers no transport.
@@ -2110,6 +2574,7 @@ function renderInspector() {
   askProposals(now, next);
   const picks = now ? shownProposals(now, next) : [];
   set($("next-panel"), "hidden", !next.length && !cutting && !picks.length);
+  $("queue").classList.toggle("can-jump", canJump(now));
   const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.image]), cutting && t("makingNext"), picks.map((song) => song.ref)]);
   if (shownQueue !== drawnQueue) {
     drawnQueue = shownQueue;
@@ -2132,8 +2597,6 @@ function renderInspector() {
     cover.onerror = () => cover.removeAttribute("src");
     set($("mini-song"), "textContent", [now.title, now.generated ? t("madeByMoondog") : now.artists[0]].filter(Boolean).join(" · "));
     // The song reads as itself and opens the player; a tooltip gives the whole line only when it is cut off.
-    const song = $("mini-song");
-    if (song.scrollWidth > song.clientWidth) $("mini-open").dataset.tip = song.textContent; else delete $("mini-open").dataset.tip;
     set($("mini-toggle"), "hidden", Boolean(now.making));
     set($("mini-next"), "hidden", Boolean(now.making));
     if (!now.making) drawControls(now, $("mini-toggle"), $("mini-next"));
@@ -2143,7 +2606,6 @@ function renderInspector() {
   const down = armDown(now);
   record?.needle(down);
   deep?.needle(down);
-  mark.playing(now?.playing);
   renderMood(now);
   tick();
   syncMenu();
@@ -2196,6 +2658,7 @@ $("mini-next").addEventListener("click", () => control("next"));
 // NetEase plays through ncm-cli, which keeps its own queue; stop ends that song and the queue.
 $("stop-previews").addEventListener("click", () => {
   const now = nowPlaying();
+  send({ type: now?.local ? "local-playback-stop" : "library-play-cancel" });
   if (!now?.local && now?.service === "netease") {
     send({ type: "control", action: "stop", via: "button" });
     state.player = { ...state.player, now: null, next: [] };
@@ -2222,6 +2685,23 @@ function seekTo(positionMs, via) {
   renderInspector();
   renderProgress(nowPlaying(), { jump: true });
 }
+// Preview under the pointer without touching the playing position. A drag uses the same
+// coordinate and time, even when pointer capture carries it past the ends of the line.
+function previewTime(track, event, duration) {
+  const box = track.getBoundingClientRect();
+  const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+  track.style.setProperty("--preview-x", `${fraction * 100}%`);
+  track.dataset.time = clock(fraction * duration);
+  return fraction;
+}
+$("track").addEventListener("pointermove", (event) => {
+  const track = event.currentTarget;
+  if (track.matches(".seekable:not(.dragging)")) {
+    const now = nowPlaying();
+    if (now?.durationMs) previewTime(track, event, now.durationMs);
+  }
+});
+$("track").addEventListener("pointerleave", (event) => { delete event.currentTarget.dataset.time; });
 $("track").addEventListener("pointerdown", (event) => {
   const now = nowPlaying();
   const track = event.currentTarget;
@@ -2231,8 +2711,7 @@ $("track").addEventListener("pointerdown", (event) => {
   track.classList.add("dragging");
   const drag = new AbortController();
   const at = (moved) => {
-    const box = track.getBoundingClientRect();
-    seeking = { fraction: Math.min(1, Math.max(0, (moved.clientX - box.left) / box.width)) };
+    seeking = { fraction: previewTime(track, moved, now.durationMs) };
     renderProgress(nowPlaying());
   };
   at(event);
@@ -2240,6 +2719,7 @@ $("track").addEventListener("pointerdown", (event) => {
   const end = (commit) => () => {
     drag.abort();
     track.classList.remove("dragging");
+    delete track.dataset.time;
     const fraction = seeking?.fraction;
     seeking = null;
     if (commit && fraction !== undefined) seekTo(fraction * now.durationMs);
@@ -2248,6 +2728,7 @@ $("track").addEventListener("pointerdown", (event) => {
   track.addEventListener("pointermove", at, { signal: drag.signal });
   track.addEventListener("pointerup", end(true), { signal: drag.signal });
   track.addEventListener("pointercancel", end(false), { signal: drag.signal });
+  track.addEventListener("lostpointercapture", end(false), { signal: drag.signal });
 });
 // Held or repeated keys move the line at once and send one seek when the keys rest, so Spotify
 // gets one request instead of a burst, and a late read can't pull the line back mid-way.
@@ -2328,9 +2809,14 @@ const layout = $("window");
 const panels = { sidebar: false, inspector: false };
 const roomFor = { sidebar: 820, inspector: 1060 };
 const forced = { sidebar: false, inspector: false };
+let tasteSidebar = false;
 // Nothing playing: the player has nothing to hold.
 let idle = true;
 function shown(panel) {
+  if (tasteSidebar) {
+    if (panel === "sidebar") return true;
+    if (innerWidth - widthOf("sidebar") - widthOf("inspector") < ROOM_MIN) return false;
+  }
   return panels[panel] && (forced[panel] || innerWidth >= roomFor[panel]);
 }
 function renderPanels() {
@@ -2350,6 +2836,7 @@ function makeRoom(opened) {
 }
 function togglePanel(panel) {
   const visible = shown(panel);
+  if (panel === "sidebar" || (!visible && innerWidth - widthOf("sidebar") - widthOf("inspector") < ROOM_MIN)) tasteSidebar = false;
   panels[panel] = !visible;
   // A click overrides the width rule only where the width rule would hide the panel.
   forced[panel] = !visible && innerWidth < roomFor[panel];
@@ -2376,8 +2863,10 @@ addEventListener("resize", () => {
   placeSoon();
 });
 
-// Dragging a panel's inner edge sets its width; a double-click restores the default.
+// Dragging a panel's inner edge sets its width; a double-click restores the default. Dragged this far
+// past its narrowest, the panel dims, and a release there folds it, keeping the width it had.
 const widths = { sidebar: [200, 420], inspector: [272, 460] };
+const FOLD_PAST = 80;
 for (const panel of ["sidebar", "inspector"]) {
   const property = `--${panel}-width`;
   const saved = Number(store.get(`moondog.${panel}.width`));
@@ -2388,20 +2877,32 @@ for (const panel of ["sidebar", "inspector"]) {
     grip.setPointerCapture(event.pointerId);
     grip.classList.add("dragging");
     layout.classList.add("resizing");
+    const before = layout.style.getPropertyValue(property);
+    let folding = false;
     const move = (moved) => {
       const width = panel === "sidebar" ? moved.clientX : innerWidth - moved.clientX;
+      folding = width < widths[panel][0] - FOLD_PAST;
+      grip.classList.toggle("folding", folding);
+      layout.classList.toggle(`folding-${panel}`, folding);
       layout.style.setProperty(property, `${Math.round(Math.min(widths[panel][1], Math.max(widths[panel][0], width)))}px`);
     };
     const up = () => {
       grip.removeEventListener("pointermove", move);
-      grip.classList.remove("dragging");
-      layout.classList.remove("resizing");
+      grip.classList.remove("dragging", "folding");
+      layout.classList.remove("resizing", `folding-${panel}`);
+      if (folding) {
+        if (before) layout.style.setProperty(property, before); else layout.style.removeProperty(property);
+        togglePanel(panel);
+        return;
+      }
       store.set(`moondog.${panel}.width`, String(parseInt(getComputedStyle(layout).getPropertyValue(property), 10) || ""));
     };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up, { once: true });
     grip.addEventListener("pointercancel", up, { once: true });
   });
+  // The line follows the pointer along the edge.
+  grip.addEventListener("pointermove", (event) => grip.style.setProperty("--y", `${Math.round(event.clientY - grip.getBoundingClientRect().top)}px`));
   grip.addEventListener("dblclick", () => {
     layout.style.removeProperty(property);
     store.set(`moondog.${panel}.width`, "");
@@ -2411,19 +2912,25 @@ $("toggle-sidebar").addEventListener("click", () => togglePanel("sidebar"));
 $("toggle-inspector").addEventListener("click", () => togglePanel("inspector"));
 $("new").addEventListener("click", () => openSession(null));
 // The heart beside the song keeps it in Saved; a right-click offers the listener's playlists, or a new one.
-$("keep").addEventListener("click", () => send({ type: "library-save", ...keepArtwork() }));
+$("keep").addEventListener("click", () => {
+  const selection = displayedKeepRef;
+  if (selection) send({ type: "library-save", selection });
+});
 $("keep").addEventListener("contextmenu", async (event) => {
   event.preventDefault();
+  const selection = displayedKeepRef;
+  if (!selection) return;
   const playlists = state.library.playlists.filter((each) => !each.saved).sort((a, b) => a.name.localeCompare(b.name));
   const chosen = await menu([{ id: "saved", label: t("saved") }, ...(playlists.length ? [{ type: "separator" }] : []),
     ...playlists.map((each) => ({ id: `to:${each.id}`, label: each.name }))], event);
-  if (chosen === "saved") send({ type: "library-save", ...keepArtwork() });
-  if (chosen?.startsWith("to:")) send({ type: "library-save", playlistId: chosen.slice(3), ...keepArtwork() });
+  if (chosen === "saved") send({ type: "library-save", selection });
+  if (chosen?.startsWith("to:")) send({ type: "library-save", playlistId: chosen.slice(3), selection });
 });
-const keepArtwork = () => { const image = nowPlaying()?.image; return typeof image === "string" && image.startsWith("https://") ? { artwork: image } : {}; };
-scrollbar($("sessions"));
-scrollbar($("library"));
+scrollbar($("sessions"), { left: true });
+scrollbar($("library"), { left: true });
 scrollbar($("shelf").querySelector(".shelf-scroll"));
+scrollbar($("face").querySelector(".face-scroll"));
+scrollbar($("face").querySelector(".album-pane"));
 scrollbar($("inspector-scroll"));
 // Long conversation names and long song lines roll into view under the pointer. A conversation's
 // name keeps clear of the ⋯ button that floats over its end; a branch's number already steps aside.
@@ -2467,10 +2974,17 @@ document.addEventListener("keydown", (event) => {
   // Escape that just closed Settings is spent; it must not also stop the reply behind it.
   if (settings.open || event.defaultPrevented) return;
   if (immersed()) { if (event.key === "Escape" && !pinned) immerse(false); return; }
+  if (state.face === "library" && !state.shelf && !state.taste && primaryModifier(event) && !event.altKey && !event.shiftKey && !event.isComposing) {
+    const key = event.key.toLowerCase();
+    if (key === "k" || key === "f") { event.preventDefault(); face.focusSearch(); return; }
+    if (key === "j") { event.preventDefault(); input.focus(); return; }
+  }
+  if (event.key === "Escape" && state.taste && event.target.matches?.(".taste-search")) { closeTaste(); return; }
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
   if (event.key === "Escape" && state.streaming) { send({ type: "cancel" }); return; }
-  if (event.key === "Escape" && state.shelf) { closePlaylist(); return; }
+  if (event.key === "Escape" && state.face === "conversation" && !state.taste && paragraphCopy()) { markParagraph(null); return; }
+  if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste) { closePlaylist(); return; }
   if (event.key === "Escape" && state.taste) { closeTaste(); return; }
   if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) input.focus();
 });
@@ -2498,21 +3012,24 @@ window.moondogApp?.onInvite?.((code) => {
   settings.useInvite(code);
 });
 document.addEventListener("visibilitychange", () => send({ type: "visible", visible: !document.hidden }));
-window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !document.activeElement?.closest?.(".rename, .edit")) input.focus(); });
+// Another field being typed in, or a cover or playlist the listener is on in the Library, keeps the focus when the window comes back.
+const focusHeld = () => document.activeElement !== input && Boolean(document.activeElement?.closest?.("input, textarea, .album-browser, .playlist-browser"));
+window.addEventListener("focus", () => { if (!settings.open && !getSelection()?.toString() && !focusHeld()) input.focus(); });
 
 // ── Messages from the core ───────────────────────────────────────────────────────────────────
 // Why Moondog's own model refused a turn, in the words Settings uses for the same reasons.
 const MODEL_REFUSALS = { moondog_invite_invalid: "inviteInvalid", moondog_invite_revoked: "inviteRevoked", moondog_beta_ended: "moondogBetaEnded",
-  moondog_daily_allowance_used: "moondogAllowanceUsed", moondog_beta_capacity_reached: "moondogCapacity", moondog_rate_limited: "moondogRateLimited" };
+  moondog_daily_allowance_used: "moondogAllowanceUsed", moondog_beta_capacity_reached: "moondogCapacity", moondog_rate_limited: "moondogRateLimited",
+  moondog_request_too_large: "moondogTooLarge" };
 function streamingTurn(id) {
   return state.turns.find((turn) => turn.role === "assistant" && turn.id === id);
 }
 const onScreen = (data) => !data.session || data.session === state.current;
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "notice", "netease-checked", "generation-checked", "generation-setup"]);
+const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "notice", "netease-checked", "generation-checked", "generation-setup"]);
 function receive({ data }) {
   if (!data?.type) return;
-  if (data.type === "preview" || data.type === "preview-control" || data.type === "preview-enqueue") { previews.receive(data); renderInspector(); return; }
+  if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
   if (SETTINGS_MESSAGES.has(data.type)) settings.receive(data);
   if (data.type === "model-list" && !data.error) { modelList = { models: data.models ?? [], default: data.default ?? null }; renderComposer(); }
   if (data.type === "devices" && devicePicker) {
@@ -2520,23 +3037,82 @@ function receive({ data }) {
     else void showDevices(data.devices ?? []);
   }
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
+  if (data.type === "sessions-deleted") { for (const id of data.ids) { photos.forget(id); longDrafts.delete(id); } }
+  if (data.type === "composer-draft") receiveDraft(data);
+  if (data.type === "library-draft-unavailable") {
+    const images = photos.take(data.session, data.key);
+    if (data.gone && data.pending) photos.restore(data.session, images);
+    if (!onScreen(data)) return;
+    libraryRequests.delete(data.key);
+    const turn = state.turns.find(turn => turn.pending && turn.key === data.key);
+    state.turns = state.turns.filter(each => each !== turn);
+    if (!input.value && data.pending) {
+      savedDraft = input.value = data.pending.draft;
+      draftSeed = data.pending.profileSeed ?? null;
+      restoreDraftPlace(data.pending);
+      renderPlaceholder();
+      renderComposer();
+    }
+    renderConversation();
+    notice(t(data.gone ? "noticePlaylistGone" : "noticeFailed"));
+    return;
+  }
   // The host's picks for the song playing now; a pick that couldn't be added says so.
   if (data.type === "up-next-proposals") {
+    if (!onScreen(data) || data.key !== askedKey) return;
     proposals = { key: data.key, songs: Array.isArray(data.songs) ? data.songs : [] };
     for (const song of proposals.songs) offered.push({ title: song.title, artists: song.artists });
     offered.splice(0, Math.max(0, offered.length - 20));
     renderInspector();
   }
-  if (data.type === "up-next-queued" && ["failed", "not_found", "not_playing"].includes(data.state)) notice(t("noticeAddToUpNextFailed"));
+  if (data.type === "up-next-queued") {
+    if (data.state === "avoided") notice(t("libraryQueueAvoided"));
+    else if (data.state === "not_playing") notice(t("noticeQueueChanged"));
+    else if (data.state === "not_found") notice(t("libraryQueueNotFound"));
+    else if (data.state === "failed") notice(t("noticeAddToUpNextFailed"));
+  }
   if (data.type === "library") {
     state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
+    if (Array.isArray(data.savedRecordings)) savedRecordings = new Set(data.savedRecordings);
     // A message's @ names are drawn from the library, which comes after the conversation at launch.
-    if (!state.libraryReady) { state.libraryReady = true; renderSidebarMode(); renderInspector(); if (!state.shelf && !state.taste) renderConversation({ redraw: true }); }
+    if (!state.libraryReady) {
+      state.libraryReady = true;
+      // The window opens on the face the listener left.
+      if (store.get("moondog.room.face") === "library") state.face = "library";
+      renderSidebarMode();
+      renderShelf();
+    }
+    renderMentions();
+    renderInspector();
     set($("library-add"), "hidden", false);
     renderPlaceholder();
     library.render();
     shelf.render();
+    face.render();
   }
+  if (data.type === "library-collection") {
+    state.collection = data;
+    if (state.shelf?.playlist?.collection === "album") shelf.render();
+    face.render();
+    renderPlaceholder();
+    if (state.turns.some((turn) => turn.records?.length)) renderSoon();
+  }
+  // The matched albums belong to the answer. Bring the wall forward only if the listener
+  // is still where they asked. The reply can always bring those records back by hand.
+  if (data.type === "library-point" && onScreen(data)) {
+    const turn = data.id && streamingTurn(data.id);
+    if (!data.id) showRecords(data.ids);
+    else if (turn?.streaming) {
+      const watching = state.face === "library" ? watchingLibraryReply(turn) : turn.from === null && !turn.records;
+      turn.records = data.ids;
+      if (watching && !settings.open && !state.taste && !document.activeElement?.matches(".tile-rename, .shelf-rename")) {
+        if (data.ids.length) libraryTurn = turn.id;
+        showRecords(data.ids, { turn: turn.id });
+      }
+      renderSoon();
+    }
+  }
+  if (data.type === "library-found") face.found(data);
   if (data.type === "library-playlist" && state.shelf?.id === data.id) {
     // A playlist deleted here, in the terminal or by Moondog closes, and the conversation comes back.
     if (!data.playlist) closePlaylist();
@@ -2546,42 +3122,68 @@ function receive({ data }) {
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
   // starts checked; one a service or someone else made starts unchecked.
   if (data.type === "library-import-preview") void askImport(data);
+  if (data.type === "library-refresh-reading") notice(t("readingPlaylist"));
+  if (data.type === "library-refresh-preview") void confirmPlaylistRefresh(data, { t, confirm: window.moondogApp?.confirm, send, notice });
+  if (data.type === "library-refreshed") notice(t("refreshedPlaylist", { name: data.playlist.name }));
   if (data.type === "library-imported") {
     library.importDone();
     if (data.playlist?.id) openPlaylist(data.playlist.id);
-    notice(data.taste === "added" ? t("importedWithTaste", { name: data.playlist?.name ?? "" }) : data.taste === "failed" ? t("importedTasteFailed")
-      : t("importedPlaylist", { name: data.playlist?.name ?? "" }));
+    notice(playlistImportReceipt(data, t));
   }
   if (data.type === "notice") library.importDone();
   if (data.type === "library-saved") {
-    const now = nowPlaying();
-    if (now && data.playlist?.saved) keptNow = songKey(now);
     const where = data.playlist?.saved ? t("saved") : data.playlist?.name ?? "";
     notice(data.added ? (data.playlist?.saved ? t("keptInSaved") : t("savedTo", { name: where })) : t("alreadyIn", { name: where }));
     renderInspector();
   }
   if (data.type === "library-exported") void exported(data);
+  if (data.type === "library-queued") {
+    const key = { queued: "libraryQueued", avoided: "libraryQueueAvoided", not_found: "libraryQueueNotFound", not_playing: "noticeQueueChanged" }[data.state];
+    notice(t(key ?? "noticeAddToUpNextFailed"));
+  }
   if (data.type === "library-played") {
-    if (data.state === "not_found" || data.state === "empty") notice(t(data.state === "empty" ? "playlistEmpty" : "noticeNothingFound"));
-    else if (data.left_out_made) notice(t("madeLeftOut"));
-    else if (data.not_found) notice(t("notFoundSome"));
+    const text = playlistPlaybackNotice(data, t);
+    if (text) notice(text);
   }
   // The sheet shows its own sign-in errors. sign_in_busy is the exception: the sheet keeps the running panel.
   if (data.type === "sign-in" && data.state === "error" && !(settings.open && data.code !== "sign_in_busy")) notice(SIGN_IN_ERRORS[data.code] ? t(SIGN_IN_ERRORS[data.code]) : t("signInFailed"));
   if (data.type === "import" && data.stage === "refresh-failed") notice(t("importRefreshFailed"));
   // The taste view and page show the core's profile; they ask again after an import or a reply, which can change it.
-  if (data.type === "taste") { state.tasteData = data; tasteList.render(); if (state.taste) taste.render(); }
+  if (data.type === "taste-imports" && state.taste) taste.importPage(data.importSourceHistory);
+  if (data.type === "taste") {
+    state.tasteData = data;
+    state.tasteBuild = data.build ?? null;
+    tasteList.render();
+    if (state.taste) taste.render();
+  }
+  if (data.type === "taste-build-state") { state.tasteBuild = data; taste.buildChanged(); }
   if (data.type === "taste-why" || (data.type === "notice" && String(data.code).startsWith("taste"))) tasteList.receive(data);
   if ((state.taste || views.showing("taste")) && ((data.type === "import" && data.stage === "done") || (data.type === "turn" && data.state !== "start"))) send({ type: "taste" });
   if (data.type === "notice") {
     // The core did not take this message. Put it back so the listener can send it again.
-    const pending = state.turns.findLastIndex((turn) => turn.pending && (!data.text || turn.text === data.text));
-    if ((data.code === "message_busy" || data.code === "prompt") && pending >= 0) {
+    if (data.key) libraryRequests.delete(data.key);
+    if (data.code === "message_session_changed") {
+      const images = photos.take(data.session, data.key);
+      if (!data.gone) photos.restore(data.session, images);
+    }
+    const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key ? turn.key === data.key : !data.text || turn.text === data.text));
+    if (data.code === "message_busy" || data.code === "prompt") photos.restore(data.session, photos.take(data.session, data.key));
+    if ((data.code === "message_busy" || data.code === "prompt") && onScreen(data) && pending >= 0) {
       const [turn] = state.turns.splice(pending, 1);
       renderConversation();
-      if (!input.value.trim()) { input.value = turn.text; renderComposer(); }
-      // Its images go back above the composer too.
-      if (turn.attachments?.length && !attachments.length) { attachments = turn.attachments; renderAttachments(); renderComposer(); }
+      if (!turn.from && !input.value.trim()) {
+        input.value = turn.text;
+        returnedLocation = turn.libraryRef ? { ref: turn.libraryRef, label: headerOf(turn.text).slice(1) } : null;
+        saveDraft(data.profileSeed);
+        renderComposer();
+      }
+    }
+    // A message the full queue did not take had no bubble; its words go back as well.
+    else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
+      input.value = data.text;
+      returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
+      saveDraft(data.profileSeed);
+      renderComposer();
     }
     if (data.message) console.warn(`[moondog] ${data.code}: ${data.message}`);
     // A refused switch leaves the open conversation marked as open.
@@ -2602,33 +3204,60 @@ function receive({ data }) {
     firstRun.update();
   }
   if (data.type === "ready" || data.type === "sessions") {
-    state.sessions = data.sessions ?? [];
+    savedSessionRows = data.sessions ?? [];
     state.folders = data.folders ?? [];
     state.running = data.running ?? [];
-    state.current = data.current ?? state.current;
     window.moondogApp?.setBusy?.(state.running.length > 0);
     renderSessions();
     renderComposer();
   }
   if (data.type === "ready" || data.type === "session") {
+    const changed = (data.current ?? null) !== state.current;
+    if (changed) {
+      clearLibraryReply();
+      releaseRecords();
+      face.resetSelection();
+      resetProposals();
+      offered.length = 0;
+    }
+    if (data.current !== composerSession) {
+      const earlyText = !composerSession && input.value;
+      composerSession = data.current ?? null;
+      closeImage();
+      photos.select(composerSession);
+      renderAttachments();
+      returnedLocation = null;
+      savedDraft = data.pending?.draft ?? "";
+      draftSeed = earlyText ? null : data.pending?.profileSeed ?? null;
+      restoreDraftPlace(earlyText ? null : data.pending);
+      input.value = earlyText || savedDraft;
+      const long = !earlyText && longDrafts.get(composerSession);
+      if (long && long.saved !== savedDraft) longDrafts.delete(composerSession);
+      else if (long) { input.value = long.words; draftPlace = long.place; visibleDraftHeader = long.header; }
+      renderPlaceholder();
+    } else if (Object.hasOwn(data, "pending")) receiveDraft({ session: composerSession, pending: data.pending, edit: data.edit });
     // A message waiting for the core stays on screen until the core takes it.
-    // So does a message starting its own conversation, until that conversation's turn starts.
-    const waiting = state.turns.filter((turn) => (data.type === "ready" && turn.waiting) || (data.type === "session" && turn.pending && turn.fresh));
+    const waiting = data.type === "ready" ? state.turns.filter((turn) => turn.waiting) : [];
     state.current = data.current ?? null;
     state.turns = [...(data.transcript ?? []).map((turn) => ({ ...turn })), ...waiting];
+    state.queued = data.queued ?? [];
+    renderQueued();
     state.streaming = null;
     if (data.live) {
-      state.turns.push({ role: "user", text: data.live.user },
-        { role: "assistant", id: data.live.id, text: data.live.text, activity: data.live.activity ?? [], streaming: true });
+      state.turns.push({ role: "user", text: data.live.user, libraryRef: data.live.libraryRef },
+        { role: "assistant", id: data.live.id, text: data.live.text, activity: data.live.activity ?? [], records: data.live.records, streaming: true });
       state.streaming = data.live.id;
     }
     renderSessions();
     renderConversation({ redraw: true });
     syncMenu();
-    if (!settings.open) input.focus();
+    if (data.type === "session") renderInspector();
+    // A session that only reloads, as after a saved draft, leaves the focus where the listener is.
+    if (!settings.open && !(changed ? document.activeElement?.matches?.(".taste-search") : focusHeld())) input.focus();
   }
   if (data.type === "ready") {
     state.ready = true;
+    saveDraft();
     // A message typed while the core started can be sent now, and On Air can be asked for.
     renderComposer();
     renderInspector();
@@ -2638,7 +3267,17 @@ function receive({ data }) {
     if (waiting) {
       state.turns = state.turns.filter((turn) => !turn.waiting);
       renderConversation({ redraw: true });
-      submitText(waiting);
+      if (waiting.composer && state.model?.state !== "configured") {
+        // The original words remain in the composer. If the listener replaced them while starting,
+        // leave their newer edit in place and show the earlier request in the conversation.
+        if (input.value !== waiting.original) {
+          state.turns.push({ role: "user", text: waiting.text, libraryRef: waiting.libraryRef },
+            { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
+          renderConversation();
+        }
+        settings.show("model");
+      } else if (waiting.composer && input.value === waiting.original && !photos.busy) submit({ stop: false });
+      else submitText(waiting.text, [], waiting.libraryRef);
     }
   }
   // Branch moved the window to a new conversation that looks like the old one up to that reply.
@@ -2647,20 +3286,48 @@ function receive({ data }) {
     notice(t("branched"));
   }
   if (data.type === "local" && onScreen(data)) {
-    state.turns.push({ role: "assistant", text: data.markdown, local: true });
+    state.turns.push({ role: "assistant", text: data.markdown, local: true, source: data.source });
+    if (data.source === "import") rest();
     renderConversation();
+    if (data.source === "import" && !conversationShown()) flip("conversation", { focus: false });
   }
+  if (data.type === "queued" && onScreen(data)) {
+    state.queued = data.items ?? [];
+    // A message the window drew as sent, which the core put in the queue: its bubble leaves the
+    // conversation, and its pictures wait with it.
+    const ids = new Set(state.queued.map((item) => item.id));
+    const drawn = state.turns.filter((turn) => turn.pending && ids.has(turn.key));
+    if (drawn.length) { state.turns = state.turns.filter((turn) => !drawn.includes(turn)); renderConversation(); }
+    renderQueued();
+  }
+  // A waiting message taken back: its words and pictures are the composer's again.
+  if (data.type === "unqueued") {
+    photos.restore(data.session, photos.take(data.session, data.id));
+    if (!onScreen(data)) return;
+    libraryRequests.delete(data.id);
+    returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
+    input.value = [data.text, input.value].filter(Boolean).join("\n");
+    saveDraft(data.profileSeed);
+    renderComposer();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+  if (data.type === "turn" && data.state === "start" && !onScreen(data)) photos.take(data.session, data.key ?? data.queued);
   if (data.type === "turn" && onScreen(data)) {
     if (data.state === "start") {
+      libraryTurn = libraryRequests.delete(data.key ?? data.queued) ? data.id : null;
+      if (!libraryTurn) replyLine.hidden = true;
       state.streaming = data.id;
       // The reply to the arm's or On Air's request has begun, so its end can lift the arm and the mark.
       if (cue) cue.seen = true;
       if (onAirAsk) onAirAsk.seen = true;
-      const pending = state.turns.findLastIndex((turn) => turn.pending && turn.text === data.text);
-      // The bubble keeps the images the listener attached.
+      const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key && turn.key ? turn.key === data.key : turn.text === data.text));
+      // The bubble keeps the images the listener attached, also on a message that waited in the queue.
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
-      state.turns.push({ role: "user", text: data.text, ...(sent?.images ? { images: sent.images } : {}) },
-        { role: "assistant", id: data.id, text: "", activity: [], streaming: true });
+      const waited = photos.take(data.session, data.key ?? data.queued);
+      state.turns.push({ role: "user", text: data.text, libraryRef: data.libraryRef ?? sent?.libraryRef,
+        ...(sent?.albumCandidates ? { albumCandidates: sent.albumCandidates, previousAlbums: sent.previousAlbums } : {}), ...(sent?.images ? { images: sent.images } : waited?.length ? { images: imagesFor(waited).images } : {}) },
+        { role: "assistant", id: data.id, text: "", activity: [], from: sent?.from ?? data.libraryRef ?? sent?.libraryRef ?? null, streaming: true });
     } else {
       const turn = streamingTurn(data.id);
       if (turn) {
@@ -2669,14 +3336,18 @@ function receive({ data }) {
         const asked = state.turns[state.turns.indexOf(turn) - 1];
         if (data.entry && asked?.role === "user") { asked.entry = data.entry; turn.entry = data.entry; }
         if (data.state === "end") {
+          if (data.status === "completed" && turn.activity?.some(call => call.tool === "moondog_listening_moment" && call.state === "done")) resetProposals();
           turn.receipts = data.receipts ?? [];
           turn.text = data.text || turn.text || (data.status === "aborted" ? t("stopped") : "");
           if (data.status === "aborted" && !data.text) turn.failed = true;
+          const reason = data.connection ? "unreachable" : MODEL_REFUSALS[data.code];
+          if (reason) turn.text += `\n\n${t(reason)}`;
         } else {
-          if (data.message) console.warn(`[moondog] turn failed: ${data.message}`);
           turn.text = data.connection ? t("unreachable") : t(MODEL_REFUSALS[data.code] ?? "noticeFailed");
           turn.failed = true;
         }
+        if (data.message) console.warn(`[moondog] turn failed: ${data.message}`);
+        if (turn.failed && data.toolsExecuted) { turn.ran = true; turn.text += `\n\n${t("alreadyRan")}`; }
       }
       if (state.streaming === data.id) state.streaming = null;
     }

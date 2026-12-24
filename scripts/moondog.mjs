@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { randomUUID } from "node:crypto";
 import { createApplicationUpdater } from "../src/core/application-update.mjs";
 import { openInDefaultBrowser } from "../src/core/host.mjs";
 import { runUpdateCommand } from "../src/surfaces/cli/update-command.mjs";
@@ -8,14 +9,17 @@ import { MoondogApplication } from "../src/core/moondog-application.mjs";
 import { openLocalMemoryStore } from "../src/memory/local-memory-store.mjs";
 import { openLibraryStore } from "../src/core/library-store.mjs";
 import { loadDomainServices, optionalAppleMusicSubjectId } from "../src/core/open-domain-services.mjs";
-import { runMemoryReflection } from "../src/memory/reflection-worker.mjs";
+import { runMemoryReflection, runMemoryReflectionIfDue } from "../src/memory/reflection-worker.mjs";
 import { createConfiguredRuntime } from "../src/runtime/pi/configured-runtime.mjs";
 import { createModelSettings } from "../src/runtime/pi/model-settings.mjs";
 import { createToolTrace } from "../src/runtime/pi/tool-trace.mjs";
 import { watchRuntimeSettings, writePiRuntimeSelection } from "../src/runtime/pi/runtime-settings.mjs";
 import {
+  collectionCoverageLines,
   formatLocalResult,
   formatDemoResult,
+  formatLearnedSkill,
+  formatLearnedSkills,
   formatMemoryReflection,
   helpText,
   sanitizeTerminalText,
@@ -31,7 +35,6 @@ import { createWebResearch } from "../src/integrations/web/web-research.mjs";
 import { runModelRolesCommand } from "../src/surfaces/cli/model-roles-command.mjs";
 import { runWebCommand } from "../src/surfaces/cli/web-command.mjs";
 import { openSpotifyConnection } from "../src/integrations/spotify/connection.mjs";
-import { preferredIdleDevice, thisComputerName } from "../src/integrations/spotify/service.mjs";
 import {
   openSpotifyResolutionCache,
 } from "../src/integrations/spotify/resolution-cache.mjs";
@@ -40,16 +43,18 @@ import {
 } from "../src/integrations/spotify/settings.mjs";
 import { runSpotifyCommand } from "../src/surfaces/cli/spotify-command.mjs";
 import { runListenBrainzCommand } from "../src/surfaces/cli/listenbrainz-command.mjs";
-import { openListeningHistoryStore } from "../src/profile/listening-history-store.mjs";
+import { openListeningHistoryStore, readListeningImportSubject } from "../src/profile/listening-history-store.mjs";
+import { createMusicAppListening, projectMusicAppPlays } from "../src/integrations/apple-music/music-app-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../src/profile/music-import-bundle.mjs";
-import { commitSpotifyQuickImport, prepareHistoryImport, prepareSpotifyQuickImport } from "../src/profile/history-import.mjs";
-import { persistAppleLibraryImport, refreshAppleLibraryImport } from "../src/profile/apple-library-import.mjs";
+import { prepareListeningImport } from "../src/profile/local-file-import.mjs";
+import { refreshAppleLibraryImport } from "../src/profile/apple-library-import.mjs";
 import { IMPORT_GUIDE_URLS } from "../src/surfaces/cli/import-guides.mjs";
 import { readLastfmConfiguration, writeLastfmConfiguration } from "../src/integrations/lastfm/settings.mjs";
 import { runMoondogTui } from "../src/surfaces/cli/tui.mjs";
 import { createLyricService } from "../src/core/lyric-service.mjs";
 import { startListeningUpkeep } from "../src/core/listening-upkeep.mjs";
 import { createAppleMusicCatalog } from "../src/integrations/apple-music/catalog.mjs";
+import { readCatalogPlaylist } from "../src/integrations/apple-music/catalog-playlist-reader.mjs";
 import { createTerminalPreviewPlayer } from "../src/integrations/apple-music/terminal-preview-player.mjs";
 import { createNeteasePlayer } from "../src/integrations/netease/ncm-cli-player.mjs";
 import { createAtmosphereStream, createLocalGenerator } from "../src/integrations/stable-audio/local-generator.mjs";
@@ -250,6 +255,20 @@ async function syncRecentSpotifyListening({ signal } = {}) {
   }
 }
 
+// Stores finished Music app plays in an existing history. Like Spotify's recent plays, they never
+// start one: a listener who has imported nothing yet still chooses when to begin.
+async function recordMusicAppPlays(plays) {
+  const store = await openListeningHistoryStore();
+  try {
+    const appleSubjectId = await optionalAppleMusicSubjectId();
+    const subjectId = store.localSubjectId(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {});
+    if (!subjectId) return null;
+    return store.ingest(projectMusicAppPlays({ subjectId, plays }));
+  } finally {
+    store.close();
+  }
+}
+
 async function runSpotifySurface(options) {
   const syncContext = await spotifyRecentSyncContext(options.args);
   try {
@@ -284,51 +303,12 @@ async function runListenBrainzSurface(options) {
 }
 
 async function prepareTuiHistoryImport(filePath, { recentPage, librarySnapshot, libraryUnavailable, provider, onProgress, signal } = {}) {
-  const historyStore = await openListeningHistoryStore();
-  try {
-    const appleSubjectId = await optionalAppleMusicSubjectId();
-    const subjectId = historyStore.localSubjectId({
-      ...(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {}),
-      create: true,
-    });
-    const prepared = recentPage ? prepareSpotifyQuickImport({ page: recentPage, librarySnapshot, libraryUnavailable, subjectId }) : await prepareHistoryImport({
-      filePath, subjectId, provider, capturedAt: new Date().toISOString(), onProgress, signal,
-    });
-    let closed = false;
-    let committed = false;
-    return {
-      provider: prepared.provider,
-      preview: prepared.preview,
-      async commit() {
-        if (closed || committed) throw new Error("That preview is gone. Open it again before importing.");
-        const options = { args: ["import-history", filePath], stdout: { write() {} }, subjectId };
-        // Commit the exact inspected bundle, even if the source file later changes.
-        const receipt = prepared.provider === "spotify-quick"
-          ? commitSpotifyQuickImport(historyStore, prepared)
-          : prepared.provider === "apple-music-library"
-          ? await persistAppleLibraryImport(prepared.bundle)
-          : prepared.provider === "spotify"
-          ? await runSpotifyCommand({
-              ...options, recentActivityStore: historyStore,
-              historyArchiveImporter: async () => prepared.bundle,
-            })
-          : prepared.provider === "listenbrainz" ? await runListenBrainzCommand({
-              ...options, historyStore,
-              historyFileImporter: async () => prepared.bundle,
-            }) : { ...historyStore.ingestImport(prepared.bundle), provider: prepared.provider };
-        committed = true;
-        return receipt;
-      },
-      close() {
-        if (closed) return;
-        closed = true;
-        historyStore.close();
-      },
-    };
-  } catch (error) {
-    historyStore.close();
-    throw error;
-  }
+  signal?.throwIfAborted();
+  const preferredSubjectId = await optionalAppleMusicSubjectId();
+  const subjectId = await readListeningImportSubject({ preferredSubjectId: preferredSubjectId ?? undefined }) ?? randomUUID();
+  signal?.throwIfAborted();
+  return prepareListeningImport({ filePath, subjectId, provider, capturedAt: new Date().toISOString(),
+    recentPage, librarySnapshot, libraryUnavailable, onProgress, signal });
 }
 
 async function openImportHelp(destination) {
@@ -338,11 +318,16 @@ async function openImportHelp(destination) {
 }
 
 function tasteCoverage(profile) {
+  const coverage = profile.coverage ?? {};
   return {
-    effective_listening_events:
-      profile.coverage?.effective_listening_events ?? null,
-    listening_hours: profile.coverage?.listening_hours ?? null,
-    distinct_tracks: profile.coverage?.listening_tracks ?? null,
+    effective_listening_events: coverage.effective_listening_events ?? null,
+    listening_hours: coverage.effective_listening_events === 0 || coverage.events_with_played_duration === 0
+      ? null : coverage.listening_hours ?? null,
+    distinct_tracks: coverage.listening_tracks ?? null,
+    ...(coverage.tracks_observed > 0 ? { apple_library_tracks: coverage.tracks_observed } : {}),
+    ...(coverage.collection_tracks > 0 ? { collection_tracks: coverage.collection_tracks } : {}),
+    ...(coverage.collection_sources?.length ? { collection_sources: coverage.collection_sources } : {}),
+    ...(coverage.profile_evidence_records > 0 ? { profile_evidence_records: coverage.profile_evidence_records } : {}),
   };
 }
 
@@ -376,12 +361,24 @@ async function emitTasteprintArtifact(
   if (json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
+    const { effective_listening_events: plays, distinct_tracks: tracks, listening_hours: hours } = result.coverage;
+    const collections = collectionCoverageLines(profile.coverage);
+    const counts = [];
+    if (plays > 0) {
+      counts.push(`${plays.toLocaleString("en-US")} ${plays === 1 ? "play" : "plays"}`);
+      if (hours !== null) {
+        const amount = hours === 0 && profile.coverage?.events_with_played_duration > 0 ? "<0.1" : hours.toLocaleString("en-US");
+        counts.push(`${amount} ${hours === 1 ? "hour" : "hours"}`);
+      }
+      if (tracks !== null) counts.push(`${tracks.toLocaleString("en-US")} ${tracks === 1 ? "track" : "tracks"}`);
+    }
     const lines = [
       format === "card"
         ? "Your recap card is ready."
-        : "Your listening report is ready.",
+        : plays === 0 && collections.length ? "Your collection report is ready." : "Your listening report is ready.",
       `Saved to ${artifact.path}`,
-      `Read from ${(result.coverage.effective_listening_events ?? 0).toLocaleString("en-US")} plays, ${(result.coverage.listening_hours ?? 0).toLocaleString("en-US")} hours, ${(result.coverage.distinct_tracks ?? 0).toLocaleString("en-US")} tracks.`,
+      ...(counts.length ? [`Read from ${counts.join(", ")}.`] : []),
+      ...collections,
     ];
     if (source?.persistent_import === false) {
       lines.push(
@@ -450,29 +447,6 @@ function watchMusicAppForStream(stream, { musicApp, interval = STREAM_MUSIC_APP_
     clearInterval(timer);
     timer = null;
   };
-}
-
-// Whether a /spotify command starts Spotify on this Mac: play on the device it resumes on (the active one,
-// or with none active the one it would pick), or a move onto this Mac with --play or while Spotify plays (a
-// move keeps playing what plays). A command its own checks refuse, or reads that fail, start nothing here.
-async function spotifyStartsHere(application, args, { signal } = {}) {
-  if (!application.spotifyReady?.()) return false;
-  // A trailing --json changes only how the result is written.
-  if (args.at(-1) === "--json") args = args.slice(0, -1);
-  const play = args[0] === "play" && args.length <= 2;
-  const transfer = args[0] === "transfer" && args.length >= 2 && args.length <= 3 && (args.length === 2 || args[2] === "--play");
-  if (!play && !transfer) return false;
-  const service = application.requireSpotifyService();
-  const [listed, player] = await Promise.all([service.devices({ signal }).catch(() => null), service.currentPlayer({ signal }).catch(() => null)]);
-  const devices = listed?.devices ?? [];
-  if (transfer) {
-    const device = devices.find((entry) => entry.id === args[1]);
-    const playing = player?.state === "available" && player.is_playing === true;
-    return Boolean(device) && application.spotifyOnThisMac(device) && (args[2] === "--play" || playing);
-  }
-  const active = player?.device?.is_active === true ? player.device : devices.find((device) => device.is_active === true);
-  const device = active ?? preferredIdleDevice(devices, { thisComputer: await thisComputerName() });
-  return Boolean(device) && application.spotifyOnThisMac(device);
 }
 
 async function main() {
@@ -682,6 +656,13 @@ async function main() {
     );
   }
 
+  if (options.command === "sources") {
+    const [offset = "0", ...extra] = options.rest;
+    if (extra.length || !/^\d+$/u.test(offset) || !Number.isSafeInteger(Number(offset))) {
+      throw new Error("Usage: moondog sources [offset] [--json].");
+    }
+  }
+
   if (options.command === "auth") {
     await runAuthCommand({
       args: options.rest,
@@ -744,6 +725,36 @@ async function main() {
     process.stdout.write(
       `${options.json ? JSON.stringify(value, null, 2) : formatDemoResult(value)}\n`,
     );
+    return;
+  }
+
+  if (options.command === "skills") {
+    const [action, name, ...extra] = options.rest;
+    if (!["list", "show", "archive", "restore"].includes(action) ||
+        (action === "list" && (name !== undefined || options.dryRun || options.offline)) ||
+        (action !== "list" && (typeof name !== "string" || name.length === 0 || extra.length > 0 ||
+          options.dryRun || options.offline))) {
+      throw new Error("Usage: moondog skills <list|show <name>|archive <name>|restore <name>> [--json].");
+    }
+    const memoryStore = await openLocalMemoryStore();
+    try {
+      let value;
+      if (action === "list") {
+        value = memoryStore.listLearnedSkills();
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : formatLearnedSkills(value)}\n`);
+      } else if (action === "show") {
+        value = memoryStore.readLearnedSkill(name, { includeArchived: true });
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : formatLearnedSkill(value)}\n`);
+      } else if (action === "archive") {
+        value = memoryStore.archiveLearnedSkill(name);
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : `Archived learned practice: ${value.name}.\n`}`);
+      } else {
+        value = memoryStore.restoreLearnedSkill(name);
+        process.stdout.write(`${options.json ? JSON.stringify(value, null, 2) : `Restored learned practice: ${value.name}.\n`}`);
+      }
+    } finally {
+      memoryStore.close();
+    }
     return;
   }
 
@@ -875,8 +886,10 @@ async function main() {
   // One-shot commands get none: they would exit in the middle of the first song.
   // In the desktop app, the window's own player plays them instead.
   const previewPlayer = options.command ? null : host ? host.musicPreviewPlayer : await createTerminalPreviewPlayer();
-  // What the listener plays in the Music app on this Mac, read but never opened.
-  const musicApp = createMusicAppPlayer();
+  // What the listener plays in the Music app on this Mac, read but never opened. While the room is
+  // open, what it plays goes into the listening history, as Spotify's recent plays do.
+  let musicAppListening = null;
+  const musicApp = createMusicAppPlayer({ onRead: (answer) => musicAppListening?.observe(answer) });
   // NetEase Cloud Music plays through ncm-cli in the terminal and the window alike. Its tools
   // appear once ncm-cli says it is signed in; only listeners who chose it wait for that check.
   const neteasePlayer = createNeteasePlayer();
@@ -885,6 +898,16 @@ async function main() {
   const ownPlayback = typeof host?.playbackService === "string" ? host.playbackService : null;
   const playbackService = ownPlayback ?? await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
+  let musicAppWrites = Promise.resolve();
+  if (!options.command && musicApp.available) {
+    musicAppListening = createMusicAppListening({
+      read: () => musicApp.nowPlaying(),
+      record: (play) => { musicAppWrites = musicAppWrites.then(() => recordMusicAppPlays([play])).catch(() => null); },
+      // A listener who chose Apple Music has the room read the Music app from the start. A host that plays
+      // elsewhere, as the iPhone does, says nothing of what this Mac may read.
+      allowed: !ownPlayback && playbackService === "apple_music",
+    });
+  }
   // Moondog makes music on this Mac with Stable Audio 3 once the listener turns it on, in a room
   // that can play what it makes: Moondog's own install, downloaded when they ask, or their folder.
   // The terminal and the window each keep one generator, so each makes one track at a time; a
@@ -916,12 +939,6 @@ async function main() {
   // The listener's model menu, shared by the window, the terminal and a model asked for in words.
   const modelSettings = createModelSettings({ environment: process.env });
   const modelSwitch = createModelSwitch({ list: () => modelSettings.list() });
-  // The terminal and the window each run this core on one playback.json. A service chosen on the
-  // other side reaches this side's picker and agents, and stops the Apple Music songs this side plays.
-  // Moondog's stream is not a service: its made tracks play on.
-  const unwatchPlayback = ownPlayback ? () => {} : watchPlaybackPreference(playbackSelection, {
-    onChange: (service) => { if (service !== "apple_music" && previewPlayer?.holdsCatalogSongs?.() !== false) previewPlayer?.stop?.(); },
-  });
   // The main application and every conversation the window opens beside it are built from
   // this one list, so they cannot drift apart. Each passes in what may change after launch:
   // its domain services, the Spotify connection, the language and the music service.
@@ -930,6 +947,7 @@ async function main() {
   const applicationOptions = ({ domainServices, domainServicesError, spotifyConnection, locale, playbackService }) => ({
     domainServices, domainServicesError, spotifyConnection, locale, playbackService, playbackSelection, languageSelection, modelSwitch,
     webResearch, memoryStore, musicCatalog, musicPreviewPlayer: previewPlayer, neteasePlayer, localGenerator, atmosphereStream, musicSimilarity, artistIdentityResolver,
+    appleCatalogPlaylistReader: readCatalogPlaylist,
     spotifyTopArtists, musicApp, libraryStore,
     // What the host says of itself to the agent, such as where its music plays.
     agentHostNotes: Array.isArray(host?.agentNotes) ? host.agentNotes : [],
@@ -939,6 +957,15 @@ async function main() {
   const application = new MoondogApplication(applicationOptions({
     ...domainState, spotifyConnection, locale: await resolveListenerLocale(), playbackService,
   }));
+  // The terminal and the window share playback.json. Switching away in the other
+  // client also stops this client's Apple lookups and songs. Made tracks keep playing.
+  const unwatchPlayback = ownPlayback ? () => {} : watchPlaybackPreference(playbackSelection, {
+    onChange: (service) => {
+      if (service === "apple_music") return;
+      application.cancelPendingMusicPreviews();
+      if (previewPlayer?.holdsCatalogSongs?.() !== false) previewPlayer?.stop?.();
+    },
+  });
   // The conversations the window runs beside the main one, each with its own application and agent.
   const conversations = new Set();
   // An import replaces the domain services under the main application and every open
@@ -980,6 +1007,7 @@ async function main() {
       const value = await application.runLocalCommand(
         options.command,
         runtimeStatus,
+        options.command === "sources" ? { offset: Number(options.rest[0] ?? 0) } : undefined,
       );
       process.stdout.write(
         `${options.json ? JSON.stringify(value, null, 2) : formatLocalResult(options.command, value)}\n`,
@@ -1043,24 +1071,20 @@ async function main() {
       );
     }
     lyrics = await createLyricService().catch(() => null);
+    musicAppListening?.watch();
     // Each step stands alone, so a Spotify outage does not hold back a due rebuild.
     listeningUpkeep = startListeningUpkeep({
       run: async ({ signal }) => {
         const spotify = application.spotifyReady() ? application.spotifyConnection : null;
-        const granted = (scope) => spotify !== null && !spotify.missingScopes?.().includes(scope);
-        if (granted("user-read-recently-played")) {
+        if (spotify && !spotify.missingScopes?.().includes("user-read-recently-played")) {
           const synced = await syncRecentSpotifyListening({ signal }).catch(() => null);
           // Open domain services read new plays as they land; only a first history needs opening.
           if (synced?.inserted_events > 0 && !application.domainServices) replaceDomainServices(await loadDomainServices());
         }
-        if (granted("user-top-read")) {
-          const top = await spotify.service.topItems({ type: "artists", timeRange: "short_term", limit: 10 }, { signal })
-            .catch(() => null);
-          if (top) {
-            spotifyTopArtists.read_at = new Date().toISOString();
-            spotifyTopArtists.artists = top.items.flatMap((artist) => typeof artist.name === "string" ? [artist.name.slice(0, 256)] : []);
-          }
-        }
+        await application.refreshSpotifyTopArtists({ signal }).catch(() => null);
+        signal.throwIfAborted();
+        // Completed conversations become durable memory a batch at a time, before the longer rebuild.
+        await runMemoryReflectionIfDue({ application }).catch(() => null);
         signal.throwIfAborted();
         await application.refreshListenerProfile({ signal });
       },
@@ -1117,18 +1141,18 @@ async function main() {
       checkUpdates: options => updater.startupCheck(options),
       runUpdate: (args, options) => runUpdateCommand({ args, updater, deferInstall: true, ...options }),
       prepareImport: prepareTuiHistoryImport,
-      prepareRecentImport: async ({ onProgress } = {}) => {
-        const recentPage = await runSpotifySurface({ args: ["recent", "--limit", "50"], stdout: { write() {} } });
+      prepareRecentImport: async ({ onProgress, signal } = {}) => {
+        const recentPage = await runSpotifySurface({ args: ["recent", "--limit", "50"], stdout: { write() {} }, signal });
         let librarySnapshot = null;
         let libraryUnavailable = null;
         try {
-          librarySnapshot = await runSpotifySurface({ args: ["library"], stdout: { write() {} }, onProgress });
+          librarySnapshot = await runSpotifySurface({ args: ["library"], stdout: { write() {} }, onProgress, signal });
         } catch (error) {
           // An older recent-plays-only sign-in can still import recent plays.
           if (error?.code !== "spotify_scope_insufficient") throw error;
           libraryUnavailable = "missing_permission";
         }
-        return prepareTuiHistoryImport(undefined, { recentPage, librarySnapshot, libraryUnavailable });
+        return prepareTuiHistoryImport(undefined, { recentPage, librarySnapshot, libraryUnavailable, onProgress, signal });
       },
       openImportHelp,
       // Local generation: what the room shows and the switch the listener turns, in Settings or with /generation.
@@ -1232,9 +1256,6 @@ async function main() {
         return json ? `\`\`\`json\n${output.trim()}\n\`\`\`` : output.trim();
       },
       runSpotify: async (args, { signal, stderr } = {}) => {
-        // /spotify play, and a move onto this Mac that plays there, start Spotify here: the other players go
-        // quiet first. A command its own checks will refuse, or a move to another device, quiets nothing.
-        if (await spotifyStartsHere(application, args, { signal })) await application.quietOtherPlayers("spotify", { signal });
         let output = "";
         const capture = {
           write(value) {
@@ -1244,6 +1265,7 @@ async function main() {
         await runSpotifySurface({
           args,
           signal,
+          onPlaybackStarted: application.spotifyPlaybackStarted,
           stdout: capture,
           stderr: stderr ?? (args[0] === "login" ? host?.terminalStreams?.output ?? process.stderr : capture),
           resolutionCache: await spotifyResolutionCacheIfConfigured(),
@@ -1252,8 +1274,9 @@ async function main() {
           replaceDomainServices(await loadDomainServices());
         }
         const connection = await loadSpotifyConnection();
-        application.setSpotifyConnection(connection);
-        for (const conversation of conversations) conversation.application.setSpotifyConnection(connection);
+        const sameAuthorization = !["login", "logout", "configure"].includes(args[0]);
+        application.setSpotifyConnection(connection, { sameAuthorization });
+        for (const conversation of conversations) conversation.application.setSpotifyConnection(connection, { sameAuthorization });
         return output.trim();
       },
     });
@@ -1275,6 +1298,8 @@ async function main() {
     unwatchStreamMusicApp?.();
     atmosphereStream?.stop("closed");
     listeningUpkeep?.stop();
+    musicAppListening?.stop();
+    await musicAppWrites;
     lyrics?.close();
     // Conversations close first: their domain services are forks of the main application's.
     for (const conversation of conversations) conversation.close();

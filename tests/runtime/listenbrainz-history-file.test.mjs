@@ -11,6 +11,7 @@ import {
   projectListenBrainzHistory,
   readListenBrainzHistoryFile,
 } from "../../src/integrations/listenbrainz/history-file.mjs";
+import { prepareHistoryImport } from "../../src/profile/history-import.mjs";
 import {
   contractSchemaIds,
   createContractValidator,
@@ -208,39 +209,60 @@ test("ListenBrainz history accepts official single submissions and rejects non-h
     /not persistent listening history/iu,
   );
   assert.throws(
-    () =>
-      project(
-        response([
-          listen({
-            track_metadata: {
-              artist_name: "Röyksopp",
-              track_name: "Some Resolve",
-              mbid_mapping: { recording_mbid: "not-a-recording-mbid" },
-            },
-          }),
-        ]),
-      ),
-    /invalid mbid_mapping/iu,
-  );
-  assert.throws(
-    () =>
-      project(
-        response([
-          listen({
-            track_metadata: {
-              artist_name: "Röyksopp",
-              track_name: "Some Resolve",
-              additional_info: { duration: 402, duration_ms: 402_000 },
-            },
-          }),
-        ]),
-      ),
-    /both duration_ms and duration/iu,
-  );
-  assert.throws(
     () => project(response([listen({ listened_at: 2_000_000_000 })])),
     /invalid listened_at/iu,
   );
+});
+
+test("ListenBrainz history keeps a listen whose optional details cannot be read, and leaves out only an unusable one", () => {
+  const metadata = listen().track_metadata;
+  const withMetadata = (overrides, record) => listen({ track_metadata: { ...metadata, ...overrides }, ...record });
+  const withInfo = (info) => withMetadata({ additional_info: info });
+  const only = (record) => {
+    const bundle = project(response([record]));
+    assert.equal(bundle.listening_events.length, 1);
+    assert.equal(bundle.excluded_records.unidentified, 0);
+    return { event: bundle.listening_events[0], track: bundle.track_refs[0] };
+  };
+  const clean = only(listen());
+  assert.equal(clean.track.duration_ms, 402_390);
+
+  for (const release_name of ["", null, 7, "x".repeat(600)]) {
+    assert.equal(only(withMetadata({ release_name })).track.release, undefined);
+  }
+  for (const mbid_mapping of [{}, null, { recording_mbid: null }, { recording_mbid: "not-a-recording-mbid" }]) {
+    const { event, track } = only(withMetadata({ mbid_mapping }));
+    assert.equal(JSON.stringify(track).includes(recordingMbid), false);
+    assert.equal(event.played_ms, clean.event.played_ms);
+  }
+  assert.equal(only(withMetadata({}, { recording_msid: "not-an-msid" })).event.occurred_at, clean.event.occurred_at);
+  for (const info of [{ duration_ms: "402390" }, { duration_ms: 402.5 }, { duration_ms: null }, { duration_ms: -1 },
+    { duration: 402, duration_ms: 402_000 }, "text"]) {
+    const { event, track } = only(withInfo(info));
+    assert.equal(track.duration_ms, undefined, JSON.stringify(info));
+    assert.equal(event.played_ms, undefined);
+  }
+  assert.equal(only(withInfo({ duration_ms: null, duration: 402 })).track.duration_ms, 402_000);
+
+  const mixed = project(response([listen(), withMetadata({ track_name: "x".repeat(600) }), withMetadata({ artist_name: "" }),
+    listen({ listened_at: null }), listen({ listened_at: 2_000_000_000 }), { listened_at: 1_772_000_000 }]));
+  assert.deepEqual(mixed.listening_events.map((event) => event.listening_event_id), [clean.event.listening_event_id]);
+  assert.deepEqual(mixed.excluded_records, { non_music: 0, unidentified: 5 });
+  assert.equal(mixed.import_batch.input_records, 1);
+});
+
+test("a ListenBrainz import preview says how many listens were left out", async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-listenbrainz-left-out-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const filePath = path.join(root, "listens.json");
+  const preview = async (records) => {
+    await writeFile(filePath, JSON.stringify(response(records)));
+    return (await prepareHistoryImport({ filePath, subjectId, capturedAt })).preview;
+  };
+  const mixed = await preview([listen(), listen({ listened_at: 0 })]);
+  assert.equal(mixed.listeningEvents, 1);
+  assert.equal(mixed.skippedRecords, 1);
+  assert.equal((await preview([listen()])).skippedRecords, undefined);
 });
 
 test("ListenBrainz file reader uses a basename manifest and rejects symbolic links", async (context) => {

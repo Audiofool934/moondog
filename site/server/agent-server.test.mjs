@@ -123,7 +123,7 @@ test("the day's spending survives a restart, and a new day starts from zero", as
 test("a preview the agent plays reaches the page as a stream event", async (t) => {
   const track = { title: "Wind of Change", artist_credit: "Scorpions", release: "Crazy World", preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/original.m4a", catalog_url: "https://music.apple.com/us/album/crazy-world/2" };
   const musicCatalog = {
-    async findPreview(input) { assert.deepEqual(input, { title: "Wind of Change", artist: "Scorpions" }); return { state: "resolved", source: {}, track }; },
+    async findPreview(input) { assert.deepEqual(input, { title: "Wind of Change", artist: "Scorpions", allowCatalogOnly: false }); return { state: "resolved", source: {}, track }; },
     async searchTracks() { return { state: "not_found", source: {}, queries: [], result_count: 0, tracks: [] }; },
     async findArtistReleases() { return { state: "not_found" }; },
   };

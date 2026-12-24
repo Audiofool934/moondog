@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { createGateway, hashInvite, INVITE_PATTERN, MODEL_ID, newInviteCode, quotaDay } from "../src/gateway.mjs";
+import { createGateway, hashInvite, INVITE_PATTERN, MODEL_ID, newInviteCode, quotaDay, WHOLE_REPLY_HEADER } from "../src/gateway.mjs";
 import { createMemoryStore } from "../src/store-memory.mjs";
 
 const sse = (events) => new Response(
@@ -19,26 +20,27 @@ const sse = (events) => new Response(
   { status: 200, headers: { "content-type": "text/event-stream" } },
 );
 
-async function setup({ upstreamReply, limits = {}, at = Date.UTC(2026, 10, 14, 10), web = null, visionModel = null } = {}) {
+async function setup({ upstreamReply, extraBody = {}, limits = {}, at = Date.UTC(2026, 10, 14, 10), web = null, visionModel = null } = {}) {
   const store = createMemoryStore();
   const calls = [];
   const pending = [];
   const handle = createGateway({
     store,
-    upstream: { baseUrl: "https://upstream.example/v4", apiKey: "upstream-key", model: "secret-upstream-model", visionModel, extraBody: {} },
+    upstream: { baseUrl: "https://upstream.example/v4", apiKey: "upstream-key", model: "secret-upstream-model", visionModel, extraBody },
     web,
     limits: { dailyTokens: 1000, globalDailyTokens: 5000, perMinute: 20, endsAt: null, ...limits },
     adminToken: "admin-token",
     now: () => at,
     fetch: async (url, init) => {
       calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
-      return upstreamReply(url);
+      return upstreamReply(url, init);
     },
   });
   const context = { waitUntil: (promise) => pending.push(promise) };
-  const call = (path, { method = "GET", key, body } = {}) => handle(new Request(`https://moondog.example${path}`, {
+  const call = (path, { method = "GET", key, body, headers = {}, signal } = {}) => handle(new Request(`https://moondog.example${path}`, {
     method,
-    headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+    signal,
+    headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { "content-type": "application/json" } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   }), context);
   const created = await (await call("/admin/invites", { method: "POST", key: "admin-token", body: { label: "first tester" } })).json();
@@ -72,6 +74,174 @@ test("a stream names the model moondog, hides the upstream and counts its tokens
   assert.equal(calls[0].headers.authorization, "Bearer upstream-key");
   await settle();
   assert.deepEqual(store.usage.get(`1 ${day}`), { input: 120, output: 30, requests: 1 });
+});
+
+// The events of a stream, as the app's client reads them: comment lines are skipped.
+const streamEvents = (text) => text.split("\n").filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+  .map((line) => JSON.parse(line.slice(6)));
+
+test("a stream with usage in the middle of a block keeps it, and a content quote stays as written", async () => {
+  const { call, code, store, settle, day } = await setup({
+    upstreamReply: () => sse([
+      { id: "1", model: "secret-upstream-model", choices: [{ delta: { content: 'say "model":"x" here' } }] },
+      { id: "1", model: "secret-upstream-model", choices: [{ delta: {}, finish_reason: "stop" }], usage: null },
+      { id: "1", model: "secret-upstream-model", choices: [], usage: { prompt_tokens: 7, completion_tokens: 3 } },
+      "[DONE]",
+    ]),
+  });
+  const text = await (await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true }) })).text();
+  const events = streamEvents(text);
+  assert.equal(events[0].choices[0].delta.content, 'say "model":"x" here');
+  assert.ok(events.every((event) => event.model === MODEL_ID));
+  await settle();
+  assert.deepEqual(store.usage.get(`1 ${day}`), { input: 7, output: 3, requests: 1 });
+});
+
+test("a whole reply asks the upstream once and sends its answer as a few events", async () => {
+  const { call, calls, code, store, settle, day } = await setup({
+    upstreamReply: () => Response.json({ id: "a1", created: 5, model: "secret-upstream-model", choices: [{ index: 0, finish_reason: "tool_calls",
+      message: { role: "assistant", content: "", reasoning_content: "Thinking it through.",
+        tool_calls: [{ id: "call_1", type: "function", function: { name: "moondog_submit_listener_profile", arguments: '{"summary":"You"}' } }] } }],
+      usage: { prompt_tokens: 900, completion_tokens: 40 } }),
+  });
+  const reply = await call("/v1/chat/completions", { method: "POST", key: code, headers: { [WHOLE_REPLY_HEADER]: "whole" },
+    body: chatBody({ stream: true, stream_options: { include_usage: true } }) });
+  assert.equal(reply.status, 200);
+  assert.match(reply.headers.get("content-type"), /text\/event-stream/u);
+  const text = await reply.text();
+  assert.ok(!text.includes("secret-upstream-model"));
+  assert.ok(text.trimEnd().endsWith("data: [DONE]"));
+  assert.equal(calls[0].body.stream, false);
+  assert.equal(calls[0].body.stream_options, undefined);
+  const events = streamEvents(text);
+  assert.ok(events.length <= 5);
+  assert.equal(events[0].choices[0].delta.reasoning_content, "Thinking it through.");
+  const call0 = events.find((event) => event.choices[0]?.delta?.tool_calls)?.choices[0].delta.tool_calls[0];
+  assert.deepEqual(call0, { index: 0, id: "call_1", type: "function", function: { name: "moondog_submit_listener_profile", arguments: '{"summary":"You"}' } });
+  assert.equal(events.find((event) => event.choices[0]?.finish_reason)?.choices[0].finish_reason, "tool_calls");
+  assert.deepEqual(events.at(-1).usage, { prompt_tokens: 900, completion_tokens: 40 });
+  await settle();
+  assert.deepEqual(store.usage.get(`1 ${day}`), { input: 900, output: 40, requests: 1 });
+});
+
+test("an older app's background work gets a whole reply by its tools, and a conversation still streams", async () => {
+  const { call, calls, code } = await setup({
+    upstreamReply: () => Response.json({ choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }] }),
+  });
+  const tools = (name) => [{ type: "function", function: { name, parameters: { type: "object" } } }];
+  await (await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true, tools: tools("moondog_record_profile_check") }) })).text();
+  assert.equal(calls[0].body.stream, false);
+  await (await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true, tools: tools("moondog_play") }) })).text();
+  assert.equal(calls[1].body.stream, true);
+});
+
+test("a whole reply that the upstream refuses ends with an error event", async () => {
+  const { call, code } = await setup({ upstreamReply: () => new Response("busy", { status: 503 }) });
+  const text = await (await call("/v1/chat/completions", { method: "POST", key: code, headers: { [WHOLE_REPLY_HEADER]: "whole" },
+    body: chatBody({ stream: true }) })).text();
+  const [event] = streamEvents(text);
+  assert.equal(event.error.code, "upstream_error");
+  assert.ok(!text.includes("busy"));
+});
+
+// A stream the upstream has not finished, and so has not counted.
+const unfinished = (events) => new Response(new ReadableStream({
+  start(controller) {
+    const encoder = new TextEncoder();
+    for (const event of events) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+  },
+}), { status: 200, headers: { "content-type": "text/event-stream" } });
+const tokenEvent = (content) => ({ id: "chatcmpl-0123456789abcdef", object: "chat.completion.chunk", created: 1700000000,
+  model: "secret-upstream-model", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] });
+
+async function stopAfter(reply, count) {
+  const reader = reply.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (streamEvents(text).length < count) text += decoder.decode((await reader.read()).value, { stream: true });
+  await reader.cancel();
+}
+
+test("a stopped reply costs about what was written, not the size of its events", async () => {
+  const { call, code, store, settle, day } = await setup({ upstreamReply: () => unfinished(Array.from({ length: 500 }, () => tokenEvent(" air"))) });
+  await stopAfter(await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true }) }), 500);
+  await settle();
+  const used = store.usage.get(`1 ${day}`);
+  assert.ok(used.output >= 500 && used.output < 1500, `counted ${used.output}`);
+  assert.ok(used.input > 0 && used.input < 100, `counted ${used.input}`);
+});
+
+test("a stopped reply about an image does not count the image's data as text", async () => {
+  const { call, code, store, settle, day } = await setup({ upstreamReply: () => unfinished([tokenEvent("A")]) });
+  const messages = [{ role: "user", content: [{ type: "text", text: "what is this cover?" },
+    { type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(2_000_000)}` } }] }];
+  await stopAfter(await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true, messages }) }), 1);
+  await settle();
+  const { input } = store.usage.get(`1 ${day}`);
+  assert.ok(input >= 1500 && input < 10_000, `counted ${input}`);
+});
+
+test("a whole reply costs nothing when the upstream refuses, and its input when the listener hangs up", async () => {
+  const headers = { [WHOLE_REPLY_HEADER]: "whole" };
+  const body = chatBody({ stream: true, messages: [{ role: "user", content: "a".repeat(30_000) }] });
+  const refused = await setup({ upstreamReply: () => new Response("busy", { status: 429 }) });
+  await (await refused.call("/v1/chat/completions", { method: "POST", key: refused.code, headers, body })).text();
+  const unreachable = await setup({ upstreamReply: () => { throw new TypeError("fetch failed"); } });
+  await (await unreachable.call("/v1/chat/completions", { method: "POST", key: unreachable.code, headers, body })).text();
+  for (const { settle, store } of [refused, unreachable]) {
+    await settle();
+    assert.equal(store.usage.size, 0);
+  }
+
+  const never = (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  for (const hangUp of [(reply, controller) => { controller.abort(); return reply.text(); }, (reply) => reply.body.cancel()]) {
+    const { call, code, store, settle, day } = await setup({ upstreamReply: never });
+    const controller = new AbortController();
+    const reply = await call("/v1/chat/completions", { method: "POST", key: code, headers, body, signal: controller.signal });
+    await hangUp(reply, controller);
+    await settle();
+    const { input, output, requests } = store.usage.get(`1 ${day}`);
+    assert.ok(input > 10_000 && input < 10_100, `counted ${input}`);
+    assert.deepEqual({ output, requests }, { output: 0, requests: 1 });
+  }
+});
+
+test("a whole reply that arrives after the listener hung up costs what the upstream counted", async () => {
+  const headers = { [WHOLE_REPLY_HEADER]: "whole" };
+  const answer = { choices: [{ message: { content: "done" } }], usage: { prompt_tokens: 100, completion_tokens: 7000 } };
+  for (const [late, expected] of [[() => Response.json(answer), { input: 100, output: 7000, requests: 1 }], [() => new Response("busy", { status: 429 }), undefined]]) {
+    const upstream = Promise.withResolvers();
+    let signal;
+    const { call, code, store, settle, day } = await setup({ upstreamReply: (_url, init) => { signal = init.signal; return upstream.promise; } });
+    const reply = await call("/v1/chat/completions", { method: "POST", key: code, headers, body: chatBody({ stream: true }) });
+    await reply.body.cancel();
+    assert.ok(signal.aborted, "hanging up asks the upstream to stop");
+    assert.equal(store.usage.size, 0, "nothing is counted before the upstream is done");
+    upstream.resolve(late());
+    await settle();
+    assert.deepEqual(store.usage.get(`1 ${day}`), expected);
+  }
+});
+
+test("extras that cost more than their tokens show never reach the upstream", async () => {
+  const { call, calls, code } = await setup({ extraBody: { thinking: { type: "enabled" }, temperature: 1 },
+    upstreamReply: () => Response.json({ choices: [{ message: { content: "ok" } }] }) });
+  const own = { type: "function", function: { name: "moondog_play", parameters: { type: "object" } } };
+  const send = async (extra) => {
+    await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody(extra) });
+    return calls.at(-1).body;
+  };
+  assert.deepEqual(await send({ n: 50, max_tokens: 1_000_000, max_completion_tokens: "1000000", web_search_options: {}, tools: [{ type: "web_search" }, own],
+    tool_choice: "auto", reasoning_effort: "low", temperature: 0 }), { ...chatBody(), model: "secret-upstream-model", max_tokens: 8192, max_completion_tokens: 8192,
+    tools: [own], tool_choice: "auto", reasoning_effort: "low", thinking: { type: "enabled" }, temperature: 1 });
+  const bare = await send({ max_tokens: 900, tools: [{ type: "web_search" }], tool_choice: "required" });
+  assert.equal(bare.max_tokens, 900);
+  assert.ok(!("tools" in bare) && !("tool_choice" in bare));
+});
+
+test("Cloudflare keeps no request addresses, because an invite link's holds the code", async () => {
+  const config = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /^\[observability\.logs\]\nenabled = true\ninvocation_logs = false$/mu);
 });
 
 test("a plain reply is renamed and counted", async () => {
@@ -172,6 +342,18 @@ test("the admin page holds no data and asks for the key", async () => {
   const html = await page.text();
   assert.match(html, /Admin key/u);
   assert.ok(!html.includes("first tester"));
+});
+
+test("an invite link opens a page that hands the code to the app", async () => {
+  const { call, code } = await setup({ upstreamReply: () => Response.json({}) });
+  const page = await call(`/invite/${code.toUpperCase()}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /text\/html/u);
+  const html = await page.text();
+  assert.ok(html.includes(`href="moondog://invite/${code}"`));
+  assert.ok(html.includes("https://moondog.audiofool.ai"));
+  assert.equal((await call("/invite/md-not-a-code")).status, 404);
+  assert.equal((await call("/invite/<script>")).status, 404);
 });
 
 test("an image goes to the vision model when the owner set one apart, and to the chat model otherwise", async () => {

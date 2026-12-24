@@ -11,7 +11,7 @@ export function desktopTarget(platform = process.platform, arch = process.arch) 
 }
 
 // identity is electron-builder's form of the Developer ID (builderSigningIdentity), or null to leave the app unsigned.
-export function desktopConfig({ root, version, buildNumber, output, target, sign = false, identity = null, musicUsage, music = false }) {
+export function desktopConfig({ root, version, buildNumber, output, target, sign = false, identity = null, musicUsage, listenUsage, music = false }) {
   const icon = path.join(root, "assets/brand/moondog-app-icon.png");
   return {
     appId: "ai.audiofool.moondog",
@@ -19,7 +19,7 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
     extraMetadata: { version },
     buildVersion: buildNumber,
     directories: { output, buildResources: "build-resources" },
-    files: ["package.json", "main.mjs", "preload.cjs", "core-process.mjs", "window-room.mjs", "preview-player.mjs", "strings.mjs", "updates.mjs", "shutdown.mjs",
+    files: ["package.json", "main.mjs", "preload.cjs", "core-process.mjs", "window-room.mjs", "preview-player.mjs", "keep-recordings.mjs", "strings.mjs", "themes.mjs", "updates.mjs", "shutdown.mjs",
       "platform.mjs", "lifecycle.mjs", "dist/**/*", "!dist/**/*.map"],
     // GitHub prereleases use the same per-platform feed names as stable releases.
     publish: [{ provider: "github", owner: "Audiofool934", repo: "moondog", channel: "latest" }],
@@ -42,7 +42,9 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
       type: "distribution",
       entitlements: "build-resources/entitlements.mac.plist",
       entitlementsInherit: "build-resources/entitlements.mac.plist",
-      extendInfo: { NSAppleMusicUsageDescription: musicUsage, NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from." },
+      extendInfo: { ...(music ? { MoondogPublicPlaylistReader: true } : {}), NSAppleMusicUsageDescription: musicUsage,
+        ...(listenUsage ? { NSAudioCaptureUsageDescription: listenUsage } : {}),
+        NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from." },
       identity,
       // pack.mjs notarizes the app and the DMG itself, so an interrupted submission can resume.
       notarize: false,

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { openZipArchive } from "../../importers/zip-reader.mjs";
@@ -192,7 +191,9 @@ function normalizedMusicRows(records, capturedAt) {
     fail("Spotify music history contains too many records.");
   }
   const capturedMilliseconds = Date.parse(capturedAt);
-  return records.map((record, index) => {
+  const rows = [];
+  let firstProblem = null;
+  const readRow = (record, index) => {
     if (!record || typeof record !== "object" || Array.isArray(record)) {
       fail(`Spotify music history record ${index + 1} is invalid.`);
     }
@@ -217,7 +218,18 @@ function normalizedMusicRows(records, capturedAt) {
         playedMs: record.msPlayed,
       }),
     };
-  });
+  };
+  for (const [index, record] of records.entries()) {
+    try {
+      rows.push(readRow(record, index));
+    } catch (error) {
+      if (!(error instanceof SpotifyAccountDataHistoryError)) throw error;
+      firstProblem ??= error;
+    }
+  }
+  // One unusable play is left out and counted. A file with nothing usable in it is refused.
+  if (firstProblem && !rows.length) throw firstProblem;
+  return { rows, unidentified: records.length - rows.length };
 }
 
 function normalizedMemberNames(memberNames) {
@@ -268,9 +280,8 @@ export function projectSpotifyAccountDataHistory({
     fail("Spotify account-data archive size is invalid.");
   }
   const normalizedMembers = normalizedMemberNames(memberNames);
-  const rows = normalizedMusicRows(records, normalizedCapturedAt).sort(
-    (left, right) => lexicalCompare(left.tuple, right.tuple),
-  );
+  const { rows, unidentified } = normalizedMusicRows(records, normalizedCapturedAt);
+  rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple));
   const importBatchId = uuidV5(
     `${normalizedSubjectId}\0${archiveSha256}`,
     SPOTIFY_ACCOUNT_DATA_BATCH_NAMESPACE,
@@ -352,6 +363,7 @@ export function projectSpotifyAccountDataHistory({
       latestOccurredAt === null ? null : Date.parse(latestOccurredAt),
     track_refs: [...trackRefs.values()],
     listening_events: listeningEvents,
+    excluded_records: { non_music: 0, unidentified },
     import_batch: {
       import_batch_id: importBatchId,
       subject_id: normalizedSubjectId,
@@ -366,12 +378,6 @@ export function projectSpotifyAccountDataHistory({
       imported_at: normalizedCapturedAt,
     },
   };
-}
-
-async function sha256File(filePath) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return hash.digest("hex");
 }
 
 async function openArchive(archivePath) {
@@ -446,6 +452,7 @@ export async function readSpotifyAccountDataHistoryArchive({
   archivePath,
   subjectId,
   capturedAt = new Date().toISOString(),
+  onProgress,
 } = {}) {
   if (typeof archivePath !== "string" || !archivePath.trim()) {
     fail("A Spotify account-data ZIP path is required.");
@@ -475,13 +482,17 @@ export async function readSpotifyAccountDataHistoryArchive({
   // One open archive serves the listing and every member, and is closed even when a check fails.
   const archive = await openArchive(resolvedPath);
   let members;
+  let archiveSha256;
   let profileMembers;
   const records = [];
   const documents = {};
+  let unreadableDocuments = 0;
   try {
     const listing = archive.names.join("\n");
     members = selectedMusicMembers(listing);
     profileMembers = selectedProfileMembers(listing);
+    const total = members.length + profileMembers.length;
+    let count = 0;
     let totalJsonBytes = 0;
     for (const member of members) {
       const jsonText = await zipText(archive, SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS.maximumMemberBytes, member.name);
@@ -501,10 +512,11 @@ export async function readSpotifyAccountDataHistoryArchive({
       if (!Array.isArray(parsed)) {
         fail(`Spotify music history segment ${member.index} is not an array.`);
       }
-      records.push(...parsed);
-      if (records.length > SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS.maximumRecords) {
+      if (records.length + parsed.length > SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS.maximumRecords) {
         fail("Spotify music history contains too many records.");
       }
+      for (const record of parsed) records.push(record);
+      onProgress?.({ stage: "files", count: ++count, total });
     }
 
     for (const member of profileMembers) {
@@ -521,14 +533,16 @@ export async function readSpotifyAccountDataHistoryArchive({
           jsonText.replace(/^\uFEFF/u, ""),
         );
       } catch {
-        fail(`Spotify account-profile file ${member.basename} is invalid JSON.`);
+        // These files are optional, so the plays are kept without this one.
+        unreadableDocuments += 1;
       }
+      onProgress?.({ stage: "files", count: ++count, total });
     }
+    archiveSha256 = await archive.digest(file);
   } finally {
     archive.close();
   }
 
-  const archiveSha256 = await sha256File(resolvedPath);
   const historyBundle = projectSpotifyAccountDataHistory({
     subjectId,
     records,
@@ -537,7 +551,8 @@ export async function readSpotifyAccountDataHistoryArchive({
     memberNames: members.map(({ name }) => path.posix.basename(name)),
     capturedAt,
   });
-  if (profileMembers.length === 0) return historyBundle;
+  historyBundle.excluded_records.unidentified += unreadableDocuments;
+  if (Object.keys(documents).length === 0) return historyBundle;
   return mergeSpotifyAccountProfile(
     historyBundle,
     projectSpotifyAccountDataProfile({

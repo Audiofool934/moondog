@@ -16,7 +16,8 @@ contextBridge.exposeInMainWorld("moondogApp", {
   setBusy: (busy) => ipcRenderer.send("busy", busy === true),
   // The record alone in the window: whether it shows, whether it floats above other windows, and
   // whether the pointer is over the window, which the page cannot see over its drag region.
-  setImmersive: (on) => ipcRenderer.send("immersive", on === true),
+  // The mini player enters it with the window shrunk to a small square, kept above the others.
+  setImmersive: (on, mini) => ipcRenderer.send("immersive", on === true, mini === true),
   setPinned: (on) => ipcRenderer.invoke("pin", on === true),
   // Moves the window while the record alone is held: "start", then "end", which answers how far it went.
   dragWindow: (phase) => ipcRenderer.invoke("drag-window", phase === "start" ? "start" : "end"),
@@ -27,10 +28,13 @@ contextBridge.exposeInMainWorld("moondogApp", {
   confirm: (options) => ipcRenderer.invoke("confirm", options),
   ask: (options) => ipcRenderer.invoke("ask", options),
   chooseFile: (options) => ipcRenderer.invoke("choose-file", options),
+  exportPlaylistFiles: (playlistId) => ipcRenderer.invoke("export-playlist-files", playlistId),
   version: () => ipcRenderer.invoke("version"),
   // The window's light, dark or the system's, and the Dock's icon: { theme, icon }.
   appearance: () => ipcRenderer.invoke("appearance"),
-  setAppearance: (choice) => ipcRenderer.invoke("set-appearance", { theme: choice?.theme, icon: choice?.icon }),
+  setAppearance: (choice) => ipcRenderer.invoke("set-appearance", { ...(choice?.theme ? { theme: choice.theme } : {}), ...(choice?.icon ? { icon: choice.icon } : {}), ...(choice?.cover ? { cover: choice.cover } : {}), ...(choice?.custom ? { custom: { ground: choice.custom.ground, ink: choice.custom.ink } } : {}), ...(typeof choice?.motion === "boolean" ? { motion: choice.motion } : {}) }),
+  // The theme as the window opens, read at once so the first frame already wears it.
+  appearanceNow: (() => { try { return ipcRenderer.sendSync("appearance-now"); } catch { return null; } })(),
   // A newer Moondog on its way or ready, and a way to restart into it.
   updateState: () => ipcRenderer.invoke("update"),
   onUpdate: (callback) => ipcRenderer.on("update", (_event, state) => callback(state)),
@@ -41,4 +45,7 @@ contextBridge.exposeInMainWorld("moondogApp", {
   // Whole Apple Music songs through the app's MusicKit helper, where this Mac allows them.
   appleMusic: (command) => ipcRenderer.invoke("apple-music", command),
   onAppleMusic: (callback) => ipcRenderer.on("apple-music", (_event, message) => callback(message)),
+  // The sound of the music playing, as numbers (native/listen.swift), while Appearance's motion is on.
+  hearsMusic: () => ipcRenderer.invoke("hears-music"),
+  onSound: (callback) => ipcRenderer.on("sound", (_event, message) => callback(message)),
 });

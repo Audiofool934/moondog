@@ -27,6 +27,7 @@ const REFUSALS = Object.freeze({
   daily_allowance_used: "You've used today's Moondog allowance. It starts again at midnight, Beijing time.",
   beta_capacity_reached: "The Moondog model is at today's limit for all testers. It starts again at midnight, Beijing time.",
   rate_limited: "Too many requests in a minute. Wait a moment and try again.",
+  request_too_large: "The images in this conversation are too large for Moondog's model. Try a smaller copy, or start a new conversation.",
 });
 
 function inviteError(code, message, cause) {
@@ -37,6 +38,37 @@ function inviteError(code, message, cause) {
 }
 
 export const isMoondogProvider = (providerId) => providerId === MOONDOG_PROVIDER;
+
+// Read the gateway's final usage event before Pi fills in missing counters with zeros.
+// Record only timings and counts. Text and tool arguments stay out of these rows.
+export function moondogUsage(model, trace, task) {
+  if (!trace || !isMoondogProvider(model.provider)) return {};
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  let firstTextMs = null;
+  let firstToolMs = null;
+  return {
+    onProviderStreamEvent(chunk) {
+      const delta = chunk?.choices?.[0]?.delta;
+      if (delta?.content) firstTextMs ??= elapsed();
+      if (delta?.tool_calls?.length) firstToolMs ??= elapsed();
+      const usage = chunk?.usage;
+      if (!usage) return;
+      trace.record({ source: "moondog", task, firstTextMs, firstToolMs, elapsedMs: elapsed(),
+        promptTokens: count(usage.prompt_tokens),
+        cachedTokens: count(usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens),
+        completionTokens: count(usage.completion_tokens),
+        reasoningTokens: count(usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens) });
+    },
+  };
+}
+
+// Work that runs out of sight, such as rebuilding the reading or reflecting on memory, asks Moondog's
+// gateway for the whole reply at once. A long reasoning answer relayed token by token can use up the
+// gateway's CPU and end without its last event; nobody watches these replies arrive anyway.
+export const backgroundRequestHeaders = (providerId, headers) =>
+  isMoondogProvider(providerId) ? { ...headers, "x-moondog-delivery": "whole" } : headers;
 
 // The gateway's address. MOONDOG_MODEL_URL points a development build at another gateway.
 export function moondogModelUrl(environment = process.env) {
@@ -133,7 +165,10 @@ export function addMoondogModel(models, invite, environment = process.env) {
     models: [{
       id: MOONDOG_MODEL, name: "Moondog", provider: MOONDOG_PROVIDER, api: "openai-completions", baseUrl,
       // The gateway passes images through, so vision on auto is the model itself.
-      reasoning: false, input: ["text", "image"],
+      // The gateway accepts low, high and max. Omitting effort leaves even a short
+      // title at the upstream default. The output limit includes reasoning.
+      reasoning: true, thinkingLevelMap: { off: null, minimal: null, medium: null, max: "max" },
+      compat: { maxTokensField: "max_tokens" }, input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 128_000, maxTokens: 8192,
     }],
@@ -148,7 +183,7 @@ export function addMoondogModel(models, invite, environment = process.env) {
  * words for the listener, or null when the answer is not one of the gateway's refusals.
  */
 export async function moondogRefusal(response) {
-  if (!response || response.ok || ![401, 403, 429].includes(response.status)) return null;
+  if (!response || response.ok || ![401, 403, 413, 429].includes(response.status)) return null;
   const body = await response.clone().json().catch(() => null);
   const code = body?.error?.code;
   if (!Object.hasOwn(REFUSALS, code)) return null;

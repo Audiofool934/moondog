@@ -39,7 +39,7 @@ const catalog = [
     version: "1",
     state: "enabled",
     effect: "read_local",
-    description: "Inspect aggregate Apple Music import readiness.",
+    description: "Inspect Apple Music readiness or read saved import receipts.",
     agent_tool: {
       name: "moondog_source_status",
       label: N_("Check your music sources"),
@@ -65,6 +65,17 @@ const catalog = [
     agent_tool: {
       name: "moondog_memory_status",
       label: N_("Check what I remember"),
+    },
+  },
+  {
+    id: "skill.read",
+    version: "1",
+    state: "enabled",
+    effect: "read_local",
+    description: "Read one local learned practice by name when its index description matches the current request.",
+    agent_tool: {
+      name: "moondog_skill",
+      label: N_("Read a learned practice"),
     },
   },
   {
@@ -239,7 +250,7 @@ const catalog = [
     state: "enabled",
     effect: "play_preview",
     description:
-      "Play 30-second Apple Music previews of named songs or one album, as a queue in the host's player.",
+      "Play or append named Apple Music songs or an album in the host's player.",
     requires_music_preview: true,
     agent_tool: {
       name: "moondog_music_preview",
@@ -313,6 +324,11 @@ const catalog = [
       name: "moondog_music_artist_similarity",
       label: N_("Find music nearby"),
     },
+  },
+  {
+    id: "listening.moment", version: "1", state: "enabled", effect: "write_local",
+    description: "Keep the listener's current situation and temporary directions in this conversation.",
+    agent_tool: { name: "moondog_listening_moment", label: N_("Update this listening session") },
   },
   {
     id: "memory.inspect",
@@ -606,6 +622,17 @@ const catalog = [
     agent_tool: {
       name: "moondog_collection_list",
       label: N_("Look in the library"),
+    },
+  },
+  {
+    id: "collection.show",
+    version: "1",
+    state: "enabled",
+    effect: "read_local",
+    description: "Show an ordered selection of albums in the listener's Library.",
+    agent_tool: {
+      name: "moondog_show_records",
+      label: N_("Show records on the wall"),
     },
   },
   {

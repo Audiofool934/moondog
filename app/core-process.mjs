@@ -18,7 +18,7 @@ process.parentPort.on("message", ({ data }) => {
 });
 
 globalThis[Symbol.for("moondog.host")] = {
-  runRoom: (services) => runWindowRoom(services, { port, send, quit: quit.signal, focus }),
+  runRoom: (services) => runWindowRoom(services, { port, hostPort: process.parentPort, send, quit: quit.signal, focus }),
   // The port would keep this process alive after the room closes.
   closed: () => {
     port.close();

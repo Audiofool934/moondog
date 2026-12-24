@@ -17,7 +17,7 @@ export default {
   "external.neighbors": ({ seed }) => seed ? `ListenBrainz 听友相邻，从 ${seed} 出发` : "ListenBrainz 听友相邻",
   "external.listenbrainz": ({ neighbor, date }) => `${neighbor}（Wikidata 身份，CC0，检索于 ${date}；这不是音频相似）`,
   "external.appleMusic": ({ date }) => `Apple Music US 曲名匹配（检索于 ${date}）`,
-  "external.limit": "导入曲库里的精确同名同艺人是唯一排除项，所以这不代表你从未听过。这些是供试听的建议。",
+  "external.limit": "曲库和播放记录只涵盖你听过的一部分音乐。这些推荐里可能有你已经熟悉的歌。",
   "external.from": ({ parts, limit }) => `来源：${parts.join("，以及")}。${limit}`,
 
   "failure.deviceList": ({ noMatch, names, code }) => `设备名称${noMatch ? "没有匹配成功" : "匹配到多个设备"}。Spotify 当前可见：${names}。请用显示的名称说“在该设备上播放它”，所选歌曲会保留。尚未发送歌曲播放请求。 (${code})`,
@@ -65,7 +65,7 @@ export default {
   "plan.avoidedLeftOut": ({ titles }) => `按你的要求略过了：${titles}。`,
   "queue.skippedKnown": ({ count }) => `按你的要求跳过 ${count} 首有保留听歌记录的曲目。`,
   "queue.mix": ({ familiar = 0, returning = 0, heard = 0, known_artist: knownArtist = 0, new: fresh = 0 }) =>
-    `根据你的听歌记录：${[familiar && `熟悉的 ${familiar} 首`, returning && `久违的 ${returning} 首`, heard && `听过一两次的 ${heard} 首`, knownArtist && `熟悉歌手的新歌 ${knownArtist} 首`, fresh && `没听过的 ${fresh} 首`].filter(Boolean).join("，")}。`,
+    `根据你的听歌记录：${[familiar && `熟悉的 ${familiar} 首`, returning && `久违的 ${returning} 首`, heard && `以前听过的 ${heard} 首`, knownArtist && `熟悉歌手的新歌 ${knownArtist} 首`, fresh && `没听过的 ${fresh} 首`].filter(Boolean).join("，")}。`,
   "queue.observationTruncated": "仅检查了 Spotify 返回的有限队列片段，无法保证未显示部分没有重复。",
   "queue.notAddedHeading": "还没加入：",
   "queue.earlierReceipt": "这是上次队列操作的结果；这次澄清没有再次添加歌曲。",
@@ -94,7 +94,7 @@ export default {
   "action.playlist.remove_track": "歌单曲目移除",
   "action.other": "更改请求",
   "write.unknown": ({ action, target }) => `Spotify 的${action}${target ? `（「${target}」）` : ""}结果尚未确认。请先检查，再决定是否重试。`,
-  "write.unfollowed": ({ name }) => `已从你的 Spotify 音乐库移除歌单「${name}」（取消收藏）。歌单可能仍对其他听众存在；这不是全局删除。`,
+  "write.unfollowed": ({ name }) => `已从你的 Spotify 资料库移除歌单「${name}」（取消收藏）。歌单可能仍对其他听众存在；这不是全局删除。`,
   "write.renamed": ({ name }) => `Spotify 已接受歌单重命名为「${name}」。`,
   "write.trackRemoved": ({ name }) => `Spotify 已接受从「${name}」移除 1 首曲目。`,
   "write.accepted": ({ action, count, targets }) => `Spotify 已接受${action}${count === null ? "" : `（${count} 首）`}${targets ? `：${targets}` : ""}。`,
@@ -136,5 +136,5 @@ export default {
   "generate.stream": ({ minutes }) => `音乐流会在这台电脑 上一首接一首地做下去，最多 ${minutes} 分钟，随时可以停。`,
   "onAir.request": "开播吧：按现在的感觉做新的音乐，一直放下去",
   "turn.cancelled": "已取消后续操作。",
-  "turn.interrupted": "回复中断；已确认的 Spotify 操作结果如下。未重新执行任何操作。",
+  "turn.interrupted": "回复已中断。以下是 Moondog 记录的结果。",
 };

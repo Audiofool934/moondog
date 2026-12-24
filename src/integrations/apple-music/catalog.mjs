@@ -1,5 +1,7 @@
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { appleMusicStorefront } from "./storefront.mjs";
+import { appleMusicSongId } from "./song-id.mjs";
+import { catalogNameKey, exactLibrarySong, matchesLibrarySong, normalizedArtistName, normalizedTrackTitle, sameCreditedArtist, storedRecordingAgrees } from "../../core/track-title.mjs";
 
 export const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
   "2837a09e-e5f0-5aa5-b271-bb99d8b0de20";
@@ -11,6 +13,8 @@ export const APPLE_MUSIC_CATALOG_LIMITS = Object.freeze({
   discoveryQueriesMax: 3,
   trackSearchResultsMax: 12,
   outputTracksMax: 12,
+  // Apple gives no limit on the IDs in one lookup. This is a whole Library play.
+  trackLookupIdsMax: 50,
   artistSearchResultsMax: 10,
   exactArtistCandidatesMax: 4,
   releasesPerArtistMax: 50,
@@ -71,13 +75,33 @@ function safeText(value, maximum) {
 }
 
 function normalizeForMatch(value) {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase("und")
-    .replace(releaseSuffixPattern, "")
+  const literal = String(value ?? "").normalize("NFKC").toLocaleLowerCase("und").trim();
+  const title = literal.replace(releaseSuffixPattern, "").trim() || literal;
+  return title
     .replace(/["'‘’“”`]/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+    .trim() || title;
+}
+
+const albumEdition = /\s*(?:[([]|\s+[-\u2013\u2014]\s+)(?:super deluxe|deluxe|expanded|special|collector['’]s|(?:\d+(?:st|nd|rd|th) )?anniversary) edition[)\]]?$/iu;
+
+function preferNamedCredit(candidates, artist) {
+  const credit = item => item.artist_credit ?? item.artist_name;
+  const literal = normalizedArtistName(artist);
+  const wanted = catalogNameKey(artist);
+  return candidates.find(item => normalizedArtistName(credit(item)) === literal) ??
+    candidates.find(item => catalogNameKey(credit(item)) === wanted) ?? candidates[0];
+}
+
+// Prefer the exact title, then a labeled edition. Within each, prefer the exact credit.
+function namedRecording(items, wantedTitle, artist, { album = false } = {}) {
+  const eligible = items.filter(item => sameCreditedArtist(artist, [item.artist_credit ?? item.artist_name]));
+  const exact = preferNamedCredit(eligible.filter(item => normalizeForMatch(item.title) === wantedTitle), artist);
+  if (exact) return exact;
+  return preferNamedCredit(eligible.filter(item => {
+    const title = album ? item.title.replace(albumEdition, "") : item.title;
+    return normalizeForMatch(normalizedTrackTitle(title)) === wantedTitle;
+  }), artist);
 }
 
 function safeCatalogId(value) {
@@ -220,7 +244,7 @@ function normalizeRelease(raw, expectedArtistId) {
   return release;
 }
 
-function normalizeTrack(raw, fullSongs) {
+function normalizeTrack(raw) {
   if (
     !isPlainObject(raw) ||
     raw.wrapperType !== "track" ||
@@ -248,7 +272,6 @@ function normalizeTrack(raw, fullSongs) {
   ) {
     track.duration_ms = raw.trackTimeMillis;
   }
-  if (fullSongs) track.catalog_id = catalogId;
   const primaryGenre = safeText(raw.primaryGenreName, 128);
   const catalogUrl = safeAppleMusicUrl(raw.trackViewUrl);
   const date = releaseDate(raw.releaseDate);
@@ -259,6 +282,8 @@ function normalizeTrack(raw, fullSongs) {
   const artworkUrl = safeArtworkUrl(raw.artworkUrl100);
   if (previewUrl) track.preview_url = previewUrl;
   if (artworkUrl) track.artwork_url = artworkUrl;
+  // Discovery copies public rows with opaque refs. Keep the recording ID for native playback lookup.
+  Object.defineProperty(track, "catalog_id", { value: catalogId });
   return track;
 }
 
@@ -395,7 +420,6 @@ async function parseJsonResponse(response) {
 }
 
 export function createAppleMusicCatalogClient({
-  fullSongs = false,
   fetchImpl = globalThis.fetch,
   now = Date.now,
   cacheTtlMs = APPLE_MUSIC_CATALOG_LIMITS.cacheTtlMs,
@@ -463,6 +487,9 @@ export function createAppleMusicCatalogClient({
       request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song", limit: 200 }));
   }
 
+  const trackKey = (catalogId, country = storefront()) => `track-id|${country}|${catalogId}`;
+  const isTrackId = (value) => typeof value === "string" && /^\d{1,20}$/u.test(value);
+
   return Object.freeze({
     async searchTracks(query) {
       const cleaned = cleanInputText(
@@ -481,8 +508,31 @@ export function createAppleMusicCatalogClient({
           limit: APPLE_MUSIC_CATALOG_LIMITS.trackSearchResultsMax,
           explicit: "No",
         });
-        return results.map(raw => normalizeTrack(raw, fullSongs)).filter(Boolean);
+        return results.map(normalizeTrack).filter(Boolean);
       });
+    },
+
+    // A recording imported from an Apple Music playlist already has its catalog identity.
+    async trackById(catalogId) {
+      if (!isTrackId(catalogId)) return null;
+      return cachedRequest(cache, trackKey(catalogId), cacheTtlMs, now, async () => {
+        const results = await request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song" });
+        return normalizeTrack(results.find((track) => safeCatalogId(track?.trackId) === catalogId));
+      });
+    },
+
+    // Reads several recordings in one request, for trackById to answer from. Returns the IDs whose request failed.
+    async readTracks(catalogIds) {
+      const ids = [...new Set(catalogIds)].filter(isTrackId);
+      const fresh = ids.filter((id) => !(cache.get(trackKey(id))?.expires_at_ms > now()));
+      for (let at = 0; at < fresh.length; at += APPLE_MUSIC_CATALOG_LIMITS.trackLookupIdsMax) {
+        const batch = fresh.slice(at, at + APPLE_MUSIC_CATALOG_LIMITS.trackLookupIdsMax);
+        const found = request("/lookup", { id: batch.join(","), country: storefront().toLowerCase(), entity: "song", limit: 200 })
+          .then((results) => new Map(results.map(normalizeTrack).filter(Boolean).map((track) => [track.catalog_id, track])));
+        for (const id of batch) void cachedRequest(cache, trackKey(id), cacheTtlMs, now, async () => (await found).get(id) ?? null);
+      }
+      const reads = await Promise.allSettled(ids.map((id) => cache.get(trackKey(id)).promise));
+      return ids.filter((_id, index) => reads[index].status === "rejected");
     },
 
     async searchAlbums(query) {
@@ -498,7 +548,8 @@ export function createAppleMusicCatalogClient({
     async albumTracks(albumId) {
       const catalogId = typeof albumId === "string" && /^\d{1,20}$/u.test(albumId) ? albumId : null;
       if (!catalogId) fail("apple_music_catalog_query_invalid", "The album identity is invalid.");
-      const key = `album-tracks|${storefront()}|${catalogId}`;
+      const country = storefront();
+      const key = `album-tracks|${country}|${catalogId}`;
       return cachedRequest(cache, key, cacheTtlMs, now, async () => {
         const results = await request("/lookup", { id: catalogId, country: storefront().toLowerCase(), entity: "song", limit: 200 });
         const order = (raw) => (Number.isSafeInteger(raw?.discNumber) ? raw.discNumber : 1) * 1000 + (Number.isSafeInteger(raw?.trackNumber) ? raw.trackNumber : 999);
@@ -508,10 +559,13 @@ export function createAppleMusicCatalogClient({
         if (!songs.length && artistId) {
           songs = (await artistSongResults(artistId)).filter((raw) => song(raw) && safeCatalogId(raw.collectionId) === catalogId);
         }
-        return songs
+        const tracks = songs
           .sort((left, right) => order(left) - order(right))
-          .map(raw => normalizeTrack(raw, fullSongs))
+          .map(normalizeTrack)
           .filter(Boolean);
+        // Playing the album asks for the same recordings by ID.
+        for (const track of tracks) void cachedRequest(cache, trackKey(track.catalog_id, country), cacheTtlMs, now, async () => track);
+        return tracks;
       });
     },
 
@@ -546,7 +600,7 @@ export function createAppleMusicCatalogClient({
     },
 
     async artistSongs(artistId) {
-      return (await artistSongResults(artistId)).map(raw => normalizeTrack(raw, fullSongs)).filter(Boolean);
+      return (await artistSongResults(artistId)).map(normalizeTrack).filter(Boolean);
     },
   });
 }
@@ -562,12 +616,10 @@ function candidateSummary(artist, releases = []) {
 }
 
 export function createAppleMusicCatalog({
-  fullSongs = false,
   storefront = appleMusicStorefront,
-  client = createAppleMusicCatalogClient({ storefront, fullSongs }),
+  client = createAppleMusicCatalogClient({ storefront }),
   now = Date.now,
 } = {}) {
-  const playable = (track) => fullSongs ? Boolean(track.catalog_id) : Boolean(track.preview_url);
   if (
     !client ||
     typeof client.searchTracks !== "function" ||
@@ -645,54 +697,87 @@ export function createAppleMusicCatalog({
       };
     },
 
-    // One named recording with a playable preview: the exact title first, then a version of it.
-    async findPreview({ title, artist } = {}) {
+    // Reads known recordings together before findPreview is asked for each. Returns the IDs that could not be read.
+    async readTracks(catalogIds, { signal } = {}) {
+      signal?.throwIfAborted();
+      const failed = await client.readTracks?.(catalogIds) ?? [];
+      signal?.throwIfAborted();
+      return failed;
+    },
+
+    // A preview, or an exact catalog recording for a player that can play whole songs.
+    async findPreview({ title, artist, catalogId, allowCatalogOnly = false, exactRecording = false } = {}, { signal } = {}) {
+      signal?.throwIfAborted();
+      const nativeId = track => allowCatalogOnly === true && appleMusicSongId(track);
+      const wanted = { title, artist_credit: artist };
+      const matches = track => matchesLibrarySong(wanted, track.title, [track.artist_credit]);
+      const result = track => {
+        const id = nativeId(track);
+        return { state: track ? "resolved" : "not_found", source: sourceMetadata(now, storefront),
+          ...(track ? { track: id ? { ...track, catalog_id: id } : track } : {}) };
+      };
+      if (catalogId) {
+        const track = await client.trackById?.(catalogId);
+        signal?.throwIfAborted();
+        const playable = track?.preview_url || nativeId(track) === catalogId ? track : null;
+        if (!exactRecording) return result(playable);
+        // The stored ID names the recording, whatever title this storefront gives it. One this storefront lacks,
+        // or one that names another artist or another kind of recording, is looked for again by name.
+        if (playable && appleMusicSongId(track) === catalogId && storedRecordingAgrees(wanted, track.title, [track.artist_credit])) return result(track);
+      }
       const cleanedTitle = cleanInputText(title, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "track title");
       const cleanedArtist = cleanInputText(artist, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "artist");
       const wantedTitle = normalizeForMatch(cleanedTitle);
-      const wantedArtist = normalizeForMatch(cleanedArtist);
       const pick = (tracks) => {
-        const results = tracks.filter((track) => playable(track) && normalizeForMatch(track.artist_credit).includes(wantedArtist));
-        return results.find((candidate) => normalizeForMatch(candidate.title) === wantedTitle) ??
-          results.find((candidate) => normalizeForMatch(candidate.title).startsWith(wantedTitle));
+        if (exactRecording) {
+          const found = tracks.filter(track => (track.preview_url || nativeId(track)) && matches(track));
+          return preferNamedCredit(found.filter(track => exactLibrarySong(wanted, track.title, [track.artist_credit])), cleanedArtist) ??
+            preferNamedCredit(found, cleanedArtist);
+        }
+        const playable = tracks.filter(track => track.preview_url || (nativeId(track) && matches(track)));
+        return namedRecording(playable, wantedTitle, cleanedArtist);
       };
       let track = pick(await client.searchTracks(`${cleanedArtist} ${cleanedTitle}`));
+      signal?.throwIfAborted();
       if (!track && typeof client.artistSongs === "function") {
         for (const named of await namedArtists(cleanedArtist)) {
+          signal?.throwIfAborted();
           track = pick(await client.artistSongs(named.catalog_id));
           if (track) break;
         }
       }
-      return {
-        state: track ? "resolved" : "not_found",
-        source: sourceMetadata(now, storefront),
-        ...(track ? { track } : {}),
-      };
+      signal?.throwIfAborted();
+      return result(track);
     },
 
-    // One named album's previews, in order: the exact title first, then an edition of it.
-    async findAlbumPreviews({ title, artist } = {}) {
+    // One named album's playable recordings, in track order.
+    async findAlbumPreviews({ title, artist, allowCatalogOnly = false, fullAlbum = false } = {}, { signal } = {}) {
+      signal?.throwIfAborted();
       if (typeof client.searchAlbums !== "function" || typeof client.albumTracks !== "function") {
         fail("apple_music_catalog_unavailable", "Album previews are unavailable.");
       }
       const cleanedTitle = cleanInputText(title, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "album title");
       const cleanedArtist = cleanInputText(artist, APPLE_MUSIC_CATALOG_LIMITS.discoveryQueryLengthMax, "apple_music_catalog_query_invalid", "artist");
       const wantedTitle = normalizeForMatch(cleanedTitle);
-      const wantedArtist = normalizeForMatch(cleanedArtist);
-      const pick = (albums) => albums.find((candidate) => normalizeForMatch(candidate.title) === wantedTitle) ??
-        albums.find((candidate) => normalizeForMatch(candidate.title).startsWith(wantedTitle));
-      let album = pick((await client.searchAlbums(`${cleanedArtist} ${cleanedTitle}`))
-        .filter((candidate) => normalizeForMatch(candidate.artist_credit).includes(wantedArtist)));
+      let album = namedRecording(await client.searchAlbums(`${cleanedArtist} ${cleanedTitle}`), wantedTitle, cleanedArtist, { album: true });
+      signal?.throwIfAborted();
       if (!album) {
         for (const named of await namedArtists(cleanedArtist)) {
-          const release = pick(await client.artistReleases(named.catalog_id));
+          signal?.throwIfAborted();
+          const release = namedRecording(await client.artistReleases(named.catalog_id), wantedTitle, cleanedArtist, { album: true });
           if (!release) continue;
           album = { catalog_id: release.catalog_id, title: release.title, artist_credit: release.artist_name,
             ...(release.catalog_url ? { catalog_url: release.catalog_url } : {}) };
           break;
         }
       }
-      const tracks = album ? (await client.albumTracks(album.catalog_id)).filter(playable).slice(0, 30) : [];
+      signal?.throwIfAborted();
+      const tracks = album ? (await client.albumTracks(album.catalog_id)).flatMap(track => {
+        const id = allowCatalogOnly && appleMusicSongId(track);
+        if (id) return [{ ...track, catalog_id: id }];
+        return track.preview_url ? [track] : [];
+      }).slice(0, fullAlbum ? 200 : 30) : [];
+      signal?.throwIfAborted();
       return {
         state: tracks.length ? "resolved" : "not_found",
         source: sourceMetadata(now, storefront),

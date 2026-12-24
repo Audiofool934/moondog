@@ -197,23 +197,23 @@ test("NetEase starting ends a stream past starting", async () => {
   }
 });
 
-test("moving playing Spotify onto this Mac quiets the other players first; onto a phone, it doesn't", async () => {
+test("a completed Spotify move tells the room that Spotify started", async () => {
   for (const [name, type, quiets] of [[THIS_MAC.name, "Computer", true], ["Pixel 9", "Smartphone", false]]) {
     const order = [];
     const { app } = base();
     app.spotifyReady = () => true;
-    app.quietOtherPlayers = async (starting) => { order.push(`quiet:${starting}`); };
+    app.spotifyPlaybackStarted = device => { if (app.spotifyOnThisMac(device)) order.push("quiet:spotify"); };
     app.spotifyConnection = { service: {
       async currentPlayer() { return { state: "available", is_playing: true, progress_ms: 0, device: { name: "Elsewhere", type: "Speaker" }, item: { name: "S", uri: "spotify:track:s", artists: ["A"], duration_ms: 200_000 } }; },
       async queue() { return { queue: [] }; },
       async devices() { return { devices: [{ id: "d0", name, type, is_active: false }] }; },
-      async transfer() { order.push("transfer"); },
+      async transfer(_input, { onPlaybackStarted }) { order.push("transfer"); await onPlaybackStarted({ name, type }); },
     } };
     const room = await open(app);
     try {
       await room.post({ type: "devices" });
       await room.post({ type: "transfer", ref: "0" });
-      assert.deepEqual(order, quiets ? ["quiet:spotify", "transfer"] : ["transfer"], name);
+      assert.deepEqual(order, quiets ? ["transfer", "quiet:spotify"] : ["transfer"], name);
     } finally {
       await room.stop();
     }

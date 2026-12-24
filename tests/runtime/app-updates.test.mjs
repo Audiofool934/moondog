@@ -4,9 +4,23 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { createUpdates } from "../../app/updates.mjs";
-import { installDownloadedUpdate } from "../../app/lifecycle.mjs";
+import { installDownloadedUpdate, pageGone, restartOptions } from "../../app/lifecycle.mjs";
 import { createCoreShutdown } from "../../app/shutdown.mjs";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a lost page restarts Moondog, and one lost at once does not restart it again and again", () => {
+  assert.equal(pageGone({ reason: "crashed", uptime: 3_600, quitting: false }), "restart");
+  assert.equal(pageGone({ reason: "oom", uptime: 60, quitting: false }), "restart");
+  assert.equal(pageGone({ reason: "crashed", uptime: 5, quitting: false }), "quit");
+  assert.equal(pageGone({ reason: "crashed", uptime: 3_600, quitting: true }), null);
+  assert.equal(pageGone({ reason: "clean-exit", uptime: 3_600, quitting: false }), null);
+});
+
+test("a restart after a lost page does not open the invite link that started Moondog again", () => {
+  const link = "Moondog://invite/md-0123456789abcdefghijklmn";
+  assert.deepEqual(restartOptions({ argv: ["Moondog.exe", "--force-dark-mode", link] }), { args: ["--force-dark-mode"] });
+  assert.deepEqual(restartOptions({ appImage: "/apps/Moondog.AppImage", argv: ["moondog", link] }), { execPath: "/apps/Moondog.AppImage", args: [] });
+});
 
 // A stand-in for electron-updater's autoUpdater that records what the app asks of it.
 function fakeUpdater({ available = true } = {}) {
@@ -165,6 +179,41 @@ test("bounded shutdown waits for forced exit and refuses a core that stays alive
   core.kill = () => { core.emit("exit"); return true; };
   await shutdown();
   assert.equal(requests, 2);
+});
+
+test("quitting lets a confirmed import finish while its core is responsive", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const core = new EventEmitter();
+  let kills = 0;
+  core.postMessage = () => {};
+  core.kill = () => { kills++; return true; };
+  const shutdown = createCoreShutdown({ getCore: () => core, stopMusic() {}, timeoutMs: 5000 });
+  const stopped = shutdown();
+  for (let i = 0; i < 12; i++) {
+    t.mock.timers.tick(1000);
+    core.emit("message", { type: "finishing-import" });
+  }
+  assert.equal(kills, 0);
+  core.emit("exit");
+  await stopped;
+  assert.equal(core.listenerCount("message"), 0);
+});
+
+test("an import still saving cannot keep the app from quitting past its limit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const core = new EventEmitter();
+  let kills = 0;
+  core.postMessage = () => {};
+  core.kill = () => { kills++; core.emit("exit"); return true; };
+  const shutdown = createCoreShutdown({ getCore: () => core, stopMusic() {}, timeoutMs: 5000, importLimitMs: 60_000 });
+  const stopped = shutdown();
+  for (let i = 0; i < 70 && !kills; i++) {
+    t.mock.timers.tick(1000);
+    core.emit("message", { type: "finishing-import" });
+  }
+  assert.equal(kills, 1);
+  assert.ok(Date.now() <= 65_000);
+  await stopped;
 });
 
 test("a failed download keeps the build offered, and another click tries again", async () => {

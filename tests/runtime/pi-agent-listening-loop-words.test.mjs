@@ -21,10 +21,11 @@ test("the mix line reads right for one song, for an all-new set, and in the sing
   const en = translator("en");
   assert.equal(en("queue.mix", { familiar: 4, returning: 2, new: 6 }), "The mix: 4 you know well, 2 back after a while, 6 new to you.");
   assert.equal(en("queue.mix", { new: 1 }), "The mix: 1 new to you.");
+  assert.equal(en("queue.mix", { heard: 1 }), "The mix: 1 you've heard before.");
   assert.equal(en("queue.mix", { known_artist: 1 }), "The mix: 1 new from an artist you know.");
   assert.equal(en("queue.mix", { known_artist: 3 }), "The mix: 3 new from artists you know.");
   assert.equal(translator("es")("queue.mix", { returning: 1, new: 1 }), "Según tu historial: 1 que vuelve después de un tiempo, 1 nueva para ti.");
-  assert.equal(translator("fr")("queue.mix", { heard: 2, new: 1 }), "D'après votre historique : 2 entendus une ou deux fois, 1 nouveau pour vous.");
+  assert.equal(translator("fr")("queue.mix", { heard: 2, new: 1 }), "D'après votre historique : 2 déjà entendus, 1 nouveau pour vous.");
   assert.equal(translator("it")("queue.mix", { new: 1 }), "Secondo la tua cronologia: 1 nuovo per te.");
   assert.equal(translator("pt")("queue.mix", { new: 2 }), "Pelo seu histórico: 2 novas para você.");
   assert.equal(translator("de")("queue.mix", { known_artist: 1 }), "Laut deinem Hörverlauf: 1 neu von einem bekannten Künstler.");
@@ -33,11 +34,11 @@ test("the mix line reads right for one song, for an all-new set, and in the sing
   }
 });
 
-test("the prompt keeps plan size, queue brevity and movement dates in one voice", () => {
+test("the listener sets constraints on an open selection and history stays dated", () => {
   const prompt = runtimeWith(listAgentCapabilityDescriptors({})).agent.state.systemPrompt;
   assert.match(prompt, /For a playlist with a stated size, return that many tracks\. When the candidates cannot fill it with good fits, say so and ask before planning fewer\./u);
   assert.match(prompt, /Fewer, better: for a queue or an open pick/u);
-  assert.match(prompt, /For a queue, name the anchor and at most one or two highlights inside the short reply\./u);
+  assert.doesNotMatch(prompt, /one song in five|at most one or two highlights/iu);
   assert.match(prompt, /as of the latest stored listening/u);
   assert.match(prompt, /including plays Moondog never stored and songs Moondog itself played or queued/u);
   assert.match(prompt, /they asked to keep it out, and you can lift that if they want it now/u);

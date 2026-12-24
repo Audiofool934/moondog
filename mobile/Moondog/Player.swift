@@ -9,22 +9,33 @@ import UIKit
 struct Track: Equatable, Hashable {
   var title: String
   var artist: String
-  /// The song's page in Apple Music; its `i` parameter is the catalog id MusicKit plays.
+  /// The song's page in Apple Music.
   var catalogURL: URL?
+  /// The recording MusicKit plays: the id the Mac sent, or the one its page names.
+  var catalogID: String?
   /// A 30-second preview, played when whole songs can't be.
   var previewURL: URL?
   var artworkURL: URL?
   /// A track Moondog made on the Mac, by its id there.
   var madeID: String?
   var seconds: Double?
+  /// The Mac's name for this recording, sent back to keep it in the library.
+  var keepRef: String?
   /// Taken out of Up next; it keeps its place so the Mac's positions still match, and playing passes over it.
   var removed = false
 
   var made: Bool { madeID != nil }
-  var catalogID: String? {
-    guard let catalogURL else { return nil }
-    let id = URLComponents(url: catalogURL, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "i" }?.value
-    return id.flatMap { $0.allSatisfy(\.isNumber) && !$0.isEmpty ? $0 : nil }
+
+  /// The recording an Apple Music address names, read as the Mac reads it (src/integrations/apple-music/song-id.mjs):
+  /// an album's page names it in `i`, a song's page in its path.
+  static func catalogID(in url: URL?) -> String? {
+    guard let url else { return nil }
+    let id = url.pathComponents.contains("song") ? url.lastPathComponent
+      : URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "i" }?.value
+    return id.flatMap { catalogID($0) }
+  }
+  static func catalogID(_ id: String) -> String? {
+    id.wholeMatch(of: /[1-9][0-9]{0,19}/) == nil ? nil : id
   }
 }
 
@@ -159,9 +170,12 @@ final class Player {
   }
 
   /// What the Mac asks once it connects: the storefront its catalog searches, and whether songs play whole.
-  func announce() {
+  /// `request` names the question this answers, when the Mac asked.
+  func announce(answering request: Int? = nil) {
     if let storefront { send?(["type": "storefront", "code": storefront]) }
-    send?(["type": "whole-songs", "canPlay": access == .ready && problem == nil])
+    var value: [String: Any] = ["type": "whole-songs", "canPlay": wholeSongs]
+    value["request"] = request
+    send?(value)
   }
 
   private var wholeSongs: Bool { access == .ready && problem == nil }
@@ -188,11 +202,13 @@ final class Player {
       report("queue")
       play(at: 0)
     case "preview-enqueue":
-      guard let id, id == queueID, let raw = message["track"] as? [String: Any], let track = track(raw) else { return }
-      // Made tracks follow made tracks, as Moondog's stream sends them; songs join any queue.
-      if track.made && queue.contains(where: { !$0.made }) { return }
-      queue.append(track)
-      publish()
+      enqueue(message)
+    case "preview-capability":
+      let request = message["request"] as? Int
+      Task {
+        await refreshAccess()
+        announce(answering: request)
+      }
     case "preview-control":
       guard let id, id == queueID else { return }
       if message["action"] as? String == "skip" { next() }
@@ -200,6 +216,27 @@ final class Player {
     default:
       break
     }
+  }
+
+  /// Songs or made tracks for the end of the queue. A numbered batch is answered with what joined and where, so
+  /// the Mac never tells the listener that a song is queued when it isn't.
+  private func enqueue(_ message: [String: Any]) {
+    let id = message["id"] as? Int
+    let matches = id != nil && id == queueID
+    let sent = message["tracks"] as? [[String: Any]] ?? (message["track"] as? [String: Any]).map { [$0] } ?? []
+    let position = queue.count + 1
+    var added: [Int] = []
+    if matches {
+      for (at, raw) in sent.enumerated() {
+        guard let track = track(raw) else { continue }
+        queue.append(track)
+        added.append(at)
+      }
+      if !added.isEmpty { publish() }
+    }
+    guard let id, let request = message["request"] as? Int else { return }
+    send?(["type": "preview-appended", "request": request, "id": id, "position": position, "added": added,
+           "result": matches ? "queued" : queueID == nil ? "idle" : "changed"])
   }
 
   private func track(_ raw: [String: Any]) -> Track? {
@@ -212,11 +249,14 @@ final class Player {
     if raw["generated"] as? Bool == true {
       let media = raw["media_url"] as? String ?? ""
       guard let id = media.split(separator: "/").last.map(String.init), media.hasPrefix("moondog-media://generated/") else { return nil }
-      return Track(title: title, artist: "Moondog", madeID: id, seconds: raw["duration_seconds"] as? Double)
+      return Track(title: title, artist: "Moondog", madeID: id, seconds: raw["duration_seconds"] as? Double,
+                   keepRef: raw["keepRef"] as? String)
     }
     let artwork = (raw["artwork_url"] as? String).flatMap(URL.init(string:))
-    let song = Track(title: title, artist: raw["artist_credit"] as? String ?? "", catalogURL: https("catalog_url", "music.apple.com"),
-                     previewURL: https("preview_url", "audio-ssl.itunes.apple.com"), artworkURL: artwork)
+    let page = https("catalog_url", "music.apple.com")
+    let song = Track(title: title, artist: raw["artist_credit"] as? String ?? "", catalogURL: page,
+                     catalogID: (raw["catalog_id"] as? String).flatMap { Track.catalogID($0) } ?? Track.catalogID(in: page),
+                     previewURL: https("preview_url", "audio-ssl.itunes.apple.com"), artworkURL: artwork, keepRef: raw["keepRef"] as? String)
     return song.catalogID != nil || song.previewURL != nil ? song : nil
   }
 
@@ -228,8 +268,10 @@ final class Player {
     let described: [String: Any] = track.made
       ? ["title": track.title, "artist_credit": "", "generated": true, "id": track.madeID ?? ""]
       : ["title": track.title, "artist_credit": track.artist, "catalog_url": track.catalogURL?.absoluteString ?? ""]
-    send?(["type": "preview-event", "id": queueID,
-           "event": ["type": type, "track": described, "position": index + 1, "count": queue.count]])
+    var event: [String: Any] = ["type": type, "track": described, "position": index + 1, "count": queue.count]
+    // What the listener hears, so the agent says "preview" only when it is one.
+    if type == "playing" { event["startedAs"] = track.made ? "made" : mode == .full ? "full_song" : "preview" }
+    send?(["type": "preview-event", "id": queueID, "event": event])
   }
 
   // MARK: Playing
@@ -293,15 +335,18 @@ final class Player {
       // Songs this region's catalog lacks are passed over; the run plays the rest in order.
       var songs: [Song] = []
       var kept: [Int] = []
+      var missing: [Int] = []
       for position in positions {
         if let song = found.first(where: { $0.id.rawValue == queue[position].catalogID }) {
           songs.append(song)
           kept.append(position)
         } else {
-          queue[position].removed = true
+          missing.append(position)
         }
       }
-      if songs.count < positions.count { send?(["type": "log", "text": "\(positions.count - songs.count) not in the \(storefront ?? "unknown") catalog"]) }
+      if !missing.isEmpty { send?(["type": "log", "text": "\(missing.count) not in the \(storefront ?? "unknown") catalog"]) }
+      // With none of them there, the run falls back to previews below.
+      if !songs.isEmpty { missing.forEach(drop) }
       guard !songs.isEmpty else { throw PlayerError(String(localized: "A song isn't available in this Apple Music region.")) }
       run = kept
       index = kept[0]
@@ -526,10 +571,16 @@ final class Player {
 
   /// A song taken out of Up next. The one playing stays.
   func remove(at position: Int) {
-    guard queue.indices.contains(position), position > index, !queue[position].removed, let queueID else { return }
+    guard queue.indices.contains(position), position > index, !queue[position].removed else { return }
+    drop(position)
+    publish()
+  }
+
+  /// Takes a song out of the queue and tells the Mac, so neither side counts it as coming up.
+  private func drop(_ position: Int) {
+    guard let queueID else { return }
     queue[position].removed = true
     send?(["type": "preview-event", "id": queueID, "event": ["type": "removed", "position": position + 1]])
-    publish()
   }
 
   /// The view's controls by name, as the record and the bar use them.

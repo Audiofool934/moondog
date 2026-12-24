@@ -2,10 +2,14 @@
 // change goes to the core, which saves it where the terminal reads it. A choice shows at once and
 // the core's next status confirms it, so nothing waits on a rebuild to look chosen.
 import { appIconSvg, iconShape } from "../../src/surfaces/brand/logo.mjs";
+import { COVER_LIGHT, CUSTOM_START, THEMES } from "../themes.mjs";
+import { wearTheme } from "./theme.mjs";
 import { languageTag, timeOfDay } from "../strings.mjs";
 import { icon, make, name, scrollbar, setIcon } from "./ui.mjs";
+import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
 import { SCRATCH_MS, scratchMark } from "./mark.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
+import { motion } from "./music-motion.mjs";
 
 const SECTIONS = ["general", "appearance", "model", "playback", "library", "memory", "about"];
 // The thinking levels offered for every model that thinks; the core gives each model the nearest it has.
@@ -47,7 +51,15 @@ const SITE = "https://moondog.audiofool.ai";
 // The core's error codes the listener can act on. Anything else reads as a plain failure; the raw
 // message goes to the console only.
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const IMPORT_ERRORS = { import_while_answering: "waitForReply" };
+const IMPORT_ERRORS = {
+  import_while_answering: "waitForReply",
+  youtube_music_library_csv_columns: "importCsvColumns",
+  history_import_zip_unsupported: "importZipUnknown",
+  history_import_zip_ambiguous: "importZipMixed",
+  history_import_zip_unreadable: "importZipUnreadable",
+  history_import_zip_changed: "importZipChanged",
+  history_import_json_unsupported: "importJsonUnsupported",
+};
 const LASTFM_ACCESS = new Set(["lastfm_key_missing", "lastfm_key_invalid"]);
 // Notices about a settings action, shown in the sheet when the renderer passes them on: where they
 // show, what they say, and which shown-at-once choice they take back.
@@ -68,7 +80,8 @@ const MORE_PROVIDERS = "providers:more";
 const INVITE_ERRORS ={ invite_invalid: "inviteInvalid", invite_revoked: "inviteRevoked", invite_unreachable: "inviteUnreachable", beta_ended: "moondogBetaEnded" };
 // Window keys on the left, player keys on the right.
 const SHORTCUTS = [[shortcuts.new, "newConversation"], [shortcuts.settings, "settings"], [shortcuts.stop, "stopReply"], ["/", "commands"], [shortcuts.sidebar, "conversations"],
-  [shortcuts.player, "player"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"]];
+  [shortcuts.library, "library"], [shortcuts.taste, "taste"],
+  [shortcuts.player, "player"], [shortcuts.record, "record"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"]];
 const warn = (what, message) => { if (message) console.warn(`[moondog] ${what}: ${message}`); };
 
 // Each control carries a key, so the focus comes back to it when the section redraws. A button
@@ -238,7 +251,10 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (section === "about" && !data.version) void window.moondogApp?.version?.().then((version) => { data.version = version; render(); });
     if (section === "about") void window.moondogApp?.updateChannel?.().then((channel) => { data.updates = channel; render(); }, () => {});
-    if (section === "appearance") void window.moondogApp?.appearance?.().then((value) => { data.appearance = value; render(); });
+    if (section === "appearance") {
+      void window.moondogApp?.appearance?.().then((value) => { data.appearance = value; render(); });
+      void motion.available().then((value) => { data.hearsMusic = value === true; render(); });
+    }
   }
 
   document.addEventListener("keydown", (event) => {
@@ -438,19 +454,55 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     const choose = (next) => {
       data.appearance = { ...data.appearance, ...next };
       render();
-      window.moondogApp.setAppearance(next).then((saved) => { data.appearance = saved; render(); },
+      wearTheme(data.appearance);
+      window.moondogApp.setAppearance(next).then((saved) => { data.appearance = saved; wearTheme(saved); render(); },
         () => { data.error = { section: "appearance", key: "noticeFailed" }; render(); });
     };
-    const themes = make("div", "segments");
+    // A theme shows itself: its ground with two lines of its ink. System is half day and half night, and the
+    // listener's own theme shows the two colours they chose. The name is in the tooltip.
+    const themes = make("div", "theme-choices");
     themes.setAttribute("role", "radiogroup");
     themes.setAttribute("aria-label", say("theme"));
-    for (const [theme, label] of [["system", "themeSystem"], ["light", "themeLight"], ["dark", "themeDark"]]) {
-      const chosen = data.appearance.theme === theme;
-      const segment = button(say(label), "segment", () => { if (!chosen) choose({ theme }); }, `theme:${theme}`);
+    const labels = { system: "themeSystem", light: "themeLight", dark: "themeDark", custom: "themeCustom" };
+    const own = data.appearance.custom ?? CUSTOM_START;
+    for (const { id, ground, ink } of THEMES) {
+      const chosen = data.appearance.theme === id;
+      const option = button("", "theme-choice", () => { if (!chosen) choose(id === "custom" ? { theme: id, custom: own } : { theme: id }); }, `theme:${id}`);
+      option.setAttribute("role", "radio");
+      option.setAttribute("aria-checked", String(chosen));
+      option.tabIndex = chosen ? 0 : -1;
+      name(option, say(labels[id] ?? `theme${id[0].toUpperCase()}${id.slice(1)}`));
+      const shown = id === "custom" ? own : { ground, ink };
+      if (id === "system") option.classList.add("both");
+      else { option.style.setProperty("--theme-ground", shown.ground); option.style.setProperty("--theme-ink", shown.ink); }
+      option.append(make("span", "theme-lines"));
+      themes.append(option);
+    }
+    // The listener's own theme is two colours; everything else in the window is mixed from them.
+    const wells = make("div", "theme-wells");
+    if (data.appearance.theme === "custom") {
+      for (const [part, label] of [["ground", "themeGround"], ["ink", "themeInk"]]) {
+        const well = make("label", "theme-well");
+        const input = document.createElement("input");
+        input.type = "color"; input.value = own[part]; input.dataset.key = `theme-${part}`;
+        // The window follows while the colour is being picked, and the choice is kept when the picker closes.
+        input.addEventListener("input", () => { data.appearance = { ...data.appearance, custom: { ...own, ...data.appearance.custom, [part]: input.value } }; wearTheme(data.appearance); });
+        input.addEventListener("change", () => choose({ theme: "custom", custom: { ...own, ...data.appearance.custom, [part]: input.value } }));
+        well.append(input, make("span", "", say(label)));
+        wells.append(well);
+      }
+    }
+    // How strongly the playing cover lights the window, from not at all to more than Moondog shows by default.
+    const covers = make("div", "segments");
+    covers.setAttribute("role", "radiogroup");
+    covers.setAttribute("aria-label", say("coverLight"));
+    for (const level of Object.keys(COVER_LIGHT)) {
+      const chosen = (data.appearance.cover ?? "normal") === level;
+      const segment = button(say(`coverLight.${level}`), "segment", () => { if (!chosen) choose({ cover: level }); }, `cover:${level}`);
       segment.setAttribute("role", "radio");
       segment.setAttribute("aria-checked", String(chosen));
       segment.tabIndex = chosen ? 0 : -1;
-      themes.append(segment);
+      covers.append(segment);
     }
     // Each icon shows itself, drawn from the logo, and says its name in the tooltip. A hairline inside
     // the tile keeps the dark one's shape on a dark sheet; a ring of the same shape marks the chosen one.
@@ -470,7 +522,26 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         + `<path class="icon-edge" d="${iconShape()}" clip-path="url(#${id}-inside)"/><path class="icon-ring" d="${iconShape(RING)}"/></svg>`;
       icons.append(option);
     }
-    return [sectionError(), group(say("theme"), themes), isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+    return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), group(say("coverLight"), covers), motionGroup(choose),
+      isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+  }
+
+  // Moving with the music: off until the listener turns it on, since it asks macOS to let Moondog hear
+  // the music playing. Offered only where the Mac can, and while something in the window moves with it.
+  function motionGroup(choose) {
+    if (!data.hearsMusic || !motion.drawn) return null;
+    const segments = make("div", "segments");
+    segments.setAttribute("role", "radiogroup");
+    segments.setAttribute("aria-label", say("motion"));
+    for (const on of [false, true]) {
+      const chosen = (data.appearance.motion === true) === on;
+      const segment = button(say(on ? "motion.on" : "motion.off"), "segment", () => { if (!chosen) choose({ motion: on }); }, `motion:${on ? "on" : "off"}`);
+      segment.setAttribute("role", "radio");
+      segment.setAttribute("aria-checked", String(chosen));
+      segment.tabIndex = chosen ? 0 : -1;
+      segments.append(segment);
+    }
+    return group(say("motion"), segments, note(say("motionNote")));
   }
 
   function signInPanel() {
@@ -1325,8 +1396,47 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   }
 
   // Import: two ways in, then Last.fm by name. The core reads first and saves only what is added.
-  const importLine = (job) => (job.stage === "saving" ? say("importSaving")
-    : job.count ? say("importReadingCount", { count: Number(job.count).toLocaleString(state.locale) }) : say("importReading"));
+  function importLine(job) {
+    if (job.stage === "saving") return say("importSaving");
+    if (job.step === "comparing") return importHistoryStrings(state.locale).comparing;
+    if (job.step === "files" && job.total > 0) {
+      const number = new Intl.NumberFormat(state.locale).format;
+      return `${importHistoryStrings(state.locale).filesRead} · ${number(job.count)}/${number(job.total)}`;
+    }
+    return job.count ? say("importReadingCount", { count: Number(job.count).toLocaleString(state.locale) }) : say("importReading");
+  }
+  let stoppedImport = null;
+  function cancelImport(job) {
+    if (data.importing?.request !== job.request) return;
+    stoppedImport = job.request;
+    send({ type: "import-cancel", request: job.request });
+    data.importing = null;
+    render();
+  }
+  // The listener's own Apple Music library: the Mac app's helper reads it, and the room keeps it as a collection of
+  // its own. Permission is asked for once, here, when Moondog does not have it yet.
+  async function readAppleLibrary() {
+    const bridge = window.moondogApp?.appleMusic;
+    if (!bridge || data.appleLibrary?.stage === "reading") return;
+    data.appleLibrary = { stage: "reading" };
+    render();
+    let answer = await bridge({ type: "library" });
+    if (answer?.error === "notAuthorized") {
+      await appleMusic?.check?.("authorize");
+      answer = await bridge({ type: "library" });
+    }
+    if (!Array.isArray(answer?.songs)) data.appleLibrary = { stage: "error", allow: answer?.error === "notAuthorized" };
+    else send({ type: "import-apple-library", songs: answer.songs, complete: answer.complete === true });
+    render();
+  }
+  function appleLibraryChoice() {
+    const job = data.appleLibrary;
+    const number = new Intl.NumberFormat(state.locale).format;
+    const detail = job?.stage === "reading" ? say("appleLibraryReading")
+      : job?.stage === "done" ? say("appleLibraryDone", { songs: number(job.result.songs), albums: number(job.result.albums) })
+        : job?.stage === "error" ? say(job.allow ? "appleLibraryAllow" : "appleLibraryFailed") : say("appleLibraryNote");
+    return choice({ label: say("appleLibrary"), detail, action: true, disabled: job?.stage === "reading", key: "import:apple-library", onChoose: readAppleLibrary });
+  }
   function library() {
     const job = data.importing;
     if (job && ["reading", "progress", "saving"].includes(job.stage)) {
@@ -1336,7 +1446,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       const words = make("span", "", importLine(job));
       words.dataset.progressText = "";
       line.append(scratchMark(data.phaseOffset), words);
-      if (job.stage !== "saving") line.append(button(say("stop"), "button quiet small", () => send({ type: "import-cancel" }), "import:stop"));
+      if (job.stage !== "saving") line.append(button(say("stop"), "button quiet small", () => cancelImport(job), "import:stop"));
       return [line];
     }
     data.phaseOffset = null;
@@ -1352,7 +1462,8 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         const path = await window.moondogApp?.chooseFile?.({ title: say("importFile"), filterName: say("musicHistoryFiles") });
         if (path) send({ type: "import-file", path });
       } }),
-    ]));
+      isMac && window.moondogApp?.appleMusic ? appleLibraryChoice() : null,
+    ].filter(Boolean)));
     parts.push(data.lastfm.needsKey ? lastfmKey() : inlineForm({ key: "lastfm", placeholder: say("lastfmUsername"), action: say("continue"),
       onSubmit: (username) => { data.lastfm.username = username; send({ type: "import-lastfm", username }); } }));
     return parts;
@@ -1369,17 +1480,17 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   }
   function preview(job) {
     // The words come from the core, written as the terminal writes them.
-    const { title, paragraphs = [], empty } = job.preview ?? {};
+    const { title, paragraphs = [], empty, showEmptyDetails } = job.preview ?? {};
     const parts = [make("h3", "preview-title", title ?? say("importHistory"))];
-    if (empty) parts.push(make("p", "facts-empty", say("importEmpty")));
+    if (empty && !showEmptyDetails) parts.push(make("p", "facts-empty", say("importEmpty")));
     else {
       const facts = make("ul", "facts");
       for (const paragraph of paragraphs) if (paragraph) facts.append(make("li", "", paragraph));
       parts.push(facts);
     }
     const actions = make("div", "actions");
-    if (!empty) actions.append(button(say("addToProfile"), "button primary", () => send({ type: "import-commit" }), "import:commit"));
-    actions.append(button(say("cancel"), "button quiet", () => { send({ type: "import-cancel" }); data.importing = null; render(); }, "import:back"));
+    if (!empty) actions.append(button(say("addToProfile"), "button primary", () => send({ type: "import-commit", request: job.request }), "import:commit"));
+    actions.append(button(say("cancel"), "button quiet", () => cancelImport(job), "import:back"));
     if (job.error) parts.push(failure(job.error));
     parts.push(actions);
     return parts;
@@ -1584,6 +1695,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "memories") data.memories = message.memories ?? [];
     if (message.type === "netease-checked") data.neteaseCheck = "done";
+    if (message.type === "apple-library") data.appleLibrary = message.stage === "done" ? { stage: "done", result: message.result } : { stage: "error" };
     if (message.type === "generation-checked") data.generationCheck = "done";
     // A refused download says why under its model; one that runs clears it.
     if (message.type === "generation-setup") {
@@ -1619,17 +1731,19 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "import") {
       const stage = message.stage;
+      if (stage === "reading") stoppedImport = null;
+      else if (message.request !== undefined && message.request === stoppedImport) return;
       const shown = data.importing;
       if (stage === "progress") {
-        data.importing = { ...shown, stage: "progress", count: message.count };
+        data.importing = { ...shown, ...message };
         if (isOpen && patchProgress()) return;
       } else if (stage === "cancelled") data.importing = null;
-      else if (stage === "saving") data.importing = { stage, preview: shown?.preview };
+      else if (stage === "saving") data.importing = { stage, preview: shown?.preview, request: shown?.request };
       else if (stage === "error") {
         warn("import", message.message);
         if (LASTFM_ACCESS.has(message.code)) { data.lastfm.needsKey = true; data.lastfm.savingKey = false; data.focus = "field:lastfmKey"; }
         // A failed save keeps its preview, so the listener can add it again once the reply ends.
-        data.importing = shown?.preview ? { stage: "preview", preview: shown.preview, error: IMPORT_ERRORS[message.code] ?? "importFailed" } : { ...message };
+        data.importing = shown?.preview ? { stage: "preview", preview: shown.preview, request: shown.request, error: IMPORT_ERRORS[message.code] ?? "importFailed" } : { ...message };
       } else if (stage === "lastfm-key-saved") {
         data.lastfm = { ...data.lastfm, needsKey: false, savingKey: false, keyError: false };
         data.drafts.lastfmKey = "";

@@ -1,7 +1,16 @@
-import { sanitizeTerminalText } from "./format-output.mjs";
+import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
+import { utcDay } from "../import-source-history.mjs";
+import { collectionCoverageLines, profiledListeningMetrics, sanitizeTerminalText } from "./format-output.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 
 const MAX_ITEMS_PER_SOURCE = 10;
+
+// The listener can review every choice they've saved. Listening rankings and agent summaries stay bounded.
+export async function readTasteReviewProfile(application) {
+  const profile = await application.getProfileSummary({ maxItems: MAX_ITEMS_PER_SOURCE }, { includeReviewTracks: true });
+  const reviewChoices = application.tasteReviewChoices?.();
+  return Array.isArray(reviewChoices) ? { ...profile, reviewChoices } : profile;
+}
 
 function items(value) {
   return Array.isArray(value) ? value.slice(0, MAX_ITEMS_PER_SOURCE) : [];
@@ -37,6 +46,15 @@ function amount(value, locale = "en") {
 function date(value) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}/u.test(value) &&
     Number.isFinite(Date.parse(value)) ? inline(value).slice(0, 10) : "";
+}
+
+function playsInMultipleYears(item) {
+  const first = utcDay(item?.first_played_at);
+  const last = utcDay(item?.last_played_at);
+  if (first && last) return first.slice(0, 4) < last.slice(0, 4);
+  const years = Array.isArray(item?.yearly_plays) ? item.yearly_plays : [];
+  const played = years.filter(row => Number.isInteger(row?.year) && Number.isInteger(row.plays) && row.plays > 0);
+  return new Set(played.map(row => row.year)).size > 1;
 }
 
 function targetFor(item, kind) {
@@ -83,32 +101,27 @@ function itemMetrics(item, tr) {
   return values;
 }
 
-function overview(profile, tr) {
+function overview(profile, tr, { playCount, timedCount, hours }) {
   const coverage = profile?.coverage ?? {};
   const lines = [];
-  const durationUnavailable = coverage.effective_listening_events > 0 && coverage.events_with_played_duration === 0;
-  const hours = durationUnavailable ? undefined : amount(coverage.listening_hours, tr.locale);
+  const durationUnavailable = playCount > 0 && timedCount === 0;
   const listening = [
-    ...(count(coverage.effective_listening_events) !== undefined ? [tr.n(coverage.effective_listening_events, "{count} play", "{count} plays")] : []),
-    ...(hours !== undefined ? [tr("{hours} h", { hours })] : []),
+    ...(count(playCount) !== undefined ? [tr.n(playCount, "{count} play", "{count} plays")] : []),
+    ...(hours ? [hours] : []),
     ...(count(coverage.listening_tracks) !== undefined ? [tr.n(coverage.listening_tracks, "{count} track", "{count} tracks")] : []),
   ];
   if (durationUnavailable) listening.push(tr("listening time unknown"));
-  if (listening.length && !(coverage.effective_listening_events === 0 && (coverage.tracks_observed > 0 || coverage.collection_tracks > 0))) {
+  const collections = collectionCoverageLines(coverage, tr);
+  if (listening.length && !(playCount === 0 && collections.length)) {
     lines.push(listening.join(" · "));
   }
-  if (Number.isSafeInteger(coverage.tracks_observed) && coverage.tracks_observed > 0) {
-    const loved = count(coverage.loved_or_favorited);
-    const tracks = tr.n(coverage.tracks_observed, "{count} track", "{count} tracks");
-    lines.push(loved === undefined ? tr("Apple Music library: {tracks}", { tracks })
-      : tr("Apple Music library: {tracks} · {loved} loved", { tracks, loved: tr.number(coverage.loved_or_favorited) }));
+  lines.push(...collections);
+  if (timedCount > 0 && timedCount < playCount) {
+    lines.push(tr("Listening time is known for {count} of those plays", { count: tr.number(timedCount) }));
   }
+  const privatePlays = profile?.listening_behavior?.context?.incognito_events_excluded;
+  if (privatePlays > 0) lines.push(tr.n(privatePlays, "{count} private-session play left out", "{count} private-session plays left out"));
   const source = profile?.listening_source ?? {};
-  const collections = items(coverage.collection_sources).filter((collection) => collection.tracks > 0);
-  if (collections.length > 1) lines.push(tr("{songs} across {count} services", { songs: tr.n(coverage.collection_tracks, "{count} song", "{count} songs"), count: collections.length }));
-  for (const collection of collections) {
-    if (collection.tracks > 0) lines.push(`${inline(collection.label)}: ${tr.n(collection.tracks, "{count} song", "{count} songs")}`);
-  }
   const providers = items(source.providers).map(inline).filter(Boolean).map((provider) => ({
     spotify: "Spotify",
     listenbrainz: "ListenBrainz",
@@ -149,20 +162,23 @@ function explicitKind(item) {
 
 /** Build a private, bounded review view from structured profile evidence. */
 export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")) {
-  const metrics = (item) => itemMetrics(profile.coverage?.events_with_played_duration === 0
+  const listening = profiledListeningMetrics(profile, tr);
+  const metrics = (item) => itemMetrics(listening.timedCount === 0
     ? { ...item, listening_minutes: undefined } : item, tr);
   const withDetails = (source, details) => details.length ? tr("{source}: {details}", { source, details: details.join(" · ") }) : source;
   const subjects = new Map();
-  const seenDetails = new Map();
+  const appleLibrary = tr("In your Apple Music library");
+  const applePlayCount = tr("Apple Music play count");
   const assertions = profile?.listener_assertions ?? {};
   const behavior = profile?.listening_behavior ?? {};
   const curated = profile?.curated_preferences ?? {};
 
-  function add(item, kind, source, detail, { assertion = false } = {}) {
+  function add(item, kind, source, detail, { assertion = false, membership = false } = {}) {
     const target = targetFor(item, kind);
     if (!target) return;
     const key = subjectKey(target);
     let subject = subjects.get(key);
+    if (membership && subject?.evidence.some(entry => entry.source === appleLibrary || entry.source === applePlayCount)) return;
     if (!subject) {
       subject = {
         key,
@@ -174,9 +190,8 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
         evidence: [],
       };
       subjects.set(key, subject);
-      seenDetails.set(key, new Set());
     }
-    const evidenceId = identifier(item?.evidence_id);
+    const evidenceId = identifier(item?.evidence_id ?? (assertion ? item?.correction_id : null));
     if (evidenceId && !subject.evidence.some((evidence) => evidence.id === evidenceId)) {
       subject.evidence.push({ id: evidenceId, source: inline(source) });
       subject.evidenceId ??= evidenceId;
@@ -187,13 +202,12 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
       if (correctionId) subject.correctionId = correctionId;
     }
     const line = inline(detail);
-    if (line && !seenDetails.get(key).has(line)) {
+    if (line && !subject.detailLines.includes(line)) {
       subject.detailLines.push(line);
-      seenDetails.get(key).add(line);
     }
   }
 
-  const activeAssertions = [
+  const activeAssertions = profile?.reviewChoices ?? [
     ...items(assertions.active),
     ...items(assertions.preferences),
     ...items(assertions.avoids),
@@ -206,24 +220,26 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
     const key = subjectKey(target);
     if (seenAssertions.has(key)) continue;
     seenAssertions.add(key);
-    const when = date(item.asserted_at);
+    const when = date(item.asserted_at ?? item.occurred_at);
     const note = inline(item.note);
     add(item, item.entity_type, tr("Your choice"), [item.stance === "like" ? tr("You said: I like this") : tr("You said: keep this out"),
       ...(when ? [when] : []), ...(note ? [`"${note}"`] : [])].join(" · "), { assertion: true });
   }
 
-  const recentDays = count(behavior.context?.recent_window_days);
-  const recentSource = recentDays ? tr("Lately (last {count} days)", { count: recentDays }) : tr("Lately");
+  const recentSource = `${tr("Lately")} · ${recentListeningPeriod(profile, tr)}`;
   for (const [field, kind, source] of [
     ["repeat_tracks", "track", tr("Most played")],
-    ["enduring_artists", "artist", tr("Across the years")],
+    ["enduring_artists", "artist", tr("All recorded listening")],
     ["recent_tracks", "track", recentSource],
     ["recent_artists", "artist", recentSource],
-    ["rediscovery_tracks", "track", tr("Gone quiet")],
+    ["rediscovery_tracks", "track", `${tr("Gone quiet")} · ${recordedHistoryThrough(profile, tr)}`],
     ["historical_return_tracks", "track", tr("Came back")],
     ["back_to_back_tracks", "track", tr("Played in a row")],
   ]) {
-    for (const item of items(behavior[field])) add(item, kind, source, withDetails(source, metrics(item)));
+    for (const item of items(behavior[field])) {
+      const label = field === "enduring_artists" && playsInMultipleYears(item) ? tr("Across the years") : source;
+      add(item, kind, label, withDetails(label, metrics(item)));
+    }
   }
   for (const item of items(behavior.time_capsule_tracks)) {
     const year = count(item?.capsule_year);
@@ -282,6 +298,10 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
       : tr("Shows up through one of their tracks."));
   }
 
+  for (const track of Array.isArray(profile?.reviewLibraryTracks) ? profile.reviewLibraryTracks : []) {
+    add(track, "track", appleLibrary, appleLibrary, { membership: true });
+  }
+
   for (const subject of subjects.values()) {
     if (subject.kind !== "track") continue;
     const artist = subjects.get(subjectKey({ entityType: "artist", label: subject.target.artistCredit }));
@@ -295,7 +315,7 @@ export function buildTasteProfileModel(profile = {}, tr = screenTranslator("en")
   }
 
   return {
-    summaryLines: overview(profile, tr),
+    summaryLines: overview(profile, tr, listening),
     subjects: [...subjects.values()],
     emptyLines: [
       tr("Nothing to look at yet."),

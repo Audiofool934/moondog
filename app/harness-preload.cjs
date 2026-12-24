@@ -10,7 +10,11 @@ const announce = () => window.postMessage("moondog-room", "*", [channel.port2]);
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce, { once: true });
 else announce();
 // One run must not inherit another's panel widths or folded panels.
-try { localStorage.clear(); } catch { /* A private window starts empty anyway. */ }
+try {
+  localStorage.clear();
+  const priorView = process.env.MOONDOG_HARNESS_PRIOR_VIEW;
+  if (priorView) localStorage.setItem("moondog.library.view", priorView);
+} catch { /* A private window starts empty anyway. */ }
 // Previews play through an Audio element; this one plays silence, 30 seconds long, so the preview player can be seen.
 class FakeAudio extends EventTarget {
   constructor() { super(); this.paused = true; this.currentTime = 0; this.duration = 30; this.ended = false; this.preload = "auto"; this.src = ""; }
@@ -27,7 +31,8 @@ const handsOn = process.env.MOONDOG_HARNESS_SHOW === "1";
 window.moondogApp = { platform: process.env.MOONDOG_HARNESS_PLATFORM || process.platform,
   pathForFile: () => null, onCommand() {}, setLanguage() {}, setBusy() {}, setPlayback() {},
   showMenu: handsOn ? (items, at) => ipcRenderer.invoke("harness-menu", { items, ...(at ?? {}) }) : async () => null,
-  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null, version: async () => "0.2.0-beta.1" };
+  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null,
+  exportPlaylistFiles: async () => {}, version: async () => "0.2.0-beta.1" };
 // A newer Moondog, as the main process reports one; the states below push it.
 const updateListeners = [];
 const setUpdate = (update) => updateListeners.forEach((listener) => listener(update));
@@ -40,8 +45,10 @@ Object.assign(window.moondogApp, {
   checkUpdate: async () => updateChannel.finds,
 });
 // The window's look as the main process keeps it. The harness sets the theme itself, so a choice here only shows.
-let appearance = { theme: "system", icon: "light" };
-Object.assign(window.moondogApp, { appearance: async () => appearance, setAppearance: async (choice) => (appearance = { ...appearance, ...choice }) });
+let appearance = { theme: process.env.MOONDOG_HARNESS_THEME || "system", cover: process.env.MOONDOG_HARNESS_COVER || "normal", icon: "light" };
+Object.assign(window.moondogApp, { appearanceNow: appearance, appearance: async () => appearance,
+  // A theme chosen in Settings takes its scheme with it, as the main process sets it.
+  setAppearance: async (choice) => { appearance = { ...appearance, ...choice }; await ipcRenderer.invoke("harness-appearance", appearance).catch(() => {}); return appearance; } });
 // A stand-in for the Apple Music helper. It says it can play whole songs only in the state that asks
 // it to, as the real one does once MusicKit is enabled for the app, and plays them silently.
 const music = { whole: false, listeners: [], playing: null };
@@ -70,7 +77,7 @@ const cover = ([a, b, c], shape) => `data:image/svg+xml;utf8,${encodeURIComponen
   `<rect width="600" height="600" fill="url(#g)"/>${shape(c)}</svg>`)}`;
 const COVERS = [
   cover(["#0f1d33", "#3d5a80", "#e0b45c"], (c) => `<circle cx="420" cy="170" r="92" fill="${c}" opacity=".92"/><rect y="430" width="600" height="170" fill="#08111f" opacity=".55"/>`),
-  cover(["#1b3a4b", "#65909a", "#f2efe6"], (c) => `<rect x="70" y="70" width="460" height="460" fill="none" stroke="${c}" stroke-width="3" opacity=".6"/><text x="80" y="520" font-family="Helvetica" font-size="44" fill="${c}">kind of blue</text>`),
+  cover(["#1b3a4b", "#65909a", "#f2efe6"], (c) => `<rect x="0" y="250" width="120" height="350" fill="#0a1820" opacity=".92"/><rect x="120" y="170" width="110" height="430" fill="#0a1820" opacity=".92"/><rect x="230" y="300" width="90" height="300" fill="#0a1820" opacity=".92"/><rect x="320" y="120" width="130" height="480" fill="#0a1820" opacity=".92"/><rect x="450" y="220" width="150" height="380" fill="#0a1820" opacity=".92"/><rect x="14" y="272" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="14" y="310" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="14" y="348" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="14" y="386" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="14" y="424" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="40" y="272" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="40" y="310" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="40" y="348" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="40" y="386" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="40" y="424" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="272" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="310" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="348" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="66" y="386" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="66" y="424" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="192" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="134" y="230" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="268" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="306" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="344" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="134" y="382" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="134" y="420" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="192" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="230" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="160" y="268" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="306" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="344" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="160" y="382" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="160" y="420" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="192" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="230" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="268" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="186" y="306" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="344" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="382" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="186" y="420" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="244" y="322" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="244" y="360" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="244" y="398" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="270" y="322" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="270" y="360" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="270" y="398" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="142" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="334" y="180" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="218" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="256" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="294" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="334" y="332" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="370" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="334" y="408" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="142" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="180" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="360" y="218" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="256" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="294" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="332" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="360" y="370" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="360" y="408" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="142" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="180" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="218" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="386" y="256" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="294" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="332" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="386" y="370" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="386" y="408" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="142" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="180" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="218" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="256" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="412" y="294" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="332" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="370" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="412" y="408" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="464" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="464" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="464" y="318" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="464" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="464" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="318" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="490" y="356" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="490" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="242" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="516" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="318" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="516" y="394" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="542" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="542" y="280" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="542" y="318" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="542" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="542" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="242" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="280" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="318" width="12" height="18" fill="${c}" opacity="0.15"/><rect x="568" y="356" width="12" height="18" fill="${c}" opacity="0.9"/><rect x="568" y="394" width="12" height="18" fill="${c}" opacity="0.9"/><rect y="470" width="600" height="130" fill="#0a1820"/><path d="M300 470 l10 -70 l12 0 l8 70 Z M306 388 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0" fill="${c}" opacity=".85"/><text x="40" y="560" font-family="Helvetica" font-size="44" fill="${c}">kind of blue</text>`),
   cover(["#5b2a1d", "#d1813f", "#fbe3c4"], (c) => `<circle cx="300" cy="300" r="190" fill="none" stroke="${c}" stroke-width="40" opacity=".5"/><circle cx="300" cy="300" r="60" fill="${c}"/>`),
   cover(["#20172e", "#6b4f8c", "#f6c6d6"], (c) => `<path d="M0 420 Q150 300 300 420 T600 420 V600 H0Z" fill="${c}" opacity=".7"/>`),
   cover(["#2f3a1f", "#8a9a5b", "#f4f1de"], (c) => `<rect x="160" y="120" width="280" height="360" fill="${c}" opacity=".85"/><rect x="200" y="160" width="200" height="200" fill="#2f3a1f"/>`),
@@ -83,7 +90,7 @@ const TRACKS = [
   { title: "Pink Moon", artists: ["Nick Drake"], album: "Pink Moon", durationMs: 124_000 },
   { title: "Moonlight Mile", artists: ["The Rolling Stones"], album: "Sticky Fingers", durationMs: 356_000 },
   { title: "Clair de lune", artists: ["Claude Debussy", "Alexis Weissenberg"], album: "Suite bergamasque", durationMs: 301_000 },
-].map((track, index) => ({ ...track, image: COVERS[index], link: `https://open.spotify.com/track/harness${index}` }));
+].map((track, index) => ({ ...track, keepRef: `harness:${index}`, image: COVERS[index], link: `https://open.spotify.com/track/harness${index}` }));
 
 const day = (days, hour) => new Date(new Date().setHours(hour, 0, 0, 0) - days * 86_400_000).toISOString();
 const SESSIONS = [
@@ -238,14 +245,30 @@ const sendRoles = () => send({ type: "model-roles", roles: [
 ] });
 // What Check again finds: NetEase ready, unless a state says otherwise.
 let neteaseCheck = { netease: "ready" };
+const previewKeeps = new Map();
 const send = (message) => {
+  if (message.type === "preview" || message.type === "preview-enqueue") {
+    for (const track of message.tracks ?? [message.track]) {
+      if (!track) continue;
+      const madeId = track.generated && track.media_url.split("/").at(-1);
+      track.keepRef = madeId ? `made:${madeId}` : `preview:${track.title}:${track.artist_credit}`;
+      previewKeeps.set(track.keepRef, { kind: madeId ? "made" : "song", title: track.title, artist_credit: madeId ? "Moondog" : track.artist_credit,
+        ...(madeId ? { made_id: madeId, audio_kept: true } : {}), refs: {} });
+    }
+  }
   if (message.type === "ready" || message.type === "status") status = { ...status, ...Object.fromEntries(Object.keys(STATUS).map((key) => [key, message[key] ?? status[key]])) };
   core.postMessage(message);
 };
 // The conversation on screen, so Branch can go on from one of its replies.
 let shown = [];
+// Messages sent while a reply runs wait their turn, as the room keeps them: a posed reply counts as running.
+let answering = false;
+let queued = [];
+const sendQueued = () => send({ type: "queued", session: null, items: queued.map(({ id, text }) => ({ id, text, images: [] })) });
 function ready(extra = {}) {
   shown = extra.transcript ?? [];
+  answering = Boolean(extra.live);
+  queued = (extra.queued ?? []).map(({ id, text }) => ({ id, text }));
   send({ type: "ready", ...STATUS, sessions: SESSIONS, folders: FOLDERS, current: "s1", running: [], transcript: [], ...extra });
   sendLibrary();
 }
@@ -276,6 +299,8 @@ const LIBRARY = {
 };
 let libraryOpen = null;
 let entryCount = 100;
+// Set by the state of a listener who has kept nothing yet.
+let libraryEmpty = false;
 const coverOf = (playlist) => {
   for (const entry of playlist.entries) {
     if (entry.made_id) return { made_id: entry.made_id };
@@ -283,10 +308,127 @@ const coverOf = (playlist) => {
   }
   return null;
 };
+const REAL = (() => { try { return process.env.MOONDOG_HARNESS_LIBRARY ? JSON.parse(require("node:fs").readFileSync(process.env.MOONDOG_HARNESS_LIBRARY, "utf8")).filter((each) => each.cover) : null; } catch { return null; } })();
+// With a real library the record that plays is one of its own, so its sleeve shows in the room.
+if (REAL?.length) { const playing = TRACKS.find((track) => track.album === "Kind of Blue"); const pick = REAL.find((each) => /kind of blue/iu.test(each.name)) ?? REAL[0]; if (playing) { playing.album = pick.name; playing.artists = [pick.artist]; } }
 function sendLibrary() {
-  send({ type: "library", folders: LIBRARY.folders, playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
+  if (libraryEmpty) {
+    send({ type: "library", folders: [], savedRecordings: [], playlists: [{ id: "saved", folderId: null, name: "Saved", origin: "listener", saved: true, position: -1, count: 0, made: 0, cover: null, updatedAt: "2026-11-02T21:00:00.000Z" }] });
+    send({ type: "library-collection", songs: 0, albums: [], artists: [], made: { id: "made", count: 0, cover: null } });
+    return;
+  }
+  send({ type: "library", folders: LIBRARY.folders, savedRecordings: LIBRARY.playlists.saved.entries.map(entry =>
+    entry.keepRef ?? (entry.made_id ? `made:${entry.made_id}` : TRACKS.find(track => track.title === entry.title)?.keepRef)).filter(Boolean), playlists: Object.values(LIBRARY.playlists).map(({ entries, ...playlist }) => ({
     ...playlist, count: entries.length, made: entries.filter((entry) => entry.kind === "made").length, cover: coverOf({ entries }), updatedAt: "2026-11-02T21:00:00.000Z" })) });
-  if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: LIBRARY.playlists[libraryOpen] ?? null });
+  const held = collection();
+  send({ type: "library-collection", ...held });
+  if (REAL) {
+    // The host pointing at records: albums whose name, artist or genre matches, a while after the room is up.
+    if (process.env.MOONDOG_HARNESS_POINT && !sendLibrary.pointed) {
+      sendLibrary.pointed = true;
+      const wanted = new RegExp(process.env.MOONDOG_HARNESS_POINT, "iu");
+      setTimeout(() => send({ type: "library-point", ids: REAL.filter((each) => wanted.test(`${each.name} ${each.artist} ${each.genre}`)).slice(0, 60).map((each) => `album:${fold(each.name)}|${fold(each.artist)}`) }), Number(process.env.MOONDOG_HARNESS_POINT_AFTER ?? 4000));
+    }
+  }
+  if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
+}
+// The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
+const fold = (value) => String(value ?? "").toLowerCase().trim();
+const lead = (credit) => String(credit ?? "").split(/\s*,\s*/u)[0];
+function everything() {
+  const seen = new Set();
+  return Object.values(LIBRARY.playlists).sort((a, b) => a.position - b.position).flatMap((playlist) => playlist.entries.map((entry) => ({ ...entry, playlist_id: playlist.id })))
+    .filter((entry) => { const key = entry.made_id ?? `${fold(entry.title)}|${fold(entry.artist_credit)}`; if (seen.has(key)) return false; seen.add(key); return true; });
+}
+function collection() {
+  const albums = new Map();
+  const artists = new Map();
+  const entries = everything();
+  for (const entry of entries.filter((each) => each.kind === "song")) {
+    const artist = lead(entry.artist_credit);
+    const cover = entry.refs?.artwork_url ? { artwork_url: entry.refs.artwork_url } : null;
+    const a = artists.get(`artist:${fold(artist)}`) ?? { id: `artist:${fold(artist)}`, name: artist, count: 0, cover };
+    a.count += 1;
+    artists.set(a.id, a);
+    if (entry.album) {
+      const b = albums.get(`album:${fold(entry.album)}|${fold(artist)}`) ?? { id: `album:${fold(entry.album)}|${fold(artist)}`, name: entry.album, artist, count: 0, cover };
+      b.count += 1;
+      albums.set(b.id, b);
+    }
+  }
+  // PROTOTYPE (music map): a few hundred made-up albums, so the map can be judged at the size of a real library.
+  // Only the album browser fixture supplies these covers with simulated tracks.
+  const WORDS_A = ["Quiet", "Paper", "Night", "Glass", "Low", "Salt", "Northern", "Slow", "Borrowed", "Second", "Amber", "Open", "Small", "Last", "Winter", "Green", "Electric", "Soft", "Harbour", "Empty"];
+  const WORDS_B = ["Rooms", "Rivers", "Signals", "Letters", "Gardens", "Hours", "Maps", "Windows", "Weather", "Stations", "Fields", "Songs", "Tides", "Lanterns"];
+  const FIRST = ["Ada", "Kojo", "Ines", "Tomas", "Mei", "Sol", "Greta", "Idris", "Nana", "Emil", "Wren", "Odile"];
+  const LAST = ["Lin", "Mensah", "Duarte", "Vale"];
+  const NAMES = FIRST.flatMap((first, at) => LAST.map((last, each) => ((at + each) % 5 === 0 ? `The ${last} ${["Trio", "Quartet", "Club"][at % 3]} ${first}`.replace(/ \w+$/u, "") + ` of ${first}` : `${first} ${last}`)));
+  const SHAPES = [
+    (c) => `<circle cx="300" cy="300" r="170" fill="${c}" opacity=".85"/>`,
+    (c) => `<rect x="120" y="120" width="360" height="360" fill="none" stroke="${c}" stroke-width="18"/>`,
+    (c) => `<path d="M0 380 Q150 250 300 380 T600 380 V600 H0Z" fill="${c}" opacity=".8"/>`,
+    (c) => `<rect x="0" y="260" width="600" height="80" fill="${c}"/><rect x="0" y="380" width="600" height="24" fill="${c}" opacity=".6"/>`,
+    (c) => `<circle cx="210" cy="300" r="130" fill="${c}" opacity=".7"/><circle cx="390" cy="300" r="130" fill="${c}" opacity=".45"/>`,
+    (c) => `<polygon points="300,90 520,480 80,480" fill="${c}" opacity=".85"/>`,
+  ];
+  // A real library for a look at real covers: a file of { name, artist, cover, tracks, genre }, named by
+  // MOONDOG_HARNESS_LIBRARY. It stays outside the repository.
+  if (REAL) {
+    albums.clear(); artists.clear();
+    for (const each of REAL) {
+      const key = `artist:${fold(each.artist)}`;
+      if (!artists.has(key)) artists.set(key, { id: key, name: each.artist, count: 0, cover: null });
+      artists.get(key).count += each.tracks;
+      albums.set(`album:${fold(each.name)}|${fold(each.artist)}`, { id: `album:${fold(each.name)}|${fold(each.artist)}`, name: each.name, artist: each.artist, count: each.tracks, cover: { artwork_url: each.cover } });
+    }
+  }
+  for (let at = 0; !REAL && at < 1400; at += 1) {
+    const hue = (at * 47) % 360;
+    const name = `${WORDS_A[at % WORDS_A.length]} ${WORDS_B[(at * 3 + Math.floor(at / WORDS_A.length)) % WORDS_B.length]}${at >= 140 ? ` ${["II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"][Math.floor(at / 140) - 1]}` : ""}`;
+    const spread = (Math.imul(at + 1, 2654435761) >>> 0) / 4294967296;
+    const artist = NAMES[Math.floor(NAMES.length * spread * spread)];
+    const id = `album:${fold(name)}|${fold(artist)}`;
+    if (!artists.has(`artist:${fold(artist)}`)) artists.set(`artist:${fold(artist)}`, { id: `artist:${fold(artist)}`, name: artist, count: 0, cover: null });
+    artists.get(`artist:${fold(artist)}`).count += 9;
+    if (!albums.has(id)) albums.set(id, { id, name, artist, count: 9, cover: { artwork_url: cover([`hsl(${hue} 34% 16%)`, `hsl(${(hue + 28) % 360} 38% 38%)`, `hsl(${(hue + 190) % 360} 60% 82%)`], SHAPES[at % SHAPES.length]) } });
+  }
+  const made = entries.filter((entry) => entry.kind === "made");
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  return { songs: entries.length - made.length, albums: [...albums.values()].sort(byName), artists: [...artists.values()].sort(byName),
+    made: { id: "made", count: made.length, cover: made.length ? { made_id: made.at(-1).made_id } : null } };
+}
+function gathered(id) {
+  const entries = everything();
+  if (id === "made") return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
+  if (id.startsWith("album:")) {
+    const found = entries.filter((entry) => entry.album && `album:${fold(entry.album)}|${fold(lead(entry.artist_credit))}` === id);
+    // The extra covers in the browser fixture also need a detail page and a simulated player.
+    if (!found.length && window.__harness.state === "library-albums" && !REAL) {
+      const album = collection().albums.find((item) => item.id === id);
+      if (album) {
+        let start = TRACKS.findIndex((track) => track.keepRef === id);
+        if (start < 0) {
+          start = TRACKS.length;
+          for (let i = 0; i < album.count; i++) {
+            COVERS.push(album.cover.artwork_url);
+            TRACKS.push({ title: album.name + " / " + (i + 1), artists: [album.artist], album: album.name,
+              durationMs: 180000 + i * 16000, image: album.cover.artwork_url, keepRef: i ? id + ":" + i : id });
+          }
+        }
+        for (let i = 0; i < album.count; i++) found.push(song(start + i, "album-track-" + (start + i)));
+      }
+    }
+    return found.length ? { id, name: found[0].album, artist: lead(found[0].artist_credit), collection: "album", entries: found } : null;
+  }
+  if (id.startsWith("artist:")) {
+    const found = entries.filter((entry) => entry.kind === "song" && `artist:${fold(lead(entry.artist_credit))}` === id);
+    return found.length ? { id, name: lead(found[0].artist_credit), collection: "artist", entries: found } : null;
+  }
+  if (id.startsWith("search:")) {
+    const words = fold(id.slice(7)).split(/\s+/u).filter(Boolean);
+    return { id, name: id.slice(7), collection: "search", entries: entries.filter((entry) => words.every((word) => fold(`${entry.title} ${entry.artist_credit} ${entry.album ?? ""}`).includes(word))) };
+  }
+  return null;
 }
 // Places a folder or playlist in a parent before a sibling, renumbering the parent as the store does.
 function place(kind, id, parentId, beforeId) {
@@ -301,6 +443,7 @@ function place(kind, id, parentId, beforeId) {
 }
 function library(data) {
   if (data.type === "library-open") libraryOpen = data.id ?? null;
+  if (data.type === "library-search") send({ type: "library-found", query: data.query, entries: data.query ? gathered(`search:${data.query}`).entries : [] });
   if (data.type === "library-folder-save") {
     if (!data.id) { const id = `lf${LIBRARY.folders.length + 10}`; LIBRARY.folders.push({ id, parentId: data.parentId ?? null, name: data.name, position: 0 }); place("folder", id, data.parentId ?? null, LIBRARY.folders.find((folder) => (folder.parentId ?? null) === (data.parentId ?? null))?.id); }
     else {
@@ -343,12 +486,22 @@ function library(data) {
   }
   if (data.type === "library-save") {
     const target = LIBRARY.playlists[data.playlistId ?? "saved"];
-    target.entries.unshift({ ...song(last.index, `e${entryCount += 1}`) });
-    send({ type: "library-saved", playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: 1, already: 0 });
+    const index = TRACKS.findIndex(track => track.keepRef === data.selection);
+    const selected = index >= 0 ? song(index) : previewKeeps.get(data.selection);
+    if (!target || !selected) return;
+    const already = target.saved && target.entries.some(entry => entry.keepRef === data.selection || (selected.made_id ? selected.made_id === entry.made_id :
+      selected.title === entry.title && selected.artist_credit === entry.artist_credit));
+    if (!already) target.entries.unshift({ ...selected, id: `e${entryCount += 1}`, keepRef: data.selection });
+    send({ type: "library-saved", selection: data.selection, playlist: { id: target.id, name: target.name, ...(target.saved ? { saved: true } : {}) }, added: already ? 0 : 1, already: already ? 1 : 0 });
   }
   if (data.type === "library-play") {
-    send({ type: "library-played", state: "playing", player: "spotify", playlist: { id: data.playlistId }, playing: 4, left_out_made: 2 });
-    player({ index: 1, fraction: 0.05, playing: true });
+    const playlist = gathered(data.playlistId) ?? LIBRARY.playlists[data.playlistId];
+    const songs = playlist?.entries.filter((entry) => entry.kind === "song") ?? [];
+    const first = songs.find((entry) => entry.id === data.entryId) ?? songs[0];
+    const index = TRACKS.findIndex((track) => track.title === first?.title && track.album === first.album && track.artists.join(", ") === first.artist_credit);
+    send({ type: "library-played", state: index < 0 ? "not_found" : "playing", player: "spotify", playlist: { id: data.playlistId },
+      playing: songs.length, left_out_made: (playlist?.entries.length ?? 0) - songs.length });
+    if (index >= 0) player({ index, fraction: 0.05, playing: true });
   }
   sendLibrary();
 }
@@ -602,6 +755,53 @@ const STATES = {
     setTimeout(() => document.querySelector(`[data-library] .row[data-id="${id}"] .open`)?.click(), 260);
   },
   "playlist-saved"() { STATES.playlist("saved"); },
+  // The room turned to the library: its top level, a folder stepped into, an album opened, and a search.
+  "library-face"(then) {
+    STATES.reply();
+    const turn = () => { const button = document.querySelector('[data-face-button="library"]'); if (button && !button.closest("[hidden]")) { button.click(); then?.(); } else setTimeout(turn, 30); };
+    setTimeout(turn, 60);
+  },
+  // What opens from the wall opens as the room opens it: a folder from a message sent from inside it, by its
+  // mention; an album, an artist and the made tracks by the message that opens a playlist just made.
+  "library-face-folder"() {
+    ready({ transcript: [...conversation([["What have I been playing at night?", REPLY]]), { role: "user", text: "@Moods What here suits a slow evening?", entry: "e1", libraryRef: "folder:lf1" },
+      { role: "assistant", id: "t1", entry: "e1", text: "Start with Sunday kitchen, then step into After dark." }] });
+    player({ index: 1 });
+    const open = () => { const mention = document.querySelector("button.mention"); if (mention) mention.click(); else setTimeout(open, 30); };
+    setTimeout(open, 200);
+  },
+  "library-face-album"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "album:kind of blue|miles davis" }), 400)); },
+  "library-face-artist"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "artist:miles davis" }), 400)); },
+  "library-face-made"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "made" }), 400)); },
+  "library-albums"() {
+    STATES["library-face"](() => {
+      if (handsOn) {
+        if (document.querySelector(".window.no-sidebar")) document.querySelector("[data-toggle-sidebar]").click();
+        if (document.querySelector(".window.no-inspector")) document.querySelector("[data-toggle-inspector]").click();
+      }
+    });
+  },
+  // A listener who has kept nothing yet, and the host pointing at records on the wall.
+  "library-face-empty"() { libraryEmpty = true; STATES["library-face"](); },
+  "library-face-point"() {
+    STATES["library-face"](() => setTimeout(() => send({ type: "library-point", ids: collection().albums.filter((album) => album.name.startsWith("Night ")).slice(0, 24).map((album) => album.id) }), 500));
+    return { wait: 1600 };
+  },
+  "library-face-search"() {
+    STATES["library-face"](() => setTimeout(() => {
+      const field = document.querySelector("[data-face] .face-search");
+      field.value = "a";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }, 400));
+    return { wait: 1200 };
+  },
+  // A new playlist being named on its tile, and a sleeve lifted under the pointer.
+  "library-face-new"() {
+    STATES.reply();
+    setTimeout(() => { const input = document.querySelector("[data-input]"); input.focus(); input.value = "/playlist"; input.dispatchEvent(new Event("input", { bubbles: true }));
+      setTimeout(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), 150); }, 200);
+  },
+  "library-face-hover"() { STATES["library-face"](); return { hover: "[data-face] .album-open", at: [0.1, 0.45], hoverAfter: 900 }; },
   // The record buttons (disc.mjs): the playlist's play under the pointer, and the composer's send with words typed.
   "play-hover"() { STATES.playlist(); return { hover: "[data-shelf] .shelf-play", hoverAfter: 900 }; },
   "send-ready"() {
@@ -704,6 +904,17 @@ const STATES = {
           { call: 3, tool: "moondog_spotify_queue_add", args: {}, state: "running" }] } });
     player({ index: 0, fraction: 0.2 });
   },
+  // Two messages sent while the reply runs wait above the composer.
+  queued() {
+    ready({ transcript: conversation([["Play something for a late train home", SHORT]]),
+      live: { id: "t9", user: "Find me something that sounds like a streetlamp at 2am", text: "Two candidates so far. The first is a record you have never played, from a session",
+        activity: [{ call: 1, tool: "moondog_spotify_search", args: {}, state: "done" }, { call: 2, tool: "moondog_spotify_queue_add", args: {}, state: "running" }] },
+      queued: [{ id: "q1", text: "Keep it instrumental if you can", images: [] },
+        { id: "q2", text: "And after that, one long record for the walk from the station, something that takes its time and never hurries, even when the street is empty and the last train has gone", images: [] }] });
+    player({ index: 0, fraction: 0.2 });
+    // The pointer rests on the second one, so its mark shows.
+    return { hover: ".queued-message:last-child" };
+  },
   thinking() {
     ready({ transcript: [], live: { id: "t9", user: "Something for cooking dinner, not too slow", text: "", activity: [] } });
     player({ index: 2, fraction: 0.55 });
@@ -743,6 +954,12 @@ const STATES = {
     setTimeout(() => document.querySelector('.sheet [data-key="update-check"]')?.click(), 300);
   },
   "settings-appearance"() { STATES.reply(); slash("appearance"); },
+  // The listener's own theme chosen: its two colour wells under the themes, and the window in those colours.
+  "settings-appearance-custom"() {
+    STATES["settings-appearance"]();
+    const choose = () => { const custom = document.querySelector('.sheet [data-key="theme:custom"]'); if (custom) custom.click(); else setTimeout(choose, 30); };
+    setTimeout(choose, 200);
+  },
   "settings-model"() { STATES.reply(); slash("model"); },
   // A provider open to its models, each ticked when the menu offers it.
   "settings-model-provider"() {
@@ -848,6 +1065,30 @@ const STATES = {
     send({ type: "preview", id: "g1", album: null, tracks: [{ title: "Unhurried dream pop", artist_credit: "", generated: true,
       media_url: "moondog-media://generated/6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 120 }] });
   },
+  // The player column with all that Up next can hold: two songs queued, the host's picks after them, and the row of
+  // a record being cut. The window shows picks and that row at different times (the row only on air), so the row
+  // is posed here, built as renderer.mjs builds it, to judge the three kinds of row side by side.
+  player() {
+    ready({ transcript: conversation([["What have I been playing at night?", REPLY]]) });
+    player({ index: 1, queue: 2 });
+    setTimeout(() => document.querySelector("[data-toggle-inspector]").click(), 150);
+    const pose = () => {
+      const pick = document.querySelector("[data-queue] li.proposal");
+      if (!pick) { setTimeout(pose, 30); return; }
+      const row = document.createElement("li");
+      row.className = "making";
+      const thumb = document.createElement("span");
+      thumb.className = "thumb";
+      const words = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = "Cutting the next record";
+      words.append(name);
+      row.append(thumb, words);
+      pick.before(row);
+    };
+    setTimeout(pose, 300);
+    return { wait: 400 };
+  },
   // On Air, Moondog's own channel: offered in the bar while music making and a model are ready, and named
   // in its tooltip; lit after a click, while the reply makes the stream's first track; on air with a made
   // track, the next one queued and the one after it being cut; and in the dry gap, where the record being
@@ -889,7 +1130,7 @@ const STATES = {
     STATES.taste();
     setTimeout(() => { const record = document.querySelector(".pressing canvas"); record?.focus(); for (let i = 0; i < 4; i += 1) record?.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })); }, 400);
   },
-  "taste-focus"() { STATES.taste(); return { hover: ".pressing .person:nth-child(4)" }; },
+  "taste-focus"() { STATES.taste(); return { hover: ".pressing li:nth-child(4) .person" }; },
   "settings-about"() { STATES.reply(); slash("help"); },
   "settings-offline"() { STATES.offline(); slash("service"); },
   // NetEase Cloud Music chosen and signed in, playing another artist's recording of a song.
@@ -910,7 +1151,12 @@ const STATES = {
       paragraphs: ["41,208 plays from March 2014 to October 2026", "3,114 artists, 9,870 songs", "Most played: Van Morrison, Nick Drake, Miles Davis"] } });
   },
   "hover-track"() { STATES.reply(); return { hover: "[data-track]" }; },
-  "hover-row"() { STATES.long(); return { hover: ".loose .row" }; },
+  // A conversation's row under the pointer; the sidebar opens first where the window starts without it.
+  "hover-row"() {
+    STATES.long();
+    setTimeout(() => { if (document.querySelector(".window.no-sidebar")) document.querySelector("[data-toggle-sidebar]").click(); }, 150);
+    return { hover: ".loose .row", hoverAfter: 700 };
+  },
   tooltip() { STATES.reply(); return { hover: "[data-new]" }; },
   "turn-tip"() { STATES.long(); return { hover: ".turns button:nth-child(2)" }; },
   narrow() { STATES.reply(); },
@@ -976,6 +1222,7 @@ function relabel(data) {
 core.onmessage = ({ data }) => {
   if (!data?.type) return;
   window.__harness?.sent.push(data);
+  if (data.type === "prompt" && window.__harness.onPrompt) return window.__harness.onPrompt(data);
   // The request On Air sends, while a state waits for it: a reply that starts the stream and is still
   // making its first track.
   if (data.type === "prompt" && onAirNext) {
@@ -1126,25 +1373,57 @@ core.onmessage = ({ data }) => {
     send({ type: "session", current: "s1-branch", transcript: shown });
     send({ type: "branched", session: "s1-branch" });
   }
-  if (data.type === "prompt" && data.fresh) send({ type: "session", current: "s-fresh", transcript: [] });
-  if (data.type === "prompt" || data.type === "edit") {
-    // A reply arriving word by word, so streaming can be watched rather than posed.
-    const id = `live-${Math.random().toString(36).slice(2)}`;
-    send({ type: "turn", state: "start", id, text: data.text, session: null });
-    send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "running", session: null });
-    const words = REPLY.split(" ");
-    let sent = 0;
-    const timer = setInterval(() => {
-      if (sent === 9) send({ type: "activity", id, call: 1, tool: "moondog_spotify_search", args: {}, state: "done", session: null });
-      send({ type: "text", id, delta: `${words.slice(sent, sent + 3).join(" ")} `, session: null });
-      sent += 3;
-      if (sent >= words.length) {
-        clearInterval(timer);
-        send({ type: "turn", state: "end", id, text: REPLY, status: "complete", receipts: played(1), session: null });
-      }
-    }, 60);
+  // A waiting message leaves the queue, dropped or taken back into the composer.
+  if (data.type === "unqueue") {
+    const taken = queued.find((item) => item.id === data.id);
+    queued = queued.filter((item) => item !== taken);
+    sendQueued();
+    if (taken && data.back) send({ type: "unqueued", id: taken.id, text: taken.text, libraryRef: taken.libraryRef, session: null });
   }
+  // A message sent while a reply runs waits its turn.
+  if (data.type === "prompt" && answering) {
+    queued.push({ id: data.key, text: data.text, libraryRef: data.libraryRef, albumCandidates: data.albumCandidates });
+    sendQueued();
+  } else if (data.type === "prompt" || data.type === "edit") reply(data);
 };
+// A reply arriving word by word, so streaming can be watched rather than posed. The next waiting
+// message goes when it ends.
+function reply({ text, key, libraryRef, albumCandidates }, waited = null) {
+  const id = `live-${Math.random().toString(36).slice(2)}`;
+  answering = true;
+  send({ type: "turn", state: "start", id, key: key ?? waited, text, libraryRef, session: null, ...(waited ? { queued: waited } : {}) });
+  const tool = albumCandidates ? "moondog_show_records" : "moondog_spotify_search";
+  send({ type: "activity", id, call: 1, tool, args: {}, state: "running", session: null });
+  // The preview varies the group size without pretending to know the listener's history.
+  const demo = window.__harness.state === "library-albums" && document.querySelector(".album-browser:not([hidden])");
+  let answer = REPLY;
+  if (demo) {
+    const selected = libraryRef?.startsWith("albums:") ? JSON.parse(libraryRef.slice(7)) : [];
+    const ids = albumCandidates ? albumCandidates.slice(0, 1 + Math.floor(Math.random() * 3))
+      : selected.length ? selected : ["album:pink moon|nick drake", "album:harvest moon|neil young", "album:kind of blue|miles davis"];
+    send({ type: "library-point", id, ids, session: null });
+    const zh = document.documentElement.lang.startsWith("zh");
+    answer = albumCandidates
+      ? (zh ? "这次从这里开始。预览使用随机选曲，未连接模型。" : "Start here. This preview uses random picks without a model.")
+      : selected.length
+      ? (zh ? "已按你选择的顺序排好。点左上角返回原来的位置。" : "Here they are in the order you picked them. Go back to return to your place.")
+      : (zh ? "从 Nick Drake 的木吉他开始，让 Neil Young 加一点摇摆，最后听 Miles Davis 的小号。" : "Start with Nick Drake’s guitar. Let Neil Young add a little swing before Miles Davis comes in.");
+  }
+  const words = answer.split(" ");
+  let sent = 0;
+  const timer = setInterval(() => {
+    if (sent === Math.min(9, Math.floor((words.length - 1) / 3) * 3)) send({ type: "activity", id, call: 1, tool, args: {}, state: "done", session: null });
+    send({ type: "text", id, delta: `${words.slice(sent, sent + 3).join(" ")} `, session: null });
+    sent += 3;
+    if (sent >= words.length) {
+      clearInterval(timer);
+      send({ type: "turn", state: "end", id, text: answer, status: "complete", receipts: demo ? [] : played(1), session: null });
+      answering = false;
+      const next = queued.shift();
+      if (next) { sendQueued(); reply(next, next.id); }
+    }
+  }, 60);
+}
 
 window.__harness = {
   states: Object.keys(STATES),
@@ -1158,6 +1437,8 @@ window.__harness = {
   state: null,
   send,
   player,
+  collection,
+  tastePage,
   // What the window sent the stand-in core, for checks.
   sent: [],
 };

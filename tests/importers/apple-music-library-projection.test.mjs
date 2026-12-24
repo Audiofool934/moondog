@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { canonicalizeJson } from "../../scripts/contract-semantics.mjs";
 import { openAppleProjectionDomainServices } from "../../src/core/apple-projection-domain-services.mjs";
 import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
-import { buildTasteProfileModel } from "../../src/surfaces/cli/taste-profile-model.mjs";
+import { buildTasteProfileModel, readTasteReviewProfile } from "../../src/surfaces/cli/taste-profile-model.mjs";
 import {
   AppleMusicImportError,
   normalizeAppleMusicLibrary,
@@ -448,12 +448,13 @@ test("persisted Apple display-label corrections resolve without rewriting and ex
       assert.deepEqual(profile.strong_preferences.map((item) => item.label), canonicalCollision ? ["Synthetic Alpha"] : []);
       assert.equal(profile.listener_assertions.avoids[0].label, canonicalCollision ? oldTarget.label : "Synthetic Alpha");
       assert.equal(profile.listener_assertions.avoids[0].correction_id, correction.correction_id);
-      const model = buildTasteProfileModel(profile);
+      const model = buildTasteProfileModel(await readTasteReviewProfile(services));
       const avoided = model.subjects.find((item) => item.correctionId === correction.correction_id);
       assert.equal(avoided.stance, "avoid");
       assert.equal(avoided.label, canonicalCollision ? oldTarget.label : "Synthetic Alpha");
       assert.equal(store.listListenerCorrections({ subjectId })[0].label, oldTarget.label);
-      store.retractListenerCorrection({ subjectId, correctionId: correction.correction_id });
+      assert.equal(avoided.evidence[0].id, correction.correction_id);
+      services.retractTasteReviewChoice(avoided.correctionId);
       const restored = await services.getProfileSummary({ maxItems: 10 });
       assert.equal(restored.strong_preferences.length, canonicalCollision ? 2 : 1);
     } finally {

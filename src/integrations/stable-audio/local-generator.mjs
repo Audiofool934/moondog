@@ -57,6 +57,13 @@ export function resolveGeneratedTracksDirectory(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "generated");
 }
 
+/** An existing recording is available for export even on a host without a player or generation model. */
+export async function retainedTrackFile(id, environment = process.env) {
+  if (!isGeneratedTrackId(id)) return null;
+  const file = path.join(resolveGeneratedTracksDirectory(environment), id, "track.wav");
+  return await isFile(file, { minimumBytes: 45 }) ? file : null;
+}
+
 // A typed folder: absolute, or under the home folder with ~/.
 function literalFolder(value) {
   const text = typeof value === "string" ? value.trim() : "";
@@ -535,11 +542,7 @@ export function createLocalGenerator({
     },
     sweep,
     /** The WAV of one generated track, or null when there is none. */
-    async trackFile(id) {
-      if (!isGeneratedTrackId(id)) return null;
-      const file = path.join(tracksDirectory(), id, "track.wav");
-      return (await isFile(file, { minimumBytes: 45 })) ? file : null;
-    },
+    trackFile: (id) => retainedTrackFile(id, environment),
     async receipt(id) {
       if (!isGeneratedTrackId(id)) return null;
       try {
@@ -836,6 +839,11 @@ export function createAtmosphereStream({ generator, player, now = Date.now, keep
     if (event?.type === "queue" || event?.type === "playing") {
       const items = Array.isArray(event.tracks) ? event.tracks : track ? [track] : [];
       if (items.some((item) => !item?.generated || (item.id && !ours(item.id)))) { end("other_music"); return; }
+    }
+    // The terminal can stop an expired track while it loads, before launching the audio player.
+    if (event?.type === "loading" && track?.id && track.id === current.next && expired(current)) {
+      endInTime();
+      return;
     }
     const isCurrent = track?.id && track.id === current.current.id;
     if (event?.type === "playing" && track?.id && track.id === current.next) {

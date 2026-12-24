@@ -104,7 +104,7 @@ const savePlaybackService = async (service) => {
   return result.selected_service;
 };
 
-await runWindowRoom({ application, runtime, openConversation, modelSettings, rebuildRuntime, savePlaybackService }, { port, send, quit: quit.signal, focus });
+await runWindowRoom({ application, runtime, openConversation, modelSettings, rebuildRuntime, savePlaybackService }, { port, hostPort: process.parentPort, send, quit: quit.signal, focus });
 for (const conversation of conversations) conversation.close();
 application.close();
 port.close();

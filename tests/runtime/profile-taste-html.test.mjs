@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   createTasteprintView,
@@ -10,8 +11,133 @@ import {
   renderTasteprintHtml,
 } from "../../src/surfaces/html/tasteprint.mjs";
 import { writeTasteprintArtifact } from "../../src/surfaces/html/tasteprint-artifact.mjs";
+import { projectListeningProfile } from "../../src/profile/listening-profile-projection.mjs";
+import { prepareLocalFileImport } from "../../src/profile/local-file-import.mjs";
+import { refreshAppleLibraryImport } from "../../src/profile/apple-library-import.mjs";
+import { resolveAppleMusicImportsRoot } from "../../src/core/apple-library-source-status.mjs";
+import { openAppleProjectionDomainServices, resolveAppleMusicProjectionPath } from "../../src/core/apple-projection-domain-services.mjs";
+import { openListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
+import { projectSpotifyAccountDataHistory } from "../../src/integrations/spotify/account-data-history.mjs";
 
 const privateEvidenceId = "11111111-2222-4333-8444-555555555555";
+
+test("the saved report and recap show what the Apple XML counted before individual plays are imported", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-collection-tasteprint-"));
+  const environment = { MOONDOG_STATE_HOME: path.join(root, "state") };
+  const subjectId = privateEvidenceId;
+  let store, services;
+  t.after(async () => { services?.close(); store?.close(); await rm(root, { recursive: true, force: true }); });
+  const filePath = fileURLToPath(new URL("../fixtures/apple-music-library/minimal.xml", import.meta.url));
+  const prepared = await prepareLocalFileImport({ filePath, subjectId, environment });
+  try { await prepared.commit(); } finally { await prepared.close(); }
+  await refreshAppleLibraryImport({ environment });
+  store = await openListeningHistoryStore({ environment });
+  services = await openAppleProjectionDomainServices({ listeningHistoryStore: store, subjectId,
+    databasePath: resolveAppleMusicProjectionPath(environment), importsRoot: resolveAppleMusicImportsRoot(environment) });
+  const library = await services.getProfileSummary({ maxItems: 10 });
+  assert.deepEqual([library.coverage.effective_listening_events, library.coverage.tracks_observed, library.coverage.loved_or_favorited,
+    library.coverage.aggregate_play_count, library.familiarity[0].play_count], [0, 3, 1, 1, 99]);
+  for (const format of ["full", "card"]) {
+    const artifact = await writeTasteprintArtifact(library, { outputPath: path.join(root, `${format}.html`), format });
+    const html = await readFile(artifact.path, "utf8");
+    const coverage = html.match(/aria-label="Collection coverage"[^>]*>([\s\S]*?)<\/section>/u)?.[1];
+    assert.ok(coverage);
+    assert.match(coverage, /<strong>3<\/strong>\s*<span>Apple Music library tracks<\/span>/u);
+    assert.match(coverage, /<strong>1<\/strong>\s*<span>loved or favorited Apple Music track<\/span>/u);
+    assert.match(coverage, /<strong>1<\/strong>\s*<span>Apple Music track with a play count<\/span>/u);
+    assert.doesNotMatch(coverage, /99|listening hours|<span>plays<\/span>/u);
+    assert.match(html, /Apple Music library export[\s\S]{0,36}Aug 25, 2026/u);
+    assert.doesNotMatch(html, /<h[23][^>]*>(?:Shine On|Lately|Most played|How you listen|Year by year)<|final 90 days|Plays show attention, not love/u);
+    if (format === "full") {
+      assert.match(html, /<h3>Likes, ratings, and collection<\/h3>[\s\S]*?Synthetic Alpha \/ Example Artist<\/strong><span>Song \/ Apple Music \/ Loved/u);
+      assert.match(html, /cumulative total for one track/u);
+      assert.doesNotMatch(html, /last 90 days|Years follow UTC|Songs that came back/u);
+      assert.doesNotMatch(html, /(?:href="#|id=")(?:taste-shape|listening-arc|tracks-that-stay|playback-flow)"/u);
+    } else {
+      assert.match(html, /Read it before you share it/u);
+      assert.doesNotMatch(html, /Synthetic Alpha|Example Artist|Private Synthetic Playlist|Nothing here yet/u);
+    }
+  }
+  store.ingestImport(projectSpotifyAccountDataHistory({ subjectId, capturedAt: "2026-08-29T12:00:00.000Z",
+    archiveSha256: "a".repeat(64), archiveSizeBytes: 600, memberNames: ["StreamingHistory_music_0.json"],
+    records: [{ endTime: "2026-08-27 16:22", artistName: "Fictional Tide", trackName: "The Two Ferries", msPlayed: 120_000 }] }));
+  const mixed = await services.getProfileSummary({ maxItems: 10 });
+  for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+    const html = render(mixed);
+    assert.match(html, /aria-label="Listening coverage"/u);
+    assert.match(html, /<h2[^>]*>Shine On<\/h2>/u);
+    assert.match(html, /<h[23][^>]*>Most played<\/h[23]>/u);
+    assert.match(html, /<strong>1<\/strong>\s*<span>plays<\/span>/u);
+    assert.match(html, /&lt;0\.1<\/strong>\s*<span>listening hours<\/span>/u);
+  }
+});
+
+test("a collection-only export can describe saved songs or followed artists without giving them play units", () => {
+  for (const [coverage, metric] of [
+    [{ collection_tracks: 2, saved_tracks: 2, collection_sources: [{ system: "youtube_music", tracks: 2 }] },
+      /<strong>2<\/strong>\s*<span>tracks in your YouTube Music collection<\/span>/u],
+    [{ collection_tracks: 0, saved_tracks: 0, collection_sources: [{ system: "spotify_web_api", tracks: 0, followed_artists: 1 }] },
+      /<strong>1<\/strong>\s*<span>followed Spotify artist<\/span>/u],
+  ]) {
+    for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+      const html = render({ coverage: { effective_listening_events: 0, listening_hours: 0, ...coverage } });
+      assert.match(html, metric);
+      assert.doesNotMatch(html, /<strong>0<\/strong>\s*<span>listening hours<\/span>/u);
+    }
+  }
+});
+
+test("the monthly pulse counts untimed plays and labels recorded minutes when duration coverage is partial", () => {
+  const plays = (month, durations) => durations.map((duration, i) => ({
+    event: { occurred_at: new Date(Date.UTC(2026, month - 1, i + 1)).toISOString(), event_type: "play_observed",
+      ...(duration === null ? {} : { played_ms: duration }) },
+    track: { track_ref_id: privateEvidenceId, title: "Fictional track", artist_credits: [{ name: "Fictional artist" }] },
+  }));
+  const render = eventRows => renderTasteprintHtml(projectListeningProfile({ subjectId: privateEvidenceId, eventRows }).summary);
+  const mixed = render([...plays(1, [null, null, null]), ...plays(2, [120_000, null])]);
+  assert.match(mixed, /level-4" role="gridcell" title="January 2026: 3 plays, 1 track\."/u);
+  assert.match(mixed, /February 2026: 2 plays, 2 recorded minutes, 1 track\./u);
+  assert.match(mixed, /Darker means more plays/u);
+
+  const timed = render([...plays(1, [0]), ...plays(2, [60_000])]);
+  assert.match(timed, /level-1" role="gridcell" title="January 2026: 1 play, 0 minutes, 1 track\."/u);
+  assert.match(timed, /February 2026: 1 play, 1 minute, 1 track\./u);
+  assert.match(timed, /Darker means more minutes/u);
+});
+
+test("the private report and card date recent listening and identify overall ranks", () => {
+  const profile = {
+    listening_behavior: {
+      context: { reference_date: "2022-08-24T15:00:00Z", recent_window_days: 90 },
+      enduring_artists: [{ name: "Drift Assembly", play_count: 8 }],
+      recent_artists: [{ name: "Drift Assembly", play_count: 4 }, { name: "Returning Artist", play_count: 1 }],
+    },
+  };
+  for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+    const html = render(profile, { generatedAt: "2026-12-01T00:00:00Z" });
+    assert.match(html, /90 days ending 2022-08-24 \(UTC\)/u);
+    assert.match(html, /#1 overall/u);
+    assert.doesNotMatch(html, /#1 across the years|new lately|stayed with you across the years/u);
+  }
+});
+
+test("the report and card distinguish calendar coverage from measured listening time", () => {
+  const track = { track_ref_id: privateEvidenceId, title: "Fictional track", artist_credits: [{ name: "Fictional artist" }] };
+  const plays = [
+    { track, event: { occurred_at: "2026-01-01T23:59:00Z", event_type: "play_observed", played_ms: 60_000 } },
+    { track, event: { occurred_at: "2026-01-02T00:01:00Z", event_type: "play_observed" } },
+  ];
+  const profile = rows => projectListeningProfile({ subjectId: privateEvidenceId, eventRows: rows }).summary;
+  for (const render of [renderTasteprintHtml, renderTasteprintCardHtml]) {
+    const mixed = render(profile(plays));
+    assert.match(mixed, /Your history spans 2 days/u);
+    assert.match(mixed, /<strong>1 of 2<\/strong>\s*<span>plays with recorded duration<\/span>/u);
+    const short = render(profile(plays.slice(0, 1)));
+    assert.match(short, /One day in your listening history/u);
+    assert.match(short, /<strong>&lt;0\.1<\/strong>\s*<span>listening hours<\/span>/u);
+  }
+  assert.match(renderTasteprintHtml(profile(plays)), /1 season with listening/u);
+});
 
 function sampleProfile() {
   return {
@@ -592,6 +718,22 @@ test("tasteprint view keeps bounded display fields and drops private identifiers
   assert.doesNotMatch(text, /Users\/example/u);
 });
 
+test("the private report identifies each recording beside its evidence and keeps those choices off the recap", () => {
+  const profile = sampleProfile();
+  profile.strong_preferences = [
+    { label: "Night Ferry", entity_type: "track", artist_credit: "Mira <Vale>", signal: "You explicitly said you like this track" },
+    { label: "Night Ferry", entity_type: "track", artist_credit: "Lena & Kestrel", signal: "Spotify playlist anchor" },
+    { label: "Night Ferry", entity_type: "album", artist_credit: "Lena & Kestrel", signal: "Saved album" },
+  ];
+  const html = renderTasteprintHtml(profile);
+  const panel = html.match(/<h3>Likes, ratings, and collection<\/h3>([\s\S]*?)<\/article>/u)?.[1];
+  assert.ok(panel);
+  assert.match(panel, /Night Ferry \/ Mira &lt;Vale&gt;<\/strong><span>Song \/ Liked by you<\/span>/u);
+  assert.match(panel, /Night Ferry \/ Lena &amp; Kestrel<\/strong><span>Song \/ On a playlist from Spotify<\/span>/u);
+  assert.match(panel, /Night Ferry \/ Lena &amp; Kestrel<\/strong><span>Album \/ Saved<\/span>/u);
+  assert.doesNotMatch(renderTasteprintCardHtml(profile), /Night Ferry|Lena &amp; Kestrel|Mira &lt;Vale&gt;/u);
+});
+
 test("tasteprint HTML is static, self-contained, escaped, and visually complete", () => {
   const html = renderTasteprintHtml(sampleProfile(), {
     generatedAt: "2026-09-02T12:00:00.000Z",
@@ -661,6 +803,8 @@ test("tasteprint HTML is static, self-contained, escaped, and visually complete"
     html,
     /\.listening-seasons-panel \.panel-intro \{ margin: 12px 0 24px; \}/u,
   );
+  assert.match(html, /<span>A leading artist<\/span><strong>North Window<\/strong>/u);
+  assert.match(html, /<dt>A leading artist<\/dt><dd>North Window<\/dd>/u);
   assert.match(html, /Seasonal Signal/u);
   assert.match(html, /55 new/u);
   assert.match(html, /20 heard before/u);

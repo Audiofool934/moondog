@@ -1,16 +1,18 @@
 // The project page's script: the scene's light and music, and the copy button beside the install commands.
 // The window's scene runs in its own frame (window/host.mjs).
+import { startScreen } from "../app/renderer/halftone.mjs";
 import { moodColours } from "../app/renderer/mood.mjs";
 import "./copy.mjs";
 
 // The cover that is playing lights the whole page, as it lights the window in the app: its colours, read
-// in the frame, become the page's three faint fields, drifting in as the last ones fade.
+// in the frame, become the page's three faint fields, printed on the window's screen of dots, and change
+// as the song does. The screen stands on the device's own pixels.
+startScreen();
 const mood = document.querySelector("[data-mood]");
 const dark = matchMedia("(prefers-color-scheme: dark)");
 let palette = null;
 function paintMood() {
   moodColours(palette, dark.matches).forEach((colour, index) => mood.style.setProperty(`--mood-${index + 1}`, colour));
-  mood.classList.toggle("playing", Boolean(palette));
 }
 dark.addEventListener("change", paintMood);
 

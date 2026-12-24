@@ -45,6 +45,34 @@ async function fixture(t, { persistent = true, spotify = false, delayedWrite = f
   };
 }
 
+test('rewinding away the only instruction behind a learned practice archives it', async t => {
+  const f = await fixture(t);
+  const instruction = 'When I ask for a long drive, keep the first update under two sentences.';
+  await f.say(instruction, 'Understood.');
+  const run = f.store.beginReflection({ provider: 'faux', model: 'faux-1' });
+  f.store.completeReflection({
+    runId: run.run_id, leaseToken: run.lease_token,
+    proposals: [{
+      action: 'candidate_skill', assertion_mode: 'explicit', confidence: 0.97,
+      description: 'Use for long-drive requests.',
+      episode_ids: [run.episodes[0].episode_id],
+      instructions: 'Keep the first update under two sentences.',
+      name: 'long-drive-brief-first-update', rationale: 'The listener stated the limit.',
+      source_quote: instruction,
+    }],
+  });
+  assert.equal(f.application.listLearnedSkills().length, 1);
+
+  const entry = f.application.conversationEntries()[0];
+  await f.runtime.rewindTo(entry.entry_id);
+
+  assert.deepEqual(f.application.listLearnedSkills(), []);
+  assert.equal(
+    f.store.readLearnedSkill('long-drive-brief-first-update', { includeArchived: true }).status,
+    'archived',
+  );
+});
+
 for (const persistent of [true, false]) {
   test(`rewind edits in place, and a branch keeps the original: persistent=${persistent}`, async t => {
     const f = await fixture(t, { persistent });
@@ -118,8 +146,10 @@ test('live Spotify conversation and receipts resume only as history, with no gen
   const entries = f.application.conversationEntries();
   assert.match(entries[0].assistant_text, /Spotify accepted/u);
   assert.equal(entries[0].transient, true);
-  assert.deepEqual(f.application.currentSessionTurns(), []);
-  assert.equal(f.store.status().episodes, 0);
+  // Memory keeps the listener's words and the host's line, never the reply; the interrupted turn keeps nothing.
+  const kept = () => f.application.currentSessionTurns().map(turn => turn.text);
+  assert.deepEqual(kept(), ['Follow up without an action', "[Moondog's reply used Spotify data, so memory keeps only this line.]"]);
+  assert.equal(f.store.status().episodes, 1);
   f.application.pendingSpotifyPlaylist = { fictional: true };
   f.application.pendingSpotifyPlaylistEdit = { fictional: true };
   const branch = await f.runtime.rewindTo(entries[1].entry_id);
@@ -135,8 +165,8 @@ test('live Spotify conversation and receipts resume only as history, with no gen
   f.faux.setResponses([tool('moondog_spotify_player_control', { action: 'resume', track_refs: [trackRef] }), answer('No fresh selection.')]);
   await f.runtime.prompt('Play the old selection again');
   assert.equal(f.writes.length, 1);
-  assert.deepEqual(f.application.currentSessionTurns(), []);
-  assert.equal(f.store.status().episodes, 0);
+  assert.deepEqual(kept(), ['Play the old selection again', "[Moondog's reply used Spotify data, so memory keeps only this line.]"]);
+  assert.doesNotMatch(JSON.stringify(f.application.memoryContext('Fictional')), /Fictional Stars|Mara Vale|Spotify accepted/u);
   f.application.resumeSession(originalId); f.runtime.restoreSession();
   assert.equal(f.application.conversationEntries().length, 2);
   assert.equal(f.writes.length, 1);

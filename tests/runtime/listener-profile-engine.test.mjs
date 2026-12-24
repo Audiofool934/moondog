@@ -4,9 +4,61 @@ import { compileListenerProfile, createListenerProfileInput, listenerProfileDoss
   from "../../src/profile/listener-profile-build.mjs";
 import { listenerProfileCandidate, searchListenerProfileEvidence, validateListenerProfileCheck }
   from "../../src/profile/listener-profile-verification.mjs";
-import { runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
+import { formatReadingChoiceChanges, runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
+
+test("saved and explain show the current choice beside the original numbered finding", async () => {
+  const old = { subject: "track", name: "Shared song", artist: "Copper Window", stance: "like" };
+  const avoid = { ...old, stance: "avoid" };
+  const claim = { claim_id: "first-like", kind: "listener_assertion", stance: "like", statement: "Shared song by Copper Window: explicit positive choice.",
+    finding_number: 2, scope: "track", uncertainty: "The listener's choice." };
+  const finding = { claim_id: "listening", kind: "observation", statement: "Copper Window led the recorded listening.", finding_number: 1,
+    scope: "history", uncertainty: "Attention is measured." };
+  const value = { state: "stale", sequence: 1, summary: "A historical summary.", listener_choices: { total: 1, items: [avoid] },
+    choices_since_reading: { added: [avoid, { ...old, name: "Imported cut", from_import: true }], retracted: [old] },
+    claims: [finding, claim], highlights: [finding], listener_assertions: [claim], total_claims: 2, offset: 0, next_offset: null,
+    claim, supporting_evidence: [{ section: "listener_preferences", data: { entity_type: "track", label: old.name, artist_credit: old.artist } }],
+    contradicting_evidence: [] };
+  const application = { getListenerProfile: async () => value,
+    tasteReviewChoices: () => [{ entity_type: "track", label: old.name, artist_credit: "Other Artist", stance: "like" },
+      { entity_type: "track", label: old.name, artist_credit: old.artist, stance: "avoid" }] };
+  async function rendered(...args) {
+    let text = "";
+    await runListenerProfileCommand({ args, application, output: { write: chunk => { text += chunk; } } });
+    return text;
+  }
+  const saved = await rendered("saved");
+  assert.match(saved, /Current choice · Keep out · Shared song by Copper Window[\s\S]*A historical summary\./u);
+  assert.match(saved, /Choice removed since this reading · Like · Shared song by Copper Window/u);
+  assert.match(saved, /1\. Copper Window led the recorded listening\./u);
+  assert.match(saved, /2\. Shared song by Copper Window: explicit positive choice\.\n   Choice in v1/u);
+  assert.doesNotMatch(saved, /Imported cut/u);
+  // Even when the change list no longer contains this track, explain checks the same title and artist.
+  value.choices_since_reading = { added: [], retracted: [] };
+  assert.match(await rendered("explain", "2"), /Current choice · Keep out · Shared song by Copper Window\nChoice in v1/u);
+  value.listener_choices = { total: 0, items: [] };
+  value.choices_since_reading.retracted = [old];
+  application.tasteReviewChoices = () => [];
+  assert.match(await rendered("saved", "0"), /Choice removed since this reading · Like · Shared song by Copper Window\nNo active Likes or Avoids\./u);
+  assert.match(await rendered("explain", "2"), /No active Likes or Avoids\.\nChoice in v1\nShared song by Copper Window/u);
+  assert.deepEqual(formatReadingChoiceChanges({ ...value, newer_listening_only: true }), []);
+  assert.deepEqual(formatReadingChoiceChanges({ state: "stale", choices_since_reading: {
+    added: [{ subject: "artist", name: "Copper Window", stance: "avoid" }], retracted: [] } }), ["Current choice · Keep out · Copper Window"]);
+});
+
+test("a failed first build has a dated retry message before any reading exists", async () => {
+  const missing = { state: "missing" };
+  const application = { getListenerProfile: async () => missing };
+  const render = async () => {
+    let text = "";
+    await runListenerProfileCommand({ application, args: ["saved"], commandPrefix: "/profile", output: { write: line => { text += line; } } });
+    return text;
+  };
+  assert.match(await render(), /No saved reading yet\. Use \/profile build with a connected model\./u);
+  missing.last_build_failure = { at: "2020-04-15T05:00:00Z", message: "The fictional checker is offline." };
+  assert.match(await render(), /2020-04-15, did not finish: The fictional checker is offline\.\nNo reading was saved\. Use \/profile build to try again\./u);
+});
 
 function input() {
   return createListenerProfileInput({ subjectId, evidenceRevision: "fictional-engine", listening: {
@@ -27,6 +79,7 @@ function input() {
         { evidence_kind: "top_track_ranked", label: "Fictional Hit", artist_credit: "Newcomer", rank: 3, period: "the last six months" },
       ],
       listener_preferences: [{ label: "Artist 2", entity_type: "artist", stance: "like", correction_id: "private-choice" }],
+      listener_avoids: [{ label: "Import only", entity_type: "artist", evidence_id: "private-import" }],
     },
   } });
 }
@@ -49,6 +102,7 @@ test("the dossier shows leaders, recent movement, curated interests beyond liste
   assert.deepEqual(dossier.spotify_top.tracks.map(({ label, artist_credit }) => [label, artist_credit]), [["Fictional Hit", "Newcomer"]]);
   assert.ok(value.evidence.has(dossier.spotify_top.artists[0].ref));
   assert.equal(dossier.explicit_choices[0].label, "Artist 2");
+  assert.deepEqual(dossier.explicit_choices.map(choice => [choice.stance, choice.from_import === true]), [["like", false], ["avoid", true]]);
   assert.match(dossier.sections.history_artists.ordering, /duration/u);
   assert.doesNotMatch(JSON.stringify(dossier), /private-|track_ref_id|evidence_id|correction_id/u);
 });
@@ -59,7 +113,9 @@ test("only the listener's records become choices, and every finding cites known 
   const finding = { kind: "hypothesis", statement: "A fictional reading.", scope: "Lifetime listening.",
     uncertainty: "A fixture.", supporting_refs: [ref], contradicting_refs: [] };
   const profile = compileListenerProfile(value, { summary: "A fictional summary.", insights: [finding] });
-  assert.deepEqual(profile.claims.map(claim => claim.kind), ["hypothesis", "listener_assertion"]);
+  assert.deepEqual(profile.claims.map(claim => [claim.kind, claim.stance]), [
+    ["hypothesis", undefined], ["observation", "avoid"], ["listener_assertion", "like"],
+  ]);
   assert.deepEqual(profile.highlight_claim_ids, [profile.claims[0].claim_id]);
   assert.throws(() => compileListenerProfile(value, { summary: "Empty.", insights: [] }), /one to twelve/u);
   assert.throws(() => compileListenerProfile(value, { summary: "Invented.", insights: [{ ...finding, kind: "listener_assertion" }] }), /Only the listener/u);
@@ -93,6 +149,29 @@ test("the model receives collection ordering before it can infer chronology from
   const description = value.manifest.sections.find(section => section.section === "saved_tracks");
   assert.match(description.ordering ?? "", /listening.*descending/iu);
   assert.match(description.limitations ?? "", /not.*(save|add|chronolog)/iu);
+});
+
+test("a fully timed recent window keeps its own ranking when most history has no duration", () => {
+  const artists = [{ name: "Long form", play_count: 1, listening_minutes: 30 },
+    { name: "Short excerpts", play_count: 3, listening_minutes: 2 }];
+  const input = createListenerProfileInput({ subjectId, evidenceRevision: "fictional", listening: {
+    rankingWindows: { lifetime: { plays: 104, timed: 4 }, recent: { plays: 4, timed: 4 } },
+    sections: { history_artists: [...artists, { name: "Older records", play_count: 100 }], recent_artists: artists },
+  } });
+  const dossier = listenerProfileDossier(input);
+  assert.deepEqual(dossier.lifetime_artists.map(row => row.name), ["Older records", "Short excerpts", "Long form"]);
+  assert.deepEqual(dossier.recent_artists.map(row => [row.name, row.listening_minutes]), [["Long form", 30], ["Short excerpts", 2]]);
+  assert.match(dossier.sections.recent_artists.ordering, /duration/u);
+});
+
+test("an artist's playlist tracks beyond the first catalog page count toward the collection sample", () => {
+  const tracks = Array.from({ length: 307 }, (_, i) => ({
+    label: `Fictional piece ${i}`, artist_credit: i < 300 ? `Guest ${i}` : "Late listing",
+  }));
+  const input = createListenerProfileInput({ subjectId, evidenceRevision: "fictional", listening: { sections: { playlist_tracks: tracks } } });
+  const [group] = listenerProfileDossier(input).curated_beyond_listening;
+  assert.deepEqual([group.artist, group.playlist_tracks, group.refs.length], ["Late listing", 7, 4]);
+  assert.ok(group.refs.every(ref => input.evidence.get(ref).data.artist_credit === group.artist));
 });
 
 test("a measure the sources never recorded reaches the model as unknown, not zero", () => {

@@ -145,14 +145,48 @@ const forbiddenBasenames = new Set([
 // thirteen new files pass 520.
 // Raised on 2026-11-22 for the film's sources (site/film/): main was at 556, and the film's ten files
 // pass 560.
-// Raised on 2026-11-24 for the native iPhone app (mobile/): the branch was at 584, and the app's
-// Swift sources, Xcode project and icons bring it to 596.
 // The ceilings still catch bulk accidents such as a data dump or a build folder.
-export const maximumReleaseEntries = 620;
+// The public catalog reader and its native and JavaScript checks add four source files.
+// The local import worker and its regression test add two files.
+// The shared Taste window label is used by both clients and the offline exports.
+// The NetEase adapter tracks each accepted queue entry in its own module.
+// The profile track chooser and saved draft share one helper.
+// The window and terminal share the Library draft location.
+// The desktop keeps each conversation's unsent photos in one window-local module.
+// The desktop players share the recording selection for Keep.
+// Learned practices add their guide beside the listening-room stack.
+// The Library's listening room adds its scene rules, and the music map its two modules.
+// Original Library artwork and the album browser.
+const libraryArtwork = [
+  "app/renderer/divider.webp",
+  "app/renderer/note.webp",
+  "app/renderer/paper.webp",
+  "app/renderer/patina.webp",
+];
+const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css", "app/check-albums.mjs"];
+// Moving with the music adds the helper's listening, the window's motion and its test.
+const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
+// The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
+const listeningEvaluationFiles = [
+  "docs/LISTENING_EVAL.md",
+  "scripts/eval-listening.mjs",
+  "scripts/report-listening.mjs",
+  "src/evaluation/listening-host.mjs",
+  "src/evaluation/listening-relationship.mjs",
+  "src/evaluation/listening-session.mjs",
+  "tests/runtime/listening-relationship.test.mjs",
+  "tests/runtime/listening-session.test.mjs",
+];
+// The native iPhone app (2026-11-24): 65 files in mobile/ (the Swift sources, the Xcode project, the icons and
+// marks, and the Mac host), and the profile-service loader its host shares with the command.
+const iphoneFiles = 65 + 1;
+export const maximumReleaseEntries = 611 + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length + iphoneFiles;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
 export const requiredReleasePaths = new Set([
+  ...libraryArtwork,
+  ...albumBrowserFiles,
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/ISSUE_TEMPLATE/bug.yml",
   ".github/ISSUE_TEMPLATE/config.yml",

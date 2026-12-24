@@ -456,6 +456,28 @@ test("Spotify account-data import is local and does not initialize OAuth", async
   assert.equal(stdout.value().includes("/private/"), false);
 });
 
+test("a Spotify import says how many entries it left out", async () => {
+  const run = async (dataScope, json) => {
+    const stdout = captureStream();
+    await runSpotifyCommand({
+      args: ["import-history", "/private/spotify.zip", ...(json ? ["--json"] : [])],
+      stdout,
+      subjectId: "11111111-1111-4111-8111-111111111111",
+      now: () => Date.UTC(2026, 7, 29, 5, 0, 0),
+      historyArchiveImporter: async () => ({ listening_events: [{ played_ms: 94_000 }], excluded_records: { non_music: 3, unidentified: 1 } }),
+      recentActivityStore: { ingestImport: () => ({ data_scope: dataScope, archive_sha256: "d".repeat(64), input_records: 1, inserted_events: 1, duplicate_events: 0, effective_event_delta: 1 }) },
+    });
+    return stdout.value();
+  };
+  const extended = await run("lifetime_extended_streaming_history");
+  assert.match(extended, /^- 5 entries in the file, 1 play among them$/mu);
+  // Account Data also leaves out library entries, so its plays have no total.
+  const account = await run("past_year_account_data");
+  assert.match(account, /^- 1 play read from the file$/mu);
+  for (const text of [extended, account]) assert.match(text, /^- Left out 4 podcasts, videos, or incomplete entries$/mu);
+  assert.deepEqual(JSON.parse(await run("past_year_account_data", true)).excluded_records, { non_music: 3, unidentified: 1 });
+});
+
 test("Spotify account-data import explains cross-format reconciliation", async () => {
   const stdout = captureStream();
   await runSpotifyCommand({
@@ -465,6 +487,7 @@ test("Spotify account-data import explains cross-format reconciliation", async (
     now: () => Date.UTC(2026, 7, 29, 5, 0, 0),
     historyArchiveImporter: async () => ({
       source_key: "spotify.account_data.streaming_history",
+      listening_events: [{ played_ms: 94_000 }, { played_ms: 0 }, { played_ms: 21_000 }],
     }),
     recentActivityStore: {
       ingestImport() {
@@ -489,7 +512,10 @@ test("Spotify account-data import explains cross-format reconciliation", async (
     },
   });
 
-  assert.match(stdout.value(), /2 plays you already had were replaced with more detailed versions/u);
+  assert.match(stdout.value(), /2 overlapping records/u);
+  assert.match(stdout.value(), /profile has 1 more play/u);
+  assert.match(stdout.value(), /Listening time is known for 3 of 3 plays/u);
+  assert.doesNotMatch(stdout.value(), /songs new to your profile/u);
   assert.doesNotMatch(stdout.value(), /\/private\//u);
 });
 

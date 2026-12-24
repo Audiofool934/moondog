@@ -40,3 +40,255 @@ test("a playlist named with @ reaches the model as it stands, and the model can 
   await runtime.prompt("hello");
   assert.doesNotMatch(seen[2], /Playlist "Rain"/u);
 });
+
+test("a Library message grounds the model in the exact album across an agent restart", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  libraryStore.savePlaylist({ name: "Evening", entries: [
+    { kind: "song", title: "First Light", artist_credit: "Luna Vale", album: "Evening" },
+    { kind: "song", title: "Last Train", artist_credit: "Mara Hale", album: "Evening" },
+  ] });
+  const album = libraryStore.collection().albums.find((item) => item.artist === "Mara Hale");
+  const app = new MoondogApplication({ importsRoot: "/private/moondog-synthetic-missing-source", libraryStore });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const agent = () => new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const seen = [];
+  const answer = (context) => {
+    seen.push(getCurrentSystemMessage(context.messages)?.sections?.session ?? "");
+    return fauxAssistantMessage([fauxText("Last Train.")]);
+  };
+  faux.setResponses([answer, answer]);
+  await agent().prompt("@Evening · Mara Hale\nWhich song is on this record?", { libraryRef: album.id });
+  await agent().prompt("Which one was that?");
+  assert.equal(seen.length, 2);
+  for (const note of seen) {
+    assert.match(note, /Read-only album "Evening" by "Mara Hale"/u);
+    assert.match(note, /1\. Last Train - Mara Hale/u);
+    assert.doesNotMatch(note, /First Light|Playlist "Evening"/u);
+  }
+
+  const pages = [];
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "albums", query: "evening" })]),
+    (context) => {
+      pages.push(context.messages.findLast((message) => message.role === "toolResult").details);
+      return fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "artists", query: "hále" })]);
+    },
+    (context) => {
+      pages.push(context.messages.findLast((message) => message.role === "toolResult").details);
+      return fauxAssistantMessage([fauxText("Two albums share the title.")]);
+    },
+  ]);
+  await agent().prompt("Find these albums and the artist in my library.");
+  assert.deepEqual(pages[0].albums.map((item) => item.artist).sort(), ["Luna Vale", "Mara Hale"]);
+  assert.match(pages[0].display, /No records have been shown.*moondog_show_records/u);
+  assert.equal(pages[1].display, undefined);
+  assert.deepEqual(pages[1].artists.map((item) => item.name), ["Mara Hale"]);
+});
+
+test("visible record picks can deliver their introduction with the selection, using ids local to that turn", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.savePlaylist({ name: "Dusk", entries: ["Evening", "Morning"].map(album =>
+    ({ kind: "song", title: "A " + album, artist_credit: "Mara Vale", album })) });
+  const [first, second] = libraryStore.collection().albums;
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const seen = [], displayed = [];
+  const off = app.onRecordsPointed(ids => displayed.push(ids));
+  const link = "The last guitar note becomes the first bass note.";
+  const list = query => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "albums", query })]);
+  const show = (albums, connection = link) => fauxAssistantMessage([fauxToolCall("moondog_show_records", { albums, connection })]);
+  const collect = (context, result) => {
+    seen.push(context.messages.at(-1).details.albums);
+    return result;
+  };
+  faux.setResponses([list(first.name), context => collect(context, list(second.name)),
+    context => collect(context, show(["2", "1"]))]);
+  const chunks = [];
+  const result = await runtime.prompt("Show me two records and the connection.", { onTextDelta: text => chunks.push(text) });
+  assert.deepEqual(seen.map(page => page.map(album => album.id)), [["1"], ["2"]]);
+  assert.deepEqual(displayed, [[second.id, first.id]]);
+  assert.equal(result.text, link);
+  assert.equal(chunks.join(""), link);
+  assert.equal(runtime.agent.state.messages.at(-1).content[0].text, link);
+
+  // The second id is gone after the turn. A partial display needs a follow-up.
+  const fallback = () => fauxAssistantMessage([fauxText("Only Evening is here.")]);
+  faux.setResponses([list(first.name), show(["1", "2"]), fallback]);
+  assert.equal((await runtime.prompt("Show them again.")).text, "Only Evening is here.");
+  assert.deepEqual(displayed.at(-1), [first.id]);
+  const detail = () => fauxAssistantMessage([fauxText("This record is Evening.")]);
+  faux.setResponses([list(first.name), show(["1"], "A long reply. ".repeat(20)), detail]);
+  assert.equal((await runtime.prompt("Tell me more.")).text, "This record is Evening.");
+  faux.setResponses([list(first.name), fauxAssistantMessage([fauxToolCall("moondog_source_status", {})]), show(["1"]), detail]);
+  assert.equal((await runtime.prompt("Check my source and show a record.")).text, "This record is Evening.");
+  off();
+  faux.setResponses([list(first.name), show(["1"]), detail]);
+  assert.equal((await runtime.prompt("Which record?")).text, "This record is Evening.");
+});
+
+test("the host gets exact ordered matches and knows when to name them in the terminal", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  libraryStore.savePlaylist({ name: "After dark", entries: [
+    { kind: "song", title: "The River", artist_credit: "Luna Vale", album: "Evening" },
+    { kind: "song", title: "The Station", artist_credit: "Mara Hale", album: "Evening" },
+    ...["A Path", "Still", "Out of Sight"].map(title => ({ kind: "song", title, artist_credit: "Mara Hale", album: "Evening" })),
+  ] });
+  const [first, second] = libraryStore.collection().albums;
+  assert.ok(!("saved_songs" in first) && !("saved_songs" in second));
+  const ids = [second.id, "album:gone", second.id, first.id];
+  const app = new MoondogApplication({ libraryStore });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const agent = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const results = [];
+  const show = () => fauxAssistantMessage([fauxToolCall("moondog_show_records", { albums: ids })]);
+  const answer = (context) => {
+    results.push(context.messages.findLast((message) => message.role === "toolResult").details);
+    return fauxAssistantMessage([fauxText("Two evening records.")]);
+  };
+  faux.setResponses([show, answer, show, answer]);
+  await agent.prompt("What are the two records called Evening?");
+  const events = [];
+  const off = app.onRecordsPointed((matched) => events.push(matched));
+  await agent.prompt("Show me again.");
+  const shown = [second, first].map(({ name, artist }) => ({ name, artist,
+    saved_songs: artist === "Mara Hale" ? ["The Station", "A Path", "Still"] : ["The River"] }));
+  assert.deepEqual(results, [{ window: false, shown, missing: 1 }, { window: true, shown, missing: 1 }]);
+  assert.deepEqual(app.pointAtRecords([]), { window: true, shown: [], missing: 0 });
+  off();
+  assert.equal(app.pointAtRecords(ids).window, false);
+  assert.deepEqual(events, [[second.id, first.id], []]);
+});
+
+test("a Library pick supplies verified records for one turn and cannot start playback", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.savePlaylist({ name: "Time", entries: ["Evening", "Morning", "Noon"].map(album =>
+    ({ kind: "song", title: "A " + album, artist_credit: "Mara Vale", album })) });
+  const [first, second, third] = libraryStore.collection().albums;
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const displayed = [], sessions = [];
+  app.onRecordsPointed(ids => displayed.push(ids));
+  const options = { libraryRef: "library", albumCandidates: [second.id, "album:gone", first.id, second.id] };
+  const show = albums => fauxAssistantMessage([fauxToolCall("moondog_show_records", { albums, connection: "One quiet guitar." })]);
+  const session = context => getCurrentSystemMessage(context.messages)?.sections?.session ?? "";
+  faux.setResponses([context => { sessions.push(session(context)); return show(["2"]); }]);
+  const reply = await runtime.prompt("@Library\nPick something for me", options);
+  assert.equal(reply.text, "One quiet guitar.");
+  assert.match(sessions[0], /"id":"1","name":"Morning".*A Morning.*"id":"2","name":"Evening"/u);
+  assert.doesNotMatch(sessions[0], /album:gone|Noon|artwork_url/u);
+  assert.deepEqual(displayed, [[first.id]]);
+
+  const list = () => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "albums", query: "Noon" })]);
+  faux.setResponses([list, () => show(["3", "1"])]);
+  await runtime.prompt("@Library\nAnother direction", options);
+  assert.deepEqual(displayed.at(-1), [third.id, second.id]);
+
+  const filtered = app.libraryAlbumCandidates("search:morning", [first.id, second.id]);
+  assert.deepEqual(filtered.candidates.map(item => item.id), [second.id]);
+  assert.deepEqual(app.findLibraryShelves("albums", "", 0, filtered.scope).albums.map(item => item.id), [second.id]);
+  const redraw = app.libraryAlbumCandidates("library", [first.id, second.id], [first.id]);
+  assert.deepEqual(redraw.candidates.map(item => item.id), [second.id]);
+  assert.deepEqual(app.findLibraryShelves("albums", "", 0, redraw.scope).albums.map(item => item.id), [second.id, third.id]);
+  const selection = "albums:" + JSON.stringify([first.id]);
+  assert.equal(app.libraryAlbumCandidates(selection, [first.id], [first.id]).candidates.length, 1);
+  let rejected;
+  faux.setResponses([
+    () => show([second.id]),
+    context => { rejected = context.messages.at(-1); return show(["1"]); },
+    () => fauxAssistantMessage([fauxText("Just Evening.")]),
+  ]);
+  await runtime.prompt("@Evening\nPick something", { ...options, libraryRef: selection });
+  assert.match(JSON.stringify(rejected.content), /search or selection/u);
+  assert.deepEqual(displayed.slice(2), [[first.id]]);
+
+  let played = false, refusal;
+  app.playLibrary = async () => { played = true; };
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("moondog_collection_play", { playlist_id: first.id })]),
+    context => { refusal = context.messages.at(-1); return fauxAssistantMessage([fauxText("Just a suggestion.")]); },
+  ]);
+  await runtime.prompt("@Library\nPick something", options);
+  assert.equal(played, false);
+  assert.match(JSON.stringify(refusal.content), /recommendations only/u);
+
+  faux.setResponses([context => { sessions.push(session(context)); return list(); }, () => show(["1"])]);
+  await runtime.prompt("Show Noon.");
+  assert.doesNotMatch(sessions[1], /random sample|A Morning/u);
+  assert.deepEqual(displayed.at(-1), [third.id]);
+});
+
+test("each Library pick carries only its own albums, and later messages carry none", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.savePlaylist({ name: "Time", entries: ["Evening", "Morning", "Noon"].map(album =>
+    ({ kind: "song", title: "A " + album, artist_credit: "Mara Vale", album })) });
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const requests = [];
+  const say = context => { requests.push(context.messages); return fauxAssistantMessage([fauxText("Try this one.")]); };
+  const albums = ["Evening", "Morning", "Noon"];
+  for (const name of albums) {
+    faux.setResponses([say]);
+    const album = libraryStore.collection().albums.find(item => item.name === name);
+    await runtime.prompt("Pick something for me", { libraryRef: "library", albumCandidates: [album.id] });
+  }
+  faux.setResponses([say]);
+  await runtime.prompt("Thanks.");
+  const offered = requests.map(messages => albums.filter(name =>
+    JSON.stringify(messages.filter(message => message.role === "system")).includes("A " + name)));
+  assert.deepEqual(offered, [["Evening"], ["Morning"], ["Noon"], []]);
+  assert.equal(requests.at(-1).filter(message => message.role === "system").length, 1);
+});
+
+test("a follow-up has the songs kept across playlists and can read a whole album by either id", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const entries = ["One", "Two", "Three", "Four"].map(title => ({
+    kind: "song", title, artist_credit: "Vale", album: "Side A",
+  }));
+  libraryStore.savePlaylist({ name: "Morning", entries: entries.slice(0, 2) });
+  libraryStore.savePlaylist({ name: "Evening", entries: entries.slice(2) });
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const [record] = libraryStore.collection().albums;
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const read = args => fauxAssistantMessage([fauxToolCall("moondog_collection_list", args)]);
+  const pages = [];
+  let session;
+  faux.setResponses([
+    context => {
+      session = getCurrentSystemMessage(context.messages).sections.session;
+      return read({ playlist_id: record.id });
+    },
+    context => { pages.push(context.messages.at(-1).details); return read({ group: "albums" }); },
+    context => read({ playlist_id: context.messages.at(-1).details.albums[0].id }),
+    context => { pages.push(context.messages.at(-1).details); return fauxAssistantMessage([fauxText("Four songs.")]); },
+  ]);
+  await runtime.prompt("@Moondog’s picks\nWhich songs did I keep?", { libraryRef: "albums:" + JSON.stringify([record.id]) });
+  assert.match(session, /Saved songs \(4 total\).*read the rest.*playlist_id/u);
+  for (const page of pages) {
+    assert.equal(page.playlist.collection, "album");
+    assert.equal(page.playlist.id, record.id);
+    assert.equal("origin" in page.playlist, false);
+    assert.deepEqual(page.playlist.entries.map(entry => entry.title).sort(), entries.map(entry => entry.title).sort());
+  }
+});

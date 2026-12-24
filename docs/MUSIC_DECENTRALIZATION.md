@@ -76,7 +76,7 @@ But they limit the product in three ways:
 
 Moondog's real assets are not the connectors.
 They are the evidence-based profile, the correctable memory, and the rule that every claim shows its work.
-They also include Moondog's character: a radio host with the listener's taste and a voice of its own, as [VOICE.md](VOICE.md) describes.
+They also include Moondog's character: a radio host with the listener's taste and a voice of its own, as VOICE.md describes.
 These assets are meant to carry over to a local library and to generated music.
 For generated music, the evidence chain is still open (see Generative music).
 Streaming is one evidence source among several, not the product.
@@ -265,7 +265,7 @@ Eight hours of atmosphere stream a day is dozens to more than a hundred tracks, 
 If those plays counted as recent attention, they would outweigh the listener's own plays within days.
 Moondog would then make more of the same music for a taste that it had made itself.
 In simulations, a recommender trained on data that its own picks shaped made user behavior more uniform without making it more useful ([Chaney et al., 2018](https://arxiv.org/abs/1710.11214)).
-The listening loop already prevents this for stored streaming plays, because a play that Moondog started is not the listener's attention ([The listening loop](LISTENING_LOOP.md#the-agent-must-not-learn-its-own-picks-as-the-listeners-taste)).
+The listening loop already prevents this for stored streaming plays, because a play that Moondog started is not the listener's attention (The listening loop).
 Spotify's own ranking of top artists still includes those plays, and the ledger cannot take them out.
 Generated tracks follow the same rule, and no outside ranking counts them, so the rule holds for them in full.
 
@@ -283,7 +283,7 @@ The evidence attaches to the measured sound, not to the prompt, because a model 
 This may be the most direct way to give the profile its sound dimension.
 
 In the background, a completed track says little.
-The listening loop plans outcome signals for streaming songs; Moondog's own player already records them for the tracks it makes ([Next slices](LISTENING_LOOP.md#next-slices)).
+The listening loop plans outcome signals for streaming songs; Moondog's own player already records them for the tracks it makes (Next slices).
 In that plan, a change within 30 seconds is a skip proxy, and a play to the end is a completion.
 A background track that plays to its end often means only that the listener did not notice it.
 So in the atmosphere stream, skips and saves are the signals, completions are mostly noise, and the calibration loop weights them that way.
@@ -294,7 +294,7 @@ In one study, liking for music rose with repetition when people heard it in the 
 So even when no stream play enters the profile, the stream changes the listener, and their Likes and saves then reflect that change.
 This is not a defect.
 Radio hosts have always shaped their listeners' ears.
-Alan Freed, who went on the air in 1951 as the Moondog, helped give rock and roll its name ([VOICE.md](VOICE.md)).
+Alan Freed, who went on the air in 1951 as the Moondog, helped give rock and roll its name (VOICE.md).
 The requirement is that the influence stays visible.
 Unchecked, exposure can carry a listener's interest ever further from where it began, which recommender research calls a degenerate feedback loop ([Jiang et al., 2019](https://arxiv.org/abs/1902.10730)).
 The profile should be able to say how the listener's saved tracks moved after the stream began.
@@ -360,7 +360,7 @@ The endpoints come only from sources that clear the source-terms gate.
   Decided for generation on 2026-10-29: recent attention from stored plays, recent-play sync rows included, may shape descriptors, while Spotify's own top artists stay out and no name ever reaches a prompt.
   A saved reading partly built from Web API rows raises the same question for the reading source.
   Building prompts only from export-derived evidence is one option.
-  The listening loop's [Owner decisions](LISTENING_LOOP.md#owner-decisions) hold the same question for conversations.
+  The listening loop's Owner decisions hold the same question for conversations.
 - Checking each audio source's terms before its recordings are embedded, fingerprinted, or used as generation seeds or interpolation endpoints.
   Apple's Media Services Terms bar measurement or analysis of Content from Apple's services, iTunes Store purchases included.
   They also bar using that Content or its outputs to train, fine-tune, or improve AI models.

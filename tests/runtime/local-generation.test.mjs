@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -421,6 +421,10 @@ test("a made track's plays come back as outcomes, and the agent sees them before
 
   const recorded = [];
   const room = player();
+  room.nowPlaying = () => {
+    const current = room.played.at(-1);
+    return current ? { state: "playing", song: { ...current, generated: true }, position: 1, count: 1, next: [] } : null;
+  };
   const app = new MoondogApplication({ importsRoot: "/private/moondog-synthetic-missing-source", localGenerator: again, musicPreviewPlayer: room,
     playbackService: "apple_music", domainServices: domainServices(recorded) });
   await again.check();
@@ -450,6 +454,24 @@ test("a made track's plays come back as outcomes, and the agent sees them before
   assert.deepEqual(recorded.map((entry) => [entry.providerTrackId, entry.title]), [[`moondog:generated:${second.id}`, "Low tide"]]);
   const lowTide = again.recentTracks().find((track) => track.id === second.id);
   assert.deepEqual([lowTide.outcomes.asked_for_again, lowTide.outcomes.replayed_by_moondog, lowTide.last_outcome], [0, 1, "skipped"]);
+
+  // The listener can also ask to hear the current track without repeating its title.
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("moondog_listening_now", {})], { stopReason: "toolUse" }),
+    context => {
+      const now = JSON.parse(toolResult(context, "moondog_listening_now").content[0].text);
+      assert.equal(now.sources[0].song.title, "Low tide");
+      return fauxAssistantMessage([fauxToolCall("moondog_play_made_track", { id: second.id })], { stopReason: "toolUse" });
+    },
+    context => {
+      const receipt = JSON.parse(toolResult(context, "moondog_play_made_track").content[0].text);
+      assert.deepEqual([receipt.track.id, receipt.chosen_by], [second.id, "listener"]);
+      return fauxAssistantMessage([fauxText("Playing it again.")]);
+    },
+  ]);
+  assert.equal((await runtime.prompt("Play that song again.")).status, "completed");
+  const replayed = again.recentTracks().find(track => track.id === second.id).outcomes;
+  assert.deepEqual([replayed.asked_for_again, replayed.replayed_by_moondog, recorded.length], [1, 1, 1]);
 
   // A replay of the track already playing starts it over; that is not a skip.
   again.observe(playing(second.id));
@@ -751,7 +773,11 @@ test("in the terminal, a queued track that starts past the time limit never reac
   t.after(() => player.close());
   let clock = 1_000_000;
   // The room's order, then the time limit passing just as the first track ends.
-  player.subscribe((event) => generator.observe(event));
+  const started = [];
+  player.subscribe(event => {
+    if (event.type === "playing") started.push(event.track.id);
+    generator.observe(event);
+  });
   const stream = createAtmosphereStream({ generator, player, now: () => clock });
   player.subscribe((event) => stream.observe(event));
   const { made } = await stream.start({ compiled: compiledTaste, title: "Late tide", seconds: 15, minutes: 10, receipt: {} });
@@ -759,6 +785,7 @@ test("in the terminal, a queued track that starts past the time limit never reac
   await until(() => stream.status() === null);
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), [await generator.trackFile(made.id)], "only the first track reached afplay");
+  assert.deepEqual(started, [made.id], "the player never starts an expired queued recording");
   await generator.flush();
   const queued = (await install.generated()).find((id) => id !== made.id);
   assert.ok(queued, "the next track had been made and queued");
@@ -829,7 +856,7 @@ test("the terminal player reports a made track skipped past the end of its queue
     await over;
     return events;
   };
-  assert.deepEqual((await run(() => terminal.skip())).filter((type) => type !== "queue"), ["playing", "skipped", "stopped"]);
+  assert.deepEqual((await run(() => terminal.skip())).filter((type) => type !== "queue"), ["loading", "playing", "skipped", "stopped"]);
   assert.ok(!(await run(() => terminal.stop())).includes("skipped"));
 });
 
@@ -961,10 +988,10 @@ test("the terminal plays a made track from its folder and keeps it; the window a
   window.playGenerated({ id: "6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", title: "Night glass", seconds: 15, file });
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].tracks, [{ title: "Night glass", artist_credit: "", generated: true,
-    media_url: "moondog-media://generated/6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 15 }]);
+    media_url: "moondog-media://generated/6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 15, keepRef: "made:6f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b" }]);
   window.enqueueGenerated({ id: "7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", title: "Low tide", seconds: 20, file });
   assert.deepEqual(sent[1], { type: "preview-enqueue", id: sent[0].id, track: { title: "Low tide", artist_credit: "", generated: true,
-    media_url: "moondog-media://generated/7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 20 } });
+    media_url: "moondog-media://generated/7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b", duration_seconds: 20, keepRef: "made:7f1c1b2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b" } });
   assert.doesNotMatch(JSON.stringify(sent), new RegExp(root.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
 });
 
@@ -1200,7 +1227,7 @@ test("the listener turning the stream off while its first track is made is no fa
   assert.deepEqual(player.calls, [], "nothing played, and the music before it stays");
 });
 
-test("music Moondog starts on Spotify or NetEase ends the stream first, on the queue paths too", async (t) => {
+test("a local Spotify start or NetEase play ends the stream, including idle queue starts", async (t) => {
   const install = await fakeInstall(t);
   const generator = install.generator();
   await generator.save({ enabled: true });
@@ -1218,7 +1245,11 @@ test("music Moondog starts on Spotify or NetEase ends the stream first, on the q
     spotifyConnection: { ready: () => true, service: {
       currentPlayer: async () => ({ state: "inactive" }),
       queueTarget: async () => ({ active: false }),
-      resume: async ({ uris }) => { order.push(`spotify:play ${uris[0]}`); return { ok: true }; },
+      resume: async ({ uris }, { onPlaybackStarted }) => {
+        order.push(`spotify:play ${uris[0]}`);
+        await onPlaybackStarted({ name: hostname().replace(/\.local$/iu, ""), type: "computer" });
+        return { ok: true };
+      },
     } },
     neteasePlayer: { ready: () => true, nowPlaying: async () => ({ state: "paused", song: null, position_ms: 0, next: [] }),
       resume: async () => { order.push("netease:resume"); },
@@ -1236,10 +1267,12 @@ test("music Moondog starts on Spotify or NetEase ends the stream first, on the q
     assert.equal(app.streamView(), null);
   };
 
-  // One Spotify song queued on an idle device starts it: the others go quiet first.
+  // The queue starts the idle Spotify device. Local players quiet once it accepts.
   await onAir();
   await app.spotifyAddToQueue({ uri: "spotify:track:one" });
-  quieted("spotify:play spotify:track:one");
+  assert.equal(order.shift(), "spotify:play spotify:track:one");
+  assert.deepEqual([...new Set(order)].sort(), ["moondog:stop", "music_app:pause", "stream:other_music"]);
+  assert.equal(app.streamView(), null);
   // A NetEase queue with nothing loaded plays its first song.
   await onAir();
   await app.playNetease({ items: [{ title: "稻香", artist: "周杰伦" }], mode: "queue" });

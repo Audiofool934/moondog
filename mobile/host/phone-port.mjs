@@ -30,6 +30,26 @@ export function createPhonePort({ note = () => {} } = {}) {
     socket.send(JSON.stringify(message));
     return true;
   };
+  // The player asks some things and waits for the answer; with no phone to ask, the port gives it at once.
+  const answerForPhone = (message) => {
+    if (message.type === 'preview-capability') {
+      // The phone says what it can play as soon as it connects.
+      queueMicrotask(() => deliver({ type: 'whole-songs', canPlay: false, request: message.request }));
+      return true;
+    }
+    if (message.type !== 'preview-enqueue' || message.request === undefined) return false;
+    const answer = { type: 'preview-appended', request: message.request, id: message.id };
+    if (missed?.messages[0].id === message.id) {
+      // The queue itself still waits for the phone, so these songs wait with it, after the ones it has.
+      const waiting = missed.messages.reduce((count, sent) => count + (sent.tracks ?? [sent.track]).filter(Boolean).length, 0);
+      missed.messages.push(message);
+      queueMicrotask(() => deliver({ ...answer, result: 'queued', position: waiting + 1, added: message.tracks.map((_, index) => index) }));
+    } else {
+      // The phone holds the queue and can't be reached: nothing was added, and nothing is added late.
+      queueMicrotask(() => deliver({ ...answer, result: 'changed', added: [] }));
+    }
+    return true;
+  };
   const songs = (message) => (message.tracks ?? [message.track]).filter(Boolean).map((track) => track.title).join(', ');
 
   return {
@@ -50,7 +70,7 @@ export function createPhonePort({ note = () => {} } = {}) {
         kept.set(message.type, message);
       }
       if (message.type === 'preview') note(`play ${songs(message)}`);
-      if (write(message) || !MUSIC.has(message.type)) return;
+      if (write(message) || answerForPhone(message) || !MUSIC.has(message.type)) return;
       if (message.type === 'preview') {
         missed = { at: Date.now(), messages: [message] };
         note('the phone is away; it gets this when it connects');

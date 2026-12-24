@@ -607,6 +607,48 @@ test("real projection wrapper merges private Spotify evidence and explanations",
   assert.equal(listeningHistoryStore.closed, true);
 });
 
+test("adding an Apple library keeps each curated recording and its source in the compact reading", async t => {
+  const store = fakeListeningHistoryStore();
+  const listening = store.profileSummary();
+  const picked = (artist, n, source) => ({ label: "Signal Glass", artist_credit: artist, source_label: source,
+    track_ref_id: `70000000-0000-4000-8000-00000000000${n}`, evidence_id: `30000000-0000-4000-8000-00000000000${n}` });
+  const saved = picked("Arden Fields", 1, "YouTube Music");
+  const other = picked("Selene Coast", 2, "Spotify");
+  const avoided = picked("Quiet Shade", 3, "Spotify");
+  listening.curated_preferences = {
+    saved_tracks: [saved], followed_artists: [{ name: "Arden Fields" }],
+    saved_albums: [{ label: "Signal Glass", artist_credit: "Quiet Shade" }],
+    playlist_anchors: [saved, other, avoided],
+  };
+  listening.listener_assertions = {
+    preferences: [{ entity_type: "artist", label: "Chosen First" }],
+    avoids: [{ entity_type: "track", label: avoided.label, artist_credit: avoided.artist_credit }],
+  };
+  store.profileSummary = () => listening;
+  const services = createAppleProjectionDomainServices({ projection: fakeProjection(), listeningHistoryStore: store,
+    subjectId: "11111111-1111-4111-8111-111111111111" });
+  t.after(() => services.close());
+
+  const { strong_preferences: choices } = await services.getProfileSummary({ maxItems: 10 });
+  assert.deepEqual(choices.slice(0, 2).map(item => item.label), ["Chosen First", "Familiar Night"]);
+  const recordings = choices.filter(item => item.entity_type === "track" && item.label === "Signal Glass");
+  assert.deepEqual(recordings.map(item => [item.artist_credit, item.signal, item.track_ref_id, item.evidence_id]), [
+    [saved.artist_credit, "Saved in YouTube Music library", saved.track_ref_id, saved.evidence_id],
+    [other.artist_credit, "Spotify playlist anchor", other.track_ref_id, other.evidence_id],
+  ]);
+  assert.ok(choices.some(item => item.entity_type === "artist" && item.label === "Arden Fields" && item.signal === "Followed artist"));
+  assert.ok(choices.some(item => item.entity_type === "album" && item.label === "Signal Glass" && item.signal === "Saved album"));
+
+  // A playlist can surface a recording before the Apple library reaches it in its own ranking.
+  listening.curated_preferences = { playlist_anchors: [{ label: "Distant Road", artist_credit: "Mara Vale", source_label: "Spotify" }] };
+  const overlap = (await services.getProfileSummary({ maxItems: 3 })).strong_preferences;
+  assert.deepEqual(overlap.map(item => item.label), ["Chosen First", "Familiar Night", "Distant Road"]);
+  assert.equal(overlap[2].signal, "Favorited");
+  listening.listener_assertions.preferences.push({ entity_type: "track", label: "Distant Road", artist_credit: "Mara Vale" });
+  const explicit = (await services.getProfileSummary({ maxItems: 3 })).strong_preferences;
+  assert.equal(explicit[2].signal, "You explicitly said you like this track");
+});
+
 test("private-history rediscovery becomes a prompt-local plan without exposing provider IDs", async () => {
   const services = createAppleProjectionDomainServices({
     projection: fakeProjection(),

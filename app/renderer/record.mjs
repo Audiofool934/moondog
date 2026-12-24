@@ -2,16 +2,22 @@
 // The geometry comes from the terminal's art module, so both rooms draw one record. It turns
 // while music plays and rests when it stops, a frame every eighth of a second, like the terminal,
 // coming up to speed and running down like a platter. Its tonearm rests on it while music plays and
-// swings off it when the music stops. Its grooves take the colours of the cover that is playing;
-// the dog and the arm stay in ink.
+// swings off it when the music stops. Its grooves take the colours of the cover that is playing, as
+// strongly as the listener set the album colour; the dog and the arm stay in ink.
 import { LOGO_MOTION_FRAMES, LOGO_MOTION_INTERVAL_MS, lunarRecordShapes, renderLunarRecordDots, renderTonearmDots } from "../../src/surfaces/cli/terminal-art.mjs";
+import { SCREEN, look, onLook, snap } from "./halftone.mjs";
 
 // Distance between dot centers, in CSS pixels, and each layer's ink: grooves, surface, the dog. At
 // this pitch the record above the words reaches the terminal art's finest detail, ten grooves.
-const PITCH = 2;
-const INK = [0, 0.22, 0.5, 0.93];
-// Grooves in a cover's colours stand a little stronger than grooves in ink, so the colour reads.
-const TINTED = 0.6;
+const { pitch: PITCH, dot: DOT, ink: INK } = SCREEN;
+// A record drawn large keeps its picture and prints each of the picture's dots as a block of fine dots,
+// about this far apart, so the large record is the same fine print as the small one and never a coarse mosaic.
+const FINE = 2.2;
+// Grooves in a cover's colours stand a little stronger than grooves in ink, so the colour reads. The album
+// colour setting (--cover-light: 0, 0.5, 1 or 1.7) decides how much: Off leaves the grooves in ink, Soft holds
+// the colours fainter and partway back to the ink, Strong holds them firmer.
+const TINTED = { soft: 0.42, normal: 0.6, strong: 0.72 };
+const SOFT_INK = 0.45;
 // A new cover's colours drift into the grooves as the window's light drifts into its own.
 const DRIFT_MS = 2400;
 const TURN = Math.PI * 2;
@@ -49,7 +55,6 @@ const swung = ([x, y], swing) => {
 };
 const rgbOf = (colour) => (colour.match(/[\d.]+/gu) ?? [0, 0, 0]).slice(0, 3).map(Number);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const dark = matchMedia("(prefers-color-scheme: dark)");
 
 /**
  * Draws the record into `canvas`, sized by its CSS box. Returns its controls: turn(on) runs the
@@ -71,6 +76,7 @@ export function mountRecord(canvas, { across = null } = {}) {
   // The record's turn in frames; the frame drawn is its whole part.
   let phase = 0;
   let ink = "";
+  let coverLight = 1;
   let turning = false;
   let speed = 0;
   let heldUntil = 0;
@@ -102,18 +108,27 @@ export function mountRecord(canvas, { across = null } = {}) {
   // bitmap pixel, `density` of them to a CSS pixel, so every dot is drawn alike: dots that fall between
   // pixels come out fainter or bolder than their neighbours, and rows of them beat as moiré. Closer
   // than two pixels apart, dots would share pixels, so there they keep their places and blend instead.
-  // grow, if given, scales each dot's radius by its column and row.
+  // Where the picture's dots stand wider apart than the fine pitch, each prints as `sub` by `sub` fine dots.
+  // grow, if given, scales each dot's radius by its column and row in the picture.
   function trace({ dots, width }, layers, density, grow = null) {
     const pitch = size / grid;
-    const radius = pitch * 0.32;
-    const snap = pitch * density >= 1.9 ? (at) => (Math.round(at * density - 0.5) + 0.5) / density : (at) => at;
+    const sub = Math.max(1, Math.round(pitch / FINE));
+    const fine = pitch / sub;
+    const radius = fine * DOT;
     for (let at = 0; at < dots.length; at += 1) {
       if (!dots[at]) continue;
-      const x = snap((at % width + 0.5) * pitch);
-      const y = snap((Math.floor(at / width) + 0.5) * pitch);
-      const r = grow ? radius * grow(at % width, Math.floor(at / width)) : radius;
-      layers[dots[at]].moveTo(x + r, y);
-      layers[dots[at]].arc(x, y, r, 0, TURN);
+      const column = at % width;
+      const row = Math.floor(at / width);
+      const r = grow ? radius * grow(column, row) : radius;
+      const layer = layers[dots[at]];
+      for (let down = 0; down < sub; down += 1) {
+        const y = snap((row + (down + 0.5) / sub) * pitch, fine, density);
+        for (let over = 0; over < sub; over += 1) {
+          const x = snap((column + (over + 0.5) / sub) * pitch, fine, density);
+          layer.moveTo(x + r, y);
+          layer.arc(x, y, r, 0, TURN);
+        }
+      }
     }
     return layers;
   }
@@ -201,16 +216,24 @@ export function mountRecord(canvas, { across = null } = {}) {
 
   // The grooves' paint: ink, a cover's three colours from the rim inward, or on the way between them.
   const inked = () => ({ colours: Array(3).fill(rgbOf(ink)), alpha: INK[1] });
+  // A cover's colours as the album colour setting holds them.
+  function held(colours) {
+    if (coverLight <= 0) return inked();
+    if (coverLight >= 1.35) return { colours, alpha: TINTED.strong };
+    if (coverLight >= 0.75) return { colours, alpha: TINTED.normal };
+    const plain = rgbOf(ink);
+    return { colours: colours.map((colour) => colour.map((value, channel) => value + (plain[channel] - value) * SOFT_INK)), alpha: TINTED.soft };
+  }
   function blend(now) {
     const from = rings.from ?? inked();
-    const to = rings.to ? { colours: rings.to, alpha: TINTED } : inked();
+    const to = rings.to ? held(rings.to) : inked();
     const k = reduced.matches ? 1 : Math.min(1, (now - rings.start) / DRIFT_MS);
     const eased = k * k * (3 - 2 * k);
     const colours = to.colours.map((colour, index) => colour.map((value, channel) => Math.round(from.colours[index][channel] + (value - from.colours[index][channel]) * eased)));
     return { colours, alpha: from.alpha + (to.alpha - from.alpha) * eased, k };
   }
   function grooves(now) {
-    if (!rings.from && !rings.to) return { style: ink, alpha: INK[1], done: true };
+    if (!rings.from && (!rings.to || coverLight <= 0)) return { style: ink, alpha: INK[1], done: true };
     const { colours, alpha, k } = blend(now);
     const style = context.createRadialGradient(disc.x, disc.y, disc.radius * 0.45, disc.x, disc.y, disc.radius);
     [[0, 2], [0.55, 1], [1, 0]].forEach(([stop, index]) => style.addColorStop(stop, `rgb(${colours[index].join(" ")})`));
@@ -249,6 +272,11 @@ export function mountRecord(canvas, { across = null } = {}) {
   // Measuring reads layout, so it runs when the canvas settles at a new size, not on every frame.
   // While a window is being resized, the last drawing simply scales with its box. The box is the
   // canvas's own size before any transform, so a record that folds by scaling keeps its drawing.
+  // The ink is the canvas's own colour, and the album colour strength is the window's.
+  function read() {
+    ink = getComputedStyle(canvas).color;
+    coverLight = look().coverLight;
+  }
   function resize() {
     const next = Math.floor(Math.min(canvas.clientWidth, canvas.clientHeight));
     if (!next) return;
@@ -262,7 +290,7 @@ export function mountRecord(canvas, { across = null } = {}) {
       disc = null;
       warm();
     }
-    ink = getComputedStyle(canvas).color;
+    read();
     draw();
   }
   let settle = 0;
@@ -305,8 +333,8 @@ export function mountRecord(canvas, { across = null } = {}) {
 
   const observer = new ResizeObserver(resized);
   observer.observe(canvas);
-  const theme = () => { ink = getComputedStyle(canvas).color; draw(); };
-  dark.addEventListener("change", theme);
+  // A theme, the colour scheme and the album colour all change the look; the record repaints in the new one.
+  const unlook = onLook(() => { read(); draw(); });
   reduced.addEventListener("change", run);
   document.addEventListener("visibilitychange", run);
   resize();
@@ -370,7 +398,7 @@ export function mountRecord(canvas, { across = null } = {}) {
       cancelAnimationFrame(swinging);
       cancelIdleCallback(warming);
       observer.disconnect();
-      dark.removeEventListener("change", theme);
+      unlook();
       reduced.removeEventListener("change", run);
       document.removeEventListener("visibilitychange", run);
     },

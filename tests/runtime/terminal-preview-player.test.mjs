@@ -74,8 +74,10 @@ const summary = (events) => events.map((event) => event.type === "playing" ? `${
 test("the room finds a system player on PATH, or none", async (t) => {
   const { bin, environment } = await silentPlayers(t, ["afplay", "ffplay", "mpv"]);
   assert.deepEqual(await findSystemPlayer({ platform: "darwin", environment }), { command: path.join(bin, "afplay"), args: [] });
+  assert.equal((await findSystemPlayer({ platform: "darwin", environment, confirmStart: true })).command, path.join(bin, "ffplay"));
   assert.deepEqual(await findSystemPlayer({ platform: "linux", environment }), { command: path.join(bin, "ffplay"), args: ["-nodisp", "-autoexit", "-loglevel", "quiet"] });
   const onlyMpv = await silentPlayers(t, ["mpv"]);
+  assert.equal((await findSystemPlayer({ platform: "darwin", environment: onlyMpv.environment, confirmStart: true })).command, path.join(onlyMpv.bin, "mpv"));
   assert.deepEqual(await findSystemPlayer({ platform: "linux", environment: onlyMpv.environment }), { command: path.join(onlyMpv.bin, "mpv"), args: ["--no-video", "--no-terminal"] });
   // Relative PATH entries never count: a folder you happen to be in can't supply a player.
   assert.equal(await findSystemPlayer({ platform: "linux", environment: { PATH: `.${path.delimiter}bin` } }), null);
@@ -124,14 +126,23 @@ test("a library playlist plays up to fifty entries, songs and made tracks in one
   t.after(() => player.close());
   const made = path.join(players.temporaryRoot, "made.wav");
   await writeFile(made, "made");
-  player.playList(Array.from({ length: 55 }, (_, index) => (index === 1
+  const rows = Array.from({ length: 55 }, (_, index) => (index === 1
     ? { generated: true, id: "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f", title: "Tide glass", file: made }
-    : song(`s${index}`))));
+    : song(`s${index}`)));
+  const noPreview = song("no-preview", { preview_url: null });
+  const noFile = { ...rows[1], file: "relative.wav" };
+  assert.deepEqual(player.playList([]), []);
+  const accepted = player.playList([noPreview, rows[0], noFile, ...rows.slice(1)]);
+  assert.deepEqual(accepted, rows.slice(0, 50));
+  assert.equal(accepted[1], rows[1]);
+  assert.deepEqual(player.playList([noPreview, noFile]), []);
   const queue = player.remaining();
   assert.equal(queue.length, 50);
+  assert.deepEqual(queue.map(row => row.title), accepted.map(row => row.title));
   assert.deepEqual([queue[1].title, queue[1].generated], ["Tide glass", true]);
   // The first preview is still downloading; the folder goes only once the player has let go of it.
   player.close();
+  assert.deepEqual(player.playList(rows), []);
   await until(async () => (await readdir(players.temporaryRoot)).every((name) => name === "made.wav"), "the player left preview files behind");
 });
 
@@ -183,9 +194,107 @@ test("skip while a preview is still loading moves on to the next song", async (t
   const events = record(player);
   player.play([song("slow"), song("two")]);
   assert.deepEqual(summary(events), ["queue", "loading 1/2 Song slow"]);
+  assert.deepEqual([player.nowPlaying().state, player.nowPlaying().song.title], ["loading", "Song slow"]);
   assert.equal(player.skip(), true);
   await until(() => events.at(-1)?.type === "stopped");
   assert.deepEqual(summary(events), ["queue", "loading 1/2 Song slow", "loading 2/2 Song two", "2/2 Song two", "stopped"],
     "a download the listener skipped is not reported as a failure");
   assert.deepEqual((await players.played()).map(({ bytes }) => bytes), ["audio of two"]);
+});
+
+test("a preview whose system player cannot start is never reported as playing", async t => {
+  const players = await silentPlayers(t, ["afplay"]);
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
+    fetchImpl: fakeApple().fetchImpl, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  await rm(path.join(players.bin, "afplay"));
+  player.play([song("one")]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.deepEqual(events.map(event => event.type), ["queue", "loading", "failed", "stopped"]);
+  assert.equal(player.nowPlaying(), null);
+});
+
+test("a Mac prefers clock evidence for confirmed play, keeping afplay for ordinary starts", async t => {
+  const players = await silentPlayers(t, ["afplay", "ffplay"]);
+  await writeFile(path.join(players.bin, "ffplay"), `#!/bin/sh
+for file; do :; done
+case "$(cat "$file")" in
+  rejected) echo '[error] Invalid data found when processing input' >&2; exit 0 ;;
+  *) printf '[info] 0.02 M-A: 0.000 fd= 0 aq= 3KB\\r[info] 0.06 M-A: 0.000 fd= 0 aq= 1KB\\r' >&2; exec sleep 10 ;;
+esac
+`);
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
+    fetchImpl: fakeApple().fetchImpl, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  const file = path.join(players.temporaryRoot, "fixture.wav");
+  await writeFile(file, "rejected");
+  const missing = song("missing"), rejected = { generated: true, id: "bad", title: "Rejected WAV", file };
+  const start = song("two"), later = song("three");
+  player.play([start]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.equal((await players.played()).length, 1, "ordinary play used the silent afplay fixture");
+  events.length = 0;
+  const input = [missing, rejected, start, later];
+  const receipt = await player.playList(input, { confirmStart: true });
+  assert.equal(receipt.started, start);
+  assert.deepEqual(receipt.queued, [later]);
+  assert.equal(receipt.queued[0], later);
+  assert.deepEqual(receipt.failed, [missing, rejected]);
+  assert.deepEqual(events.filter(event => event.type === "playing").map(event => event.track.title), [start.title]);
+  assert.deepEqual(await player.play([missing], { confirmStart: true }), { started: null, queued: [], failed: [missing] });
+});
+
+test("afplay confirms a start once it keeps running, a quick exit is no start, and cancelling or replacing a start cannot touch the next queue", async t => {
+  const players = await silentPlayers(t, ["afplay"]);
+  const slow = Promise.withResolvers();
+  const fetchImpl = async (input, options) => {
+    if (input.endsWith("/slow.m4a")) { await slow.promise; return new Response("late"); }
+    return fakeApple().fetchImpl(input, options);
+  };
+  const script = path.join(players.bin, "afplay");
+  await writeFile(script, '#!/bin/sh\nfor file; do :; done\ncase "$(cat "$file")" in "audio of two") exit 0;; esac\nexec sleep 10\n');
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment,
+    fetchImpl, temporaryRoot: players.temporaryRoot, startConfirmationMs: 3000 });
+  t.after(() => { slow.resolve(); player.close(); });
+  const first = song("one"), later = song("two"), stalled = song("slow");
+  const options = { confirmStart: true };
+  const events = record(player);
+  assert.deepEqual(await player.play([first, later], options), { started: first, queued: [later], failed: [] });
+  assert.equal(player.nowPlaying().state, "playing");
+  assert.deepEqual(summary(events), ["queue", "loading 1/2 Song one", "1/2 Song one"]);
+  const held = player.play([stalled], options);
+  const controller = new AbortController();
+  const replacement = player.play([stalled], { ...options, signal: controller.signal });
+  await assert.rejects(held, { name: "AbortError", code: "apple_music_playback_stopped" });
+  controller.abort();
+  await assert.rejects(replacement, { name: "AbortError" });
+  const finished = player.play([later], options);
+  slow.resolve();
+  assert.deepEqual(await finished, { started: null, queued: [], failed: [], completed: [later] });
+  await until(() => player.nowPlaying() === null);
+});
+
+test("appending previews keeps the terminal player process and plays existing and new songs in order", async (t) => {
+  const players = await silentPlayers(t, ["afplay"], { seconds: 30 });
+  const apple = fakeApple();
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment, fetchImpl: apple.fetchImpl, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  assert.equal(player.enqueuePreviews([song("three")]), null);
+  player.play([song("one"), song("two")]);
+  await until(async () => (await players.played()).length === 1);
+  const [{ pid }] = await players.played();
+  const added = player.enqueuePreviews([song("three"), song("unavailable", { preview_url: "https://example.com/preview" }), song("four")]);
+  assert.deepEqual(added.map(track => track.title), ["Song three", "Song four"]);
+  assert.ok(alive(pid));
+  assert.equal(player.nowPlaying().position, 1);
+  assert.deepEqual(player.remaining().map(track => track.title), ["Song one", "Song two", "Song three", "Song four"]);
+  for (const length of [2, 3, 4]) {
+    assert.equal(player.skip(), true);
+    await until(async () => (await players.played()).length === length);
+  }
+  assert.deepEqual((await players.played()).map(play => play.bytes), ["audio of one", "audio of two", "audio of three", "audio of four"]);
+  player.stop();
+  assert.equal(player.enqueuePreviews([song("five")]), null);
 });

@@ -4,12 +4,15 @@
 // It keeps no conversation: only token counts per code per day.
 
 import { ADMIN_PAGE } from "./admin-page.mjs";
+import { invitePage } from "./invite-page.mjs";
 
 export const MODEL_ID = "moondog";
 export const INVITE_PATTERN = /^md-[0-9a-hjkmnp-tv-z]{24}$/u;
 
 const CODE_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+// The most one reply may write: what the app asks of this model.
+const MAX_REPLY_TOKENS = 8192;
 const MAX_LABEL = 80;
 // A web search or page read costs about as much as this many model tokens, so it counts this much
 // against the code's daily allowance and the day's total.
@@ -55,37 +58,79 @@ const hasImage = (messages) => messages.some((message) => Array.isArray(message?
 
 const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 const estimateTokens = (characters) => Math.ceil(characters / 3);
+// What an image costs in the estimate below, whatever the size of its file.
+const IMAGE_TOKENS = 1500;
+
+/** A request's input tokens, for when the upstream reports none. An image's data is not text. */
+function estimateInput(length, messages) {
+  let characters = length;
+  let images = 0;
+  for (const message of messages) {
+    for (const part of Array.isArray(message?.content) ? message.content : []) {
+      if (part?.type !== "image_url") continue;
+      images += 1;
+      const url = part.image_url?.url;
+      if (typeof url === "string" && url.startsWith("data:image/")) characters -= url.length;
+    }
+  }
+  return estimateTokens(Math.max(characters, 0)) + images * IMAGE_TOKENS;
+}
+
+// Every field passes through but the ones that make one request cost more than its tokens show:
+// extra replies, very long ones, and tools the upstream runs itself.
+function withoutPaidExtras({ n: _n, web_search_options: _search, ...body }) {
+  for (const field of ["max_tokens", "max_completion_tokens"]) {
+    if (field in body && !(body[field] <= MAX_REPLY_TOKENS)) body[field] = MAX_REPLY_TOKENS;
+  }
+  if ("tools" in body) {
+    const sent = Array.isArray(body.tools) ? body.tools : [null];
+    const tools = sent.filter((tool) => tool?.type === "function");
+    if (tools.length) body.tools = tools;
+    else if (sent.length) {
+      delete body.tools;
+      delete body.tool_choice;
+    }
+  }
+  return body;
+}
 
 /**
  * Passes an upstream event stream through, naming the model "moondog" in every event and reading
  * the token counts from the last one. `settle` runs once, when the stream ends or the listener
- * hangs up, with the counts the upstream reported or null when it reported none.
+ * hangs up, with the counts the upstream reported or null when it reported none, and the number of
+ * events that passed: about one token each.
  */
+// A model that reasons streams one event per token, thousands in a long answer. The Worker has
+// little CPU for each request, so events are rewritten as text, a block of lines at a time, and
+// only an event that carries usage is parsed. In JSON text an unescaped quote only ever delimits
+// a key or a string, so this pattern cannot match inside the content of a message.
+const MODEL_FIELD = /"model"\s*:\s*"(?:[^"\\]|\\.)*"/gu;
+const USAGE_FIELD = /"usage"\s*:\s*\{/u;
+
 export function relayEventStream(body, settle) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = "";
   let usage = null;
-  let characters = 0;
+  let events = 0;
   let settled = false;
   const finish = () => {
     if (settled) return;
     settled = true;
-    settle(usage, characters);
+    settle(usage, events);
   };
-  const rewrite = (line) => {
-    if (!line.startsWith("data:")) return line;
-    const payload = line.slice(5).trim();
-    if (!payload || payload === "[DONE]") return line;
-    try {
-      const event = JSON.parse(payload);
-      if (event.usage) usage = event.usage;
-      if (typeof event.model === "string") event.model = MODEL_ID;
-      return `data: ${JSON.stringify(event)}`;
-    } catch {
-      return line;
+  const rewrite = (block) => {
+    // A block starts at the start of a line.
+    if (block.startsWith("data:")) events += 1;
+    for (let at = block.indexOf("\ndata:"); at >= 0; at = block.indexOf("\ndata:", at + 6)) events += 1;
+    if (USAGE_FIELD.test(block)) {
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:") || !USAGE_FIELD.test(line)) continue;
+        try { usage = JSON.parse(line.slice(5)).usage ?? usage; } catch { /* Not an event; pass it on as it is. */ }
+      }
     }
+    return block.replace(MODEL_FIELD, `"model":"${MODEL_ID}"`);
   };
   return new ReadableStream({
     async pull(controller) {
@@ -99,13 +144,12 @@ export function relayEventStream(body, settle) {
             finish();
             return;
           }
-          const text = decoder.decode(value, { stream: true });
-          characters += text.length;
-          pending += text;
-          const lines = pending.split("\n");
-          pending = lines.pop();
-          if (lines.length > 0) {
-            controller.enqueue(encoder.encode(`${lines.map(rewrite).join("\n")}\n`));
+          pending += decoder.decode(value, { stream: true });
+          const end = pending.lastIndexOf("\n");
+          if (end >= 0) {
+            const block = pending.slice(0, end + 1);
+            pending = pending.slice(end + 1);
+            controller.enqueue(encoder.encode(rewrite(block)));
             return;
           }
         }
@@ -121,7 +165,89 @@ export function relayEventStream(body, settle) {
   });
 }
 
-const adminPage = () => new Response(ADMIN_PAGE, {
+// Work that runs out of sight, such as rebuilding a listener's reading, asks for the whole reply:
+// the upstream answers once, and the gateway sends that answer as a few events of the stream the
+// app expects. Relaying a long answer token by token can use up the Worker's CPU and cut the
+// stream; this way the Worker only waits. A comment line every few seconds keeps the connection
+// open while the upstream thinks.
+export const WHOLE_REPLY_HEADER = "x-moondog-delivery";
+const KEEP_ALIVE_MS = 10_000;
+// Apps before the header send the same work; its tools name it.
+const BACKGROUND_TOOLS = new Set(["moondog_submit_listener_profile", "moondog_record_profile_check", "moondog_submit_memory_reflection"]);
+const backgroundWork = (body) => Array.isArray(body.tools) &&
+  body.tools.some((tool) => BACKGROUND_TOOLS.has(tool?.function?.name ?? tool?.name));
+
+/** The events of a stream that carries one finished Chat Completions answer. */
+export function completionEvents(completion) {
+  const base = { id: completion?.id ?? "moondog", object: "chat.completion.chunk", created: completion?.created ?? 0, model: MODEL_ID };
+  const choice = completion?.choices?.[0] ?? {};
+  const { content, tool_calls: calls, role: _role, ...rest } = choice.message ?? {};
+  const delta = (value) => ({ ...base, choices: [{ index: 0, delta: value }] });
+  const events = [];
+  const reasoning = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== null && value !== undefined && value !== ""));
+  events.push(delta({ role: "assistant", ...reasoning }));
+  if (typeof content === "string" && content) events.push(delta({ content }));
+  if (Array.isArray(calls) && calls.length) {
+    events.push(delta({ tool_calls: calls.map((call, index) => ({ index, id: call.id, type: "function",
+      function: { name: call.function?.name ?? "", arguments: call.function?.arguments ?? "" } })) }));
+  }
+  events.push({ ...base, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason ?? "stop" }] });
+  if (completion?.usage) events.push({ ...base, choices: [], usage: completion.usage });
+  return events;
+}
+
+// `record` runs at most once: with the answer's counts, or with none when the listener hangs up and
+// that stops the upstream, because it may have read the request by then. An answer that comes anyway
+// counts as usual. A refusal costs nothing. `keepAlive` holds the Worker until the cost is known.
+function wholeReplyStream(answer, record, signal, keepAlive) {
+  const encoder = new TextEncoder();
+  const hungUp = new AbortController();
+  const stop = AbortSignal.any([signal, hungUp.signal].filter(Boolean));
+  const recorded = Promise.withResolvers();
+  let timer = null;
+  let settled = false;
+  const settle = (...counts) => {
+    if (settled) return;
+    settled = true;
+    if (counts.length) record(...counts);
+    recorded.resolve();
+  };
+  return new ReadableStream({
+    async start(controller) {
+      const send = (text) => controller.enqueue(encoder.encode(text));
+      timer = setInterval(() => send(": thinking\n\n"), KEEP_ALIVE_MS);
+      send(": thinking\n\n");
+      let events;
+      try {
+        const reply = await answer(stop);
+        const text = reply.ok ? await reply.text() : (await reply.body?.cancel().catch(() => {}), null);
+        let completion = null;
+        try { completion = text === null ? null : JSON.parse(text); } catch { completion = null; }
+        if (completion?.choices?.length || completion?.usage) settle(completion.usage, estimateTokens(text.length));
+        else settle();
+        events = completion?.choices?.length ? completionEvents(completion)
+          : [{ error: { message: "The Moondog model couldn't answer this request. Try again in a moment.", type: "moondog_gateway_error",
+            code: reply.status === 429 ? "upstream_busy" : "upstream_error" } }];
+      } catch {
+        if (stop.aborted) settle(null, 0);
+        else settle();
+        events = [{ error: { message: "The Moondog model didn't answer. Try again in a moment.", type: "moondog_gateway_error", code: "upstream_unreachable" } }];
+      } finally {
+        clearInterval(timer);
+      }
+      if (hungUp.signal.aborted) return;
+      send(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`);
+      controller.close();
+    },
+    cancel() {
+      clearInterval(timer);
+      keepAlive?.(recorded.promise);
+      hungUp.abort();
+    },
+  });
+}
+
+const page = (html) => new Response(html, {
   headers: {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
@@ -130,6 +256,7 @@ const adminPage = () => new Response(ADMIN_PAGE, {
     "x-robots-tag": "noindex",
   },
 });
+const adminPage = () => page(ADMIN_PAGE);
 
 /**
  * @param {object} options
@@ -198,9 +325,30 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     const streaming = body.stream === true;
     // A request with an image goes to the vision model when the owner set one apart.
     const model = upstream.visionModel && hasImage(body.messages) ? upstream.visionModel : upstream.model;
-    const forwarded = { ...body, ...upstream.extraBody, model };
-    if (streaming) forwarded.stream_options = { ...body.stream_options, include_usage: true };
+    const whole = streaming && (request.headers.get(WHOLE_REPLY_HEADER) === "whole" || backgroundWork(body));
+    const forwarded = { ...withoutPaidExtras(body), ...upstream.extraBody, model, ...(whole ? { stream: false } : {}) };
+    if (streaming && !whole) forwarded.stream_options = { ...body.stream_options, include_usage: true };
     else delete forwarded.stream_options;
+
+    const estimatedInput = estimateInput(raw.length, body.messages);
+    const record = (usage, estimatedOutput) => {
+      const input = count(usage?.prompt_tokens) || estimatedInput;
+      const output = count(usage?.completion_tokens) || estimatedOutput;
+      context?.waitUntil?.(store.addUsage(invite.id, day, { input, output }).catch(() => {}));
+    };
+
+    if (whole) {
+      const answer = (signal) => fetch(`${upstream.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
+        body: JSON.stringify(forwarded),
+        signal,
+      });
+      return new Response(wholeReplyStream(answer, record, request.signal, (promise) => context?.waitUntil?.(promise)), {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
 
     let reply;
     try {
@@ -213,12 +361,6 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     } catch {
       return refusal(502, "upstream_unreachable", "The Moondog model didn't answer. Try again in a moment.");
     }
-
-    const record = (usage, characters) => {
-      const input = count(usage?.prompt_tokens) || estimateTokens(raw.length);
-      const output = count(usage?.completion_tokens) || estimateTokens(characters);
-      context?.waitUntil?.(store.addUsage(invite.id, day, { input, output }).catch(() => {}));
-    };
 
     if (!reply.ok) {
       // The upstream's own words can name the upstream; the status alone tells the app what to do.
@@ -236,7 +378,7 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
     const text = await reply.text();
     let completion;
     try { completion = JSON.parse(text); } catch { completion = null; }
-    record(completion?.usage, text.length);
+    record(completion?.usage, estimateTokens(text.length));
     if (!completion) return refusal(502, "upstream_error", "The Moondog model couldn't answer this request. Try again in a moment.");
     if (typeof completion.model === "string") completion.model = MODEL_ID;
     return json(200, completion);
@@ -349,6 +491,11 @@ export function createGateway({ store, upstream, web = null, limits, adminToken,
       }
       // The owner's page. It holds no data: it asks /admin/invites with the key the owner types.
       if (route === "GET /admin") return adminPage();
+      // An invite link opened in a browser: a page that hands the code to the app.
+      if (route.startsWith("GET /invite/")) {
+        const code = route.slice("GET /invite/".length).toLowerCase();
+        return INVITE_PATTERN.test(code) ? page(invitePage(code)) : refusal(404, "not_found", "Not found.");
+      }
       if (url.pathname.startsWith("/admin/")) return await admin(request, url);
       if (route === "GET /") return json(200, { service: "moondog-model", model: MODEL_ID });
       return refusal(404, "not_found", "Not found.");

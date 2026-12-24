@@ -1,15 +1,38 @@
 // What the listener plays right now, wherever it plays: Moondog's own player (the songs it played or
 // queued, the tracks it made, its stream), the Music app on this Mac, Spotify on its active device,
 // or NetEase through ncm-cli, with the playlist, album or queue it plays from.
-// Two players rarely play at once. When they do, one that plays wins over a paused one, then
-// Moondog's own player, which pauses the others when it starts, then the listener's chosen service,
-// then this order.
+// A playing source comes first. In silence, prefer the song just requested over an older paused one.
+// For equal states, prefer Moondog's own player, then the listener's chosen service.
+import { appleMusicSongId } from "../integrations/apple-music/song-id.mjs";
+import { foldedWords } from "./track-title.mjs";
+
 export const LISTENING_ORDER = Object.freeze(["moondog", "apple_music", "spotify", "netease"]);
+
+// Only a complete request to replay this recording. A condition, negation or request for another
+// version leaves the choice with the host. These words alone never identify the recording.
+const currentSong = "(?:it|(?:this|that|the same)(?: (?:one|song|track|recording))?)";
+const again = "(?:again|one more time|once more)";
+const replayRequests = [
+  new RegExp(`^(?:please )?(?:(?:can|could|would) you (?:please )?)?(?:play ${currentSong} ${again}|(?:replay|repeat|restart) ${currentSong}|(?:let me|i want to|i d like to|can i) hear ${currentSong} ${again})(?: please)?$`, "u"),
+  /^(?:请|請)?(?:再(?:放|播|播放|听|聽)(?:一遍|一次)?[这這那]首(?:歌|曲)?(?:一遍|一次)?|(?:把)?[这這那]首(?:歌|曲)?再(?:放|播|播放|听|聽)(?:一遍|一次)?)吧?$/u,
+  /^(?:この曲|その曲|これ|それ)をもう一(?:度|回)(?:かけて|流して|再生して)(?:ください)?$/u,
+  /^(?:이|그) (?:곡|노래)(?:을|를)? (?:다시|한 번 더) (?:틀어|들려) ?(?:줘|주세요)$/u,
+  /^(?:vuelve a (?:poner|reproducir) (?:esta|esa) cancion|(?:ponla|ponlo|pon (?:esta|esa) cancion) (?:otra vez|de nuevo))(?: por favor)?$/u,
+  /^(?:toque|toca) (?:essa|esta) (?:musica|faixa) (?:de novo|outra vez)(?: por favor)?$/u,
+  /^(?:rejoue (?:ce morceau|cette chanson)|remets (?:ce morceau|cette chanson|la))$/u,
+  /^(?:spiel|spiele) (?:das|das lied|diesen song|dieses lied) (?:nochmal|noch einmal)(?: bitte)?$/u,
+  /^(?:rimetti|risuona) (?:questa|quella) canzone(?: per favore)?$/u,
+];
+export function requestsCurrentReplay(text) {
+  const words = foldedWords(text);
+  return replayRequests.some(pattern => pattern.test(words));
+}
 
 export function activeListening(sources, chosen) {
   const order = [...new Set(["moondog", chosen, ...LISTENING_ORDER])];
-  const heard = sources.filter((source) => source.song && (source.state === "playing" || source.state === "paused"));
-  return heard.sort((a, b) => (a.state === "playing" ? 0 : 1) - (b.state === "playing" ? 0 : 1) ||
+  const states = ["playing", "loading", "paused"];
+  const visible = sources.filter(source => source.song && states.includes(source.state));
+  return visible.sort((a, b) => states.indexOf(a.state) - states.indexOf(b.state) ||
     order.indexOf(a.service) - order.indexOf(b.service))[0] ?? null;
 }
 
@@ -66,6 +89,7 @@ async function spotify(application, { signal }) {
           : null;
   return {
     state: player.is_playing === true ? "playing" : "paused",
+    recording: player.item.track_ref_id,
     player: player.device?.name ? `Spotify on ${player.device.name}` : "Spotify",
     ...(player.device ? { device: { name: player.device.name ?? null, type: player.device.type ?? null } } : {}),
     song: songOf(player.item),
@@ -78,41 +102,51 @@ async function spotify(application, { signal }) {
 }
 
 // Moondog's own player: Apple Music songs in the window or the terminal, and the tracks Moondog made.
-const madeBy = (track) => ({ title: track.title, artists: track.generated ? ["Moondog"] : track.artist_credit ? [track.artist_credit] : [],
-  ...(track.generated && track.id ? { made_track_id: track.id } : {}) });
-function moondogPlayer(application) {
+const madeBy = (track, forLibrary) => ({ title: track.title, artists: track.generated ? ["Moondog"] : track.artist_credit ? [track.artist_credit] : [],
+  ...(track.generated && track.id ? { made_track_id: track.id } : {}),
+  ...(forLibrary && !track.generated && track.catalog_id ? { refs: { apple_music_id: track.catalog_id } } : {}) });
+function moondogPlayer(application, forLibrary) {
   const now = application.musicPreviewPlayer.nowPlaying();
   if (!now?.song?.title) return { state: "stopped" };
   const kind = !now.song.generated ? "moondog_queue" : application.streamView?.() ? "moondog_stream" : "moondog_made";
+  // Keep the whole remaining queue with the same observation as the current song.
+  const next = forLibrary === "queue" ? application.musicPreviewPlayer.remaining?.()?.slice(1) ?? now.next : now.next;
   return {
     state: now.state,
+    recording: now.song.generated ? (now.song.id && `moondog:generated:${now.song.id}`) :
+      (now.song.catalog_id && `apple_music:${now.song.catalog_id}`),
     player: "Moondog's own player",
-    song: madeBy(now.song),
+    song: madeBy(now.song, forLibrary),
     from: { kind, name: null, tracks_total: now.count, position: now.position },
-    next: now.next.map(madeBy),
+    next: next.map(track => madeBy(track, forLibrary)),
   };
 }
 
-async function netease(application) {
+async function netease(application, forLibrary) {
   const now = await application.neteaseNowPlaying();
   if (now.state === "stopped" || !now.song) return { state: "stopped" };
+  const project = (track) => {
+    const id = track.original_id ?? track.id;
+    return { ...songOf(track), ...(forLibrary && id ? { refs: { netease_id: String(id) } } : {}) };
+  };
   return {
     state: now.state,
+    recording: now.song.id && `netease:${now.song.id}`,
     player: "NetEase Music through ncm-cli on this Mac",
-    song: songOf(now.song),
+    song: project(now.song),
     position_ms: now.position_ms ?? 0,
     from: { kind: "moondog_queue", name: null },
-    next: (now.next ?? []).map(songOf),
+    next: (now.next ?? []).map(project),
   };
 }
 
-/** Every player Moondog can read, the one the listener hears first: { active, sources }. */
-export async function readListeningNow(application, { signal } = {}) {
+/** Every player Moondog can read, with the playing or pending selection first. */
+export async function readListeningNow(application, { signal, onPlayingRecording, forLibrary } = {}) {
   const readers = [
-    typeof application.musicPreviewPlayer?.nowPlaying === "function" ? ["moondog", () => moondogPlayer(application)] : null,
+    typeof application.musicPreviewPlayer?.nowPlaying === "function" ? ["moondog", () => moondogPlayer(application, forLibrary)] : null,
     application.musicApp?.available ? ["apple_music", () => musicApp(application)] : null,
     application.spotifyReady() ? ["spotify", () => spotify(application, { signal })] : null,
-    application.neteaseReady() ? ["netease", () => netease(application)] : null,
+    application.neteaseReady() ? ["netease", () => netease(application, forLibrary)] : null,
   ].filter(Boolean);
   const sources = await Promise.all(readers.map(async ([service, read]) => {
     try {
@@ -123,18 +157,21 @@ export async function readListeningNow(application, { signal } = {}) {
     }
   }));
   const active = activeListening(sources, application.playbackService);
-  return { active: active?.service ?? null, sources: active ? [active, ...sources.filter((source) => source !== active)] : sources };
+  if (active?.state === "playing" && active.recording) onPlayingRecording?.(active.service, active.recording);
+  const ordered = active ? [active, ...sources.filter((source) => source !== active)] : sources;
+  return { active: active?.service ?? null, sources: ordered.map(({ recording, ...source }) => source) };
 }
 
 // What Moondog's own player plays: the queue it was sent last, and where in it the player's own
 // events put it. The window and the terminal players keep one each, so the agent can read the songs
 // it played or queued, and the tracks it made, as it reads the Music app or Spotify.
 
-const entry = (track) => ({
-  title: String(track?.title ?? "").trim(),
-  artist_credit: String(track?.artist_credit ?? "").trim(),
-  ...(track?.generated === true ? { generated: true, ...(typeof track.id === "string" && track.id ? { id: track.id } : {}) } : {}),
-});
+const entry = (track) => {
+  const song = { title: String(track?.title ?? "").trim(), artist_credit: String(track?.artist_credit ?? "").trim() };
+  if (track?.generated === true) return { ...song, generated: true, ...(typeof track.id === "string" && track.id ? { id: track.id } : {}) };
+  const id = appleMusicSongId(track);
+  return id ? { ...song, catalog_id: id } : song;
+};
 
 export function createPlayerNow() {
   // null, or { tracks, index, state } where state is "loading", "playing" or "paused".
@@ -145,10 +182,15 @@ export function createPlayerNow() {
       const list = (Array.isArray(tracks) ? tracks : []).map(entry).filter((track) => track.title);
       queue = list.length ? { tracks: list, index: 0, state: "loading" } : null;
     },
-    /** A made track queued behind the last one, as Moondog's stream does. */
-    appended(track) {
+    /** A new track, at the position the player confirmed or at the end of the queue. */
+    appended(track, position) {
       const added = entry(track);
-      if (queue && added.title) queue.tracks.push(added);
+      if (!queue || !added.title) return;
+      if (Number.isSafeInteger(position) && position >= 1 && position <= queue.tracks.length) {
+        // A later Library append can be here already when the window confirms an earlier batch.
+        queue.tracks.splice(position - 1, 0, added);
+        if (position - 1 <= queue.index) queue.index++;
+      } else queue.tracks.push(added);
     },
     /** One of the player's events: { type, position } moves it along; stopped empties it. */
     observe(event) {
@@ -175,8 +217,7 @@ export function createPlayerNow() {
     read() {
       if (!queue) return null;
       return {
-        // A song still loading is the one the listener is about to hear.
-        state: queue.state === "paused" ? "paused" : "playing",
+        state: queue.state,
         song: { ...queue.tracks[queue.index] },
         position: queue.index + 1,
         count: queue.tracks.length,

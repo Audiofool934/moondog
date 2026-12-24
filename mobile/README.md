@@ -68,7 +68,7 @@ Scan the pairing code, then allow Apple Music when the room asks.
 Ask for something, or tap the record and Moondog picks.
 Once there are words, the record moves into the bar, small and still turning; it plays and pauses there too.
 A tap on the conversation, or sending a message, puts the keyboard away.
-Tap the song above the composer to see where it is and what comes next; tap a song in Up next to play it, or press it to take it out, and the bookmark keeps what plays in Saved.
+Tap the song above the composer to see where it is and what comes next; tap a song in Up next to play it, or press it to take it out, and the bookmark keeps the song playing in Saved.
 The controls are Liquid Glass and the words are not: the conversation passes under the bars, and the song and the composer are one piece of glass that parts when a song arrives.
 A sheet at half height is glass over the room; pulled to full height, it takes the room's paper and the cover's light.
 The list button at the top left opens the sidebar, as on the desktop: Settings on the left, Chats, Library and Taste in the system's segmented control, whose glass follows a drag, and on the right the + of whichever shows.

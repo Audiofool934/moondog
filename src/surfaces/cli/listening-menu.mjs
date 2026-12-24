@@ -101,6 +101,9 @@ export class ListeningMenu {
     if (before !== this.input.getValue()) {
       this.query = this.input.getValue();
       this.rebuildList();
+      const query = this.query.trim().toLowerCase();
+      const exact = this.filteredItems.findIndex((item) => item.label.toLowerCase() === query);
+      if (exact >= 0) this.select.setSelectedIndex(exact);
     }
   }
 

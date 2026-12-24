@@ -41,9 +41,11 @@ The product should feel useful before a model or music-service connection is req
   An Avoid holds on every play path and every credited artist.
 - [x] See how each artist's place in the listening moved across the years: a yearly series and a label such as rising, fading or returning, in the profile dossier, the summary, and the agent's exploration.
 - [x] Keep the songs Moondog chose apart from the listener's own attention, show the agent what it suggested before, and name the mix under each set it plays.
-  The [listening loop](LISTENING_LOOP.md) records the design and its limits.
+  The listening loop records the design and its limits.
 - [x] Save the full report or a short recap card as a private page that works offline, with `/taste report`, `moondog taste --html`, or `moondog taste --card`.
 - [x] Talk with an agent through Pi, with bounded profile, evidence, library, and playlist tools, memory kept apart from profile evidence, and `/web` research through DeepSeek, Brave Search, or the Codex CLI.
+- [x] Learn explicit working practices from finished conversations: exact-quote gated, evidence-linked, revisioned, inspectable, archivable, and loaded on demand in later conversations.
+  The learned practices note records the transaction, limits, and controls.
 - [x] Play, queue, and build private Spotify playlists after explicit authorization, and edit an existing playlist only after a preview and a later confirmation.
   Without Spotify, play Apple Music, as 30-second previews in the terminal and whole songs through MusicKit in the desktop app, or NetEase Music through `ncm-cli`.
 - [x] Answer an artist's latest released single from public catalogs without a model, with deterministic identity recovery.
@@ -80,6 +82,8 @@ The product should feel useful before a model or music-service connection is req
   The remaining known gap was a fading older interest; the dossier now gives each artist its yearly plays and a trajectory label such as fading or returning.
   On 2026-10-25, a fresh DeepSeek Flash build on one fictional ten-year listener named the faded former favourite, the returning and rising artists, and the one-year burst, with no invented preferences.
   One fictional listener and one model is not proof of stable quality.
+  The first build now uses the duration coverage of each listening window when it ranks artists.
+  A mixed-source fixture checks that scrobbles with unknown skip status stay unknown and that an artist represented by several saves still appears as collection evidence.
 
 ### Daily use
 
@@ -95,7 +99,10 @@ The product should feel useful before a model or music-service connection is req
   The center stays the listener's: entries keep what names a song, not one platform's id, so a playlist outlives any one service.
 - [x] Import a playlist link (Spotify, Apple Music, NetEase Music, QQ Music) into the library as a copy that keeps its link, and let it shape the listener's taste: a playlist they made does by default, any other one only when they say so.
   Playlists are the most direct way for a listener to tell Moondog their taste without exporting their listening data, so this stays a focus.
-- [ ] Read a long Apple Music playlist past the songs its public page lists, through MusicKit in the window, and the same in the terminal.
+- [x] Read past the public page of a long Apple Music playlist in the macOS window and terminal.
+  The signed Mac helper reads the public catalog in the link's storefront.
+  A terminal without a compatible desktop installation uses the public page.
+  A partial refresh keeps existing songs and their order.
 - [x] Export a library playlist to Spotify as a copy, and let a later export bring that same copy up to date.
   Spotify can show the copy as a public playlist, and its Web API cannot make one private; Moondog says so and never calls the copy private.
   A playlist is made and arranged in the library; a music service reads one in, plays it, or takes a copy of it, and is never where it lives.
@@ -104,10 +111,17 @@ The product should feel useful before a model or music-service connection is req
   The path that wrote a plan straight to Spotify is gone.
   The Spotify playlist tools that stay are for what already lives in the listener's Spotify account: read, exact edits, and removal.
   Saved and Spotify's Liked Songs stay separate.
-- [ ] Bring an imported playlist up to date from its link.
-- [ ] Export a playlist to the Music app, or as an open file (M3U and JSON with the made tracks' audio).
+- [x] Bring an imported playlist up to date from its link in the desktop Library or with `/library refresh`.
+  The listener previews the change, and a partial read can only add songs.
+- [x] Export a playlist as open files in the desktop Library and terminal.
+  Each export includes a UTF-8 M3U8, ordered JSON, and available WAV files for tracks made in Moondog.
+- [ ] Export a playlist directly to the Music app.
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
-- [ ] Let a conversation opened from a playlist know which playlist it is about.
+  The desktop playlist menu and `/library play-mix` can play the mix once using Apple's catalog and local audio.
+  A made row also plays directly from the desktop Library with either service selected.
+  Spotify restricts app-controlled segues between its recordings and other audio. [Spotify Developer Policy](https://developer.spotify.com/policy)
+  The NetEase CLI's stopped state does not say whether playback ended or the listener stopped it.
+- [x] Ground a message from an open playlist in that playlist and keep it in the listener's current conversation.
 
 ### Window layout
 
@@ -120,23 +134,61 @@ The owner's direction (2026-11-04): the window supports more than one form, and 
   It opens from its control as a macOS pop-up or pull-down button does: over or under the control, with the current choice set on the control's words, not at the pointer.
   Only a right-click or context-menu-key menu opens at the pointer.
   The split sidebar's header switcher already works this way: `menuAt` in `app/renderer/renderer.mjs` anchors the menu to the control, and `positioningItem` sets its choice.
-- [ ] Add a record wall as a form of its own: one click turns the room from the conversation and its record to a wall of the library's sleeves, as a wall turning round, and back.
-  Saved, folders and playlists stand as sleeves; one opens to its playlist. With reduced motion it fades instead of turning.
+- The record wall planned here on 2026-11-04 became the library face of 0.4.0 (below).
+
+### 0.4.0: Library face
+
+The owner's direction (2026-11-26): the listener's own library stands level with the conversation.
+Moondog is then a music app with a host in it, not a harness for an agent.
+The room flips between two faces, the conversation and the library.
+The sidebar, the record, now playing and Up next stay where they are on both faces, and so does the composer.
+This is not a wall-first or collection-first app like Roon: the flip raises the library to the conversation's level, and no higher.
+
+- [x] Add the flip: a two-icon switch centered in the title bar over the room, and ⌥⌘L, turn the room between the conversation and the library and back.
+  A folded record fades out into the bar and leaves no mark there; the switch holds the middle alone (owner's choice, 2026-11-30).
+  The sidebar's tabs keep switching only the sidebar.
+  The window opens on the face the listener left.
+  The room changes face at once, with no turn in between (owner's choice, 2026-12-03).
+  The conversation's half of the switch is the small logo.
+- [x] Browse Saved, folders, playlists, made tracks, albums and artists from the Library.
+  The search field finds sleeves and songs, and each song's menu offers playback and Library actions.
+  The song menu adds one row to the supported player's queue after the songs already waiting.
+  The sidebar's library tab stays for now, and a playlist clicked there flips the room and opens it.
+- [x] Write from the library face into the current conversation.
+  The message names the open playlist, folder, album, artist, search, made tracks or Library overview.
+  Its reference still opens the same place after a restart.
+- [x] Keep a short action confirmation above the Library composer.
+- [x] Open the desktop Library directly on albums in the existing window (2026-12-20).
+  The album browser replaces the record counter and the listening room.
+  The listener can adjust cover size, select records across searches and ask Moondog about them.
+  Moondog shows its picks in listening order and keeps the reply with the conversation.
+- [x] Bring the listener's own Apple Music library into the library from the Mac app (Settings › Import): a collection of its own, apart from Saved, that a second reading brings up to date.
+  It adds nothing to the taste profile.
+  Songs that share an album's name and cover count as one album, whoever each song credits.
+- [x] Browse the album grid with the keyboard and return from a sleeve to the selected album.
+- [x] Browse albums, artists and playlists in the terminal with the same Library queries and conversation references as the desktop.
+  The selected name appears above the input.
+  `/library close` leaves that selection.
+
+Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis and a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
 
 ### First-run journey
 
-- [ ] Write a short newcomer journey for the terminal room: install, open, import fictional history, read the profile, make one correction.
+- [x] Follow the [newcomer journey](TERMINAL_GUIDE.md#your-first-listening-session) to install the terminal, import a fictional history, read the profile and make one correction.
 - [ ] Run at least three clean-install sessions with people who did not build Moondog, and record the first hesitation, the first success, and every misleading privacy or capability assumption.
 - [ ] Turn every repeated failure from those sessions into a product fix or a documented boundary.
 
 ## Next
 
 - [ ] Judge a build on the owner's real archive, and fresh fictional builds with more than one model, with the per-artist trajectory now in the profile dossier.
-- [ ] Take the next [listening loop](LISTENING_LOOP.md#next-slices) slices in order: the moment as a card, service rule packs, outcome signals, an open descriptor layer, and a taste eval.
+- [ ] Take the next listening loop slices in order: playback evaluations, outcome signals, an open descriptor layer, and a taste eval.
 - [ ] Add a type boundary at the profile edge, for listening measures, evidence rows, and tool results that reach the agent runtime, without a repository-wide TypeScript migration.
 - [ ] Split the terminal room along the screens it already has (sleeve, import, profile, conversation), with identical behavior.
-- [ ] Show what each import changed: the dates it covers, when it arrived, and which plays were new, duplicate, or richer replacements.
-  The [import experience](IMPORT_EXPERIENCE.md) describes this slice and the recovery slice after it.
+- [x] Keep listening archive receipts available after restart, with listening dates, save dates, added plays, duplicates and richer replacements.
+  Open **Import history** in Taste or run `/sources` to see the receipts and saved collection snapshots.
+- [x] Compare incoming archives with saved history before confirmation, including richer replacements, duplicate records and newly covered UTC dates.
+  Large histories show the overlap Moondog could verify.
+  The import experience describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.
 - [ ] Show album covers where the listener already looks (the sleeve lyric, a recommendation, now playing), as character art by default.
@@ -179,6 +231,6 @@ Do not attach Spotify exports, Apple Music Library XML, OAuth credentials, perso
 ## Supporting documents
 
 - The [Product Charter](PRODUCT_CHARTER.md) defines the long-term thesis and non-goals.
-- The [import experience](IMPORT_EXPERIENCE.md) sets the direction and acceptance rules for each music service.
+- The import experience sets the direction and acceptance rules for each music service.
 - [Release readiness](PUBLIC_RELEASE_READINESS.md) records the current release status and the checks behind it.
 - The [DJ Claw lineage boundary](DJ_CLAW_LINEAGE.md) records which predecessor lessons carry forward.

@@ -8,7 +8,6 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { createFictionalSpotifyHistoryArchive } from "../../src/demo/fictional-spotify-history.mjs";
 import { listZipMembers, readZipMember } from "../../src/importers/zip-reader.mjs";
 import { prepareHistoryImport } from "../../src/profile/history-import.mjs";
-import { readYouTubeMusicTakeout } from "../../src/integrations/youtube-music/takeout.mjs";
 import { findNcmCli } from "../../src/integrations/netease/ncm-cli-player.mjs";
 import { createMusicAppPlayer } from "../../src/integrations/apple-music/music-app.mjs";
 import { PersistentCredentialStore } from "../../src/runtime/pi/persistent-credential-store.mjs";
@@ -51,13 +50,13 @@ function archive(name, text, checksum = crc32(Buffer.from(text))) {
 
 test("desktop previews a fictional Spotify ZIP through the import entrypoint with native paths, spaces and Unicode", async (t) => {
   const root = await folder(t);
-  const archivePath = path.join(root, "音乐 history.zip");
+  const archivePath = path.join(root, "takeout-音乐 history.zip");
   await writeFile(archivePath, createFictionalSpotifyHistoryArchive());
   // Exercise the same path normalization as a desktop drop and file picker, including Windows separators.
   for (const filePath of [archivePath, `"${archivePath}"`, `'${archivePath}'`, pathToFileURL(archivePath).href]) {
     const { provider, preview, bundle } = await prepareHistoryImport({ filePath, subjectId, capturedAt });
     assert.equal(provider, "spotify");
-    assert.equal(preview.fileName, "音乐 history.zip");
+    assert.equal(preview.fileName, "takeout-音乐 history.zip");
     assert.equal(preview.source, "spotify-extended");
     assert.ok(preview.listeningEvents > 0);
     assert.ok(preview.tracks > 0);
@@ -78,9 +77,10 @@ test("ZIP reads compressed Unicode data and rejects excessive data, missing memb
   await assert.rejects(readZipMember(archive(name, data, 0), name, 1024), /checksum/u);
   await assert.rejects(listZipMembers(archive("../music-library-songs.csv", data)), /relative path/u);
   const root = await folder(t);
-  const filePath = path.join(root, "takeout.zip");
+  const filePath = path.join(root, "My music.zip");
   await writeFile(filePath, bytes);
-  const prepared = await readYouTubeMusicTakeout({ filePath, subjectId, capturedAt });
+  const prepared = await prepareHistoryImport({ filePath, subjectId, capturedAt });
+  assert.equal(prepared.provider, "youtube_music");
   assert.equal(prepared.bundle.track_refs[0].title, "月亮");
   assert.equal(prepared.preview.profileEvidence, 1);
   // Early rejection must close the file too, so Windows can immediately remove it.

@@ -119,3 +119,90 @@ test("a Spotify playlist imports as a copy; one the listener made shapes their t
   await assert.rejects(application.previewPlaylistLink({ link: "spotify:playlist:MINE00000000" }), { code: "spotify_not_ready" });
   application.close();
 });
+
+test("refresh changes the selected copy once, after confirmation, using the read the listener previewed", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const tasted = [];
+  const app = new MoondogApplication({ libraryStore, playlistTaste: async (found) => { tasted.push(found.id); } });
+  t.after(() => app.close());
+  const song = (id) => ({ uri: `spotify:track:${id}`, name: id, artists: ["The Fixtures"] });
+  let remote = { name: "Source", tracks_total: 2, owned: true, tracks: ["A", "B"].map(song) };
+  let reads = 0;
+  app.spotifyReady = () => true;
+  app.requireSpotifyService = () => ({ readPlaylist: async () => { reads++; return remote; } });
+  const link = "spotify:playlist:FIXTURE00000";
+  const original = await app.previewPlaylistLink({ link });
+  assert.throws(() => app.refreshPlaylistLink({ token: original.token }), { code: "playlist_preview_gone" });
+  const first = await app.importPlaylistLink({ token: original.token, name: "My copy" });
+  const other = await app.importPlaylistFromLink({ link, taste: false });
+  const playlistId = first.playlist.id;
+  const names = (id = playlistId) => libraryStore.playlist(id).entries.map((row) => row.title);
+  remote.tracks = ["B", "C"].map(song);
+  const preview = await app.previewPlaylistRefresh({ playlistId });
+  assert.deepEqual([preview.playlist, preview.added, preview.removed, preview.partial], [{ id: playlistId, name: "My copy" }, 1, 1, false]);
+  assert.deepEqual(names(), ["A", "B"]);
+  await assert.rejects(app.importPlaylistLink({ token: preview.token }), { code: "playlist_preview_gone" });
+  remote.tracks = ["D"].map(song);
+  const applied = app.refreshPlaylistLink({ token: preview.token });
+  assert.deepEqual([applied.playlist, applied.added, applied.removed, reads], [preview.playlist, 1, 1, 3]);
+  assert.deepEqual(names(), ["B", "C"]);
+  assert.deepEqual(names(other.playlist.id), ["A", "B"]);
+  assert.throws(() => app.refreshPlaylistLink({ token: preview.token }), { code: "playlist_preview_gone" });
+
+  remote.tracks_total = null;
+  const partial = await app.previewPlaylistRefresh({ playlistId });
+  assert.deepEqual([partial.partial, partial.total, partial.added, partial.removed], [true, null, 1, 0]);
+  app.refreshPlaylistLink({ token: partial.token });
+  assert.deepEqual(names(), ["B", "C", "D"]);
+  remote = { ...remote, tracks: [], tracks_total: null };
+  const unknown = await app.previewPlaylistRefresh({ playlistId });
+  assert.deepEqual([unknown.changed, unknown.partial, unknown.removed], [false, true, 0]);
+  remote.tracks_total = 0;
+  const empty = await app.previewPlaylistRefresh({ playlistId });
+  assert.deepEqual([empty.changed, empty.partial, empty.removed], [true, false, 3]);
+  app.refreshPlaylistLink({ token: empty.token });
+  assert.deepEqual(names(), []);
+  assert.deepEqual(tasted, ["FIXTURE00000"]);
+});
+
+test("refresh requires an imported local copy and a current preview", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  await assert.rejects(app.previewPlaylistRefresh({ playlistId: libraryStore.savePlaylist({ name: "Unlinked" }).id }), { code: "playlist_not_linked" });
+  const { id } = libraryStore.savePlaylist({ name: "Linked", origin: "spotify",
+    source: { provider: "spotify", id: "FIXTURE00000", url: "https://open.spotify.com/playlist/FIXTURE00000" } });
+  app.spotifyReady = () => true;
+  app.requireSpotifyService = () => ({ readPlaylist: async () => ({ tracks_total: 0, tracks: [] }) });
+  const preview = await app.previewPlaylistRefresh({ playlistId: id });
+  libraryStore.addEntries(id, [{ kind: "song", title: "Local edit", artist_credit: "The Fixtures" }]);
+  assert.throws(() => app.refreshPlaylistLink({ token: preview.token }), { code: "playlist_refresh_stale" });
+  app.spotifyReady = () => false;
+  await assert.rejects(app.previewPlaylistRefresh({ playlistId: id }), { code: "spotify_not_ready" });
+  assert.equal(libraryStore.playlist(id).entries[0].title, "Local edit");
+});
+
+test("public playlist readers distinguish a reported empty playlist from missing counts", async () => {
+  const apple = parsePlaylistLink("https://music.apple.com/us/playlist/pl.u-1abcdefg");
+  assert.equal((await readApplePlaylist(apple, { fetchImpl: respond(applePage([])) })).total, 0);
+  const redirected = async () => Object.defineProperty(new Response(applePage([])), "url", { value: "https://music.apple.com/us/playlist/pl.u-different" });
+  await assert.rejects(readApplePlaylist(apple, { fetchImpl: redirected }), { code: "playlist_unavailable" });
+  await assert.rejects(readApplePlaylist(apple, { fetchImpl: respond(applePage([], { total: "" })) }), { code: "playlist_unavailable" });
+  const { readPublicPlaylistLink } = await import("../../src/integrations/playlist-links.mjs");
+  for (const [count, expected] of [[null, null], [0, 0]]) {
+    const fetchImpl = async () => Response.json({ code: 200, playlist: { id: 71, trackCount: count, tracks: [], trackIds: [] } });
+    const result = await readPublicPlaylistLink({ url: "https://music.163.com/#/playlist?id=71" }, { fetchImpl });
+    assert.equal(result.total, expected);
+  }
+});
+
+test("a Spotify playlist modified between page reads cannot authorize a complete refresh", async () => {
+  let reads = 0;
+  const client = {
+    getPlaylist: async () => ({ name: "Changed", tracks_total: 2, snapshot_id: String(++reads) }),
+    getPlaylistItems: async ({ offset }) => ({ items: [{ item: { type: "track", uri: `spotify:track:x${offset}`, name: "Track", artists: ["Artist"] } }], has_more: offset === 0 }),
+    getAccount: async () => ({}),
+  };
+  const result = await createSpotifyService({ client }).readPlaylist({ playlistId: "FIXTURE00000" });
+  assert.deepEqual([result.tracks.length, result.complete, reads], [2, false, 2]);
+});

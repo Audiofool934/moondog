@@ -225,6 +225,18 @@ function profileBuilder({ subjectId, archiveSha256, capturedAt, profileImportId 
   return { records, tracks, addTrack, addEvidence };
 }
 
+// Reads every row it can. An unusable one is left out and counted, so it cannot cost the listener the rest.
+function eachUsable(rows, context, read) {
+  for (const [index, row] of rows.entries()) {
+    try {
+      read(row, index);
+    } catch (error) {
+      if (!(error instanceof SpotifyAccountProfileError)) throw error;
+      context.excluded.unidentified += 1;
+    }
+  }
+}
+
 function libraryEvidence(document, context) {
   if (!isPlainObject(document)) fail("YourLibrary.json is invalid.");
   const tracks = requiredArray(document.tracks, "Spotify saved tracks");
@@ -239,7 +251,7 @@ function libraryEvidence(document, context) {
     "Spotify banned artists",
   );
 
-  for (const [index, item] of tracks.entries()) {
+  eachUsable(tracks, context, (item, index) => {
     if (!isPlainObject(item)) fail("Spotify saved track is invalid.");
     const parsedUri = uri(item.uri, "track", "Spotify saved track URI");
     const title = cleanText(item.track, 512, "Spotify saved track title");
@@ -272,9 +284,9 @@ function libraryEvidence(document, context) {
       sourceMember: "YourLibrary.json",
       attributes: { source_position: index + 1 },
     });
-  }
+  });
 
-  for (const [index, item] of albums.entries()) {
+  eachUsable(albums, context, (item, index) => {
     if (!isPlainObject(item)) fail("Spotify saved album is invalid.");
     const parsedUri = uri(item.uri, "album", "Spotify saved album URI");
     const label = cleanText(item.album, 512, "Spotify saved album title");
@@ -293,9 +305,9 @@ function libraryEvidence(document, context) {
       sourceMember: "YourLibrary.json",
       attributes: { source_position: index + 1 },
     });
-  }
+  });
 
-  for (const [index, item] of artists.entries()) {
+  eachUsable(artists, context, (item, index) => {
     if (!isPlainObject(item)) fail("Spotify followed artist is invalid.");
     const parsedUri = uri(item.uri, "artist", "Spotify followed artist URI");
     const name = cleanText(item.name, 512, "Spotify followed artist name");
@@ -312,9 +324,9 @@ function libraryEvidence(document, context) {
       sourceMember: "YourLibrary.json",
       attributes: { source_position: index + 1 },
     });
-  }
+  });
 
-  for (const [index, item] of bannedTracks.entries()) {
+  eachUsable(bannedTracks, context, (item, index) => {
     if (!isPlainObject(item)) fail("Spotify banned track is invalid.");
     const parsedUri = uri(item.uri, "track", "Spotify banned track URI");
     const title = cleanText(item.track, 512, "Spotify banned track title");
@@ -335,9 +347,9 @@ function libraryEvidence(document, context) {
       sourceMember: "YourLibrary.json",
       attributes: { source_position: index + 1 },
     });
-  }
+  });
 
-  for (const [index, item] of bannedArtists.entries()) {
+  eachUsable(bannedArtists, context, (item, index) => {
     if (!isPlainObject(item)) fail("Spotify banned artist is invalid.");
     const parsedUri = uri(item.uri, "artist", "Spotify banned artist URI");
     const name = cleanText(item.name, 512, "Spotify banned artist name");
@@ -354,13 +366,13 @@ function libraryEvidence(document, context) {
       sourceMember: "YourLibrary.json",
       attributes: { source_position: index + 1 },
     });
-  }
+  });
 }
 
 function playlistEvidence(document, context) {
   if (!isPlainObject(document)) fail("Playlist1.json is invalid.");
   const playlists = requiredArray(document.playlists, "Spotify playlists", 10_000);
-  for (const [playlistIndex, playlist] of playlists.entries()) {
+  eachUsable(playlists, context, (playlist, playlistIndex) => {
     if (!isPlainObject(playlist)) fail("Spotify playlist is invalid.");
     const name = cleanText(playlist.name, 512, "Spotify playlist name");
     const modifiedAt = timestamp(
@@ -378,7 +390,12 @@ function playlistEvidence(document, context) {
       "Spotify playlist items",
       100_000,
     );
-    for (const [itemIndex, item] of items.entries()) {
+    eachUsable(items, context, (item, itemIndex) => {
+      // Spotify writes no track for a podcast episode, an audiobook or a file from the listener's own disk.
+      if (!item?.track && (item?.episode || item?.audiobook)) {
+        context.excluded.non_music += 1;
+        return;
+      }
       if (!isPlainObject(item) || !isPlainObject(item.track)) {
         fail("Spotify playlist item is invalid.");
       }
@@ -440,18 +457,20 @@ function playlistEvidence(document, context) {
           playlist_ref_id: playlistRef,
           playlist_name: name,
           playlist_position: itemIndex + 1,
+          ...(addedAt ? { playlist_added_at: addedAt } : {}),
           ...(modifiedAt ? { playlist_modified_at: modifiedAt } : {}),
         },
       });
-    }
-  }
+    });
+  });
 }
 
 function searchEvidence(document, context) {
   const rows = requiredArray(document, "Spotify search queries", 100_000);
-  for (const [rowIndex, row] of rows.entries()) {
+  eachUsable(rows, context, (row, rowIndex) => {
     if (!isPlainObject(row)) fail("Spotify search query is invalid.");
-    const query = cleanText(row.searchQuery, 512, "Spotify search query");
+    const query = cleanText(row.searchQuery, 512, "Spotify search query", { optional: true });
+    if (!query) return;
     const searchedAt = timestamp(
       row.searchTime,
       "Spotify search timestamp",
@@ -489,7 +508,7 @@ function searchEvidence(document, context) {
         },
       });
     }
-  }
+  });
 }
 
 function tasteProfileEvidence(document, context) {
@@ -502,7 +521,7 @@ function tasteProfileEvidence(document, context) {
     "Spotify taste-profile artists",
     1_000,
   );
-  for (const [index, value] of artistUris.entries()) {
+  eachUsable(artistUris, context, (value, index) => {
     const parsedUri = uri(value, "artist", "Spotify taste-profile artist URI");
     const label = context.artistLabels.get(parsedUri.id) ?? null;
     context.addEvidence({
@@ -517,7 +536,7 @@ function tasteProfileEvidence(document, context) {
       sourceMember: "TasteProfile.json",
       attributes: { rank: index + 1 },
     });
-  }
+  });
   for (const [kind, value] of [
     ["musical_identity", profile.musicalIdentity],
     ["content_rhythms", profile.contentRhythms],
@@ -554,7 +573,7 @@ function rankedUriEvidence({
   labelMap,
   metrics = () => ({}),
 }) {
-  for (const [index, value] of requiredArray(values, kind, 10_000).entries()) {
+  eachUsable(requiredArray(values, kind, 10_000), context, (value, index) => {
     const rawUri = isPlainObject(value)
       ? value.trackUri ?? value.artistUri ?? value.uri
       : value;
@@ -582,7 +601,7 @@ function rankedUriEvidence({
       sourceMember,
       attributes: { rank: index + 1, ...metrics(value, index) },
     });
-  }
+  });
 }
 
 function wrappedEvidence(document, context) {
@@ -623,7 +642,7 @@ function wrappedEvidence(document, context) {
     "Spotify Wrapped genres",
     1_000,
   );
-  for (const [index, value] of genres.entries()) {
+  eachUsable(genres, context, (value, index) => {
     const raw = cleanText(value, 256, "Spotify Wrapped genre");
     const concept = spotifyConceptUriPattern.exec(raw);
     const label = concept ? null : raw;
@@ -642,7 +661,7 @@ function wrappedEvidence(document, context) {
       sourceMember: "Wrapped2025.json",
       attributes: { rank: index + 1, period: "2025" },
     });
-  }
+  });
 
   const metricValues = [
     ["total_listening_ms", document.yearlyMetrics?.totalMsListened, "ms"],
@@ -676,7 +695,7 @@ function wrappedEvidence(document, context) {
 }
 
 function capsuleRankedEvidence(values, kind, entityType, period, context) {
-  for (const [index, value] of requiredArray(values, kind, 1_000).entries()) {
+  eachUsable(requiredArray(values, kind, 1_000), context, (value, index) => {
     if (!isPlainObject(value)) fail(`Spotify ${kind} item is invalid.`);
     const label = cleanText(value.name, 512, `Spotify ${kind} label`);
     context.addEvidence({
@@ -699,13 +718,13 @@ function capsuleRankedEvidence(values, kind, entityType, period, context) {
         ),
       },
     });
-  }
+  });
 }
 
 function soundCapsuleEvidence(document, context) {
   if (!isPlainObject(document)) fail("YourSoundCapsule.json is invalid.");
   const stats = requiredArray(document.stats, "Spotify Sound Capsule stats", 1_000);
-  for (const [index, stat] of stats.entries()) {
+  eachUsable(stats, context, (stat, index) => {
     if (!isPlainObject(stat)) fail("Spotify Sound Capsule stat is invalid.");
     const period = cleanText(stat.date, 64, "Spotify Sound Capsule period");
     capsuleRankedEvidence(
@@ -751,14 +770,14 @@ function soundCapsuleEvidence(document, context) {
         ),
       },
     });
-  }
+  });
 
   const highlights = requiredArray(
-    document.highlights,
+    document.highlights ?? [],
     "Spotify Sound Capsule highlights",
     10_000,
   );
-  for (const [index, highlight] of highlights.entries()) {
+  eachUsable(highlights, context, (highlight, index) => {
     if (!isPlainObject(highlight)) fail("Spotify Sound Capsule highlight is invalid.");
     const kind = cleanText(
       highlight.highlightType,
@@ -779,7 +798,7 @@ function soundCapsuleEvidence(document, context) {
       highlight.streaksHighlight ??
       highlight.unlikeCombinationHighlight ??
       highlight.youStandOutHighlight;
-    if (!isPlainObject(payload)) continue;
+    if (!isPlainObject(payload)) return;
     const labels = [
       payload.entity,
       ...(Array.isArray(payload.entities) ? payload.entities : []),
@@ -788,7 +807,7 @@ function soundCapsuleEvidence(document, context) {
     ]
       .filter((value) => typeof value === "string" && value.trim())
       .map((value) => cleanText(value, 512, "Spotify Sound Capsule highlight label"));
-    if (labels.length < 1) continue;
+    if (labels.length < 1) return;
     const metricEntry = Object.entries(payload).find(
       ([key, value]) => key !== "country" && typeof value === "number",
     );
@@ -821,7 +840,7 @@ function soundCapsuleEvidence(document, context) {
           : {}),
       },
     });
-  }
+  });
 }
 
 export function projectSpotifyAccountDataProfile({
@@ -864,33 +883,27 @@ export function projectSpotifyAccountDataProfile({
   const context = {
     ...builder,
     capturedAt: normalizedCapturedAt,
+    excluded: { non_music: 0, unidentified: 0 },
     trackLabels: new Map(),
     artistLabels: new Map(),
     albumLabels: new Map(),
   };
 
-  if (documents["YourLibrary.json"] !== undefined) {
-    libraryEvidence(documents["YourLibrary.json"], context);
-  }
-  if (documents["Playlist1.json"] !== undefined) {
-    playlistEvidence(documents["Playlist1.json"], context);
-  }
-  if (documents["SearchQueries.json"] !== undefined) {
-    searchEvidence(documents["SearchQueries.json"], context);
-  }
-  if (documents["TasteProfile.json"] !== undefined) {
-    tasteProfileEvidence(documents["TasteProfile.json"], context);
-  }
-  if (documents["Wrapped2025.json"] !== undefined) {
-    wrappedEvidence(documents["Wrapped2025.json"], context);
-  }
-  if (documents["YourSoundCapsule.json"] !== undefined) {
-    soundCapsuleEvidence(documents["YourSoundCapsule.json"], context);
-  }
+  // The library is read first: its labels name the entries of the other files.
+  const readers = [
+    ["YourLibrary.json", libraryEvidence],
+    ["Playlist1.json", playlistEvidence],
+    ["SearchQueries.json", searchEvidence],
+    ["TasteProfile.json", tasteProfileEvidence],
+    ["Wrapped2025.json", wrappedEvidence],
+    ["YourSoundCapsule.json", soundCapsuleEvidence],
+  ].filter(([name]) => documents[name] !== undefined);
+  eachUsable(readers, context, ([name, read]) => read(documents[name], context));
 
   return {
     track_refs: [...builder.tracks.values()],
     profile_evidence: builder.records,
+    excluded_records: context.excluded,
     profile_import: {
       profile_import_id: profileImportId,
       subject_id: normalizedSubjectId,
@@ -921,6 +934,10 @@ export function mergeSpotifyAccountProfile(historyBundle, profileBundle) {
     ...historyBundle,
     track_refs: [...trackRefs.values()],
     profile_evidence: profileBundle.profile_evidence,
+    excluded_records: {
+      non_music: (historyBundle.excluded_records?.non_music ?? 0) + (profileBundle.excluded_records?.non_music ?? 0),
+      unidentified: (historyBundle.excluded_records?.unidentified ?? 0) + (profileBundle.excluded_records?.unidentified ?? 0),
+    },
     profile_import: profileBundle.profile_import,
   };
 }

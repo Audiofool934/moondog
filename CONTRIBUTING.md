@@ -12,66 +12,17 @@ The canonical repository is [Audiofool934/moondog](https://github.com/Audiofool9
 Unless you state otherwise, a contribution you submit is licensed under the Apache License 2.0, as section 5 of the license describes.
 There is no separate contributor agreement.
 
-## Start with the listener outcome
-
-Before changing code, describe:
-
-1. The listener problem or confusion.
-2. The exact user path that should improve.
-3. The personal data, network, model, and music-service boundaries involved.
-4. The observable evidence that would prove the change works.
-
-Read the [product charter](docs/PRODUCT_CHARTER.md), [public roadmap](docs/ROADMAP.md), and [release status](docs/PUBLIC_RELEASE_READINESS.md) before proposing a new capability.
-
-Use the structured bug or product-idea form in the canonical repository.
-Do not attach private listening data to an issue or pull request.
-
-## Run Moondog locally
-
-Moondog requires Node.js `>=22.19.0` and uses the npm version declared in `package.json`.
-
-Install the locked dependency set without lifecycle scripts:
+## Run and verify
 
 ```bash
 npm ci --ignore-scripts
+npm start          # the listening room
+npm run demo       # the zero-auth product loop
+npm run verify     # the complete public gate
 ```
 
-Open the listening room:
-
-```bash
-npm start
-```
-
-Run the deterministic zero-auth product loop:
-
-```bash
-npm run demo
-```
-
+The desktop app and the project page have their own dependencies: see [`app/`](app/README.md) and [`site/`](site/README.md).
 To try changes without touching your own profile, point Moondog at empty folders with absolute `MOONDOG_STATE_HOME` and `MOONDOG_CONFIG_HOME` paths.
-
-Exercise the production Spotify importer with a generated fictional archive:
-
-```bash
-mkdir -p outputs
-npm run generate:demo-history -- \
-  --output "$PWD/outputs/moondog-fictional-history.zip"
-npm run moondog -- taste \
-  --from "$PWD/outputs/moondog-fictional-history.zip" \
-  --json
-```
-
-The generator reads no private state and produces only the fixed fictional Moondog catalog through a deterministic ZIP writer.
-It refuses relative paths and existing destinations.
-Keep the generated ZIP under ignored `outputs/`; do not add generated archives to a commit or pull request.
-
-The desktop app and the project page have their own dependencies:
-
-- [`app/`](app/README.md): `cd app && npm ci && npm start`, or `npm run simulated` to try the window on a simulated Spotify.
-- [`site/`](site/README.md): `cd site && npm ci && npm run dev`.
-
-`npm run generate:demo-screens` regenerates the README terminal screenshots from the real room with fictional history.
-It needs `tmux` and a Chrome or Chromium browser.
 
 ## Protect private listener data
 
@@ -89,55 +40,8 @@ Keep private experiments and generated evaluations under ignored paths such as `
 
 If a failure can only be reproduced with private data, reduce it to a synthetic fixture or describe the behavior without publishing the source material.
 
-## Change the smallest complete slice
+## Pull requests
 
-Match the proof to the kind of change:
-
-- Product behavior should include the closest end-to-end test that is practical.
-- Profile logic should preserve provenance, uncertainty, and the distinction between familiarity and preference.
-- Provider integrations should normalize data before it enters core contracts and should keep provider identifiers inside the host boundary.
-- Music-service writes should remain explicit, validated, and protected by the existing confirmation and receipt model.
-- UI changes should be checked at the affected desktop and narrow viewport, including the real interaction path.
-- Contract changes should compile every supported schema version and include valid and invalid synthetic fixtures.
-- Documentation changes should keep commands executable and claims narrower than their evidence.
-
-Do not manually edit generated artifacts when a repository generator exists.
-Regenerate the README terminal screenshots with `npm run generate:demo-screens` after changing what the sleeve or the profile shows.
-
-## Verify the change
-
-Run focused tests while iterating, then run the complete public gate:
-
-```bash
-npm run verify
-```
-
-Before proposing a release-facing change, also verify a private clean-source snapshot:
-
-```bash
-npm run verify:clean-source
-```
-
-When Docker is configured, verify the supported Linux path:
-
-```bash
-npm run verify:clean-linux
-```
-
-The complete gate checks the release tree, public demos, community surfaces, package installation, current contracts, and the test suite.
-Do not dismiss a failing or flaky check as unrelated without recording concrete evidence.
-
-## Pull request expectations
-
-A pull request should explain:
-
-- The listener outcome and why it matters.
-- The exact behavior before and after the change.
-- The privacy, model, network, and external-action boundaries.
-- The commands and user paths used for verification.
-- Any remaining limitation, owner decision, or unsupported platform.
-
+Describe the listener outcome, the behavior before and after, and how you verified it.
 Keep unrelated work out of the change.
-Do not include generated private artifacts, real listener data, or credentials even if the repository ignore rules would normally hide them.
-
-The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) mirrors these requirements.
+The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) lists the rest.

@@ -37,7 +37,7 @@ export function tooltips() {
   let target = null;
   let timer = 0;
   const place = () => {
-    if (!target?.isConnected) return hide();
+    if (!target?.isConnected || target.disabled || !target.getClientRects().length) return hide();
     tip.replaceChildren(make("span", "", target.dataset.tip));
     if (target.dataset.keys) tip.append(make("kbd", "", target.dataset.keys));
     tip.hidden = false;
@@ -45,11 +45,11 @@ export function tooltips() {
     const own = tip.getBoundingClientRect();
     let left;
     let top;
-    if (target.dataset.tipAt === "left") {
+    if (target.dataset.tipAt === "left" && box.left >= own.width + 14) {
       left = box.left - own.width - 6;
       top = box.top + box.height / 2 - own.height / 2;
     } else {
-      const below = box.top < 64 || target.dataset.tipAt === "below";
+      const below = box.top < own.height + 14 || (target.dataset.tipAt === "below" && box.bottom + own.height + 14 <= innerHeight);
       left = box.left + box.width / 2 - own.width / 2;
       top = below ? box.bottom + 6 : box.top - own.height - 6;
     }
@@ -84,15 +84,18 @@ export function tooltips() {
   document.addEventListener("pointerdown", hide, true);
   document.addEventListener("keydown", hide, true);
   document.addEventListener("wheel", hide, { passive: true, capture: true });
+  document.addEventListener("scroll", hide, true);
+  window.addEventListener("resize", hide);
   window.addEventListener("blur", hide);
   return { hide };
 }
 
 // An overlay scrollbar for a scrolling element whose parent is its positioned frame. The native bar
 // is hidden; this thumb appears while the list scrolls or when the pointer nears the edge, and can be dragged.
-export function scrollbar(scroller, { inset = 6, onGrab = null, onRelease = null } = {}) {
+// A list whose right edge is a panel's resize edge keeps its thumb at the left instead.
+export function scrollbar(scroller, { inset = 6, onGrab = null, onRelease = null, left = false } = {}) {
   const frame = scroller.parentElement;
-  const rail = make("div", "rail");
+  const rail = make("div", left ? "rail left" : "rail");
   const thumb = make("div", "thumb");
   rail.append(thumb);
   frame.append(rail);

@@ -183,7 +183,8 @@ export function projectSpotifyLibrarySnapshot({ subjectId, snapshot, capturedAt 
     for (const item of playlist.tracks) {
       add({ kind: "playlist_track_added", logicalKey: `playlist-track\0${playlistRef}\0${item.id}\0${item.position}`,
         strength: "curated", entity: addTrack(item), member: "playlists", observedAt: item.added_at,
-        attributes: { playlist_ref_id: playlistRef, playlist_name: playlist.name, playlist_position: item.position } });
+        attributes: { playlist_ref_id: playlistRef, playlist_name: playlist.name, playlist_position: item.position,
+          ...(item.added_at && item.added_at <= capturedAt ? { playlist_added_at: item.added_at } : {}) } });
     }
   }
   for (const [timeRange, period] of Object.entries(TOP_PERIODS)) {

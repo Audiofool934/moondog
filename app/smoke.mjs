@@ -48,20 +48,42 @@ async function until(fn, label) {
     if (result) return result;
     await delay(150);
   }
-  throw new Error(`Timed out waiting for ${label}.\n${log}`);
+  throw new Error(`Timed out waiting for ${label}.\n${await windowState()}\n${log}`);
 }
-function cdp(method, params = {}) {
+// What the window showed when a wait ran out, so a failure on another system can be read from its log.
+async function windowState() {
+  try {
+    const state = await evaluate(`JSON.stringify({ width: innerWidth, layout: document.getElementById("window")?.className,
+      focus: document.activeElement?.outerHTML.slice(0, 160),
+      sidebar: document.querySelector("[data-toggle-sidebar]")?.getAttribute("aria-pressed"),
+      search: document.querySelector(".taste-search")?.getClientRects().length ?? null,
+      turns: document.querySelectorAll("[data-column] > *").length,
+      text: document.querySelector("[data-column]")?.innerText.slice(0, 120) })`, 2_000);
+    const { data } = await cdp("Page.captureScreenshot", { format: "png" }, 5_000);
+    await writeFile(path.join(out, `${process.platform}-timeout.png`), Buffer.from(data, "base64"));
+    return state;
+  } catch { return ""; }
+}
+function cdp(method, params = {}, timeoutMs = 10_000) {
   const id = ++sequence;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, 10_000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     socket.send(JSON.stringify({ id, method, params }));
   });
 }
-async function evaluate(expression) {
-  const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+async function evaluate(expression, timeoutMs) {
+  const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result?.value;
+}
+
+async function previewDroppedArchive(archive) {
+  // The file drop goes through the sandboxed preload and the packaged ZIP reader.
+  const drag = { x: 450, y: 350, data: { items: [], files: [archive], dragOperationsMask: 1 } };
+  for (const type of ["dragEnter", "dragOver", "drop"]) await cdp("Input.dispatchDragEvent", { type, ...drag });
+  return until(() => evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="import:commit"]') &&
+    document.querySelector('.sheet:not([hidden]) .facts').innerText`), "the fictional history preview");
 }
 
 try {
@@ -73,7 +95,7 @@ try {
     env: { ...hostEnvironment,
       MOONDOG_APP_DEBUG_PORT: String(port), MOONDOG_APP_USER_DATA: path.join(isolated, "window"),
       MOONDOG_CONFIG_HOME: path.join(isolated, "config"), MOONDOG_STATE_HOME: path.join(isolated, "state"),
-      MOONDOG_UPDATE_CHECK: "off", MOONDOG_SYSTEM_MUSIC: "off", MOONDOG_LYRICS: "off",
+      MOONDOG_LANGUAGE: "en", MOONDOG_UPDATE_CHECK: "off", MOONDOG_SYSTEM_MUSIC: "off", MOONDOG_LYRICS: "off",
     },
   });
   exit = new Promise((resolve, reject) => {
@@ -104,7 +126,9 @@ try {
   });
   await cdp("Runtime.enable");
   // The sheet is opened only after the real utility process has returned first-run state.
-  await until(() => evaluate('Boolean(document.querySelector(".sheet:not([hidden]) .sheet-card.asking"))'), "the core's first-run screen");
+  // A cold AppImage can expose its debugger before the renderer answers its first DOM read.
+  await until(() => evaluate('Boolean(document.querySelector(".sheet:not([hidden]) .sheet-card.asking"))',
+    Math.max(1, deadline - Date.now())), "the core's first-run screen");
   assert.equal(await evaluate("typeof window.moondogApp.version"), "function", "The sandboxed preload must load");
   const { data: firstRun } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-first-run.png`), Buffer.from(firstRun, "base64"));
@@ -116,16 +140,38 @@ try {
   await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]"))'), "the first-run screen to close");
   const archive = path.join(isolated, "fictional history.zip");
   await writeFile(archive, createFictionalSpotifyHistoryArchive());
-  // A real file drop exercises the sandboxed preload's file path and the packaged ZIP reader.
-  const drag = { x: 450, y: 350, data: { items: [], files: [archive], dragOperationsMask: 1 } };
-  for (const type of ["dragEnter", "dragOver", "drop"]) await cdp("Input.dispatchDragEvent", { type, ...drag });
-  await until(() => evaluate('Boolean(document.querySelector(\'[data-key="import:commit"]\'))'), "the fictional history preview");
+  const firstPreview = await previewDroppedArchive(archive);
+  assert.match(firstPreview, /Change in play count \+52 · New records 52 · Duplicates 0/u);
   await evaluate('document.querySelector(\'[data-key="import:commit"]\').click()');
-  await until(() => evaluate('document.querySelector("[data-column]").textContent.includes("Midnight Lines")'), "the imported listening profile");
+  await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]")) && document.querySelector("[data-column]").innerText.includes("Midnight Lines")'), "the imported listening profile");
   const { data: profile } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-profile.png`), Buffer.from(profile, "base64"));
+  await evaluate('document.querySelector("[data-input]").focus()');
+  await cdp("Input.insertText", { text: "/taste" });
+  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await until(() => evaluate('document.activeElement.matches(".taste-search") && document.querySelector("[data-toggle-sidebar]").getAttribute("aria-pressed") === "true"'), "the Taste sidebar and its focused search");
+  await cdp("Input.insertText", { text: "Midnight Lines" });
+  await until(() => evaluate('document.querySelectorAll(".taste-open").length === 1 && document.querySelector(".taste-open").innerText.includes("Mara Vale")'), "the matching recording");
+  await evaluate('document.querySelector(".taste-open").click()');
+  assert.equal(await evaluate('document.querySelector(".taste-row.open .taste-words span").innerText'), "Mara Vale");
+  await evaluate('document.querySelector(\'.taste-row.open [data-key^="more:"]\').click()');
+  await until(() => evaluate('document.querySelector("[data-input]").value.includes(\'Artist: "Mara Vale"\') && document.querySelector("[data-toggle-sidebar]").getAttribute("aria-pressed") === "false"'), "the selected recording in the conversation");
+  const repeatPreview = await previewDroppedArchive(archive);
+  assert.match(repeatPreview, /Already imported\. No changes expected\./u);
+  assert.match(repeatPreview, /Change in play count 0 · New records 0 · Duplicates 52/u);
+  await evaluate(`Array.from(document.querySelectorAll('.sheet:not([hidden]) .facts li'))
+    .find(row => row.innerText.startsWith("Change in play count")).scrollIntoView({ block: "nearest", behavior: "instant" })`);
+  const { data: impact } = await cdp("Page.captureScreenshot", { format: "png" });
+  await writeFile(path.join(out, `${process.platform}-import-impact.png`), Buffer.from(impact, "base64"));
+  await evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="import:back"]').click()`);
+  await until(() => evaluate(`Boolean(document.querySelector('.sheet:not([hidden]) [data-key="import:file"]'))`), "Cancel to return to file selection");
+  await evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="close"]').click()`);
+  await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]"))'), "the import sheet to close");
   await evaluate('document.querySelector("[data-settings-button]").click()');
-  await until(() => evaluate('Boolean(document.querySelector(".sheet:not([hidden]) .sheet-card:not(.asking)"))'), "Settings to open");
+  await until(() => evaluate(`Boolean(document.querySelector('.sheet:not([hidden]) [aria-label="Settings"] [data-key="nav:general"]'))`), "Settings to reopen");
+  await evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="nav:general"]').click()`);
+  await until(() => evaluate(`Boolean(document.querySelector('.sheet:not([hidden]) [data-section="general"]'))`), "General settings to open");
   assert.equal(await evaluate('Boolean(document.querySelector("[data-input]") && document.querySelector("[data-record]").width > 0)'), true);
   const { data: settings } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-settings.png`), Buffer.from(settings, "base64"));
@@ -135,7 +181,7 @@ try {
   await cdp(process.platform === "darwin" ? "Browser.close" : "Page.close").catch(() => {});
   const result = await Promise.race([exit, delay(12_000).then(() => { throw new Error("The app did not quit cleanly"); })]);
   assert.equal(result.code, 0, `App quit failed: ${JSON.stringify(result)}\n${log}`);
-  await writeFile(path.join(out, `${process.platform}.json`), `${JSON.stringify({ platform: process.platform, arch: process.arch, firstRun: true, saved: true, imported: true, settings: true, cleanExit: true }, null, 2)}\n`);
+  await writeFile(path.join(out, `${process.platform}.json`), `${JSON.stringify({ platform: process.platform, arch: process.arch, firstRun: true, saved: true, imported: true, importImpact: true, repeatCancelled: true, settings: true, cleanExit: true }, null, 2)}\n`);
   console.log(`Packaged desktop smoke passed on ${process.platform}/${process.arch}. Screenshots: ${path.relative(here, out)}`);
 } catch (error) {
   // A provider-independent import error is often visible in the sheet rather than stderr.

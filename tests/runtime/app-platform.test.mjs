@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { accelerators, keyLabel, needsLoginShell, windowChrome } from "../../app/platform.mjs";
 
@@ -13,6 +14,12 @@ test("Windows and Linux keep native controls and do not launch a POSIX login she
   assert.equal(windowChrome("darwin").titleBarStyle, "hiddenInset");
   assert.equal(needsLoginShell("darwin", true), true);
   assert.equal(needsLoginShell("darwin", false), false);
+});
+
+test("Settings lists every key the menu has", async () => {
+  const source = await readFile(new URL("../../app/renderer/settings.mjs", import.meta.url), "utf8");
+  const list = source.match(/const SHORTCUTS = ([\s\S]*?\]\]);/u)[1];
+  for (const name of Object.keys(accelerators("darwin"))) assert(list.includes(`shortcuts.${name},`), `Settings leaves out ${name}`);
 });
 
 test("menu keys type nothing and avoid AltGr and GNOME's workspace keys", () => {

@@ -1,7 +1,7 @@
-import { createAvoidGate } from "../core/listener-avoids.mjs";
+import { createAvoidGate, historyAvoidArtists } from "../core/listener-avoids.mjs";
 import { uuidV5 } from "../core/uuid-v5.mjs";
 import { musicProviderLabel } from "./music-providers.mjs";
-import { recordedMeasures } from "./recorded-measures.mjs";
+import { rankingTimeCoverage, recordedMeasures } from "./recorded-measures.mjs";
 
 export const LISTENING_PROFILE_SCHEMA_VERSION = "listening-profile/1";
 export const LISTENING_PROFILE_EVIDENCE_NAMESPACE =
@@ -66,8 +66,16 @@ function isPlainObject(value) {
   return prototype === Object.prototype || prototype === null;
 }
 
+// Plays repeat a much smaller set of names and tracks, so each is worked out once in a
+// projection. Emptied after it, since a long-lived room reads many histories.
+const folded = new Map();
+const describedTracks = new Map();
+const calendarMonths = new Map();
+
 function normalizedText(value) {
-  return value.normalize("NFKC").toLocaleLowerCase("und");
+  let text = folded.get(value);
+  if (text === undefined) folded.set(value, text = value.normalize("NFKC").toLocaleLowerCase("und"));
+  return text;
 }
 
 function lexicalCompare(left, right) {
@@ -145,6 +153,12 @@ function fullyTimed(aggregate) {
   return recordedMeasures(aggregate).time === "all";
 }
 
+function compareAttention(left, right, byTime) {
+  return byTime
+    ? right.playedMs - left.playedMs || right.engagedPlayCount - left.engagedPlayCount
+    : right.playCount - left.playCount;
+}
+
 // A row states minutes only when every play recorded its length, because a
 // partial total undercounts and can't compare rows. It states skips, and plays
 // not skipped, only when some play recorded whether it was skipped.
@@ -156,11 +170,14 @@ function recordedSkips(aggregate, key = "explicit_skips") {
   return recordedMeasures(aggregate).skips === "none" ? {} : { [key]: aggregate.skippedCount };
 }
 
-// Summary rows use this. Listen-again and back-to-back picks always state
-// engaged_play_count: their play floors count a play without skip data as
-// engaged, and the agent's candidate checks read it.
-function recordedEngagedPlays(aggregate, key = "engaged_play_count") {
-  return recordedMeasures(aggregate).skips === "none" ? {} : { [key]: aggregate.engagedPlayCount };
+// Older summary readers interpret engaged plays and explicit skips as counts for
+// every play. A partial observation gets a separate count with its own denominator.
+function summarySkipCounts(aggregate, { includeSkipped = false } = {}) {
+  const { skips } = recordedMeasures(aggregate);
+  if (skips === "none") return {};
+  if (skips === "some") return { plays_with_skip_data: aggregate.skipKnownCount,
+    recorded_skips: aggregate.playCount - aggregate.engagedPlayCount };
+  return { engaged_play_count: aggregate.engagedPlayCount, ...(includeSkipped ? { explicit_skips: aggregate.skippedCount } : {}) };
 }
 
 function aggregateEvidenceId(subjectId, kind, key) {
@@ -198,7 +215,17 @@ function confidenceForCount(count, floor = 0.55, ceiling = 0.95) {
   return Math.min(ceiling, floor + Math.log10(Math.max(1, count)) * 0.16);
 }
 
-function trackFields(track) {
+function trackFields({ track, event, fields: known }) {
+  if (known) return known;
+  const source = event?.provenance?.external_ref?.system;
+  const described = describedTracks.get(track);
+  if (described && described.source === source) return described.fields;
+  const fields = describeTrack(track, source);
+  describedTracks.set(track, { source, fields });
+  return fields;
+}
+
+function describeTrack(track, source) {
   const title =
     typeof track?.title === "string" && track.title.trim()
       ? track.title.trim()
@@ -220,11 +247,39 @@ function trackFields(track) {
     title,
     artist,
     // Every credited artist, so an Avoid on a featured artist also keeps the track out.
-    artists: (Array.isArray(track?.artist_credits) ? track.artist_credits : [])
-      .map((credit) => (typeof credit?.name === "string" ? credit.name.trim() : ""))
-      .filter(Boolean),
+    artists: historyAvoidArtists(track, source),
     artistKnown: Boolean(track?.artist_credits?.[0]?.name?.trim()),
     release,
+    artistKey: normalizedText(artist),
+    releaseKey: release === null ? null : `${normalizedText(artist)}\0${normalizedText(release)}`,
+  };
+}
+
+const readExtensions = [
+  "spotify.incognito_mode", "spotify.skipped", "apple_music.skipped", "spotify.reason_start",
+  "spotify.reason_end", "spotify.shuffle", "spotify.offline",
+];
+
+/**
+ * The part of a stored play that a projection, or its match to a Moondog suggestion, reads. The
+ * store keeps these for a whole history, so the few values plays share are held once in `shared`.
+ */
+export function projectedPlay(event, shared) {
+  const once = (value) => {
+    const key = JSON.stringify(value);
+    if (!shared.has(key)) shared.set(key, value);
+    return shared.get(key);
+  };
+  const { source_kind, captured_at, external_ref } = event.provenance ?? {};
+  return {
+    listening_event_id: event.listening_event_id,
+    event_type: once(event.event_type),
+    occurred_at: event.occurred_at,
+    played_ms: event.played_ms,
+    extensions: once(Object.fromEntries(readExtensions
+      .filter((key) => event.extensions?.[key] !== undefined).map((key) => [key, event.extensions[key]]))),
+    provenance: once({ source_kind, captured_at,
+      external_ref: { system: external_ref?.system, entity_type: external_ref?.entity_type } }),
   };
 }
 
@@ -233,12 +288,10 @@ function aggregateHistoryArc(rows) {
   const firstObservedYearByTrack = new Map();
 
   for (const row of rows) {
-    const occurredAt = row.event?.occurred_at;
-    const yearText = typeof occurredAt === "string" ? occurredAt.slice(0, 4) : "";
-    if (!/^\d{4}$/u.test(yearText)) continue;
+    const { year } = row;
+    if (!Number.isInteger(year)) continue;
 
-    const year = Number(yearText);
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const currentFirstYear = firstObservedYearByTrack.get(metadata.trackRefId);
     if (currentFirstYear === undefined || year < currentFirstYear) {
       firstObservedYearByTrack.set(metadata.trackRefId, year);
@@ -256,8 +309,9 @@ function aggregateHistoryArc(rows) {
     if (row.timed) aggregate.timedPlayCount += 1;
     aggregate.trackRefs.add(metadata.trackRefId);
 
-    const artistKey = normalizedText(metadata.artist);
+    const { artistKey } = metadata;
     const artist = aggregate.artists.get(artistKey) ?? {
+      key: artistKey,
       name: metadata.artist,
       playCount: 0,
       playedMs: 0,
@@ -270,14 +324,18 @@ function aggregateHistoryArc(rows) {
     years.set(year, aggregate);
   }
 
-  return [...years.entries()]
+  const rankedYears = [];
+  const historyArc = [...years.entries()]
     .sort(([left], [right]) => left - right)
     .map(([year, aggregate]) => {
-      const topArtist = [...aggregate.artists.values()].sort((left, right) => {
-        if (right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
+      const byTime = rankingTimeCoverage(aggregate.playCount, aggregate.timedPlayCount) === "all";
+      const artists = [...aggregate.artists.values()].sort((left, right) => {
+        if (byTime && right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
         if (right.playCount !== left.playCount) return right.playCount - left.playCount;
         return lexicalCompare(left.name, right.name);
-      })[0];
+      }).slice(0, continuityArtistLimit);
+      const topArtist = artists[0];
+      if (topArtist) rankedYears.push({ year, artists });
       const firstObservedTracks = [...aggregate.trackRefs].filter(
         (trackRefId) => firstObservedYearByTrack.get(trackRefId) === year,
       ).length;
@@ -293,12 +351,14 @@ function aggregateHistoryArc(rows) {
               top_artist: {
                 name: topArtist.name,
                 play_count: topArtist.playCount,
-                ...recordedMinutes(topArtist),
+                ...(byTime ? recordedMinutes(topArtist) : {}),
               },
+              ...(!byTime ? { top_artist_ranked_by: "plays" } : {}),
             }
           : {}),
       };
     });
+  return { historyArc, rankedYears };
 }
 
 // Years with plays, oldest first. Years before the most recent twelve roll
@@ -418,6 +478,17 @@ function monthKey(index) {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
 }
 
+// A play's year, and its month as an index, from the start of its timestamp.
+function calendarMonth(key) {
+  let calendar = calendarMonths.get(key);
+  if (!calendar) {
+    const yearText = key.slice(0, 4);
+    calendar = { year: /^\d{4}$/u.test(yearText) ? Number(yearText) : null, month: monthIndex(key) };
+    calendarMonths.set(key, calendar);
+  }
+  return calendar;
+}
+
 function seasonIndexForMonth(index) {
   return Math.floor(index / 3);
 }
@@ -455,12 +526,10 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
   const aggregates = new Map();
 
   for (const row of eventAnalysis.eligible) {
-    const observedMonthIndex = monthIndex(
-      row.event?.occurred_at?.slice(0, 7) ?? "",
-    );
+    const observedMonthIndex = row.month;
     if (observedMonthIndex === null) continue;
     const observedSeasonIndex = seasonIndexForMonth(observedMonthIndex);
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const trackKey =
       typeof metadata.trackRefId === "string" && metadata.trackRefId
         ? metadata.trackRefId
@@ -494,7 +563,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
     aggregate.activeMonths.add(observedMonthIndex);
     aggregate.trackRefs.add(trackKey);
 
-    const artistKey = normalizedText(metadata.artist);
+    const { artistKey } = metadata;
     const artist = aggregate.artists.get(artistKey) ?? {
       name: metadata.artist,
       playCount: 0,
@@ -553,37 +622,13 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
     const firstObservedTracks = [...trackRefs].filter(
       (trackRef) => firstObservedSeasonByTrack.get(trackRef) === index,
     ).length;
+    const byTime = aggregate && rankingTimeCoverage(aggregate.playCount, aggregate.timedPlayCount) === "all";
     const leadingArtist = [...(aggregate?.artists.values() ?? [])].sort(
-      (left, right) => {
-        if (right.playedMs !== left.playedMs) {
-          return right.playedMs - left.playedMs;
-        }
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        if (right.playCount !== left.playCount) {
-          return right.playCount - left.playCount;
-        }
-        return lexicalCompare(left.name, right.name);
-      },
+      (left, right) => compareAttention(left, right, byTime) || right.playCount - left.playCount || lexicalCompare(left.name, right.name),
     )[0];
     const signatureTrack = [...(aggregate?.tracks.values() ?? [])].sort(
-      (left, right) => {
-        if (right.playedMs !== left.playedMs) {
-          return right.playedMs - left.playedMs;
-        }
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        if (right.playCount !== left.playCount) {
-          return right.playCount - left.playCount;
-        }
-        const titleOrder = lexicalCompare(left.title, right.title);
-        if (titleOrder !== 0) return titleOrder;
-        const artistOrder = lexicalCompare(left.artist, right.artist);
-        if (artistOrder !== 0) return artistOrder;
-        return lexicalCompare(left.trackKey, right.trackKey);
-      },
+      (left, right) => compareAttention(left, right, byTime) || right.playCount - left.playCount ||
+        lexicalCompare(left.title, right.title) || lexicalCompare(left.artist, right.artist) || lexicalCompare(left.trackKey, right.trackKey),
     )[0];
 
     seasons.push({
@@ -595,7 +640,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
       event_count: aggregate?.playCount ?? 0,
       // A season with no plays has a true zero for each measure the history records.
       ...(aggregate
-        ? { ...recordedEngagedPlays(aggregate), ...recordedMinutes(aggregate) }
+        ? { ...summarySkipCounts(aggregate), ...recordedMinutes(aggregate) }
         : {
             ...(eventAnalysis.recorded.skips === "none" ? {} : { engaged_play_count: 0 }),
             ...(eventAnalysis.recorded.time === "none" ? {} : { listening_minutes: 0 }),
@@ -608,7 +653,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
             leading_artist: {
               name: leadingArtist.name,
               event_count: leadingArtist.playCount,
-              ...recordedEngagedPlays(leadingArtist),
+              ...summarySkipCounts(leadingArtist),
               ...recordedMinutes(leadingArtist),
               distinct_tracks: leadingArtist.trackRefs.size,
             },
@@ -624,9 +669,8 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
                 ? { release: signatureTrack.release }
                 : {}),
               play_count: signatureTrack.playCount,
-              ...recordedEngagedPlays(signatureTrack),
+              ...summarySkipCounts(signatureTrack, { includeSkipped: true }),
               ...recordedMinutes(signatureTrack),
-              ...recordedSkips(signatureTrack),
             },
           }
         : {}),
@@ -692,12 +736,11 @@ function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
   );
   const aggregates = new Map();
   for (const row of eventAnalysis.eligible) {
-    const key = row.event?.occurred_at?.slice(0, 7) ?? "";
-    const index = monthIndex(key);
+    const index = row.month;
     if (index === null || index < representedFirstIndex || index > lastIndex) {
       continue;
     }
-    const aggregate = aggregates.get(key) ?? {
+    const aggregate = aggregates.get(index) ?? {
       eventCount: 0,
       engagedPlayCount: 0,
       playedMs: 0,
@@ -710,13 +753,13 @@ function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
     if (typeof trackRefId === "string" && trackRefId) {
       aggregate.trackRefs.add(trackRefId);
     }
-    aggregates.set(key, aggregate);
+    aggregates.set(index, aggregate);
   }
 
   const months = [];
   for (let index = representedFirstIndex; index <= lastIndex; index += 1) {
     const key = monthKey(index);
-    const aggregate = aggregates.get(key);
+    const aggregate = aggregates.get(index);
     months.push({
       month: key,
       event_count: aggregate?.eventCount ?? 0,
@@ -785,17 +828,23 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     }
     const skipped =
       event?.event_type === "play_skipped" ||
-      event?.extensions?.["spotify.skipped"] === true;
+      event?.extensions?.["spotify.skipped"] === true ||
+      event?.extensions?.["apple_music.skipped"] === true;
     eligible.push({
       event,
       track: row.track,
+      fields: trackFields(row),
+      // Read once here, since every view of the plays asks for them.
+      atMs: Date.parse(event.occurred_at),
+      ...calendarMonth(event.occurred_at.slice(0, 7)),
       playedMs,
       timed: hasPlayedDuration,
       skipped,
-      // Only Spotify's extended history says whether a play was skipped, and
-      // not for every play.
+      // Spotify's extended history says whether a play was skipped, not for every play, and
+      // the Music app plays Moondog kept say it for each.
       skipKnown:
-        skipped || typeof event?.extensions?.["spotify.skipped"] === "boolean",
+        skipped || typeof event?.extensions?.["spotify.skipped"] === "boolean" ||
+        typeof event?.extensions?.["apple_music.skipped"] === "boolean",
     });
   }
   const earliest = eligible.reduce(
@@ -820,7 +869,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
   const yearTotals = new Map();
   let recentTotal = 0;
   for (const row of eligible) {
-    const year = Number(row.event.occurred_at.slice(0, 4));
+    const { year } = row;
     if (Number.isInteger(year)) yearTotals.set(year, (yearTotals.get(year) ?? 0) + 1);
     if (row.event.occurred_at >= recentCutoff) recentTotal += 1;
   }
@@ -828,10 +877,12 @@ function aggregateEvents(subjectId, eventRows, explanations) {
   function aggregate(rows, windowKind) {
     const artists = new Map();
     const tracks = new Map();
+    let timed = 0;
     for (const row of rows) {
-      const metadata = trackFields(row.track);
+      if (row.timed) timed += 1;
+      const metadata = trackFields(row);
       const trackKey = metadata.trackRefId;
-      const artistKey = normalizedText(metadata.artist);
+      const { artistKey } = metadata;
       const occurredAt = row.event.occurred_at;
       const track = tracks.get(trackKey) ?? {
         ...metadata,
@@ -853,11 +904,11 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       if (row.skipped) track.skippedCount += 1;
       else {
         track.engagedPlayCount += 1;
-        track.engagedPlayedAt.push(occurredAt);
+        track.engagedPlayedAt.push({ value: occurredAt, milliseconds: row.atMs });
       }
       if (occurredAt < track.firstPlayedAt) track.firstPlayedAt = occurredAt;
       if (occurredAt > track.lastPlayedAt) track.lastPlayedAt = occurredAt;
-      const year = Number(occurredAt.slice(0, 4));
+      const { year } = row;
       if (Number.isInteger(year)) {
         const yearAggregate = track.years.get(year) ?? {
           playCount: 0,
@@ -895,7 +946,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       artist.playCount += 1;
       if (occurredAt >= recentCutoff) artist.recentPlayCount += 1;
       artist.activationSum +=
-        Math.max((latestMs - Date.parse(occurredAt)) / dayMs, 1) ** -0.5;
+        Math.max((latestMs - row.atMs) / dayMs, 1) ** -0.5;
       artist.playedMs += row.playedMs;
       if (row.timed) artist.timedPlayCount += 1;
       if (row.skipKnown) artist.skipKnownCount += 1;
@@ -916,14 +967,9 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       if (metadata.artistKnown) artists.set(artistKey, artist);
     }
 
+    const byTime = rankingTimeCoverage(rows.length, timed) === "all";
     const rankedArtists = [...artists.entries()]
-      .sort(([, left], [, right]) => {
-        if (right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        return lexicalCompare(left.name, right.name);
-      })
+      .sort(([, left], [, right]) => compareAttention(left, right, byTime) || lexicalCompare(left.name, right.name))
       .map(([key, item]) => {
         const evidenceId = aggregateEvidenceId(
           subjectId,
@@ -946,10 +992,9 @@ function aggregateEvents(subjectId, eventRows, explanations) {
         return {
           name: item.name,
           play_count: item.playCount,
-          ...recordedEngagedPlays(item),
+          ...summarySkipCounts(item, { includeSkipped: true }),
           ...recordedMinutes(item),
           distinct_tracks: item.trackRefs.size,
-          ...recordedSkips(item),
           ...(windowKind === "lifetime"
             ? {
                 first_played_at: item.firstPlayedAt,
@@ -964,14 +1009,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       });
 
     const rankedTracks = [...tracks.values()]
-      .sort((left, right) => {
-        if (right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
-        if (right.engagedPlayCount !== left.engagedPlayCount) {
-          return right.engagedPlayCount - left.engagedPlayCount;
-        }
-        const titleOrder = lexicalCompare(left.title, right.title);
-        return titleOrder || lexicalCompare(left.artist, right.artist);
-      })
+      .sort((left, right) => compareAttention(left, right, byTime) || lexicalCompare(left.title, right.title) || lexicalCompare(left.artist, right.artist))
       .map((item) => {
         const evidenceId = aggregateEvidenceId(
           subjectId,
@@ -998,14 +1036,13 @@ function aggregateEvents(subjectId, eventRows, explanations) {
           ...(item.release ? { release: item.release } : {}),
           identity_status: item.identityStatus,
           play_count: item.playCount,
-          ...recordedEngagedPlays(item),
+          ...summarySkipCounts(item, { includeSkipped: true }),
           ...recordedMinutes(item),
-          ...recordedSkips(item),
           last_played_at: item.lastPlayedAt,
           evidence_id: evidenceId,
         };
       });
-    return { artists, tracks, rankedArtists, rankedTracks };
+    return { artists, tracks, rankedArtists, rankedTracks, measurement: { plays: rows.length, timed } };
   }
 
   const lifetime = aggregate(eligible, "lifetime");
@@ -1015,28 +1052,15 @@ function aggregateEvents(subjectId, eventRows, explanations) {
       : [],
     "recent",
   );
-  const historyArc = aggregateHistoryArc(eligible);
-  const rowsWithStartReason = eligible
-    .map((row) => ({
-      row,
-      reason: row.event.extensions?.["spotify.reason_start"],
-    }))
-    .filter(({ reason }) => typeof reason === "string" && reason.trim());
-  const rowsWithEndReason = eligible
-    .map((row) => ({
-      row,
-      reason: row.event.extensions?.["spotify.reason_end"],
-    }))
-    .filter(({ reason }) => typeof reason === "string" && reason.trim());
-  const rowsWithSkipState = eligible.filter(
-    (row) => typeof row.event.extensions?.["spotify.skipped"] === "boolean",
-  );
-  const rowsWithShuffleState = eligible.filter(
-    (row) => typeof row.event.extensions?.["spotify.shuffle"] === "boolean",
-  );
-  const rowsWithOfflineState = eligible.filter(
-    (row) => typeof row.event.extensions?.["spotify.offline"] === "boolean",
-  );
+  const { historyArc, rankedYears } = aggregateHistoryArc(eligible);
+  // Spotify's details repeat across plays, so each set of them is read once, with its plays.
+  const details = new Map();
+  for (const { event: { extensions } } of eligible) details.set(extensions, (details.get(extensions) ?? 0) + 1);
+  const playsWith = (key, test) => [...details].reduce((sum, [extensions, plays]) => test(extensions?.[key]) ? sum + plays : sum, 0);
+  const isReason = (reason) => typeof reason === "string" && reason.trim() !== "";
+  const isTrackdone = (reason) => isReason(reason) && normalizedText(reason.trim()) === "trackdone";
+  const isStated = (value) => typeof value === "boolean";
+  const isTrue = (value) => value === true;
   const recorded = recordedMeasures({
     playCount: eligible.length,
     timedPlayCount: eligible.filter((row) => row.timed).length,
@@ -1046,29 +1070,21 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     reference_date: latest,
     recent_window_days: recentWindowDays,
     effective_events_profiled: eligible.length,
-    start_reason_events: rowsWithStartReason.length,
-    direct_selection_starts: rowsWithStartReason.filter(({ reason }) =>
-      directStartReasons.has(normalizedText(reason.trim())),
-    ).length,
-    trackdone_starts: rowsWithStartReason.filter(
-      ({ reason }) => normalizedText(reason.trim()) === "trackdone",
-    ).length,
-    end_reason_events: rowsWithEndReason.length,
-    trackdone_endings: rowsWithEndReason.filter(
-      ({ reason }) => normalizedText(reason.trim()) === "trackdone",
-    ).length,
-    skip_state_events: rowsWithSkipState.length,
+    profiled_events_with_played_duration: lifetime.measurement.timed,
+    start_reason_events: playsWith("spotify.reason_start", isReason),
+    direct_selection_starts: playsWith("spotify.reason_start",
+      (reason) => isReason(reason) && directStartReasons.has(normalizedText(reason.trim()))),
+    trackdone_starts: playsWith("spotify.reason_start", isTrackdone),
+    end_reason_events: playsWith("spotify.reason_end", isReason),
+    trackdone_endings: playsWith("spotify.reason_end", isTrackdone),
+    skip_state_events: playsWith("spotify.skipped", isStated),
     ...(recorded.skips === "none"
       ? {}
       : { explicit_skips: eligible.filter((row) => row.skipped).length }),
-    shuffle_state_events: rowsWithShuffleState.length,
-    shuffle_events: rowsWithShuffleState.filter(
-      (row) => row.event.extensions?.["spotify.shuffle"] === true,
-    ).length,
-    offline_state_events: rowsWithOfflineState.length,
-    offline_events: rowsWithOfflineState.filter(
-      (row) => row.event.extensions?.["spotify.offline"] === true,
-    ).length,
+    shuffle_state_events: playsWith("spotify.shuffle", isStated),
+    shuffle_events: playsWith("spotify.shuffle", isTrue),
+    offline_state_events: playsWith("spotify.offline", isStated),
+    offline_events: playsWith("spotify.offline", isTrue),
     incognito_events_excluded: incognitoEventsExcluded,
     ...(moondogStarted.length ? { moondog_started_events_excluded: moondogStarted.length } : {}),
   };
@@ -1085,6 +1101,7 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     lifetime,
     recent,
     historyArc,
+    rankedYears,
     context,
   };
 }
@@ -1161,44 +1178,7 @@ function artistRelationships(subjectId, eventAnalysis, explanations) {
 }
 
 function yearlyArtistTransitions(subjectId, eventAnalysis, explanations) {
-  const years = new Map();
-  for (const row of eventAnalysis.eligible) {
-    const year = Number(row.event?.occurred_at?.slice(0, 4));
-    if (!Number.isInteger(year)) continue;
-    const metadata = trackFields(row.track);
-    if (!metadata.artistKnown) continue;
-    const artistName = metadata.artist;
-    const artistKey = normalizedText(artistName);
-    const artists = years.get(year) ?? new Map();
-    const artist = artists.get(artistKey) ?? {
-      key: artistKey,
-      name: artistName,
-      playCount: 0,
-      playedMs: 0,
-    };
-    artist.playCount += 1;
-    artist.playedMs += row.playedMs;
-    artists.set(artistKey, artist);
-    years.set(year, artists);
-  }
-
-  const rankedYears = [...years.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([year, artists]) => ({
-      year,
-      artists: [...artists.values()]
-        .sort((left, right) => {
-          if (right.playedMs !== left.playedMs) {
-            return right.playedMs - left.playedMs;
-          }
-          if (right.playCount !== left.playCount) {
-            return right.playCount - left.playCount;
-          }
-          return lexicalCompare(left.name, right.name);
-        })
-        .slice(0, continuityArtistLimit),
-    }));
-
+  const { rankedYears } = eventAnalysis;
   return rankedYears.slice(1).map((current, index) => {
     const previous = rankedYears[index];
     const previousKeys = new Set(previous.artists.map((artist) => artist.key));
@@ -1250,11 +1230,10 @@ function yearlyArtistTransitions(subjectId, eventAnalysis, explanations) {
 function releaseDepth(subjectId, eventAnalysis, explanations) {
   const releases = new Map();
   for (const row of eventAnalysis.eligible) {
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     if (!metadata.release || typeof metadata.trackRefId !== "string") continue;
-    const key = `${normalizedText(metadata.artist)}\0${normalizedText(metadata.release)}`;
-    const occurredAt = row.event?.occurred_at;
-    const year = Number(occurredAt?.slice(0, 4));
+    const key = metadata.releaseKey;
+    const { year } = row;
     const release = releases.get(key) ?? {
       title: metadata.release,
       artist: metadata.artist,
@@ -1320,7 +1299,7 @@ function releaseDepth(subjectId, eventAnalysis, explanations) {
         artist_credit: release.artist,
         distinct_tracks: release.trackRefs.size,
         play_count: release.playCount,
-        ...recordedEngagedPlays(release),
+        ...summarySkipCounts(release),
         ...recordedMinutes(release),
         ...(Number.isInteger(firstYear) ? { first_year: firstYear } : {}),
         ...(Number.isInteger(lastYear) ? { last_year: lastYear } : {}),
@@ -1365,8 +1344,7 @@ function listeningSessionSummary(subjectId, eventAnalysis, explanations) {
   for (const row of rows) {
     const previous = current.at(-1);
     const gap = previous
-      ? Date.parse(row.event.occurred_at) -
-        Date.parse(previous.event.occurred_at)
+      ? row.atMs - previous.atMs
       : 0;
     if (previous && gap > sessionGapMinutes * 60_000) {
       sessions.push(current);
@@ -1454,22 +1432,20 @@ function backToBackTracks(
   const bursts = [];
   let current = [];
   for (const row of rows) {
-    const occurredAtMs = Date.parse(row.event?.occurred_at ?? "");
-    const metadata = trackFields(row.track);
+    const occurredAtMs = row.atMs;
+    const metadata = trackFields(row);
     const eligible =
       Number.isFinite(occurredAtMs) &&
       typeof metadata.trackRefId === "string" &&
       !row.skipped &&
       row.playedMs >= backToBackMinimumPlayedMs;
     const previous = current.at(-1);
-    const previousMs = previous
-      ? Date.parse(previous.event.occurred_at)
-      : Number.NaN;
+    const previousMs = previous ? previous.atMs : Number.NaN;
     const gapMs = occurredAtMs - previousMs;
     const continues =
       previous &&
       eligible &&
-      metadata.trackRefId === trackFields(previous.track).trackRefId &&
+      metadata.trackRefId === trackFields(previous).trackRefId &&
       gapMs >= 0 &&
       gapMs <= backToBackMaximumGapMinutes * 60_000;
     if (continues) {
@@ -1487,7 +1463,7 @@ function backToBackTracks(
 
   const byTrack = new Map();
   for (const burst of bursts) {
-    const metadata = trackFields(burst[0].track);
+    const metadata = trackFields(burst[0]);
     const burstListeningMs = burst.reduce(
       (sum, row) => sum + row.playedMs,
       0,
@@ -1685,6 +1661,56 @@ function persistedExplanation(record) {
   });
 }
 
+function playlistAddedAt(record) {
+  const { attributes, observed_at: observed, provenance } = record;
+  if (provenance.source_system !== "spotify_web_api" && provenance.source_system !== "spotify_account_data") return null;
+  if (attributes.playlist_added_at === observed) return observed;
+  // Older Spotify rows used the playlist modification or capture time when no item date was supplied.
+  return observed === provenance.captured_at || observed === attributes.playlist_modified_at ? null : observed;
+}
+
+function playlistAnchor(records) {
+  const byScope = new Map();
+  const namesWithoutIds = new Set();
+  const observedNamesWithIds = new Set();
+  let latest = records[0];
+  let addition;
+  for (const record of records) {
+    if (record.observed_at > latest.observed_at) latest = record;
+    const added = playlistAddedAt(record);
+    if (added && (!addition || added > addition.observed_at)) addition = record;
+    const { playlist_id, playlist_ref_id, playlist_name } = record.attributes;
+    const id = playlist_id || playlist_ref_id;
+    if (!id) { namesWithoutIds.add(playlist_name); continue; }
+    observedNamesWithIds.add(playlist_name);
+    // Spotify's Account Data export identifies playlists by position and name within that export.
+    // Live Spotify and playlist links retain service IDs. A repeated position within a playlist is one membership.
+    const scope = record.provenance.source_system === "spotify_account_data"
+      ? record.provenance.profile_import_id : record.provenance.source_system;
+    const playlists = byScope.get(scope) ?? new Map();
+    const previous = playlists.get(id);
+    if (!previous || record.provenance.captured_at > previous.provenance.captured_at) playlists.set(id, record);
+    byScope.set(scope, playlists);
+  }
+  const counts = new Map();
+  for (const playlists of byScope.values()) {
+    const named = new Map();
+    for (const { attributes: { playlist_name: name } } of playlists.values()) named.set(name, (named.get(name) ?? 0) + 1);
+    // Unrelated IDs from an export and a live read cannot prove additional playlists with the same name.
+    for (const [name, count] of named) counts.set(name, Math.max(counts.get(name) ?? 0, count));
+  }
+  for (const name of namesWithoutIds) if (!observedNamesWithIds.has(name)) counts.set(name, 1);
+  const { entity, provenance } = latest;
+  return {
+    track_ref_id: entity.track_ref_id, source_label: musicProviderLabel(provenance.source_system),
+    label: entity.label, artist_credit: entity.artist_credit, ...(entity.release ? { release: entity.release } : {}),
+    playlist_count: [...counts.values()].reduce((sum, count) => sum + count, 0),
+    playlist_names: [...counts.keys()].sort(lexicalCompare),
+    ...(addition ? { last_added_at: addition.observed_at } : {}),
+    evidence_id: (addition ?? latest).profile_evidence_id,
+  };
+}
+
 function evidenceGroups(records, eventAnalysis, explanations) {
   const byKind = new Map();
   for (const record of records) {
@@ -1697,23 +1723,14 @@ function evidenceGroups(records, eventAnalysis, explanations) {
   const trackMetrics = eventAnalysis.lifetime.tracks;
   const artistMetrics = eventAnalysis.lifetime.artists;
 
-  const playlistGroups = new Map();
+  const membershipsByTrack = new Map();
   for (const record of kind("playlist_track_added")) {
     const trackRefId = record.entity.track_ref_id;
-    const group = playlistGroups.get(trackRefId) ?? {
-      entity: record.entity,
-      evidenceId: record.profile_evidence_id,
-      playlists: new Set(),
-      lastAddedAt: record.observed_at,
-      sourceLabel: musicProviderLabel(record.provenance.source_system),
-    };
-    group.playlists.add(record.attributes.playlist_name);
-    if (record.observed_at > group.lastAddedAt) {
-      group.lastAddedAt = record.observed_at;
-      group.evidenceId = record.profile_evidence_id;
-    }
-    playlistGroups.set(trackRefId, group);
+    const memberships = membershipsByTrack.get(trackRefId) ?? [];
+    memberships.push(record);
+    membershipsByTrack.set(trackRefId, memberships);
   }
+  const anchors = new Map([...membershipsByTrack].map(([id, memberships]) => [id, playlistAnchor(memberships)]));
 
   const savedTracks = kind("library_track_saved")
     .map((record) => ({
@@ -1724,8 +1741,8 @@ function evidenceGroups(records, eventAnalysis, explanations) {
       const duration = (right.metric?.playedMs ?? 0) - (left.metric?.playedMs ?? 0);
       if (duration) return duration;
       const playlists =
-        (playlistGroups.get(right.record.entity.track_ref_id)?.playlists.size ?? 0) -
-        (playlistGroups.get(left.record.entity.track_ref_id)?.playlists.size ?? 0);
+        (anchors.get(right.record.entity.track_ref_id)?.playlist_count ?? 0) -
+        (anchors.get(left.record.entity.track_ref_id)?.playlist_count ?? 0);
       if (playlists) return playlists;
       return lexicalCompare(left.record.entity.label, right.record.entity.label);
     })
@@ -1739,28 +1756,10 @@ function evidenceGroups(records, eventAnalysis, explanations) {
       evidence_id: record.profile_evidence_id,
     }));
 
-  const playlistAnchors = [...playlistGroups.values()]
-    .sort((left, right) => {
-      if (right.playlists.size !== left.playlists.size) {
-        return right.playlists.size - left.playlists.size;
-      }
-      const duration =
-        (trackMetrics.get(right.entity.track_ref_id)?.playedMs ?? 0) -
-        (trackMetrics.get(left.entity.track_ref_id)?.playedMs ?? 0);
-      if (duration) return duration;
-      return lexicalCompare(left.entity.label, right.entity.label);
-    })
-    .map((group) => ({
-      track_ref_id: group.entity.track_ref_id,
-      source_label: group.sourceLabel,
-      label: group.entity.label,
-      artist_credit: group.entity.artist_credit,
-      ...(group.entity.release ? { release: group.entity.release } : {}),
-      playlist_count: group.playlists.size,
-      playlist_names: [...group.playlists].sort(lexicalCompare),
-      last_added_at: group.lastAddedAt,
-      evidence_id: group.evidenceId,
-    }));
+  const playlistAnchors = [...anchors.values()].sort((left, right) =>
+    right.playlist_count - left.playlist_count ||
+    (trackMetrics.get(right.track_ref_id)?.playedMs ?? 0) - (trackMetrics.get(left.track_ref_id)?.playedMs ?? 0) ||
+    lexicalCompare(left.label, right.label));
 
   const followedArtists = kind("library_artist_followed")
     .map((record) => ({
@@ -2182,7 +2181,7 @@ function rediscoveryTracks(
           evidenceId,
           dimension: "listening.rediscovery_candidate",
           value: `${track.title} - ${track.artist}`,
-          basis: `${plural(track.playCount, "play")}${unskippedNote(track)}${listeningTime(track)}, from ${day(track.firstPlayedAt)} to ${day(track.lastPlayedAt)}. Then nothing for ${plural(quietDays, "day")}, up to the latest play in your history. The strongest reason to bring it back is ${signalPhrase(signal.value)}.`,
+          basis: `${plural(track.playCount, "play")}${unskippedNote(track)}${listeningTime(track)}, from ${day(track.firstPlayedAt)} to ${day(track.lastPlayedAt)}. No further plays recorded for ${plural(quietDays, "day")}, through the last play in this history on ${day(eventAnalysis.latest)} (UTC). The strongest reason to bring it back is ${signalPhrase(signal.value)}.`,
           name: "listening-track-rediscovery",
           confidence:
             signal.rank === 4
@@ -2219,8 +2218,7 @@ function rediscoveryTracks(
 }
 
 function historicalReturnGaps(track) {
-  const timestamps = [...track.engagedPlayedAt]
-    .map((value) => ({ value, milliseconds: Date.parse(value) }))
+  const timestamps = track.engagedPlayedAt
     .filter(({ milliseconds }) => Number.isFinite(milliseconds))
     .sort((left, right) => left.milliseconds - right.milliseconds);
   const returns = [];
@@ -2356,13 +2354,10 @@ function evenlySpaced(values, maximum) {
   return selected;
 }
 
-function timeCapsuleTracks(
-  subjectId,
+function timeCapsuleRanking(
   eventAnalysis,
   evidence,
   direct,
-  explanations,
-  maximum,
 ) {
   const avoided = historyAvoidCheck(direct, evidence);
   const byYear = new Map();
@@ -2391,7 +2386,7 @@ function timeCapsuleTracks(
   const byTime = [...byYear.values()].every((values) =>
     values.every(({ track }) => fullyTimed(track)),
   );
-  const rankedYears = [...byYear.entries()]
+  return [...byYear.entries()]
     .sort(([left], [right]) => left - right)
     .map(([year, values]) => {
       values.sort((left, right) => {
@@ -2412,14 +2407,20 @@ function timeCapsuleTracks(
         const titleOrder = lexicalCompare(left.track.title, right.track.title);
         return titleOrder || lexicalCompare(left.track.artist, right.track.artist);
       });
+      // Each other year uses one artist, so no pick looks past this many different ones.
+      const artists = new Set();
+      const contenders = values.filter(({ track }) => artists.size < byYear.size && artists.add(track.artistKey));
       return {
         year,
-        values,
+        values: contenders,
         strength: byTime
           ? values[0].peak.played_ms
           : values[0].peak.engaged_play_count,
       };
     });
+}
+
+function timeCapsuleTracks(subjectId, rankedYears, explanations, maximum) {
   const selectedYears = evenlySpaced(rankedYears, maximum).sort(
     (left, right) => left.year - right.year,
   );
@@ -2474,7 +2475,7 @@ function timeCapsuleTracks(
 function moondogSuggestionTracks(rows, adoptedSuggestionIds) {
   const tracks = new Map();
   for (const row of rows) {
-    const metadata = trackFields(row.track);
+    const metadata = trackFields(row);
     const track = tracks.get(metadata.trackRefId) ?? {
       label: metadata.title, artist_credit: metadata.artist, play_count: 0,
       last_played_at: row.event.occurred_at, adopted: false,
@@ -2488,19 +2489,41 @@ function moondogSuggestionTracks(rows, adoptedSuggestionIds) {
     descendingTimestamp(left.last_played_at, right.last_played_at) || lexicalCompare(left.label, right.label));
 }
 
-export function projectListeningProfile({
+export function projectListeningProfile({ maxItems = 10, ...input } = {}) {
+  const profile = analyzeListeningProfile(input);
+  const { summary, capsuleExplanations } = profile.view(maxItems);
+  return {
+    summary,
+    explanations: new Map([...profile.explanations, ...capsuleExplanations]),
+    rankingWindows: profile.rankingWindows,
+    catalog: profile.catalog,
+    lyricExclusions: profile.lyricExclusions,
+  };
+}
+
+/**
+ * Everything about a history that does not depend on how many items a list shows. `view` cuts
+ * a summary of one size from it, so one pass through the plays serves every size.
+ */
+export function analyzeListeningProfile(input) {
+  try {
+    return analyzeProfile(input);
+  } finally {
+    folded.clear();
+    describedTracks.clear();
+    calendarMonths.clear();
+  }
+}
+
+function analyzeProfile({
   subjectId,
   eventRows = [],
   profileEvidence = [],
   tasteEvents = [],
-  maxItems = 10,
   adoptedSuggestionIds = new Set(),
-} = {}) {
+}) {
   if (typeof subjectId !== "string" || !subjectId.trim()) {
     throw new TypeError("Listening profile subject ID is required");
-  }
-  if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 50) {
-    throw new TypeError("Listening profile maxItems is invalid");
   }
   if (
     !Array.isArray(eventRows) ||
@@ -2547,13 +2570,10 @@ export function projectListeningProfile({
     direct,
     explanations,
   );
-  const timeCapsule = timeCapsuleTracks(
-    normalizedSubjectId,
+  const timeCapsuleYears = timeCapsuleRanking(
     events,
     evidence,
     direct,
-    explanations,
-    maxItems,
   );
   const relationships = artistRelationships(
     normalizedSubjectId,
@@ -2640,6 +2660,7 @@ export function projectListeningProfile({
           if (system.startsWith("listenbrainz")) return "listenbrainz";
           if (system === "youtube_music") return "youtube_music";
           if (system === "lastfm") return "lastfm";
+          if (system === "apple_music") return "apple_music";
           return "other";
         })
         .filter(Boolean),
@@ -2656,24 +2677,34 @@ export function projectListeningProfile({
   const lengthNote = events.recorded.time === "all"
     ? ""
     : " if every play has a recorded length";
-  return {
+  // A summary is cut after this pass, so keep its totals and rankings and let the plays go.
+  const { eligible, moondogStarted, lifetime, recent, ...totals } = events;
+  const listening = {
+    ...totals,
+    lifetime: { rankedArtists: lifetime.rankedArtists, rankedTracks: lifetime.rankedTracks },
+    recent: { rankedArtists: recent.rankedArtists, rankedTracks: recent.rankedTracks },
+  };
+  const effectivePlays = eventRows.length;
+  const profiledPlays = eligible.length;
+  const moondogPlays = moondogStarted.length;
+  const summaryView = (maxItems, timeCapsule) => ({
     summary: {
       schema_version: LISTENING_PROFILE_SCHEMA_VERSION,
       coverage: {
-        effective_listening_events: eventRows.length,
-        profiled_listening_events: events.eligible.length,
-        events_with_played_duration: events.eventsWithPlayedDuration,
+        effective_listening_events: effectivePlays,
+        profiled_listening_events: profiledPlays,
+        events_with_played_duration: listening.eventsWithPlayedDuration,
         distinct_tracks: distinctTracks,
         resolved_tracks: resolvedTracks,
         cross_format_track_links: crossFormatTrackLinks,
         cross_format_linked_events: crossFormatLinkedRows.length,
         cross_format_ambiguous_tracks: crossFormatAmbiguousTracks,
         cross_format_ambiguous_events: crossFormatAmbiguousRows.length,
-        ...(events.recorded.time === "none"
+        ...(listening.recorded.time === "none"
           ? {}
-          : { listening_hours: hours(events.profiledPlayedMs) }),
-        earliest_played_at: events.earliest,
-        latest_played_at: events.latest,
+          : { listening_hours: hours(listening.profiledPlayedMs) }),
+        earliest_played_at: listening.earliest,
+        latest_played_at: listening.latest,
         profile_evidence_records: deduplicatedEvidence.length,
         collection_tracks: new Set(deduplicatedEvidence.filter((record) => ["library_track_saved", "playlist_track_added"].includes(record.evidence_kind)).map((record) => record.entity.track_ref_id)).size,
         collection_sources: [...new Set(deduplicatedEvidence.map((record) => record.provenance.source_system))].sort().map((system) => {
@@ -2698,20 +2729,20 @@ export function projectListeningProfile({
         evidence_by_kind: kindCounts,
       },
       listening_behavior: {
-        enduring_artists: slice(events.lifetime.rankedArtists, maxItems),
-        recent_artists: slice(events.recent.rankedArtists, maxItems),
-        repeat_tracks: slice(events.lifetime.rankedTracks, maxItems),
-        recent_tracks: slice(events.recent.rankedTracks, maxItems),
+        enduring_artists: slice(listening.lifetime.rankedArtists, maxItems),
+        recent_artists: slice(listening.recent.rankedArtists, maxItems),
+        repeat_tracks: slice(listening.lifetime.rankedTracks, maxItems),
+        recent_tracks: slice(listening.recent.rankedTracks, maxItems),
         rediscovery_tracks: slice(rediscovery, maxItems),
         historical_return_tracks: slice(historicalReturns, maxItems),
         time_capsule_tracks: timeCapsule,
-        history_arc: events.historyArc,
+        history_arc: listening.historyArc,
         monthly_activity: monthlyActivity,
         listening_seasons: listeningSeasons,
         movement: Object.fromEntries(
           ["fading", "returning", "rising"].map((label) => [
             label,
-            events.lifetime.rankedArtists
+            listening.lifetime.rankedArtists
               .filter((artist) => artist.trajectory === label)
               .slice(0, Math.min(maxItems, movementViewLimit)),
           ]),
@@ -2722,7 +2753,7 @@ export function projectListeningProfile({
         session_summary: sessions,
         back_to_back_tracks: slice(backToBack, maxItems),
         context: {
-          ...events.context,
+          ...listening.context,
           rediscovery_quiet_days: recentWindowDays,
           rediscovery_minimum_plays: rediscoveryMinimumPlays,
           rediscovery_minimum_engaged_plays: rediscoveryMinimumEngagedPlays,
@@ -2791,8 +2822,8 @@ export function projectListeningProfile({
         kind: "private_effective_listening_evidence",
         providers: listeningProviders,
         listening_range: {
-          earliest: events.earliest,
-          latest: events.latest,
+          earliest: listening.earliest,
+          latest: listening.latest,
         },
         profile_captured_at: latestProfileCapture,
       },
@@ -2825,7 +2856,7 @@ export function projectListeningProfile({
             ]
           : []),
         "A song counts as new the first time it shows up in your history, which is not always when you found it.",
-        `Songs worth another listen need at least 3 plays, 2 of them not skipped, 10 minutes in all${lengthNote}, and nothing in the last 90 days. They are nudges to listen again, not claims that you love them.`,
+        `Songs worth another listen need at least 3 plays, 2 of them not skipped, 10 minutes in all${lengthNote}, and no recorded play for at least ${recentWindowDays} days by the end of this history${listening.latest ? ` on ${day(listening.latest)} (UTC)` : ""}. They are nudges to listen again, not claims that you love them.`,
         `Songs that came back need at least 3 plays, none skipped, 10 minutes in all${lengthNote}, and one gap of at least 180 days. That is a pattern, not proof you missed them or left them on purpose.`,
         "The Time Machine needs at least two years with enough listening and picks at most one song per year. A pick does not mean the song defined that year, or that you still love it.",
         "An artist counts as staying with you after at least two years in your history, including the latest. How much your top artists change year to year says nothing about whether your taste really changed.",
@@ -2845,7 +2876,7 @@ export function projectListeningProfile({
               "Taste Profile, Wrapped, and Sound Capsule are Spotify's reading of you, not something you said.",
             ]
           : []),
-        ...(events.moondogStarted.length > 0
+        ...(moondogPlays > 0
           ? [
               "Songs Moondog queued or played for you are left out of the rankings. Playing one again later on your own counts as yours.",
             ]
@@ -2853,7 +2884,19 @@ export function projectListeningProfile({
         "What you tell Moondog counts for more than what the data suggests, you can undo it any time, and it never rewrites your history.",
       ],
     },
+  });
+  return {
+    view(maxItems) {
+      if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 50) {
+        throw new TypeError("Listening profile maxItems is invalid");
+      }
+      const capsuleExplanations = new Map();
+      const timeCapsule = timeCapsuleTracks(normalizedSubjectId, timeCapsuleYears, capsuleExplanations, maxItems);
+      return { ...summaryView(maxItems, timeCapsule), capsuleExplanations };
+    },
     explanations,
+    // The builder ranks only the listener's eligible plays in each window.
+    rankingWindows: { lifetime: events.lifetime.measurement, recent: events.recent.measurement },
     // Host-only complete evidence catalogs. Bound pages after selecting a section.
     catalog: {
       history_artists: events.lifetime.rankedArtists,

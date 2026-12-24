@@ -126,12 +126,12 @@ struct NowPlayingView: View {
               .foregroundStyle(Color.text2)
           }
           Spacer(minLength: 12)
-          // What plays, kept in Saved on the Mac, as the desktop's save button does.
+          // The song shown, kept in Saved on the Mac, as the desktop's save button does.
           PlayerButton(symbol: saved == state.current ? "bookmark.fill" : "bookmark", label: "Save to the library", size: 20) {
             room.savePlaying()
             saved = state.current
           }
-          .disabled(!room.online || state.current == nil)
+          .disabled(!room.online || state.current?.keepRef == nil)
           .glassEffect(.regular.interactive(), in: .circle)
         }
 

@@ -6,6 +6,10 @@
 //   MOONDOG_HARNESS_STATES=empty,reply npm run harness
 //   MOONDOG_HARNESS_THEMES=dark MOONDOG_HARNESS_SIZE=900x700 npm run harness
 //   MOONDOG_HARNESS_LOCALE=zh npm run harness       the window's words in another language
+//   MOONDOG_HARNESS_SCALE=1 npm run harness         the device scale: 1, 1.25, 1.5 or 2 (the screen's own without it)
+//   MOONDOG_HARNESS_THEME=nord npm run harness      one of the window's themes, once, in that theme's own scheme
+//   MOONDOG_HARNESS_COVER=strong npm run harness    album colour strength: off, soft, normal or strong
+//                                                    a file is named state-theme.png, or state-theme-cover.png
 //   MOONDOG_HARNESS_SHOW=1 npm run harness           a visible window to try by hand, in the first of
 //                                                    MOONDOG_HARNESS_STATES when it names one
 //   MOONDOG_HARNESS_EVAL=check.js npm run harness    runs a script in the page after each state, before the
@@ -17,12 +21,19 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowChrome } from "./platform.mjs";
+import { THEMES, themeLook } from "./themes.mjs";
 import { drawCover } from "../src/integrations/stable-audio/cover.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = process.env.MOONDOG_HARNESS_OUT || path.join(here, "release", "harness");
 const [width, height] = (process.env.MOONDOG_HARNESS_SIZE || "1240x800").split("x").map(Number);
-const themes = (process.env.MOONDOG_HARNESS_THEMES || "light,dark").split(",").filter(Boolean);
+// A theme the listener can choose is drawn once, in its own scheme; without one the window's own light and dark are.
+const worn = THEMES.some((theme) => theme.id === process.env.MOONDOG_HARNESS_THEME && theme.id !== "system") ? process.env.MOONDOG_HARNESS_THEME : null;
+const cover = process.env.MOONDOG_HARNESS_COVER || null;
+const themes = worn ? [themeLook({ theme: worn }).scheme] : (process.env.MOONDOG_HARNESS_THEMES || "light,dark").split(",").filter(Boolean);
+// The device scale is set through the page's debugger, because a Mac's screen decides it otherwise.
+const scale = [1, 1.25, 1.5, 2].includes(Number(process.env.MOONDOG_HARNESS_SCALE)) ? Number(process.env.MOONDOG_HARNESS_SCALE) : null;
+if (process.env.MOONDOG_HARNESS_SCALE && !scale) process.stderr.write("[harness] MOONDOG_HARNESS_SCALE is 1, 1.25, 1.5 or 2\n");
 const locale = process.env.MOONDOG_HARNESS_LOCALE || "en";
 const settle = Number(process.env.MOONDOG_HARNESS_SETTLE || 900);
 const show = process.env.MOONDOG_HARNESS_SHOW === "1";
@@ -85,7 +96,14 @@ app.whenReady().then(async () => {
     if (event.level === "error" || event.level === "warning") process.stderr.write(`[page] ${event.message}\n`);
   });
   const load = () => window.loadFile(path.join(here, "dist", "index.html"), { query: { locale } });
+  // A theme chosen in Settings sets the scheme, as main.mjs does; System is the scheme this run draws.
+  let drawing = themes[0] ?? "light";
+  ipcMain.handle("harness-appearance", (_event, choice) => {
+    const { scheme } = themeLook(choice);
+    nativeTheme.themeSource = scheme === "system" ? drawing : scheme;
+  });
   if (show) {
+    if (worn) nativeTheme.themeSource = drawing;
     // A window to try by hand opens real menus, as main.mjs builds them, so a menu's choices can be tried too.
     const template = (items, choose) => items.map((item) => item.type === "separator" ? { type: "separator" } : item.type === "header" ? { type: "header", label: String(item.label ?? "") } : {
       label: String(item.label ?? ""), enabled: item.enabled !== false,
@@ -108,16 +126,25 @@ app.whenReady().then(async () => {
 
   await mkdir(out, { recursive: true });
   await load();
+  // The debugger answers only once a page is there.
+  if (scale || check) window.webContents.debugger.attach();
+  // A hidden window has no focus of its own; a check needs the page to act and draw as the one being typed in.
+  if (check) await window.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const scaled = () => (scale ? window.webContents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: scale, mobile: false }) : null);
+  await scaled();
   // A state can carry its own size, as narrow does.
   const states = process.env.MOONDOG_HARNESS_STATES?.split(",").filter(Boolean)
     ?? (await window.webContents.executeJavaScript("window.__harness.states")).map((name) => (name === "narrow" ? "narrow@760x600" : name));
   for (const theme of themes) {
-    nativeTheme.themeSource = theme;
+    drawing = theme;
     for (const entry of states) {
+      // A state that chose a theme of its own must not leave its scheme to the next one.
+      nativeTheme.themeSource = theme;
       // A state name may end in @WIDTHxHEIGHT to draw it at another size.
       const [name, size] = entry.split("@");
       const [w, h] = size ? size.split("x").map(Number) : [width, height];
       window.setContentSize(w, h);
+      await scaled();
       // Every capture starts from a fresh page at its own size: the page decides which panels fit when it loads.
       await load();
       await wait(350);
@@ -128,18 +155,24 @@ app.whenReady().then(async () => {
       if (actions?.hover) {
         // The page draws a state on its next frame; the pointer aims once it has, or later when the state says so.
         await wait(actions.hoverAfter ?? 250);
+        // The pointer aims at the middle, or at the share of the width and height the state names.
+        const [across, down] = actions.at ?? [0.5, 0.5];
         const point = await window.webContents.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(actions.hover)})?.getBoundingClientRect();
-          return r ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null; })()`);
+          return r ? { x: Math.round(r.x + r.width * ${Number(across)}), y: Math.round(r.y + r.height * ${Number(down)}) } : null; })()`);
         if (point) window.webContents.sendInputEvent({ type: "mouseMove", ...point });
       }
+      // A state that takes longer to come to rest says how much longer.
+      if (actions?.wait) await wait(actions.wait);
       if (check) {
         const result = await window.webContents.executeJavaScript(`(async () => { ${check}\n })()`).catch((error) => { failed = true; return { error: String(error) }; });
-        process.stdout.write(`[check] ${entry} ${theme} ${JSON.stringify(result)}\n`);
+        process.stdout.write(`[check] ${entry} ${worn ?? theme} ${JSON.stringify(result)}\n`);
       }
       await wait(settle);
-      const image = await window.webContents.capturePage();
-      const file = path.join(out, `${entry.replace(/[@x]/gu, (c) => (c === "@" ? "-" : "x"))}-${theme}.png`);
-      await writeFile(file, image.toPNG());
+      // At a set scale the picture comes from the debugger too, in that scale's own pixels.
+      const png = scale ? Buffer.from((await window.webContents.debugger.sendCommand("Page.captureScreenshot", { format: "png" })).data, "base64")
+        : (await window.webContents.capturePage()).toPNG();
+      const file = path.join(out, `${entry.replace(/[@x]/gu, (c) => (c === "@" ? "-" : "x"))}-${worn ?? theme}${cover ? `-${cover}` : ""}.png`);
+      await writeFile(file, png);
       process.stdout.write(`${path.relative(here, file)}\n`);
     }
   }

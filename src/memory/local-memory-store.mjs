@@ -2,8 +2,21 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { restoreListeningMoment } from "../core/listening-moment.mjs";
 
 export const MOONDOG_MEMORY_SCHEMA_VERSION = 3;
+export const LISTENING_MOMENT_TTL_MS = 3 * 60 * 60 * 1_000;
+
+export function unfinishedConversationReply(partial) {
+  const notice = "This turn did not finish. External actions may have occurred. Check their state before repeating them.";
+  return [partial, notice].filter(Boolean).join("\n\n");
+}
+
+function writerIsAlive(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code !== "ESRCH"; }
+}
+
 export function resolveMoondogMemoryPath(environment = process.env) {
   const configuredState = environment.MOONDOG_STATE_HOME?.trim();
   if (configuredState) {
@@ -58,6 +71,7 @@ const reflectionTriggers = new Set([
 const reflectionActions = new Set([
   "candidate_memory",
   "candidate_music_profile",
+  "candidate_skill",
   "ignore",
 ]);
 
@@ -115,7 +129,39 @@ const schema = `
     queued_json TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS conversation_library_refs (
+    entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
+    ref TEXT NOT NULL
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS conversation_draft_tracks (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_branches(session_id) ON DELETE CASCADE,
+    subject_id TEXT NOT NULL CHECK(length(subject_id) = 36),
+    title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 512),
+    artist TEXT NOT NULL CHECK(length(artist) BETWEEN 1 AND 512)
+  ) STRICT;
+  -- Older clients can still edit, send or rewind a draft. Such a write clears its optional selection.
+  CREATE TRIGGER IF NOT EXISTS clear_conversation_draft_track AFTER UPDATE OF draft ON conversation_branches
+    BEGIN DELETE FROM conversation_draft_tracks WHERE session_id = NEW.session_id; END;
+
+  CREATE TABLE IF NOT EXISTS conversation_draft_library (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_branches(session_id) ON DELETE CASCADE,
+    ref TEXT NOT NULL CHECK(length(ref) BETWEEN 1 AND 2048),
+    label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 1024)
+  ) STRICT;
+  -- An older client can replace the queue while writing the same draft back. Keep its Library selection.
+  CREATE TRIGGER IF NOT EXISTS clear_conversation_draft_library AFTER UPDATE OF draft ON conversation_branches
+    WHEN OLD.draft <> NEW.draft OR OLD.queued_json = NEW.queued_json
+    BEGIN DELETE FROM conversation_draft_library WHERE session_id = NEW.session_id; END;
+
   -- Additive tables keep the schema version, so older cores still open this database.
+  CREATE TABLE IF NOT EXISTS conversation_listening_moments (
+    entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS conversation_listening_moments_expiry ON conversation_listening_moments(expires_at);
+
   CREATE TABLE IF NOT EXISTS conversation_folders (
     folder_id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
@@ -209,6 +255,41 @@ const schema = `
     FOREIGN KEY (episode_id) REFERENCES episodes(episode_id)
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS learned_skills (
+    name TEXT PRIMARY KEY NOT NULL,
+    description TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+    origin TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    archived_at TEXT
+  ) STRICT;
+
+  CREATE INDEX IF NOT EXISTS learned_skills_active
+    ON learned_skills(status, name);
+
+  CREATE TABLE IF NOT EXISTS learned_skill_revisions (
+    name TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (name, revision),
+    FOREIGN KEY (name) REFERENCES learned_skills(name)
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS learned_skill_episode_refs (
+    name TEXT NOT NULL,
+    episode_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (name, episode_id),
+    FOREIGN KEY (name) REFERENCES learned_skills(name),
+    FOREIGN KEY (episode_id) REFERENCES episodes(episode_id)
+  ) STRICT;
+
   CREATE TABLE IF NOT EXISTS reflection_runs (
     run_id TEXT PRIMARY KEY NOT NULL,
     trigger_kind TEXT NOT NULL CHECK (
@@ -265,6 +346,28 @@ function cleanText(value, maximum, label) {
   return Array.from(cleaned).slice(0, maximum).join("");
 }
 
+function cleanSkillName(value) {
+  const name = cleanText(value, 64, "Learned skill name");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+){0,5}$/u.test(name)) {
+    throw new TypeError("Learned skill name must be a short lowercase hyphenated identifier");
+  }
+  return name;
+}
+
+function cleanSkillInstructions(value) {
+  if (typeof value !== "string") throw new TypeError("Learned skill instructions must be text");
+  const cleaned = value
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "")
+    .replace(/[\u202a-\u202e\u2066-\u2069]/gu, "")
+    .trim();
+  if (!cleaned) throw new TypeError("Learned skill instructions must not be empty");
+  if (Array.from(cleaned).length > 6_000 || cleaned.split("\n").length > 120) {
+    throw new TypeError("Learned skill instructions exceed their bounds");
+  }
+  return cleaned;
+}
+
 export function normalizeMemoryContent(value) {
   return cleanText(value, 2_000, "Memory");
 }
@@ -274,6 +377,25 @@ function cleanSessionId(value) {
     throw new TypeError("Session ID is invalid");
   }
   return value;
+}
+
+function listeningMomentJson(moment) {
+  if (moment == null) return null;
+  const { situation = null, likes = [], avoids = [], queue_action: queue = null } = moment;
+  const quotes = (items) => Array.isArray(items) && items.every((text) => typeof text === "string" && text.trim());
+  if (typeof moment !== "object" || Array.isArray(moment) || (situation !== null && typeof situation !== "string") || !quotes(likes) || !quotes(avoids)) {
+    throw new TypeError("Listening moment is invalid");
+  }
+  let action = null;
+  if (queue !== null) {
+    const { service, action: verb, count } = queue;
+    if (!["spotify", "apple_music", "netease", "moondog"].includes(service) || !["queued", "started"].includes(verb) || !Number.isSafeInteger(count) || count < 1) {
+      throw new TypeError("Listening moment queue action is invalid");
+    }
+    action = { service, action: verb, count };
+  }
+  const context = situation?.trim() ? situation : null;
+  return context || likes.length || avoids.length || action ? JSON.stringify({ situation: context, likes, avoids, queue_action: action }) : null;
 }
 
 // A partial patch: a missing key keeps its value, and a null or empty title clears it.
@@ -474,6 +596,37 @@ function normalizeReflectionProposal(value) {
       value: cleanText(value.value, 1_000, "Music profile value"),
     };
   }
+  if (value.action === "candidate_skill") {
+    exactKeys(
+      value,
+      [
+        "action",
+        "assertion_mode",
+        "confidence",
+        "description",
+        "episode_ids",
+        "instructions",
+        "name",
+        "rationale",
+        "source_quote",
+      ],
+      "Learned skill proposal",
+    );
+    if (!new Set(["explicit", "inferred"]).has(value.assertion_mode)) {
+      throw new TypeError("Learned skill proposal assertion mode is invalid");
+    }
+    return {
+      action: value.action,
+      assertion_mode: value.assertion_mode,
+      confidence: cleanConfidence(value.confidence),
+      description: cleanText(value.description, 240, "Learned skill description"),
+      episode_ids: cleanEpisodeIds(value.episode_ids),
+      instructions: cleanSkillInstructions(value.instructions),
+      name: cleanSkillName(value.name),
+      rationale: cleanText(value.rationale, 500, "Learned skill proposal rationale"),
+      source_quote: cleanText(value.source_quote, 2_000, "Learned skill source quote"),
+    };
+  }
   exactKeys(value, ["action", "episode_ids", "reason"], "Ignore proposal");
   return {
     action: value.action,
@@ -644,13 +797,10 @@ export class LocalMemoryStore {
 
   // The reply another running Moondog process is writing in this conversation, if any.
   #replyElsewhere(sessionId) {
-    const running = (pid) => {
-      try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
-    };
     const row = this.#database.prepare(`SELECT e.entry_id, e.user_text, e.assistant_text, w.pid
       FROM conversation_entries e JOIN conversation_writers w ON w.entry_id = e.entry_id
       WHERE e.session_id = ? AND e.outcome = 'running' AND w.pid != ?`).all(sessionId, this.#processId)
-      .find((candidate) => running(candidate.pid));
+      .find((candidate) => writerIsAlive(candidate.pid));
     return row ? { entry_id: row.entry_id, user_text: row.user_text, assistant_text: row.assistant_text } : null;
   }
 
@@ -940,6 +1090,156 @@ export class LocalMemoryStore {
     };
   }
 
+  listLearnedSkills({ includeArchived = false, limit = 64 } = {}) {
+    this.#assertOpen();
+    const boundedLimit = Math.max(1, Math.min(Math.trunc(Number(limit)) || 64, 64));
+    return this.#database.prepare(`
+      SELECT name, description, origin, revision, created_at, updated_at
+      FROM learned_skills
+      WHERE status = 'active' OR ? = 1
+      ORDER BY name ASC
+      LIMIT ?
+    `).all(includeArchived ? 1 : 0, boundedLimit).map((row) => ({ ...row }));
+  }
+
+  readLearnedSkill(name, { includeArchived = false } = {}) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    const row = this.#database.prepare(`
+      SELECT * FROM learned_skills
+      WHERE name = ? AND (status = 'active' OR ? = 1)
+    `).get(cleanedName, includeArchived ? 1 : 0);
+    if (!row) throw new Error(`Learned skill not found: ${cleanedName}`);
+    const evidence = this.#database.prepare(`
+      SELECT episode_id FROM learned_skill_episode_refs
+      WHERE name = ? ORDER BY episode_id ASC
+    `).all(cleanedName).map((entry) => entry.episode_id);
+    return {
+      name: row.name,
+      description: row.description,
+      instructions: row.instructions,
+      status: row.status,
+      origin: row.origin,
+      revision: row.revision,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      archived_at: row.archived_at,
+      evidence_episode_ids: evidence,
+    };
+  }
+
+  readLearnedSkillRevision(name, revision) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new TypeError("Learned skill revision is invalid");
+    }
+    const row = this.#database.prepare(`
+      SELECT name, revision, description, instructions, origin, created_at
+      FROM learned_skill_revisions WHERE name = ? AND revision = ?
+    `).get(cleanedName, revision);
+    if (!row) throw new Error(`Learned skill revision not found: ${cleanedName}@${revision}`);
+    return { ...row };
+  }
+
+  archiveLearnedSkill(name) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    const archivedAt = isoTimestamp(this.#clock);
+    const result = this.#database.prepare(`
+      UPDATE learned_skills
+      SET status = 'archived', archived_at = ?, updated_at = ?
+      WHERE name = ? AND status = 'active'
+    `).run(archivedAt, archivedAt, cleanedName);
+    if (result.changes !== 1) {
+      const archived = this.#database.prepare(
+        "SELECT status FROM learned_skills WHERE name = ?",
+      ).get(cleanedName);
+      if (archived?.status !== "archived") throw new Error(`Learned skill not found: ${cleanedName}`);
+    }
+    return this.readLearnedSkill(cleanedName, { includeArchived: true });
+  }
+
+  restoreLearnedSkill(name) {
+    this.#assertOpen();
+    const cleanedName = cleanSkillName(name);
+    const restoredAt = isoTimestamp(this.#clock);
+    const result = this.#database.prepare(`
+      UPDATE learned_skills
+      SET status = 'active', archived_at = NULL, updated_at = ?
+      WHERE name = ? AND status = 'archived'
+    `).run(restoredAt, cleanedName);
+    if (result.changes !== 1) {
+      const current = this.#database.prepare(
+        "SELECT status FROM learned_skills WHERE name = ?",
+      ).get(cleanedName);
+      if (current?.status !== "active") throw new Error(`Learned skill not found: ${cleanedName}`);
+    }
+    return this.readLearnedSkill(cleanedName);
+  }
+
+  #applyReflectionSkillProposal(proposal, timestamp) {
+    const timeBoundedEvidence = this.#database
+      .prepare(`
+        SELECT episode_id FROM episodes
+        WHERE episode_id IN (${proposal.episode_ids.map(() => "?").join(", ")})
+          AND expires_at IS NOT NULL LIMIT 1
+      `)
+      .get(...proposal.episode_ids);
+    if (timeBoundedEvidence) return { blocked: true, reason: "expiry" };
+    if (Array.from(proposal.source_quote).length < 4) {
+      return { blocked: true, reason: "source_quote" };
+    }
+    const exactQuote = this.#database
+      .prepare(`
+        SELECT episode_id FROM episodes
+        WHERE episode_id IN (${proposal.episode_ids.map(() => "?").join(", ")})
+          AND instr(summary, ?) > 0 LIMIT 1
+      `)
+      .get(...proposal.episode_ids, proposal.source_quote);
+    if (!exactQuote) return { blocked: true, reason: "source_quote" };
+
+    const existing = this.#database
+      .prepare("SELECT * FROM learned_skills WHERE name = ?")
+      .get(proposal.name);
+    if (existing?.status === "archived") return { blocked: true, reason: "archived" };
+    const created = !existing;
+    const changed = created || existing.description !== proposal.description ||
+      existing.instructions !== proposal.instructions;
+    const revision = created ? 1 : changed ? existing.revision + 1 : existing.revision;
+    if (created) {
+      this.#database.prepare(`
+        INSERT INTO learned_skills(
+          name, description, instructions, status, origin, revision, created_at, updated_at
+        ) VALUES (?, ?, ?, 'active', 'memory_agent_explicit', 1, ?, ?)
+      `).run(proposal.name, proposal.description, proposal.instructions, timestamp, timestamp);
+    } else if (changed) {
+      this.#database.prepare(`
+        UPDATE learned_skills
+        SET description = ?, instructions = ?, revision = ?, updated_at = ?
+        WHERE name = ? AND status = 'active'
+      `).run(proposal.description, proposal.instructions, revision, timestamp, proposal.name);
+    }
+    if (changed) {
+      this.#database.prepare(`
+        INSERT INTO learned_skill_revisions(
+          name, revision, description, instructions, origin, created_at
+        ) VALUES (?, ?, ?, ?, 'memory_agent_explicit', ?)
+      `).run(proposal.name, revision, proposal.description, proposal.instructions, timestamp);
+    }
+    const link = this.#database.prepare(`
+      INSERT OR IGNORE INTO learned_skill_episode_refs(name, episode_id, created_at)
+      VALUES (?, ?, ?)
+    `);
+    for (const episodeId of proposal.episode_ids) link.run(proposal.name, episodeId, timestamp);
+    return {
+      blocked: false,
+      created,
+      changed,
+      skill: this.readLearnedSkill(proposal.name),
+    };
+  }
+
   startSession({ routeKey = "local:main" } = {}) {
     this.#assertOpen();
     const sessionId = randomUUID();
@@ -993,7 +1293,7 @@ export class LocalMemoryStore {
     const route = cleanText(routeKey, 128, "Session route");
     const requestedLimit = Number(limit);
     const bounded = Number.isFinite(requestedLimit)
-      ? Math.max(1, Math.min(Math.trunc(requestedLimit), 200))
+      ? Math.max(1, Math.min(Math.trunc(requestedLimit), 5_000))
       : 200;
     return this.#database.prepare(`
       SELECT s.session_id, s.started_at,
@@ -1005,7 +1305,7 @@ export class LocalMemoryStore {
         l.title AS label_title,
         COALESCE((SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position LIMIT 1),
           (SELECT content FROM turns WHERE session_id = s.session_id AND role = 'user' ORDER BY position LIMIT 1),
-          b.draft, '') AS first_text,
+          picked.title || ' · ' || picked.artist, NULLIF(b.draft, ''), json_extract(b.queued_json, '$[0]'), '') AS first_text,
         l.title IS NOT NULL AS custom_title, l.pinned_at, l.folder_id,
         b.parent_session_id,
         CASE WHEN b.parent_session_id IS NOT NULL AND l.title IS NULL THEN
@@ -1018,10 +1318,11 @@ export class LocalMemoryStore {
             AND (rs.started_at < s.started_at OR (rs.started_at = s.started_at AND rs.rowid <= s.rowid))) END AS lineage_number,
         COALESCE(NULLIF(b.draft, ''), (SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position DESC LIMIT 1), '') AS last_message
       FROM sessions s LEFT JOIN conversation_branches b ON b.session_id = s.session_id
+        LEFT JOIN conversation_draft_tracks picked ON picked.session_id = s.session_id
         LEFT JOIN conversation_labels l ON l.session_id = s.session_id
       WHERE s.route_key = ? AND (
         EXISTS (SELECT 1 FROM conversation_entries WHERE session_id = s.session_id) OR
-        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '')
+        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '' OR json_array_length(b.queued_json) > 0)
       ORDER BY l.pinned_at IS NULL, updated_at DESC, s.started_at DESC, s.rowid DESC LIMIT ?
     `).all(route, bounded).map(row => {
       // An unnamed conversation shows its first message, cut short.
@@ -1143,6 +1444,30 @@ export class LocalMemoryStore {
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
+  #archiveSkillsWithoutRemainingEvidence(episodePredicate, values, timestamp) {
+    const episodeSet = `SELECT episode_id FROM episodes WHERE ${episodePredicate}`;
+    const affected = this.#database.prepare(`
+      SELECT DISTINCT name FROM learned_skill_episode_refs
+      WHERE episode_id IN (${episodeSet})
+    `).all(...values);
+    const remains = this.#database.prepare(`
+      SELECT 1 FROM learned_skill_episode_refs
+      WHERE name = ? AND episode_id NOT IN (${episodeSet})
+      LIMIT 1
+    `);
+    for (const { name } of affected) {
+      if (remains.get(name, ...values)) continue;
+      this.#database.prepare(`
+        UPDATE learned_skills
+        SET status = 'archived', archived_at = ?, updated_at = ?
+        WHERE name = ? AND status = 'active'
+      `).run(timestamp, timestamp, name);
+    }
+    this.#database.prepare(`
+      DELETE FROM learned_skill_episode_refs WHERE episode_id IN (${episodeSet})
+    `).run(...values);
+  }
+
   // Removes one conversation and its transcript but keeps durable memories, so a
   // preference stated in it still holds. Its branches stay, re-parented and re-rooted.
   deleteConversation(sessionId, { routeKey = "local:main" } = {}) {
@@ -1164,6 +1489,11 @@ export class LocalMemoryStore {
       if (heir) run("UPDATE conversation_branches SET root_session_id = ? WHERE root_session_id = ? AND session_id != ?", heir, id, id);
       // Dialogue episodes hold the raw user text. With no session they would be recalled
       // in every conversation, so they go; explicit memories and retractions stay.
+      this.#archiveSkillsWithoutRemainingEvidence(
+        "session_id = ? AND kind = 'dialogue'",
+        [id],
+        isoTimestamp(this.#clock),
+      );
       run(`DELETE FROM claim_episode_refs WHERE episode_id IN
         (SELECT episode_id FROM episodes WHERE session_id = ? AND kind = 'dialogue')`, id);
       run("DELETE FROM episodes WHERE session_id = ? AND kind = 'dialogue'", id);
@@ -1395,7 +1725,19 @@ export class LocalMemoryStore {
 
   #ensureConversation(sessionId) {
     const exists = this.#database.prepare("SELECT 1 FROM conversation_branches WHERE session_id = ?").get(sessionId);
-    if (exists) return;
+    if (exists) {
+      // A process can exit after saving part of its answer. Preserve the last text and any
+      // confirmed playback action. All callers hold a transaction while recovering the entry.
+      const writers = this.#database.prepare(`SELECT e.entry_id, e.assistant_text, w.pid FROM conversation_writers w
+        JOIN conversation_entries e USING (entry_id) WHERE w.session_id = ? AND w.pid != ? AND e.outcome = 'running'`).all(sessionId, this.#processId);
+      for (const { entry_id, assistant_text, pid } of writers) {
+        if (writerIsAlive(pid)) continue;
+        this.#database.prepare("UPDATE conversation_entries SET outcome = 'interrupted', assistant_text = ? WHERE entry_id = ?")
+          .run(unfinishedConversationReply(assistant_text), entry_id);
+        this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entry_id);
+      }
+      return;
+    }
     this.#database.prepare(`INSERT INTO conversation_branches(session_id, root_session_id) VALUES (?, ?)`).run(sessionId, sessionId);
     // Import only an old session's rendered text, never tool messages or plans.
     const legacy = this.#database.prepare("SELECT * FROM turns WHERE session_id = ? ORDER BY position").all(sessionId);
@@ -1410,7 +1752,7 @@ export class LocalMemoryStore {
     }
   }
 
-  beginConversationEntry(sessionId, user) {
+  beginConversationEntry(sessionId, user, libraryRef = null, listenerText = user) {
     this.#assertOpen();
     if (typeof user !== 'string' || !user.trim() || user.length > 8_000) throw new TypeError("Conversation input is invalid");
     const text = user;
@@ -1424,22 +1766,72 @@ export class LocalMemoryStore {
       const entryId = randomUUID();
       this.#database.prepare(`INSERT INTO conversation_entries(entry_id, session_id, position, user_text, outcome, created_at)
         VALUES (?, ?, ?, ?, 'running', ?)`).run(entryId, sessionId, position, text, isoTimestamp(this.#clock));
+      if (libraryRef) this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)").run(entryId, libraryRef);
       this.#database.prepare("INSERT INTO conversation_writers(entry_id, session_id, pid) VALUES (?, ?, ?)").run(entryId, sessionId, this.#processId);
-      this.#database.prepare("UPDATE conversation_branches SET draft = '' WHERE session_id = ?").run(sessionId);
+      // Another client can be composing a new request while this one sends a queued turn.
+      this.#database.prepare(`UPDATE conversation_branches SET draft = '' WHERE session_id = ? AND draft = ?
+        AND NOT EXISTS (SELECT 1 FROM conversation_draft_library WHERE session_id = ? AND ref IS NOT ?)`)
+        .run(sessionId, listenerText, sessionId, libraryRef ?? null);
       this.#database.exec("COMMIT");
       return entryId;
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
-  finishConversationEntry(sessionId, entryId, { text = '', status = 'failed', transient = false } = {}) {
+  #saveListeningMoment(sessionId, entryId, status, snapshot, now) {
+    // Anchor expiry to when the listener spoke, even if playback or the reply took a long time.
+    const oldest = new Date(Date.parse(now) - LISTENING_MOMENT_TTL_MS).toISOString();
+    this.#database.prepare(`INSERT INTO conversation_listening_moments(entry_id, expires_at, snapshot_json)
+      SELECT entry_id, strftime('%Y-%m-%dT%H:%M:%fZ', created_at, ?), ? FROM conversation_entries
+      WHERE session_id = ? AND entry_id = ? AND outcome = ? AND created_at > ?
+      ON CONFLICT(entry_id) DO UPDATE SET snapshot_json = excluded.snapshot_json`)
+      .run(`+${LISTENING_MOMENT_TTL_MS / 1000} seconds`, snapshot, sessionId, entryId, status, oldest);
+  }
+
+  recordListeningAction(sessionId, entryId, action) {
+    this.#assertOpen();
+    const snapshot = listeningMomentJson({ queue_action: action });
+    if (snapshot) this.#saveListeningMoment(sessionId, entryId, "running", snapshot, isoTimestamp(this.#clock));
+  }
+
+  finishConversationEntry(sessionId, entryId, { text = '', status = 'failed', transient = false, listeningMoment, confirmedAction } = {}) {
     this.#assertOpen();
     if (!['completed', 'aborted', 'interrupted', 'failed'].includes(status) || typeof text !== 'string' || text.length > 40_000) {
       throw new TypeError("Conversation outcome is invalid");
     }
-    this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entryId);
-    const changed = this.#database.prepare(`UPDATE conversation_entries SET assistant_text = ?, outcome = ?, transient = ?
-      WHERE session_id = ? AND entry_id = ? AND outcome = 'running'`).run(text, status, transient ? 1 : 0, sessionId, entryId);
-    if (changed.changes !== 1) throw new Error("Conversation turn is no longer active");
+    const snapshot = listeningMomentJson(status === "completed" ? listeningMoment : confirmedAction && { queue_action: confirmedAction });
+    const now = isoTimestamp(this.#clock);
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const update = this.#database.prepare(`UPDATE conversation_entries SET assistant_text = ?, outcome = ?, transient = ?
+        WHERE session_id = ? AND entry_id = ? AND outcome = 'running'`).run(text, status, transient ? 1 : 0, sessionId, entryId);
+      if (!update.changes) throw new Error("Conversation turn is no longer active");
+      this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entryId);
+      this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(now);
+      if (snapshot) this.#saveListeningMoment(sessionId, entryId, status, snapshot, now);
+      else if (status === "completed") this.#database.prepare("DELETE FROM conversation_listening_moments WHERE entry_id = ?").run(entryId);
+      this.#database.exec("COMMIT");
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  readListeningMoment(sessionId, now = this.#clock()) {
+    this.#assertOpen();
+    const at = cleanTimestamp(now, "Listening moment time");
+    if (!at) return null;
+    // A completed entry with no snapshot is a clear, including a completion from an older core.
+    const entries = this.#database.prepare(`SELECT e.outcome, m.expires_at, m.snapshot_json FROM conversation_entries e
+      LEFT JOIN conversation_listening_moments m USING (entry_id)
+      WHERE e.session_id = ? AND (e.outcome = 'completed' OR m.entry_id IS NOT NULL)
+      ORDER BY e.position DESC`).iterate(cleanSessionId(sessionId));
+    let expired = false;
+    const moment = restoreListeningMoment(entries, row => {
+      if (!row.snapshot_json) return null;
+      if (row.expires_at > at) return JSON.parse(row.snapshot_json);
+      expired = true;
+      return null;
+    });
+    // A caller may check another time. Prune only what has expired on the store's own clock.
+    if (expired) this.#database.prepare("DELETE FROM conversation_listening_moments WHERE expires_at <= ?").run(isoTimestamp(this.#clock));
+    return moment;
   }
 
   // The reply so far, so another Moondog window or terminal can show it while it grows.
@@ -1456,24 +1848,44 @@ export class LocalMemoryStore {
     try { this.#ensureConversation(sessionId); this.#database.exec("COMMIT"); }
     catch (error) { this.#database.exec("ROLLBACK"); throw error; }
     const bounded = Math.max(1, Math.min(Math.trunc(Number(limit)) || 200, 500));
-    return this.#database.prepare(`SELECT entry_id, user_text, assistant_text, outcome, transient, created_at
-      FROM conversation_entries WHERE session_id = ? ORDER BY position DESC LIMIT ?`).all(sessionId, bounded).reverse()
-      .map(row => ({ ...row, transient: row.transient === 1 }));
+    return this.#database.prepare(`SELECT entry_id, user_text, assistant_text, outcome, transient, created_at, ref
+      FROM conversation_entries LEFT JOIN conversation_library_refs USING (entry_id)
+      WHERE session_id = ? ORDER BY position DESC LIMIT ?`).all(sessionId, bounded).reverse()
+      .map(({ ref, ...row }) => ({ ...row, ...(ref ? { library_ref: ref } : {}), transient: row.transient === 1 }));
   }
 
-  conversationPending(sessionId, pending) {
+  conversationPending(sessionId, pending, { expectedDraft, expectedLibraryRef } = {}) {
     this.#assertOpen();
     if (pending !== undefined && (typeof pending?.draft !== 'string' || pending.draft.length > 8_000 ||
-        !Array.isArray(pending.queued) || pending.queued.length > 30 ||
-        pending.queued.some(text => typeof text !== 'string' || text.length > 8_000))) throw new TypeError("Conversation draft is invalid");
+        (pending.queued !== undefined && (!Array.isArray(pending.queued) || pending.queued.length > 30 ||
+          pending.queued.some(text => typeof text !== 'string' || text.length > 8_000))))) throw new TypeError("Conversation draft is invalid");
     this.#database.exec("BEGIN IMMEDIATE");
     try {
       this.#ensureConversation(sessionId);
-      if (pending !== undefined) this.#database.prepare("UPDATE conversation_branches SET draft = ?, queued_json = ? WHERE session_id = ?")
-        .run(pending.draft, JSON.stringify(pending.queued), sessionId);
-      const row = this.#database.prepare("SELECT draft, queued_json FROM conversation_branches WHERE session_id = ?").get(sessionId);
+      if (pending !== undefined) {
+        const { changes } = this.#database.prepare(`UPDATE conversation_branches SET draft = ?, queued_json = COALESCE(?, queued_json)
+          WHERE session_id = ? AND (? IS NULL OR draft = ?) AND
+            (? = 0 OR (SELECT ref FROM conversation_draft_library WHERE session_id = ?) IS ?)`)
+          .run(pending.draft, pending.queued === undefined ? null : JSON.stringify(pending.queued), sessionId, expectedDraft ?? null, expectedDraft ?? null,
+            Number(expectedLibraryRef !== undefined), sessionId, expectedLibraryRef ?? null);
+        if (changes && pending.profileSeed) {
+          const { subjectId, label, artistCredit } = pending.profileSeed;
+          this.#database.prepare("INSERT INTO conversation_draft_tracks(session_id, subject_id, title, artist) VALUES (?, ?, ?, ?)")
+            .run(sessionId, subjectId, label, artistCredit);
+        }
+        if (changes && pending.libraryLocation) {
+          this.#database.prepare(`INSERT INTO conversation_draft_library(session_id, ref, label) VALUES (?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET ref = excluded.ref, label = excluded.label`)
+            .run(sessionId, pending.libraryLocation.ref, pending.libraryLocation.label);
+        }
+      }
+      const row = this.#database.prepare(`SELECT b.draft, b.queued_json, t.subject_id, t.title, t.artist, l.ref, l.label
+        FROM conversation_branches b LEFT JOIN conversation_draft_tracks t USING(session_id)
+        LEFT JOIN conversation_draft_library l USING(session_id) WHERE b.session_id = ?`).get(sessionId);
       this.#database.exec("COMMIT");
-      return { draft: row.draft, queued: JSON.parse(row.queued_json) };
+      return { draft: row.draft, queued: JSON.parse(row.queued_json),
+        ...(row.ref ? { libraryLocation: { ref: row.ref, label: row.label } } : {}),
+        ...(row.subject_id ? { profileSeed: { subjectId: row.subject_id, entityType: "track", label: row.title, artistCredit: row.artist } } : {}) };
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
@@ -1499,6 +1911,11 @@ export class LocalMemoryStore {
       if (first !== null) {
         const replaced = "SELECT turn_id FROM turns WHERE session_id = ? AND role = 'user' AND position >= ?";
         const dialogue = `SELECT episode_id FROM episodes WHERE kind = 'dialogue' AND source_kind = 'turn' AND source_id IN (${replaced})`;
+        this.#archiveSkillsWithoutRemainingEvidence(
+          `kind = 'dialogue' AND source_kind = 'turn' AND source_id IN (${replaced})`,
+          [sessionId, first],
+          isoTimestamp(this.#clock),
+        );
         this.#database.prepare(`DELETE FROM claim_episode_refs WHERE episode_id IN (${dialogue})`).run(sessionId, first);
         this.#database.prepare(`DELETE FROM episodes WHERE episode_id IN (${dialogue})`).run(sessionId, first);
         this.#database.prepare("DELETE FROM turns WHERE session_id = ? AND position >= ?").run(sessionId, first);
@@ -1526,7 +1943,9 @@ export class LocalMemoryStore {
       this.#ensureConversation(sessionId);
       const selected = this.#database.prepare("SELECT * FROM conversation_entries WHERE session_id = ? AND entry_id = ?").get(sessionId, entryId);
       if (!selected) throw new Error("The selected turn is no longer available");
-      if (selected.outcome === 'running') throw new Error("Wait for the reply to finish before branching");
+      if (selected.outcome === 'running' && this.#database.prepare("SELECT 1 FROM conversation_writers WHERE entry_id = ?").get(entryId)) {
+        throw new Error("Wait for the reply to finish before branching");
+      }
       const root = this.#database.prepare("SELECT root_session_id FROM conversation_branches WHERE session_id = ?").get(sessionId).root_session_id;
       const createdAt = isoTimestamp(this.#clock);
       const nextId = randomUUID();
@@ -1534,10 +1953,20 @@ export class LocalMemoryStore {
       this.#database.prepare("INSERT INTO sessions(session_id, route_key, started_at, status) VALUES (?, ?, ?, 'active')").run(nextId, route, createdAt);
       this.#database.prepare(`INSERT INTO conversation_branches(session_id, root_session_id, parent_session_id, source_entry_id)
         VALUES (?, ?, ?, ?)`).run(nextId, root, sessionId, entryId);
-      const prefix = this.#database.prepare("SELECT * FROM conversation_entries WHERE session_id = ? AND position <= ? ORDER BY position").all(sessionId, selected.position);
+      const prefix = this.#database.prepare(`SELECT e.*, r.ref FROM conversation_entries e LEFT JOIN conversation_library_refs r USING (entry_id)
+        WHERE session_id = ? AND position <= ? ORDER BY position`).all(sessionId, selected.position);
       const insert = this.#database.prepare(`INSERT INTO conversation_entries
         (entry_id, session_id, position, user_text, assistant_text, outcome, transient, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-      for (const row of prefix) insert.run(randomUUID(), nextId, row.position, row.user_text, row.assistant_text, row.outcome, row.transient, row.created_at);
+      const keepRef = this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)");
+      for (const row of prefix) {
+        const id = randomUUID();
+        // Older journals can have partial replies without a writer ID. Only snapshot their saved
+        // text: an older client may still finish its own original, but cannot finish this copy.
+        const partial = row.outcome === "running";
+        insert.run(id, nextId, row.position, row.user_text, partial ? unfinishedConversationReply(row.assistant_text) : row.assistant_text,
+          partial ? "interrupted" : row.outcome, row.transient, row.created_at);
+        if (row.ref) keepRef.run(id, row.ref);
+      }
       this.#database.exec("COMMIT");
       return { session_id: nextId, route_key: route, started_at: createdAt, parent_session_id: sessionId };
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
@@ -1778,6 +2207,10 @@ export class LocalMemoryStore {
         lease_token: leaseToken,
         episodes: episodes.map(reflectionEpisode),
         active_memories: this.listMemories({ limit: 12 }),
+        active_skills: this.listLearnedSkills({ limit: 24 }).map((skill) => ({
+          name: skill.name,
+          description: skill.description,
+        })),
       };
     } catch (error) {
       this.#database.exec("ROLLBACK");
@@ -1812,10 +2245,13 @@ export class LocalMemoryStore {
       episodeIds,
     );
     const completedAt = isoTimestamp(this.#clock);
+    const learnedSkills = [];
     const counts = {
       proposals: normalizedProposals.length,
       promoted_memories: 0,
       created_memories: 0,
+      promoted_skills: 0,
+      created_skills: 0,
       candidate_episodes: 0,
       ignored_episodes: 0,
     };
@@ -1857,6 +2293,21 @@ export class LocalMemoryStore {
         if (proposal.action === "ignore") {
           nextState = "rejected";
           counts.ignored_episodes += proposal.episode_ids.length;
+        } else if (
+          proposal.action === "candidate_skill" &&
+          proposal.assertion_mode === "explicit" &&
+          proposal.confidence >= 0.9
+        ) {
+          const learned = this.#applyReflectionSkillProposal(proposal, completedAt);
+          if (learned.blocked) {
+            nextState = "candidate";
+            counts.candidate_episodes += proposal.episode_ids.length;
+          } else {
+            nextState = "promoted";
+            counts.promoted_skills += 1;
+            if (learned.created) counts.created_skills += 1;
+            learnedSkills.push(learned.skill);
+          }
         } else if (
           proposal.action === "candidate_memory" &&
           proposal.assertion_mode === "explicit" &&
@@ -1912,6 +2363,7 @@ export class LocalMemoryStore {
         run_id: cleanedRunId,
         counts,
         proposals: normalizedProposals,
+        learned_skills: learnedSkills,
       };
     } catch (error) {
       this.#database.exec("ROLLBACK");

@@ -39,6 +39,15 @@ async function fixture(context) {
   return { application, runtime, faux, writes, client };
 }
 
+// A conversation that read Spotify keeps the listener's words in memory and the host's count line
+// in place of each reply, never the reply.
+const RECEIPT = /^\[Moondog's reply used Spotify data, so memory keeps only this line\.( Sent to Spotify: [a-z._ ]+ x\d+(, [a-z._ ]+ x\d+)*\.)?\]$/u;
+const memoryTurns = (application) => application.currentSessionTurns().map((turn) => {
+  if (turn.role === "user") return turn.text;
+  assert.match(turn.text, RECEIPT);
+  return "receipt";
+});
+
 test("live reads and follow-up paraphrases never reach generic memory or later sessions", async (context) => {
   const { application, runtime, faux, writes } = await fixture(context);
   let trackRef;
@@ -54,7 +63,8 @@ test("live reads and follow-up paraphrases never reach generic memory or later s
     fauxAssistantMessage([fauxText("Queued Transient Song Sentinel from Transient Device Sentinel.")])]);
   await runtime.prompt("Queue that song again");
   assert.deepEqual(writes, [["queue", [song.uri]]]);
-  assert.equal(application.currentSessionTurns().length, 0);
+  assert.deepEqual(memoryTurns(application), ["What is playing?", "receipt", "Queue that song again", "receipt"]);
+  assert.match(application.currentSessionTurns().at(-1).text, /Sent to Spotify: playback\.queue\.add accepted x1\./u);
   assert.doesNotMatch(JSON.stringify(application.memoryContext("Sentinel")), /Transient Song|Transient Device/u);
   application.startNewSession(); runtime.restoreSession();
   assert.deepEqual(application.spotifyReadContext(), []);
@@ -124,7 +134,9 @@ test("live conversations preserve explicit quoted preferences without retaining 
     fauxAssistantMessage([fauxText("Forgot the saved preference.")])]);
   await runtime.prompt(`Forget the saved preference ${old.memory_id}`);
   assert.equal(application.memorySummary().memories.some((memory) => memory.memory_id === old.memory_id), false);
-  assert.equal(application.currentSessionTurns().length, 0);
+  assert.deepEqual(memoryTurns(application), ["I prefer concise answers. What is playing?", "receipt",
+    "I prefer concrete examples. Remember that preference.", "receipt", "Keep the playback context temporary.", "receipt",
+    `Forget the saved preference ${old.memory_id}`, "receipt"]);
   application.startNewSession(); runtime.restoreSession();
   assert.ok(application.memorySummary().memories.some((memory) => memory.text === "I prefer concrete examples"));
   assert.doesNotMatch(JSON.stringify(application.memoryContext("Sentinel")), /Transient Song|Transient Device/u);
@@ -165,7 +177,7 @@ test("unverified claims staged before a live read are discarded, and cancelled p
     toolUse("moondog_spotify_now_playing"), fauxAssistantMessage([fauxText("Done.")])]);
   assert.equal((await runtime.prompt("I prefer brief answers. What is playing?")).status, "aborted");
   assert.equal(application.memorySummary().memories.length, 0);
-  assert.equal(application.currentSessionTurns().length, 0);
+  assert.deepEqual(memoryTurns(application), ["What is playing?", "receipt"], "a cancelled turn keeps nothing");
 });
 
 test("cancellation retains an unknown selected-track write outcome without claiming success", async (context) => {
@@ -236,7 +248,7 @@ test("top taste is bounded transient affinity evidence; explicit preferences and
   await runtime.prompt("Queue the first track. I prefer short answers");
   assert.equal(writes.length, 1);
   assert.deepEqual(application.memorySummary().memories.map((m) => m.text), ["I prefer short answers"]);
-  assert.equal(application.currentSessionTurns().length, 0);
+  assert.deepEqual(memoryTurns(application), ["Show my top tracks this month", "receipt", "Queue the first track. I prefer short answers", "receipt"]);
   application.startNewSession(); runtime.restoreSession();
   assert.throws(() => application.requireSpotifyResolution(ref), { code: "spotify_track_not_resolved" });
 });
@@ -260,7 +272,7 @@ test("quick private-playlist edits do not retain tool metadata or inferred taste
   const value = await runtime.prompt('Rename playlist "Private Playlist Sentinel" to "New Name"');
   assert.equal(value.spotify_write_receipts[0].action, "playlist.rename");
   assert.deepEqual(writes, [["rename", "New Name"]]);
-  assert.equal(application.currentSessionTurns().length, 0);
+  assert.deepEqual(memoryTurns(application), ['Rename playlist "Private Playlist Sentinel" to "New Name"', "receipt"]);
   assert.deepEqual(application.memorySummary().memories, []);
 });
 
@@ -270,7 +282,7 @@ test("a failed named-device control keeps visible device names out of generic me
   faux.setResponses([toolUse("moondog_spotify_player_control", { action: "pause", device_name: "Missing Room" }),
     fauxAssistantMessage([fauxText("Only Transient Device Sentinel is visible; Missing Room was not paused.")])]);
   await runtime.prompt("Pause on Missing Room");
-  assert.equal(writes.length, 0); assert.equal(application.currentSessionTurns().length, 0);
+  assert.equal(writes.length, 0); assert.deepEqual(memoryTurns(application), ["Pause on Missing Room", "receipt"]);
   assert.doesNotMatch(JSON.stringify(application.memoryContext("Sentinel")), /Transient Device Sentinel/u);
 });
 

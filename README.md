@@ -4,7 +4,7 @@
 
 <h1 align="center">Moondog</h1>
 
-<p align="center">Version 0.3.3</p>
+<p align="center">Version 0.4.0-beta.12</p>
 
 <p align="center"><strong>On the air, just for you.</strong></p>
 
@@ -87,7 +87,7 @@ Moondog shows you what is inside before anything is saved, and the original file
 | Service | What you can bring |
 | --- | --- |
 | Spotify | Recent plays after you connect, or the whole history from the ZIP Spotify emails you. |
-| Apple Music | The Library.xml you export from Music on a Mac. |
+| Apple Music | The Library.xml you export from Music on a Mac, for your taste. In the Mac app, your whole Apple Music library, as a collection of its own in the library. |
 | YouTube Music | A Google Takeout export. |
 | Last.fm | Your scrobbles and loved tracks, read by username. |
 | QQ Music and NetEase | Any public playlist, from its share link. |
@@ -95,7 +95,8 @@ Moondog shows you what is inside before anything is saved, and the original file
 
 The [terminal guide](docs/TERMINAL_GUIDE.md#import-and-inspect-listening-history) has every format.
 
-With a model connected, Moondog writes a reading of everything you imported, usually in a few minutes.
+With a model connected, choose **Build reading** in the desktop Taste page or enter `/profile build` in the terminal.
+Moondog writes a reading of the imported evidence, usually in a few minutes.
 It names the threads in your listening, keeps what you played apart from what you saved, and marks its interpretations as interpretations.
 A second pass checks the draft for contradictions and invented claims, and the build fixes what it finds before saving.
 
@@ -115,6 +116,18 @@ Find a song or artist, see why it is there, and choose **I like this** or **Keep
 You can also say it to the host, for example “never play this again”.
 `/taste report` walks the years one song at a time and ends on what play counts can never tell anyone; you can keep it as a private page that works offline.
 
+## What it learns
+
+Moondog also learns a small set of working practices from finished conversations.
+A practice is a procedure, not a taste claim: for example, how you asked for the first picks in an open request.
+Only an explicit instruction, quoted exactly from your own words, can become one automatically.
+It is kept in the same local database as memory, with every revision, and never grants a new capability or permission.
+
+A new conversation sees only the practice names and descriptions.
+The full instructions load when the current request needs one.
+Open them with `moondog skills list` and `moondog skills show <name>`, turn one off with `moondog skills archive <name>`, and bring it back with `moondog skills restore <name>`.
+The learned practices note records the transaction, validation, and limits.
+
 ## On the air
 
 Ask for music in your own words, in any of ten languages.
@@ -123,7 +136,9 @@ What it reads about the wider music world stays separate from what it knows abou
 Under a set of songs, one line names the mix: how many you know well, how many come back after a while, and how many are new to you.
 
 - **Up next.** The desktop player shows the queue: play a song now, or take one out. When it runs low, the host offers a few picks.
-- **Your library.** Saved songs, your playlists, and the tracks Moondog made sit side by side. Import a Spotify, Apple Music, NetEase Music, or QQ Music playlist by its link, and export a playlist to Spotify.
+- **Your library.** Saved songs, your playlists, and the tracks Moondog made sit side by side.
+  Import a playlist from Spotify, Apple Music, NetEase Music, or QQ Music by its link.
+  Export a copy to Spotify, or choose **Export playlist files…** to keep an M3U8, a JSON playlist, and the available audio for tracks Moondog made.
 - **Music it makes.** Ask for an instrumental and Moondog can write a score and play it on its built-in synthesizer.
   For Stable Audio 3, powered by Stability AI, choose Medium or Small Music in Settings › Playback or use `/generation download medium`.
   After you accept the licenses and download a model, it runs offline on Apple silicon, Windows x64, or Linux x64 or ARM64.
@@ -137,8 +152,9 @@ Under a set of songs, one line names the mix: how many you know well, how many c
 
 <p align="center"><sub>The real terminal room, in charcoal, with fictional data.</sub></p>
 
-The terminal opens on a record sleeve drawn in characters, with a lyric from music you have played.
-Moondog asks [LRCLIB](https://lrclib.net/) for the original words only, and sends nothing about you.
+The terminal opens on a record sleeve drawn in characters, with a lyric from music in your profile.
+Moondog asks [LRCLIB](https://lrclib.net/) for the original words only, by the title and artist of songs in your profile, and sends nothing else about you.
+Set `MOONDOG_LYRICS=off` and it stops asking.
 The room is black and white, like the moon: `/theme paper`, `/theme charcoal`, or `/theme terminal` for your own colors.
 Tab on an empty input steps onto the tracklist, and Ctrl+P searches every command.
 
@@ -148,7 +164,7 @@ Tab on an empty input steps onto the tracklist, and Ctrl+P searches every comman
 | `/import` | Bring your history. |
 | `/library` | Your saved songs and playlists. |
 | `/onair` | Go on air, or come off it. |
-| `/skip`, `/stop` | Skip to the next song or stream track, or stop. |
+| `/skip`, `/stop` | Skip the current track or stop playback. On Spotify, `/stop` pauses the active device. |
 | `/resume`, `/new` | Pick up a saved conversation, or start a fresh one. |
 | `/rewind`, `/branch` | Change an earlier message, or go on in a new conversation. |
 | `/home` | Back to the sleeve, without clearing the conversation. |
@@ -158,8 +174,10 @@ The [terminal guide](docs/TERMINAL_GUIDE.md) has every command and key.
 
 ## Your data
 
-Your profile never touches the network.
-The agent talks only to the services you set up, and the profile builder sends a compact summary of your music evidence to your model only when you ask for a build.
+Your profile is stored on your computer.
+When you talk, your model gets your messages and the parts of your profile it needs to answer.
+The profile builder sends it a compact summary of your music evidence when you ask for a build, and again when Moondog refreshes a reading you already have.
+The agent talks only to the services you set up, and to public music catalogs to find songs and similar artists.
 Web search sends the question or the link you give it, and nothing from your profile, history, or files.
 An image you attach goes to the model that reads it.
 A Spotify ZIP does not need a Spotify sign-in.
@@ -172,10 +190,7 @@ Read the [connection and data details](docs/TERMINAL_GUIDE.md) before you connec
 - [Project page](site/README.md): how the page plays the scene in the app's real window, in a browser, on made-up data.
 - [Private Tasteprint](docs/PRIVATE_TASTEPRINT.md): what the evidence can support, and what a report reveals about you.
 - [Product charter](docs/PRODUCT_CHARTER.md) and [public roadmap](docs/ROADMAP.md): where Moondog is headed, and what it will not do.
-- [Voice](docs/VOICE.md): how Moondog talks, and where Pink Floyd shows up.
-- [The listening loop](docs/LISTENING_LOOP.md): how the agent keeps your choices, your recent listening, and its own picks apart.
-- [The agent harness](docs/AGENT_HARNESS.md): how the tools keep the model's part small, so every supported model can play what you ask.
-- [Runtime architecture](docs/ADR_0001_AGENT_RUNTIME_AND_CLI.md) and [data contracts](contracts/README.md): how the pieces fit together.
+- [Evaluating the host](docs/LISTENING_EVAL.md) with fictional listeners and a simulated player.
 - [Contribution guide](CONTRIBUTING.md): local setup, checks, and how private data is kept out.
 - [Release status](docs/PUBLIC_RELEASE_READINESS.md): what is published, and what the checks cover.
 - [Translating Moondog](docs/TRANSLATING.md): how replies choose a language, and how to add one.

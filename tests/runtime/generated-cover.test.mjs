@@ -57,7 +57,8 @@ test("one receipt always draws one cover, in the look its sound asks for, with i
   assert.equal(first.look.ramp, "grain", "tape and crackle draw in grain");
   assert.equal(first.look.banded, true);
   assert.match(first.svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="600" height="600"/u);
-  assert.doesNotMatch(first.svg, /<script|foreignObject|href=/u, "a cover is only shapes and text");
+  assert.doesNotMatch(first.svg, /<script|foreignObject|href=/u, "a cover is only shapes");
+  assert.doesNotMatch(first.svg, /<text/u, "the print holds no characters; the terminal's lines do");
   assert.equal(first.lines.length, 24);
   assert.ok(first.lines.every((line) => [...line].length <= 40));
   assert.match(first.lines[0], /^moondog\s+on air #02$/u);

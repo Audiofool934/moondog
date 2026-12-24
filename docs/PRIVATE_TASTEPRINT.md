@@ -189,7 +189,8 @@ moondog taste --card
 ```
 
 The card is rendered from the same sanitized Tasteprint view as the complete HTML artifact.
-It shows at most three long-arc artists, two recent artist signals, two repeat tracks, the listening range, and aggregate event, time, and track coverage.
+It shows up to three top artists across all recorded listening, two artists from the recent listening window, two repeat tracks, the listening range, and aggregate coverage.
+The recent window ends on the reference date of the listening evidence.
 
 It does not render correction targets or notes, saved-library details, playlist anchors, search strings, provider rankings or prose, raw events, evidence identifiers, subject identifiers, source paths, device fields, IP fields, or location fields.
 

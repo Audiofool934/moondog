@@ -8,8 +8,9 @@
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25"/><path d="M5.75 3v10"/></symbol>
-    <symbol id="i-panel" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25"/><path d="M10.25 3v10"/></symbol>
+    <!-- Icons draw in a translucent ink, so a mark whose strokes meet is one path: two shapes would paint the joint twice and show it brighter. -->
+    <symbol id="i-sidebar" viewBox="0 0 16 16"><path d="M4 2.75h8a2.25 2.25 0 0 1 2.25 2.25v6a2.25 2.25 0 0 1-2.25 2.25H4a2.25 2.25 0 0 1-2.25-2.25V5A2.25 2.25 0 0 1 4 2.75zM5.75 2.75v10.5"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 16 16"><path d="M4 2.75h8a2.25 2.25 0 0 1 2.25 2.25v6a2.25 2.25 0 0 1-2.25 2.25H4a2.25 2.25 0 0 1-2.25-2.25V5A2.25 2.25 0 0 1 4 2.75zM10.25 2.75v10.5"/></symbol>
     <symbol id="i-compose" viewBox="0 0 16 16"><path d="M13.25 8.5v3.75a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.5v-8a1.5 1.5 0 0 1 1.5-1.5H7.5"/><path d="M11.6 2.15a1.27 1.27 0 0 1 1.8 1.8L8.25 9.1l-2.35.6.6-2.35z"/></symbol>
     <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 12.75v-9.5M4 7.1 8 3.1l4 4"/></symbol>
     <!-- On the record buttons (disc.mjs): the send arrow, short and even, and a play triangle with rounded corners at
@@ -26,7 +27,7 @@
          The tonearm extends beyond this box. -->
     <symbol id="i-moondog" viewBox="85.3 85.3 853.4 853.4" overflow="visible"><image href="static/moondog-logo-small.svg" x="40" y="40" width="944" height="944"/></symbol>
     <!-- Taste: a record with its arm reaching in from the top right, as the taste page draws it. -->
-    <symbol id="i-taste" viewBox="0 0 16 16"><circle cx="7" cy="9" r="5.25"/><circle cx="7" cy="9" r="1.5"/><path d="M13.5 2.25 9.6 7.4"/></symbol>
+    <symbol id="i-taste" viewBox="0 0 16 16"><path d="M1.75 9a5.25 5.25 0 1 0 10.5 0a5.25 5.25 0 1 0-10.5 0zM5.5 9a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0zM13.5 2.25 9.6 7.4"/></symbol>
     <symbol id="i-record" viewBox="0 0 48 48"><circle cx="24" cy="24" r="17"/><circle cx="24" cy="24" r="11.5" opacity=".45"/><circle cx="24" cy="24" r="5"/><circle cx="24" cy="24" r=".9" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.52.85l10.24-6.4a1 1 0 0 0 0-1.7L9.52 4.75A1 1 0 0 0 8 5.6z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.8" height="14" rx="1.2"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.2"/></symbol>
@@ -38,7 +39,10 @@
     <!-- Conversations: a speech balloon, for the sidebar's conversations view. -->
     <symbol id="i-chat" viewBox="0 0 16 16"><path d="M3.25 3.25h9.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5l-2.75 2.25v-2.25h-1.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"/></symbol>
     <!-- The library: records standing on a shelf, the newest leaning out. -->
-    <symbol id="i-library" viewBox="0 0 16 16"><path d="M3 2.75v10.5M6 2.75v10.5"/><path d="M8.6 3.4l2.5-.6 2.6 10.2-2.5.6z"/><path d="M2 13.25h12"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 16 16"><path d="M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z"/></symbol>
+    <symbol id="i-rows" viewBox="0 0 16 16"><path d="M2.5 3h1m3 0h7M2.5 8h1m3 0h7M2.5 13h1m3 0h7"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 16 16"><path d="M4.5 2.5v11m-2.5-3 2.5 3 2.5-3M8 3h6M8 6h4M8 9h2"/></symbol>
+    <symbol id="i-library" viewBox="0 0 16 16"><path d="M2 13.25h12M3.5 2.75v10.5M6.25 2.75v10.5M11.5 13.25 8.98 12.62 11.3 3.31l2.52.63z"/></symbol>
     <!-- Saved: a heart; filled once the song is kept. -->
     <symbol id="i-saved" viewBox="0 0 16 16"><path d="M8 13.1S2.4 9.9 2.4 6.1a2.85 2.85 0 0 1 5.6-.8 2.85 2.85 0 0 1 5.6.8c0 3.8-5.6 7-5.6 7z"/></symbol>
     <symbol id="i-saved-fill" viewBox="0 0 16 16"><path d="M8 13.1S2.4 9.9 2.4 6.1a2.85 2.85 0 0 1 5.6-.8 2.85 2.85 0 0 1 5.6.8c0 3.8-5.6 7-5.6 7z" fill="currentColor"/></symbol>
@@ -58,6 +62,7 @@
     <symbol id="i-grok" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"/></symbol>
     <symbol id="i-zai" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12.105 2L9.927 4.953H.653L2.83 2h9.276zM23.254 19.048L21.078 22h-9.242l2.174-2.952h9.244zM24 2L9.264 22H0L14.736 2H24z"/></symbol>
     <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
     <!-- On Air: a broadcast mark, its centre dot filled while on air. -->
     <symbol id="i-on-air" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.75"/><path d="M11 5a4.25 4.25 0 0 1 0 6M5 11a4.25 4.25 0 0 1 0-6M12.77 3.23a6.75 6.75 0 0 1 0 9.54M3.23 12.77a6.75 6.75 0 0 1 0-9.54"/></symbol>
@@ -67,6 +72,8 @@
     <symbol id="i-edit" viewBox="0 0 16 16"><path d="M10.6 2.9a1.45 1.45 0 0 1 2.05 2.05L6 11.6l-2.75.7.7-2.75z"/><path d="M9.4 4.1l2.5 2.5"/></symbol>
     <symbol id="i-settings" viewBox="0 0 16 16"><path d="M6.55 3.27L7.03 1.52A6.55 6.55 0 0 1 8.97 1.52L9.45 3.27A4.95 4.95 0 0 1 10.32 3.63L11.90 2.73A6.55 6.55 0 0 1 13.27 4.10L12.37 5.68A4.95 4.95 0 0 1 12.73 6.55L14.48 7.03A6.55 6.55 0 0 1 14.48 8.97L12.73 9.45A4.95 4.95 0 0 1 12.37 10.32L13.27 11.90A6.55 6.55 0 0 1 11.90 13.27L10.32 12.37A4.95 4.95 0 0 1 9.45 12.73L8.97 14.48A6.55 6.55 0 0 1 7.03 14.48L6.55 12.73A4.95 4.95 0 0 1 5.68 12.37L4.10 13.27A6.55 6.55 0 0 1 2.73 11.90L3.63 10.32A4.95 4.95 0 0 1 3.27 9.45L1.52 8.97A6.55 6.55 0 0 1 1.52 7.03L3.27 6.55A4.95 4.95 0 0 1 3.63 5.68L2.73 4.10A6.55 6.55 0 0 1 4.10 2.73L5.68 3.63A4.95 4.95 0 0 1 6.55 3.27Z"/><circle cx="8" cy="8" r="2.1"/></symbol>
     <symbol id="i-expand" viewBox="0 0 16 16"><path d="M6 2.5H2.5V6M2.5 2.5l4 4M10 13.5h3.5V10M13.5 13.5l-4-4"/></symbol>
+    <!-- The mini player: a window with a small one in its corner. -->
+    <symbol id="i-mini" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="9.5" rx="1.75"/><rect x="4.25" y="8.25" width="4.25" height="2.75" rx="0.75" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-restore" viewBox="0 0 16 16"><path d="M2.5 6.5h4v-4M6.5 6.5l-4-4M13.5 9.5h-4v4M9.5 9.5l4 4"/></symbol>
     <symbol id="i-pin" viewBox="0 0 16 16"><path d="M5.75 2.25h4.5M6.6 2.25v3.6L4.6 8.9h6.8L9.4 5.85v-3.6"/><path d="M8 8.9v4.85"/></symbol>
     <symbol id="i-pin-filled" viewBox="0 0 16 16"><path d="M5.75 2.25h4.5M6.6 2.25v3.6L4.6 8.9h6.8L9.4 5.85v-3.6Z" fill="currentColor"/><path d="M8 8.9v4.85"/></symbol>
@@ -88,7 +95,7 @@
     <div class="mood" aria-hidden="true" data-mood></div>
     <div class="ambient" aria-hidden="true" data-ambient></div>
     <header class="bar">
-      <div class="bar-title"><button type="button" class="bar-record" data-bar-record data-tip-at="below" tabindex="-1"></button></div>
+      <div class="bar-title"><div class="flip" data-flip role="tablist" hidden><button type="button" class="tool" role="tab" data-face-button="conversation" data-tip-at="below"><span class="flip-host" data-flip-host aria-hidden="true"></span></button><button type="button" class="tool" role="tab" data-face-button="library" data-tip-at="below"><svg class="icon"><use href="#i-library"/></svg></button></div></div>
       <div class="bar-start">
         <button type="button" class="tool" data-toggle-sidebar data-tip-at="below"><svg class="icon"><use href="#i-sidebar"/></svg></button>
         <button type="button" class="tool" data-new data-tip-at="below"><svg class="icon"><use href="#i-compose"/></svg></button>
@@ -101,7 +108,7 @@
           <button type="button" class="tool" data-mini-next data-tip-at="below"><svg class="icon fill"><use href="#i-next"/></svg></button>
         </div>
         <button type="button" class="tool on-air" data-on-air data-tip-at="below" aria-pressed="false" hidden><svg class="icon"><use href="#i-on-air"/></svg></button>
-        <button type="button" class="tool update" data-update data-tip-at="below" hidden><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="10.5"/><circle class="done" cx="12" cy="12" r="10.5" pathLength="100" data-update-done/></svg><svg class="icon"><use href="#i-update"/></svg></button>
+        <button type="button" class="tool update" data-update data-tip-at="below" hidden><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="10.5" pathLength="100"/><circle class="done" cx="12" cy="12" r="10.5" pathLength="100" data-update-done/></svg><svg class="icon"><use href="#i-update"/></svg></button>
         <button type="button" class="tool" data-settings-button data-tip-at="below"><svg class="icon"><use href="#i-settings"/></svg></button>
         <button type="button" class="tool" data-toggle-inspector data-tip-at="below"><svg class="icon"><use href="#i-panel"/></svg></button>
       </div>
@@ -124,13 +131,16 @@
     </aside>
 
     <main class="room" data-room>
-      <div class="stage" data-stage><div class="record-frame" data-record-frame><button type="button" class="record-button" data-record-button tabindex="-1"><canvas class="record" aria-hidden="true" data-record></canvas></button><button type="button" class="tool expand" data-expand tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button></div></div>
+      <div class="stage" data-stage><div class="record-frame" data-record-frame><button type="button" class="record-button" data-record-button tabindex="-1"><canvas class="record" aria-hidden="true" data-record></canvas></button><button type="button" class="tool mini-player" data-mini-player tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-mini"/></svg></button><button type="button" class="tool expand" data-expand tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button></div></div>
       <div class="frame"><div class="scroll" data-scroll><div class="lead" aria-hidden="true" data-lead></div><div class="column" data-column></div></div></div>
+      <section class="face" data-face hidden></section>
       <section class="shelf" data-shelf hidden></section>
       <section class="taste" data-taste hidden></section>
       <div class="composer" data-composer>
         <button type="button" class="jump" data-jump hidden><svg class="icon"><use href="#i-down"/></svg></button>
         <p class="notice" data-notice role="status" hidden></p>
+        <button type="button" class="library-reply" data-library-reply aria-live="polite" hidden></button>
+        <div class="queued-messages" data-queued-messages hidden></div>
         <div class="attachments" data-attachments hidden></div>
         <form class="field" data-form>
           <button type="button" class="pick library-add" data-library-add data-tip-at="above" hidden><svg class="icon"><use href="#i-plus"/></svg></button>
@@ -153,7 +163,7 @@
             <button type="button" class="tool keep" data-keep hidden><svg class="icon"><use href="#i-saved"/></svg></button>
             <h2 data-song></h2>
             <p class="artist" data-artist></p>
-            <p class="album" data-album></p>
+            <p class="album" data-now-album></p>
           </div>
           <div class="progress" data-progress hidden>
             <div class="track" data-track role="slider" tabindex="0" aria-valuemin="0"><div class="fill" data-fill></div><div class="knob" data-knob></div></div>
