@@ -98,7 +98,8 @@ const maximumUnpackedBytes = 5_790_000;
 // Each NetEase queue entry owns its playback observations.
 // The two clients share helpers for the track or Library location in a saved draft.
 // The listening room's scene rules and the music map's two modules add three.
-const maximumEntries = 205;
+// The runtime the terminal and the desktop share, and the services under it, add two entries (2026-12-25).
+const maximumEntries = 207;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
