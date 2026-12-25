@@ -8984,7 +8984,7 @@ export class PiAgentRuntime {
     let ownEntryId = null;
     let ownSessionId = null;
     try {
-      ownEntryId = this.application.beginConversationEntry?.(text, callbacks.libraryRef, listenerText) ?? null;
+      ownEntryId = this.application.beginConversationEntry?.(text, callbacks.libraryRef, listenerText, callbacks.runId ?? null) ?? null;
       if (ownEntryId && this.nameConversations) {
         try { ownSessionId = this.application.ensureMemorySession?.()?.session_id ?? null; } catch { /* The conversation keeps its first message as its name. */ }
       }

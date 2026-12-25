@@ -15,6 +15,7 @@ import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
+import { createListenerRuntime } from "../src/runtime/listener-runtime.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
 
 // Every Spotify read counts against the listener's app quota, and a used-up quota blocks player reads
@@ -44,8 +45,6 @@ const MAX_SLOTS = 4;
 // How much of a reopened conversation the window draws, and how many conversations its list holds.
 const TRANSCRIPT_ENTRIES = 200;
 const SESSION_LIMIT = 5_000;
-// At most this many messages wait in one conversation, as in the terminal.
-const QUEUE_LIMIT = 30;
 
 const coverOf = (item) => (typeof item?.image === "string" ? item.image : null);
 // Spotify pads the queue of a one-song play with that same song, and lists a repeated song once per
@@ -81,35 +80,24 @@ const onAirOf = (view) => (view ? { phase: view.phase, startedAt: view.started_a
 export function runWindowRoom(services, { port, hostPort = null, send, quit = null, focus = null }) {
   const { application: base, rebuildRuntime, saveRuntimeSelection, toolTrace = null, openConversation, modelSettings, saveLanguage, savePlaybackService,
     prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation } = services;
-  // Slot 0 is the core's own application and agent. The core closes every conversation after the room ends.
-  const slots = [{ application: base, runtime: services.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: null }];
+  // The conversations, their agents and the messages waiting behind a reply. Slot 0 is the core's own
+  // application and agent. The core closes every conversation after the room ends.
+  const runtime = createListenerRuntime({ application: base, agent: services.runtime, openConversation, rebuildAgent: rebuildRuntime, maxSessions: MAX_SLOTS,
+    selectionOf: (session) => picks.get(session) ?? null, gate: () => saving, beforeStart });
+  const { slots, sessionOf, slotFor, settle, rebuild } = runtime;
   let current = slots[0];
   let visible = true;
   let pollTimer = null;
   let polling = null;
   let closed = false;
 
-  const sessionOf = (slot) => slot.application.ensureMemorySession?.()?.session_id ?? null;
-  const slotFor = (sessionId) => slots.find((slot) => sessionOf(slot) === sessionId) ?? null;
   const busy = () => slots.some((slot) => slot.turn);
-  // Messages sent while a conversation answers wait here, by conversation, and go one at a time as each
-  // reply ends, as the terminal's queue does. They last as long as the room.
-  const messageQueues = new Map();
-  // A queued message behind another process's reply keeps its agent bound to that conversation.
-  const remoteWaiters = new Map();
-  const openingSlots = new Map();
-  const canReuse = (slot) => !slot.turn && !slot.waiting && !remoteWaiters.has(sessionOf(slot));
-  const reusableSlot = () => canReuse(current) ? current : slots.find(canReuse);
   // Only stable session IDs cross the bridge for an unsent photo. A deletion
   // in another client can then release the corresponding window-local draft.
   const photoSessions = new Set();
-  const queuedOf = (session) => messageQueues.get(session) ?? [];
-  const setQueued = (session, items) => {
-    if (items.length) messageQueues.set(session, items);
-    else { messageQueues.delete(session); remoteWaiters.delete(session); }
-  };
-  // The window gets each waiting message's words and its images' names; the room keeps the images.
-  const queuedShown = (session) => queuedOf(session).map(({ id, text, images }) => ({ id, text, images: images.map((image) => String(image?.name ?? "")) }));
+  // The window gets each waiting message's words and its images' names; the runtime keeps the images. The
+  // window knows a message by the key it sent it with.
+  const queuedShown = (session) => runtime.snapshot({ sessionId: session }).waiting.map(({ commandId, text, images }) => ({ id: commandId, text, images }));
   const sendQueued = (session) => send({ type: "queued", session, items: queuedShown(session) });
   const sessions = () => (base.listSavedSessions?.({ limit: SESSION_LIMIT }) ?? []).map((session) => ({
     id: session.session_id, title: String(session.title ?? "").replace(/\s+/gu, " ").trim(),
@@ -191,21 +179,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       // A writer that exits abruptly leaves its last partial reply in SQLite.
       if (changed || remote) showReplyElsewhere();
-      for (const [id, slot] of remoteWaiters) {
-        if (base.memoryStore?.sessionExists?.(id) === false || sessionOf(slot) !== id) {
-          setQueued(id, []);
-          sendQueued(id);
-        } else if (!slot.application.replyElsewhere?.()) {
-          remoteWaiters.delete(id);
-          drain(slot);
-        }
-      }
+      runtime.checkElsewhere((id) => base.memoryStore?.sessionExists?.(id) !== false);
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
   const scheduleSessions = () => {
     clearTimeout(sessionsTimer);
-    if (closed || (!visible && !remoteWaiters.size)) return;
-    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote || remoteWaiters.size ? LOOK_MS.answering : LOOK_MS.idle);
+    if (closed || (!visible && !runtime.blocked.size)) return;
+    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote || runtime.blocked.size ? LOOK_MS.answering : LOOK_MS.idle);
   };
   // Moves the window to the conversation the terminal or another window opened. A slot that holds it shows
   // it; otherwise an idle slot takes it over. With every slot answering, the next look tries again.
@@ -214,14 +194,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!id || id === sessionOf(current)) return;
     let slot = slotFor(id);
     if (!slot) {
-      slot = reusableSlot();
-      if (!slot && remoteWaiters.size && !openingSlots.has(id)) void allocateSlot(id)?.catch(() => {});
-      if (!slot?.application.followActiveConversation?.()) return;
+      slot = runtime.freeSlot(current);
+      // A new one is opened when the idle ones are kept: for a waiting message, or for something to approve.
+      if (!slot && (runtime.blocked.size || slots.some((candidate) => !candidate.turn)) && !runtime.opening.has(id)) void runtime.allocate(id)?.catch(() => {});
+      if (!slot) return;
+      runtime.leave(slot);
+      if (!slot.application.followActiveConversation?.()) return;
       slot.runtime.restoreSession?.();
       void settle(slot).then(() => { if (slot === current) sendStatus(); }, () => {});
     }
     current = slot;
     remote = null;
+    runtime.restore(slot);
     sendSession(slot);
     sendSessions();
     sendStatus();
@@ -367,8 +351,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       (!picks.has(sessionOf(slot)) && runtimeBehindSelection(slot.runtime.publicStatus?.(), selection))));
     for (const slot of behind) {
       const wanted = picks.get(sessionOf(slot)) ?? null;
-      if (slot.turn) slot.stale = { selection: wanted };
-      else await rebuild(slot, wanted);
+      await runtime.select(slot, wanted);
     }
     if (behind.length) sendStatus();
     if (behind.length || changed !== "settings") await sendModels();
@@ -709,206 +692,125 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   }
 
   // Conversations
-  async function slotForOpening(id) {
-    // A slot holding a message that waits for an import or a rebuild is not free. Reusing it would
-    // send that message in the conversation opened meanwhile.
-    if (id && openingSlots.has(id)) return openingSlots.get(id);
-    const reusable = reusableSlot();
-    if (reusable) {
-      if (id) {
-        reusable.application.resumeSession(id);
-        reusable.runtime.restoreSession?.();
-      } else {
-        reusable.application.startNewSession?.("user_new");
-        reusable.runtime.reset?.();
-      }
-      await settle(reusable);
-      return reusable;
-    }
-    return allocateSlot(id);
-  }
-  function allocateSlot(id) {
-    if (typeof openConversation !== "function" || slots.length + openingSlots.size >= MAX_SLOTS) return null;
-    const key = id ?? Symbol();
-    const opening = (async () => {
-      const opened = await openConversation(id ? { sessionId: id } : { reason: "user_new" });
-      if (closed) { opened.close?.(); return null; }
-      const slot = { application: opened.application, runtime: opened.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: opened.close };
-      slots.push(slot);
-      await settle(slot);
-      return slot;
-    })().finally(() => openingSlots.delete(key));
-    openingSlots.set(key, opening);
-    return opening;
-  }
   async function openSession(id) {
     if (id && sessionOf(current) === id) return sendSession(current);
     const existing = id ? slotFor(id) : null;
     // The terminal follows the conversation the window shows, even one still answering in its slot.
     existing?.application.claimActiveConversation?.();
-    const slot = existing ?? await slotForOpening(id);
+    const slot = existing ?? await runtime.open(id, current);
     if (!slot) return send({ type: "notice", code: "too_many_running" });
     current = slot;
     if (remote?.session !== sessionOf(slot)) remote = null;
+    runtime.restore(slot);
     sendSession(slot);
     sendSessions();
     sendStatus();
   }
 
-  // A message joins its conversation's queue. Past the limit the window gets it back for its composer.
-  function enqueue(session, item, { first = false } = {}) {
-    const waiting = queuedOf(session);
-    if (!first && waiting.length >= QUEUE_LIMIT) {
-      send({ type: "notice", code: "message_busy", text: item.text, session,
-        ...(item.images.length ? { key: item.id } : {}),
-        ...(item.profileSeed ? { key: item.id, profileSeed: item.profileSeed } : {}), ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
-      return false;
-    }
-    setQueued(session, first ? [item, ...waiting] : [...waiting, item]);
-    sendQueued(session);
+  // A message the window gets back for its composer, because it can't wait or be sent here.
+  const giveBack = (session, { commandId, text, images, extras: { profileSeed, libraryRef } }) => send({ type: "notice", code: "message_busy", text, session,
+    ...(images.length ? { key: commandId } : {}), ...(profileSeed ? { key: commandId, profileSeed } : {}), ...(libraryRef ? { key: commandId, libraryRef } : {}) });
+  // A message about a Library location goes only while that location exists. origin is the draft it came from.
+  function originGone(slot, { commandId, context }, { waited = false } = {}) {
+    if (!context?.origin || slot.application.libraryLocationAvailable(context.origin.libraryLocation.ref)) return false;
+    if (waited) slot.application.conversationPending(context.origin, { expectedDraft: "", expectedLibraryRef: null });
+    send({ type: "library-draft-unavailable", key: commandId, session: sessionOf(slot), gone: true, pending: composerOf(slot) });
     return true;
   }
-  // The next waiting message of a conversation starts once nothing answers in it.
-  function drain(slot) {
-    if (closed || slot.turn || slot.waiting || slot.application.replyElsewhere?.()) return;
-    const session = sessionOf(slot);
-    const [next, ...rest] = queuedOf(session);
-    if (!next) return;
-    setQueued(session, rest);
-    sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, albumCandidates: next.albumCandidates, previousAlbums: next.previousAlbums, profileSeed: next.profileSeed, origin: next.origin });
+  const takeDraft = (slot, { context }) => { if (context?.origin) slot.application.conversationPending({ draft: "" },
+    { expectedDraft: context.origin.draft, expectedLibraryRef: context.origin.libraryLocation.ref }); };
+  function beforeStart(slot, input, { waited }) {
+    if (originGone(slot, input, { waited })) return false;
+    if (!waited) takeDraft(slot, input);
+    return true;
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
-  // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, albumCandidates, previousAlbums, profileSeed = null, origin = null } = {}) {
+  // `key` is the window's name for the message, its id if it has to wait.
+  async function prompt(text, images = [], { slot = current, key = null, libraryRef = null, albumCandidates, previousAlbums, profileSeed = null, origin = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
     const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
     const picks = location.libraryRef && Array.isArray(albumCandidates) && albumCandidates.length
       ? { albumCandidates: albumCandidates.slice(0, 20), previousAlbums: Array.isArray(previousAlbums) ? previousAlbums.slice(0, 60) : [] } : {};
-    const item = { id: key ?? randomUUID(), text, images, ...location, ...picks, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
-    const takeDraft = () => { if (origin && !waited) slot.application.conversationPending({ draft: "" },
-      { expectedDraft: origin.draft, expectedLibraryRef: origin.libraryLocation.ref }); };
-    function originGone() {
-      if (!origin || slot.application.libraryLocationAvailable(origin.libraryLocation.ref)) return false;
-      if (waited) slot.application.conversationPending(origin, { expectedDraft: "", expectedLibraryRef: null });
-      send({ type: "library-draft-unavailable", key: item.id, session, gone: true, pending: composerOf(slot) });
-      return true;
-    }
-    // One reply at a time in a conversation. A message sent while it answers, here or in the terminal,
-    // or while an earlier message waits to start, waits its turn in the queue.
-    if (slot.turn || slot.waiting || remoteWaiters.has(session) || slot.application.replyElsewhere?.()) {
-      if (!originGone() && enqueue(session, item)) {
-        if (!slot.turn && !slot.waiting) {
-          remoteWaiters.set(session, slot);
-          scheduleSessions();
-        }
-        takeDraft();
-      }
-      return;
-    }
-    // A new agent being built, or an import replacing the profile under every agent, finishes first.
-    // The slot stays reserved for this conversation until the message starts.
-    if (saving || slot.rebuilding) {
-      slot.waiting = true;
-      if (saving) send({ type: "notice", code: "waiting_for_import" });
-      while (slot.rebuilding || saving) await (slot.rebuilding ?? saving).catch(() => {});
-      if (closed || sessionOf(slot) !== session || slot.turn) {
-        slot.waiting = false;
-        // A message that already waited in the queue goes back to its front; the window no longer holds it.
-        if (!closed && waited) enqueue(session, item, { first: true });
-        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(images.length ? { key: item.id } : {}),
-          ...(profileSeed ? { key: item.id, profileSeed } : {}), ...(item.libraryRef ? { key: item.id, ...location } : {}) });
-        return;
-      }
-    }
-    slot.waiting = false;
-    if (originGone()) return;
-    takeDraft();
-    const id = randomUUID();
-    const settled = Promise.withResolvers();
-    let failed = false;
-    slot.turn = { id, settled: settled.promise };
-    // Once a tool has started, asking again could do the same thing twice.
-    const ran = (error) => error?.toolsExecuted === true || slot.live?.activity.length > 0 ? { toolsExecuted: true } : {};
-    slot.live = { id, user: text, text: "", activity: [], ...location };
-    // Conversations have their own applications. A background answer keeps its picks with
-    // that reply, without moving the wall in the conversation the listener is looking at.
-    const unsubscribePointed = slot.application.onRecordsPointed?.((ids) => {
-      if (closed || slot.live?.id !== id) return false;
-      slot.live.records = ids;
-      if (slot !== current) return false;
-      send({ type: "library-point", session, id, ids });
-      return true;
-    });
-    send({ type: "turn", session, id, state: "start", text, ...(images.length ? { key: item.id } : {}),
-      ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
-    sendSessions();
-    const unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
-      if (event.type === "tool_execution_start") {
-        const call = { call: event.toolCallId, tool: event.toolName, args: event.args ?? {}, state: "running" };
-        slot.live?.activity.push(call);
-        send({ type: "activity", session, id, ...call });
-      }
-      if (event.type === "tool_execution_end") {
-        const state = event.isError ? "failed" : "done";
-        const call = slot.live?.activity.find((entry) => entry.call === event.toolCallId);
-        if (call) call.state = state;
-        send({ type: "activity", session, id, call: event.toolCallId, tool: event.toolName, state });
-        if (PLAYER_TOOLS.test(event.toolName)) void refreshPlayer({ queue: true });
-      }
-    }) ?? (() => {});
+    const input = { commandId: key ?? randomUUID(), text, images, extras: { ...location, ...picks, ...(profileSeed ? { profileSeed } : {}) },
+      context: origin ? { origin } : null };
+    let sent;
     try {
-      const result = await slot.runtime.prompt(text, {
-        ...location, ...picks,
-        ...(profileSeed ? { profileSeed } : {}),
-        ...(images.length ? { images } : {}),
-        // The conversation keeps the words with each image's stand-in or description, so the saved
-        // turn matches this live one by that text.
-        onImagesReady: ({ text: kept }) => { if (slot.live) slot.live.user = kept; },
-        onTextDelta: (delta) => { if (slot.live) slot.live.text += delta; send({ type: "text", session, id, delta }); },
-        onTextReplace: (replacement) => { if (slot.live) slot.live.text = replacement; send({ type: "text", session, id, replace: replacement }); },
-        onModelRetry: ({ attempt, maxRetries }) => send({ type: "retry", session, id, attempt, maxRetries }),
-        // The model names a new conversation after its first reply. This process saved the name, so the
-        // look for another process's changes would not notice it.
-        onConversationNamed: () => { if (!closed) sendSessions(); },
-      });
-      const entry = latestEntry(slot);
-      if (entry && slot.live?.records?.length && result.status !== "aborted") {
-        recordsByEntry.set(entry, slot.live.records);
-        if (recordsByEntry.size > MAX_SLOTS * TRANSCRIPT_ENTRIES) recordsByEntry.delete(recordsByEntry.keys().next().value);
-      }
-      // Music started and the model then failed: the text names the music, and the reason goes beside it.
-      const { refusal = null, connectionFailed = false } = result;
-      failed = Boolean(refusal || connectionFailed);
-      send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry, ...ran(),
-        ...(refusal ? { code: refusal.code, message: refusal.message } : {}), ...(connectionFailed ? { connection: true } : {}),
-        receipts: (result.spotify_write_receipts ?? []).map((receipt) => ({ action: receipt.action, state: receipt.state,
-          targets: receipt.targets ?? [], device: receipt.device?.name ?? null })) });
+      // A message sent while one answers here, in the terminal, or while an earlier one waits to start, waits its turn.
+      if (runtime.mustWait(slot) && originGone(slot, input)) return;
+      sent = runtime.submit({ sessionId: session, ...input });
     } catch (error) {
-      failed = true;
-      send({ type: "turn", session, id, state: "error", message: errorText(error), code: typeof error?.code === "string" ? error.code : null,
-        connection: error?.code === "model_connection_failed", ...ran(error), entry: latestEntry(slot) });
-    } finally {
-      unsubscribePointed?.();
-      unsubscribe();
-      slot.turn = null;
-      slot.live = null;
+      if (error?.code !== "queue_full") throw error;
+      return giveBack(session, input);
+    }
+    if (sent.state === "queued") {
+      if (runtime.blocked.has(session)) scheduleSessions();
+      takeDraft(slot, input);
+    }
+    await sent.done;
+  }
+  // What the runtime reports, as the window's messages.
+  const pointed = new Map();
+  const turnKeys = ({ commandId, images, extras }, waited) => ({ ...(images.length ? { key: commandId } : {}),
+    ...(extras.libraryRef ? { key: commandId, libraryRef: extras.libraryRef } : {}), ...(waited ? { queued: commandId } : {}) });
+  // Once a tool has started, asking again could do the same thing twice.
+  const ran = (error, live) => error?.toolsExecuted === true || live.activity.length > 0 ? { toolsExecuted: true } : {};
+  const reports = {
+    "inputs.changed": ({ session }) => sendQueued(session),
+    "run.gated": () => { if (saving) send({ type: "notice", code: "waiting_for_import" }); },
+    "input.returned": ({ session, input }) => giveBack(session, input),
+    "run.started": ({ session, runId: id, input, slot, waited }) => {
+      // Conversations have their own applications. A background answer keeps its picks with
+      // that reply, without moving the wall in the conversation the listener is looking at.
+      pointed.set(id, slot.application.onRecordsPointed?.((ids) => {
+        if (closed || slot.live?.id !== id) return false;
+        slot.live.records = ids;
+        if (slot !== current) return false;
+        send({ type: "library-point", session, id, ids });
+        return true;
+      }));
+      send({ type: "turn", session, id, state: "start", text: input.text, ...turnKeys(input, waited) });
+      sendSessions();
+    },
+    "run.activity": ({ session, runId: id, call, tool, args, state }) => {
+      send({ type: "activity", session, id, call, tool, ...(args ? { args } : {}), state });
+      if (state !== "running" && PLAYER_TOOLS.test(tool)) void refreshPlayer({ queue: true });
+    },
+    "run.text": ({ session, runId: id, append, replace }) => send({ type: "text", session, id, ...(replace === undefined ? { delta: append } : { replace }) }),
+    "run.retry": ({ session, runId: id, attempt, maxRetries }) => send({ type: "retry", session, id, attempt, maxRetries }),
+    // The model names a new conversation after its first reply. This process saved the name, so the
+    // look for another process's changes would not notice it.
+    "session.named": () => { if (!closed) sendSessions(); },
+    "run.ended": ({ session, runId: id, slot, live, result, error }) => {
+      const entry = latestEntry(slot);
+      if (error) {
+        send({ type: "turn", session, id, state: "error", message: errorText(error), code: typeof error?.code === "string" ? error.code : null,
+          connection: error?.code === "model_connection_failed", ...ran(error, live), entry });
+      } else {
+        if (entry && live.records?.length && result.status !== "aborted") {
+          recordsByEntry.set(entry, live.records);
+          if (recordsByEntry.size > MAX_SLOTS * TRANSCRIPT_ENTRIES) recordsByEntry.delete(recordsByEntry.keys().next().value);
+        }
+        // Music started and the model then failed: the text names the music, and the reason goes beside it.
+        const { refusal = null, connectionFailed = false } = result;
+        send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry, ...ran(null, live),
+          ...(refusal ? { code: refusal.code, message: refusal.message } : {}), ...(connectionFailed ? { connection: true } : {}),
+          receipts: (result.spotify_write_receipts ?? []).map((receipt) => ({ action: receipt.action, state: receipt.state,
+            targets: receipt.targets ?? [], device: receipt.device?.name ?? null })) });
+      }
+      pointed.get(id)?.();
+      pointed.delete(id);
       // The window already drew this reply from the turn's own messages.
       if (slot === current) { try { drawn = JSON.stringify([session, transcript(slot)]); } catch { /* The next look redraws. */ } }
-      settled.resolve();
-      // A model or service change made while this turn ran applies now.
-      if (slot.stale) await rebuild(slot, slot.stale.selection ?? null).catch(() => {});
+    },
+    "run.settled": ({ slot }) => {
       if (slot === current) sendStatus();
       sendSessions();
       void refreshPlayer();
-      // A reply that ended, or that the listener stopped, lets the next waiting message go. After one that
-      // failed the rest keep waiting, so a model out of reach does not fail them one by one; they go on
-      // after the next reply that ends.
-      if (!failed) drain(slot);
-    }
-  }
+    },
+  };
+  runtime.subscribe({}, ({ type, sessionId: session, ...event }) => reports[type]?.({ session, ...event }));
 
   // Models. The default, saved in settings.json, is what the terminal uses and every new conversation
   // starts with. A model chosen in the window's menu is that conversation's alone, kept by its id here
@@ -922,48 +824,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let defaults = null;
   const sameSelection = (left, right) => (left?.provider ?? null) === (right?.provider ?? null) && (left?.model ?? null) === (right?.model ?? null) &&
     (left?.effort ?? null) === (right?.effort ?? null);
-  // A slot that holds another conversation than the one it was built for gets that one's model.
-  async function settle(slot) {
-    const wanted = picks.get(sessionOf(slot)) ?? null;
-    if (slot.turn || sameSelection(slot.selection, wanted)) return;
-    await rebuild(slot, wanted);
-  }
-
-  // A rebuilt agent keeps the conversation so far. A null selection builds the default.
-  async function rebuild(slot, selection) {
-    const earlier = slot.rebuilding;
-    let finish = () => {};
-    const work = new Promise((resolve) => { finish = resolve; });
-    // Set before any await, so a prompt in this turn waits for this rebuild and not an older one.
-    slot.rebuilding = work;
-    try {
-      if (earlier) await earlier.catch(() => {});
-      // A newer choice queued behind this one does the swap. This one must not finish last and replace it.
-      if (slot.rebuilding !== work) return;
-      slot.stale = null;
-      const previous = slot.runtime;
-      const next = slot === slots[0] ? await rebuildRuntime(selection ?? undefined) : await rebuildRuntime(selection ?? undefined, slot.application);
-      if (slot.rebuilding !== work) {
-        try { next.reset?.(); } catch { /* The newer rebuild owns the slot. */ }
-        return;
-      }
-      next.restoreSession?.();
-      slot.runtime = next;
-      slot.selection = selection ?? null;
-      try { previous.reset?.(); } catch { /* A finished agent has nothing left to clear. */ }
-    } finally {
-      finish();
-      if (slot.rebuilding === work) slot.rebuilding = null;
-    }
-  }
   // Every agent again, after a sign-in, an import or a new default: each with its conversation's model.
   // One that answers is rebuilt when its reply ends.
   async function rebuildAll() {
     if (typeof rebuildRuntime !== "function") return;
     for (const slot of slots) {
       const wanted = picks.get(sessionOf(slot)) ?? null;
-      if (slot.turn) slot.stale = { selection: wanted };
-      else await rebuild(slot, wanted);
+      await runtime.select(slot, wanted);
     }
     sendStatus();
   }
@@ -972,8 +839,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const session = sessionOf(slot);
     const own = defaults && sameSelection(selection, defaults) ? null : selection;
     keep(session, own);
-    if (slot.turn) slot.stale = { selection: own };
-    else await rebuild(slot, own);
+    await runtime.select(slot, own);
     sendStatus();
   }
   // A new default is saved first, so a reply that ends meanwhile, the terminal and a new conversation
@@ -1036,7 +902,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       if (holder === current) shown = true;
     }
-    for (const id of ids) if (!slotFor(id)) { keep(id, null); messageQueues.delete(id); }
+    for (const id of ids) if (!slotFor(id)) { keep(id, null); runtime.forget(id); }
     if (refusal) send({ type: "notice", ...refusal });
     if (deleted.length) send({ type: "sessions-deleted", ids: deleted });
     if (shown) sendSession(current);
@@ -1677,14 +1543,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     unqueue: (data) => {
       const session = sessionOf(current);
       if (data.session && data.session !== session) return;
-      const waiting = queuedOf(session);
-      const taken = waiting.find((item) => item.id === String(data.id ?? ""));
-      if (taken) setQueued(session, waiting.filter((item) => item !== taken));
-      sendQueued(session);
-      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text,
-        ...(taken.profileSeed ? { profileSeed: taken.profileSeed } : {}), ...(taken.libraryRef ? { libraryRef: taken.libraryRef } : {}) });
+      const waiting = runtime.waitingOf(session).find((item) => item.commandId === String(data.id ?? ""));
+      const taken = waiting && runtime.withdraw(waiting);
+      if (!taken) sendQueued(session);
+      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.commandId, text: taken.text,
+        ...(taken.extras.profileSeed ? { profileSeed: taken.extras.profileSeed } : {}), ...(taken.extras.libraryRef ? { libraryRef: taken.extras.libraryRef } : {}) });
     },
-    cancel: () => { if (current.turn) current.runtime.abort?.(); },
+    cancel: () => { if (current.turn) runtime.cancel({ runId: current.turn.id }); },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
     edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
@@ -1987,7 +1852,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
       clearTimeout(draftListTimer);
-      const settling = slots.filter((slot) => slot.turn).map((slot) => { slot.runtime.abort?.(); return slot.turn.settled; });
+      const settling = runtime.close({ mode: "interrupt" });
       signIn?.controller.abort();
       if (writingImport) {
         const finishing = () => hostPort?.postMessage?.({ type: "finishing-import" });
@@ -1997,7 +1862,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       await closeImport();
       await Promise.all([endingBuild, playlistTasteImport]);
-      await Promise.race([Promise.allSettled(settling), new Promise((done) => setTimeout(done, 2000))]);
+      await Promise.race([settling, new Promise((done) => setTimeout(done, 2000))]);
       await Promise.allSettled(exports);
       resolve({});
     })();
