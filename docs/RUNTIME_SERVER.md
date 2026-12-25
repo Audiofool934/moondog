@@ -1,271 +1,309 @@
-# Moondog runtime and server
+# Moondog runtime and server: phases 1 to 3
 
-**Design proposal for review** · Baseline [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839)
+**Build spec, for review** · Written against [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839) · Nothing here is implemented
 
-A listener asks Moondog to build a set for the evening, closes the laptop app, and opens the terminal halfway through the reply.
-What should the terminal find?
+A listener asks Moondog to build a set for the evening, quits the desktop app, and opens the terminal halfway through the reply.
+The terminal should show the same conversation, the text so far, and the same running reply, with a Cancel that works.
 
-It should find the same conversation, the text so far, and the same running task, with a working Cancel button.
-If the laptop app was also playing the music, closing it may have removed the only available player.
-The task can continue even when the sound cannot.
+This spec covers the work that makes that true on one computer.
+Devices, remote access, mobile playback, durable jobs, and radio programs are in the [vision note](RUNTIME_SERVER_VISION.md), and nothing here depends on them.
 
-**Give one runtime ownership of a listener's active work.**
-Clients attach to that runtime and can leave independently.
-Players report what actually happened on their devices.
+## The problem in today's code
 
-The first milestone is local desktop and terminal continuity.
-Remote access, mobile playback, and unattended radio are later proposals.
-The API names below illustrate the design and are not available commands.
+The desktop and the terminal share code and files, but each builds its own applications and agents.
 
-## What changes
+- The [launcher](../scripts/moondog.mjs#L943) builds every service inside the process that ran it, and the desktop runs that same launcher in an Electron [utility process](../app/main.mjs#L268).
+- The [window room](../app/window-room.mjs#L85) owns its conversations, their agents, and the messages waiting behind a reply. Quitting [aborts running replies](../app/window-room.mjs#L1990).
+- A second process sees a partial reply because the first one saves it to SQLite up to four times a second and the second one [polls](../app/window-room.mjs#L179). It cannot stop the reply.
+- The terminal saves its waiting messages with the conversation. The desktop keeps its own only in memory, with their images and Library references.
 
-Today the two clients share code and persistent data.
-The [launcher](../scripts/moondog.mjs#L1011) builds applications and agent instances for the process that invoked it.
-[Electron](../app/main.mjs#L272) starts a utility process and connects the [desktop host](../app/core-process.mjs) over a message port.
-The [window room](../app/window-room.mjs#L85) tracks live conversations, queues inputs, and [aborts turns on shutdown](../app/window-room.mjs#L1990).
-To display a reply from another process, it [polls for database changes](../app/window-room.mjs#L179) and the [memory store](../src/memory/local-memory-store.mjs#L799) checks the writer's process ID.
+## Outcome and scope
 
-This lets two processes see the same partial reply.
-Only the process running the turn holds its cancellation handle.
-Moving that handle and the input queue into a shared runtime gives either client the same control over the turn.
+After phase 3:
 
-## One process, three boundaries
+1. Quitting either client leaves a running reply running.
+2. Either client can cancel a reply or withdraw a waiting message, whichever client sent it.
+3. A message that was accepted survives a crash and is never sent twice.
+4. Only one process writes conversations and memory at a time, including against older versions.
+
+Out of scope: playback after its player has quit, control of one client's player from another, conversations across computers, and new jobs or programs.
+
+The terminal client ships for macOS and Linux only, through npm.
+On Windows the desktop is the only client, so it keeps the runtime inside its own process and gets no server in phase 3.
+
+## Decisions
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 1 | One runtime owns live sessions, runs, and waiting inputs. The clients own navigation, focus, and layout. | This is the state that has to outlive a client. |
+| 2 | SQLite's own exclusive lock on `memory.sqlite` decides who the owner is. | It also shuts out older versions, and the system releases it after a crash. See [Ownership](#ownership-and-older-versions). |
+| 3 | A run ends when the reply ends. There is no `waiting` state. | An approval arrives as a later message, which is its own run. |
+| 4 | Pending approvals stay in memory, and hold their session and the server open for up to 30 minutes. | An old approval should not come back to life after a restart. |
+| 5 | After an interruption, every waiting input is held until the listener acts. | The terminal already restores its queue paused. |
+| 6 | Reconnecting always loads a fresh snapshot. There is no replay buffer. | One recovery path to build and test. |
+| 7 | Players stay in the clients. | Closing the Mac window already only hides it, so its sound continues. |
+| 8 | Client and server must speak the same protocol version. | npm and the desktop release from one tag, so a mismatch is short. |
+
+## Runtime contract
+
+`src/runtime/listener-runtime.mjs` exports `createListenerRuntime(services)`.
+It has no knowledge of sockets, Electron, or terminals, and it runs in a test with a fake agent.
+Pi stays behind `src/runtime/pi/`, and domain rules stay in `src/core/`.
+
+| Call | Result |
+| --- | --- |
+| `submit({ sessionId, commandId, input, clientId })` | `{ runId, state }` once the input is saved |
+| `cancel({ runId })` | The run's state. Cancelling a finished run changes nothing. |
+| `withdraw({ runId })` | The input, so the client can put it back in the composer, or `already_started` |
+| `resume({ sessionId })` | Releases held inputs |
+| `snapshot({ sessionId })` | The conversation, its runs, held inputs, any pending approval, and `seq` |
+| `subscribe({ sessionId }, listener)` | Events numbered from that session's `seq` |
+| `close({ mode })` | `drain` waits for the active runs, `interrupt` stops and saves them |
+
+### Runs
 
 ```text
- Desktop      TUI      CLI      Future mobile client
-    |          |        |                 |
-    +----------+--------+-----------------+
-                   commands, queries, events
-                          |
-   +----------------------v----------------------+
-   | Server                                      |
-   | connections, identity, permissions, streams  |
-   |                     |                       |
-   | Runtime             v                       |
-   | sessions and runs    listening and programs |
-   | listener data        background jobs        |
-   |                     |                       |
-   | Core and adapters   v                       |
-   | Pi, storage, music services, device calls   |
-   +----------------------+----------------------+
-                          | bidirectional connection
-                          v
-                Authorized device player
+queued -> running -> completed | cancelled | failed | interrupted
+   |
+   +-> withdrawn
+held -> queued (resume) | withdrawn
 ```
 
-The server and runtime ship together in one local process.
-The same client connection can carry both user commands and requests to a device player.
+- A session has one active run. Other sessions run beside it, up to today's limit of four.
+- The run ID is chosen at acceptance and becomes the conversation's `entry_id` when the run starts, so there is one ID from Send to history.
+- `cancelled` is stored as today's `aborted` outcome.
+- Cancel names a run ID. A late click cannot stop the next reply.
+- Cancel stops further work. It does not undo what a tool already did, and the reply keeps its receipts.
+- If a run fails, the inputs behind it are held, as the desktop does now.
+- With no client attached, the active run finishes and no waiting input starts. The next one starts when a client opens that session.
 
-- **Runtime** decides which actions can proceed, owns live work, and commits results.
-  It accepts an authenticated caller context and works in a test process without sockets, Electron, a terminal, or a configured model.
-  Pi runs agent turns behind an adapter.
-  Browsing the library and controlling playback remain available without a model.
-- **Server** discovers and authenticates connections, checks access, negotiates protocol versions, and routes calls and subscriptions.
-  It hosts the runtime and translates transport failures into connection or device state.
-  The existing [model gateway](../gateway/README.md) remains a separate service with no ownership of listener sessions.
-- **Client** renders domain data and owns navigation, focus, scroll position, and local editing.
-  Two windows can follow different sessions.
-  A shared draft uses a revision check so a stale editor cannot overwrite a newer draft.
-  Submitted inputs belong to the runtime.
+### Saved inputs
 
-Keep domain rules in `src/core/` and Pi integration in `src/runtime/pi/`.
-Extract execution management into `src/runtime/`, wire contracts into `src/protocol/`, transport and process management into `src/server/`, and the shared JavaScript client into `src/client/`.
-A native client can implement the wire contract independently.
+Add one table to `memory.sqlite`:
 
-## What stays alive
-
-| Object | Owner and lifetime | When the last client leaves |
-| --- | --- | --- |
-| Listener | Runtime, one state directory per listener environment | Profile, library, memory, and preferences persist |
-| Session | Runtime, until deleted | History and pending inputs persist, idle agent instances can unload |
-| Run | Session, one execution of a submitted input | Continues until completion, cancellation, failure, or interruption |
-| Job | Runtime, may reference its originating session | Continues under its own cancellation and recovery rules |
-| Program | Runtime, bounded by the listener's instructions | Can keep planning while its authorization remains valid |
-| Playback target | Player or music service | May continue, stop, or become unobservable |
-| Device | Registered identity with revocable grants | Identity persists, live capabilities expire |
-| Client | One connection | Subscriptions and view state are released |
-
-### Sessions and runs
-
-Persist an accepted input and its command receipt in one transaction before acknowledging it.
-Allow one active run per session and queue additional submissions in acceptance order.
-Different sessions can run concurrently within available model and hardware capacity.
-A waiting run retains its place until it resumes or terminates.
-
-```text
-queued -> running <-> waiting
-             |
-             +-> completed | cancelled | failed | interrupted
+```sql
+CREATE TABLE IF NOT EXISTS session_inputs (
+  run_id TEXT PRIMARY KEY NOT NULL,
+  session_id TEXT NOT NULL REFERENCES conversation_branches(session_id) ON DELETE CASCADE,
+  command_id TEXT NOT NULL UNIQUE,
+  position INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('queued', 'held', 'started', 'withdrawn')),
+  text TEXT NOT NULL,
+  extras_json TEXT NOT NULL DEFAULT '{}',
+  pid INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
 ```
 
-Cancel by run ID so a late click cannot cancel the following turn.
-Queued inputs can be withdrawn before dispatch.
-A cancellation request stops further work where possible and preserves receipts for effects that already occurred.
-Closing a view only detaches its subscription.
+- `submit` commits the row before it answers. The same `commandId` with the same input returns the first answer. With a different input it is refused. Clients use random IDs.
+- `extras_json` holds the Library reference, album picks, and profile seed that the desktop queue carries today.
+- Image bytes stay in memory. After a crash the input is held and says its images need attaching again.
+- Starting a run marks the row `started` and creates the conversation entry in one transaction, and only if the row is still `queued`. Two processes cannot both send it.
+- `pid` names the process holding the input, as `conversation_writers` does for replies. When that process is gone, its queued inputs become held.
+- Rows that are `started` or `withdrawn` are deleted after 24 hours, which is the retry window.
+- Messages an older terminal left in `queued_json` are moved into this table, held, when the session opens.
+- The schema version stays at 3, as the store already does for additive tables, so going back to beta.12 still works. That version will not show inputs saved here.
 
-### Jobs and radio
+### Pending approvals
 
-A run can start a job, record its ID in the conversation, and finish before the job does.
-An import can resume from a checkpoint.
-A music generation job can publish its result back to the originating conversation.
-Cancelling the originating run does not implicitly cancel a job already handed off.
-Expose that job and its own cancel action to the listener.
+Playlist plans, playlist edits, Spotify removals, and link previews that wait for a yes live [in the application object](../src/core/moondog-application.mjs#L411).
+Opening, following, or unloading a session drops them today.
 
-A future radio program would retain intent, target, recent plays, upcoming tracks, and an end condition.
-For a three-hour work session, the runtime can wake on a low queue, a skip, or the end time.
-The agent can choose the next set on demand without holding a model request open for three hours.
-If the target disappears, keep the plan and wait for an authorized player.
-Do not move sound to another device without permission.
+- One session has one application, so either client can give the approval.
+- A session with a pending approval is not unloaded for 30 minutes after its last activity. An idle session without one can be unloaded at any time.
+- The snapshot lists each approval with its text and expiry, and `approval.expired` is sent when one is dropped.
+- After a crash or an explicit stop, the approval is gone and the client says so. The listener asks again.
 
-## Playback across conversations and devices
+## Phase 1: one runtime inside each client
 
-A listener can start an album in one conversation, discuss it in another, and skip a track from a third client.
-All three actions refer to the same playback target.
-A conversation can request playback without owning the player.
+No new process and no change the listener is meant to notice, except that the desktop's waiting messages now survive a crash.
 
-A device has a stable identity and can have several clients.
-A target identifies a specific output, such as a desktop player or a Spotify Connect speaker.
-One device may expose several targets and a service may expose a target without a Moondog client on it.
-Start with one selected target per listener and keep queues and control ordering per target.
+1. **Move service construction out of `main()`.** `createListenerServices(environment, host)` in `src/runtime/` builds what the launcher builds now, and one `close()` ends it in today's order.
+2. **Build the runtime.** Move the [slots, queue, prompt, and drain logic](../app/window-room.mjs#L784) out of the window room.
+3. **Move the desktop onto it.** The room translates runtime events into its existing window messages, so the renderer does not change.
+4. **Move the terminal onto it.** Its queue goes through `submit` and `withdraw`.
 
-| Question | Source of truth |
-| --- | --- |
-| What did the listener request? | Runtime command receipt |
-| What should play next? | Runtime plan for the target |
-| What is playing now? | Latest fresh observation from the player or service |
-| How much did the listener hear? | Observed progress evaluated by the [play follower](../src/core/play-follower.mjs) |
+Each step is its own pull request.
+Cross-process polling and `conversation_writers` stay, because two processes still exist.
 
-Build on the existing [player bridge](../app/preview-player.mjs) and [listening state](../src/core/listening-now.mjs).
-A device advertises supported operations for the current connection.
-The server can invoke only capabilities the device has granted.
-A playback grant gives no general access to local files or shell commands.
+**Done when** these pass with two in-process clients and a fake agent:
 
-### Two races the design must handle
+- Client A submits, detaches mid-reply, and client B cancels. The saved outcome is `aborted`, with the text so far.
+- A cancel for a finished run does not affect the run that follows it.
+- The same `commandId` sent twice makes one run.
+- A crash with one active run and two waiting inputs recovers as `interrupted` with both inputs held, in order.
+- An approval survives an attempt to unload its session, and either client can confirm it.
+- The existing window room and terminal tests pass unchanged, apart from ones that read the moved internals.
 
-**A slow search finishes after a manual selection.**
-The agent reads target A at control revision 42 and starts searching.
-The listener selects another track, advancing the revision to 43.
-Serialize commands per target and check the target identity and expected revision immediately before dispatch.
-Reject the stale request with the latest state so the agent can reconsider.
-Ordinary progress updates do not advance this revision.
-An external player can still change after dispatch, so reconcile the outcome against its next observation.
+Phase 1 is worth merging even if phases 2 and 3 are never built.
 
-**A phone disconnects after receiving Play.**
-Record the command ID, target, and dispatch before sending the request.
-Distinguish acceptance, dispatch, and observed playback.
-If confirmation is lost, show the last observation as stale and the outcome as unknown.
-On reconnect, request fresh state and ignore reports from the previous connection generation.
-Do not count unobserved time as listening or replay the command blindly.
+## Phase 2: a server, on isolated state only
 
-## Protocol and recovery
+### Process
 
-Use the same domain messages over local and remote transports.
-Negotiate a protocol version and optional capabilities before opening subscriptions.
-Reject incompatible versions with an actionable upgrade message.
-The encoding and transport library remain open.
+`scripts/moondog.mjs serve` starts the runtime and listens.
+Clients start it on demand, detached, with its output going to a log file in the state directory.
+Until phase 3 it refuses the default state directory, so it cannot touch a real profile.
 
-| Interaction | Examples |
-| --- | --- |
-| Query | `sessions.get`, `runs.get`, `playback.get`, `devices.list`, `jobs.list` |
-| Command | `sessions.submit`, `runs.cancel`, `playback.next`, `queue.append`, `jobs.cancel` |
-| Event | `run.started`, `run.text.delta`, `playback.observed`, `run.completed` |
-| Device request | `music.play` addressed to a granted target, with a correlated result |
+One server serves one pair of state and config directories.
+It exits 60 seconds after the last client leaves, once no run is active and no approval is pending.
+`moondog serve --stop` drains it, and `--stop --now` interrupts it.
 
-For example, the desktop submits an input.
+### Startup
+
+1. The client connects to the socket. If that works, it is done.
+2. Otherwise it starts a server and retries for up to 10 seconds.
+3. The server takes ownership of `memory.sqlite`. If it cannot, it exits, and the client keeps trying the socket.
+4. Only the owner removes a leftover socket file and listens.
+
+Two clients that launch together may start two servers. One wins step 3 and both clients reach it.
+
+The socket is `server.sock` in the state directory, which must be mode `0700`.
+Socket paths are limited to about [103 bytes on macOS and 107 on Linux](https://nodejs.org/api/net.html#identifying-paths-for-ipc-connections).
+A longer path uses a private per-user directory under the system's temporary directory, named by a hash of the two directories.
+The file permissions are the access check: any process running as the same user can connect, and can already read the same files.
+
+### Protocol
+
+One JSON object per line, in both directions.
 
 ```json
-{
-  "id": "req_1",
-  "method": "sessions.submit",
-  "params": {
-    "commandId": "cmd_7",
-    "sessionId": "s_2",
-    "input": { "text": "Find an album for tonight." }
-  }
-}
+{ "id": 1, "method": "hello", "params": { "protocol": 1, "version": "0.4.0", "client": "terminal", "locale": "en" } }
+{ "id": 2, "method": "session.submit", "params": { "commandId": "c7", "sessionId": "s2", "input": { "text": "Find an album for tonight." } } }
+{ "id": 2, "result": { "runId": "r9", "state": "queued" } }
+{ "event": "run.text", "sessionId": "s2", "seq": 41, "data": { "runId": "r9", "append": "Try " } }
 ```
 
-The server acknowledges durable acceptance.
-
-```json
-{ "id": "req_1", "result": { "runId": "r_9", "status": "queued" } }
-```
-
-The request ID correlates one exchange.
-The command ID survives retries across connections.
-Scope deduplication to a stable authenticated caller and command ID.
-Return the existing receipt for the same payload and reject reuse with different parameters.
-Keep receipts through the supported retry window and require reconciliation for expired or uncertain operations.
-An external service can execute a request just before the server crashes.
-Local deduplication alone cannot guarantee exactly-once execution there.
-
-### Attach, resume, and fall behind
-
-1. Subscribe to a scope such as session `s_2`.
-   Capture its snapshot and cursor together and buffer subsequent events during delivery.
-2. Apply events in sequence within that scope.
-   The snapshot includes the active run ID, accumulated text, pending inputs, and current status.
-3. On reconnect, present the scope, server generation, and last applied sequence.
-   Replay the missing suffix if it remains in the buffer.
-4. On a gap, expired cursor, or server restart, replace the view with a fresh snapshot.
-   Bound each subscriber's backlog and resync slow readers so they cannot stall a run.
-
-Persist conversation entries, queued inputs, job metadata, and action receipts.
-Checkpoint partial replies and resumable work.
-Keep transient deltas and progress in bounded memory.
-A fresh snapshot must be sufficient to render current state without replaying every token.
-
-### Restart is different from reconnect
-
-| Before a server crash | On recovery |
+| Kind | Phase 2 surface |
 | --- | --- |
-| Active model turn | Preserve checkpointed text, mark interrupted, and expose retry |
-| Queued follow-up | Restore order and recheck prerequisites, hold inputs that depend on an interrupted turn |
-| Checkpointed import | Resume from the last committed checkpoint |
-| Paid generation or external write | Query the provider when possible, surface uncertainty before any repeat |
-| Playing track | Ask the player for current state before reporting playback |
+| Requests | `hello`, `session.open`, `session.submit`, `session.resume`, `run.cancel`, `run.withdraw`, `session.close` |
+| Events | `run.queued`, `run.started`, `run.text`, `run.activity`, `run.ended`, `inputs.changed`, `approval.changed`, `approval.expired`, `session.resync` |
 
-## Local first, remote by choice
+- `session.open` answers with the snapshot and subscribes in one step, so no event falls between them.
+- Text events carry either `append` or `replace`, as the window's do now.
+- A client more than 1 MB behind loses its backlog and gets `session.resync`, and opens the session again. A slow client never slows a run.
+- Requests are limited to 64 MB, which leaves room for images.
+- After a lost connection the client reconnects, opens its session, and sends any unanswered `submit` again with the same `commandId`.
 
-On first use, a client discovers the server for the selected state directory.
-Use a user-restricted Unix domain socket or Windows named pipe.
-Acquire an exclusive operating system lock before opening the directory for business writes.
-If two clients launch at once, the losing process connects to the owner after it becomes ready.
-A stale endpoint alone is insufficient evidence that the owner is gone.
+### Versions
 
-Default to on-demand startup and idle shutdown.
-Active runs, jobs, programs, and playback that needs supervision keep the server alive.
-An explicit server stop drains or interrupts work and records the outcome before releasing the lock.
-Persistent and foreground modes support a home host and development respectively.
+`hello` with a different protocol number is refused, with both versions in the answer.
 
-Remote access is opt-in.
-A first implementation could use authenticated WebSockets over TLS on a private network.
-Pair devices explicitly, scope and revoke grants, and recheck access on reconnect.
-Keep provider credentials with the adapter that needs them.
-A remote client receives authorized domain data, never a database mount or a copy of every provider token.
-Choosing a remote host attaches to that host's listener environment.
-It does not merge two independent libraries or provide offline multi-writer sync.
+- **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
+- **Older client, newer server:** the client says which version is running and how to update.
 
-## Migration and acceptance tests
+### Environment
 
-| Phase | Change | Proof before moving on |
+Today each client [passes its own environment](../app/main.mjs#L95) to its core.
+With a shared server, the first client to start would decide for the other. So:
+
+| Setting | Rule |
+| --- | --- |
+| State and config directories | Part of the server's identity. A different pair is a different server. |
+| `PATH` | Read from the login shell by the server, as the desktop does now. |
+| Language, region, terminal features | Sent by each client in `hello`, never taken from the server's own environment. |
+| `MOONDOG_PROVIDER`, `MOONDOG_MODEL`, `MOONDOG_EFFORT` | Sent with each `submit` and used for that run only. |
+| Provider keys set as environment variables | Sent with each `submit`, held in memory for that run, and never saved or logged. |
+| Other `MOONDOG_*` settings | Read once at server start. `moondog doctor` shows the server's values. |
+
+### Two things to prove first
+
+Both can change the plan, so they come before the rest of phase 2.
+
+1. **Running the server from the packaged Mac app.** A utility process belongs to the app, so the server has to be a separate process. The candidate is the app's own binary with `ELECTRON_RUN_AS_NODE`, which works while the [`runAsNode` fuse](https://www.electronjs.org/docs/latest/tutorial/fuses) is on, its default. Check it in a signed and notarized build, after the app has quit.
+2. **Permission to read the Music app.** macOS may tie that permission to the app that started the process. Check a server started from the desktop and one started from a terminal, with the other client then using it. If it differs, Music app reads stay in the client.
+
+**Done when**, against a temporary state directory:
+
+- Twenty simultaneous client starts give one server, and every client connects.
+- Killing the server mid-reply and reconnecting shows the saved text once, marked interrupted, with waiting inputs held.
+- Dropping the connection after `submit` and before its answer makes one run.
+- A client that stops reading does not delay another client's text.
+- Both checks above have a written result.
+
+## Phase 3: the real profile
+
+### Ownership and older versions
+
+The server opens `memory.sqlite` with `PRAGMA locking_mode = EXCLUSIVE` and takes a write lock at once.
+This was tried with beta.12's store on Linux with Node 22:
+
+| Situation | Result |
+| --- | --- |
+| An older client is open, even idle, and the server starts | The server is refused: `database is locked` |
+| The server is running and an older client starts | The older client waits 5 seconds and exits with `database is locked` |
+| The server is killed with `SIGKILL` | The next owner gets the lock at once |
+| A second connection in the owner's own process | Also refused |
+
+So no lock file, process ID check, or schema change is needed to keep old and new apart, and downgrading stays possible.
+Repeat the test on macOS before relying on it.
+
+When refused, the new client says that another Moondog is open and should be closed.
+An older client's message cannot be improved, so the release notes have to explain it.
+
+The last row matters for the other stores.
+The [history store](../src/profile/listening-history-store.mjs#L3741) is opened again for each import, sync, and Music app play, so it cannot be locked this way without first sharing one connection.
+It does not need to be: its writers use short transactions, and older one-shot imports can keep running beside the server as they do now.
+
+### Who writes what
+
+| Data | Writers today | Phase 3 |
 | --- | --- | --- |
-| 1 | Extract session and run ownership from the launcher and desktop host | Two in-process clients observe one run, either can cancel it after the other detaches |
-| 2 | Add local server discovery, protocol, and subscriptions against isolated state | Simultaneous launches yield one writer, reconnect restores a partial reply without duplication |
-| 3 | Move desktop and terminal business writes behind the same server | Quit desktop mid-turn, resume in TUI, cancel there, reopen desktop and see the same terminal outcome |
-| 4 | Extract device capabilities and playback targets | A stale agent request cannot replace a manual choice, a lost acknowledgement cannot trigger a second skip |
-| 5 | Add optional remote access and native mobile playback | A paired phone can play, reconnect, and report state, a revoked device cannot reconnect |
-| 6 | Add durable jobs and bounded radio programs | A program survives UI exit and stops at the requested time without an open model call |
+| `memory.sqlite`: conversations, drafts, memory, learned skills | Both rooms, `ask`, `remember`, `forget`, `skills`, `memory reflect` | Server only |
+| `library.sqlite`: Saved, playlists, folders | Both rooms | Server only |
+| `listening-history.sqlite`: plays, imports, corrections, profiles | Both rooms, background upkeep, `taste --save`, `profile`, Spotify and ListenBrainz imports | The server for both rooms. One-shot commands may still write directly. |
+| Apple Music projection, lyrics, and Spotify lookup cache | Imports and rooms | The server for both rooms |
+| Generated tracks and Stable Audio setup | Both rooms, with their own lock | Server only |
+| Sign-ins (`auth.json`) | Both rooms and `auth`, with their own lock | Unchanged |
+| Settings files: models, endpoints, roles, language, music service, generation, Spotify, Last.fm | Both rooms and commands | Unchanged files. The server must notice every change, and language has no file watcher today. |
+| `data reset` | One command, when nothing else is open | Stops the server first, and refuses while a run is active |
+| Window size and appearance | Desktop | Unchanged |
 
-Keep existing data paths and migration fixtures.
-Before enabling the shared writer on real profiles, define how to detect and exclude older direct-writing clients that do not honor the new lock.
-Until that transition is safe, exercise the new server against isolated state.
-Remove the cross-process polling and writer coordination only after both clients use the server.
+One-shot commands that touch `memory.sqlite` use the server if it is running.
+Otherwise `ask` starts it, and the short ones open the runtime in their own process, holding the same lock while they work.
+
+Background upkeep, which syncs recent plays, reflects on finished conversations, and rebuilds the profile, runs once in the server instead of once in each client.
+It does not keep the server alive.
+
+### The size of the move
+
+The two rooms use about 90 different members of the application object between them, 40 of them in common.
+Each has to become a request, move into the client, or go away.
+Because the lock is all or nothing, the clients cannot move one feature at a time on a real profile. So:
+
+1. Move them in groups against isolated state, behind `MOONDOG_SERVER=1`: conversations, then Library, then taste and memory, then imports, then settings and generation.
+2. Turn it on for real profiles in one beta, for both clients together.
+3. Keep a setting for one release that runs the runtime in the client's own process, holding the same lock. The second client is then refused with an explanation.
+4. After that release, remove cross-process polling, `conversation_writers`, and the `pid` column's use.
+
+### Players
+
+Previews, Apple Music songs, and generated tracks play in the desktop window or through the terminal's player.
+The server reaches them over the client's connection, with the same calls as the [player bridge](../app/preview-player.mjs).
+
+- A run uses the player of the client that sent it.
+- If that client has left, the tool answers that no player is attached, and the reply says so. Sound never moves to another client by itself.
+- Spotify and NetEase playback do not need a client, so a run can still control them.
+- Lost contact is reported as an unknown outcome. The server does not send Play again.
+
+### Quitting and updating
+
+- **Quit** detaches. If a reply is running, the client says it will finish in the background. Stop still stops it.
+- **`moondog update`** [refuses](../src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop. If a reply is running, it says so and leaves it alone.
+- **A desktop update** replaces the files a desktop-started server runs from. The app stops that server before it installs, and waits for its exit as it does for [its core today](../app/shutdown.mjs).
+- **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
+
+**Done when** these pass on a copy of a real profile, on macOS and Linux:
+
+- Quit the desktop mid-reply, open the terminal, cancel there, and reopen the desktop. Both show the same text and outcome.
+- The same with the clients swapped.
+- beta.12 and the new version refuse each other in both orders, with no lost or changed rows, and beta.12 opens the profile after the server stops.
+- `moondog update` and a desktop update both work with an idle server, and neither ends a running reply without asking.
+- A reply that plays a song after its client has quit says there is no player, and plays nothing elsewhere.
+- Every writer in the table above has a test that runs it while the server is up.
 
 ## Questions for review
 
-1. Is a single writer per listener directory the right compatibility boundary, and how should an older CLI behave during a desktop upgrade?
-2. When a turn is interrupted, which queued follow-ups can safely proceed without a fresh listener decision?
-3. Which player observations should invalidate a pending agent action, especially when playback changes outside Moondog?
-4. Should the first release keep audio in the desktop client or provide a separate local player so closing the window can preserve sound?
-5. What is the smallest protocol surface that proves desktop and terminal continuity before committing to a mobile API?
+1. **Should quitting let a running reply finish?** This spec says yes, because it is the point of the work. The cost is that Moondog stays alive for a short time after Quit, and keeps using the model.
+2. **Should provider keys from a terminal's environment go to the server for each run?** The alternative is to accept only saved sign-ins, which is simpler but breaks setups that use variables such as an API key today.
+3. **Is one release long enough to keep the in-process fallback?**

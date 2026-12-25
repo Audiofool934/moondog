@@ -177,7 +177,7 @@ const listeningEvaluationFiles = [
   "tests/runtime/listening-relationship.test.mjs",
   "tests/runtime/listening-session.test.mjs",
 ];
-export const maximumReleaseEntries = 612 + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 613 + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
@@ -210,6 +210,7 @@ export const requiredReleasePaths = new Set([
   "docs/PUBLIC_RELEASE_READINESS.md",
   "docs/ROADMAP.md",
   "docs/RUNTIME_SERVER.md",
+  "docs/RUNTIME_SERVER_VISION.md",
   "package-lock.json",
   "package.json",
   "scripts/export-public-source.mjs",

@@ -187,7 +187,7 @@ Read the [connection and data details](docs/TERMINAL_GUIDE.md) before you connec
 - [Project page](site/README.md): how the page plays the scene in the app's real window, in a browser, on made-up data.
 - [Private Tasteprint](docs/PRIVATE_TASTEPRINT.md): what the evidence can support, and what a report reveals about you.
 - [Product charter](docs/PRODUCT_CHARTER.md) and [public roadmap](docs/ROADMAP.md): where Moondog is headed, and what it will not do.
-- [Runtime and server design proposal](docs/RUNTIME_SERVER.md) for sharing live work across clients.
+- [Runtime and server spec](docs/RUNTIME_SERVER.md) for sharing live conversations between the desktop and the terminal, and a [vision note](docs/RUNTIME_SERVER_VISION.md) on what could follow.
 - [Evaluating the host](docs/LISTENING_EVAL.md) with fictional listeners and a simulated player.
 - [Contribution guide](CONTRIBUTING.md): local setup, checks, and how private data is kept out.
 - [Release status](docs/PUBLIC_RELEASE_READINESS.md): what is published, and what the checks cover.
