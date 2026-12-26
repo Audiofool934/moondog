@@ -38,6 +38,7 @@ const LOCAL_MUSIC_DATA_LIMITS = Object.freeze({
 
 const excludedState = Object.freeze([
   "music_library",
+  "music_files_index",
   "generated_tracks",
   "lyric_library",
   "conversation_memory",

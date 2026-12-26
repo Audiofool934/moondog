@@ -33,6 +33,7 @@ The agent is built on [Pi](https://github.com/earendil-works/pi).
 | --- | --- |
 | Mac, Apple silicon | Download the signed, notarized app from the [project page](https://moondog.audiofool.ai) or [Releases](https://github.com/Audiofool934/moondog/releases/latest). |
 | Windows, x64 | A test build from the same places. It is not code-signed yet, so SmartScreen asks before it opens. |
+| Linux, x64 | An AppImage, in beta for now, from the [project page](https://moondog.audiofool.ai). Make it executable, then open it. |
 | Terminal, macOS or Linux | `npm install --global @audiofool/moondog`, then `moondog`. Needs Node.js 22.19.0 or newer. |
 
 The [getting-started guide](https://moondog.audiofool.ai/start.html) goes from the first run to the first song: the music service, the model, and your history.
@@ -89,6 +90,7 @@ Moondog shows you what is inside before anything is saved, and the original file
 | Last.fm | Your scrobbles and loved tracks, read by username. |
 | QQ Music and NetEase | Any public playlist, from its share link. |
 | ListenBrainz | A saved listens file. |
+| Your own music files | A folder of songs, added in Settings › Import, by dropping it on the window, or with `/library add-folder` in the terminal. They join your library, and Moondog plays them itself. |
 
 The [terminal guide](docs/TERMINAL_GUIDE.md#import-and-inspect-listening-history) has every format.
 
