@@ -223,7 +223,7 @@ export const requiredReleasePaths = new Set([
   "assets/brand/moondog-logo.svg",
   "assets/brand/moondog-logo-small.svg",
   "assets/brand/moondog-lunar-record/EXPORT_MANIFEST.md",
-  "assets/brand/moondog-lunar-record/moondog-key-visual-1x1.png",
+  "assets/brand/moondog-lunar-record/moondog-key-visual-1x1.webp",
   "contracts/v1/definitions.schema.json",
   "contracts/v2/profile-evidence.schema.json",
   "docs/PRIVATE_TASTEPRINT.md",

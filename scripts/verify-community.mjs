@@ -121,23 +121,33 @@ assert(
   "README and LICENSE do not grant the Apache License 2.0",
 );
 
+/** The size of a PNG or a lossless WebP from its header, or null for anything else. */
+function pictureSize(bytes) {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && bytes.toString("latin1", 12, 16) === "IHDR") {
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  }
+  // After its signature byte, a lossless WebP has 14 bits for each side, less one.
+  if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 16) === "WEBPVP8L" && bytes[20] === 0x2f) {
+    const sides = bytes.readUInt32LE(21);
+    return { width: (sides & 0x3fff) + 1, height: ((sides >>> 14) & 0x3fff) + 1 };
+  }
+  return null;
+}
 const readmeMedia = [
-  "assets/demo/moondog-desktop-light.png",
-  "assets/demo/moondog-desktop-dark.png",
+  "assets/demo/moondog-desktop-light.webp",
+  "assets/demo/moondog-desktop-dark.webp",
   "assets/demo/moondog-tui-home.png",
   "assets/demo/moondog-tui-profile.png",
 ];
 for (const relativePath of readmeMedia) {
   assert(readme.includes(relativePath), `README does not show ${relativePath}`);
-  const png = await readFile(path.join(repositoryRoot, relativePath));
+  const picture = await readFile(path.join(repositoryRoot, relativePath));
+  const size = pictureSize(picture);
   assert(
-    png.length >= 20 * 1024 && png.length <= 4 * 1024 * 1024 &&
-      png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-      png.toString("ascii", 12, 16) === "IHDR",
-    `${relativePath} is not a bounded PNG capture`,
+    picture.length >= 20 * 1024 && picture.length <= 4 * 1024 * 1024 && size,
+    `${relativePath} is not a bounded PNG or lossless WebP capture`,
   );
-  const width = png.readUInt32BE(16);
-  const height = png.readUInt32BE(20);
+  const { width, height } = size;
   assert(
     width >= 800 && width <= 3200 && height >= 400 && height <= 2200,
     `${relativePath} has implausible capture dimensions`,
