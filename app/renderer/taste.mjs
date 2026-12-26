@@ -66,7 +66,7 @@ function importHistory({ state, send }) {
   };
 }
 
-export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
+export function createTaste({ root, state, send, t, onClose, onChooseModel, onPoster }) {
   const say = (key, params) => t()(key, params);
   const scroller = make("div", "taste-scroll");
   const column = make("div", "taste-column");
@@ -74,7 +74,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
   root.append(scroller);
   scrollbar(scroller, { inset: 50 });
   // The record of the listener's history, built once so its needle and range stay while the page redraws.
-  const pressing = createPressing({ t, locale: () => state.locale });
+  const pressing = createPressing({ t, locale: () => state.locale, onPoster });
   const imports = importHistory({ state, send });
   const waiting = make("div", "taste-empty taste-waiting");
   const readingHeading = make("h2", "taste-heading");

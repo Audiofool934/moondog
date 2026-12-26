@@ -75,6 +75,7 @@ const exactContentPatterns = [
 const exactAllowedPaths = new Set([
   ".env.example",
   ".gitignore",
+  ".oxlintrc.json",
   "AGENTS.md",
   "CONTRIBUTING.md",
   "LICENSE",
@@ -166,7 +167,7 @@ const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css",
 // Moving with the music adds the helper's listening, the window's motion and its test.
 const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
 // The engraved record adds its drawing and the test that it keeps to the logo's shapes.
-const engravingFiles = ["app/renderer/engraving.mjs", "app/renderer/scenes.mjs", "tests/core/logo-plate.test.mjs"];
+const engravingFiles = ["app/renderer/engraving.mjs", "app/renderer/scenes.mjs", "app/renderer/full-window.mjs", "app/renderer/poster.mjs", "tests/runtime/app-poster.test.mjs", "tests/core/logo-plate.test.mjs"];
 // The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
 const listeningEvaluationFiles = [
   "docs/LISTENING_EVAL.md",
@@ -196,7 +197,7 @@ const localMusicFiles = [
   "tests/importers/local-music.test.mjs",
   "tests/importers/playlist-file.test.mjs",
 ];
-export const maximumReleaseEntries = 634 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 635 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
@@ -209,6 +210,7 @@ export const requiredReleasePaths = new Set([
   ".github/ISSUE_TEMPLATE/product-idea.yml",
   ".github/workflows/ci.yml",
   ".gitignore",
+  ".oxlintrc.json",
   "AGENTS.md",
   "CONTRIBUTING.md",
   "LICENSE",
@@ -221,7 +223,7 @@ export const requiredReleasePaths = new Set([
   "assets/brand/moondog-logo.svg",
   "assets/brand/moondog-logo-small.svg",
   "assets/brand/moondog-lunar-record/EXPORT_MANIFEST.md",
-  "assets/brand/moondog-lunar-record/moondog-key-visual-1x1.png",
+  "assets/brand/moondog-lunar-record/moondog-key-visual-1x1.webp",
   "contracts/v1/definitions.schema.json",
   "contracts/v2/profile-evidence.schema.json",
   "docs/PRIVATE_TASTEPRINT.md",
@@ -271,6 +273,17 @@ export const requiredIgnoredPaths = [
   "profile.sqlite3",
   "app/signing.p8",
 ];
+
+/**
+ * The history to check, as arguments for git rev-list. GitHub's run for a pull request reads what the pull
+ * request would put on its base branch and that branch itself, so another branch's unmerged work can't fail
+ * it. Every other run, such as a release, a push to main or one by hand, reads every branch, tag and remote.
+ */
+export function historyRevisions(environment = process.env) {
+  if (environment.GITHUB_EVENT_NAME !== "pull_request") return ["HEAD", "--branches", "--tags", "--remotes"];
+  if (!environment.GITHUB_BASE_REF) throw new Error("A pull request's run does not name its base branch");
+  return ["HEAD", `refs/remotes/origin/${environment.GITHUB_BASE_REF}`];
+}
 
 export function validateReleasePath(relativePath) {
   const issues = [];

@@ -6,7 +6,7 @@ import { app, autoUpdater as squirrel, BrowserWindow, dialog, ipcMain, Menu, Mes
 import electronUpdater from "electron-updater";
 import { spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
 import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
-import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
+import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, savePicture, windowChrome } from "./platform.mjs";
 import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
 import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
@@ -545,6 +545,9 @@ ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
     if (window && !quitting) await dialog.showMessageBox(window, playlistExportResult({ error: String(error?.message ?? error) }, t));
   }
 });
+ipcMain.handle("save-picture", (_event, picture) => savePicture({ dialog, window, picture,
+  // An app told to quit under the open dialog gets an answer nobody gave.
+  write: async (...file) => { if (!quitting) await writeFile(...file); } }));
 ipcMain.handle("version", () => app.getVersion());
 ipcMain.handle("appearance", () => appearance);
 // The page asks once, before it draws, so the window never shows another theme first.

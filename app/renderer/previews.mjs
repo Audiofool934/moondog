@@ -193,7 +193,7 @@ export function createPreviews({ send, onChange }) {
   const describe = () => {
     const track = current();
     if (session && track) {
-      session.metadata = new MediaMetadata({ title: track.title, artist: track.generated ? "Moondog" : track.artist_credit,
+      session.metadata = new MediaMetadata({ title: track.title, artist: track.generated ? "Moondog" : track.artist_credit, album: track.album ?? "",
         artwork: track.image && !track.generated && !localCover(track.image) ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
       if (localCover(track.image)) void drawnCover(track.image).then((src) => {
         if (src && current() === track && session.metadata) session.metadata.artwork = [{ src, sizes: "300x300", type: "image/jpeg" }];
