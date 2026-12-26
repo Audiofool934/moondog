@@ -21,6 +21,12 @@
 @keyframes pull { from { translate: 0 0; } }
 @container (max-width: 520px) { .shelf-art:has(.shelf-record) { margin-inline-end: 0; } .shelf-record { display: none; } }
 @media (prefers-reduced-motion: reduce) { .shelf-record { animation: none; } }
+/* A sleeve on its way between the library and its page: over its neighbours, and already printed. */
+.travelling { z-index: 5; }
+.travelling img { animation: none; }
+.shelf-art.travelling ~ .shelf-meta, .shelf-head:has(> .travelling) ~ * { animation: page-in 260ms 60ms var(--soft) backwards; }
+@keyframes page-in { from { opacity: 0; } }
+.shelf.opening > .shelf-scroll { opacity: 0; }
 .shelf-art.blank-art { display: grid; place-items: center; color: var(--text-4); }
 .shelf-art.blank-art .icon { width: 44px; height: 44px; }
 .shelf-meta { min-width: 0; flex: 1; padding-bottom: 2px; }

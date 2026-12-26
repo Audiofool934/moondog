@@ -244,3 +244,16 @@ export function marquee(root, rows, { find = (row) => row, tail = () => 0 } = {}
     row.addEventListener("pointerout", leave);
   });
 }
+
+/** Carries a sleeve from where the last page showed it to where this page puts it. */
+export function travel(sleeve, from) {
+  if (!from?.width || from.bottom < 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const to = sleeve.getBoundingClientRect();
+  if (!to.width || to.bottom < 0 || to.top > innerHeight) return;
+  sleeve.classList.add("travelling");
+  const animation = sleeve.animate([
+    { transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})` },
+    { transformOrigin: "0 0", transform: "none" },
+  ], { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+  animation.onfinish = animation.oncancel = () => sleeve.classList.remove("travelling");
+}

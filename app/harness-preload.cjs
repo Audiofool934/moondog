@@ -334,6 +334,9 @@ function sendLibrary() {
       setTimeout(() => send({ type: "library-point", ids: REAL.filter((each) => wanted.test(`${each.name} ${each.artist} ${each.genre}`)).slice(0, 60).map((each) => `album:${fold(each.name)}|${fold(each.artist)}`) }), Number(process.env.MOONDOG_HARNESS_POINT_AFTER ?? 4000));
     }
   }
+  sendOpen();
+}
+function sendOpen() {
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
 }
 // The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
@@ -446,7 +449,8 @@ function place(kind, id, parentId, beforeId) {
   nodes.forEach(([, each], index) => { each.position = index; });
 }
 function library(data) {
-  if (data.type === "library-open") libraryOpen = data.id ?? null;
+  // As in the app, opening a playlist sends that playlist alone.
+  if (data.type === "library-open") { libraryOpen = data.id ?? null; sendOpen(); return; }
   if (data.type === "library-search") send({ type: "library-found", query: data.query, entries: data.query ? gathered(`search:${data.query}`).entries : [] });
   if (data.type === "library-folder-save") {
     if (!data.id) { const id = `lf${LIBRARY.folders.length + 10}`; LIBRARY.folders.push({ id, parentId: data.parentId ?? null, name: data.name, position: 0 }); place("folder", id, data.parentId ?? null, LIBRARY.folders.find((folder) => (folder.parentId ?? null) === (data.parentId ?? null))?.id); }

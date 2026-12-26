@@ -8,7 +8,7 @@ import { ENTRY_DRAG } from "./library.mjs";
 import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
-import { icon, make, name, songBands } from "./ui.mjs";
+import { icon, make, name, songBands, travel } from "./ui.mjs";
 
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
@@ -70,6 +70,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const selected = new Set();
   let shownArt = undefined;
   let pulled = null;
+  let cameFrom = null;
   let renaming = false;
   const playlist = () => state.shelf?.playlist ?? null;
   // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
@@ -215,6 +216,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   function render() {
     const current = playlist();
     root.hidden = !state.shelf?.id || state.face !== "library" || Boolean(state.taste);
+    // Until the playlist arrives, the page doesn't show the one it held before.
+    root.classList.toggle("opening", !current);
     name(back, t()("backToLibrary"));
     if (!current) {
       rows.clear();
@@ -281,11 +284,18 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     empty.hidden = Boolean(songs);
     paint();
     turnIfPlaying();
+    if (cameFrom && !root.hidden) {
+      travel(art, cameFrom);
+      cameFrom = null;
+    }
   }
   const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
   return {
     render,
-    reset() {
+    /** Where the sleeve stands now, for the page that shows it next. */
+    get place() { return playlist() && !root.hidden ? art.getBoundingClientRect() : null; },
+    reset(from = null) {
+      cameFrom = from;
       editions.hidden = true;
       selected.clear(); shownArt = undefined; scroller.scrollTop = 0;
     },
