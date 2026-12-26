@@ -1250,6 +1250,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
     const importSourceHistory = await base.importSourceHistory?.();
     if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
+    // A long history is read in small steps, so the rest of the window is answered meanwhile.
+    await base.readListeningAhead?.();
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
     const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
     const model = buildTasteProfileModel(profile, tr);

@@ -1501,6 +1501,15 @@ test("a history read ahead in steps gives the answers a direct read gives, and a
 
   const stopped = await open();
   assert.equal(await stopped.readAhead({ subjectId, signal: AbortSignal.abort() }), false);
+  // A reply that comes while the history is read waits for the same read, and keeps it going when the
+  // one that started it no longer wants it.
+  const shared = await open();
+  const leaving = new AbortController();
+  const [first, second] = [shared.readAhead({ subjectId, signal: leaving.signal }), shared.readAhead({ subjectId })];
+  leaving.abort();
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.equal(await shared.readAhead({ subjectId, signal: AbortSignal.abort() }), true, "a history already read needs no other read");
+  assert.deepEqual(answers(shared), latest);
   const closing = await open();
   const last = closing.readAhead({ subjectId });
   closing.close();
