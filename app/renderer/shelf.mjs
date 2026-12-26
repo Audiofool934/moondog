@@ -5,7 +5,7 @@
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
 import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
-import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
+import { albumTitle, coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { createLongList } from "./long-list.mjs";
 import { primaryModifier } from "./platform.mjs";
@@ -290,14 +290,14 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     art.classList.toggle("round", current.collection === "artist");
     art.classList.toggle("album-art", current.collection === "album");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
-    // With no picture the sleeve shows a band for each song, so it is drawn again as songs come and go.
+    // With no picture a playlist's sleeve shows a band for each song, so it is drawn again as songs come and go.
     if ((first ?? songs) !== shownArt) {
       shownArt = first ?? songs;
-      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs, name: current.id });
+      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs, name: current.id, album: albumTitle(current) });
       pulled = null;
     }
     // Its record stands half out of the sleeve, a band for each song. An artist's round picture has none.
-    const bands = first && songs && current.collection !== "artist" ? Math.min(12, songs) : 0;
+    const bands = (first || albumTitle(current)) && songs && current.collection !== "artist" ? Math.min(12, songs) : 0;
     if (bands !== pulled) {
       pulled = bands;
       const had = art.querySelector(".shelf-record");
