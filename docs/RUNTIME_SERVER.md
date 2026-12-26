@@ -1,6 +1,6 @@
 # Moondog runtime and server: phases 1 to 3
 
-**Build spec** · Phases 1 and 2 are implemented · Phase 3 is not started, and starting it is not agreed
+**Build spec** · Phases 1 to 3 are implemented · Phase 3 is off until `MOONDOG_SERVER=on`
 
 Links to line numbers point at [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839), the code this was written against.
 
@@ -40,7 +40,7 @@ On Windows the desktop is the only client, so it keeps the runtime inside its ow
 | 1 | One runtime owns live sessions, runs, and waiting inputs. The clients own navigation, focus, and layout. | This is the state that has to outlive a client. |
 | 2 | SQLite's own exclusive lock on `memory.sqlite` decides who the owner is. | It also shuts out older versions, and the system releases it after a crash. See [Ownership](#ownership-and-older-versions). |
 | 3 | A run ends when the reply ends. There is no `waiting` state. | An approval arrives as a later message, which is its own run. |
-| 4 | Pending approvals stay in memory, and hold their session and the server open for up to 30 minutes. | An old approval should not come back to life after a restart. |
+| 4 | Pending approvals stay in memory for up to 30 minutes, and end when their window or terminal closes. | An old approval should not come back to life after a restart. |
 | 5 | After an interruption, every waiting input is held until the listener acts. | The terminal already restores its queue paused. In the desktop, sending a new message is that act: held inputs follow once its reply ends. |
 | 6 | Reconnecting always loads a fresh snapshot. There is no replay buffer. | One recovery path to build and test. |
 | 7 | Players stay in the clients. | Closing the Mac window already only hides it, so its sound continues. |
@@ -143,12 +143,14 @@ Phase 1 stands on its own if phases 2 and 3 are never built.
 ## Phase 2: a server, on isolated state only
 
 **Implemented**, and [checked on a Mac](#mac-checks).
-The desktop and the terminal do not use it yet. That is phase 3.
+This section describes the server as phase 3 left it.
 
 | File | What it does |
 | --- | --- |
 | [`protocol.mjs`](../src/runtime/server/protocol.mjs) | Where client and server meet, framing, and the variables a client may send |
-| [`runtime-server.mjs`](../src/runtime/server/runtime-server.mjs) | Carries requests and events between clients and one listener runtime |
+| [`client-environment.mjs`](../src/runtime/server/client-environment.mjs) | What a client's environment gives its own room |
+| [`runtime-server.mjs`](../src/runtime/server/runtime-server.mjs) | Carries messages between clients and their rooms, and decides when to leave |
+| [`room-host.mjs`](../src/runtime/server/room-host.mjs) | Runs a desktop window's or a terminal's room for a client |
 | [`runtime-client.mjs`](../src/runtime/server/runtime-client.mjs) | Connects, starts a server when there is none, and recovers from a lost connection |
 | [`start-server.mjs`](../src/runtime/server/start-server.mjs) | Starts the server as its own process, or through `launchd` with the Mac app |
 | [`serve-command.mjs`](../src/surfaces/cli/serve-command.mjs) | `moondog serve` |
@@ -157,14 +159,11 @@ The desktop and the terminal do not use it yet. That is phase 3.
 
 `scripts/moondog.mjs serve` starts the runtime and listens.
 Clients start it on demand, detached from themselves, with its output going to `server.log` in the state directory.
-Until phase 3 it refuses the default state and config directories, so it cannot touch a real profile. Set both `MOONDOG_STATE_HOME` and `MOONDOG_CONFIG_HOME` to try it.
 
 One server serves one pair of state and config directories.
-It exits 60 seconds after the last client leaves, once no run is active and no approval is pending.
-`moondog serve --stop` drains it, `--stop --now` interrupts it, and `--status` describes it.
-A client that is still open starts a server again after a stop, so anything that must keep it stopped has to close the clients first.
-
-The server has no player and runs no background upkeep in this phase.
+It exits 60 seconds after the last client leaves, once no room is left. A room whose client left stays until its reply ends.
+`moondog serve --stop` lets running replies end, `--stop --now` interrupts them, and `--status` describes the server.
+Either one closes the windows and terminals that are open.
 
 ### Startup
 
@@ -187,24 +186,24 @@ The file permissions are the access check: any process running as the same user 
 One JSON object per line, in both directions.
 
 ```json
-{ "id": 1, "method": "hello", "params": { "protocol": 1, "version": "0.4.0", "client": "terminal", "locale": "en", "state": "/…/state", "config": "/…/config" } }
-{ "id": 2, "method": "session.submit", "params": { "commandId": "c7", "sessionId": "s2", "input": { "text": "Find an album for tonight." } } }
-{ "id": 2, "result": { "runId": "r9", "state": "queued" } }
-{ "event": "run.text", "sessionId": "s2", "seq": 41, "data": { "runId": "r9", "append": "Try " } }
+{ "id": 1, "method": "hello", "params": { "protocol": 2, "version": "0.4.0", "client": "terminal", "state": "/…/state", "config": "/…/config" } }
+{ "id": 2, "method": "room.open", "params": { "kind": "terminal", "cwd": "/…", "columns": 100, "rows": 30, "environment": { "TERM": "xterm-256color" }, "resume": null } }
+{ "room": { "type": "input", "data": "h" } }
+{ "room": { "type": "write", "data": "…" } }
 ```
 
-| Kind | Phase 2 surface |
+| Message | What it is |
 | --- | --- |
-| Requests | `hello`, `session.open`, `session.submit`, `session.resume`, `session.close`, `run.cancel`, `run.withdraw`, `server.status`, `server.stop` |
-| Events | `run.started`, `run.text`, `run.activity`, `run.retry`, `run.ended`, `inputs.changed`, `input.returned`, `session.named`, `approval.changed`, `approval.expired`, `session.resync` |
+| `hello`, `server.status`, `server.stop` | The same in every protocol |
+| `room.open` | Opens this connection's one room. `resume` is the conversation to show instead of a new one. |
+| `command.run` | Runs a one-shot command and answers with its output and exit code |
+| `room`, from the client | For a terminal: keys and size. For the desktop: what the page sends, and `quit` or `focus` from the app. |
+| `room`, from the server | For a terminal: what to draw. For the desktop: what the page receives. `session` names the conversation shown, and `exit` ends the room. |
 
-- `session.open` answers with the snapshot and subscribes in one step, so no event falls between them. Without an ID it opens the conversation last open, and with `fresh` a new one.
-- A conversation does not keep its place in the server. Each request opens it again if another took the place, so a client never has to know.
-- `submit` answers `running`, `queued`, `held`, or `ended`. The last two are for a command sent again.
-- Text events carry either `append` or `replace`, as the window's do now.
-- A client more than 1 MB behind hears nothing more until it catches up. It then gets `session.resync`, and opens the session again. A slow client never slows a run.
-- Requests are limited to 64 MB, which leaves room for images.
-- After a lost connection the client reconnects, opens its sessions, and sends any unanswered `submit` again with the same `commandId`. It does not repeat `run.withdraw`, whose answer carries the message.
+- Nothing is replayed. A client whose connection is lost opens its room again, and the room draws the saved conversation.
+- A client more than 64 MB behind has stopped reading. It is disconnected, and opens its room again when it is back. A slow client never slows a reply.
+- One message is limited to 64 MB, which leaves room for images.
+- The desktop needs a server of its own version, because what passes between the page and its room is not a protocol. A terminal needs only the same protocol number.
 
 ### Versions
 
@@ -223,16 +222,14 @@ With a shared server, the first client to start would decide for the other. So:
 | --- | --- |
 | State and config directories | Part of the server's identity. A different pair is a different server. |
 | `PATH` | Read from the login shell by the server, as the desktop does now. |
-| Reply language | Sent by each client in `hello` and used for the messages it sends, unless the listener asked for a language in words. |
-| Region, terminal features | Not sent yet. Phase 3 needs them. |
-| `MOONDOG_PROVIDER`, `MOONDOG_MODEL`, `MOONDOG_EFFORT` | Sent with each `submit` and used for that run only. |
-| Provider keys set as environment variables | Sent with each `submit`, held in memory for that run, and never saved or logged. |
-| Other `MOONDOG_*` settings | Read once at server start. `serve --status` lists their names, without values. |
+| Language, terminal features | Sent with the room, and used for that room only. |
+| `MOONDOG_PROVIDER`, `MOONDOG_MODEL`, `MOONDOG_EFFORT` | Sent with the room, and used for that room only. |
+| Provider and web search keys set as environment variables | Sent with the room, held in memory while it is open, and never saved or logged. |
+| Other `MOONDOG_*` settings | Sent with the room. What all rooms share, such as Stable Audio's folder, follows the settings the server started with. `serve --status` lists their names, without values. |
+| Region | The desktop reads it from the Mac, and it then applies to every room. |
 
 The server deletes the model and key variables from its own environment before it builds anything.
-A message with its own model or keys gets an agent built with them, and that agent goes when no reply needs it.
-After a crash a held message no longer has them, and uses the saved model.
-Web research is shared by every conversation, so in a server it uses saved sign-ins and not a key from a terminal's environment. Phase 3 has to change that or say so.
+The terminal library keeps its settings for the whole process, so each terminal's room puts its own in place before it draws or reads a key.
 
 ### Mac checks
 
@@ -283,14 +280,27 @@ It fits the rest of this spec with these rules:
 - **Music without a reader.** In the npm row, Music app plays are not recorded once the terminal client has left. If the desktop joins a server that npm started, the desktop reads Music while it is open.
 - **Updating.** A server from the app does not block `moondog update`, which looks only at its own install. The desktop update has to stop it, including when the terminal started it.
 
-[Tests](../tests/runtime/runtime-server.test.mjs) with real server processes, temporary state, and a made-up model cover:
-
-- Twenty simultaneous client starts give one server, and every client connects.
-- Killing the server mid-reply and reconnecting shows the saved text once, marked interrupted, with waiting inputs held.
-- Dropping the connection after `submit` and before its answer makes one run.
-- A client that stops reading does not delay another client's text.
+[Tests](../tests/runtime/runtime-server.test.mjs) cover the connection, starting, replacing, and leaving.
 
 ## Phase 3: the real profile
+
+**Implemented** for macOS and Linux, and off by default.
+`MOONDOG_SERVER=on` turns it on, for a terminal and for the desktop separately.
+It becomes the default after it has been tried on a Mac.
+
+### The rooms move, not the calls
+
+The plan was to turn each of about 90 members of the application object into a request.
+Instead the rooms themselves run in the server, unchanged, and the clients only draw:
+
+- The desktop's page already spoke to its room over a message port. Those messages now cross the socket, through [`server-core.mjs`](../app/server-core.mjs).
+- The terminal's room draws on [a terminal that is somewhere else](../src/surfaces/cli/remote-terminal.mjs), and [the client](../src/surfaces/cli/terminal-client.mjs) owns the real one, as `tmux` does.
+
+So there is one version of each feature, new ones work in both modes, and the fallback is the same room in the client's own process.
+A terminal also opens faster, because it loads almost nothing itself.
+
+Each room keeps its own conversations, agents, player, and view of the memory store.
+A [directory of running replies](../src/runtime/reply-directory.mjs) lets a room follow a reply another one asked for, word by word, and stop it.
 
 ### Ownership and older versions
 
@@ -305,10 +315,12 @@ This was tried with beta.12's store on Linux with Node 22:
 | A second connection in the owner's own process | Also refused |
 
 So no lock file, process ID check, or schema change is needed to keep old and new apart, and downgrading stays possible.
-Repeat the test on macOS before relying on it.
+It works the same on macOS.
 
-When refused, the new client says that another Moondog is open and should be closed.
-An older client's message cannot be improved, so the release notes have to explain it.
+When an older Moondog is open, a new client runs without the server beside it, as before.
+When the server is running, an older client is refused. Its message cannot be improved, so the release notes have to explain it.
+
+A beta.12 profile was moved to the server and back: every row was unchanged, new ones were added, and beta.12 opened it afterwards.
 
 The last row matters for the other stores.
 The [history store](https://github.com/Audiofool934/moondog/blob/8b43839/src/profile/listening-history-store.mjs#L3741) is opened again for each import, sync, and Music app play, so it cannot be locked this way without first sharing one connection.
@@ -316,7 +328,7 @@ It does not need to be: its writers use short transactions, and older one-shot i
 
 ### Who writes what
 
-| Data | Writers today | Phase 3 |
+| Data | Writers today | With the server |
 | --- | --- | --- |
 | `memory.sqlite`: conversations, drafts, memory, learned skills | Both rooms, `ask`, `remember`, `forget`, `skills`, `memory reflect` | Server only |
 | `library.sqlite`: Saved, playlists, folders | Both rooms | Server only |
@@ -329,48 +341,42 @@ It does not need to be: its writers use short transactions, and older one-shot i
 | Window size and appearance | Desktop | Unchanged |
 
 One-shot commands that touch `memory.sqlite` use the server if it is running.
-Otherwise `ask` starts it, and the short ones open the runtime in their own process, holding the same lock while they work.
+Otherwise `ask` starts it, and the short ones open the memory in their own process, as before.
 
 Background upkeep, which syncs recent plays, reflects on finished conversations, and rebuilds the profile, runs once in the server instead of once in each client.
 It does not keep the server alive.
 
-### The size of the move
-
-The two rooms use about 90 different members of the application object between them, 40 of them in common.
-Each has to become a request, move into the client, or go away.
-Because the lock is all or nothing, the clients cannot move one feature at a time on a real profile. So:
-
-1. Move them in groups against isolated state, behind `MOONDOG_SERVER=1`: conversations, then Library, then taste and memory, then imports, then settings and generation.
-2. Turn it on for real profiles in one beta, for both clients together.
-3. Keep a setting for one release that runs the runtime in the client's own process, holding the same lock. The second client is then refused with an explanation.
-4. After that release, remove cross-process polling, `conversation_writers`, and the `pid` column's use.
-
 ### Players
 
 Previews, Apple Music songs, and generated tracks play in the desktop window or through the terminal's player.
-The server reaches them over the client's connection, with the same calls as the [player bridge](../app/preview-player.mjs).
+The desktop's are reached over the client's connection, by the same [player bridge](../app/preview-player.mjs). The terminal's player is a program the server starts for that room.
 
 - A run uses the player of the client that sent it.
-- If that client has left, the tool answers that no player is attached, and the reply says so. Sound never moves to another client by itself.
+- When that client leaves, its music stops, and the tools that need a player are no longer ready. Sound never moves to another client by itself.
 - Music app reads follow [who starts the server](#who-starts-the-server-on-a-mac).
 - Spotify and NetEase playback do not need a client, so a run can still control them.
-- Lost contact is reported as an unknown outcome. The server does not send Play again.
 
 ### Quitting and updating
 
-- **Quit** detaches. If a reply is running, the client says it will finish in the background. Stop still stops it.
-- **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop. If a reply is running, it says so and leaves it alone.
-- **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app stops that server before it installs, and waits for its exit as it does for [its core today](../app/shutdown.mjs).
+- **Quit** lets go of the room. A running reply goes on, and the terminal says so. Another window or terminal can stop it.
+- **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop, and so does `data reset`. One with a client or a reply is left alone, and the update is refused as before.
+- **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. Open terminals wait up to 45 seconds for the new one.
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
+- **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops.
 
-**Done when** these pass on a copy of a real profile, on macOS and Linux:
+[Tests](../tests/runtime/server-rooms.test.mjs) run real servers with both kinds of client, temporary state, and a made-up model:
 
-- Quit the desktop mid-reply, open the terminal, cancel there, and reopen the desktop. Both show the same text and outcome.
-- The same with the clients swapped.
-- beta.12 and the new version refuse each other in both orders, with no lost or changed rows, and beta.12 opens the profile after the server stops.
-- `moondog update` and a desktop update both work with an idle server, and neither ends a running reply without asking.
-- A reply that plays a song after its client has quit says there is no player, and plays nothing elsewhere.
-- Every writer in the table above has a test that runs it while the server is up.
+- A reply asked for in the terminal grows in the desktop at the same time, and either stops it.
+- A reply outlives the terminal and the window that asked for it, and is saved whole.
+- Killing the server mid-reply brings both clients back to the same conversation, with the text once and nothing asked again.
+- Two terminals with different colours, models, and keys keep their own.
+- A one-shot command gives the same answer with and without a server.
+
+Still to do:
+
+- Try the desktop, an update, and playback on a Mac, with and without the npm version.
+- Pass Music app reads from a terminal to a server that npm started. Until then such a server asks macOS for its own permission.
+- Turn it on by default. One release later, remove the fallback, cross-process polling, and `conversation_writers`.
 
 ## Owner decisions
 
@@ -378,6 +384,6 @@ The project owner decided these on 2026-12-26.
 They settle how phases 2 and 3 work, not whether to start them. Starting phase 2 was agreed later that day.
 
 1. **Quitting lets a running reply finish in the background.** Moondog stays alive for a short time after Quit and keeps using the model. Stop still stops the reply.
-2. **Provider keys from a terminal's environment go to the server with each message.** They are held in memory for that run, and never saved or logged.
+2. **Provider keys from a terminal's environment go to the server with each message.** They are held in memory for that run, and never saved or logged. Phase 3 sends them once, when the terminal opens, and holds them in memory until it closes.
 3. **The in-process fallback is kept for one release only.**
 4. **When the Mac app is installed, the terminal client starts the server from the app's own program.** The app has to be recent enough to speak the terminal's protocol. See [who starts the server](#who-starts-the-server-on-a-mac).

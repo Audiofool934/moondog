@@ -175,21 +175,30 @@ test("a reply outlives the window and the terminal that asked for it", posix, as
   await one.shows("The start");
   one.signals.emit("SIGHUP");
   assert.equal((await one.ended).exitCode, 129);
+  const quitter = terminal(found);
+  await quitter.ready();
+  await quitter.ask("A third one");
+  const third = await until(() => found.model.open[1]);
+  third.say("The third.");
+  await quitter.ask("/quit");
+  await quitter.shows("The reply goes on.");
+  assert.equal((await quitter.ended).exitCode, 0);
   const window = desktop(found);
   await window.saw(({ type }) => type === "ready");
   window.page().send({ type: "prompt", text: "Another long answer" });
-  const other = await until(() => found.model.open[1]);
+  const other = await until(() => found.model.open[2]);
   other.say("And this");
   await until(() => window.text() === "And this");
   window.core.postMessage({ type: "quit" });
   await once(window.core, "exit");
-  assert.equal((await found.status()).running, 2);
+  assert.equal((await found.status()).running, 3);
   reply.say(" and the end");
   reply.end();
   other.end();
+  third.end();
   await until(async () => (await found.status()).rooms === 0);
   found.run("serve", "--stop");
-  assert.deepEqual((await found.entries()).map(({ outcome, assistant_text: text }) => [outcome, text]).sort(), [["completed", "And this"], ["completed", "The start and the end"]]);
+  assert.deepEqual((await found.entries()).map(({ outcome, assistant_text: text }) => [outcome, text]).sort(), [["completed", "And this"], ["completed", "The start and the end"], ["completed", "The third."]]);
 });
 
 test("after the server is killed mid-reply both clients come back to the conversation, with the saved text once", posix, async (t) => {

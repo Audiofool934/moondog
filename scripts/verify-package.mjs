@@ -100,7 +100,8 @@ const maximumUnpackedBytes = 5_840_000;
 // The listening room's scene rules and the music map's two modules add three.
 // The runtime the terminal and the desktop share, and the services under it, add two entries (2026-12-25).
 // The local server, its client and the serve command add five entries and about 50 KB (2026-12-26).
-const maximumEntries = 212;
+// The rooms a local server hosts, and the terminal's side of them, add nine (2026-12-26).
+const maximumEntries = 221;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

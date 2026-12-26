@@ -1515,6 +1515,7 @@ export async function runMoondogTui({
     cleanup();
     // The spoken line that closes Eclipse, the last thing on The Dark Side of the Moon.
     try {
+      if (leave && room.slots[0].turn) terminal.write(`\n ${tr("The reply goes on. Open Moondog again to read it.")}\n`);
       terminal.write(`\n ${theme.faint("\"There is no dark side of the moon, really. Matter of fact, it's all dark.\"")}\n\n`);
     } catch {}
   };
