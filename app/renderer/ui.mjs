@@ -17,7 +17,8 @@ export function icon(name, className = "icon") {
   svg.append(use);
   return svg;
 }
-const element = (tag, attributes) => {
+/** An SVG node with its attributes. */
+export const element = (tag, attributes) => {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   return node;
@@ -275,16 +276,4 @@ export function travel(sleeve, from) {
     { transformOrigin: "0 0", transform: "none" },
   ], { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
   animation.onfinish = animation.oncancel = () => sleeve.classList.remove("travelling");
-}
-
-// A small cover that is missing or can't load gives way to a small record, never a broken-image mark.
-export function thumb(src, lazy = false) {
-  const bare = () => { const sleeve = make("span", "thumb"); sleeve.append(smallRecord()); return sleeve; };
-  if (!src) return bare();
-  const image = make("img");
-  image.alt = "";
-  if (lazy) image.loading = "lazy";
-  image.addEventListener("error", () => image.replaceWith(bare()), { once: true });
-  image.src = src;
-  return image;
 }
