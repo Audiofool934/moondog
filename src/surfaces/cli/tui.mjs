@@ -400,6 +400,10 @@ export async function runMoondogTui({
   let activeSubmission = null;
   let rewindPending = false;
   let queuePaused = false;
+  // The conversation whose last reply failed here. Its waiting messages stay until one ends well, as in the
+  // window, so a model out of reach doesn't fail them one by one.
+  let failedIn = null;
+  const queueHeld = () => failedIn !== null && failedIn.session === sessionId() && waiting().length > 0;
   // A message the desktop queued with images, which were lost when it closed, stays until it is taken back.
   const imagesLost = (input) => input.missingImages.length > 0;
   const queuedLineCount = () => waiting().length === 0
@@ -701,6 +705,7 @@ export async function runMoondogTui({
           : editor.isShowingAutocomplete() ? tr("↑↓ choose · tab/enter complete · esc dismiss") : homeFocused
           ? tr("↑ ↓ choose · enter open · esc type")
           : queuePaused && queuedCount ? tr("queued drafts paused · up edits the last")
+          : queueHeld() ? tr("waiting messages go after the next reply")
           : homeVisible && !editor.getText()
             ? width >= 60 ? tr("tab explore · ctrl+p commands       enter send · shift+enter newline") : tr("tab explore · ctrl+p commands")
             : width >= 72 ? tr("enter send · shift+enter newline · alt+r rewind") : tr("enter send · /rewind");
@@ -3255,7 +3260,7 @@ export async function runMoondogTui({
 
   let releaseQueue = true;
   const settleQueue = () => {
-    if (busy || cleanedUp || !releaseQueue || waiting().length === 0) return;
+    if (busy || cleanedUp || !releaseQueue || queueHeld() || waiting().length === 0) return;
     const next = room.next(sessionId());
     if (!next) return;
     void editor.onSubmit(next.text, { fromQueue: next });
@@ -3447,6 +3452,7 @@ export async function runMoondogTui({
         extras: { ...(location ? { libraryRef: location.ref } : {}), ...(profileSeed ? { profileSeed } : {}) } }).done;
       if (error) throw error;
       if (cleanedUp) return;
+      failedIn = result.refusal || result.connectionFailed ? { session: sessionId() } : null;
       if (result.status === "aborted") {
         if (streamedText.length === 0 && result.text) {
           streamedText = sanitizeTerminalText(result.text);
@@ -3465,6 +3471,7 @@ export async function runMoondogTui({
       }
     } catch (error) {
       if (cleanedUp) return;
+      failedIn = { session: sessionId() };
       const connectionFailed = error.code === "model_connection_failed";
       const errorText = connectionFailed
         ? `${sanitizeTerminalText(error.message)}\n\n${error.toolsExecuted
@@ -3664,6 +3671,7 @@ export async function runMoondogTui({
     elsewhere.response.setText(sanitizeTerminalText(answer?.text ?? elsewhere.text));
     drawn.ids.add(elsewhere.id);
     endElsewhere();
+    if (saved?.outcome === "completed") failedIn = null;
     settleQueue();
   };
   const syncShownConversation = () => {

@@ -2502,6 +2502,46 @@ test("a reply that breaks after something happened says what happened and why it
   await breaks({ connectionFailed: true }, "The connection to the model dropped.");
 });
 
+test("a reply whose connection breaks keeps its words in the terminal, and holds what waits until one ends well", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  let frame;
+  const doRender = TuiAltScreen.prototype.doRender;
+  context.mock.method(TuiAltScreen.prototype, "doRender", function () {
+    doRender.call(this);
+    frame = this.captureRenderState();
+  });
+  const screen = () => frame?.previousLines.map(stripVTControlCharacters).join(" ").replace(/\s+/gu, " ") ?? "";
+  const prompts = [];
+  const cut = Promise.withResolvers();
+  const running = runMoondogTui({
+    application: { ...fakeApplication(), locale: "en" }, terminal, signalTarget,
+    runtime: { ...configuredFakeRuntime(prompts), async prompt(text, callbacks) {
+      prompts.push(text);
+      if (prompts.length > 1) { callbacks.onTextDelta(`Heard: ${text}`); return { status: "completed", text: `Heard: ${text}` }; }
+      callbacks.onTextDelta("Two candidates so far.");
+      await cut.promise;
+      throw Object.assign(new Error("DeepSeek could not complete the model request (ECONNRESET). Check your connection or proxy settings."), { code: "model_connection_failed" });
+    } },
+    environment: { TERM: "xterm-256color", MOONDOG_ART: "ascii", MOONDOG_MOTION: "off", MOONDOG_LANGUAGE: "en" },
+  });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  await waitForStart(terminal);
+  const say = (text) => { terminal.send(text); terminal.send("\r"); };
+  say("What now?");
+  await waitFor(() => screen().includes("Two candidates so far."));
+  say("And after that?");
+  await waitFor(() => screen().includes("1 queued"));
+  cut.resolve();
+  await waitFor(() => screen().includes("waiting messages go after the next reply"));
+  for (const words of ["Two candidates so far.", "ECONNRESET", "And after that?"]) assert.ok(screen().includes(words), words);
+  assert.deepEqual(prompts, ["What now?"]);
+  terminal.send("\u001b[A");
+  terminal.send("\r");
+  await waitFor(() => prompts.length === 3);
+  assert.deepEqual(prompts, ["What now?", "What now?", "And after that?"]);
+});
+
 test("the listening room switches its own screen text with /language, including wide Chinese text", async (context) => {
   const terminal = new FakeTerminal();
   const signalTarget = new EventEmitter();

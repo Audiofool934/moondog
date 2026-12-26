@@ -602,6 +602,7 @@ export default {
   "↑↓ choose · tab/enter complete · esc dismiss": "↑↓ 選択 · tab/enter 補完 · esc 閉じる",
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab 探索 · ctrl+p コマンド       enter 送信 · shift+enter 改行",
   "tab explore · ctrl+p commands": "tab 探索 · ctrl+p コマンド",
+  "waiting messages go after the next reply": "待ちのメッセージは次の返信のあとに送信します",
   "queued drafts paused · up edits the last": "待ちの下書きは一時停止中 · 上キーで最後を編集",
   "images missing": "画像がありません",
   "This message's images were lost when Moondog closed. Add their file paths before you send it.": "Moondog の終了時に、このメッセージの画像が失われました。送信する前にファイルのパスを追加してください。",
