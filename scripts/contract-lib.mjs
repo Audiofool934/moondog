@@ -10,7 +10,6 @@ export const repositoryRoot = path.resolve(
   "..",
 );
 
-export const schemaDirectory = path.join(repositoryRoot, "contracts", "v1");
 export const fixtureDirectory = path.join(
   repositoryRoot,
   "contracts",

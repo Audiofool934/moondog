@@ -213,25 +213,3 @@ export function recordListenerChoice(store, {
     ...(active.artist_credit ? { artist_credit: active.artist_credit } : {}),
   };
 }
-
-export function listenerCorrectionTargetKey(record) {
-  if (
-    !record ||
-    record.operation !== "assert" ||
-    !LISTENER_CORRECTION_ENTITY_TYPES.includes(record.target?.entity_type) ||
-    typeof record.target?.label !== "string"
-  ) {
-    throw new TypeError("Listener correction target is invalid");
-  }
-  if (!isUuid(record.target.entity_id)) {
-    throw new TypeError("Listener correction target ID is invalid");
-  }
-  const artistCredit = record.extensions?.["moondog.artist_credit"];
-  if (record.target.entity_type === "track") {
-    cleanText(
-      artistCredit,
-      "Listener correction track artist",
-    );
-  }
-  return `${record.target.entity_type}:${record.target.entity_id.toLowerCase()}`;
-}

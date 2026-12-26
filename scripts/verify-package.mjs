@@ -638,6 +638,15 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     },
   );
   const archiveSetTaste = JSON.parse(archiveSetTasteResult.stdout);
+  const archiveSetExtendedAfter = await stat(archiveSetExtendedPath);
+  const archiveSetAccountAfter = await stat(archiveSetAccountPath);
+  assert(
+    archiveSetExtendedAfter.size === archiveSetExtendedBefore.size &&
+      archiveSetExtendedAfter.mtimeMs === archiveSetExtendedBefore.mtimeMs &&
+      archiveSetAccountAfter.size === archiveSetAccountBefore.size &&
+      archiveSetAccountAfter.mtimeMs === archiveSetAccountBefore.mtimeMs,
+    "The installed two-archive Taste path changed a source archive.",
+  );
   assert(
     archiveSetTaste.coverage?.effective_listening_events === 3 &&
       archiveSetTaste.coverage?.cross_format_track_links === 1 &&

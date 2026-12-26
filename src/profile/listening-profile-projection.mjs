@@ -60,12 +60,6 @@ const directStartReasons = new Set([
   "uriopen",
 ]);
 
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 // Plays repeat a much smaller set of names and tracks, so each is worked out once in a
 // projection. Emptied after it, since a long-lived room reads many histories.
 const folded = new Map();

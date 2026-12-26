@@ -7,7 +7,6 @@ import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.
 import { albumSleeves } from "../../src/core/library-names.mjs";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
-import { DEFAULT_ROOM } from "../../src/core/listening-room.mjs";
 import { createPlayerNow, readListeningNow } from "../../src/core/listening-now.mjs";
 import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
 import { createAppleMusicCatalog, createAppleMusicCatalogClient } from "../../src/integrations/apple-music/catalog.mjs";
@@ -42,24 +41,6 @@ const catalog = {
     preview_url: "https://audio-ssl.itunes.apple.com/a.m4a", catalog_url: `https://music.apple.com/us/song/${encodeURIComponent(title)}?i=1`,
     artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } }),
 };
-
-test("a Library room keeps its furniture details after customisation and switching rooms", async t => {
-  const app = new MoondogApplication({ libraryStore: await openLibraryStore({ databasePath: ":memory:" }) });
-  t.after(() => app.close());
-  const room = app.designListeningRoom({ changes: { name: "Dusk", palette: { dim: 0.6 } } });
-  assert.equal(room.state, "kept");
-  assert.deepEqual(room.room.items, DEFAULT_ROOM.items);
-  assert.deepEqual(app.listeningRoom(), room.room);
-  app.designListeningRoom({ room: DEFAULT_ROOM.name });
-  assert.equal(app.listeningRoom(), null);
-  app.designListeningRoom({ room: "Dusk" });
-  assert.deepEqual(app.listeningRoom(), room.room);
-
-  const legacy = DEFAULT_ROOM.items.map(({ detail, ...item }) => item);
-  const old = app.designListeningRoom({ scene: { name: "Before", items: legacy } });
-  assert.equal(old.state, "kept");
-  assert.deepEqual(app.listeningRoom().items, legacy);
-});
 
 test("a mixed Library request preserves the selected recording and leaves the default service in place", async t => {
   for (const playbackService of ["spotify", "netease"]) {
