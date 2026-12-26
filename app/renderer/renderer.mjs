@@ -80,6 +80,22 @@ const photos = createPhotoDrafts({ watch: (session, kept) => send({ type: "photo
   if (active) { renderAttachments(); renderComposer(); }
   renderSessions();
 } });
+// The page loads again when its server ends. The core keeps the composer's words; the photos go through the
+// window's own session, which ends with the window.
+const PHOTOS_KEPT = "photos";
+function takeKeptPhotos({ sessions = [], current }) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(PHOTOS_KEPT) ?? "[]");
+    sessionStorage.removeItem(PHOTOS_KEPT);
+    // A conversation that never held a message is a new one after the reload.
+    const known = new Set([current, ...sessions.map(({ id }) => id)]);
+    for (const { session, images } of kept) photos.restore(known.has(session) ? session : current, images);
+  } catch { /* They are attached again by hand. */ }
+}
+window.addEventListener("pagehide", () => {
+  const kept = photos.save();
+  if (kept.length) try { sessionStorage.setItem(PHOTOS_KEPT, JSON.stringify(kept)); } catch { /* Too large for the session. */ }
+});
 // The composer's send button and the player's play button are record buttons (disc.mjs), as the playlist's play button is.
 // Two grooves round a full label, as the player's record button has, at the size of the field's other marks.
 const sendDisc = discButton($("send"), { size: 30, glyph: "send", label: 0.3 });
@@ -3224,8 +3240,8 @@ function receive({ data }) {
       }
     }
     // A message the full queue did not take had no bubble; its words go back as well.
-    else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
-      input.value = data.text;
+    else if (data.code === "message_busy" && data.text && onScreen(data)) {
+      input.value = [data.text, input.value].filter(Boolean).join("\n");
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
       saveDraft(data.profileSeed);
       renderComposer();
@@ -3303,6 +3319,7 @@ function receive({ data }) {
   if (data.type === "ready") {
     state.ready = true;
     saveDraft();
+    takeKeptPhotos(data);
     // A message typed while the core started can be sent now, and On Air can be asked for.
     renderComposer();
     renderInspector();

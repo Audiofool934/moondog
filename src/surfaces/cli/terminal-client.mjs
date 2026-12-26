@@ -10,6 +10,8 @@ const RESTORE = ["\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?7
 // A server that keeps ending is not started for ever.
 const RESTARTS = 3;
 const RESTART_WINDOW_MS = 60_000;
+// Another client takes at least this long to bring the next server, so the listener is told why it is quiet.
+const NOTICE_MS = 10_000;
 
 /**
  * client: from createRoomClient. environment: what the server may know of this terminal. updater: this
@@ -89,6 +91,7 @@ export async function runTerminalClient({ client, environment, cwd = process.cwd
       if (end.lost || end.restart !== undefined) {
         reset();
         startAfter = end.restart ?? 0;
+        if (startAfter >= NOTICE_MS) stdout.write("Moondog is updating. This conversation opens again when it is done.\r\n");
         restarts.push(Date.now());
         if (restarts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw coded("server_unavailable", "The Moondog server keeps stopping. Its log is server.log in the state directory.");
         continue;

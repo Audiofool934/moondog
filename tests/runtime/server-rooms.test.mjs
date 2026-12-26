@@ -241,6 +241,56 @@ test("after the server is killed mid-reply both clients come back to the convers
   await one.shows("This turn did not finish");
 });
 
+test("a message sent to a window whose server is about to restart comes back, with its picture and place", posix, async (t) => {
+  const found = await profile(t);
+  const window = desktop(found);
+  const { current: session } = await window.saw(({ type }) => type === "ready");
+  window.page().send({ type: "prompt", session, text: "Tell me about the first record" });
+  const reply = await until(() => found.model.open[0]);
+  reply.say("It opens");
+  await until(() => window.text() === "It opens");
+  // Another conversation, whose reply has ended.
+  window.page().send({ type: "new" });
+  const { current: other } = await window.saw(({ type, current }) => type === "session" && current !== session);
+  window.page().send({ type: "prompt", session: other, text: "Name a label" });
+  const short = await until(() => found.model.open[1]);
+  short.say("A fictional one.");
+  short.end();
+  const { entry } = await window.saw(({ type, state, session: at }) => type === "turn" && state === "end" && at === other);
+  assert.ok(entry);
+  await askServer(found.paths, "server.stop", { restart: 0 });
+  await until(async () => (await found.status()).stopping);
+  // An edit would take the message and its reply out before the new words are refused.
+  window.page().send({ type: "edit", entry, text: "Name two labels" });
+  await window.saw(({ code }) => code === "rewind_busy");
+  window.page().send({ type: "open", id: session });
+  await window.saw(({ type, current }, index, seen) => type === "session" && current === session && seen.findIndex(({ code }) => code === "rewind_busy") < index);
+  const image = { data: "iVBORw0KGgo=", mimeType: "image/png", name: "cover.png" };
+  window.page().send({ type: "prompt", session, text: "And this cover?", key: "with-picture", images: [image] });
+  window.page().send({ type: "prompt", session, text: "@Saved\nWhich of these?", key: "with-place", libraryRef: "library:saved" });
+  await window.saw(({ key }) => key === "with-place");
+  assert.deepEqual(window.page().seen.filter(({ code }) => code === "message_busy"), [
+    { type: "notice", code: "message_busy", text: "And this cover?", session, key: "with-picture" },
+    { type: "notice", code: "message_busy", text: "@Saved\nWhich of these?", session, key: "with-place", libraryRef: "library:saved" },
+  ]);
+  // The page puts the words in the composer, whose draft is still saved.
+  window.page().send({ type: "draft", session, text: "And this cover?", edit: 1 });
+  // Its answer comes after the draft is saved.
+  window.page().send({ type: "unqueue", session, id: "none" });
+  await window.saw(({ type }, index, seen) => type === "queued" && seen.findIndex(({ key }) => key === "with-place") < index);
+  reply.say(" quietly.");
+  reply.end();
+  await until(() => window.pages.length === 2, "the window opens again");
+  const ready = await window.saw(({ type }) => type === "ready");
+  assert.equal(ready.current, session);
+  assert.equal(ready.pending.draft, "And this cover?");
+  assert.match(JSON.stringify(ready.transcript), /It opens quietly\./u);
+  assert.ok(!found.model.open.some(({ prompt }) => /cover|Which of these|two labels/u.test(prompt)), "none of them was asked");
+  window.core.postMessage({ type: "quit" });
+  found.run("serve", "--stop");
+  assert.deepEqual((await found.entries()).map(({ user_text: text }) => text).sort(), ["Name a label", "Tell me about the first record"]);
+});
+
 test("each terminal keeps its own colours, model and keys", posix, async (t) => {
   const found = await profile(t);
   const plain = terminal(found);
@@ -282,7 +332,9 @@ test("an open Moondog of another version and the server refuse each other, and a
   const databasePath = path.join(found.paths.state, "memory.sqlite");
   const older = await openLocalMemoryStore({ databasePath });
   const status = { options: { command: "status", rest: [] }, environment: {} };
-  await assert.rejects(found.client({ startTimeout: 4_000 }).command(status, { start: true }), { code: "memory_in_use" });
+  const since = Date.now();
+  await assert.rejects(found.client().command(status, { start: true }), { code: "memory_in_use" });
+  assert.ok(Date.now() - since < 9_000, "a Moondog without a server is not waited for");
   // A question is then answered without a server.
   const asking = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", launcher, "ask", "Which records?"], { env: found.environment, stdio: ["ignore", "pipe", "inherit"] });
   let answer = "";
@@ -298,6 +350,6 @@ test("an open Moondog of another version and the server refuse each other, and a
   const second = spawn(process.execPath, [launcher, "serve"], { env: found.environment, stdio: ["ignore", "ignore", "pipe"] });
   let words = "";
   second.stderr.on("data", (chunk) => { words += chunk; });
-  assert.deepEqual(await once(second, "exit"), [75, null]);
+  assert.deepEqual(await once(second, "exit"), [76, null], "another server has the memory");
   assert.match(words, /Another Moondog is using this state directory/u);
 });

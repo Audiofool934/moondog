@@ -513,6 +513,9 @@ export class MoondogApplication {
     }, input);
   }
 
+  /** Whether a build the listener asked for is under way. */
+  get buildingProfile() { return this.#requestedProfileBuilds > 0; }
+
   async buildListenerProfile(options = {}) {
     // A build the listener asks for replaces a background one, resuming its saved draft.
     this.#requestedProfileBuilds++;

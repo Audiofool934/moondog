@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
+import { closeSync, fstatSync, openSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,7 +16,7 @@ import { clientEnvironment, environmentFor, readClientEnvironment } from "../../
 import { RUN_VARIABLES, runsWithoutServer, secureDirectory, SERVER_PROTOCOL, serverPaths, usesServer } from "../../src/runtime/server/protocol.mjs";
 import { askServer, connectToServer, createRuntimeClient, stopServer } from "../../src/runtime/server/runtime-client.mjs";
 import { createRuntimeServer } from "../../src/runtime/server/runtime-server.mjs";
-import { findMacApp, launchdJob, serverEnvironment, startServer } from "../../src/runtime/server/start-server.mjs";
+import { closeInheritedFiles, findMacApp, launchdJob, serverEnvironment, startServer } from "../../src/runtime/server/start-server.mjs";
 
 const posix = { skip: process.platform === "win32", timeout: 20_000 };
 
@@ -197,10 +199,10 @@ test("the socket is private, and a long path moves to a private directory", posi
   await secureDirectory(paths.state);
 });
 
-test("the server never starts with a model, a key or a terminal, and a client uses it only when asked", posix, async (t) => {
+test("the server never starts with a model, a key or a terminal, and a client uses it unless told not to", posix, async (t) => {
   const { environment } = await directories(t);
-  assert.deepEqual([usesServer({}, "darwin"), usesServer({ MOONDOG_SERVER: "on" }, "darwin"), usesServer({ MOONDOG_SERVER: "off" }, "darwin"), usesServer({ MOONDOG_SERVER: "1" }, "win32")],
-    [false, true, false, false]);
+  assert.deepEqual([usesServer({}, "darwin"), usesServer({ MOONDOG_SERVER: "off" }, "darwin"), usesServer({ MOONDOG_SERVER: "0" }, "linux"), usesServer({ MOONDOG_SERVER: "1" }, "win32")],
+    [true, false, false, false]);
   const sent = serverEnvironment({ state: "/s", config: "/c" }, { ...environment, OPENAI_API_KEY: "fictional", MOONDOG_MODEL: "m", MOONDOG_LYRICS: "off", TERM: "xterm" });
   assert.deepEqual([sent.OPENAI_API_KEY, sent.MOONDOG_MODEL, sent.TERM, sent.MOONDOG_LYRICS, sent.MOONDOG_STATE_HOME], [undefined, undefined, undefined, "off", "/s"]);
   // Every variable a provider asks for has to be one a client can send.
@@ -260,13 +262,98 @@ test("on a Mac with the app, launchd runs the app's own server once, without key
 });
 
 test("a server that cannot start is given up soon, and the client can do without it", posix, async (t) => {
-  const { environment } = await directories(t);
+  const { environment, paths } = await directories(t);
   let started = 0;
   const client = createRuntimeClient({ environment, version: "0.4.0", start: async () => { started += 1; return { exited: Promise.resolve(1) }; } });
   t.after(() => client.close());
   const since = Date.now();
   await assert.rejects(client.openRoom({}, { onMessage() {} }), (error) => error.code === "server_unavailable" && runsWithoutServer(error));
   assert.deepEqual([started, Date.now() - since < 5_000], [3, true]);
+  // Something else at the socket's place.
+  await mkdir(path.join(paths.socket, "taken"), { recursive: true });
+  await assert.rejects(client.openRoom({}, { onMessage() {} }), { code: "server_unavailable" });
+});
+
+test("a server whose files are gone lets its reply end, then leaves the clients to the next one", posix, async (t) => {
+  const { environment, paths } = await directories(t);
+  let gone = false;
+  let running = 1;
+  let busy = false;
+  const make = () => createRuntimeServer({ paths, version: "0.4.0", runCommand: async () => ({}), outdated: () => gone, running: () => running, busy: () => busy,
+    openRoom: async (_params, { send }) => {
+      const { promise: ended, resolve } = Promise.withResolvers();
+      return { ended, receive: send, interrupt: resolve, leave(restart) { send({ type: "exit", restart }); resolve(); } };
+    } });
+  const server = make();
+  await server.listen();
+  t.after(() => server.stop({ mode: "interrupt" }));
+  const heard = [];
+  let next = null;
+  const client = () => { const made = createRuntimeClient({ environment, version: "0.4.0", start: async () => {
+    next ??= make();
+    gone = false;
+    await next.listen();
+    return { exited: new Promise(() => {}) };
+  } }); t.after(() => made.close()); return made; };
+  t.after(() => next?.stop({ mode: "interrupt" }));
+  await client().openRoom({}, { onMessage: (message) => heard.push(message) });
+  gone = true;
+  await client().openRoom({}, { onMessage() {} });
+  assert.equal(next, null, "a reply is running, so it still takes clients");
+  running = 0;
+  busy = true;
+  await client().openRoom({}, { onMessage() {} });
+  assert.equal(next, null, "music plays or a profile is built, which a new client must not cut off");
+  busy = false;
+  await client().openRoom({}, { onMessage() {} });
+  assert.ok(next, "the last one is in another server");
+  assert.deepEqual(heard, [{ type: "exit", restart: 0 }]);
+});
+
+test("a server closes what it inherited from Electron, and nothing else", { skip: process.platform !== "linux" }, async (t) => {
+  const { paths } = await directories(t);
+  await mkdir(paths.state, { recursive: true });
+  const file = path.join(paths.state, "window");
+  await writeFile(file, "");
+  const [passed, other] = [openSync(file), openSync(file)];
+  t.after(() => closeSync(other));
+  const environment = { MOONDOG_INHERITED_FILES: JSON.stringify([[passed, file], [other, "socket:[1]"], [9_999, file]]) };
+  closeInheritedFiles(environment);
+  assert.throws(() => fstatSync(passed), { code: "EBADF" });
+  assert.ok(fstatSync(other).isFile());
+  assert.deepEqual(environment, {});
+});
+
+test("a room that fails after its client has gone ends no other room, and errors without end do end the server", posix, async (t) => {
+  const { environment, paths } = await directories(t);
+  const at = (file) => JSON.stringify(new URL(`../../src/runtime/server/${file}`, import.meta.url).href);
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { containErrors, createRuntimeServer } from ${at("runtime-server.mjs")};
+    import { serverPaths } from ${at("protocol.mjs")};
+    const server = createRuntimeServer({ paths: serverPaths(process.env), version: "0.4.0", runCommand: async () => ({}),
+      openRoom: async (params, { send }) => {
+        const { promise: ended, resolve } = Promise.withResolvers();
+        return { ended, interrupt: resolve, leave() { resolve(); setTimeout(() => { throw new Error("late timer"); }, 20); setTimeout(async () => { throw new Error("late answer"); }, 20); },
+          receive(message) { if (message === "flood") setInterval(() => { throw new Error("again"); }, 1); send(message); } };
+      } });
+    await server.listen();
+    containErrors();
+    process.stdout.write("ready");
+  `], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => child.kill("SIGKILL"));
+  let log = "";
+  child.stderr.on("data", (chunk) => { log += chunk; });
+  await once(child.stdout, "data");
+  const heard = [];
+  const client = () => { const made = createRuntimeClient({ environment, version: "0.4.0", start: async () => assert.fail("the server is there") }); t.after(() => made.close()); return made; };
+  const staying = await client().openRoom({}, { onMessage: (message) => heard.push(message) });
+  (await client().openRoom({}, { onMessage() {} })).close();
+  await until(() => /late timer/u.test(log) && /late answer/u.test(log));
+  staying.send("still here");
+  await until(() => heard.includes("still here"));
+  assert.equal(child.exitCode, null);
+  staying.send("flood");
+  assert.deepEqual(await once(child, "exit"), [1, null]);
 });
 
 test("a client replaces an older server and leaves a newer one alone", posix, async (t) => {
