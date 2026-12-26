@@ -8,4 +8,5 @@ export const fileURLToPath = (value) => new URL(value).pathname;
 export const pathToFileURL = (value) => new URL(`file://${value}`);
 export const performance = globalThis.performance;
 export const setTimeout = (ms, value) => new Promise((resolve) => globalThis.setTimeout(resolve, ms, value));
-export default { spawn, execSync, execFile, createRequire, fileURLToPath, pathToFileURL, performance, setTimeout };
+export const setImmediate = (value) => setTimeout(0, value);
+export default { spawn, execSync, execFile, createRequire, fileURLToPath, pathToFileURL, performance, setTimeout, setImmediate };
