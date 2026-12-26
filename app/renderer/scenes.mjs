@@ -8,12 +8,14 @@
 //   Stars   The sky about its pole, photographed for as long as the song lasts: every trail starts where its star
 //           was at the first note and grows to where it is now. Trails swell where the notes lie round the circle
 //           of fifths, and an attack runs out through them.
+//   Signal  A radio mast on a hill, on the air. A ring leaves its tip for each moment of the music and carries it out:
+//           thick where that moment's notes lay round the circle of fifths. The moon crosses the sky once in a song.
 //
-// Neither draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
+// None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
 import { motion } from "./music-motion.mjs";
 
-export const SCENES = Object.freeze(["hills", "stars"]);
+export const SCENES = Object.freeze(["hills", "stars", "signal"]);
 const FPS = 30;
 // The most pixels a scene draws; a larger window is drawn a little softer rather than at more cost.
 const MOST = 3_600_000;
@@ -23,6 +25,10 @@ const COLUMNS = 256;
 // How far the land reaches either side of the middle, in the units its shape is made in.
 const REACH = 1.75;
 const ROW_MS = 700;
+// The mast sends a ring this often, and keeps the notes of this many, enough to cross a large window.
+const RING_MS = 460;
+const RINGS = 256;
+const HEARD = 14;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
@@ -129,7 +135,21 @@ void main() {
   paint = vec4(tint(1. - far) * a, a);
 }`;
 
-const NIGHT = `${HEAD}
+// The hill a sky is seen from, in lines that follow its back.
+const HILL = `
+void stand(vec2 p, float hill, inout vec3 colour, inout float a) {
+  float down = p.y - hill;
+  if (down < -1.) return;
+  float gap = 5.5 * unit, k = max(down, 0.) / gap;
+  float grass = noise(vec2((p.x - size.x * .5) / size.y * 26., floor(k + .5) * 2.3));
+  float swell = mix(.1, .32, grass) * mix(1., .6, smoothstep(0., 12., k));
+  float ground = max(line(abs(fract(k + .5) - .5) * gap, gap * swell), line(abs(down), .8 * unit)) * .85 * open;
+  float over = clamp(down + 1., 0., 1.);
+  colour = mix(colour, tint(.9), over);
+  a = mix(a, ground, over);
+}`;
+
+const NIGHT = `${HEAD}${HILL}
 uniform float notes[12];
 uniform float hears;
 out vec4 paint;
@@ -169,19 +189,75 @@ void main() {
   vec3 colour = mix(tint(clamp(1.15 - r / size.y * 1.3, 0., 1.)), ink, max(point, .25 * bright));
   a = max(a * .9, point);
 
-  // The hill the sky is seen from, in lines that follow its back.
   float x = p.x / size.y - size.x / size.y * .5;
-  float hill = size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.)));
-  float down = p.y - hill;
-  if (down > -1.) {
-    float gap = 5.5 * unit, k = max(down, 0.) / gap;
-    float grass = noise(vec2(x * 26., floor(k + .5) * 2.3));
-    float swell = mix(.1, .32, grass) * mix(1., .6, smoothstep(0., 12., k));
-    float ground = max(line(abs(fract(k + .5) - .5) * gap, gap * swell), line(abs(down), .8 * unit)) * .85 * open;
-    float over = clamp(down + 1., 0., 1.);
-    colour = mix(colour, tint(.9), over);
-    a = mix(a, ground, over);
+  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), colour, a);
+  paint = vec4(colour * a, a);
+}`;
+
+// A radio mast on its hill. What it sends spreads from its tip in rings, a ring for each moment.
+const AIR = `${HEAD}${HILL}
+precision highp sampler2D;
+uniform sampler2D sent;   // a row for each ring: the twelve notes in fifths, the attack, and how far it left with the music
+uniform float place;
+uniform int born;
+out vec4 paint;
+float heard(int slot, float around) {
+  float hour = around * 12.;
+  int note = int(hour) % 12;
+  return mix(texelFetch(sent, ivec2(note, slot), 0).r, texelFetch(sent, ivec2((note + 1) % 12, slot), 0).r, smoothstep(0., 1., fract(hour)));
+}
+float moon(vec2 v, float radius) {
+  float light = clamp(.6 + dot(v, vec2(-.3, -.4)) / radius + (noise(v / radius * 2.4 + 9.) - .5) * 1.1, 0., 1.);
+  float gap = 3.4 * unit;
+  return max(line(abs(fract(v.y / gap) - .5) * gap, gap * mix(.05, .46, mix(1. - light, light, dark))), line(abs(length(v) - radius), .55 * unit));
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+  float x = (p.x - size.x * .5) / size.y;
+  float hill = size.y * (.86 - .05 * exp(-pow(x / .5, 2.)) + .008 * noise(vec2(x * 9., 5.)));
+  vec2 tip = vec2(size.x * .5, size.y * .42);
+  vec2 v = p - tip;
+  float r = length(v), pitch = 7.5 * unit;
+
+  // Ring n left the tip when row n was new; it has gone a pitch for each row since.
+  float at = place - r / pitch;
+  float row = floor(at + .5);
+  float age = r / pitch;
+  float away = abs(at - row) * pitch;
+  float around = fract(atan(v.x, -v.y) / 6.28319);
+  float quiet = .5 + .5 * sin(row * .55 + noise(v / max(r, 1.) * 1.6 + vec2(row * .11, 7.)) * 5.);
+  float half_ = pitch * mix(.05, .2, quiet * quiet);
+  int back = born - int(row);
+  if (back >= 0 && back < ${RINGS}) {
+    int slot = (int(row) % ${RINGS} + ${RINGS}) % ${RINGS};
+    half_ = mix(half_, pitch * (.045 + .3 * heard(slot, around) + .16 * texelFetch(sent, ivec2(12, slot), 0).r), texelFetch(sent, ivec2(13, slot), 0).r);
   }
+  float reach = r / length(size) * 1.6;
+  float a = line(away, min(half_, pitch * .42)) * mix(1., .3, smoothstep(.1, 1., reach)) * smoothstep(1.2, 2.2, age);
+  a *= smoothstep(0., .25, open * 1.5 - reach);
+  vec3 colour = tint(clamp(reach * 1.25, 0., 1.));
+
+  // The moon rises as the song begins and sets as it ends. The rings pass behind it.
+  float radius = min(size.y * .052, size.x * .07);
+  float way = mix(-1., 1., song);
+  vec2 over = p - vec2(size.x * (.5 + way * .4), size.y * (.16 + .62 * way * way));
+  if (length(over) < radius + 5. * unit) { a = length(over) < radius + 1. ? moon(over, radius) * open : 0.; colour = mix(rings[0], ink, .4); }
+
+  // The mast: two legs that meet at the tip, braced across, and a lamp that lights with each attack.
+  float tall = size.y * .81 + 2. * unit - tip.y, up = 1. - v.y / tall, wide = size.y * .03 * (1. - up);
+  if (up < 1.02 && abs(v.x) < wide + 5. * unit && v.y > -5. * unit) {
+    float bays = 11., bay = pow(1. - up, .8) * bays;
+    float zig = abs(fract(bay * .5) * 2. - 1.) * 2. - 1.;
+    float slope = max(1., 2. * wide / (tall / bays));
+    float legs = line(abs(abs(v.x) - wide), 1. * unit);
+    float braces = abs(v.x) < wide ? max(line(abs(v.x - zig * wide) / slope, .5 * unit), max(line(abs(v.x + zig * wide) / slope, .5 * unit), line(abs(fract(bay + .5) - .5) * tall / bays, .45 * unit))) : 0.;
+    a = up > 0. && v.y > 0. ? max(legs, braces) * open : 0.;
+    colour = ink;
+  }
+  float lamp = covered(r, (2.2 + 2.6 * pulse) * unit);
+  colour = mix(colour, ink, lamp);
+  a = max(a, lamp * open);
+  stand(p, hill, colour, a);
   paint = vec4(colour * a, a);
 }`;
 
@@ -245,10 +321,14 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   let clock = 0;
   let place = 0;      // rows gone by
   let born = 0;       // the newest row's number
+  let sentPlace = RINGS;
+  let sentBorn = RINGS;
+  const sent = new Float32Array(RINGS * HEARD);
   let along = 0;
   let drawnAlong = 0;
   let heard = null;
   let hears = 0;
+  let carries = 0;
   let opened = -Infinity;
   let rings = { from: null, to: null, start: 0 };
 
@@ -272,8 +352,19 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     }
   }
 
+  // The ring leaving the tip takes the loudest of each note while it leaves, and is then what it was. The rings
+  // sent before the music began keep their quiet width; the first few with it swell towards their own.
+  function send() {
+    const slot = sentBorn % RINGS * HEARD;
+    if (heard) {
+      for (let at = 0; at < 12; at += 1) sent[slot + at] = Math.max(sent[slot + at], heard.chroma[FIFTHS[at]] ** 2 * (0.35 + 0.65 * heard.level));
+      sent[slot + 12] = Math.max(sent[slot + 12], heard.pulse);
+    }
+    sent[slot + 13] = carries;
+  }
+
   function build() {
-    programs = { sky: program(gl, FLAT, SKY), land: program(gl, LAND, LINE), night: program(gl, FLAT, NIGHT) };
+    programs = { sky: program(gl, FLAT, SKY), land: program(gl, LAND, LINE), night: program(gl, FLAT, NIGHT), air: program(gl, FLAT, AIR) };
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -321,6 +412,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+    } else if (scene === "signal") {
+      const places = use(programs.air);
+      gl.uniform1f(places.place, sentPlace);
+      gl.uniform1i(places.born, sentBorn);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEARD, RINGS, 0, gl.RED, gl.FLOAT, sent);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
       use(programs.sky);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -362,6 +459,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       clock += lapse / 1000 * speed;
       place += lapse / ROW_MS * speed;
       while (place >= born + 1) { born += 1; lay(born); }
+      sentPlace += lapse / RING_MS * speed;
+      while (sentPlace >= sentBorn + 1) { sentBorn += 1; sent.fill(0, sentBorn % RINGS * HEARD, (sentBorn % RINGS + 1) * HEARD); }
+      carries = ease(carries, heard ? 1 : 0, 1500);
+      send();
     }
     hears = ease(hears, heard ? 1 : 0, 300);
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
