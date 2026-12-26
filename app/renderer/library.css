@@ -125,6 +125,11 @@
 .tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; animation: cover-in 420ms var(--out) both; }
 .tile-art.blank-art { color: var(--text-4); }
 .tile-art.blank-art .icon { width: 30%; height: 30%; }
+/* A sleeve with no picture shows its songs as bands of grooves, with the glyph on the label. */
+.song-bands { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: rgb(var(--ink-rgb) / 0.5); stroke-width: 0.9; }
+.song-bands :is(.edge, .bare) { stroke: rgb(var(--ink-rgb) / 0.22); }
+.song-bands + .icon { position: relative; }
+.tile-art .song-bands + .icon, .shelf-art .song-bands + .icon { width: 17%; height: 17%; color: var(--text-3); }
 /* A folder's sleeve: a stack, two more sleeves' edges showing above the top one, which carries four of the
    covers inside it once it holds that many. */
 .tile.stack .tile-art { box-shadow: var(--sleeve), 0 -5px 0 -3px rgb(var(--ink-rgb) / 0.34), 0 -10px 0 -7px rgb(var(--ink-rgb) / 0.18); }

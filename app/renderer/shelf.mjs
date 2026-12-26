@@ -248,9 +248,10 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     art.classList.toggle("round", current.collection === "artist");
     art.classList.toggle("album-art", current.collection === "album");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
-    if (first !== shownArt) {
-      shownArt = first;
-      drawCover(art, first, current.saved ? "saved" : "record");
+    // With no picture the sleeve shows a band for each song, so it is drawn again as songs come and go.
+    if ((first ?? songs) !== shownArt) {
+      shownArt = first ?? songs;
+      drawCover(art, first, current.saved ? "saved" : "playlist", { songs });
     }
     // Where the album name would repeat, show where the listener kept the song.
     sources.clear();

@@ -162,7 +162,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         art.classList.add("mosaic");
         for (const url of props.covers.slice(0, 4)) { const cell = make("span"); drawCover(cell, url); art.append(cell); }
       } else drawCover(art, props.covers[0], props.glyph);
-    } else drawCover(art, props.cover, props.glyph);
+    } else drawCover(art, props.cover, props.glyph, { songs: props.songs ?? null });
     const words = make("span", "tile-words");
     const title = make("strong", "", props.title);
     words.append(title);
@@ -195,7 +195,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     const node = make("div", "tile typing");
     node.dataset.key = key;
     const art = make("span", "tile-art");
-    drawCover(art, null, glyph);
+    drawCover(art, null, glyph, { songs: glyph === "playlist" ? 0 : null });
     field ??= nameField("tile-rename", value, label, (typed) => { draft = null; field = null; done(typed); render(); });
     const words = make("span", "tile-words");
     words.append(field);
@@ -273,7 +273,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         done: (value) => { if (value && value !== playlist.name) send({ type: "library-playlist-save", id: playlist.id, name: value }); } });
     }
     return tile({ key, form, cover: playlist.saved ? null : coverUrl(playlist.cover), glyph: playlist.saved ? "saved" : "playlist",
-      title: playlist.saved ? t()("saved") : playlist.name, sub: songsLine(playlist.count), plays: playlist.count > 0, sign: [playlist.folderId, state.spotify],
+      title: playlist.saved ? t()("saved") : playlist.name, sub: songsLine(playlist.count), songs: playlist.count, plays: playlist.count > 0, sign: [playlist.folderId, state.spotify],
       onOpen: () => open(playlist.id), onPlay: () => actions.play(playlist.id),
       onDelete: playlist.saved ? null : () => void actions.deletePlaylist(playlist),
       onMenu: (event) => playlistOptions(playlist, event) });

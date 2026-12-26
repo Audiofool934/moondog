@@ -17,16 +17,32 @@ export function icon(name, className = "icon") {
   svg.append(use);
   return svg;
 }
+const element = (tag, attributes) => {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+};
+/**
+ * A playlist's record, for a sleeve with no picture: a band of grooves for each song, up to twelve, as the gaps on
+ * an album's side show its songs. With no songs the grooves run unbroken.
+ */
+export function songBands(songs) {
+  const svg = element("svg", { class: "song-bands", viewBox: "0 0 200 200", "aria-hidden": "true" });
+  const bands = Math.min(12, Math.max(1, songs)), outer = 88, inner = 38, gap = bands > 1 ? 3.6 : 0;
+  const width = (outer - inner - gap * (bands - 1)) / bands, lines = Math.max(2, Math.round(width / 3.4));
+  const ring = (r, name) => svg.append(element("circle", { cx: 100, cy: 100, r: r.toFixed(2), ...(name && { class: name }) }));
+  ring(92, "edge");
+  for (let band = 0; band < bands; band += 1) {
+    for (let line = 0; line < lines; line += 1) ring(outer - band * (width + gap) - line * (width / Math.max(1, lines - 1)), songs ? "" : "bare");
+  }
+  ring(32, "edge");
+  return svg;
+}
 /**
  * A record with nothing on it yet, as one engraved groove: an empty page's picture, and, `cutting`, the record On Air
  * is making, whose groove is drawn in from the rim.
  */
 export function blankRecord({ cutting = false } = {}) {
-  const element = (tag, attributes) => {
-    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-    return node;
-  };
   const turns = 19, points = [];
   for (let i = 0; i <= turns * 72; i += 1) {
     const r = 93 - 58 * i / (turns * 72), angle = i / 72 * Math.PI * 2 - Math.PI / 4;

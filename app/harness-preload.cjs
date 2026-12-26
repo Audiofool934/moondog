@@ -756,7 +756,8 @@ const STATES = {
   },
   playlist(id = "lp1") {
     STATES.library();
-    setTimeout(() => document.querySelector(`[data-library] .row[data-id="${id}"] .open`)?.click(), 260);
+    const open = () => { const row = document.querySelector(`[data-library] .row[data-id="${id}"] .open`); if (row) row.click(); else setTimeout(open, 30); };
+    setTimeout(open, 260);
   },
   "playlist-saved"() { STATES.playlist("saved"); },
   // The room turned to the library: its top level, a folder stepped into, an album opened, and a search.
