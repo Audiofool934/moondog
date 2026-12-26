@@ -29,9 +29,10 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, tooltips, travel } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, thumb, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
+import { createUpNext } from "./up-next.mjs";
 import "./style.css";
 
 wearTheme(window.moondogApp?.appearanceNow ?? null);
@@ -2292,165 +2293,16 @@ function tick() {
   tickTimer = setTimeout(tick, 1000 - (now.progressMs % 1000) + 4);
 }
 document.addEventListener("visibilitychange", tick);
-let drawnQueue = "";
-// A small cover that can't load gives way to a plain sleeve, never a broken-image mark.
-function thumb(src, lazy = false) {
-  if (!src) return make("span", "thumb");
-  const image = make("img");
-  image.alt = "";
-  if (lazy) image.loading = "lazy";
-  image.addEventListener("error", () => image.replaceWith(make("span", "thumb")), { once: true });
-  image.src = src;
-  return image;
-}
-function queueItem(track, at) {
-  const item = make("li");
-  item.dataset.at = String(at);
-  item.tabIndex = at === 0 ? 0 : -1;
-  item.append(thumb(track.image, true));
-  const words = make("div");
-  words.append(make("strong", "", track.title), make("span", "", track.generated ? t("madeByMoondog") : track.artists.join(", ")));
-  const play = make("button", "queue-action");
-  play.type = "button";
-  play.tabIndex = -1;
-  play.append(icon("play", "icon fill"));
-  name(play, t("playNow"));
-  play.addEventListener("click", (event) => { if (event.detail <= 1) jumpTo(at); });
-  item.append(words, ...(track.later ? [] : [play]));
-  return item;
-}
-// A song in Up next plays at once: in the window by its place in the queue, elsewhere by how many skips reach it.
-// Only queues Moondog keeps can let one go; Spotify's and the Music app's can't, so they never offer it.
-const canJump = (now) => Boolean(now) && !now.making && (now.local || can(now, "skipping_next"));
-const canRemove = (now, track) => Boolean(now) && !now.making && !track?.later && (now.local ? !(state.onAir && track?.generated) : now.service === "netease");
-function jumpTo(at) {
-  const now = nowPlaying();
-  const track = now?.next?.[at];
-  if (!track || track.later || !canJump(now)) return;
-  if (now.local) { previews.jump(track.position); return; }
-  if (!Number.isInteger(track.ahead)) return;
-  send({ type: "control", action: "jump", ahead: track.ahead, via: "queue" });
-  // The song shows at once; the next read from the player confirms it.
-  const rest = state.player.next.slice(at + 1).map((each) => (Number.isInteger(each.ahead) ? { ...each, ahead: each.ahead - track.ahead } : each));
-  state.player = { now: { ...state.player.now, ...track, playing: true, progressMs: 0, observedAt: Date.now() }, next: rest, after: state.player.after };
-  renderInspector();
-  renderProgress(nowPlaying(), { jump: true });
-}
-function removeAt(at) {
-  const now = nowPlaying();
-  const track = now?.next?.[at];
-  if (!track || !canRemove(now, track)) return;
-  if (now.local) { previews.remove(track.position); return; }
-  send({ type: "control", action: "remove", ahead: track.ahead, via: "queue" });
-  state.player.next = state.player.next.filter((_, each) => each !== at).map((each, index) => (index >= at && Number.isInteger(each.ahead) ? { ...each, ahead: each.ahead - 1 } : each));
-  renderInspector();
-}
-// The rows of Up next: the songs queued, then the host's picks.
-const QUEUE_ROWS = "li[data-at], li[data-ref]";
-const queueRow = (event) => event.target.closest?.(`[data-queue] :is(${QUEUE_ROWS})`);
-$("queue").addEventListener("click", (event) => { const row = queueRow(event); if (row?.dataset.ref) addProposal(row.dataset.ref); });
-$("queue").addEventListener("dblclick", (event) => {
-  const row = queueRow(event);
-  if (row?.dataset.at && !event.target.closest("button")) jumpTo(Number(row.dataset.at));
-});
-$("queue").addEventListener("contextmenu", async (event) => {
-  const row = queueRow(event);
-  if (!row) return;
-  event.preventDefault();
-  row.focus();
-  if (row.dataset.ref) {
-    if (await menu([{ id: "add", label: t("addToUpNext") }], event) === "add") addProposal(row.dataset.ref);
-    return;
-  }
-  const at = Number(row.dataset.at);
-  const now = nowPlaying();
-  const track = now?.next?.[at];
-  if (!track) return;
-  const chosen = await menu([{ id: "play", label: t("playNow"), enabled: canJump(now) && !track.later },
-    ...(canRemove(now, track) ? [{ id: "remove", label: t("removeFromQueue") }] : [])], event);
-  if (chosen === "play") jumpTo(at);
-  if (chosen === "remove") removeAt(at);
-});
-// Up and down move between the rows; Return plays a queued song or adds a pick; Delete takes a song out where the queue allows.
-$("queue").addEventListener("keydown", (event) => {
-  const row = queueRow(event);
-  if (!row || event.metaKey || event.ctrlKey || event.altKey) return;
-  const rows = [...$("queue").querySelectorAll(QUEUE_ROWS)];
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  if (step) {
-    event.preventDefault();
-    const to = rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(row) + step))];
-    for (const each of rows) each.tabIndex = each === to ? 0 : -1;
-    to.focus();
-  } else if (event.key === "Enter") {
-    event.preventDefault();
-    if (row.dataset.ref) addProposal(row.dataset.ref);
-    else jumpTo(Number(row.dataset.at));
-  } else if ((event.key === "Delete" || event.key === "Backspace") && row.dataset.at) {
-    event.preventDefault();
-    removeAt(Number(row.dataset.at));
-  }
-});
-// Up next's picks: when the songs queued run low, the host offers what could come next, after them and quieter.
-// A click or Return adds one to the queue. Ask once per song unless the listener changes direction or conversation.
-let proposals = { key: null, songs: [] };
-let askedKey = null;
-let proposalRevision = 0;
-const offered = [];
-function resetProposals() {
-  proposalRevision += 1;
-  proposals = { key: null, songs: [] };
-  askedKey = null;
-}
-const proposalWhere = (now) => (!now || now.making || now.generated || state.onAir ? null
-  : now.local ? (now.file || state.playbackService === "apple_music" ? "moondog" : null)
-    : now.service === "netease" ? "netease" : now.service === "apple_music" ? null : "spotify");
-const proposalKey = (now, where) => JSON.stringify([proposalRevision, where, now.title, now.artists ?? []]).slice(0, 2000);
-function askProposals(now, next) {
-  const where = proposalWhere(now);
-  if (!where || !state.ready || state.streaming || next.length > 2 || !shown("inspector") || document.hidden) return;
-  const key = proposalKey(now, where);
-  if (key === askedKey) return;
-  askedKey = key;
-  send({ type: "up-next-proposals", session: state.current, key, where, playing: { title: now.title, artists: now.artists ?? [] },
-    next: next.map((track) => ({ title: track.title, artists: track.artists ?? [] })), offered: offered.slice(-20) });
-}
-// The picks still worth offering: for the song playing now, and not queued already.
-function shownProposals(now, next) {
-  const where = proposalWhere(now);
-  if (!where || proposals.key !== proposalKey(now, where)) return [];
-  const queued = new Set(next.map((track) => track.title.toLowerCase()));
-  return proposals.songs.filter((song) => !queued.has(song.title.toLowerCase()));
-}
-function proposalItem(song) {
-  const item = make("li", "proposal");
-  item.dataset.ref = song.ref;
-  item.tabIndex = -1;
-  item.append(thumb(song.image, true));
-  const words = make("div");
-  words.append(make("strong", "", song.title), make("span", "", song.artists.join(", ")));
-  item.append(words, icon("plus", "icon queue-action"));
-  item.dataset.tip = t("addToUpNext");
-  return item;
-}
-function addProposal(ref) {
-  const song = proposals.songs.find((each) => each.ref === ref);
-  if (!song) return;
-  proposals = { ...proposals, songs: proposals.songs.filter((each) => each !== song) };
-  send({ type: "up-next-queue", ref });
-  renderInspector();
-}
-// The record On Air is cutting, after what is queued: a bare record, quieter than a real sleeve.
-function cuttingItem() {
-  const item = make("li", "making");
-  const sleeve = thumb(null);
-  sleeve.append(icon("record"));
-  item.append(sleeve);
-  const words = make("div");
-  words.append(make("strong", "", t("makingNext")));
-  item.append(words);
-  return item;
-}
+// Up next, with the songs queued and the host's picks after them (up-next.mjs).
+const upNext = createUpNext({ list: $("queue"), panel: $("next-panel"), state, send, t: tr, menu: (items, event) => menu(items, event), previews, room: {
+  now: nowPlaying,
+  can,
+  shown: () => shown("inspector"),
+  redraw: ({ jump = false } = {}) => {
+    renderInspector();
+    if (jump) renderProgress(nowPlaying(), { jump });
+  },
+} });
 // The player's buttons and the bar's follow one rule: what the service won't do now is dimmed.
 function drawControls(now, toggle, next) {
   name(toggle, now.playing ? t("pause") : t("play"), shortcuts.play);
@@ -2561,25 +2413,7 @@ function renderInspector() {
   set($("connect-player"), "hidden", !offline);
   set($("connect"), "hidden", !offline || shown("inspector"));
 
-  const next = now?.next ?? [];
-  // While On Air cuts its next record behind the one playing, that record waits at the end of Up next.
-  const cutting = state.onAir?.phase === "making" && Boolean(now?.generated) && !now.making;
-  askProposals(now, next);
-  const picks = now ? shownProposals(now, next) : [];
-  set($("next-panel"), "hidden", !next.length && !cutting && !picks.length);
-  $("queue").classList.toggle("can-jump", canJump(now));
-  const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.image]), cutting && t("makingNext"), picks.map((song) => song.ref)]);
-  if (shownQueue !== drawnQueue) {
-    drawnQueue = shownQueue;
-    // A row chosen from the keyboard keeps the focus, or the row now in its place.
-    const before = [...$("queue").querySelectorAll(QUEUE_ROWS)];
-    const at = before.indexOf(document.activeElement?.closest?.(QUEUE_ROWS));
-    $("queue").replaceChildren(...next.map(queueItem), ...(cutting ? [cuttingItem()] : []), ...picks.map(proposalItem));
-    const rows = [...$("queue").querySelectorAll(QUEUE_ROWS)];
-    const to = at >= 0 ? rows[Math.min(at, rows.length - 1)] : rows[0];
-    for (const each of rows) each.tabIndex = each === to ? 0 : -1;
-    if (at >= 0) to?.focus();
-  }
+  upNext.render(now);
   // With the player folded away, the song and its two most used controls stay in the bar.
   const mini = $("mini");
   set(mini, "hidden", !now || shown("inspector"));
@@ -3056,11 +2890,7 @@ function receive({ data }) {
   }
   // The host's picks for the song playing now; a pick that couldn't be added says so.
   if (data.type === "up-next-proposals") {
-    if (!onScreen(data) || data.key !== askedKey) return;
-    proposals = { key: data.key, songs: Array.isArray(data.songs) ? data.songs : [] };
-    for (const song of proposals.songs) offered.push({ title: song.title, artists: song.artists });
-    offered.splice(0, Math.max(0, offered.length - 20));
-    renderInspector();
+    if (onScreen(data)) upNext.receive(data);
   }
   if (data.type === "up-next-queued") {
     if (data.state === "avoided") notice(t("libraryQueueAvoided"));
@@ -3218,8 +3048,7 @@ function receive({ data }) {
       clearLibraryReply();
       releaseRecords();
       face.resetSelection();
-      resetProposals();
-      offered.length = 0;
+      upNext.forget();
     }
     if (data.current !== composerSession) {
       const earlyText = !composerSession && input.value;
@@ -3340,7 +3169,7 @@ function receive({ data }) {
         const asked = state.turns[state.turns.indexOf(turn) - 1];
         if (data.entry && asked?.role === "user") { asked.entry = data.entry; turn.entry = data.entry; }
         if (data.state === "end") {
-          if (data.status === "completed" && turn.activity?.some(call => call.tool === "moondog_listening_moment" && call.state === "done")) resetProposals();
+          if (data.status === "completed" && turn.activity?.some(call => call.tool === "moondog_listening_moment" && call.state === "done")) upNext.reset();
           turn.receipts = data.receipts ?? [];
           turn.text = data.text || turn.text || (data.status === "aborted" ? t("stopped") : "");
           if (data.status === "aborted" && !data.text) turn.failed = true;
