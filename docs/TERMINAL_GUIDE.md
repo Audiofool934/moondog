@@ -1823,7 +1823,7 @@ The gate runs these steps in order:
 4. `verify:community` checks that every relative link in tracked Markdown files resolves, and checks the private-data boundaries, issue forms, and CI shape.
 5. `verify:package` checks the installed npm package, as described below.
 6. `validate:contracts` compiles every current schema and validates the synthetic fixtures.
-7. `npm test` runs the complete test suite.
+7. `npm test` first runs `npm run lint`, which fails on any name that nothing defines or imports, then the complete test suite.
 
 The package step packs an explicit reviewed runtime allowlist, installs that tarball into an empty consumer project through an isolated temporary npm cache, and exercises the installed `moondog` binary through CLI help, fictional history generation, one- and two-archive in-memory Taste projection, the six-track offline demo, persistent Spotify imports of both export formats, first and repeated ListenBrainz imports, multi-source private Tasteprint rendering, a visible retractable listener correction, read-only data inspection, checksummed export, and recoverable reset.
 

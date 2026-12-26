@@ -2,7 +2,7 @@ import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from ".
 import { createListenerRuntime } from "../../runtime/listener-runtime.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { homedir } from "node:os";
-import { resolve, sep } from "node:path";
+import { basename, resolve, sep } from "node:path";
 import { LOCALES, N_, intlLocale, liveScreenTranslator, normalizeLocale, translator } from "../../i18n/index.mjs";
 import {
   CombinedAutocompleteProvider,
@@ -1335,8 +1335,8 @@ export async function runMoondogTui({
     const allowAccess = () => tr("Allow Moondog, or the terminal it runs in, under System Settings › Privacy & Security › Files & Folders, then try again.");
     const sayWaiting = ({ waiting }) => {
       if (waiting && !cleanedUp) setFooter(process.platform === "darwin"
-        ? tr("Waiting to open {folder}. macOS may be asking you to let Moondog read it.", { folder: safeInlineText(path.basename(waiting)) })
-        : tr("Waiting to open {folder}…", { folder: safeInlineText(path.basename(waiting)) }));
+        ? tr("Waiting to open {folder}. macOS may be asking you to let Moondog read it.", { folder: safeInlineText(basename(waiting)) })
+        : tr("Waiting to open {folder}…", { folder: safeInlineText(basename(waiting)) }));
     };
     if (action === "remove-folder") {
       const folders = music.folders();

@@ -135,7 +135,7 @@ test("a call to the old service's tool in the batch that switches is refused wit
     (context) => {
       const refused = context.messages.findLast((message) => message.role === "toolResult" && message.toolName === "moondog_spotify_player_control");
       assert.equal(refused.isError, true);
-      assert.match(refused.content[0].text, /left with the change of music service/u);
+      assert.match(refused.content[0].text, /no longer available: .*music service/u);
       return fauxAssistantMessage([fauxText("Switched to Apple Music.")]);
     },
   ]);

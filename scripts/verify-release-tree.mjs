@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import {
+  historyRevisions,
   maximumReleaseEntries,
   maximumReleaseFileBytes,
   maximumReleaseTreeBytes,
@@ -138,9 +139,8 @@ async function publicHistoryBlobs() {
   const { stdout } = await runGit([
     "rev-list",
     "--objects",
-    "--branches",
-    "--tags",
-    "--remotes",
+    ...historyRevisions(),
+    "--",
   ]);
   const records = stdout
     .toString("utf8")
@@ -269,7 +269,7 @@ async function main() {
   const historyBlobs = await verifyPublicHistory();
   const historyLabel = process.env.MOONDOG_RELEASE_SKIP_HISTORY === "1"
     ? "history inherited from source gate"
-    : `${historyBlobs} public-history blobs checked for machine-detectable markers`;
+    : `${historyBlobs} public-history blobs in ${historyRevisions().includes("--branches") ? "every branch and tag" : "this pull request and its base"} checked for machine-detectable markers`;
   process.stdout.write(
     `Verified release tree: ${paths.length} files, ${(totalBytes / (1024 * 1024)).toFixed(2)} MiB, ${historyLabel}, sha256 ${digest.digest("hex")}.\n`,
   );
