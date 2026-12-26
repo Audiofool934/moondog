@@ -602,6 +602,7 @@ export default {
   "↑↓ choose · tab/enter complete · esc dismiss": "↑↓ escolher · tab/enter completa · esc descarta",
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab explora · ctrl+p comandos       enter envia · shift+enter nova linha",
   "tab explore · ctrl+p commands": "tab explora · ctrl+p comandos",
+  "waiting messages go after the next reply": "as mensagens em espera vão após a próxima resposta",
   "queued drafts paused · up edits the last": "rascunhos na espera pausados · seta para cima edita o último",
   "images missing": "faltam imagens",
   "This message's images were lost when Moondog closed. Add their file paths before you send it.": "As imagens desta mensagem se perderam quando o Moondog foi fechado. Adicione os caminhos dos arquivos antes de enviar.",
