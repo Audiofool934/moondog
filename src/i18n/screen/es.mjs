@@ -1247,6 +1247,7 @@ export default {
   "The music service can't be reached right now. Try again in a moment.": "No se puede conectar con el servicio de música ahora mismo. Inténtalo de nuevo en un momento.",
   "The song you chose couldn't be found, so nothing is playing.": "No se encontró la canción que elegiste, así que no suena nada.",
   "{count} songs need a connected music service.": { one: "{count} canción necesita un servicio de música conectado.", other: "{count} canciones necesitan un servicio de música conectado." },
+  "{count} songs' files aren't here right now.": { one: "El archivo de {count} canción no está aquí ahora.", other: "Los archivos de {count} canciones no están aquí ahora." },
   "{count} songs couldn't be looked up just now.": { one: "No se pudo buscar {count} canción en este momento.", other: "No se pudieron buscar {count} canciones en este momento." },
   "Already in {name}.": "Ya está en {name}.",
   "Saved.": "Guardada.",

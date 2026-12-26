@@ -169,6 +169,7 @@ export function playlistPlaybackNotice(data, t) {
   }
   if ((data.player === "moondog" || data.withAppleMusic || data.unreached) && data.not_found) parts.push(t("mixUnavailable", { count: data.not_found }));
   if (data.needs_service) parts.push(t("needService", { count: data.needs_service }));
+  if (data.files_away) parts.push(t("songsAway", { count: data.files_away }));
   if (data.unreached) parts.push(t("mixUnreached", { count: data.unreached }));
   if (data.withAppleMusic && data.remaining_count) parts.push(t("mixRemaining", { count: data.remaining_count }));
   if (parts.length) return parts.join(" · ");
