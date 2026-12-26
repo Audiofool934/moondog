@@ -350,6 +350,9 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     else return;
     event.preventDefault(); event.stopPropagation();
   });
+  // The count stays beside Playlists too, where the wall itself is not drawn.
+  function count(albums) { if (source !== albums) total.textContent = albums.length.toLocaleString(); }
+
   function update(albums) {
     const incoming = state.pointed?.records;
     stage.hidden = false;
@@ -398,7 +401,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     }
   }
   return {
-    stage, leading, total, tray, update, search, location, results, pane, add,
+    stage, leading, total, tray, update, count, search, location, results, pane, add,
     showMatches(nodes, waiting) {
       reconcile(results, nodes);
       empty.hidden = Boolean(items.length || nodes.length || waiting);

@@ -6,6 +6,8 @@
 // marked missing, and comes back under the same id when the file does. cue says which CUE sheet a file was read with;
 // see local-music.mjs.
 //
+// A folder's available is 1 when it was last read, 0 when it was not there, and -1 when reading it was refused.
+//
 // local_analysis holds what an analyzer found out about a song's sound, one row per analyzer and version. Nothing
 // else depends on it, so it can be emptied and made again.
 import { chmodSync, mkdirSync } from "node:fs";

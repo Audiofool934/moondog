@@ -784,6 +784,7 @@ const COVERAGE_SOURCE_LABELS = {
   [SPOTIFY_EXTENDED_PLAY]: "Spotify Extended Streaming History file",
   [SPOTIFY_ACCOUNT_PLAY]: "Spotify Account Data file",
   "listenbrainz.listen": "ListenBrainz export file",
+  "local.play": "The listener's own music files, played in Moondog",
   [MUSIC_APP_PLAY]: "Music app plays on this Mac, kept while Moondog runs",
 };
 

@@ -357,6 +357,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       browser.update(collection().albums);
     } else {
       browser.hide();
+      browser.count(collection().albums);
       if (field?.isConnected && document.activeElement === field) return;
       const folder = folderId && actions.folderOf(folderId);
       if (!folder) folderId = null;

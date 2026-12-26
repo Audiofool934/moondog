@@ -22,8 +22,12 @@ const READERS = 4;
 const BATCH = 100;
 const CHANGE_SETTLES_MS = 3000;
 const LOOK_AGAIN_MS = 10 * 60_000;
+const OPENS_SLOWLY_MS = 2000;
+const AWAY = 0;
+const REFUSED = -1;
 
 const localError = (code, message) => Object.assign(new Error(message), { code });
+const isRefusal = (error) => error?.code === "EPERM" || error?.code === "EACCES";
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
 // Which file this is, wherever it sits: its size, and what is in its middle, past any tags.
@@ -133,11 +137,13 @@ function resolveFolder(typed, cwd) {
 /**
  * libraryStore receives the songs. Everything else about them stays in the index.
  */
-export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date() } = {}) {
+export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date(),
+  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS } = {}) {
   const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
   const covers = path.join(localMusicDirectory(environment), "covers");
   const listeners = new Set();
   const closing = new AbortController();
+  const opening = new Set();
   let scanning = null;
   let progress = null;
   let again = false;
@@ -180,12 +186,34 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   };
   const now = () => new Date(clock()).toISOString();
   const notify = () => { for (const listener of listeners) { try { listener(status()); } catch { /* A surface's redraw can't stop a scan. */ } } };
-  const folders = () => sql.folders.all().map((row) => ({ id: row.id, path: row.path, available: row.available === 1, scanned_at: row.scanned_at ?? null,
+  const folders = () => sql.folders.all().map((row) => ({ id: row.id, path: row.path, available: row.available === 1, refused: row.available === REFUSED, scanned_at: row.scanned_at ?? null,
     songs: row.songs, unreadable: row.unreadable }));
 
   function status() {
-    return { scanning: progress ? { ...progress } : null, folders: folders() };
+    return { scanning: progress ? { ...progress } : null, waiting: [...opening][0] ?? null, folders: folders() };
   }
+
+  /**
+   * Looks into a folder. macOS can hold the answer back while it asks the listener whether Moondog may read it, and
+   * a network drive while it wakes, so a slow one is shown as waiting. Closing Moondog does not wait for the answer.
+   */
+  async function openFolder(directory) {
+    closing.signal.throwIfAborted();
+    const slow = setTimeout(() => { opening.add(directory); notify(); }, slowMs);
+    const closed = Promise.withResolvers();
+    const close = () => closed.reject(closing.signal.reason);
+    closing.signal.addEventListener("abort", close, { once: true });
+    try { return await Promise.race([openDirectory(directory), closed.promise]); }
+    finally {
+      clearTimeout(slow);
+      closing.signal.removeEventListener("abort", close);
+      if (opening.delete(directory) && !closing.signal.aborted) notify();
+    }
+  }
+  // macOS keeps its own list of the folders an app may read; anything else is the folder's own permissions.
+  const refusal = (error) => (platform === "darwin" && error.code === "EPERM"
+    ? localError("local_music_folder_refused", "macOS isn't letting Moondog read that folder. Allow it in System Settings › Privacy & Security › Files & Folders, then try again.")
+    : localError("local_music_folder_closed", "Moondog isn't allowed to read that folder."));
 
   async function keepCover(picture) {
     const data = picture?.data;
@@ -203,15 +231,19 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   async function readFolder(folder, signal) {
-    const root = await stat(folder.path).catch(() => null);
-    // A drive that is not connected says nothing about the songs on it.
-    if (!root?.isDirectory()) { sql.folderState.run(0, null, folder.id); return; }
+    // A drive that is not connected, or a folder Moondog may not read, says nothing about the songs in it.
+    try { await openFolder(folder.path); }
+    catch (error) {
+      signal.throwIfAborted();
+      sql.folderState.run(isRefusal(error) ? REFUSED : AWAY, null, folder.id);
+      return;
+    }
     const { found, closed, pictures } = await listAudio(folder.path, signal);
-    if (closed.includes(folder.path)) { sql.folderState.run(0, null, folder.id); return; }
+    if (closed.includes(folder.path)) { sql.folderState.run(AWAY, null, folder.id); return; }
     const rows = sql.tracks.all();
     // The place where a drive was connected can stay behind, empty.
     if (!found.length && !pictures.get(folder.path)?.length && pictures.size === 1 && rows.some((row) => row.folder_id === folder.id && !row.missing)) {
-      sql.folderState.run(0, null, folder.id);
+      sql.folderState.run(AWAY, null, folder.id);
       return;
     }
     if (found.length) await loadParser();
@@ -394,12 +426,17 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   /** Adds a folder and starts reading it. Resolves once the folder is accepted; scan() tells when it is read. */
   async function addFolder(typed, { cwd } = {}) {
     const wanted = resolveFolder(typed, cwd);
-    const directory = await realpath(wanted).catch(() => null);
-    if (!directory || !(await stat(directory)).isDirectory()) throw localError("local_music_folder_missing", "That folder can't be found.");
+    const orRefused = (error) => { if (isRefusal(error)) throw refusal(error); return null; };
+    const directory = await realpath(wanted).catch(orRefused);
+    if (!directory || !(await stat(directory).catch(orRefused))?.isDirectory()) throw localError("local_music_folder_missing", "That folder can't be found.");
     if (directory === path.parse(directory).root || directory === await realpath(homedir()).catch(() => null)) {
       throw localError("local_music_folder_too_wide", "Choose the folder your music is in, not the whole disk or home folder.");
     }
-    try { await readdir(directory); } catch { throw localError("local_music_folder_closed", "Moondog isn't allowed to read that folder."); }
+    try { await openFolder(directory); }
+    catch (error) {
+      closing.signal.throwIfAborted();
+      throw isRefusal(error) ? refusal(error) : localError("local_music_folder_missing", "That folder can't be found.");
+    }
     const existing = folders();
     const holds = existing.find((folder) => inside(directory, folder.path));
     if (holds) { scanSoon(); return { folder: holds, already: true }; }
@@ -435,12 +472,20 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   /** The song's file and what plays it, or null when it is not on this computer now. part is for a song that has to be cut out of it. */
   async function track(id) {
     const row = sql.track.get(String(id ?? ""));
-    if (!row || row.missing || row.problem || !row.available) return null;
+    if (!row || row.missing || row.problem || row.available !== 1) return null;
     const info = await stat(row.path).catch(() => null);
     if (!info?.isFile()) return null;
     const { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } = row;
     return { id: track_id, file: whole, part: start_ms > 0 || end_ms !== null ? { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } : null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
       album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
+  }
+
+  /** The song as the listening history keeps it, or null when nobody is known to have made it. */
+  function describe(id) {
+    const row = sql.track.get(String(id ?? ""));
+    if (!row?.title || !row.artist) return null;
+    const rest = row.lead_artist && row.artist.startsWith(`${row.lead_artist}, `) ? row.artist.slice(row.lead_artist.length + 2).split(", ") : null;
+    return { id: row.track_id, title: row.title, artists: rest ? [row.lead_artist, ...rest] : [row.artist], album: row.album ?? null, duration_ms: row.duration_ms ?? null };
   }
 
   // A change in a folder is read a few seconds after the last one, so an album being copied is read once.
@@ -469,7 +514,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

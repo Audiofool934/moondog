@@ -50,13 +50,13 @@ function flac(tags, seed) {
   return Buffer.concat([Buffer.from("fLaC"), block(0, info), block(4, Buffer.concat([sized(""), count, ...tags.map(sized)]), true), Buffer.alloc(5000, seed)]);
 }
 
-async function room(context) {
+async function room(context, options = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-local-music-"));
   const music = path.join(root, "Music");
   await mkdir(path.join(music, "Glass Highway"), { recursive: true });
   const environment = { MOONDOG_STATE_HOME: path.join(root, "state"), PATH: "" };
   const library = await openLibraryStore({ databasePath: ":memory:" });
-  const local = await createLocalMusic({ libraryStore: library, environment });
+  const local = await createLocalMusic({ libraryStore: library, environment, ...options });
   context.after(async () => { await local.close(); library.close(); await rm(root, { recursive: true, force: true }); });
   const songs = () => (library.playlist(LOCAL_LIBRARY_ID)?.entries ?? []).map((entry) => entry.title);
   const idOf = (title) => library.playlist(LOCAL_LIBRARY_ID).entries.find((entry) => entry.title === title).refs.local_id;
@@ -327,6 +327,37 @@ test("a compilation stays one album, discs tagged as albums join, and placeholde
   await add();
   assert.deepEqual(library.collection().albums.map((each) => `${each.name}, ${each.artist}, ${each.count}`).sort(), ["Guests, Mara Vale, 3", "Hits, Jon Oak, 1",
     "Hits, Mara Vale, 1", "Night Drive, Various Artists, 3", "Pier, Ilse Brandt, 1", "The Box, Jon Oak, 2"]);
+});
+
+test("a folder macOS is asking about shows as waiting, and a refusal says how to allow it and keeps the songs", { timeout: 10_000 }, async (context) => {
+  let answer = Promise.withResolvers();
+  const { music, album, local, songs, idOf } = await room(context, { platform: "darwin", slowMs: 10, openDirectory: () => answer.promise });
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  const refuse = () => answer.reject(Object.assign(new Error("Operation not permitted"), { code: "EPERM" }));
+  const waiting = () => new Promise((resolve) => { const stop = local.subscribe((status) => { if (status.waiting) { stop(); resolve(status.waiting); } }); });
+  let shown = waiting();
+  const refused = assert.rejects(local.addFolder(music), { code: "local_music_folder_refused", message: /Files & Folders/u });
+  assert.equal(await shown, music);
+  refuse();
+  await refused;
+  assert.deepEqual([local.status().waiting, local.folders()], [null, []]);
+
+  answer = Promise.withResolvers();
+  answer.resolve([]);
+  await local.addFolder(music);
+  await local.scan();
+  const id = idOf("Midnight Lines");
+  answer = Promise.withResolvers();
+  refuse();
+  await local.scan();
+  assert.deepEqual([local.folders()[0].refused, local.folders()[0].available, local.has(id), await local.track(id), songs()], [true, false, false, null, ["Midnight Lines"]]);
+
+  // Closing does not wait for an answer that may never come.
+  answer = Promise.withResolvers();
+  shown = waiting();
+  local.scan().catch(() => {});
+  await shown;
+  await local.close();
 });
 
 test("an empty place where a drive was connected does not take its songs away", async (context) => {
