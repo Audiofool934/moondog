@@ -126,6 +126,8 @@ const schema = `
     created_at TEXT NOT NULL,
     UNIQUE (session_id, position)
   ) STRICT;
+  -- What the list of conversations needs of each message, so that it doesn't read past every reply's text.
+  CREATE INDEX IF NOT EXISTS conversation_entries_listed ON conversation_entries(session_id, created_at, (assistant_text != ''));
 
   CREATE TABLE IF NOT EXISTS conversation_branches (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
@@ -135,6 +137,7 @@ const schema = `
     draft TEXT NOT NULL DEFAULT '',
     queued_json TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS conversation_branches_root ON conversation_branches(root_session_id);
 
   CREATE TABLE IF NOT EXISTS conversation_library_refs (
     entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
@@ -810,6 +813,8 @@ class LocalMemoryStore {
   #writerIsAlive;
   // What the views of one owned database share: who is open, and whose writes came last. Null without views.
   #shared = null;
+  // Where a store nobody shares keeps its last list of conversations; views keep theirs in #shared.
+  #alone = {};
   #ownChanges = 0;
   #owner = false;
 
@@ -1364,6 +1369,14 @@ class LocalMemoryStore {
     const bounded = Number.isFinite(requestedLimit)
       ? Math.max(1, Math.min(Math.trunc(requestedLimit), 5_000))
       : 200;
+    // Every window asks again after each change, so the answer is kept until something is written.
+    const holder = this.#shared ?? this.#alone;
+    const key = JSON.stringify([route, bounded, this.#database.prepare("PRAGMA data_version").get().data_version, this.#totalChanges()]);
+    if (holder.listed?.key !== key) holder.listed = { key, rows: this.#readSessions(route, bounded) };
+    return holder.listed.rows.map(row => ({ ...row }));
+  }
+
+  #readSessions(route, bounded) {
     return this.#database.prepare(`
       SELECT s.session_id, s.started_at,
         MAX(s.started_at, COALESCE((SELECT MAX(created_at) FROM conversation_entries WHERE session_id = s.session_id),

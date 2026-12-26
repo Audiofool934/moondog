@@ -81,3 +81,27 @@ test("the owner's close ends its views, and another connection is refused until 
   assert.throws(() => next.view(), /owns its file/u);
   next.close();
 });
+
+test("the kept list of conversations always shows the last write, whoever made it", async (t) => {
+  const names = (store) => store.listSessions().map((row) => row.title);
+  const { store } = await owned(t);
+  const [window, terminal] = [store.view(), store.view()];
+  const { session_id: session } = window.startSession();
+  window.beginConversationEntry(session, "A quiet album");
+  assert.deepEqual(names(terminal), ["A quiet album"]);
+  terminal.listSessions()[0].title = "changed by its reader";
+  assert.deepEqual(names(window), ["A quiet album"]);
+  window.labelConversation(session, { title: "Evenings" });
+  assert.deepEqual(names(terminal), ["Evenings"]);
+
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-views-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, "memory.sqlite");
+  const [one, other] = [await openLocalMemoryStore({ databasePath }), await openLocalMemoryStore({ databasePath })];
+  t.after(() => { one.close(); other.close(); });
+  const { session_id: shared } = one.startSession();
+  one.beginConversationEntry(shared, "A quiet album");
+  assert.deepEqual(names(other), ["A quiet album"]);
+  one.labelConversation(shared, { title: "Evenings" });
+  assert.deepEqual(names(other), ["Evenings"]);
+});
