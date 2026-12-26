@@ -503,6 +503,11 @@ export class MoondogApplication {
     }
   }
 
+  /** Reads a long listening history in small steps before a reply or the Taste page needs it. */
+  async readListeningAhead(options) {
+    return await this.domainServices?.readAhead?.(options) ?? false;
+  }
+
   // The room's background rebuild, on a slow cadence. A build asked for in another
   // conversation takes its lease instead, and this one stops at its next checkpoint.
   async refreshListenerProfile({ signal, ...options } = {}) {

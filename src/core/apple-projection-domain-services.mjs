@@ -1227,7 +1227,8 @@ export class AppleProjectionDomainServices {
   #listeningHistoryStore;
   #subjectId;
   #candidateSets = new Map();
-  #profileBuildInput;
+  // A fork reads the same evidence, so the build input is made once for all of them.
+  #profileBuild = { version: null, input: null };
   #avoids = {};
   #status = {};
   #ownsStores = true;
@@ -1252,6 +1253,7 @@ export class AppleProjectionDomainServices {
       subjectId: this.#subjectId,
     });
     fork.#ownsStores = false;
+    fork.#profileBuild = this.#profileBuild;
     return fork;
   }
 
@@ -1311,6 +1313,10 @@ export class AppleProjectionDomainServices {
 
   importSourceHistory(options) {
     return readImportSourceHistory({ ...options, listeningHistoryStore: this.#listeningHistoryStore, subjectId: this.#subjectId });
+  }
+
+  async readAhead(options) {
+    return await this.#listeningHistoryStore?.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? false;
   }
 
   recentAttention() {
@@ -2110,21 +2116,22 @@ export class AppleProjectionDomainServices {
   getProfileBuildContext(readingThrough = null) {
     const appleDigest = this.#projection.logicalDigest();
     const version = `${appleDigest}:${listeningVersion(this.#listeningHistoryStore)}`;
-    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
+    if (!this.#profileBuild.input || this.#profileBuild.version !== version ||
+      (readingThrough && !this.#profileBuild.input.historyDigests[readingThrough])) {
       const listening = this.#listeningHistoryStore.profileCatalog({ subjectId: this.#subjectId, readingThrough });
       const normalized = normalizeAppleCorrectionLabels({ listener_assertions: {
         preferences: listening.sections.listener_preferences, avoids: listening.sections.listener_avoids,
       } }, this.#projection).listener_assertions;
       listening.sections.listener_preferences = normalized.preferences;
       listening.sections.listener_avoids = normalized.avoids;
-      this.#profileBuildInput = { version, input: createListenerProfileInput({
+      Object.assign(this.#profileBuild, { version, input: createListenerProfileInput({
         subjectId: this.#subjectId,
         evidenceRevision: [appleDigest,
           this.#listeningHistoryStore.profileEvidenceRevision({ subjectId: this.#subjectId })],
         listening, apple: this.#appleProfileCatalog(listening.sections.listener_avoids), appleRevision: appleDigest,
-      }) };
+      }) });
     }
-    return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
+    return { store: this.getListenerProfileStore(), input: this.#profileBuild.input };
   }
 
   async getProfileSummary(argumentsValue, { includeReviewTracks = false } = {}) {
