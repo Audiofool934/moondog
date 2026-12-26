@@ -8,7 +8,7 @@ The logo is drawn by code in [`src/surfaces/brand/logo.mjs`](../../src/surfaces/
 Its dog, headphones, record, craters, and tonearm are measured from the [key visual](moondog-lunar-record/README.md), so the outline is the selected picture's own.
 The logo is one ink with no background, and it works on light and dark.
 The dog is solid; the bar mosaic and the paper stay with the key visual.
-The desktop app's full-window record is that key visual in motion, so it draws the mosaic too, from `logoPlate()` in the same module.
+The desktop app's record is that key visual in motion, so it draws the mosaic too, from `logoPlate()` in the same module.
 
 - [`moondog-logo.svg`](moondog-logo.svg) is the full logo, for sizes above 64 px.
 - [`moondog-logo-small.svg`](moondog-logo-small.svg) is the small version, for 64 px and below.

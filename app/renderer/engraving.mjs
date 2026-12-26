@@ -1,9 +1,9 @@
-// The record that fills the window: the key visual (assets/brand/moondog-lunar-record) as a living print. Its lines
-// are drawn by a shader at the screen's own resolution, so they stay fine at any size and turn as smoothly as the
-// display. The record above the words stays the terminal's field of dots (record.mjs).
+// The window's record: the key visual (assets/brand/moondog-lunar-record) as a living print. Its lines are drawn by a
+// shader at the screen's own resolution, so they stay fine at any size and turn as smoothly as the display. Where
+// WebGL isn't there, the window draws the terminal's field of dots instead (record.mjs).
 //
-//   The moon   One groove after another, each swelling and thinning with the moon's surface under it, as an
-//              engraver's line does. The grooves bend round the craters, which ride the record as it turns, while
+//   The moon   One groove, spiralling in from the rim, swelling and thinning with the moon's surface under it, as an
+//              engraver's line does. It bends round the craters, which ride the record as it turns, while
 //              the light on the vinyl stays where the lamp is.
 //   The dog    The key visual's mosaic of bars. Sound enters at the earcup: with Move with the music on, the bars
 //              thicken with the loudness and each attack sends a ring out from the ear. Without it a slow swell,
@@ -37,16 +37,16 @@ const HELD_MS = 220;
 const SWING_MS = 560;
 const DRIFT_MS = 2400;
 const OPEN_MS = 900;
-// Frames come no faster than sixty a second. A screen that keeps falling behind SLOW_MS a frame turns the record in
+// A screen that keeps falling behind SLOW_MS a frame turns the record in
 // the dotted record's steps instead, as sharp as before and at a fraction of the work.
-const FRAME_MS = 1000 / 60 - 3;
 const SLOW_MS = 45;
 const STEP_MS = 125;
 const LATE = 24;
 // The arm's swing off the record, about its pivot.
 const LIFTED = -28 / 180 * Math.PI;
-// As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond.
+// As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond. The arm's own ends are never out of reach, however small the record.
 const REACH = 0.46;
+const HALF = Math.hypot(PIVOT[0] - STYLUS[0], PIVOT[1] - STYLUS[1]) / 2;
 const NEAR_PX = 36;
 const NEAR_MS = 90;
 
@@ -57,7 +57,8 @@ const FRAGMENT = `#version 300 es
 precision highp float;
 uniform float side, turn, pitch, dark, depth, open, idle, hears, song;
 uniform vec3 ink, rings[3];
-uniform vec4 sound;   // level, pulse, a clock in seconds, the coarse mosaic's step
+uniform vec3 sound;   // level, pulse, a clock in seconds
+uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
 uniform vec2 swing;   // the arm's turn, as cosine and sine
 uniform sampler2D plate, arm;
@@ -125,30 +126,31 @@ void main() {
         grooves = max(grooves, wide * ringed(d, angle, size, line * .42, pixel, size * .28, size * .1));
       }
     }
-    // Which groove this is, counted from the rim, and how far from its middle.
-    // The rim stays round, however near it a crater rides.
-    float count = (1. - r + bend * smoothstep(0., .12, 1. - r)) / pitch;
+    // One groove winds in from the rim. How far along it this is, in turns from the needle, and how far from its middle;
+    // near the rim it stays round, however close a crater rides.
+    float round_ = fract((atan(p.y, p.x) - NEEDLE) / 6.28319);
+    float count = (1. - r + bend * smoothstep(0., .12, 1. - r)) / pitch - round_;
     float index = floor(count + .5);
     float away = abs(count - index) * pitch;
+    float along = index + round_;
     // The moon's seas and plains, and the lamp's two fans of light on the vinyl, uneven from groove to groove.
     float sea = noise(m * 2.6 + 7.) * .62 + noise(m * 6.1 + 3.) * .38;
-    float grain = hash(vec2(index, 4.));
+    float grain = noise(vec2(along, 4.5));
     float fan = pow(abs(cos(atan(p.y, p.x) + .86 + (grain - .5) * .16)), 14.);
     float light = clamp(.5 + (sea - .5) * 1.5 + relief * .42 + fan * .5, 0., 1.);
     float tone = mix(1. - light, light, dark);
     float half_ = pitch * mix(.055, .34, tone * tone * .55 + tone * .45);
-    // The rim is one even line, and the last grooves thin out before the label.
-    half_ = mix(half_, .0026, step(index, .5));
-    half_ *= smoothstep(INNER, INNER + .11, r);
+    // It starts from nothing under the rim, and its last turns thin out before the label.
+    half_ *= smoothstep(.7, 1.15, along) * smoothstep(INNER, INNER + .11, r);
     // The turn the needle is in: how long ago, in turns, it was here.
-    float since = song - index - fract((atan(p.y, p.x) - NEEDLE) / 6.28319);
+    float since = song - along;
     float here = song > 0. && since > 0. ? pow(max(0., 1. - since), .7) : 0.;
     half_ = mix(half_, max(half_, pitch * .24), here);
-    float drawn = step(-.5, index) * step(INNER, r);
+    float drawn = step(.7, along) * step(INNER, r);
     // Under a pixel a line keeps its width and gives up strength instead, so it never breaks.
     float thin = min(1., half_ * 2. / pixel);
     float groove = covered(away, max(half_, pixel * .5), pixel) * thin * drawn * clear;
-    grooves = max(grooves, groove);
+    grooves = max(max(grooves, groove), covered(abs(r - 1.), .0026, pixel));
     played = here * groove;
     // Opening, the record is cut from the rim inward.
     grooves *= smoothstep(0., .12, open * 1.4 - (1. - r) * 1.6);
@@ -159,9 +161,7 @@ void main() {
   float dog = 0.;
   if (shape.r > .001) {
     vec2 plot = p * RIM + 512.;
-    // Whole rows of pixels, so every bar is as sharp as the next.
-    vec2 step_ = vec2(18.2, max(3., floor(8.3 / (RIM * pixel) + .5)) * RIM * pixel) * sound.w;
-    vec2 bar = (floor(plot / step_) + .5) * step_;
+    vec2 bar = (floor(plot / tile) + .5) * tile;
     float from = distance(bar, CUP);
     float swell = idle * .5 * (.5 + .5 * sin(from / 46. - turn * 9.));
     float level = sound.x * (.5 + .5 * sin(from / 44. - sound.z * 7.));
@@ -170,7 +170,7 @@ void main() {
     full *= smoothstep(0., .35, open * 1.5 - from / 620.);
     float scale = RIM * pixel;
     vec2 off = abs(plot - bar);
-    float mosaic = covered(off.x, step_.x * .4, scale) * covered(off.y, step_.y * .5 * full, scale);
+    float mosaic = covered(off.x, tile.x * .4, scale) * covered(off.y, tile.y * .5 * full, scale);
     dog = shape.r * mix(mosaic, smoothstep(0., .4, open), shape.b);
   }
 
@@ -257,16 +257,23 @@ function armMask(side) {
 /**
  * Draws the engraved record into `canvas`, sized by its CSS box, with the controls mountRecord returns, and two of
  * its own: along(fraction) says how far into the song the needle is, and open() cuts the record afresh as it
- * comes into view. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
+ * comes into view. `fps` is the most frames it draws a second. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
  */
-export function mountEngraving(canvas, { sound = motion } = {}) {
+export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let program = null;
   let places = {};
   let size = 0;
+  // The bitmap's side as the box is laid out and as a transform shows it, so the screen never resamples the lines.
+  let full = 0;
   let pixels = 0;
+  let scale = 1;
+  // The mosaic's bars and the grooves' pitch, chosen for the laid-out size and kept while the record shrinks.
+  let tile = [18.2, 8.3];
+  let pitch = RECORD.pitch / RECORD.rim;
+  const frameMs = 1000 / fps - 3;
   let colour = { ink: [0, 0, 0], dark: false, coverLight: 1 };
   let raf = 0;
   let last = 0;
@@ -308,15 +315,28 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
     ["plate", "arm"].forEach((name, index) => {
       gl.activeTexture(gl.TEXTURE0 + index);
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-      for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+      for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
       gl.uniform1i(places[name], index);
     });
   }
   function press() {
-    [dogMask(pixels), armMask(Math.ceil(2 * pixels * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
+    [dogMask(full), armMask(Math.ceil(2 * full * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
       gl.activeTexture(gl.TEXTURE0 + index);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, art);
+      gl.generateMipmap(gl.TEXTURE_2D);
     });
+    // Twice the logo's grooves where the screen has room for them, so a large record is a finer print, not a larger one.
+    const radius = full * PLACE.radius;
+    const groove = RECORD.pitch / RECORD.rim;
+    pitch = radius * groove / 2 >= 6.4 ? groove / 2 : groove;
+    // Whole rows of pixels, so every bar is as sharp as the next; too fine for the screen, the bars are twice the size.
+    const plate = radius / RECORD.rim;
+    const coarse = plate * 8.3 < 4.6 ? 2 : 1;
+    tile = [18.2 * coarse, Math.max(3, Math.round(8.3 * coarse * plate)) / plate];
+  }
+  function fit() {
+    pixels = Math.max(1, Math.round(full * scale));
+    if (canvas.width !== pixels) canvas.width = canvas.height = pixels;
   }
 
   // The grooves' three colours, from the rim inward: the cover's as strongly as the album colour setting holds them, or ink.
@@ -350,7 +370,7 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
     if (stopped || !size) return;
     // Out of sight, nothing is drawn until something asks again.
     if (!canvas.clientWidth) { last = 0; return; }
-    if (last && now - last < FRAME_MS) { paint(); return; }
+    if (last && now - last < frameMs) { paint(); return; }
     if (last && late < LATE) late = now - last > SLOW_MS ? late + 1 : Math.max(0, late - 1);
     const lapse = last ? Math.min(200, now - last) : 16;
     last = now;
@@ -371,30 +391,26 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
     }
     const at = pointer && measure(pointer.x, pointer.y);
     if (at) { near.x = at.nx; near.y = at.ny; }
-    near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - REACH) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
+    near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - Math.max(REACH, HALF + 10 / at.one)) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
     idle = ease(idle, turning && !heard && !reduced.matches ? 1 : 0, 700);
     hears = ease(hears, heard ? 1 : 0, 300);
-    const opening = reduced.matches ? 1 : Math.min(1, (now - opened) / OPEN_MS);
-    const { colours, done } = blend(now);
-    if (opening < 1 || !done || heard) moving = true;
-    draw(now, opening, colours);
+    if (draw(now) || heard) moving = true;
     if (!moving || document.hidden) last = 0;
     else if (late < LATE) paint();
     else timer = setTimeout(() => { timer = 0; paint(); }, STEP_MS);
   }
   const paint = () => { if (!raf && !timer && !stopped) raf = requestAnimationFrame(step); };
 
-  function draw(now, opening, colours) {
-    if (gl.isContextLost()) return;
+  // Draws the record as it is now, and says whether its opening or its colours are still on their way.
+  function draw(now) {
+    if (gl.isContextLost()) return false;
+    const opening = reduced.matches ? 1 : Math.min(1, (now - opened) / OPEN_MS);
+    const { colours, done } = blend(now);
     gl.viewport(0, 0, pixels, pixels);
     const share = (list) => list.map((value) => value / 255);
-    const radius = pixels * PLACE.radius;
-    // Twice the logo's grooves where the screen has room for them, so a large record is a finer print, not a larger one.
-    const groove = RECORD.pitch / RECORD.rim;
-    const pitch = radius * groove / 2 >= 6.4 ? groove / 2 : groove;
     gl.uniform1f(places.pitch, pitch);
     // The song runs over the grooves that show, and leaves the thin last ones to its end.
-    gl.uniform1f(places.song, along && 0.6 + along * (0.9 - RECORD.inner / RECORD.rim) / pitch);
+    gl.uniform1f(places.song, along && 0.9 + along * (0.9 - RECORD.inner / RECORD.rim) / pitch);
     gl.uniform1f(places.side, pixels);
     gl.uniform1f(places.turn, angle);
     gl.uniform1f(places.dark, colour.dark ? 1 : 0);
@@ -404,11 +420,12 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
     gl.uniform1f(places.hears, hears);
     gl.uniform3fv(places.ink, share(colour.ink));
     gl.uniform3fv(places.rings, colours.flatMap(share));
-    // A mosaic too fine for the screen takes bars twice the size.
-    gl.uniform4f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0, now / 1000 % 1000, radius * 8.3 / RECORD.rim < 3.6 ? 2 : 1);
+    gl.uniform3f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0, now / 1000 % 1000);
+    gl.uniform2f(places.tile, tile[0], tile[1]);
     gl.uniform3f(places.near, near.x, near.y, near.p);
     gl.uniform2f(places.swing, Math.cos(swing), Math.sin(swing));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return opening < 1 || !done;
   }
 
   function resize() {
@@ -416,11 +433,11 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
     if (!next || stopped) return;
     const wanted = Math.min(4096, Math.round(next * (devicePixelRatio || 1)));
     size = next;
-    if (wanted !== pixels) {
-      pixels = wanted;
-      canvas.width = canvas.height = pixels;
+    if (wanted !== full) {
+      full = wanted;
       press();
     }
+    fit();
     read();
     step(performance.now());
   }
@@ -436,7 +453,7 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
   const wake = () => { if (!document.hidden && size) paint(); };
   // A lost context comes back empty: the program and the masks are made again.
   const lost = (event) => event.preventDefault();
-  const restored = () => { build(); pixels = 0; resize(); };
+  const restored = () => { build(); full = 0; resize(); };
   build();
   observer.observe(canvas);
   document.addEventListener("visibilitychange", wake);
@@ -465,15 +482,22 @@ export function mountEngraving(canvas, { sound = motion } = {}) {
     near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; wake(); },
     spin(distance) {
       if (!size || !distance) return;
-      angle += distance / (size * PLACE.radius);
+      angle += distance / (size * scale * PLACE.radius);
       heldUntil = performance.now() + HELD_MS;
       wake();
     },
-    shown() {},
+    shown(next) {
+      if (Math.abs(next - scale) < 0.0005) return;
+      scale = next;
+      if (!size) return;
+      // A new size empties the bitmap, so it is drawn at once, in the same frame as the transform.
+      fit();
+      draw(performance.now());
+    },
     hit(x, y) {
       const at = measure(x, y);
       if (!at) return null;
-      return at.gap <= REACH ? "arm" : Math.hypot(at.nx, at.ny) <= 1.04 ? "disc" : null;
+      return at.gap <= Math.max(REACH, HALF + 10 / at.one) ? "arm" : Math.hypot(at.nx, at.ny) <= 1.04 ? "disc" : null;
     },
     place() {
       if (!size) return null;

@@ -1422,7 +1422,9 @@ function renderEmpty(empty) {
   room.classList.toggle("empty", empty);
   layout.classList.toggle("talking", !empty);
   if (!record) {
-    record = mountRecord($("record"));
+    // Half the frames of the full window: the record above the words turns for hours, and its rim moves little in each.
+    record = mountEngraving($("record"), { fps: 30 }) ?? mountRecord($("record"));
+    record.open?.();
     record.tint(grooveColours(moodPalette, dark.matches), true);
     record.needle(Boolean(nowPlaying()?.playing), true);
   }
@@ -2278,20 +2280,22 @@ dark.addEventListener("change", paintMood);
 
 let seeking = null;
 let drawnSong = "";
+// How far into the song the music is, or where a hand on the line or the record has taken it.
+const songPlace = (now) => Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
 function renderProgress(now, { jump = false } = {}) {
   const progress = $("progress");
   set(progress, "hidden", !now?.durationMs);
-  if (!now?.durationMs) { deep?.along?.(0); return; }
+  for (const each of [record, deep]) each?.along?.(now?.durationMs ? songPlace(now) : 0);
+  if (!now?.durationMs) return;
   const track = $("track");
   track.classList.toggle("seekable", can(now, "seeking"));
-  const fraction = Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
+  const fraction = songPlace(now);
   const song = `${now.title}|${now.durationMs}|${now.local ? "w" : "s"}`;
   if (song !== drawnSong || !track.classList.contains("seekable")) delete track.dataset.time;
   const still = jump || seeking || song !== drawnSong || !now.playing;
   drawnSong = song;
   track.classList.toggle("still", Boolean(still));
   track.style.setProperty("--f", fraction.toFixed(4));
-  deep?.along?.(fraction);
   set($("elapsed"), "textContent", clock(fraction * now.durationMs));
   set($("duration"), "textContent", clock(now.durationMs));
   track.setAttribute("aria-valuemax", String(Math.round(now.durationMs / 1000)));
