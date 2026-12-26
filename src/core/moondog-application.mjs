@@ -83,8 +83,8 @@ const minimumNodeVersion = [22, 19, 0];
 // Every conversation shares Moondog's player, so the relay that hands songs to and from it is kept with it.
 const songRelays = new WeakMap();
 const relayBoardOf = (player) => {
-  if (!player) return { relay: null, listeners: new Set() };
-  if (!songRelays.has(player)) songRelays.set(player, { relay: null, listeners: new Set() });
+  if (!player) return { relay: null, listeners: new Set(), applications: new Set() };
+  if (!songRelays.has(player)) songRelays.set(player, { relay: null, listeners: new Set(), applications: new Set() });
   return songRelays.get(player);
 };
 const RELAY_SONGS = 100;
@@ -417,6 +417,8 @@ export class MoondogApplication {
     this.localGenerator = localGenerator;
     // Moondog's atmosphere stream on that generator, one per room (src/integrations/stable-audio).
     this.atmosphereStream = atmosphereStream;
+    // A playlist that goes between players outlives the conversation that started it, as long as the player is here.
+    relayBoardOf(musicPreviewPlayer).applications.add(this);
     // The Music app on this Mac (src/integrations/apple-music/music-app.mjs), read for what the
     // listener plays there themselves.
     this.musicApp = musicApp;
@@ -1536,6 +1538,7 @@ export class MoondogApplication {
   /** The player's window or terminal is gone: a playlist that goes between two players ends, and nothing starts here again. */
   leavePlayer() {
     this.#endRelay();
+    relayBoardOf(this.musicPreviewPlayer).applications.delete(this);
     this.musicPreviewPlayer = null;
     this.atmosphereStream = null;
   }
@@ -1589,22 +1592,23 @@ export class MoondogApplication {
     signal?.throwIfAborted();
     const playing = runs.slice(first);
     // The window or terminal may have gone while the first song started.
-    if (playing.length > 1 && !this.closed && this.musicPreviewPlayer) this.#relay(playing, service);
+    const owner = this.closed ? [...relayBoardOf(this.musicPreviewPlayer).applications].at(-1) : this;
+    if (playing.length > 1 && this.musicPreviewPlayer && owner) this.#relay(playing, service, owner);
     const count = (local) => playing.filter((run) => run.local === local).reduce((sum, run) => sum + run.songs.length, 0);
     return { state: "playing", player: playing[0].local ? "moondog" : service, playlist: named, playing: count(true) + count(false),
       own_files: count(true), from_service: count(false), whole_songs: true, not_found: notFound, ...extra };
   }
 
-  #relay(runs, service) {
+  #relay(runs, service, owner) {
     const player = this.musicPreviewPlayer;
     const board = relayBoardOf(player);
     const relay = createSongRelay({ runs,
-      play: async (run, { signal }) => (this.closed ? false : this.#playRun(run, service, { signal })),
-      read: (run, options) => this.#readRun(run, service, options),
+      play: (run, { signal }) => relay.owner.#playRun(run, service, { signal }),
+      read: (run, options) => relay.owner.#readRun(run, service, options),
       onChange: () => { for (const listener of board.listeners) listener(); } });
     board.relay = relay;
     relay.service = service;
-    relay.owner = this;
+    relay.owner = owner;
     const stops = [player.subscribe((event) => { if (event.type === "stopped") relay.localStopped(event.reason); }),
       this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); })];
     relay.signal.addEventListener("abort", () => {
@@ -6025,8 +6029,12 @@ export class MoondogApplication {
   }
 
   close() {
-    const { relay } = relayBoardOf(this.musicPreviewPlayer);
-    if (this.ownsServices || relay?.owner === this) relay?.cancel();
+    // Another conversation on the same player carries the playlist on; the services' own application is the last to close.
+    const { relay, applications } = relayBoardOf(this.musicPreviewPlayer);
+    applications.delete(this);
+    const heir = this.ownsServices ? null : [...applications].at(-1);
+    if (relay && !heir) relay.cancel();
+    else if (relay?.owner === this) relay.owner = heir;
     this.closed = true;
     stopPendingMusicPreviews(this.musicPreviewPlayer, this.ownsServices ? null : this);
     for (const naming of this.#naming) naming.abort();
