@@ -16,7 +16,7 @@ import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -165,6 +165,8 @@ function applyLanguage(next) {
   state.locale = next;
   t = windowStrings(locale);
   document.documentElement.lang = languageTag(locale);
+  if (state.library) state.library.playlists = state.library.playlists.map((playlist) => localName(playlist, t));
+  if (state.shelf?.playlist) state.shelf.playlist = localName(state.shelf.playlist, t);
   renderPlaceholder();
   name($("library-add"), t("libraryAdd"), "@");
   name($("toggle-sidebar"), t("sidebarName"), shortcuts.sidebar);
@@ -498,7 +500,8 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   playlist_link_missing: "noticePlaylistLink", playlist_link_unsupported: "noticePlaylistLink", playlist_unavailable: "noticePlaylistUnavailable",
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
   playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
-  playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked" };
+  playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked",
+  local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -2975,8 +2978,10 @@ window.addEventListener("drop", (event) => {
   hideDrops();
   if (onlyImages(event.dataTransfer.files)) { void attachImages(event.dataTransfer.files); return; }
   const file = event.dataTransfer.files[0];
+  const folder = event.dataTransfer.items[0]?.webkitGetAsEntry?.()?.isDirectory === true;
   const path = file ? window.moondogApp?.pathForFile?.(file) : null;
-  if (path) { send({ type: "import-file", path }); settings.show("library"); }
+  // A folder dropped is one of music.
+  if (path) { send({ type: folder ? "music-folder-add" : "import-file", path }); settings.show("library"); }
 });
 
 // Keys: typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat
@@ -3037,7 +3042,7 @@ function streamingTurn(id) {
 }
 const onScreen = (data) => !data.session || data.session === state.current;
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "notice", "netease-checked", "generation-checked", "generation-setup"]);
+const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "music-folders", "notice", "netease-checked", "generation-checked", "generation-setup"]);
 function receive({ data }) {
   if (!data?.type) return;
   if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
@@ -3083,7 +3088,7 @@ function receive({ data }) {
     else if (data.state === "failed") notice(t("noticeAddToUpNextFailed"));
   }
   if (data.type === "library") {
-    state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
+    state.library = { folders: data.folders ?? [], playlists: (data.playlists ?? []).map((playlist) => localName(playlist, t)) };
     if (Array.isArray(data.savedRecordings)) savedRecordings = new Set(data.savedRecordings);
     // A message's @ names are drawn from the library, which comes after the conversation at launch.
     if (!state.libraryReady) {
@@ -3127,8 +3132,9 @@ function receive({ data }) {
   if (data.type === "library-playlist" && state.shelf?.id === data.id) {
     // A playlist deleted here, in the terminal or by Moondog closes, and the conversation comes back.
     if (!data.playlist) closePlaylist();
-    else { state.shelf.playlist = data.playlist; shelf.render(); renderPlaceholder(); }
+    else { state.shelf.playlist = localName(data.playlist, t); shelf.render(); renderPlaceholder(); }
   }
+  if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
   if (data.type === "library-made" && data.id) openPlaylist(data.id);
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
   // starts checked; one a service or someone else made starts unchecked.

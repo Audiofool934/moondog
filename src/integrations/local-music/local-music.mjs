@@ -315,6 +315,11 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     return { folder };
   }
 
+  /** Forgets every folder, and with them the local collection. */
+  async function removeAll() {
+    for (const folder of folders()) await removeFolder(folder.id);
+  }
+
   /** The song's file and what plays it, or null when it is not on this computer now. */
   async function track(id) {
     const row = sql.track.get(String(id ?? ""));
@@ -351,7 +356,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    status, folders, addFolder, removeFolder, scan, watch, track,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

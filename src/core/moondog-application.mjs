@@ -887,15 +887,20 @@ export class MoondogApplication {
     return () => this.recordPointListeners.delete(listener);
   }
 
+  async #markOnDevice(entries) {
+    for (const entry of entries) {
+      if (entry.kind === "made") entry.audio_kept = Boolean(await this.localGenerator?.trackFile?.(entry.made_id));
+      else if (entry.refs?.local_id && this.localMusic?.has(entry.refs.local_id)) entry.on_device = true;
+    }
+    return entries;
+  }
+
   // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the
   // listener's own files says when its file is here (on_device).
   async libraryPlaylist(id) {
     const playlist = this.requireLibrary().playlist(id);
     if (!playlist) return null;
-    for (const entry of playlist.entries) {
-      if (entry.kind === "made") entry.audio_kept = Boolean(await this.localGenerator?.trackFile?.(entry.made_id));
-      else if (entry.refs?.local_id && this.localMusic?.has(entry.refs.local_id)) entry.on_device = true;
-    }
+    await this.#markOnDevice(playlist.entries);
     this.#findCovers(playlist.entries);
     return playlist;
   }
@@ -1309,12 +1314,19 @@ export class MoondogApplication {
     return { [group]: items.slice(offset, offset + 20).map(({ cover, ...item }) => item), offset, total: items.length };
   }
 
+  /** The library's songs and made tracks whose title, artist or album has every word of the query, a page at a time. */
+  async findLibrarySongs(query, offset = 0) {
+    const found = await this.#markOnDevice(this.requireLibrary().playlist(`search:${String(query ?? "")}`)?.entries ?? []);
+    return { songs: found.slice(offset, offset + 50), offset, total: found.length };
+  }
+
   /**
    * Plays a playlist from the library, from its first entry or from one entry. It plays on the listener's
    * chosen service unless the listener asks to play this mix with Apple Music. Moondog can hold Apple
    * songs, the listener's own files and made tracks in one queue. Choosing a row whose audio is on this computer
    * starts that audio on any service. On Spotify or NetEase, a playlist that also needs the service plays there
    * whole: the service is asked for its recording of a song the listener has as a file.
+   * songIds plays those entries of the library instead of a playlist, in the order given.
    * The listener's own playlist is their pick, so nothing of it goes in the suggestions ledger.
    * A song whose lookup failed is counted as unreached, apart from one the service does not have. A song the
    * listener chose plays or nothing does.
@@ -1326,15 +1338,26 @@ export class MoondogApplication {
       return await this.#playLibrary(request, { signal, albumView, selection });
     } catch (error) {
       if (signal?.aborted || !selection?.signal.aborted || error?.outcomeUnknown) throw error;
-      return { state: "cancelled", reason: "service_changed", playlist: { id: String(request.playlistId) },
+      return { state: "cancelled", reason: "service_changed", playlist: { id: request.playlistId ? String(request.playlistId) : null },
         note: "The listener chose another music service meanwhile, so this is not playing." };
     } finally { selection?.stop(); }
   }
 
-  async #playLibrary({ playlistId, entryId, shuffle = false, withAppleMusic = false }, { signal: request, albumView, selection }) {
+  // Songs picked one by one, as a playlist that is played and not kept. Its name lists them, as a receipt needs one.
+  async #pickedSongs(ids) {
+    const entries = await this.#markOnDevice(this.requireLibrary().entries([...new Set(ids)].slice(0, 100)));
+    const names = entries.slice(0, 5).map((entry) => (entry.artist_credit ? `${entry.title} - ${entry.artist_credit}` : entry.title));
+    return entries.length ? { id: null, name: `${names.join(", ")}${entries.length > names.length ? "…" : ""}`, entries } : null;
+  }
+
+  async #playLibrary({ playlistId, entryId, songIds, shuffle = false, withAppleMusic = false }, { signal: request, albumView, selection }) {
     let signal = request;
-    const playlist = albumView?.id === playlistId && albumView?.catalogId ? albumView : await this.libraryPlaylist(playlistId);
+    const playlist = songIds ? await this.#pickedSongs(songIds)
+      : albumView?.id === playlistId && albumView?.catalogId ? albumView : await this.libraryPlaylist(playlistId);
     signal?.throwIfAborted();
+    if (songIds && !playlist) return { state: "not_found", chosen: true, playlist: { id: null, name: "" }, not_found: songIds.length };
+    // One song picked is that song or nothing, as a row the listener chose is.
+    if (songIds && playlist.entries.length === 1) entryId = playlist.entries[0].id;
     if (!playlist) throw Object.assign(new Error("That playlist is not in the library."), { code: "library_playlist_not_found" });
     const named = { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name };
     const service = withAppleMusic === true ? "apple_music" : this.playbackService;
