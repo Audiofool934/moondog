@@ -7,7 +7,7 @@ const SETTINGS_VERSION = 1;
 // Last.fm API keys are 32 hexadecimal characters. Reading public history needs only the key, never the shared secret.
 const apiKeyPattern = /^[a-f0-9]{32}$/u;
 
-export const LASTFM_API_ROOT = "https://ws.audioscrobbler.com/2.0/";
+const LASTFM_API_ROOT = "https://ws.audioscrobbler.com/2.0/";
 
 // Moondog's own key, registered to the project. Reading public listening needs only this
 // key, so it ships with the source; a listener's own key in settings or the environment wins.
@@ -20,7 +20,7 @@ function settingsError(message, cause) {
   return error;
 }
 
-export function normalizeLastfmApiKey(value) {
+function normalizeLastfmApiKey(value) {
   const key = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!apiKeyPattern.test(key)) {
     throw settingsError("A Last.fm API key is 32 letters and numbers. Copy the API key, not the shared secret.");
@@ -28,7 +28,7 @@ export function normalizeLastfmApiKey(value) {
   return key;
 }
 
-export function resolveLastfmSettingsFile(environment = process.env) {
+function resolveLastfmSettingsFile(environment = process.env) {
   return path.join(path.dirname(resolveMoondogAuthFile(environment)), "lastfm.json");
 }
 

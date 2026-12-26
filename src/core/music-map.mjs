@@ -5,9 +5,9 @@
 // Everything here is plain arithmetic with no clock and no chance in it, so the core and the window, which both
 // read it, set the same artist at the same place.
 
-export const MUSIC_MAP_VERSION = 1;
+const MUSIC_MAP_VERSION = 1;
 // The group for artists nobody has placed yet. It has no name, and the map shows none.
-export const UNPLACED_GROUP = "rest";
+const UNPLACED_GROUP = "rest";
 const MAX_GROUPS = 12;
 const MAX_NAME = 40;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));

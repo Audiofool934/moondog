@@ -16,7 +16,7 @@ export const SUGGESTION_WINDOW = Object.freeze({ beforeMs: 60_000, afterMs: 6 * 
 // Saving a curated playlist records a suggestion but starts no playback.
 export const PLAYLIST_SAVE_ACTION = "playlist.write";
 
-export const SUGGESTION_SERVICES = Object.freeze(["spotify", "netease", "apple_music"]);
+const SUGGESTION_SERVICES = Object.freeze(["spotify", "netease", "apple_music"]);
 
 // A track Moondog made on this Mac (src/integrations/stable-audio). It has no artist, so no song
 // key forms, and only its own id can ever match it: never one of the listener's plays of a real song.
@@ -48,7 +48,7 @@ const releaseKey = (track) => trackMatchKey(typeof track?.release === "string" ?
   primaryArtists(track)[0]);
 
 /** The ways a stored track can match a suggestion: its Spotify track, its ISRC, its song, its album. */
-export function playedTrackIdentities(track) {
+function playedTrackIdentities(track) {
   const identities = [];
   for (const ref of Array.isArray(track?.external_refs) ? track.external_refs : []) {
     if (ref?.system === "spotify" && ref.entity_type === "spotify.track" && typeof ref.external_id === "string") {

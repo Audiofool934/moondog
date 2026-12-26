@@ -89,7 +89,7 @@ function trustedSpotifyTrackId(track) {
   return ids[0];
 }
 
-export function primaryArtistName(artistCredit) {
+function primaryArtistName(artistCredit) {
   const segments = artistCredit
     .split(artistSeparators)
     .map((segment) => segment.trim())
@@ -241,7 +241,7 @@ function analyzeComparableTitle(value) {
   };
 }
 
-export function coreComparableTitle(title) {
+function coreComparableTitle(title) {
   return analyzeComparableTitle(title).core;
 }
 

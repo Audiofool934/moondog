@@ -4,8 +4,8 @@ import { musicProviderLabel } from "./music-providers.mjs";
 import { rankingTimeCoverage, recordedMeasures } from "./recorded-measures.mjs";
 import { lexicalCompare } from "../core/values.mjs";
 
-export const LISTENING_PROFILE_SCHEMA_VERSION = "listening-profile/1";
-export const LISTENING_PROFILE_EVIDENCE_NAMESPACE =
+const LISTENING_PROFILE_SCHEMA_VERSION = "listening-profile/1";
+const LISTENING_PROFILE_EVIDENCE_NAMESPACE =
   "5d9a8b8d-c66c-547f-98c2-c8a0559f56be";
 
 const dayMs = 86_400_000;

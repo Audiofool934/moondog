@@ -27,7 +27,7 @@ export const contractSchemaIdsByVersion = new Map([
   ["profile-evidence:2", "urn:moondog:contract:profile-evidence:2"],
 ]);
 
-export const contractCurrentVersions = new Map([
+const contractCurrentVersions = new Map([
   ["track-ref", 1],
   ["listening-event", 1],
   ["taste-event", 1],
@@ -187,7 +187,7 @@ export function assertRequiredPropertiesDeclared(
   });
 }
 
-export async function loadSchemas() {
+async function loadSchemas() {
   const schemas = [];
   for (const schemaVersion of schemaVersions) {
     const directory = path.join(repositoryRoot, "contracts", `v${schemaVersion}`);

@@ -45,7 +45,7 @@ export function resolveMoondogMemoryPath(environment = process.env) {
   return path.join(homedir(), ".local", "state", "moondog", "memory.sqlite");
 }
 
-export const defaultMoondogMemoryPath = resolveMoondogMemoryPath();
+const defaultMoondogMemoryPath = resolveMoondogMemoryPath();
 
 const memoryKinds = new Set(["fact", "preference", "constraint", "goal"]);
 const memoryHorizons = new Set(["recent", "persistent"]);
@@ -798,7 +798,7 @@ function relevanceScore(memory, terms) {
   );
 }
 
-export class LocalMemoryStore {
+class LocalMemoryStore {
   #database;
   #clock;
   #closed = false;

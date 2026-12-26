@@ -2,10 +2,10 @@ import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { MOONDOG_USER_AGENT } from "../user-agent.mjs";
 import { isPlainObject, normalizeForMatch } from "../../core/values.mjs";
 
-export const LISTENBRAINZ_RECORDING_TRACK_NAMESPACE =
+const LISTENBRAINZ_RECORDING_TRACK_NAMESPACE =
   "1ea3cad6-a0a2-58a5-a584-64953336f69f";
 
-export const OPEN_MUSIC_SIMILARITY_LIMITS = Object.freeze({
+const OPEN_MUSIC_SIMILARITY_LIMITS = Object.freeze({
   artistNameLengthMax: 512,
   outputTracksMax: 12,
   wikidataSearchResultsMax: 8,

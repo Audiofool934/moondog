@@ -11,16 +11,16 @@ import { clippedText, hashParts, lexicalCompare } from "../../core/values.mjs";
 
 export const SPOTIFY_EXTENDED_HISTORY_SOURCE =
   "spotify.extended_streaming_history.music";
-export const SPOTIFY_EXTENDED_HISTORY_FORMAT =
+const SPOTIFY_EXTENDED_HISTORY_FORMAT =
   "spotify_extended_streaming_history_music_v1";
 export const SPOTIFY_EXTENDED_HISTORY_SCOPE =
   "lifetime_extended_streaming_history";
-export const SPOTIFY_EXTENDED_HISTORY_EVENT_NAMESPACE =
+const SPOTIFY_EXTENDED_HISTORY_EVENT_NAMESPACE =
   "8ec283b4-13d8-50a4-bb3d-f67bb3f0d2c6";
-export const SPOTIFY_EXTENDED_HISTORY_BATCH_NAMESPACE =
+const SPOTIFY_EXTENDED_HISTORY_BATCH_NAMESPACE =
   "584a5465-d764-59e0-91d2-1be1e51beaef";
 
-export const SPOTIFY_EXTENDED_HISTORY_LIMITS = Object.freeze({
+const SPOTIFY_EXTENDED_HISTORY_LIMITS = Object.freeze({
   maximumArchiveBytes: 512 * 1024 * 1024,
   maximumHistoryMembers: 100,
   maximumMemberBytes: 64 * 1024 * 1024,
@@ -35,7 +35,7 @@ const sha256Pattern = /^[a-f0-9]{64}$/u;
 const unsafeTextPattern =
   /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
 
-export class SpotifyExtendedHistoryError extends Error {
+class SpotifyExtendedHistoryError extends Error {
   constructor(message, code = "spotify_extended_history_invalid") {
     super(message);
     this.name = "SpotifyExtendedHistoryError";

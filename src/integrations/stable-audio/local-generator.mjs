@@ -17,7 +17,7 @@ import { readLoudness } from "./cover.mjs";
 import { DEFAULT_STABLE_AUDIO_MODEL, isStableAudioModel, stableAudioMaxSeconds, stableAudioRuntime, stableAudioRuntimeModels } from "./sources.mjs";
 
 // The weights a model needs for text to music on a runtime: the text encoder, the model and its decoder.
-export const stableAudioWeights = (model = DEFAULT_STABLE_AUDIO_MODEL, runtime = "mlx") => {
+const stableAudioWeights = (model = DEFAULT_STABLE_AUDIO_MODEL, runtime = "mlx") => {
   const { models, shared } = stableAudioRuntimeModels(runtime);
   return [...shared, ...models[model].weights];
 };
@@ -29,10 +29,10 @@ const generationTimeoutMs = { mlx: 10 * 60_000, tflite: 40 * 60_000 };
 const stoppingGraceMs = 3_000;
 const trackIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
-export const isGeneratedTrackId = (value) => typeof value === "string" && trackIdPattern.test(value);
+const isGeneratedTrackId = (value) => typeof value === "string" && trackIdPattern.test(value);
 
 /** Where Stability's own install script puts a runtime's build when it runs from ~/Developer. */
-export function defaultStableAudioRoot(runtime = "mlx") {
+function defaultStableAudioRoot(runtime = "mlx") {
   return path.join(homedir(), "Developer", "stable-audio-3", "optimized", runtime === "tflite" ? "tflite" : "mlx");
 }
 
@@ -52,7 +52,7 @@ export function resolveGenerationSettingsFile(environment = process.env) {
 }
 
 /** The generated tracks: one folder per track, named by its id. */
-export function resolveGeneratedTracksDirectory(environment = process.env) {
+function resolveGeneratedTracksDirectory(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "generated");
 }
 

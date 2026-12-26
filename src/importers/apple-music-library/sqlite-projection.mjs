@@ -23,7 +23,7 @@ import { isUuid } from "./stable-ids.mjs";
 
 export const APPLE_SQLITE_PROJECTION_VERSION = 1;
 export const APPLE_LIBRARY_SEARCH_HARD_LIMIT = 25;
-export const APPLE_LIBRARY_SEARCH_HARD_OFFSET = 10_000;
+const APPLE_LIBRARY_SEARCH_HARD_OFFSET = 10_000;
 export const APPLE_PROFILE_SUMMARY_HARD_LIMIT = 50;
 export function defaultAppleMusicProjectionPathFor(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "apple-music-library", "projection.sqlite");

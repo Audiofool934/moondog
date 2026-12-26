@@ -421,7 +421,7 @@ function publicHistoryTrack(track) {
   return result;
 }
 
-export class ListeningProfileDomainServices {
+class ListeningProfileDomainServices {
   #store;
   #subjectId;
   #candidateSets = new Map();

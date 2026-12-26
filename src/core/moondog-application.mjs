@@ -278,10 +278,10 @@ function exactArtistReleaseHint(searchResult, artistName) {
 }
 
 // How long the model may take to name a conversation before its first message stays the name.
-export const CONVERSATION_NAME_TIMEOUT_MS = 20_000;
+const CONVERSATION_NAME_TIMEOUT_MS = 20_000;
 
 // What memory keeps in place of a reply that used Spotify's data: counts, never names.
-export function spotifyTurnReceipt(receipts = [], queued = 0) {
+function spotifyTurnReceipt(receipts = [], queued = 0) {
   const counts = new Map();
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
     const action = typeof receipt?.action === "string" ? receipt.action.replace(/[^a-z._]/gu, "").slice(0, 40) : "";

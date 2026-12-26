@@ -3,14 +3,14 @@ import { createHash } from "node:crypto";
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 import { spotifyEntityRefId, spotifyProfileEvidenceKey, spotifyResolvedTrackRef } from "./account-data-profile.mjs";
 
-export const SPOTIFY_LIBRARY_SOURCE = "spotify.web_api_library";
-export const SPOTIFY_LIBRARY_FORMAT = "spotify_web_api_library_v1";
-export const SPOTIFY_LIBRARY_SYSTEM = "spotify_web_api";
+const SPOTIFY_LIBRARY_SOURCE = "spotify.web_api_library";
+const SPOTIFY_LIBRARY_FORMAT = "spotify_web_api_library_v1";
+const SPOTIFY_LIBRARY_SYSTEM = "spotify_web_api";
 // Read-only access for a library import; playback control is never requested.
 export const SPOTIFY_LIBRARY_SCOPES = Object.freeze([
   "user-read-recently-played", "user-library-read", "user-follow-read", "user-top-read", "playlist-read-private",
 ]);
-export const SPOTIFY_LIBRARY_LIMITS = Object.freeze({
+const SPOTIFY_LIBRARY_LIMITS = Object.freeze({
   savedTracks: 10_000, savedAlbums: 2_000, followedArtists: 2_000,
   playlists: 200, itemsPerPlaylist: 2_000, playlistItems: 20_000, topItems: 50,
 });

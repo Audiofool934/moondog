@@ -37,7 +37,7 @@ export function resolveAppleMusicProjectionPath(environment = process.env) {
   return path.resolve(configured);
 }
 
-export const APPLE_DOMAIN_LIMITS = Object.freeze({
+const APPLE_DOMAIN_LIMITS = Object.freeze({
   searchDefault: 8,
   searchMax: 12,
   searchOffsetMax: 10_000,
@@ -991,7 +991,7 @@ function preferenceSignalLabel(observation = {}) {
 
 const avoidGates = new WeakMap();
 
-export function listenerAssertionAvoids(
+function listenerAssertionAvoids(
   listening,
   entityType,
   label,
