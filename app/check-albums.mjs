@@ -261,4 +261,23 @@ await waitFor(() => sent.filter((msg) => msg.type === "prompt").length && reques
 check(requests().at(-1).albumCandidates.join() === requests().at(-2).albumCandidates.join() && requests().at(-1).libraryRef === requests().at(-2).libraryRef,
   "Try again asked for a different pick");
 window.__harness.onPrompt = null;
+// A search that names thousands of artists draws the first of them, and more as the keyboard or the page nears the end.
+find("[data-face-button=library]").click();
+await waitFor(() => search.offsetWidth, "The Library did not come back");
+const crowd = Array.from({ length: 4000 }, (_, i) => ({ id: `artist:crowd ${i}`, name: `Crowd ${i}`, count: 2, cover: null }));
+type(search, "Crowd");
+const artistTiles = () => all(".album-results .tile.round button.tile-open");
+// The harness answers a search with the library it holds, so the crowd arrives after that answer.
+await waitFor(() => sent.some((msg) => msg.type === "library-search" && msg.query === "Crowd"), "The search was not sent");
+await new Promise((resolve) => setTimeout(resolve, 200));
+send({ type: "library-collection", ...collectionNow, artists: crowd });
+await waitFor(() => artistTiles().length, "No artists were found");
+check(artistTiles().length < 300, "Every artist was drawn at once");
+const drawn = artistTiles().length;
+artistTiles().at(-1).focus();
+artistTiles().at(-1).scrollIntoView();
+await waitFor(() => artistTiles().length > drawn, "The end of the artists brought no more");
+check(artistTiles().length < 600, "Nearing the end drew too many artists");
+key(document.activeElement, "ArrowRight");
+check(document.activeElement === artistTiles()[drawn], "The keyboard stopped at the artists first drawn");
 return { mounted: albums().length, returned: true, sampled: whole.albumCandidates.length };

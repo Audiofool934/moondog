@@ -169,13 +169,14 @@ export async function loadSpotifyConnection() {
   }
 }
 
-// Stores finished plays of the Music app, or of the listener's own files, in an existing history. Like Spotify's recent plays, they never
-// start one: a listener who has imported nothing yet still chooses when to begin.
-async function recordRoomPlays(plays, project) {
+// Stores finished plays of the Music app, or of the listener's own files. Like Spotify's recent plays, the Music app's
+// never start a history: a listener who has imported nothing yet still chooses when to begin. Adding a folder of
+// music and playing it here is such a choice, so starts is set for those, and the first real play begins one.
+export async function recordRoomPlays(plays, project, { starts = false } = {}) {
   const store = await openListeningHistoryStore();
   try {
     const appleSubjectId = await optionalAppleMusicSubjectId();
-    const subjectId = store.localSubjectId(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {});
+    const subjectId = store.localSubjectId({ ...(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {}), create: starts && plays.some((play) => !play.skipped) });
     if (!subjectId) return null;
     return store.ingest(project({ subjectId, plays }));
   } finally {
@@ -333,9 +334,16 @@ export async function createListenerServices({ room = false, server = false, hos
   const neteasePlayer = createNeteasePlayer();
   const playbackService = await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
+  let closing = false;
   let playWrites = Promise.resolve();
-  const keepPlay = (project) => (play) => { playWrites = playWrites.then(() => recordRoomPlays([play], project)).catch(() => null); };
-  const localPlays = localMusic ? { describe: localMusic.describe, record: keepPlay(projectLocalPlays) } : null;
+  const keepPlay = (project, options) => (play) => {
+    playWrites = playWrites.then(async () => {
+      const kept = await recordRoomPlays([play], project, options);
+      // Open domain services read new plays as they land; only a first history needs opening.
+      if (kept?.inserted_events > 0 && !closing && main.application && !main.application.domainServices) replaceDomainServices(await loadDomainServices());
+    }).catch(() => null);
+  };
+  const localPlays = localMusic ? { describe: localMusic.describe, record: keepPlay(projectLocalPlays, { starts: true }) } : null;
   if ((room || server) && musicApp.available) {
     musicAppListening = createMusicAppListening({
       read: () => musicApp.nowPlaying(),
@@ -515,6 +523,7 @@ export async function createListenerServices({ room = false, server = false, hos
     || [...conversations].some(({ application: { buildingProfile } }) => buildingProfile) || generationSetup?.status().job?.running === true;
 
   async function close() {
+    closing = true;
     unwatchPlayback();
     unfollowTimeZone?.();
     // A download or uv run this process owns would keep it alive after the room closes; it stops and

@@ -1397,14 +1397,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryShown = text;
       send({ type: "library", ...view });
     }
-    // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
-    const collection = base.libraryCollection?.() ?? null;
-    const collected = JSON.stringify(collection);
-    if (collection && (force || collected !== collectionShown)) {
-      collectionShown = collected;
-      send({ type: "library-collection", ...collection });
-    }
-    await sendPlaylist(force);
+    // A large library takes a moment to read through, and the open playlist needn't wait for that.
+    try { await sendPlaylist(force); } finally { await sendCollection(force); }
+  }
+  // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
+  async function sendCollection(force) {
+    const collection = await base.libraryCollection?.() ?? null;
+    if (closed) return;
+    // An unchanged library gives the same collection, and a change to a name or an order leaves its text alone.
+    const same = collection === collectionShown || Boolean(collectionShown) && JSON.stringify(collection) === JSON.stringify(collectionShown);
+    if (collection && (force || !same)) send({ type: "library-collection", ...collection });
+    collectionShown = collection;
   }
   const librarySoon = () => {
     clearTimeout(libraryTimer);

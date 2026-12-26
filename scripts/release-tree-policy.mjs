@@ -136,75 +136,20 @@ const forbiddenBasenames = new Set([
   "secrets.json",
 ]);
 
-// Raised when the project page (site/) arrived: main was at 346 entries and 14.9 MiB.
-// Raised again on 2026-10-29 for local music generation, its taste compiler and their tests: main was at 448.
-// Raised again on 2026-11-04 for the library, its playlist import and the sidebar's views: main was at 480.
-// Model roles (vision, web search, audio later) and their tests add three more entries within it.
-// The window's taste page and its record add three more files under the same ceiling.
-// The Windows and Linux desktop adds twelve more (2026-11-08): 505 entries, still under it.
-// Raised on 2026-11-14 for Moondog's own model and its gateway (gateway/): main was at 509, and the
-// thirteen new files pass 520.
-// Raised on 2026-11-22 for the film's sources (site/film/): main was at 556, and the film's ten files
-// pass 560.
-// The ceilings still catch bulk accidents such as a data dump or a build folder.
-// The public catalog reader and its native and JavaScript checks add four source files.
-// The local import worker and its regression test add two files.
-// The shared Taste window label is used by both clients and the offline exports.
-// The NetEase adapter tracks each accepted queue entry in its own module.
-// The profile track chooser and saved draft share one helper.
-// The window and terminal share the Library draft location.
-// The desktop keeps each conversation's unsent photos in one window-local module.
-// The desktop players share the recording selection for Keep.
-// Learned practices add their guide beside the listening-room stack.
-// The Library's listening room adds its scene rules, and the music map its two modules.
-// Original Library artwork and the album browser.
-const libraryArtwork = [
-  "app/renderer/divider.webp",
-  "app/renderer/note.webp",
-  "app/renderer/patina.webp",
-];
-const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css", "app/check-albums.mjs"];
-// Moving with the music adds the helper's listening, the window's motion and its test.
-const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
-// The engraved record adds its drawing and the test that it keeps to the logo's shapes.
-const engravingFiles = ["app/renderer/engraving.mjs", "app/renderer/scenes.mjs", "app/renderer/full-window.mjs", "app/renderer/up-next.mjs", "app/renderer/poster.mjs", "app/renderer/song-land.mjs", "app/renderer/moon.mjs", "tests/runtime/app-poster.test.mjs", "tests/runtime/app-song-land.test.mjs", "tests/runtime/app-moon.test.mjs", "tests/core/logo-plate.test.mjs"];
-// The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
-const listeningEvaluationFiles = [
-  "docs/LISTENING_EVAL.md",
-  "scripts/eval-listening.mjs",
-  "scripts/report-listening.mjs",
-  "src/evaluation/listening-host.mjs",
-  "src/evaluation/listening-relationship.mjs",
-  "src/evaluation/listening-session.mjs",
-  "tests/runtime/listening-relationship.test.mjs",
-  "tests/runtime/listening-session.test.mjs",
-];
-// The listener's own music files: the folder reader, its index, their playback beside a service's songs, and their tests.
-const localMusicFiles = [
-  "src/core/song-relay.mjs",
-  "app/renderer/drops.mjs",
-  "src/integrations/local-music/cue-sheet.mjs",
-  "src/integrations/local-music/index-store.mjs",
-  "src/integrations/local-music/local-listening.mjs",
-  "src/integrations/local-music/local-music.mjs",
-  "src/integrations/local-music/media-request.mjs",
-  "src/integrations/local-music/playable-file.mjs",
-  "src/integrations/local-music/playlist-file.mjs",
-  "src/integrations/local-music/read-tags.mjs",
-  "src/integrations/local-music/sound-of-file.mjs",
-  "src/integrations/local-music/wave-part.mjs",
-  "tests/core/song-relay.test.mjs",
-  "tests/importers/local-listening.test.mjs",
-  "tests/importers/local-music.test.mjs",
-  "tests/importers/playlist-file.test.mjs",
-];
-export const maximumReleaseEntries = 638 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+// The tree had 682 files and 17.4 MiB on 2026-12-26. The count leaves about a tenth above that, so that pull
+// requests which each pass also pass together. It catches bulk accidents, such as a data dump or a build
+// folder; every path, file type and content is checked on its own.
+export const maximumReleaseEntries = 750;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
 export const requiredReleasePaths = new Set([
-  ...libraryArtwork,
-  ...albumBrowserFiles,
+  "app/check-albums.mjs",
+  "app/renderer/albums.css",
+  "app/renderer/albums.mjs",
+  "app/renderer/divider.webp",
+  "app/renderer/note.webp",
+  "app/renderer/patina.webp",
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/ISSUE_TEMPLATE/bug.yml",
   ".github/ISSUE_TEMPLATE/config.yml",

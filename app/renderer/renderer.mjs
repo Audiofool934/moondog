@@ -12,7 +12,7 @@ import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { mountEngraving } from "./engraving.mjs";
 import { createFullWindow } from "./full-window.mjs";
-import { createSettings, EFFORTS } from "./settings.mjs";
+import { createSettings } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
@@ -30,9 +30,11 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, smallRecord, thumb, tooltips, travel } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, smallRecord, thumb, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
+import { createPickers } from "./pickers.mjs";
+import { createLightbox, readImage } from "./pictures.mjs";
 import { createUpNext } from "./up-next.mjs";
 import "./style.css";
 
@@ -186,14 +188,10 @@ function menuAt(event, anchor) {
   return { x: box.left - MENU_TEXT_INSET, y: box.top + box.height / 2 - MENU_ROW / 2,
     ...(Number.isInteger(anchor.selected) && anchor.selected >= 0 ? { positioningItem: anchor.selected } : {}) };
 }
-// A picker's pop-up: its words, or its mark when it shows only that, and the item checked in its menu.
-function popUp(control, items) {
-  const words = control.querySelector("span");
-  const mark = control.querySelector(".icon");
-  return { control, element: words?.textContent ? words : mark ?? control,
-    selected: Math.max(0, items.findIndex((item) => item.checked)) };
-}
 const menu = (items, event, anchor) => window.moondogApp?.showMenu?.(items, menuAt(event, anchor));
+const pickers = createPickers({ fields: { model: $("model"), service: $("service"), device: $("device-row") }, state, send, t: tr, menu, settings, previews,
+  notice, limited: (at) => spotifyLimited(at), redraw: () => renderComposer() });
+const lightbox = createLightbox({ box: $("lightbox"), t: tr });
 
 // Words
 function applyLanguage(next) {
@@ -751,7 +749,7 @@ function drawReply(node, turn, index) {
       parts.actions = make("div", "actions");
       const button = make("button", "button small", action === "model" ? t("chooseModel") : t("tryAgain"));
       button.type = "button";
-      button.addEventListener("click", (event) => (action === "model" ? void pickModel(event) : retry(index)));
+      button.addEventListener("click", (event) => (action === "model" ? void pickers.pickModel(event) : retry(index)));
       parts.actions.append(button);
       node.append(parts.actions);
     }
@@ -1468,7 +1466,7 @@ function renderConversation({ redraw = false } = {}) {
       // A message's images sit above its words, as they were attached.
       if (turn.role === "user" && turn.images?.length) {
         const pictures = make("div", "you-images");
-        for (const image of turn.images) pictures.append(imageButton(image, "you-image"));
+        for (const image of turn.images) pictures.append(lightbox.button(image, "you-image"));
         node.append(pictures);
       }
       if (turn.role === "user" && turn.text) node.append(wordsOf(turn.text, turn.libraryRef));
@@ -1571,16 +1569,6 @@ $("form").addEventListener("pointerdown", (event) => {
   event.preventDefault();
   input.focus();
 });
-// The models the menu offers, as Settings keeps them, and the default among them.
-let modelList = { models: [], default: null };
-// Claude models read as their family and version; others by the name their provider gives them.
-// A model goes by the name its provider lists it under, the same here, in Settings and in the menu.
-function prettyModel(model, provider = state.model?.provider) {
-  const named = modelList.models.find((entry) => entry.provider === provider && entry.model === model)?.name;
-  if (named) return named;
-  const claude = String(model ?? "").match(/^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)/u);
-  return claude ? `Claude ${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}.${claude[3]}` : String(model ?? "");
-}
 // The menu greys out what would do nothing: transport without a song (or with only the record On Air
 // is cutting), Stop Response without a reply, On Air where it can't start; and it checks On Air while on.
 function syncMenu() {
@@ -1592,36 +1580,9 @@ function syncMenu() {
 // Pasted or dropped images wait above the composer and go with the next message. The core routes
 // them to a model that sees, or to the vision model chosen in Settings (Auxiliary models). Large ones
 // are scaled down here first, so a phone screenshot or a camera photo stays a reasonable request.
-const IMAGE_SIDE = 2048;
-const IMAGE_KEEP_BYTES = 1_500_000;
-const dataOf = (blob) => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.addEventListener("load", () => resolve(String(reader.result).split(",")[1] ?? ""), { once: true });
-  reader.addEventListener("error", () => reject(reader.error), { once: true });
-  reader.readAsDataURL(blob);
-});
-async function readImage(file) {
-  let blob = file;
-  let mimeType = file.type;
-  // A GIF may move, so it goes as it is; a large still is drawn again at most 2048 pixels on its long side.
-  if (mimeType !== "image/gif") {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
-    if (scale < 1 || file.size > IMAGE_KEEP_BYTES) {
-      const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
-      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.88 });
-      mimeType = "image/jpeg";
-    }
-    bitmap.close();
-  }
-  const data = await dataOf(blob);
-  // The window's content policy shows data: images, not blob: ones.
-  return { data, mimeType, name: file.name || t("image"), url: `data:${mimeType};base64,${data}` };
-}
 async function attachImages(files) {
   const images = [...files].filter((file) => IMAGE_TYPES.has(file.type));
-  const stillHere = await photos.add(images, readImage, {
+  const stillHere = await photos.add(images, (file) => readImage(file, t("image")), {
     full: count => notice(t("noticeImageLimit", { count })), unreadable: () => notice(t("noticeImageUnreadable")),
   });
   if (stillHere && !settings.open && $("lightbox").hidden) input.focus();
@@ -1691,44 +1652,13 @@ function renderMentions() {
     if (!named.isEqualNode(words)) words.replaceWith(named);
   }
 }
-// A picture that opens at full size over the window; a click anywhere or Escape closes it.
-function imageButton(image, className) {
-  const button = make("button", className);
-  button.type = "button";
-  const picture = make("img");
-  picture.alt = image.name ?? "";
-  picture.src = image.url;
-  button.append(picture);
-  name(button, t("viewImage"));
-  button.addEventListener("click", () => showImage(image));
-  return button;
-}
-let imageOpener = null;
-function showImage(image) {
-  const box = $("lightbox");
-  const picture = box.querySelector("img");
-  picture.src = image.url;
-  picture.alt = image.name ?? "";
-  imageOpener = document.activeElement;
-  box.hidden = false;
-}
-function closeImage() {
-  const box = $("lightbox");
-  if (box.hidden) return false;
-  box.hidden = true;
-  box.querySelector("img").removeAttribute("src");
-  imageOpener?.focus?.();
-  imageOpener = null;
-  return true;
-}
-$("lightbox").addEventListener("click", () => closeImage());
 // An Escape that only dismisses an input method's candidates is spent there: it stops no reply and closes nothing.
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && (event.isComposing || event.keyCode === 229)) event.stopImmediatePropagation();
 }, true);
 // Escape closes the picture first, before it could stop a reply or close anything behind it.
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && closeImage()) { event.preventDefault(); event.stopImmediatePropagation(); }
+  if (event.key === "Escape" && lightbox.close()) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);
 function renderAttachments() {
   const tray = $("attachments");
@@ -1736,7 +1666,7 @@ function renderAttachments() {
   tray.hidden = !attachments.length;
   tray.replaceChildren(...attachments.map((image, index) => {
     const item = make("div", "attachment");
-    const picture = imageButton(image, "attachment-open");
+    const picture = lightbox.button(image, "attachment-open");
     const remove = make("button", "attachment-remove");
     remove.type = "button";
     remove.append(icon("close"));
@@ -1759,49 +1689,8 @@ function renderComposer() {
   setIcon(button, streaming ? "stop" : "send");
   // While Moondog writes its reply, the send button's glints turn, as the record's do while music plays.
   sendDisc.setTurning(streaming);
-  renderPicks();
+  pickers.render();
   syncMenu();
-}
-// Beside the send button: where the music plays and which model answers, each by its mark, with its
-// name in the tooltip and the menu. One not chosen yet reads as the words that choose it: a model,
-// without which Moondog can't answer, and while the first run still asks, the music service.
-const SERVICE_MARKS = { spotify: "spotify", apple_music: "apple-music", netease: "netease" };
-// A model shows its maker's mark: by the account it comes through, or for OpenRouter by the maker its
-// model id begins with (anthropic/…, x-ai/…); a maker without a mark here shows OpenRouter's, or the model glyph.
-const MAKER_MARKS = { anthropic: "claude", openai: "openai", google: "gemini", deepseek: "deepseek",
-  moonshotai: "kimi", "moonshotai-cn": "kimi", xai: "grok", zai: "zai", openrouter: "openrouter", moondog: "moondog" };
-const ROUTED_MARKS = { anthropic: "claude", openai: "openai", google: "gemini", deepseek: "deepseek", moonshotai: "kimi", "x-ai": "grok", "z-ai": "zai" };
-// An endpoint's model shows its maker's mark when its id names one, as most do.
-const NAMED_MARKS = [[/^claude/u, "claude"], [/^(?:gpt|chatgpt|o\d)/u, "openai"], [/^(?:gemini|gemma)/u, "gemini"], [/^deepseek/u, "deepseek"],
-  [/^(?:kimi|moonshot)/u, "kimi"], [/^grok/u, "grok"], [/^glm/u, "zai"]];
-function makerMark(model) {
-  const id = String(model.model ?? "").toLowerCase();
-  if (model.provider === "openrouter") return ROUTED_MARKS[id.split("/")[0]] ?? "openrouter";
-  if (!String(model.provider ?? "").startsWith("endpoint-")) return MAKER_MARKS[model.provider] ?? "model";
-  const [maker, rest] = id.includes("/") ? id.split("/") : [null, id];
-  return ROUTED_MARKS[maker] ?? NAMED_MARKS.find(([pattern]) => pattern.test(rest))?.[1] ?? "model";
-}
-const serviceName = (service) => (service === "netease" ? t("netease") : service === "apple_music" ? "Apple Music" : "Spotify");
-const effortName = (level) => (level === "default" ? t("effortDefault") : t(`effort.${level}`) === `effort.${level}` ? level : t(`effort.${level}`));
-// The level asked for, and the one the model gets when it lacks that one.
-const effortSaid = (model) => (model.thinking && model.thinking !== model.effort ? `${effortName(model.effort)} → ${effortName(model.thinking)}` : effortName(model.effort));
-const serviceAsked = () => state.firstRun?.needed === true && !state.firstRun.service;
-function drawPick(button, { mark, label, words }) {
-  button.classList.toggle("needed", Boolean(words));
-  set(button.lastChild, "textContent", words ?? "");
-  const glyph = button.querySelector("svg.icon");
-  glyph.classList.toggle("fill", mark !== "model");
-  setIcon(button, mark);
-  if (words) { delete button.dataset.tip; button.setAttribute("aria-label", words); } else name(button, label);
-}
-function renderPicks() {
-  const service = sourceWanted ?? state.playbackService ?? "spotify";
-  drawPick($("service"), { mark: SERVICE_MARKS[service] ?? "spotify", label: serviceName(service), words: serviceAsked() && !sourceWanted ? t("chooseService") : null });
-  const model = state.model;
-  set($("model"), "hidden", !model);
-  if (!model) return;
-  const label = [prettyModel(model.model), model.effort ? effortSaid(model) : ""].filter(Boolean).join(" · ");
-  drawPick($("model"), { mark: makerMark(model), label, words: model.model ? null : t("chooseModel") });
 }
 // The composer grows with its words up to 40% of the window (field-sizing in style.css), then scrolls.
 function clearComposer(sentLibraryDraft = false) {
@@ -1942,7 +1831,7 @@ const COMMANDS = [
   // The window's look belongs to the Mac app, so the project page's window has no command for it.
   ...(window.moondogApp?.setAppearance ? [{ name: "appearance", label: "section.appearance", run: () => settings.show("appearance") }] : []),
   { name: "service", label: "musicService", run: () => settings.show("playback") },
-  { name: "device", label: "devices", run: () => pickDevice(null) },
+  { name: "device", label: "devices", run: () => pickers.pickDevice(null) },
   { name: "import", label: "importHistory", run: () => settings.show("library") },
   { name: "taste", label: "taste", run: () => openTaste() },
   { name: "profile", label: "taste", run: (argument) => {
@@ -1969,90 +1858,6 @@ const COMMANDS = [
 ];
 const palette = createPalette({ input, anchor: $("form"), t: tr, commands: () => COMMANDS });
 
-// Pickers open as native menus where they show. The model's button shows only its maker's mark, so
-// its menu names what answers: the models kept in Settings, flat, the one this conversation uses
-// checked, then how hard it thinks. A choice here is this conversation's; Settings sets the default.
-async function pickModel(event) {
-  const model = state.model ?? {};
-  const same = (entry) => entry.provider === model.provider && entry.model === model.model;
-  const entries = modelList.models.filter((entry) => entry.ready || same(entry));
-  if (model.model && !entries.some(same)) entries.unshift({ provider: model.provider, model: model.model, name: prettyModel(model.model) });
-  // Two models of one name, such as GPT through ChatGPT and through the API, say where each comes from.
-  const named = (entry) => entries.filter((other) => other.name === entry.name).length > 1 && entry.providerName ? `${entry.name} · ${entry.providerName}` : entry.name;
-  const items = entries.map((entry) => ({ id: `model:${entry.provider}:${entry.model}`, label: named(entry), checked: same(entry) }));
-  if (model.effortLevels?.length > 1) {
-    const asked = model.effort ?? "default";
-    items.push(...(items.length ? [{ type: "separator" }] : []), { id: "effort", label: `${t("effort")} · ${model.effort ? effortSaid(model) : effortName("default")}`,
-      submenu: ["default", ...EFFORTS].map((level) => ({ id: `effort:${level}`, label: effortName(level), checked: asked === level })) });
-  }
-  items.push(...(items.length ? [{ type: "separator" }] : []), { id: "settings", label: t("modelSettings") });
-  const chosen = await menu(items, event, popUp($("model"), items));
-  if (!chosen) return;
-  if (chosen === "settings") return settings.show("model");
-  if (chosen.startsWith("effort:")) return send({ type: "effort", effort: chosen.slice(7) });
-  const [, provider, ...rest] = chosen.split(":");
-  if (chosen.startsWith("model:")) send({ type: "model", provider, model: rest.join(":") });
-}
-// The services that can play now, and the one in use: Apple Music always, Spotify once connected and
-// NetEase once ncm-cli is signed in. Connecting or setting one up happens in Settings › Playback.
-const playableServices = (now) => ["spotify", "apple_music", "netease"].filter((service) => service === now || service === "apple_music"
-  || (service === "spotify" ? state.spotify === "ready" : state.netease === "ready"));
-// The music service's menu: the services that can play, the one in use checked, then the settings.
-// A choice shows at once and the core's status confirms it; every conversation's agent follows it.
-let sourceWanted = null;
-let wantedTimer = 0;
-async function pickService(event) {
-  const now = sourceWanted ?? state.playbackService ?? "spotify";
-  const items = playableServices(now).map((service) => ({ id: `service:${service}`, label: serviceName(service), checked: service === now }));
-  items.push({ type: "separator" }, { id: "settings", label: t("playbackSettings") });
-  const chosen = await menu(items, event, popUp($("service"), items));
-  if (!chosen) return;
-  if (chosen === "settings") settings.show("playback");
-  else chooseService(chosen.slice(8));
-  renderComposer();
-}
-// Leaving Apple Music stops its songs in the window's player, never a track Moondog made: On Air and
-// Moondog's own records are no music service's.
-const holdsSongs = () => previews.active() && !previews.state()?.generated && !previews.state()?.file;
-function chooseService(service) {
-  if (service === (sourceWanted ?? state.playbackService)) return;
-  if (holdsSongs() && service === "spotify") previews.stop();
-  sourceWanted = service;
-  clearTimeout(wantedTimer);
-  wantedTimer = setTimeout(() => { sourceWanted = null; renderComposer(); }, 10_000);
-  send({ type: "music-service", service });
-}
-// Where music plays: Spotify's devices, then the service itself. The menu opens once the devices are read.
-let devicePicker = null;
-function pickDevice(event) {
-  devicePicker = { event };
-  if (state.playbackService === "spotify" && state.spotify === "ready") send({ type: "devices" });
-  else void showDevices([]);
-}
-// It opens as the device row's pop-up, the device or service in use set on the row's words.
-async function showDevices(devices) {
-  const event = devicePicker?.event;
-  devicePicker = null;
-  const items = [];
-  if (state.playbackService === "spotify" && state.spotify === "ready") {
-    items.push(...devices.map((device) => ({ id: `device:${device.ref}`, label: device.name, checked: device.active, enabled: !device.restricted })));
-    if (!devices.length) items.push({ id: "none", label: t("noDevices"), enabled: false });
-    items.push({ type: "separator" });
-  }
-  const now = state.playbackService ?? "spotify";
-  items.push(...playableServices(now).map((service) => ({ id: `service:${service}`, label: serviceName(service), checked: service === now })));
-  items.push({ type: "separator" }, { id: "settings", label: t("playbackSettings") });
-  const chosen = await menu(items, event, popUp($("device-row"), items));
-  if (chosen === "settings") settings.show("playback");
-  else if (chosen?.startsWith("device:")) send({ type: "transfer", ref: chosen.slice(7) });
-  else if (chosen?.startsWith("service:") && chosen.slice(8) !== state.playbackService) {
-    if (holdsSongs() && chosen === "service:spotify") previews.stop();
-    send({ type: "music-service", service: chosen.slice(8) });
-  }
-}
-$("model").addEventListener("click", (event) => void pickModel(event));
-$("service").addEventListener("click", (event) => void pickService(event));
-$("device-row").addEventListener("click", (event) => pickDevice(event));
 $("settings-button").addEventListener("click", () => settings.show());
 
 // A newer Moondog, from the main process. Offered, the button beside Settings is an inverted disc; a click
@@ -2210,7 +2015,6 @@ const can = (now, action) => Boolean(now) && !now.making && (now.local || !(now.
 const spotifyLimited = (at) => t("spotifyLimited", { time: timeOfDay(at, state.locale) });
 const DEVICE_ICONS = { computer: "laptop", smartphone: "phone", tablet: "phone", speaker: "speaker", tv: "tv", castvideo: "tv", castaudio: "speaker", avr: "speaker", stb: "tv" };
 // The inspector redraws several times a second while music plays, so a node changes only when its content does.
-const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
 
 // A new cover fades in over the last, and lights the panel behind it.
 function showCover(frameNode, src, className) {
@@ -2884,11 +2688,7 @@ function receive({ data }) {
   if (!data?.type) return;
   if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
   if (SETTINGS_MESSAGES.has(data.type)) settings.receive(data);
-  if (data.type === "model-list" && !data.error) { modelList = { models: data.models ?? [], default: data.default ?? null }; renderComposer(); }
-  if (data.type === "devices" && devicePicker) {
-    if (data.error) { devicePicker = null; notice(data.error === "limited" ? spotifyLimited(data.resumeAt) : t("noticeDevicesFailed")); }
-    else void showDevices(data.devices ?? []);
-  }
+  pickers.receive(data);
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
   if (data.type === "sessions-deleted") { for (const id of data.ids) { photos.forget(id); longDrafts.delete(id); } }
   if (data.type === "composer-draft") receiveDraft(data);
@@ -3047,7 +2847,7 @@ function receive({ data }) {
     if (data.locale && data.locale !== locale) applyLanguage(data.locale);
     for (const key of ["model", "spotify", "spotifyAccount", "playbackService", "netease", "neteaseMessage", "generation", "locales", "firstRun", "onAir"]) if (data[key] !== undefined) state[key] = data[key];
     if (state.onAir) dropOnAirAsk();
-    if (sourceWanted === state.playbackService) sourceWanted = null;
+    pickers.settled();
     // With Apple Music chosen, the window learns once whether it can play whole songs.
     if (state.playbackService === "apple_music" && !previews.fullStatus()) void previews.check();
     renderComposer();
@@ -3075,7 +2875,7 @@ function receive({ data }) {
     if (data.current !== composerSession) {
       const earlyText = !composerSession && input.value;
       composerSession = data.current ?? null;
-      closeImage();
+      lightbox.close();
       photos.select(composerSession);
       renderAttachments();
       returnedLocation = null;

@@ -7,8 +7,9 @@ import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
 import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
+import { createLongList } from "./long-list.mjs";
 import { primaryModifier } from "./platform.mjs";
-import { icon, make, name, songBands, travel } from "./ui.mjs";
+import { icon, make, name, set, songBands, travel } from "./ui.mjs";
 
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {}, onPoster = null }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
@@ -121,7 +122,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   }
 
   // The entries a menu, a drag or the delete key acts on: the selection when the row is in it, else the row.
-  const chosenWith = (id) => (selected.has(id) && selected.size > 1 ? [...list.children].map((row) => row.dataset.id).filter((each) => selected.has(each)) : [id]);
+  const order = () => playlist().entries.map((entry) => entry.id);
+  const chosenWith = (id) => (selected.has(id) && selected.size > 1 ? order().filter((each) => selected.has(each)) : [id]);
   const entryMenu = (entry, event) => actions.entryMenu(entry, event,
     { from: playlist().id, now: playingNow, ids: chosenWith(entry.id), saved: Boolean(playlist().saved), removable: !gathered(), onRemove: remove });
   const remove = (ids) => {
@@ -142,7 +144,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       button.addEventListener("click", (event) => {
         if (primaryModifier(event)) { if (selected.has(self.entry.id)) selected.delete(self.entry.id); else selected.add(self.entry.id); }
         else if (event.shiftKey && selected.size) {
-          const ids = [...list.children].map((each) => each.dataset.id);
+          const ids = order();
           const from = ids.findIndex((id) => selected.has(id));
           const to = ids.indexOf(self.entry.id);
           for (const id of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) selected.add(id);
@@ -152,9 +154,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       button.addEventListener("keydown", (event) => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          const next = event.key === "ArrowDown" ? item.nextElementSibling : item.previousElementSibling;
-          next?.querySelector(".shelf-open")?.focus();
-          if (next) { selected.clear(); selected.add(next.dataset.id); paint(); }
+          step(self.entry.id, event.key === "ArrowDown" ? 1 : -1);
         }
         if ((event.key === "Backspace" && primaryModifier(event)) || event.key === "Delete") { event.preventDefault(); remove(chosenWith(self.entry.id)); }
       });
@@ -170,7 +170,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
         event.dataTransfer.setData(ENTRY_DRAG, JSON.stringify({ playlistId: playlist().id, ids }));
         event.dataTransfer.effectAllowed = "copyMove";
       });
-      item.addEventListener("dragend", () => { dragging = null; for (const each of list.children) each.classList.remove("drop-before"); });
+      item.addEventListener("dragend", () => { dragging = null; long.look(); for (const each of list.children) each.classList.remove("drop-before"); });
       item.addEventListener("dragover", (event) => {
         if (!dragging || dragging.includes(self.entry.id) || gathered()) return;
         event.preventDefault();
@@ -201,6 +201,43 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     }
     return row.item;
   }
+  const long = createLongList({ scroller, list, redraw: () => drawRows(), held: () => Boolean(dragging) });
+  let resting = null;
+  function drawRows() {
+    const { entries } = playlist();
+    // The keyboard goes on from the row it was on, which can be scrolled out of the list.
+    const focused = document.activeElement?.closest?.(".shelf-row");
+    if (focused?.parentNode === list) resting = focused.dataset.id;
+    const [from, to] = long.span(entries.length);
+    const items = entries.slice(from, to).map((entry, index) => {
+      const item = rowFor(entry, from + index);
+      long.place(item, from + index);
+      return item;
+    });
+    const ids = new Set(items.map((item) => item.dataset.id));
+    for (const id of rows.keys()) if (!ids.has(id)) rows.delete(id);
+    reconcile(list, items);
+    if (focused && !focused.isConnected) list.focus({ preventScroll: true });
+    paint();
+    for (const id of ids) rows.get(id).setPlaying(playingNow);
+  }
+  // Up and Down go from a row to the next, which a long list may not have drawn.
+  function step(id, by) {
+    const { entries } = playlist();
+    const next = entries.findIndex((entry) => entry.id === id) + by;
+    if (!entries[next]) return;
+    selected.clear();
+    selected.add(entries[next].id);
+    if (!rows.has(entries[next].id)) long.reveal(next);
+    rows.get(entries[next].id)?.button.focus();
+    paint();
+  }
+  list.tabIndex = -1;
+  list.addEventListener("keydown", (event) => {
+    if (event.target !== list || !resting || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+    event.preventDefault();
+    step(resting, event.key === "ArrowDown" ? 1 : -1);
+  });
   // Dropping below the last entry moves the dragged ones to the end.
   list.addEventListener("dragover", (event) => { if (dragging && event.target === list && !gathered()) event.preventDefault(); });
   list.addEventListener("drop", (event) => {
@@ -222,6 +259,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     if (!current) {
       rows.clear();
       list.replaceChildren();
+      long.span(0);
       turnIfPlaying();
       return;
     }
@@ -276,20 +314,20 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       for (const origin of state.library?.playlists ?? []) sources.set(origin.id, origin);
     }
     list.classList.toggle("one-album", current.collection === "album");
-    const items = current.entries.map(rowFor);
-    const ids = new Set(current.entries.map((entry) => entry.id));
-    for (const id of [...rows.keys()]) if (!ids.has(id)) { rows.delete(id); selected.delete(id); }
-    reconcile(list, items);
+    if (selected.size) {
+      const ids = new Set(order());
+      for (const id of selected) if (!ids.has(id)) selected.delete(id);
+    }
+    drawRows();
+    long.look();
     empty.textContent = songs ? "" : current.saved ? t()("savedEmpty") : t()("playlistEmpty");
     empty.hidden = Boolean(songs);
-    paint();
     turnIfPlaying();
     if (cameFrom && !root.hidden) {
       travel(art, cameFrom);
       cameFrom = null;
     }
   }
-  const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
   return {
     render,
     /** Where the sleeve stands now, for the page that shows it next. */

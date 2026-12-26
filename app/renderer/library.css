@@ -48,12 +48,14 @@
 .shelf-play:disabled { opacity: 0.35; transform: none; pointer-events: none; }
 .shelf-play.disc:hover { transform: none; }
 .shelf-play .icon:not(.disc-glyph) { width: 16px; height: 16px; }
-.shelf-tracks { list-style: none; margin-block: 0; padding: 0; display: grid; gap: 1px; min-height: 40px; }
+.shelf-tracks { list-style: none; margin-block: 0; padding: 0; display: grid; gap: 1px; min-height: 40px; outline: 0; }
+/* Only the rows in view are in a long list, so the page stays where it is as they come and go. */
+.shelf-tracks.long { overflow-anchor: none; align-content: start; --index: 40px; }
 .shelf-row { position: relative; display: flex; align-items: center; border-radius: var(--r-2); outline: 0; transition: background-color var(--quick) var(--soft); }
 .shelf-row:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .shelf-row.selected { background: var(--current); }
 .shelf-row:has(.shelf-open:active) { background: var(--press); }
-.shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: 22px 36px minmax(0, 1fr); align-items: center; gap: 12px;
+.shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--index, 22px) 36px minmax(0, 1fr); align-items: center; gap: 12px;
   padding: 6px 38px 6px 6px; text-align: start; border-radius: var(--r-2); }
 /* The row's lead: its number, a play mark under the pointer, and three dots for the song the player holds. */
 .shelf-index { display: grid; place-items: center end; height: 22px; font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -76,7 +78,7 @@
 .shelf-row:not(.gone) .shelf-index:hover .shelf-go { fill: currentColor; }
 .shelf-album { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--t-small); color: var(--text-3); }
 @container (min-width: 700px) {
-  .shelf-open { grid-template-columns: 22px 36px minmax(0, 1.1fr) minmax(0, 1fr); }
+  .shelf-open { grid-template-columns: var(--index, 22px) 36px minmax(0, 1.1fr) minmax(0, 1fr); }
   .shelf-album { display: block; }
 }
 .one-album .shelf-open { min-height: 35px; grid-template-columns: 22px minmax(0, 1fr) minmax(0, auto); }

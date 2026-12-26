@@ -12,6 +12,26 @@ const MOST_STEPS = 200;
 const latin = (bytes, at, length) => bytes.toString("latin1", at, at + length);
 const sevenBit = (bytes, at) => ((bytes[at] & 127) << 21) | ((bytes[at + 1] & 127) << 14) | ((bytes[at + 2] & 127) << 7) | (bytes[at + 3] & 127);
 
+const MP3_KBPS = {
+  1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+};
+
+// The length of an MP3's first frame when it describes the file and holds no sound, otherwise 0. Tools that copy the
+// sound as it is write this frame anew.
+function describingFrame(frame) {
+  // Layer III after the eleven bits that begin every frame.
+  if (frame.length < 40 || frame[0] !== 0xff || (frame[1] & 0xe6) !== 0xe2) return 0;
+  const version = (frame[1] >> 3) & 3;
+  const kbps = MP3_KBPS[version === 3 ? 1 : 2][frame[2] >> 4];
+  const rate = [44_100, 48_000, 32_000][(frame[2] >> 2) & 3] / ({ 3: 1, 2: 2, 0: 4 }[version] ?? 0);
+  if (!kbps || !Number.isFinite(rate)) return 0;
+  const mono = frame[3] >> 6 === 3;
+  const side = version === 3 ? (mono ? 17 : 32) : mono ? 9 : 17;
+  if (!["Xing", "Info"].includes(latin(frame, 4 + side, 4)) && latin(frame, 36, 4) !== "VBRI") return 0;
+  return Math.floor((version === 3 ? 144_000 : 72_000) * kbps / rate) + ((frame[2] >> 1) & 1);
+}
+
 /** Where the sound is in a file of a known kind, { start, end }. Any other file is all sound. */
 async function soundWithin(read, size) {
   let start = 0;
@@ -55,7 +75,7 @@ async function soundWithin(read, size) {
       if (length < 8) break;
       at += length;
     }
-  }
+  } else start += describingFrame(await read(start, 40));
   return start < end ? { start, end } : { start: 0, end: size };
 }
 

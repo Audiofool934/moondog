@@ -382,15 +382,19 @@ export function createPoster({ root, t, locale, dark, notice, native = globalThi
   }
   save.addEventListener("click", async () => {
     save.disabled = true;
+    // Closed before it was drawn, the sheet isn't saved; another opened meanwhile stays open.
+    const mine = shown;
     try {
       const full = document.createElement("canvas");
       print(full, FULL);
       const blob = await new Promise((resolve) => full.toBlob(resolve, "image/png"));
-      const saved = await native.savePicture({ name: shown.title, bytes: await blob.arrayBuffer() });
-      if (saved) { close(); notice(t()("posterSaved")); }
-    } catch { notice(t()("noticeFailed")); }
-    save.disabled = false;
-    if (!root.hidden) save.focus({ preventScroll: true });
+      if (shown !== mine) return;
+      const saved = await native.savePicture({ name: mine.title, bytes: await blob.arrayBuffer() });
+      if (saved) { if (shown === mine) close(); notice(t()("posterSaved")); }
+    } catch { notice(t()("noticeFailed")); } finally {
+      save.disabled = false;
+      if (!root.hidden) save.focus({ preventScroll: true });
+    }
   });
   root.addEventListener("click", (event) => { if (event.target === root) close(); });
   // A press beside the buttons leaves the focus on them, and no key typed here reaches the composer behind.

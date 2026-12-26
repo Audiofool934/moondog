@@ -199,6 +199,20 @@ test("a long source library written in parts ends as it does in one write, whate
   for (const library of [whole, parted, first, second]) library.close();
 });
 
+test("a file tagged anew only in capitals, accents or punctuation takes its new names, and keeps its entry", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  const read = (names, more = {}) => {
+    library.saveSourceLibrary("local", names.map(([title, artist_credit, album], index) => ({ title, artist_credit, album, refs: { local_id: `file-${index}` }, ...more })), { name: "Local music" });
+    return library.playlist("library:local").entries;
+  };
+  const before = read([["HELLO", "Beyonce", "Nights"], ["What", "Mara Vale", "deja vu"]], { isrc: "USAAA0000001" });
+  const names = [["Hello", "Beyoncé", "Nights"], ["What?", "Mara Vale", "Déjà vu"]];
+  const after = read(names);
+  assert.deepEqual(after.map((entry) => [entry.title, entry.artist_credit, entry.album]), names);
+  assert.deepEqual(after.map((entry) => [entry.id, entry.isrc]), before.map((entry) => [entry.id, "USAAA0000001"]));
+  library.close();
+});
+
 test("a service's whole library is a collection of its own, apart from Saved, and a second reading brings it up to date", async () => {
   const library = await openLibraryStore({ databasePath: ":memory:" });
   library.addEntries(SAVED_PLAYLIST_ID, [{ title: "Hand Saved", artist_credit: "Listener Pick" }]);
@@ -321,4 +335,34 @@ test("an album or artist kept under a shorter or longer credit still opens", asy
   assert.equal(library.playlist("album:duet|singer guest").artist, "Singer");
   assert.equal(library.playlist("album:sample lp|wind"), null);
   assert.equal(library.currentCollectionId("artist:nobody"), null);
+});
+
+test("a large library is read in short parts, and a song kept meanwhile is in it", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  library.saveSourceLibrary("apple_music", Array.from({ length: 6000 }, (_, index) => ({ title: `Song ${index}`, artist: `Artist ${index % 2000 % 900}`,
+    album: `Album ${index % 2000}`, refs: { apple_music_id: String(index) } })), { name: "Apple Music" });
+  let turns = 0;
+  let reading = true;
+  const turn = () => { turns += 1; if (reading) setImmediate(turn); };
+  setImmediate(turn);
+  const read = library.readAhead();
+  assert.equal(library.readAhead(), read);
+  await new Promise((resolve) => setImmediate(resolve));
+  library.addEntries("saved", [{ title: "Kept meanwhile", artist: "Someone New", album: "Just Now" }]);
+  await read;
+  reading = false;
+  assert.ok(turns > 2, `${turns} other turns ran`);
+  const collection = library.collection();
+  assert.deepEqual([collection.songs, collection.albums.length, collection.artists.length], [6001, 2001, 901]);
+  assert.equal(library.collection(), collection);
+  assert.equal(library.playlist("artist:someone new").entries[0].title, "Kept meanwhile");
+  assert.equal(library.playlist("album:album 7|artist 7").entries.length, 3);
+
+  // A write gives a new collection, and closing ends a read.
+  library.savePlaylist({ name: "Mix", entries: [{ title: "Another", artist: "Someone New" }] });
+  assert.equal(library.collection().songs, 6002);
+  library.savePlaylist({ name: "Empty" });
+  const cut = library.readAhead();
+  library.close();
+  await cut;
 });

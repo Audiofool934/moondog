@@ -11,6 +11,7 @@ import { sourceLibraryId } from "../../core/library-store.mjs";
 import { catalogNameKey, sameCreditedArtist } from "../../core/track-title.mjs";
 import { lexicalCompare } from "../../core/values.mjs";
 import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
+import { connectedDrives } from "./drives.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
 import { canCut, playableFile } from "./playable-file.mjs";
 import { matchOwnSongs, readPlaylistFile } from "./playlist-file.mjs";
@@ -21,10 +22,15 @@ import { soundOfFile } from "./sound-of-file.mjs";
 /** The library's collection of these songs. */
 export const LOCAL_LIBRARY_ID = sourceLibraryId("local");
 const UNKNOWN_ARTIST = "Unknown artist";
-const READERS = 4;
+// Two, so that a drive that stops answering leaves some of the four threads that read files for the rest of Moondog.
+const READERS = 2;
 const BATCH = 100;
 const CHANGE_SETTLES_MS = 3000;
 const LOOK_AGAIN_MS = 10 * 60_000;
+// Nothing says when a drive is taken away or comes back, so the system's list of drives is looked at this often.
+const DRIVES_MS = 4000;
+// A network drive can stop answering without an error. A song on it counts as away after this long.
+const ANSWERS_MS = 5000;
 const OPENS_SLOWLY_MS = 2000;
 // While a folder is read for a long time its songs join the library after this long, then each time that doubles.
 const FIRST_SONGS_MS = 5000;
@@ -144,7 +150,7 @@ function resolveFolder(typed, cwd) {
  * libraryStore receives the songs. Everything else about them stays in the index.
  */
 export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date(),
-  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, home = homedir() } = {}) {
+  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, drivesMs = DRIVES_MS, drives = connectedDrives, lookAt = stat, answersMs = ANSWERS_MS, home = homedir() } = {}) {
   const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
   const covers = path.join(localMusicDirectory(environment), "covers");
   const listeners = new Set();
@@ -525,12 +531,27 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     for (const folder of folders()) await removeFolder(folder.id);
   }
 
+  // The last file asked about in each folder. A drive that has stopped answering holds one of the few threads that read
+  // files for all of Moondog, so each folder's files are asked about one at a time.
+  const asked = new Map();
+  /** Whether a song's file is here, or null when its drive does not answer. */
+  async function fileIsHere({ folder_id: folder, path: whole }) {
+    const answer = (asked.get(folder) ?? Promise.resolve()).then(() => lookAt(whole)).then((info) => info.isFile(), () => false);
+    asked.set(folder, answer);
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, answersMs, null); });
+    try { return await Promise.race([answer, late]); }
+    finally { clearTimeout(timer); }
+  }
+
   /** The song's file and what plays it, or null when it is not on this computer now. part is for a song that has to be cut out of it. */
   async function track(id) {
     const row = sql.track.get(String(id ?? ""));
-    if (!row || row.missing || row.problem || row.available !== 1) return null;
-    const info = await stat(row.path).catch(() => null);
-    if (!info?.isFile()) return null;
+    if (!row || row.missing || row.problem || ![1, AWAY].includes(row.available)) return null;
+    const here = await fileIsHere(row);
+    // The drive went or came back since the last reading.
+    if (here !== null && here !== (row.available === 1)) scanSoon();
+    if (!here) return null;
     const { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } = row;
     return { id: track_id, file: whole, part: start_ms > 0 || end_ms !== null ? { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } : null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
       album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
@@ -602,11 +623,39 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       } catch { /* A folder that can't be watched is still read on the timer. */ }
     }
   }
+  // The drive that holds each folder, by folder id.
+  const places = new Map();
+  // The folders that are at their path again and have been read for it, by id. One can still count as away then,
+  // when it is the empty place that a drive is connected to.
+  const returned = new Set();
+  let looking = false;
+  async function lookForDrives() {
+    if (looking) return;
+    looking = true;
+    try {
+      const driveOf = await drives(platform);
+      let changed = false;
+      for (const { id, path: directory, available } of folders()) {
+        // Only a folder that is away is looked for itself, so nothing is asked of a drive in use.
+        const back = !available && await lookAt(directory).then(() => true, () => false);
+        if (closing.signal.aborted) return;
+        if (back && !returned.has(id)) changed = true;
+        if (back) returned.add(id); else returned.delete(id);
+        const place = driveOf?.(directory);
+        if (places.has(id) && places.get(id) !== place) changed = true;
+        places.set(id, place);
+      }
+      // A watcher ends with the drive it was watching.
+      if (changed) { rewatch(); scanSoon(); }
+    } finally { looking = false; }
+  }
   /** Reads the folders now and keeps the library in step with them while the room is open. */
   function watch() {
     if (watching || closing.signal.aborted) return;
-    watching = { watchers: [], settle: null, timer: setInterval(scanSoon, LOOK_AGAIN_MS) };
+    watching = { watchers: [], settle: null, timer: setInterval(scanSoon, LOOK_AGAIN_MS), drives: setInterval(() => void lookForDrives().catch(() => {}), drivesMs) };
     watching.timer.unref?.();
+    watching.drives.unref?.();
+    void lookForDrives().catch(() => {});
     rewatch();
     scanSoon();
   }
@@ -621,6 +670,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       closing.abort();
       if (watching) {
         clearInterval(watching.timer);
+        clearInterval(watching.drives);
         clearTimeout(watching.settle);
         for (const each of watching.watchers) each.close();
         watching = null;
