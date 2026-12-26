@@ -89,6 +89,23 @@ let locale = "en";
 // programs such as codex for web research. The packaged app gives it the PATH a login shell sets.
 const loginShellPath = needsLoginShell(process.platform, app.isPackaged) ? readLoginShellPath() : Promise.resolve(null);
 
+// Asking the shell can take longer than everything else at launch, so the core starts with the PATH it
+// gave last time, and hears of a different one when the shell answers.
+const shellPathFile = () => path.join(app.getPath("userData"), "shell-path.json");
+async function startingShellPath() {
+  if (!needsLoginShell(process.platform, app.isPackaged)) return null;
+  let last = null;
+  try { last = JSON.parse(readFileSync(shellPathFile(), "utf8")); } catch { /* The first launch waits for the shell. */ }
+  const now = loginShellPath.then((found) => {
+    if (found && found !== last) {
+      try { writeFileSync(shellPathFile(), JSON.stringify(found)); } catch { /* The next launch waits again. */ }
+      if (typeof last === "string") core?.postMessage({ type: "shell-path", path: found });
+    }
+    return found;
+  });
+  return typeof last === "string" && last ? last : now;
+}
+
 function coreEnvironment(shellPath) {
   const environment = { ...process.env };
   // Without a terminal's locale, the core speaks the system's language unless the listener chose one.
@@ -98,6 +115,7 @@ function coreEnvironment(shellPath) {
   return {
     ...environment,
     ...(shellPath ? { PATH: shellPath } : {}),
+    MOONDOG_CODE_CACHE: path.join(app.getPath("userData"), "core-cache"),
     // The Mac's own region, which LANG above may not carry, for the Apple Music storefront.
     ...(app.getLocaleCountryCode() ? { MOONDOG_SYSTEM_REGION: app.getLocaleCountryCode() } : {}),
     // The packaged app updates as a whole, so the npm update notice doesn't apply.
@@ -262,8 +280,10 @@ function buildMenu() {
   app.dock?.setMenu(dockMenu);
 }
 
-async function openCore() {
-  const shellPath = await loginShellPath;
+// The core starts while the page loads, since each takes about as long. The page gets its end of the
+// port once it is there, and what the core sent before then waits in the port.
+async function openCore(pageReady) {
+  const shellPath = await startingShellPath();
   // A quit in the moments the login shell takes needs no core.
   if (quitting || !window) return;
   const { port1, port2 } = new MessageChannelMain();
@@ -295,7 +315,8 @@ async function openCore() {
     app.quit();
   });
   core.postMessage({ type: "port" }, [port2]);
-  window.webContents.postMessage("room", null, [port1]);
+  await pageReady;
+  window?.webContents.postMessage("room", null, [port1]);
 }
 
 // The window opens where it was, if that place is still on a screen.
@@ -385,9 +406,10 @@ function createWindow() {
   // Automated checks open the window without taking focus from the listener.
   window.once("ready-to-show", () => (process.env.MOONDOG_APP_DEBUG_PORT ? window.showInactive() : window.show()));
   for (const change of ["show", "hide", "minimize", "restore", "closed"]) window.on(change, () => setImmediate(updateHearing));
+  const pageReady = Promise.withResolvers();
   window.webContents.once("did-finish-load", () => {
     pageLoaded = true;
-    void openCore();
+    pageReady.resolve();
     if (waitingInvite) { window.webContents.send("invite", waitingInvite); waitingInvite = null; }
   });
   window.webContents.on("render-process-gone", (_event, { reason }) => {
@@ -421,6 +443,7 @@ function createWindow() {
     dragging = null;
   });
   void window.loadFile(path.join(here, "dist", "index.html"));
+  void openCore(pageReady.promise);
 }
 
 // Native menus for the page: a conversation's actions, and the model, device and service pickers.

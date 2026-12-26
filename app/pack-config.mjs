@@ -29,7 +29,8 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
     forceCodeSigning: sign,
     extraResources: [
       { from: "build/room", to: ".", filter: ["**/*"] },
-      { from: "build/room/node_modules", to: "node_modules", filter: ["**/*"] },
+      // Types, sources and source maps are most of what npm installs, and nothing the app runs reads them.
+      { from: "build/room/node_modules", to: "node_modules", filter: ["**/*", "!**/*.map", "!**/*.{ts,mts,cts}", "!**/CHANGELOG.md"] },
       { from: "build/release-provenance.json", to: "release-provenance.json" },
       { from: path.join(root, "assets/brand"), to: "brand", filter: ["moondog-app-icon.png", "moondog-app-icon-dark.png"] },
     ],
