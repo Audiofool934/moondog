@@ -191,6 +191,7 @@ const localMusicFiles = [
   "src/integrations/local-music/playable-file.mjs",
   "src/integrations/local-music/playlist-file.mjs",
   "src/integrations/local-music/read-tags.mjs",
+  "src/integrations/local-music/sound-of-file.mjs",
   "src/integrations/local-music/wave-part.mjs",
   "tests/core/song-relay.test.mjs",
   "tests/importers/local-listening.test.mjs",
