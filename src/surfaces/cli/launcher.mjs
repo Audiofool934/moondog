@@ -530,6 +530,10 @@ async function main() {
       "The listening room needs an interactive terminal. For a quick check without one, try moondog status.",
     );
   }
+  // A room of its own can't open the memory beside a server. One that nobody uses makes way.
+  if (process.platform !== "win32" && await stopServer(serverPaths()) === "busy") {
+    throw new Error("Moondog's server is in use by another window or a running reply, so this one can't open on its own. Close the other one, or start this one without MOONDOG_SERVER=off.");
+  }
   const services = await createListenerServices({ room: !options.command, host, syncRecentPlays: syncRecentSpotifyListening });
   let exitRequest;
   try {

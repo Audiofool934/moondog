@@ -80,6 +80,22 @@ const photos = createPhotoDrafts({ watch: (session, kept) => send({ type: "photo
   if (active) { renderAttachments(); renderComposer(); }
   renderSessions();
 } });
+// The page loads again when its server ends. The core keeps the composer's words; the photos go through the
+// window's own session, which ends with the window.
+const PHOTOS_KEPT = "photos";
+function takeKeptPhotos({ sessions = [], current }) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(PHOTOS_KEPT) ?? "[]");
+    sessionStorage.removeItem(PHOTOS_KEPT);
+    // A conversation that never held a message is a new one after the reload.
+    const known = new Set([current, ...sessions.map(({ id }) => id)]);
+    for (const { session, images } of kept) photos.restore(known.has(session) ? session : current, images);
+  } catch { /* They are attached again by hand. */ }
+}
+window.addEventListener("pagehide", () => {
+  const kept = photos.save();
+  if (kept.length) try { sessionStorage.setItem(PHOTOS_KEPT, JSON.stringify(kept)); } catch { /* Too large for the session. */ }
+});
 // The composer's send button and the player's play button are record buttons (disc.mjs), as the playlist's play button is.
 // Two grooves round a full label, as the player's record button has, at the size of the field's other marks.
 const sendDisc = discButton($("send"), { size: 30, glyph: "send", label: 0.3 });
@@ -509,7 +525,7 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
   playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
   playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked",
-  local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
+  playlist_file_unreadable: "noticePlaylistFileUnreadable", playlist_file_empty: "noticePlaylistFileEmpty", local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -2447,7 +2463,7 @@ function resetProposals() {
   askedKey = null;
 }
 const proposalWhere = (now) => (!now || now.making || now.generated || state.onAir ? null
-  : now.local ? (state.playbackService === "apple_music" ? "moondog" : null)
+  : now.local ? (now.file || state.playbackService === "apple_music" ? "moondog" : null)
     : now.service === "netease" ? "netease" : now.service === "apple_music" ? null : "spotify");
 const proposalKey = (now, where) => JSON.stringify([proposalRevision, where, now.title, now.artists ?? []]).slice(0, 2000);
 function askProposals(now, next) {
@@ -3001,11 +3017,12 @@ window.addEventListener("drop", (event) => {
   dragDepth = 0;
   hideDrops();
   if (onlyImages(event.dataTransfer.files)) { void attachImages(event.dataTransfer.files); return; }
-  const { folders, file, songs } = droppedPaths(event.dataTransfer, (each) => window.moondogApp?.pathForFile?.(each) ?? null);
+  const { folders, playlists, file, songs } = droppedPaths(event.dataTransfer, (each) => window.moondogApp?.pathForFile?.(each) ?? null);
   for (const path of folders) send({ type: "music-folder-add", path });
+  for (const path of playlists) importPlaylistFile({ send, notice, t, path });
   if (file && !songs) send({ type: "import-file", path: file });
   if (folders.length || (file && !songs)) settings.show("library");
-  else if (songs) notice(t("noticeDropMusicFolder"));
+  else if (songs && !playlists.length) notice(t("noticeDropMusicFolder"));
 });
 
 // Keys: typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat
@@ -3224,8 +3241,8 @@ function receive({ data }) {
       }
     }
     // A message the full queue did not take had no bubble; its words go back as well.
-    else if (data.code === "message_busy" && data.text && onScreen(data) && !input.value.trim()) {
-      input.value = data.text;
+    else if (data.code === "message_busy" && data.text && onScreen(data)) {
+      input.value = [data.text, input.value].filter(Boolean).join("\n");
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
       saveDraft(data.profileSeed);
       renderComposer();
@@ -3303,6 +3320,7 @@ function receive({ data }) {
   if (data.type === "ready") {
     state.ready = true;
     saveDraft();
+    takeKeptPhotos(data);
     // A message typed while the core started can be sent now, and On Air can be asked for.
     renderComposer();
     renderInspector();

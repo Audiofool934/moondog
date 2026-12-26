@@ -3211,7 +3211,7 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
   application.exportLibraryFiles = async (request, { signal }) => {
     assert.ok(signal instanceof AbortSignal);
     calls.push(request);
-    return { directory: written, entries: 4, catalogLinked: 1, madeCopied: 1, missingAudio: 1, unlinkedSongs: 1 };
+    return { directory: written, entries: 4, catalogLinked: 1, audioCopied: 1, missingAudio: 1, unlinkedSongs: 1 };
   };
   await fixture.launch();
   await fixture.submit("/library export-files", "Use /library export-files");
@@ -3225,7 +3225,7 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
   await fixture.submit("Late room", "Ask about this music");
   await fixture.submit(`/library export-files "Fictional  O'Brien"`, "Exported Staples.");
   await fixture.outputIncludes(written);
-  await fixture.outputIncludes("Entries 4 · songs with links 1 · made tracks with audio 1");
+  await fixture.outputIncludes("Entries 4 · songs with links 1 · songs with audio 1");
   await fixture.outputIncludes("Missing audio 1 · songs without links 1");
   assert.deepEqual(calls, [{ playlistId: copy.id, directory: destination, savedName: "Saved" }]);
 

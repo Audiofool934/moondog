@@ -3,7 +3,7 @@
 // app to the app that a process belongs to.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants, openSync } from "node:fs";
+import { closeSync, constants, openSync, readdirSync, readlinkSync } from "node:fs";
 import { readFile, stat, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,10 +12,12 @@ import { fileURLToPath } from "node:url";
 
 import { RUN_VARIABLES, secureDirectory, SERVER_PROTOCOL } from "./protocol.mjs";
 
-const LAUNCHER = fileURLToPath(new URL("../../../scripts/moondog.mjs", import.meta.url));
+export const LAUNCHER = fileURLToPath(new URL("../../../scripts/moondog.mjs", import.meta.url));
 const MAX_LOG_BYTES = 1024 * 1024;
 // After this, a job that has not ended is started again, which does nothing to one that runs.
 const JOB_WAIT_MS = 3_000;
+// Set for a server that Electron started on Linux: what it has to close.
+const INHERITED = "MOONDOG_INHERITED_FILES";
 const ARGUMENTS = ["--disable-warning=ExperimentalWarning"];
 
 /** What a server inherits: the caller's environment without its model, its keys, or its terminal. */
@@ -23,6 +25,30 @@ export function serverEnvironment({ state, config }, environment = process.env) 
   const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => !RUN_VARIABLES.includes(name) && !["TERM", "COLUMNS", "LINES", "NODE_OPTIONS", "MOONDOG_CODE_CACHE"].includes(name)));
   // Node keeps the compiled form of the server's files here, so only its first start compiles them.
   return { ...kept, NODE_COMPILE_CACHE: path.join(state, "server-cache"), MOONDOG_STATE_HOME: state, MOONDOG_CONFIG_HOME: config };
+}
+
+/**
+ * On Linux a new process inherits what Electron has open: the window's sockets and its locked storage, which
+ * the app's next start then can't have. These are the ones to close, by number and by what they are. Pipes stay,
+ * because one of them keeps an AppImage's files there.
+ */
+function inheritedFiles() {
+  const own = path.dirname(process.execPath);
+  return readdirSync("/proc/self/fd").flatMap((name) => {
+    const fd = Number(name);
+    let target;
+    try { target = readlinkSync(`/proc/self/fd/${name}`); } catch { return []; }
+    const wanted = target.startsWith("socket:") || (path.isAbsolute(target) && target !== "/dev/null" && target !== own && !target.startsWith(`${own}${path.sep}`));
+    return fd > 2 && wanted ? [[fd, target]] : [];
+  });
+}
+/** The server's first step, before it opens anything of its own. */
+export function closeInheritedFiles(environment = process.env) {
+  const files = environment[INHERITED];
+  delete environment[INHERITED];
+  for (const [fd, target] of JSON.parse(files ?? "[]")) {
+    try { if (readlinkSync(`/proc/self/fd/${fd}`) === target) closeSync(fd); } catch { /* It was not passed on. */ }
+  }
 }
 
 /** The Mac app whose server this client can talk to. outdated: one is installed, but speaks another protocol. */
@@ -128,7 +154,8 @@ export async function startServer({ paths, environment = process.env, platform =
   try {
     const child = spawn(process.execPath, [...ARGUMENTS, LAUNCHER, "serve"], {
       cwd: paths.state, detached: true, stdio: ["ignore", log, log],
-      env: { ...serverEnvironment(paths, environment), ...(inApp ? { ELECTRON_RUN_AS_NODE: "1" } : {}) },
+      env: { ...serverEnvironment(paths, environment), ...(inApp ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+        ...(inApp && platform === "linux" ? { [INHERITED]: JSON.stringify(inheritedFiles()) } : {}) },
     });
     const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", () => resolve(1)); });
     child.unref();

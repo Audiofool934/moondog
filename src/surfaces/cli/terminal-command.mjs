@@ -12,7 +12,8 @@ export async function openTerminalRoom() {
   try {
     const updater = createApplicationUpdater();
     await updater.assertNotUpdating();
-    client = createRuntimeClient({ version: await updater.version() });
+    client = createRuntimeClient({ version: await updater.version(),
+      onRefused: () => process.stderr.write("Another Moondog is open without the server. Opening beside it.\n") });
     const { request, exitCode } = await runTerminalClient({ client, environment: clientEnvironment(),
       checkUpdates: (options) => updater.startupCheck(options),
       runUpdate: (args, options) => runUpdateCommand({ args, updater, deferInstall: true, ...options }) });

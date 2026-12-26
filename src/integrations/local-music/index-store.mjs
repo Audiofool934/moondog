@@ -61,6 +61,8 @@ const schema = `
   ) STRICT;
   CREATE INDEX IF NOT EXISTS local_tracks_by_folder ON local_tracks(folder_id);
   CREATE INDEX IF NOT EXISTS local_tracks_by_fingerprint ON local_tracks(fingerprint);
+  CREATE INDEX IF NOT EXISTS local_tracks_by_title ON local_tracks(title COLLATE NOCASE);
+  CREATE INDEX IF NOT EXISTS local_tracks_by_isrc ON local_tracks(isrc);
   CREATE TABLE IF NOT EXISTS local_analysis (
     track_id TEXT NOT NULL REFERENCES local_tracks(track_id) ON DELETE CASCADE,
     analyzer TEXT NOT NULL,

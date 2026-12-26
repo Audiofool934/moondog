@@ -10,14 +10,35 @@ export const IDLE_EXIT_MS = 60_000;
 // A client this far behind has stopped reading. It is let go, and opens its room again when it is back.
 export const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
 const HELLO_MS = 10_000;
+// This many stray errors in this time are no longer one room's mistake.
+const RUNAWAY_ERRORS = 50;
+const RUNAWAY_MS = 10_000;
+
+/**
+ * Keeps the server going when something in it fails and nobody waits for it, such as an answer that comes
+ * after its room has closed. Every room is in this process, so ending it would end them all. The log gets
+ * the error. If they keep coming, the process ends, and the clients open their rooms in the next one.
+ */
+export function containErrors({ output = process.stderr, exit = () => process.exit(1), target = process } = {}) {
+  let recent = [];
+  const contain = (error) => {
+    const now = Date.now();
+    output.write(`${new Date(now).toISOString()} A stray error in the Moondog server: ${error?.stack ?? String(error)}\n`);
+    recent = [...recent.filter((at) => now - at < RUNAWAY_MS), now];
+    if (recent.length >= RUNAWAY_ERRORS) exit();
+  };
+  target.on("uncaughtException", contain);
+  target.on("unhandledRejection", contain);
+}
 
 /**
  * openRoom(params, { send, client }) returns { receive(message), leave(), interrupt(), ended }: ended settles
  * once its last reply is saved. runCommand(params) returns a one-shot command's answer. busy(): whether
  * anything else would be lost if the process ended. paths: from serverPaths. settings: the names of the
  * settings the server started with, for its status. windows: whether this server can draw the desktop's room.
+ * outdated(): whether the files this server runs from are gone or replaced.
  */
-export function createRuntimeServer({ openRoom, runCommand, busy = () => false, running = () => 0, paths, version, settings = [], windows = false,
+export function createRuntimeServer({ openRoom, runCommand, busy = () => false, running = () => 0, paths, version, settings = [], windows = false, outdated = () => false,
   onClose = async () => {}, idleMs = IDLE_EXIT_MS, maxBacklog = MAX_BACKLOG_BYTES }) {
   const clients = new Set();
   const sockets = new Set();
@@ -28,8 +49,16 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
   let stopping = null;
   const occupied = () => rooms.size > 0 || working > 0 || busy();
 
+  // Without its files a server can't load what it has not needed yet, and macOS takes back its permission to
+  // read Music. Once nothing runs that this would cut off, it leaves the clients to the next one.
+  function makeWay() {
+    if (!outdated() || running() > 0 || working > 0 || busy()) return false;
+    void stop({ restart: 0 });
+    return true;
+  }
   function watchIdle() {
     clearTimeout(idleTimer);
+    if (!stopping && makeWay()) return;
     if (clients.size || stopping) return;
     // A room whose client left stays until its reply ends, and gets another turn of the clock.
     idleTimer = setTimeout(() => { if (occupied()) watchIdle(); else void stop(); }, idleMs);
@@ -73,6 +102,7 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
       throw coded("protocol_mismatch", `This Moondog server is version ${version}, and the client is version ${String(theirs)}.`, { protocol: SERVER_PROTOCOL, version });
     }
     if (state !== paths.state || config !== paths.config) throw coded("different_directories", "A Moondog server with another config directory is using this state directory.");
+    if (makeWay()) throw coded("server_stopping", "The Moondog server is stopping.");
     client.kind = kind === "desktop" ? "desktop" : "terminal";
     client.greeted = true;
     clearTimeout(client.helloTimer);

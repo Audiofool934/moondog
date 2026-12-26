@@ -30,6 +30,12 @@ A newer beta still takes precedence over an older stable release.
 
 Close other Moondog sessions before updating. An installation-wide lock prevents concurrent updaters and blocks new normal launches during replacement; process checks also detect sessions running older versions. An uncertain process check stops the update.
 
+An idle [background server](TERMINAL_GUIDE.md#local-memory) is stopped for you. One with an open terminal, app or running reply is not, so close those first.
+
+If you use both the npm version and the desktop app, update both.
+While a newer Moondog's server is running, 0.4.0-beta.12 and older wait five seconds and then stop with `database is locked`.
+Your data is not affected: the older version opens it again once the server has stopped.
+
 ## Data and interrupted updates
 
 Updates replace program files and dependencies only. Profile databases, corrections, sign-ins, imported history and saved conversations are not migrated, copied or erased. CLI verification uses empty temporary config/state directories. Cancellation during preparation leaves the installed program intact. Once replacement begins, the updater finishes or restores its own change before returning.

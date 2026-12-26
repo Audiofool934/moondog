@@ -529,9 +529,9 @@ ipcMain.handle("ask", async (_event, { message, detail, confirm, cancel, checkbo
     ...(checkbox ? { checkboxLabel: String(checkbox), checkboxChecked: checked === true } : {}) });
   return { confirmed: response === 0, checked: checkboxChecked === true };
 });
-ipcMain.handle("choose-file", async (_event, { title, filterName } = {}) => {
+ipcMain.handle("choose-file", async (_event, { title, filterName, playlists } = {}) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: String(title ?? ""), properties: ["openFile"],
-    filters: [{ name: String(filterName ?? "Listening history"), extensions: ["zip", "json", "xml", "csv"] }] });
+    filters: [{ name: String(filterName ?? "Listening history"), extensions: playlists === true ? ["m3u", "m3u8", "pls"] : ["zip", "json", "xml", "csv"] }] });
   return canceled ? null : filePaths[0] ?? null;
 });
 ipcMain.handle("choose-folder", async (_event, { title } = {}) => {

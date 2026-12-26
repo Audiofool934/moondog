@@ -1,6 +1,6 @@
 # Moondog runtime and server: phases 1 to 3
 
-**Build spec** · Phases 1 to 3 are implemented · Phase 3 is off until `MOONDOG_SERVER=on`
+**Build spec** · Phases 1 to 3 are implemented · `MOONDOG_SERVER=off` turns the server off for one release
 
 Links to line numbers point at [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839), the code this was written against.
 
@@ -159,6 +159,7 @@ This section describes the server as phase 3 left it.
 
 `scripts/moondog.mjs serve` starts the runtime and listens.
 Clients start it on demand, detached from themselves, with its output going to `server.log` in the state directory.
+On Linux it first closes the window's sockets and storage, which Electron passes on to what it starts. Otherwise the app could not open again beside its own server.
 
 One server serves one pair of state and config directories.
 It exits 60 seconds after the last client leaves, once no room is left. A room whose client left stays until its reply ends.
@@ -212,6 +213,10 @@ The framing, `hello`, `server.status`, and `server.stop` stay the same in every 
 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
+- **Files replaced under a running server:** it leaves its clients to the next server as soon as no reply, command, music, taste build, or music setup would be cut off. It looks when a client arrives or leaves.
+
+A room that drains takes no new messages.
+The desktop puts such a message back in the composer, with its pictures and its place in the Library, and they are still there in the next server.
 
 ### Environment
 
@@ -257,14 +262,25 @@ It ran from an unsigned packaged app, with temporary state and a made-up model.
 | Does a newer client replace the server? | Yes, after its reply ended. The older client was then told to update. |
 
 So the desktop has to stop the server before it installs an update.
-An app replaced by hand leaves a server that says Music is not allowed until it restarts, although the permission is on.
+An app replaced by hand used to leave a server that said Music was not allowed, although the permission was on. Such a server now hands over to a new one.
 After the server ends, its stopped `launchd` job stays until the next logout, and its job file stays in the state directory.
 
-Not tested: Music while it is paused or playing, a Mac that never gave permission, logging out, and a signed build of the server.
+The two clients on the server were checked the same day, with the same kind of app:
+
+| Question | Result |
+| --- | --- |
+| Do both clients share a reply? | Yes. It grew in both, at most one word apart, and each could stop the other's. |
+| Does quitting leave the reply running? | Yes. The app was gone in about a second and the reply was saved whole. |
+| Do they come back after the server is killed? | Yes, three times out of three, in 1.4 to 4.9 seconds, with the text once and nothing asked again. |
+| Do previews and local files play? | Yes, a preview in the app, and a local song in the app and in the terminal. |
+| Does an app replaced by hand mid-reply hand over? | Yes. The reply arrived whole, and both clients went on in a new server. Music could be read before and after, so the run could not show the hand-over curing a refusal. |
+| Does the server read a protected folder, such as Downloads? | macOS asks in Moondog's name. The app kept answering while the question waited. |
+
+Not tested: Music while it is paused or playing, a Mac that never gave permission, logging out, a real update install, and a signed build of the server.
 
 ### Who starts the server on a Mac
 
-Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac. Passing Music app reads from a client is not built, because no client uses the server yet.
+Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac. Passing Music app reads from a client is not built.
 
 | Installed | What starts the server | Who reads the Music app |
 | --- | --- | --- |
@@ -284,9 +300,9 @@ It fits the rest of this spec with these rules:
 
 ## Phase 3: the real profile
 
-**Implemented** for macOS and Linux, and off by default.
-`MOONDOG_SERVER=on` turns it on, for a terminal and for the desktop separately.
-It becomes the default after it has been tried on a Mac.
+**Implemented** for macOS and Linux, and on by default.
+For one release, `MOONDOG_SERVER=off` keeps a terminal or the desktop on its own, as before.
+Windows does not use the server yet.
 
 ### The rooms move, not the calls
 
@@ -298,6 +314,9 @@ Instead the rooms themselves run in the server, unchanged, and the clients only 
 
 So there is one version of each feature, new ones work in both modes, and the fallback is the same room in the client's own process.
 A terminal also opens faster, because it loads almost nothing itself.
+
+An error that nothing in the server waits for, such as an answer that comes after its room closed, goes to the log and ends nobody's room.
+Fifty of them in ten seconds end the server, and the clients open their rooms in the next one.
 
 Each room keeps its own conversations, agents, player, and view of the memory store.
 A [directory of running replies](../src/runtime/reply-directory.mjs) lets a room follow a reply another one asked for, word by word, and stop it.
@@ -318,9 +337,12 @@ So no lock file, process ID check, or schema change is needed to keep old and ne
 It works the same on macOS.
 
 When an older Moondog is open, a new client runs without the server beside it, as before.
+With `MOONDOG_SERVER=off`, a client first stops a server that nobody uses. One in use stays, and the client says so and ends.
 A client also runs that way when no server starts, so a fault in the server never leaves the listener without Moondog.
 This cannot open the memory twice, because the lock still refuses whichever comes second.
 Under `launchd`, the client reads from `launchctl print` whether the server found the memory in use.
+A server writes its process ID to `server.pid` as soon as it has the memory.
+One that is refused looks there, so its exit code says whether to wait for another server (76) or to open beside an older Moondog (75).
 When the server is running, an older client is refused. Its message cannot be improved, so the release notes have to explain it.
 
 A beta.12 profile was moved to the server and back: every row was unchanged, new ones were added, and beta.12 opened it afterwards.
@@ -364,6 +386,7 @@ The desktop's are reached over the client's connection, by the same [player brid
 - **Quit** lets go of the room. A running reply goes on, and the terminal says so. Another window or terminal can stop it.
 - **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop, and so does `data reset`. One with a client or a reply is left alone, and the update is refused as before.
 - **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. A reply this cuts off is saved with a note that it did not finish. Open terminals wait up to 45 seconds for the new one.
+- **Files replaced any other way**, such as an app dragged over the old one. The server sees that its own launcher is another file. Once no reply runs and a client comes or goes, it hands its clients to the next server.
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
 - **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops.
 
@@ -377,9 +400,9 @@ The desktop's are reached over the client's connection, by the same [player brid
 
 Still to do:
 
-- Try the desktop, an update, and playback on a Mac, with and without the npm version.
+- Try a real update install and a signed build on a Mac. On Linux, an AppImage was updated from a local feed while a terminal's reply ran: the terminal came back to its conversation in the new version's server, with the text saved and marked unfinished.
 - Pass Music app reads from a terminal to a server that npm started. Until then such a server asks macOS for its own permission.
-- Turn it on by default. One release later, remove the fallback, cross-process polling, and `conversation_writers`.
+- One release after it became the default, remove the fallback, cross-process polling, and `conversation_writers`.
 
 ## Owner decisions
 

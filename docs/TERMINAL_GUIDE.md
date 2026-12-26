@@ -228,6 +228,11 @@ Connect Spotify to open a Spotify link. The other services read public links wit
 On a Mac with a compatible Moondog desktop app, the terminal can read past the first page of a public Apple Music playlist.
 The desktop uses the same reader. If the Mac helper is unavailable or a later page fails, the preview shows the songs it could verify.
 
+`/library import ~/Music/Night.m3u8` reads a playlist file (M3U, M3U8 or PLS) into your library.
+Songs from your music folders play from your own files, even if the files have moved since the playlist was written.
+The others keep their names, so your music service can play them.
+In the desktop app, drop the file on the window or choose **Import a playlist file…** in the Library's new menu.
+
 Use `/library refresh` to choose a linked copy, or `/library refresh Night drive` to find it by name.
 If you already opened a linked playlist in this conversation, `/library refresh` previews that copy directly.
 The preview shows how much of the source Moondog could read, how many songs it would add or remove, and whether their order would change.
@@ -241,8 +246,8 @@ Use an existing destination folder. Spaces in its name are fine.
 If a playlist or Saved is open in this conversation, Moondog exports it directly.
 Otherwise, choose a playlist by name and folder, or press Esc to cancel.
 Moondog shows the new folder's path and counts the entries with and without song links or audio.
-The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made.
-Repeated entries for the same made track share one WAV file.
+The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made and of your own music files.
+Repeated entries for the same track share one file.
 
 `/library export Night drive` sends a playlist to Spotify as a playlist there.
 Spotify decides who can see it: the copy can show as a public playlist, and Spotify's Web API gives Moondog no way to make it private, so change that in Spotify if you want to.
@@ -294,6 +299,9 @@ In the desktop app, Settings under Import does the same.
 macOS asks before Moondog reads Downloads, Documents, the Desktop or another drive. A folder it refuses keeps its songs in the library, and System Settings › Privacy & Security › Files & Folders is where to allow it later.
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
+The titles, artists and albums of your files can go to the model you chose, as the rest of your library can: when you talk about your music, and in the desktop app when Up next picks from up to 60 of their titles and artists.
+The files themselves, and where they are, are not sent.
+
 `/library sound on` lets Moondog find these songs by how they sound.
 It downloads a model once, about 125 MB: LAION's CLAP2-XXS (Apache 2.0) and the ONNX Runtime that runs it.
 Then it listens to three ten-second parts of each song in the background, on this computer. The audio is not uploaded, and new songs are heard as they arrive.
@@ -304,7 +312,7 @@ A Mac reads the common formats itself; elsewhere anything but WAV needs FFmpeg.
 
 What Moondog plays of your files counts in your listening history once you have one, as plays from Spotify and the Music app do.
 
-A playlist that is all files plays on any service. With Apple Music chosen, files and Apple Music songs play in one queue.
+A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
 When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
 MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
@@ -1676,6 +1684,12 @@ The new conversation starts with a copy of every message so far, and the origina
 In the app, Branch under a reply does the same from that reply.
 If a client quits unexpectedly during an answer, reopening the chat keeps the saved portion of that answer.
 You can branch from it or send a follow-up.
+
+On macOS and Linux, the terminal and the desktop app share one background server on your computer.
+It starts when you open either one, and stops a minute after the last one closes and its replies end.
+You can quit while a reply is being written: it goes on, and the other window can show it or stop it.
+`moondog serve --stop` stops the server once its replies end; add `--now` to interrupt a reply that is still running.
+Set `MOONDOG_SERVER=off` to keep a terminal or the app on its own, as before. This setting stays for one release.
 
 If a conversation has only queued messages left, it still appears in `/resume`.
 An unnamed conversation uses its first queued message as its title.

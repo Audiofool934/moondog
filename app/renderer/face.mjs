@@ -101,7 +101,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
 
   async function newMenu(event) {
     const parent = filing ? folderId : null;
-    const chosen = await actions.newMenu(event, { folders: actions.depthOf(parent) < 4 });
+    const chosen = await actions.newMenu(event, { folders: actions.depthOf(parent) < 4, parentId: parent });
     if (chosen) startNew(chosen, parent);
   }
   function switchTo(toPlaylists) {

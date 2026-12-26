@@ -52,6 +52,8 @@ export function createPhotoDrafts({ limit = 4, changed = () => {}, watch = () =>
       update(draft);
       return draft === current && !draft.discarded;
     },
+    // Unsent photos as plain data, for the same window to take back after it loads its page again.
+    save() { return [...drafts].filter(([, draft]) => draft.images.length).map(([session, { images }]) => ({ session, images })); },
     remove(index) { current.images.splice(index, 1); update(current); },
     clear() {
       current.discarded = true;

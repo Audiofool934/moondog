@@ -498,6 +498,10 @@ export async function createListenerServices({ room = false, server = false, hos
       } };
   }
 
+  /** Whether a client plays music, builds the taste profile or sets up music making: what ending the server would cut off. */
+  const busy = () => [...clients].some(({ playing: { previewPlayer: player } }) => player?.nowPlaying?.())
+    || [...conversations].some(({ application: { buildingProfile } }) => buildingProfile) || generationSetup?.status().job?.running === true;
+
   async function close() {
     unwatchPlayback();
     // A download or uv run this process owns would keep it alive after the room closes; it stops and
@@ -516,5 +520,5 @@ export async function createListenerServices({ room = false, server = false, hos
   }
 
   return { application, webResearch, previewPlayer, localGenerator: playing.localGenerator, generationSetup, modelSettings, toolTrace, memoryStore,
-    environment: process.env, createAgent, openConversation, openClient, replaceDomainServices, setSpotifyConnection, startRoom, close };
+    environment: process.env, createAgent, openConversation, openClient, replaceDomainServices, setSpotifyConnection, startRoom, busy, close };
 }

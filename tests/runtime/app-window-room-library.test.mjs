@@ -275,9 +275,10 @@ test("dropped folders all join the library, and what is held over the window say
   const folder = (name) => [{ name, type: "" }, { type: "", webkitGetAsEntry: () => ({ isDirectory: true }) }];
   const plain = (name, type) => [{ name, type }, { type, webkitGetAsEntry: () => ({ isDirectory: false }) }];
   const drop = (...rows) => droppedPaths({ files: rows.map(([file]) => file), items: rows.map(([, item]) => item) }, (file) => `/${file.name}`);
-  assert.deepEqual(drop(folder("A"), folder("B")), { folders: ["/A", "/B"], file: null, songs: false });
-  assert.deepEqual(drop(plain("history.json", "application/json"), folder("A")), { folders: ["/A"], file: "/history.json", songs: false });
-  assert.deepEqual(drop(plain("song.flac", "audio/flac")), { folders: [], file: "/song.flac", songs: true });
+  assert.deepEqual(drop(folder("A"), folder("B")), { folders: ["/A", "/B"], playlists: [], file: null, songs: false });
+  assert.deepEqual(drop(plain("history.json", "application/json"), folder("A")), { folders: ["/A"], playlists: [], file: "/history.json", songs: false });
+  assert.deepEqual(drop(plain("song.flac", "audio/flac")), { folders: [], playlists: [], file: "/song.flac", songs: true });
+  assert.deepEqual(drop(plain("Night.M3U8", "audio/x-mpegurl"), plain("Mix.pls", "")), { folders: [], playlists: ["/Night.M3U8", "/Mix.pls"], file: null, songs: false });
   assert.equal(dropHint([{ type: "" }, { type: "" }]), "dropToAddMusic");
   assert.equal(dropHint([{ type: "application/zip" }]), "dropToImport");
   assert.equal(dropHint([{ type: "image/png" }]), "dropToAttach");
@@ -681,7 +682,7 @@ test("only a native folder choice exports files and returns the actual directory
   assert.equal(result.type, "library-export-files-result");
   assert.equal(result.error, undefined);
   assert.equal(path.dirname(result.directory), directory);
-  assert.deepEqual([result.entries, result.catalogLinked, result.madeCopied, result.missingAudio, result.unlinkedSongs], [1, 0, 0, 0, 1]);
+  assert.deepEqual([result.entries, result.catalogLinked, result.audioCopied, result.missingAudio, result.unlinkedSongs], [1, 0, 0, 0, 1]);
   const files = await readdir(result.directory);
   assert.ok(files.some(file => file.endsWith(".m3u8")));
   assert.match(await readFile(path.join(result.directory, files.find(file => file.endsWith(".json"))), "utf8"), /Loose song/u);

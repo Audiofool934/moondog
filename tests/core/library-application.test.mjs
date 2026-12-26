@@ -810,7 +810,7 @@ test("exporting Saved can read a retained recording even when the host has no pl
   t.after(() => application.close());
   libraryStore.addEntries("saved", [{ kind: "made", id: MADE, title: "Tide glass" }]);
   const result = await application.exportLibraryFiles({ playlistId: "saved", directory: folder, savedName: "Favoris" });
-  assert.deepEqual([result.entries, result.madeCopied, result.missingAudio], [1, 1, 0]);
+  assert.deepEqual([result.entries, result.audioCopied, result.missingAudio], [1, 1, 0]);
   const playlist = JSON.parse(await readFile(path.join(result.directory, "playlist.json"), "utf8"));
   assert.deepEqual([playlist.name, playlist.entries[0].title], ["Favoris", "Tide glass"]);
   assert.deepEqual(await readFile(path.join(result.directory, playlist.entries[0].audio)), wav);
@@ -1145,4 +1145,37 @@ test("a service chosen while a Library playlist is looked up stops that play, bu
   const left = await start();
   assert.deepEqual([left.result.state, left.result.reason, left.played], ["cancelled", "service_changed", 0]);
   assert.deepEqual([(await start({ playbackService: "netease" }, { withAppleMusic: true })).played, (await start({}, { made: true })).played], [1, 1]);
+});
+
+test("a song kept from a service plays from the listener's own file when the service can't play it whole", async (t) => {
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const find = ({ title }) => (title === "Two" ? { title, artist_credit: "Group", refs: { local_id: id } } : null);
+  const stage = async (options) => {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const player = { ...ownPlayer(), ...options.player };
+    const app = new MoondogApplication({ libraryStore, musicPreviewPlayer: player, musicCatalog: catalog, ...options.app,
+      localMusic: { find, has: () => true, track: async () => ({ id, duration_ms: 5000, file: "/fictional/two.flac" }) } });
+    t.after(() => app.close());
+    app.avoidAllows = () => true;
+    const list = libraryStore.savePlaylist({ name: "Kept", entries: ["One", "Two"].map((title) => ({ title, artist: "Group" })) });
+    return { app, player, id: list.id, entries: libraryStore.playlist(list.id).entries };
+  };
+  const files = ({ player }) => player.played.at(-1).map((track) => track.file ?? null);
+  const previews = await stage({ app: { playbackService: "apple_music" }, player: { wholeSongs: () => false } });
+  await previews.app.playLibrary({ playlistId: previews.id });
+  assert.deepEqual(files(previews), [null, "/fictional/two.flac"]);
+  const whole = await stage({ app: { playbackService: "apple_music" }, player: { wholeSongs: () => true } });
+  await whole.app.playLibrary({ playlistId: whole.id });
+  assert.deepEqual(files(whole), [null, null], "Apple Music plays its own songs when it can");
+  const apart = await stage({ app: { playbackService: "spotify" } });
+  const played = await apart.app.playLibrary({ playlistId: apart.id, entryId: apart.entries[1].id });
+  assert.deepEqual([played.state, played.player, files(apart)], ["playing", "moondog", ["/fictional/two.flac"]]);
+
+  const mixed = await apart.app.playLibrary({ playlistId: apart.id });
+  assert.deepEqual([mixed.state, mixed.playing, mixed.needs_service, files(apart)], ["playing", 1, 1, ["/fictional/two.flac"]], "with no service the files play and the rest wait");
+  assert.doesNotMatch(JSON.stringify(mixed), /fictional|\.flac/u, "a receipt, which the model reads, has no path");
+  await assert.rejects(apart.app.playLibrary({ playlistId: apart.id, entryId: apart.entries[0].id }), { code: "spotify_not_ready" });
+  const saved = await apart.app.saveToLibrary({ songs: [{ title: "Two", artist: "Group" }, { title: "One", artist: "Group" }], playlistName: "Named" });
+  const named = await apart.app.libraryPlaylist(saved.playlist.id);
+  assert.deepEqual(named.entries.map((entry) => entry.on_device === true), [true, false], "a song named for a playlist is the listener's file of it");
 });

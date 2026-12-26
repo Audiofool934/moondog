@@ -744,7 +744,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     sendStatus();
   }
 
-  // A message the window gets back for its composer, because it can't wait or be sent here.
+  // A message the window gets back for its composer, because it can't wait or be sent here, or the room is closing.
   const giveBack = (session, { commandId, text, images, extras: { profileSeed, libraryRef } }) => send({ type: "notice", code: "message_busy", text, session,
     ...(images.length ? { key: commandId } : {}), ...(profileSeed ? { key: commandId, profileSeed } : {}), ...(libraryRef ? { key: commandId, libraryRef } : {}) });
   // A message about a Library location goes only while that location exists. origin is the draft it came from.
@@ -778,7 +778,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (runtime.mustWait(slot) && originGone(slot, input)) return;
       sent = runtime.submit({ sessionId: session, ...input });
     } catch (error) {
-      if (error?.code !== "queue_full") throw error;
+      if (error?.code !== "queue_full" && error?.code !== "session_not_open") throw error;
       return giveBack(session, input);
     }
     if (sent.state === "queued") {
@@ -1181,7 +1181,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   async function edit(entryId, text, libraryRef) {
     const slot = current;
     if (!entryId || !text.trim()) return;
-    if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
+    // A closing room sends nothing more, so the message must not leave the conversation either.
+    if (closed || slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
       send({ type: "notice", code: "rewind_busy" });
       return sendSession(slot);
     }
@@ -1482,6 +1483,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "sound-cancel": async () => { await soundAnalysis?.cancel(); },
     "sound-off": async () => {
       try { await soundAnalysis?.turnOff(); } catch (error) { send({ type: "notice", code: "sound-analysis", error: String(error?.code ?? ""), message: errorText(error) }); }
+    },
+    "playlist-file-import": async (data) => {
+      const imported = await base.importPlaylistFile({ file: String(data.path ?? ""), ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
+      if (!closed) send({ type: "library-imported", ...imported });
     },
     "library-entries-remove": (data) => library.removeEntries(String(data.playlistId ?? ""), idsOf(data)),
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),

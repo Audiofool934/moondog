@@ -138,6 +138,7 @@ export function playlistImportQuestion(preview, t) {
 export function playlistImportReceipt(data, t) {
   const receipt = data.taste === "added" ? t("importedWithTaste", { name: data.playlist?.name ?? "" }) : data.taste === "failed" ? t("importedTasteFailed")
     : t("importedPlaylist", { name: data.playlist?.name ?? "" });
+  if (data.left_out) return `${receipt} ${t("importLeftOut", { count: data.left_out })}`;
   return data.partial ? `${receipt} ${playlistImportCount(data, t)}` : receipt;
 }
 
@@ -162,6 +163,7 @@ export function playlistPlaybackNotice(data, t) {
     if (data.not_started) parts.push(t("localPlayUnattempted", { count: data.not_started }));
   }
   if ((data.player === "moondog" || data.withAppleMusic || data.unreached) && data.not_found) parts.push(t("mixUnavailable", { count: data.not_found }));
+  if (data.needs_service) parts.push(t("needService", { count: data.needs_service }));
   if (data.unreached) parts.push(t("mixUnreached", { count: data.unreached }));
   if (data.withAppleMusic && data.remaining_count) parts.push(t("mixRemaining", { count: data.remaining_count }));
   if (parts.length) return parts.join(" · ");
@@ -197,6 +199,14 @@ export const collectionName = (playlist, t) => (playlist.saved ? t("saved") : pl
 export async function chooseMusicFolder({ native = globalThis.window?.moondogApp, send, title }) {
   const path = await native?.chooseFolder?.({ title });
   if (path) send({ type: "music-folder-add", path });
+}
+
+/** A playlist file: the one at path, or one the listener chooses. */
+export async function importPlaylistFile({ native = globalThis.window?.moondogApp, send, notice, t, path, folderId = null }) {
+  const file = path ?? await native?.chooseFile?.({ title: t("importPlaylistFile"), filterName: t("playlistFiles"), playlists: true });
+  if (!file) return;
+  notice?.(t("readingPlaylist"));
+  send({ type: "playlist-file-import", path: file, folderId });
 }
 
 /**
@@ -307,12 +317,13 @@ export function libraryActions({ state, send, t, menu, open = () => {}, onExport
     return chosen;
   }
   /** The menu for making something new; answers "playlist", "folder" or "import". */
-  const newMenu = (event, { folders = true } = {}) => menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder"), enabled: folders },
+  const newMenu = (event, { folders = true, parentId = null } = {}) => menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder"), enabled: folders },
     { type: "separator" }, { id: "import", label: t()("importPlaylist") },
-    ...(native?.chooseFolder ? [{ id: "music-folder", label: `${t()("addMusicFolder")}…` }] : [])], event).then((chosen) => {
-    // A folder of music needs no name typed, so it is done here for every place that offers the menu.
-    if (chosen !== "music-folder") return chosen;
-    void chooseMusicFolder({ native, send, title: t()("addMusicFolder") });
+    ...(native?.chooseFolder ? [{ id: "import-file", label: `${t()("importPlaylistFile")}…` }, { id: "music-folder", label: `${t()("addMusicFolder")}…` }] : [])], event).then((chosen) => {
+    // A file and a folder need no name typed, so they are done here for every place that offers the menu.
+    if (chosen === "import-file") void importPlaylistFile({ native, send, t: t(), folderId: parentId });
+    else if (chosen === "music-folder") void chooseMusicFolder({ native, send, title: t()("addMusicFolder") });
+    else return chosen;
     return null;
   });
   // A row can append only to the player the listener sees. Music.app exposes no editable queue.

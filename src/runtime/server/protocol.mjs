@@ -24,18 +24,19 @@ export const RUN_VARIABLES = Object.freeze(["MOONDOG_PROVIDER", "MOONDOG_MODEL",
   "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_WORKSPACE_ID",
   "BRAVE_SEARCH_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "ZAI_API_KEY"]);
 
-// The exit code of a server that found the state directory in use.
+// How a server that found the memory in use ends: another server has it, and will answer, or a Moondog without one.
 export const MEMORY_IN_USE_EXIT = 75;
+export const SERVER_OWNS_EXIT = 76;
 
 export const coded = (code, message, details) => Object.assign(new Error(message), { code }, details);
 
 /**
- * Whether this client uses the server. MOONDOG_SERVER=off keeps the application in the client, as before the
- * server, for one release.
+ * Whether this client uses the server. For one release, MOONDOG_SERVER=off keeps the application in the
+ * client, as before.
  */
 export function usesServer(environment = process.env, platform = process.platform) {
   const choice = environment.MOONDOG_SERVER?.trim().toLowerCase();
-  return platform !== "win32" && ["1", "on"].includes(choice);
+  return platform !== "win32" && !["0", "off"].includes(choice);
 }
 
 // No server can be had: another Moondog keeps the memory open, or none starts. The client then runs on its own.
@@ -58,7 +59,7 @@ export function serverPaths(environment = process.env) {
     socketDirectory = path.join("/tmp", `moondog-${os.userInfo().uid}`);
     socket = path.join(socketDirectory, `${createHash("sha256").update(`${state}\0${config}`).digest("hex").slice(0, 24)}.sock`);
   }
-  return { state, config, socketDirectory, socket, log: path.join(state, "server.log") };
+  return { state, config, socketDirectory, socket, log: path.join(state, "server.log"), owner: path.join(state, "server.pid") };
 }
 
 /** Refuses a socket directory that someone else owns or can open. */
