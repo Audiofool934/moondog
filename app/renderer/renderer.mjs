@@ -2788,7 +2788,7 @@ function receive({ data }) {
     else { state.shelf.playlist = localName(data.playlist, t); shelf.render(); renderPlaceholder(); }
   }
   if (data.type === "music-folder-waiting") notice(t(isMac ? "musicFolderAsking" : "musicFolderWaiting", { name: data.name }));
-  if (data.type === "music-folders") { state.musicScan = data.scanning ?? null; face.scanned(); }
+  if (data.type === "music-folders") { state.musicScan = data.scanning ?? (data.waiting ? { read: 0, total: 0 } : null); face.scanned(); }
   // Until the core says how far it is, the folder just taken counts as being read.
   if (data.type === "music-folder-added") { state.musicScan ??= { read: 0, total: 0 }; face.scanned(); }
   if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
