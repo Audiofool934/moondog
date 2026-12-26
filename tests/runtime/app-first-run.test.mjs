@@ -58,6 +58,20 @@ test("one step left asks it alone, and the terminal can end the first run while 
   assert.deepEqual(sent, []);
 });
 
+test("a folder of the listener's own music stands in for a service, and the window ends the first run then", () => {
+  const { settings, sent, core, firstRun } = room({ needed: true, service: null, model: false });
+  firstRun.update();
+  settings.asked.answer("playback", { own: true });
+  assert.equal(settings.asked.step, "model");
+  assert.deepEqual(sent, []);
+  // The core saved no service, so it can't tell that this is over.
+  core.modelReady = true;
+  firstRun.update();
+  firstRun.update();
+  assert.equal(settings.asked, null);
+  assert.deepEqual(sent, [{ type: "first-run-done", skipped: false }]);
+});
+
 test("skipping ends the first run for both surfaces, and it never asks again here", () => {
   const { settings, sent, firstRun } = room({ needed: true, service: null, model: false });
   firstRun.update();

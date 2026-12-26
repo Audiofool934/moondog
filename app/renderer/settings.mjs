@@ -1315,6 +1315,12 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         key: "service:apple_music", lead: icon("apple-music", "icon fill mark"), onChoose: pick("apple_music") }),
       ...(state.netease === "ready" ? [choice({ label: say("netease"), detail: say("neteaseNote"),
         key: "service:netease", lead: icon("netease", "icon fill mark"), onChoose: pick("netease") })] : []),
+      // A listener whose music is all in files needs no service: a folder answers the question too.
+      ...(window.moondogApp?.chooseFolder ? [choice({ label: say("addMusicFolder"), detail: say("addMusicFolderNote"),
+        key: "service:own", lead: icon("folder", "icon mark"), onChoose: () => {
+          const { answer } = asking;
+          void chooseMusicFolder({ send, title: say("addMusicFolder") }).then((chosen) => { if (chosen) answer("playback", { own: true }); });
+        } })] : []),
     ]);
     return [question("firstRunService"), sectionError(), services, steps()].filter(Boolean);
   }
