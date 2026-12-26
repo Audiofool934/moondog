@@ -141,10 +141,46 @@ test("the host finds the listener's own files by sound, and plays them by the sa
   ]);
   await runtime.prompt("从我的本地音乐里放点安静的钢琴");
   assert.deepEqual(asked, ["slow solo piano", second]);
-  assert.deepEqual(found, { songs: [{ id: "s1", title: "Last Tram", artist: "Mara Vale", on_device: true, album: "Glass Highway" }], heard: 2, total: 3, listening: true });
+  assert.deepEqual(found, { songs: [{ id: "s1", title: "Last Tram", artist: "Mara Vale", on_device: true, album: "Glass Highway" }], heard: 2, total: 3, listening: true, small_library: true });
   assert.deepEqual(like.songs.map((song) => [song.id, song.title]), [["s2", "Midnight Lines"]]);
   const idOf = (title) => libraryStore.playlist("library:local").entries.find((entry) => entry.title === title).id;
   assert.deepEqual(played[0].songIds, [idOf("Last Tram"), idOf("Midnight Lines")]);
+});
+
+test("sound search reaches an open conversation as soon as it is turned on, and leaves it when turned off", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  libraryStore.saveSourceLibrary("local", [{ title: "Last Tram", artist_credit: "Mara Vale", refs: { local_id: "12345678-1234-4234-8234-123456789abc" } }], { name: "Local music" });
+  let on = false;
+  const asked = [];
+  const soundAnalysis = { ready: () => on, status: () => ({ songs: { heard: 1, total: 1 }, listening: false }), describe: async (text) => { asked.push(text); return []; } };
+  const app = new MoondogApplication({ libraryStore, localMusic: { has: () => true, libraryId: "library:local" }, soundAnalysis });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const offered = () => runtime.agent.state.tools.some((tool) => tool.name === "moondog_collection_sound");
+  const search = () => fauxAssistantMessage([fauxToolCall("moondog_collection_sound", { description: "slow solo piano" })]);
+  const done = () => fauxAssistantMessage([fauxText("Done.")]);
+
+  faux.setResponses([done]);
+  await runtime.prompt("Hello.");
+  assert.equal(offered(), false);
+
+  on = true;
+  faux.setResponses([search, done]);
+  await runtime.prompt("Something calm from my files.");
+  assert.equal(offered(), true);
+  assert.deepEqual(asked, ["slow solo piano"]);
+
+  // Turned off while a reply runs: the call is refused, and the next one is not offered it.
+  let refused;
+  faux.setResponses([() => { on = false; return search(); }, (context) => { refused = context.messages.findLast((message) => message.role === "toolResult"); return done(); }]);
+  await runtime.prompt("And another.");
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /no longer available/u);
+  assert.equal(asked.length, 1);
+  assert.equal(offered(), false);
 });
 
 test("visible record picks can deliver their introduction with the selection, using ids local to that turn", async t => {

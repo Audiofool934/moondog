@@ -339,10 +339,11 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
     return nearest(block.subarray(at * model.dimensions, (at + 1) * model.dimensions), { limit,
       skip: (song) => (song.fingerprint === own.fingerprint && song.start_ms === own.start_ms) || (plain(song.title) === plain(own.title) && plain(song.artist) === plain(own.artist)) });
   }
-  /** The songs that fit a description in English, best first. */
+  /** The songs that fit a description, best first. A model that knows only English refuses other scripts instead of giving a poor order. */
   async function describe(text, { limit = 30 } = {}) {
     const words = String(text ?? "").replace(/\s+/gu, " ").trim().slice(0, 500);
     if (!words) throw Object.assign(new Error("Describe the sound to look for."), { code: "sound_words_missing" });
+    if (model.englishOnly && /[^\p{Script=Latin}\P{L}]/u.test(words)) throw Object.assign(new Error("The sound model understands only English. Write the description in English and look again."), { code: "sound_words_not_english" });
     if (!ready()) throw Object.assign(new Error("Finding songs by sound is not turned on."), { code: "sound_not_ready" });
     if (!vectors().songs.length) return [];
     return nearest(await model_().words(words), { limit });

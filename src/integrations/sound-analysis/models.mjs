@@ -28,6 +28,8 @@ export const SOUND_MODELS = Object.freeze({
     name: "CLAP2-XXS",
     maker: "LAION",
     license: Object.freeze({ name: "Apache 2.0", url: "https://huggingface.co/laion/clap2-xxs-audioxl-s1B" }),
+    // Its words were learned from English captions.
+    englishOnly: true,
     dimensions: 224,
     sampleRate: 32_000,
     excerptSeconds: 10,

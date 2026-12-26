@@ -180,6 +180,23 @@ test("the library opens what sounds like a song as a collection, and the host's 
   const low = library.playlist(LOCAL_LIBRARY_ID).entries.find((entry) => entry.title === "Low");
   assert.equal((await app.findSongsBySound({ likeEntryId: low.id })).songs[0].title, "Lower");
   await assert.rejects(app.findSongsBySound({}), { code: "library_invalid" });
+
+  // Every song of a small library comes back, so the answer says that it is only an order.
+  assert.equal(found.small_library, undefined);
+  assert.equal((await app.findSongsBySound({ description: "1700" })).small_library, true);
+  assert.equal((await app.findSongsBySound({ likeEntryId: low.id })).small_library, undefined);
+});
+
+test("a model that knows only English refuses a description in another script, and one that knows more takes it", async (context) => {
+  const { sound, open } = await room(context, songs);
+  await sound.turnOn();
+  await sound.wait();
+  for (const words of ["安静的钢琴", "slow 钢琴", "тихое пианино"]) await assert.rejects(sound.describe(words), { code: "sound_words_not_english" });
+  assert.equal((await sound.describe("1700")).length, 4);
+  const { englishOnly: _, ...more } = smallModel;
+  const other = await open({ model: more, createEngine: () => ({ words: async () => vectorAt(1700), close: async () => {} }) });
+  context.after(() => other.close());
+  assert.equal((await other.describe("安静的钢琴")).length, 4);
 });
 
 test("excerpts are taken inside the song, and a short song is heard once and repeated", () => {

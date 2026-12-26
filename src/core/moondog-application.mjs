@@ -959,7 +959,9 @@ export class MoondogApplication {
       if (!found) throw Object.assign(new Error("Moondog hasn't listened to that song yet."), { code: "sound_song_not_heard" });
     } else found = await this.soundAnalysis.describe(description, { limit });
     const { songs, listening } = this.soundAnalysis.status();
-    return { songs: await this.#markOnDevice(this.#soundEntries(found)), heard: songs.heard, total: songs.total, listening };
+    // With at least half of the songs in the answer, a description has sorted them more than it has found any.
+    const small = Boolean(description) && songs.heard > 0 && found.length * 2 >= songs.heard;
+    return { songs: await this.#markOnDevice(this.#soundEntries(found)), heard: songs.heard, total: songs.total, listening, ...(small ? { small_library: true } : {}) };
   }
 
   // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the

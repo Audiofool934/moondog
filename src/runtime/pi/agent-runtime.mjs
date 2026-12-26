@@ -6955,7 +6955,7 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Find songs among the listener's own music files by how they sound, closest first. Give description, a short phrase in English whatever language the listener writes in, naming what is heard: instruments, mood, tempo, genre or voice, such as 'slow solo piano, melancholic'. Or give like_song_id, the id of an on_device song from this turn's moondog_collection_list, for songs that sound like it. Give one or the other. It compares sound only: it knows no titles, artists, years or lyrics, and its closest songs can still be a poor fit, so choose among them. heard and total say how many of their files it has listened to. Each song's id works in moondog_collection_play during this turn.",
+          "Find songs among the listener's own music files by how they sound, closest first. Give description, a short phrase in English whatever language the listener writes in, naming what is heard: instruments, mood, tempo, genre or voice, such as 'slow solo piano, melancholic'. Or give like_song_id, the id of an on_device song from this turn's moondog_collection_list, for songs that sound like it. Give one or the other. It compares sound only: it knows no titles, artists, years or lyrics, and its closest songs can still be a poor fit, so choose among them. small_library means they have so few files that the songs are most of them in order, not a real match: say so if none seems to fit. heard and total say how many of their files it has listened to. Each song's id works in moondog_collection_play during this turn.",
         parameters: Type.Object(
           {
             description: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
@@ -7356,6 +7356,7 @@ function playbackSurfaceKey(application) {
     application.listeningReadable?.() ?? false,
     application.localGenerationReady?.() ?? false,
     application.scoreGenerationReady?.() ?? false,
+    application.soundSearchReady?.() ?? false,
   ]);
 }
 
@@ -8568,7 +8569,7 @@ export class PiAgentRuntime {
         const descriptor = this.capabilityByToolName.get(toolCall.name);
         // A call made in the same batch as a service change can name the old service's tool.
         if (!descriptor && this.offeredTools.has(toolCall.name)) {
-          return { block: true, reason: "This tool left with the change of music service. Continue with the chosen service's tools." };
+          return { block: true, reason: "This tool is no longer available: the listener's music service or a setting changed. Continue with the tools you have now." };
         }
         if (!descriptor || !agentCapabilityAllowed(descriptor)) {
           return {

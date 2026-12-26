@@ -41,3 +41,11 @@ The engine uses a quarter of the computer's cores, at most four.
 
 - An 8-bit CLAP2-XXS took 327 ms on one thread and 162 ms on three, with the same quality. LAION doesn't publish one, so Moondog would have to host it or make it on each computer.
 - Giving the model three excerpts at once was no faster.
+
+On an Apple M6 Mac, in the packaged app, CLAP2-XXS took about 0.6 s a song for an album of 8, decoding included, or about 10 minutes for 1,000 songs. CLAP2-S took 1.5 s a song.
+The process that listened peaked at 495 MB of memory, against 705 MB with CLAP2-S. The model's thread ends after a quiet minute, which gives its memory back.
+
+## Limits of a description
+
+- CLAP2 knows only English, so a description in another script is refused and the host writes it again. A description in another language that uses Latin letters is not caught.
+- A search always answers with the closest songs, even if none fits. When they are at least half of the songs heard, the answer says so (`small_library`).
