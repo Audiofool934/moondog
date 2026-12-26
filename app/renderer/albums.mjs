@@ -148,9 +148,31 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
       anchor = id;
     }
   }
+  // Albums that join the wall while it shows are printed onto it, one just after another. A folder being read brings
+  // more of them every moment and each time the wall is drawn again, so a print goes on from where it was.
+  const PRINT_MS = 640;
+  let joined = { ids: new Set(), until: 0 };
+  const printing = new Map();
+  function join(ids) {
+    const now = performance.now();
+    for (const [id, start] of printing) if (now - start > PRINT_MS) printing.delete(id);
+    joined = { ids, until: now + 300 };
+  }
+  function printed(item, id) {
+    const now = performance.now();
+    if (!printing.has(id) && joined.ids.has(id) && now < joined.until) {
+      const last = Math.max(now, ...printing.values());
+      printing.set(id, Math.min(now + 500, last + 28));
+    }
+    const start = printing.get(id);
+    if (start === undefined || now - start > PRINT_MS) return;
+    item.classList.add("joining");
+    item.style.setProperty("--print-from", `${Math.round(start - now)}ms`);
+  }
   function tile(album, at) {
     const item = make("div", "album-item");
     item.dataset.album = album.id;
+    printed(item, album.id);
     const art = make("span", "album-art");
     drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id, album: albumTitle(album) });
     const words = make("span", "album-caption");
@@ -405,6 +427,8 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
       previous = null;
     }
     if (source !== albums) {
+      const known = new Set(index.keys());
+      if (source && incoming === picks && (known.size || state.musicScan)) join(new Set(albums.map((album) => album.id).filter((id) => !known.has(id))));
       source = albums;
       index.clear();
       for (const album of albums) index.set(album.id, album);

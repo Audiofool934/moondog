@@ -204,6 +204,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Switch between **Albums** and **Playlists** at the upper left.
   Playlists holds Saved, tracks Moondog made, your folders and your playlists.
   An album without a cover shows a printed sleeve, one of eight pictures cut from its title, so it looks the same everywhere.
+  Albums that join the wall while it shows are printed onto it down the sheet, one just after another, as they do while a music folder is read; with reduced motion they are simply there.
   A playlist without one shows a drawn record, with a band for each song up to twelve.
   A cover travels to its page as you open it and back as you leave, and the page shows its record partly out of the sleeve.
   An artist's page shows their albums above their songs: one row, or all of them from its heading. An album opened there goes back there.

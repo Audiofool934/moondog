@@ -114,6 +114,9 @@
   .album-rail { top: calc(var(--bar) + 118px); }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* An album that has just joined: the paper is there, and its picture is printed down it. */
+  .joining .album-art > :is(img, svg) { animation: sleeve-print 640ms var(--print-from) cubic-bezier(0.3, 0, 0.3, 1) backwards; }
   .album-select { transition: opacity var(--quick) var(--soft); }
   .album-open:active .album-art { opacity: 0.86; }
 }
+@keyframes sleeve-print { from { clip-path: inset(0 0 100%); } to { clip-path: inset(0); } }

@@ -292,4 +292,12 @@ await waitFor(() => artistTiles().length > drawn, "The end of the artists brough
 check(artistTiles().length < 600, "Nearing the end drew too many artists");
 key(document.activeElement, "ArrowRight");
 check(document.activeElement === artistTiles()[drawn], "The keyboard stopped at the artists first drawn");
+// An album that joins the wall is printed onto it, and one that was there stays as it is.
+type(search, "");
+await waitFor(() => albums().length, "The wall did not come back after a search");
+await new Promise((resolve) => setTimeout(resolve, 200));
+find("[data-face] .album-pane").scrollTop = 0;
+push((list) => { list.unshift({ ...list[0], id: "album:joined", name: "\u0000 Joined", cover: null }); });
+await waitFor(() => find('[data-album="album:joined"]'), "The new album is not on the wall");
+check(all(".joining").map((item) => item.dataset.album).join() === "album:joined", "Only the new album should be printed onto the wall");
 return { mounted: albums().length, returned: true, sampled: whole.albumCandidates.length };
