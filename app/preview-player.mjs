@@ -4,6 +4,7 @@ import { createPlayerNow } from "../src/core/listening-now.mjs";
 import { appleMusicSongId } from "../src/integrations/apple-music/song-id.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 
+// A track Moondog made and a song from the listener's own files both have an id of this shape.
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const startStopped = () => Object.assign(new Error("Playback was stopped before a recording started."),
   { name: "AbortError", code: "apple_music_playback_stopped" });
@@ -13,7 +14,8 @@ export function createWindowPreviewPlayer(port) {
   function windowTrack({ id, ...track }) {
     const catalogId = appleMusicSongId(track);
     const keepRef = track.generated ? keepRecordings.remember(`made:${id}`, { kind: "made", id, title: track.title })
-      : rememberKeepSong(keepRecordings, { title: track.title, artists: [track.artist_credit], image: track.artwork_url },
+      : track.local ? rememberKeepSong(keepRecordings, { title: track.title, artists: [track.artist_credit], album: track.album, image: track.artwork_url }, "local_id", id)
+        : rememberKeepSong(keepRecordings, { title: track.title, artists: [track.artist_credit], image: track.artwork_url },
         "apple_music_id", catalogId);
     return { ...track, keepRef };
   }
@@ -25,7 +27,8 @@ export function createWindowPreviewPlayer(port) {
   let queueId = null;
   let pendingStart = null;
   let active = false;
-  // Whether the queue sent last holds Apple Music songs, rather than only tracks Moondog made.
+  // Whether the queue sent last holds Apple Music songs, rather than only audio on this computer.
+  const fromCatalog = song => !song.generated && !song.local;
   let catalog = false;
   let closed = false;
   // What it plays, for the agent: the queue sent last, moved along by the window's events.
@@ -43,6 +46,12 @@ export function createWindowPreviewPlayer(port) {
     if (track.generated === true) {
       const id = String(track.id ?? "");
       return generatedTrackId.test(id) ? { title, artist_credit: "", generated: true, id, media_url: `moondog-media://generated/${id}`,
+        ...(Number.isFinite(track.seconds) && track.seconds > 0 ? { duration_seconds: track.seconds } : {}) } : null;
+    }
+    if (track.local === true) {
+      const id = String(track.id ?? "");
+      return generatedTrackId.test(id) ? { title, artist_credit: String(track.artist_credit ?? "").trim(), local: true, id, media_url: `moondog-media://local/${id}`,
+        album: track.album ?? null, artwork_url: track.artwork_url ?? null,
         ...(Number.isFinite(track.seconds) && track.seconds > 0 ? { duration_seconds: track.seconds } : {}) } : null;
     }
     const preview_url = https(track.preview_url, "audio-ssl.itunes.apple.com");
@@ -215,7 +224,7 @@ export function createWindowPreviewPlayer(port) {
         const accepted = items.filter((_, index) => answer.added.includes(index));
         if (queueId === expectedQueue && active && accepted.length) {
           accepted.forEach((item, index) => {
-            if (!item.song.generated) catalog = true;
+            if (fromCatalog(item.song)) catalog = true;
             now.appended(item.song, answer.position + index);
             rememberOutcome(item.source, answer.position + index);
           });
@@ -248,7 +257,7 @@ export function createWindowPreviewPlayer(port) {
     const songs = items.map(item => item.song);
     beginQueue();
     items.forEach((item, index) => rememberOutcome(item.source, index + 1));
-    catalog = songs.some(track => !track.generated);
+    catalog = songs.some(fromCatalog);
     now.queued(songs);
     const receipt = confirmStart ? waitForStart(rows, signal) : rows;
     try {
@@ -273,7 +282,7 @@ export function createWindowPreviewPlayer(port) {
         .filter(item => item.song && !item.song.generated).slice(0, 30);
       return playQueue(items, options);
     },
-    // A Library playlist can mix catalog recordings and tracks Moondog made.
+    // A Library playlist can mix catalog recordings, the listener's own files and tracks Moondog made.
     playList(tracks, options) {
       const items = (Array.isArray(tracks) ? tracks : []).map(source => ({ source, song: playable(source) })).filter(item => item.song).slice(0, 50);
       return playQueue(items, options);
@@ -310,7 +319,7 @@ export function createWindowPreviewPlayer(port) {
         void appendTracks([{ source: track, song }], queueId).catch(() => {});
         return true;
       }
-      if (!song.generated) catalog = true;
+      if (fromCatalog(song)) catalog = true;
       now.appended(song);
       port.postMessage({ type: "preview-enqueue", id: queueId, track: windowTrack(song) });
       return true;
@@ -333,7 +342,7 @@ export function createWindowPreviewPlayer(port) {
     recordingForKeep: ref => closed ? null : keepRecordings.get(ref),
     // The song playing and every one after it, for keeping the whole queue in the library.
     remaining: () => (closed ? [] : now.remaining()),
-    // Leaving Apple Music stops its songs here, never the tracks Moondog made.
+    // Leaving Apple Music stops its songs here, never what plays from this computer.
     holdsCatalogSongs: () => active && catalog,
     wholeSongs: () => wholeSongs === true,
     checkWholeSongs,

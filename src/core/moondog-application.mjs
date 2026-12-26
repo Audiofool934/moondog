@@ -342,6 +342,8 @@ export class MoondogApplication {
     musicApp = null,
     // The listener's library (src/core/library-store.mjs), shared by every conversation and both surfaces.
     libraryStore = null,
+    // The listener's own music files (src/integrations/local-music), whose songs the library holds beside the services'.
+    localMusic = null,
     // Adds an imported playlist's songs to the listener's taste evidence: async ({ provider, id, url, name, tracks }) => receipt.
     playlistTaste = null,
     agentHostNotes = [],
@@ -405,6 +407,7 @@ export class MoondogApplication {
     // listener plays there themselves.
     this.musicApp = musicApp;
     this.libraryStore = libraryStore;
+    this.localMusic = localMusic;
     this.playlistTaste = playlistTaste;
     // Playlists read from links and waiting for the listener's yes, by token, newest last.
     this.pendingPlaylistPreviews = new Map();
@@ -863,12 +866,14 @@ export class MoondogApplication {
     return () => this.recordPointListeners.delete(listener);
   }
 
-  // One playlist with its entries; a made track says whether its audio is still on this Mac.
+  // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the
+  // listener's own files says when its file is here (on_device).
   async libraryPlaylist(id) {
     const playlist = this.requireLibrary().playlist(id);
     if (!playlist) return null;
     for (const entry of playlist.entries) {
       if (entry.kind === "made") entry.audio_kept = Boolean(await this.localGenerator?.trackFile?.(entry.made_id));
+      else if (entry.refs?.local_id && this.localMusic?.has(entry.refs.local_id)) entry.on_device = true;
     }
     this.#findCovers(playlist.entries);
     return playlist;
@@ -878,6 +883,8 @@ export class MoondogApplication {
   // a different named edition, or lose a kept song to a missing or ambiguous match.
   async libraryAlbumDetail(playlist, { signal } = {}) {
     if (playlist?.collection !== "album" || !playlist.artist || !this.musicCatalog?.findAlbumPreviews) return null;
+    // An album that is wholly the listener's own files is complete as they have it, and nobody else is asked about it.
+    if (playlist.entries.every((entry) => entry.on_device)) return null;
     const { name, artist } = playlist;
     const result = await this.musicCatalog.findAlbumPreviews({ title: name, artist, allowCatalogOnly: true, fullAlbum: true }, { signal });
     const { album, tracks } = result;
@@ -911,7 +918,8 @@ export class MoondogApplication {
   #coverAsked = new Set();
   #findCovers(entries, { fillAlbums = false } = {}) {
     if (!this.musicCatalog?.findPreview) return;
-    const missing = entries.filter((entry) => entry.kind === "song" && (!entry.refs?.artwork_url || (fillAlbums && !entry.album)) && entry.artist_credit &&
+    // The names in the listener's own files are not sent anywhere to look for a picture.
+    const missing = entries.filter((entry) => entry.kind === "song" && !entry.refs?.local_id && (!entry.refs?.artwork_url || (fillAlbums && !entry.album)) && entry.artist_credit &&
       !this.#coverAsked.has(entry.id)).slice(0, 50);
     if (!missing.length) return;
     for (const entry of missing) this.#coverAsked.add(entry.id);
@@ -1283,7 +1291,9 @@ export class MoondogApplication {
   /**
    * Plays a playlist from the library, from its first entry or from one entry. It plays on the listener's
    * chosen service unless the listener asks to play this mix with Apple Music. Moondog can hold Apple
-   * songs and made tracks in one queue. Choosing a made row starts its local audio on any service.
+   * songs, the listener's own files and made tracks in one queue. Choosing a row whose audio is on this computer
+   * starts that audio on any service. On Spotify or NetEase, a playlist that also needs the service plays there
+   * whole: the service is asked for its recording of a song the listener has as a file.
    * The listener's own playlist is their pick, so nothing of it goes in the suggestions ledger.
    * A song whose lookup failed is counted as unreached, apart from one the service does not have. A song the
    * listener chose plays or nothing does.
@@ -1311,12 +1321,13 @@ export class MoondogApplication {
     if (start < 0) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
     let entries = playlist.entries.slice(start);
     const chosen = entryId && !shuffle ? entries[0] : null;
+    const onDevice = (entry) => (entry.kind === "made" ? entry.audio_kept : entry.on_device === true);
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
     if (selectedMade && !entries[0].audio_kept) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
-    if (selectedMade && service !== "apple_music") {
-      // A double-click on a made track starts here. The local player can continue through
-      // consecutive made tracks without sending a different recording to the selected service.
-      const nextSong = entries.findIndex((entry) => entry.kind === "song");
+    if (entryId && onDevice(entries[0]) && service !== "apple_music") {
+      // A double-click on a song that is on this computer starts here. The local player can continue through
+      // the ones after it without sending a different recording to the selected service.
+      const nextSong = entries.findIndex((entry) => !onDevice(entry));
       if (nextSong >= 0) entries = entries.slice(0, nextSong);
     }
     if (shuffle) entries = entries.map((entry) => [Math.random(), entry]).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
@@ -1326,13 +1337,14 @@ export class MoondogApplication {
     const extra = avoided.length ? { skipped_avoided_count: avoided.length } : {};
     if (!entries.length) return { state: missingMade ? "not_found" : "empty", playlist: named, ...(missingMade ? { not_found: missingMade } : {}), ...extra };
     const songs = entries.filter((entry) => entry.kind === "song");
-    // Made tracks play on any service, so only songs stop when the listener chooses another.
-    if (songs.length && selection) signal = request ? AbortSignal.any([request, selection.signal]) : selection.signal;
+    const fromService = entries.some((entry) => !onDevice(entry));
+    // What is on this computer plays on any service, so only a service's songs stop when the listener chooses another.
+    if (fromService && selection) signal = request ? AbortSignal.any([request, selection.signal]) : selection.signal;
     signal?.throwIfAborted();
-    // Only made tracks, or Apple Music chosen: Moondog's own player, with both in one queue.
-    if (!songs.length || service === "apple_music") {
+    // Only audio on this computer, or Apple Music chosen: Moondog's own player, with all of it in one queue.
+    if (!fromService || service === "apple_music") {
       if (typeof this.musicPreviewPlayer?.playList !== "function") throw Object.assign(new Error("Moondog's local player is unavailable."), { code: "library_no_player" });
-      if (withAppleMusic === true && songs.length) {
+      if (withAppleMusic === true && fromService) {
         await this.musicPreviewPlayer.checkWholeSongs?.({ signal });
         signal?.throwIfAborted();
       }
@@ -1340,13 +1352,15 @@ export class MoondogApplication {
       const avoidedFound = [];
       const unreached = [];
       const list = entries.slice(0, 50);
-      const failed = await this.#readCatalogTracks(list, { signal });
+      const failed = await this.#readCatalogTracks(list.filter((entry) => !onDevice(entry)), { signal });
       const found = await mapLimited(list, 6, async (entry) => {
         signal?.throwIfAborted();
         if (entry.kind === "made") {
           const file = await this.localGenerator?.trackFile?.(entry.made_id);
           return file ? { generated: true, id: entry.made_id, title: entry.title, file } : null;
         }
+        const own = await this.#localTrack(entry);
+        if (own) return own;
         if (failed.has(entry.refs?.apple_music_id)) { unreached.push(entry.id); return null; }
         const song = await this.#findUpNext("moondog", { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs }).catch((error) => {
           // A title the catalog can't be asked about is not found there; any other error leaves the song unknown.
@@ -1381,7 +1395,7 @@ export class MoondogApplication {
         playing: run.playing.length, not_found: notFound + run.missing.length,
         ...(run.queued.length ? { queued: run.queued.length } : {}), ...(run.failed.length ? { failed_to_play: run.failed.length } : {}),
         ...(run.completed.length ? { completed: run.completed.length } : {}), ...(run.unattempted?.length ? { not_started: run.unattempted.length } : {}),
-        whole_songs: run.startedAs === "preview" ? false : this.musicPreviewPlayer.wholeSongs?.() === true, ...extra };
+        whole_songs: run.startedAs === "preview" ? false : !fromService || this.musicPreviewPlayer.wholeSongs?.() === true, ...extra };
     }
     const leftOut = entries.length - songs.length;
     if (service === "spotify") {
@@ -1426,6 +1440,13 @@ export class MoondogApplication {
     throw Object.assign(new Error("No player here can play this playlist."), { code: "library_no_player" });
   }
 
+  // A library song from the listener's own files, as Moondog's player takes it, or null when its file is not here.
+  async #localTrack(entry) {
+    const found = entry.kind === "song" && entry.refs?.local_id ? await this.localMusic?.track(entry.refs.local_id) : null;
+    return found ? { local: true, id: found.id, title: entry.title, artist_credit: entry.artist_credit, album: entry.album ?? found.album,
+      artwork_url: entry.refs.artwork_url ?? found.artwork_url, seconds: found.duration_ms / 1000, file: found.file } : null;
+  }
+
   /** Add the selected row to the player that already holds the queue. This is the listener's own pick. */
   queueLibraryEntry(request) {
     const result = this.#libraryAppends.then(() => this.#appendLibraryEntry(request));
@@ -1447,7 +1468,7 @@ export class MoondogApplication {
     const entry = this.requireLibrary().playlist(playlistId)?.entries.find((song) => song.id === entryId);
     if (!entry) return { state: "not_found" };
     const selected = () => !this.closed && !this.streamStatus() && (where === "moondog"
-      ? typeof this.musicPreviewPlayer?.enqueue === "function" && (entry.kind === "made" || this.playbackService === "apple_music")
+      ? typeof this.musicPreviewPlayer?.enqueue === "function" && (entry.kind === "made" || this.playbackService === "apple_music" || this.localMusic?.has(entry.refs?.local_id))
       : entry.kind === "song" && (where === "spotify" ? this.spotifyPlaybackReady() : where === "netease" && this.neteaseReady()));
     if (!selected()) return { state: "not_playing" };
     if (!this.avoidAllows(entry)) return { state: "avoided" };
@@ -1473,6 +1494,8 @@ export class MoondogApplication {
       const added = selected() && await this.musicPreviewPlayer.enqueue({ generated: true, id: entry.made_id, title: entry.title }, { confirm: true });
       return { state: added ? "queued" : "not_playing" };
     }
+    const own = where === "moondog" ? await this.#localTrack(entry) : null;
+    if (own) return { state: selected() && await this.musicPreviewPlayer.enqueue(own, { confirm: true }) ? "queued" : "not_playing" };
     const song = await this.#findUpNext(where, { title: entry.title, artist: entry.artist_credit }, { refs: entry.refs });
     if (!song) return { state: "not_found" };
     const recording = upNextRecording(song);

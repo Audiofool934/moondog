@@ -1,5 +1,5 @@
-// The Apple Music songs the agent plays when Spotify isn't there, and the tracks Moondog makes on
-// this Mac. Audio lives in the window; every
+// The Apple Music songs the agent plays when Spotify isn't there, the listener's own music files, and the
+// tracks Moondog makes on this Mac. Audio lives in the window; every
 // change goes back to the core, which reports it as the terminal's player would. When the Apple Music
 // helper can play the catalog (native/music.swift, through MusicKit), the same queue plays whole
 // songs; until it can, or if it fails, the window plays 30-second previews as before.
@@ -22,6 +22,10 @@ const artwork = (url) => {
 const generatedMedia = (value) => /^moondog-media:\/\/generated\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
   .test(String(value ?? "")) ? value : null;
 
+// A song from the listener's own files, and its cover, which main also serves by id.
+const localMedia = (value) => /^moondog-media:\/\/local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(String(value ?? "")) ? value : null;
+const localCover = (value) => /^moondog-media:\/\/local\/cover\/[0-9a-f]{40}\.(?:jpg|png|webp)$/u.test(String(value ?? "")) ? value : null;
+
 // Its cover, which main draws from the track's receipt in characters (src/integrations/stable-audio/cover.mjs).
 const coverOf = (media) => (media ? `${media}/cover.svg` : null);
 
@@ -33,6 +37,12 @@ function readTrack(track, albumArt, wholeSongs, keepSentPosition) {
     const media = generatedMedia(track.media_url);
     return media ? { title, artist_credit: "", preview_url: media, catalog_url: null, image: coverOf(media), generated: true, keepRef: track.keepRef,
       generated_id: media.split("/").at(-1), duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
+  }
+  if (track.local === true) {
+    const media = localMedia(track.media_url);
+    return media ? { title, artist_credit: String(track.artist_credit ?? ""), album: track.album ?? null, preview_url: media, catalog_url: null, local: true,
+      local_id: media.split("/").at(-1), image: localCover(track.artwork_url) ?? artwork(track.artwork_url), keepRef: track.keepRef,
+      duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
   }
   const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
   const catalog_id = appleMusicSongId(track);
@@ -154,15 +164,16 @@ export function createPreviews({ send, onChange }) {
     const track = current();
     if (id === null || !track) return;
     send({ type: "preview-event", id, event: { type,
-      ...(type === "playing" ? { startedAs: track.generated ? "made" : mode === "full" ? "full_song" : "preview" } : {}),
+      ...(type === "playing" ? { startedAs: track.generated ? "made" : track.local ? "full_song" : mode === "full" ? "full_song" : "preview" } : {}),
       track: track.generated ? { title: track.title, artist_credit: "", generated: true, id: track.generated_id }
+      : track.local ? { title: track.title, artist_credit: track.artist_credit, local: true, id: track.local_id }
       : { title: track.title, artist_credit: track.artist_credit, catalog_url: track.catalog_url }, position: index + 1, count: queue.length } });
   };
   const describe = () => {
     const track = current();
     if (session && track) {
       session.metadata = new MediaMetadata({ title: track.title, artist: track.generated ? "Moondog" : track.artist_credit,
-        artwork: track.image && !track.generated ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
+        artwork: track.image && !track.generated && !track.local ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
       session.playbackState = audioPlaying && !audio.paused ? "playing" : "paused";
     }
     onChange();
@@ -496,7 +507,7 @@ export function createPreviews({ send, onChange }) {
           next: upNext() };
       }
       return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url, keepRef: track.keepRef,
-        ...(track.generated ? { generated: true } : {}),
+        ...(track.generated ? { generated: true } : {}), ...(track.local ? { file: true, album: track.album } : {}),
         playing: audioPlaying && !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
         durationMs: Math.round((Number.isFinite(audio.duration) ? audio.duration : track.duration_seconds ?? 30) * 1000),
         next: upNext() };

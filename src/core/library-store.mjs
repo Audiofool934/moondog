@@ -23,8 +23,8 @@ export const MAX_DEPTH = 4;
 export const MAX_ENTRIES = 2000;
 // A whole library read from a service is one collection of its own, far larger than a playlist someone made.
 const MAX_SOURCE_LIBRARY = 50_000;
-const sourceLibraryId = (provider) => `library:${provider}`;
-const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file"]);
+export const sourceLibraryId = (provider) => `library:${provider}`;
+const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file", "local"]);
 // "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
 const ADDERS = new Set(["listener", "moondog", "source"]);
 
@@ -124,6 +124,8 @@ function artistNamer(entries) {
     if (entry.kind !== "song") continue;
     const billed = billedArtist(entry.artist_credit);
     const key = creditKey(billed);
+    // The files' own tags can say where the first artist's name ends.
+    if (entry.refs?.lead_artist) credits.add(creditKey(entry.refs.lead_artist));
     credits.add(key);
     for (const { name, comma, next } of creditNames(billed)) {
       const prefix = creditKey(name);
@@ -183,7 +185,7 @@ function albumNamer(entries, leadArtist = artistNamer(entries)) {
   }
   return (entry) => {
     if (entry.kind !== "song" || !entry.album) return null;
-    const artist = named.get(groupOf(entry)) ?? leadArtist(entry.artist_credit);
+    const artist = entry.refs?.album_artist ?? named.get(groupOf(entry)) ?? leadArtist(entry.artist_credit);
     return { id: `album:${fold(entry.album)}|${fold(artist)}`, artist };
   };
 }
@@ -199,17 +201,20 @@ const cleanId = (value, label) => cleanText(value, 128, label);
 const madeIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 // The ids a service gave a song, kept so the next play skips the search. Only short plain strings are kept.
+// A song from the listener's files keeps the album's artist and its own first artist when its tags name them.
 // A cached Spotify recording keeps its own title and credit, so a later Avoid is checked against it.
-const SOURCE_REF = { spotify: "spotify_uri", apple_music: "apple_music_id", netease: "netease_id", qq_music: "qq_music_id" };
+const SOURCE_REF = { spotify: "spotify_uri", apple_music: "apple_music_id", netease: "netease_id", qq_music: "qq_music_id", local: "local_id" };
 // The Music app's persistent ID identifies a local track. It cannot resolve a public Apple Music song.
 const providerRefs = [...Object.values(SOURCE_REF), "music_app_persistent_id"];
-const REF_KEYS = [...providerRefs, "spotify_title", "spotify_credit"];
+const REF_KEYS = [...providerRefs, "spotify_title", "spotify_credit", "album_artist", "lead_artist"];
+const localCover = /^moondog-media:\/\/local\/cover\/[0-9a-f]{40}\.(?:jpg|png|webp)$/u;
 function cleanRefs(refs) {
   const kept = {};
   if (!refs || typeof refs !== "object") return kept;
-  // A cover from the services' own image hosts, which the window already shows.
+  // A cover from the services' own image hosts, which the window already shows, or one found in the listener's files.
   try {
     const url = new URL(String(refs.artwork_url ?? ""));
+    if (localCover.test(url.href)) kept.artwork_url = url.href;
     if (url.protocol === "https:" && /(^|\.)(mzstatic\.com|scdn\.co|music\.126\.net)$/u.test(url.hostname) && url.href.length <= 500) kept.artwork_url = url.href;
   } catch { /* No cover. */ }
   for (const key of REF_KEYS) {
@@ -548,6 +553,11 @@ class LibraryStore {
           linked: linkedSource(row.origin, source), ...(row.playlist_id === SAVED_PLAYLIST_ID ? { saved: true } : {}) };
       });
     return { folders, playlists };
+  }
+
+  hasPlaylist(id) {
+    this.#open();
+    return Boolean(this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(String(id ?? "")));
   }
 
   /** One playlist with its entries in order, or null. An album, artist, made or search id reads a collection. */

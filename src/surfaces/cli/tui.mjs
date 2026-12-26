@@ -576,7 +576,7 @@ export async function runMoondogTui({
         const { track, position, count, type } = nowPlaying ?? {};
         const prefix = `  ${theme.plain ? ">" : "♪"} `;
         // Where the terminal can't open links, the note in the conversation shows the address.
-        const apple = nowPlaying && getCapabilities().hyperlinks ? hyperlink("Apple Music", track.catalog_url) : "Apple Music";
+        const apple = nowPlaying && track.catalog_url && getCapabilities().hyperlinks ? hyperlink("Apple Music", track.catalog_url) : "Apple Music";
         const state = type === "loading" ? tr("loading") : type === "paused" ? tr("paused") : "";
         // Once its first track plays, a made track is the stream's, which goes on to the next with /skip.
         const onAirTrack = track?.generated && onAir && onAir.phase !== "starting";
@@ -584,7 +584,7 @@ export async function runMoondogTui({
         const controls = !nowPlaying ? `  · ${onAirUntil()} · /stop`
           : onAirTrack ? `${state ? `  ${state}` : ""}  · ${onAirUntil()} · /skip · /stop`
           : track.generated ? `${state ? `  ${state}` : ""}  · /stop`
-          : `  ${position}/${count}${state ? ` · ${state}` : ""} · ${apple} · /skip · /stop`;
+          : `  ${position}/${count}${state ? ` · ${state}` : ""}${track.local ? "" : ` · ${apple}`} · /skip · /stop`;
         const song = !nowPlaying ? tr("Cutting the next record")
           : sanitizeTerminalText(`${track.title} · ${track.generated ? tr("Made by Moondog") : track.artist_credit}`).replace(/\s+/gu, " ").trim();
         const room = width - visibleWidth(prefix) - visibleWidth(controls);
@@ -826,9 +826,10 @@ export async function runMoondogTui({
   const stopWatchingPreviews = previewControls ? previewPlayer.subscribe((event) => {
     if (cleanedUp) return;
     // A track Moondog made needs no preview note: the reply names it, and the host's line says where it was made.
+    // Neither does a song from the listener's own files, which has no page to link to.
     if (event?.type === "queue" || event?.type === "append") {
       if (event.type === "queue") previewNotes = [];
-      if (event.tracks?.length && !event.tracks.some(track => track.generated)) addPreviewNote(event);
+      if (event.tracks?.length && !event.tracks.some(track => track.generated || track.local)) addPreviewNote(event);
     } else if (event?.type === "failed") {
       if (nowPlaying?.position === event.position) nowPlaying = null;
       markPreviewFailed(event);
@@ -851,7 +852,7 @@ export async function runMoondogTui({
   const controlPlayback = (command) => {
     const request = ++latestControl;
     const stream = application.streamView?.() ?? onAir;
-    const isSong = nowPlaying?.track?.generated || previewPlayer?.wholeSongs?.() === true;
+    const isSong = nowPlaying?.track?.generated || nowPlaying?.track?.local || previewPlayer?.wholeSongs?.() === true;
     // Cancel a pending Apple lookup before stopping the local player, including while a reply is running.
     const pendingStopped = command === "stop" && application.cancelPendingMusicPreviews?.() === true;
     const streamStopped = command === "stop" && application.stopStream?.()?.state === "stopped";
@@ -1317,6 +1318,42 @@ export async function runMoondogTui({
     setFooter(tr("Ready."), success);
   };
 
+  // The folders of the listener's own music files, whose songs are in the library with the rest.
+  const manageMusicFolders = async (action, words) => {
+    const music = application.localMusic;
+    if (!music) throw new Error(tr("Your own music files can't be read here."));
+    const songs = (count) => tr.n(count, "{count} song", "{count} songs");
+    const list = () => music.folders().map((folder, index) => `${index + 1}. ${safeInlineText(folder.path)} · ${folder.available ? songs(folder.songs) : tr("not connected")}${
+      folder.unreadable ? ` · ${tr.n(folder.unreadable, "{count} file couldn't be read", "{count} files couldn't be read")}` : ""}`);
+    if (action === "remove-folder") {
+      const folders = music.folders();
+      const items = folders.map((folder) => ({ value: folder.id, label: folder.path, description: songs(folder.songs) }));
+      const chosen = folders[Number(words) - 1]?.id ?? (items.length ? (await choose(items, undefined, tr("Choose a music folder to take out")))?.value : null);
+      if (!chosen || cleanedUp) { setFooter(items.length ? tr("Cancelled.") : tr("No music folders yet.")); return; }
+      const { folder } = await music.removeFolder(chosen);
+      if (cleanedUp) return;
+      addMoondogMessage(tr("Took out {folder}. Its files are untouched.", { folder: safeInlineText(folder.path) }));
+      setFooter(tr("Ready."), success);
+      return;
+    }
+    if (action === "add-folder") {
+      const quoted = /^["']/u.test(words) ? parseTuiArguments(words) : null;
+      const folder = quoted?.length === 1 ? quoted[0] : words.replace(/\\(?=[ ()'&])/gu, "");
+      if (!folder) throw new Error(tr("Use /library add-folder <folder of music files>."));
+      await music.addFolder(folder, { cwd });
+    }
+    if (action !== "folders") {
+      const stop = music.subscribe(({ scanning }) => {
+        if (scanning && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
+      });
+      try { await music.scan(); } finally { stop(); }
+      if (cleanedUp) return;
+    }
+    const lines = list();
+    addMoondogMessage(lines.length ? [tr("Your music folders:"), "", ...lines].join("\n") : tr("No music folders yet. Add one with `/library add-folder <folder>`."));
+    setFooter(tr("Ready."), success);
+  };
+
   // /library lists Saved and the listener's folders and playlists, plays one by name, or keeps the song
   // playing now, in Saved or in a playlist by name (made when there is none). The window shares this library.
   const manageLibrary = async (args) => {
@@ -1333,6 +1370,7 @@ export async function runMoondogTui({
     }
     if (action === "refresh") return refreshLinkedPlaylist(words);
     if (action === "export-files") return exportLibraryFiles(rest[0] ?? "");
+    if (["folders", "add-folder", "remove-folder", "scan"].includes(action)) return manageMusicFolders(action, words);
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");
@@ -3235,7 +3273,7 @@ export async function runMoondogTui({
         setFooter(`/${command}...`);
         const argumentText = value.slice(1).trim().slice(rawCommand.length).trim();
         const parsedArgs = command === "import" ? argumentText ? [argumentText] : []
-          : command === "library" && args[0] === "export-files" ? [args[0], argumentText.slice(args[0].length).trimStart()]
+          : command === "library" && ["export-files", "add-folder"].includes(args[0]) ? [args[0], argumentText.slice(args[0].length).trimStart()]
           : ["profile", "spotify", "web", "generation"].includes(command)
           ? parseTuiArguments(argumentText)
           : args;
