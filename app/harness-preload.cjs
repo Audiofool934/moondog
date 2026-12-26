@@ -1026,6 +1026,19 @@ const STATES = {
   "settings-playback"() { STATES.reply(); slash("service"); },
   // Music generation beside the music services: on, with the pointer on its row; off with the install
   // found; and not found, its row opened to the folder and Check again.
+  // The listener's own folders of music: one read, one being read, and one on a drive that is away.
+  "settings-music-folders"() {
+    STATES.reply();
+    slash("import");
+    setTimeout(() => {
+      send({ type: "music-folders", scanning: { folder: "/Users/example/Music/Bandcamp", read: 148, total: 312 }, folders: [
+        { id: "f1", path: "/Users/example/Music/Records", songs: 1284, available: true, unreadable: 3 },
+        { id: "f2", path: "/Users/example/Music/Bandcamp", songs: 148, available: true, unreadable: 0 },
+        { id: "f3", path: "/Volumes/Tapes/Live", songs: 96, available: false, unreadable: 0 },
+      ] });
+      setTimeout(() => document.querySelector('.sheet [data-key="import:music-folder"]')?.scrollIntoView({ block: "end" }), 200);
+    }, 300);
+  },
   "settings-generation"() { STATES["settings-playback"](); return { hover: '.sheet [data-key="generation:stable-audio"]' }; },
   "settings-generation-off"() {
     ready({ generation: { ...STATUS.generation, state: "off", enabled: false } });
