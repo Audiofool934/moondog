@@ -2337,7 +2337,6 @@ function queueItem(track, at) {
 }
 // A song in Up next plays at once: in the window by its place in the queue, elsewhere by how many skips reach it.
 // Only queues Moondog keeps can let one go; Spotify's and the Music app's can't, so they never offer it.
-const queueSongs = () => nowPlaying()?.next ?? [];
 const canJump = (now) => Boolean(now) && !now.making && (now.local || can(now, "skipping_next"));
 const canRemove = (now, track) => Boolean(now) && !now.making && (now.local ? !(state.onAir && track?.generated) : now.service === "netease");
 function jumpTo(at) {
