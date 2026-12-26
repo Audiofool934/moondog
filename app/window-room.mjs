@@ -3,8 +3,9 @@
 // as text and activity, and Spotify's player state arrives whenever it may have changed.
 // Several conversations can answer at once, each in its own slot; settings, sign-in,
 // devices and imports go through the same services the terminal uses.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
 import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
@@ -1303,7 +1304,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), correctionId, details: detailLines, evidence, target })),
       canChoose: base.tasteChoicesReady?.() === true,
       // The record: the listener's own plays a day at a time, and each year's song, as /taste picks it.
-      history: base.listeningDays?.() ?? null,
+      history: await base.listeningDays?.() ?? null,
       recent: base.recentAttention?.()?.stored_plays ?? null,
       songs: (profile.listening_behavior?.time_capsule_tracks ?? []).filter((track) => Number.isSafeInteger(track?.capsule_year))
         .map((track) => ({ year: track.capsule_year, title: track.label ?? "", artist: track.artist_credit ?? "" })),
@@ -1361,19 +1362,31 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let collectionShown = null;
   let playlistOpen = null;
   let playlistShown = null;
+  let playlistRead = 0;
   let albumView = null;
   let albumLookup = null;
   let libraryTimer = null;
   let libraryPlay = null;
+  // Tells one state of a playlist from another. A very long one is gone through in parts, so nothing waits for it.
+  async function markOf(playlist) {
+    const { entries = [], ...rest } = playlist ?? {};
+    const hash = createHash("sha256").update(JSON.stringify(playlist && rest));
+    for (let at = 0; at < entries.length; at += 2_000) {
+      if (at) await nextTurn();
+      hash.update(JSON.stringify(entries.slice(at, at + 2_000)));
+    }
+    return hash.digest("hex");
+  }
   async function sendPlaylist(force = false) {
     const id = playlistOpen;
     if (!library || !id) return;
+    const read = ++playlistRead;
     const playlist = await base.libraryPlaylist(id);
-    // Another playlist opened while this one was read; its own read answers for it.
-    if (id !== playlistOpen) return;
-    const text = JSON.stringify(playlist);
-    if (!force && text === playlistShown) return;
-    playlistShown = text;
+    const mark = await markOf(playlist);
+    // Another playlist opened, or this one was read again meanwhile; that read answers for it.
+    if (closed || id !== playlistOpen || read !== playlistRead) return;
+    if (!force && mark === playlistShown) return;
+    playlistShown = mark;
     albumLookup?.abort();
     albumView = null;
     send({ type: "library-playlist", id, playlist });
@@ -1394,14 +1407,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryShown = text;
       send({ type: "library", ...view });
     }
-    // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
-    const collection = base.libraryCollection?.() ?? null;
-    const collected = JSON.stringify(collection);
-    if (collection && (force || collected !== collectionShown)) {
-      collectionShown = collected;
-      send({ type: "library-collection", ...collection });
-    }
-    await sendPlaylist(force);
+    // A large library takes a moment to read through, and the open playlist needn't wait for that.
+    try { await sendPlaylist(force); } finally { await sendCollection(force); }
+  }
+  // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
+  async function sendCollection(force) {
+    const collection = await base.libraryCollection?.() ?? null;
+    if (closed) return;
+    // An unchanged library gives the same collection, and a change to a name or an order leaves its text alone.
+    const same = collection === collectionShown || Boolean(collectionShown) && JSON.stringify(collection) === JSON.stringify(collectionShown);
+    if (collection && (force || !same)) send({ type: "library-collection", ...collection });
+    collectionShown = collection;
   }
   const librarySoon = () => {
     clearTimeout(libraryTimer);

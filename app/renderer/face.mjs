@@ -5,6 +5,8 @@ import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, son
 import { icon, make, name } from "./ui.mjs";
 import { albumBrowser } from "./albums.mjs";
 const SEARCH_WAIT_MS = 140;
+// A search can name thousands of artists. This many are drawn at first, and as many again each time the end comes near.
+const ARTISTS_AT_A_TIME = 60;
 
 export function createFace({ root, state, send, t, store, menuPoint, open, onPick, onSelection, notice, onLocationChange = () => {}, onRelease, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
@@ -59,6 +61,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
   let query = "";
   let found = { query: "", entries: [] };
   let searchTimer = 0;
+  let artistsShown = ARTISTS_AT_A_TIME;
   let draft = null;
   let field = null;
   let filing = false;
@@ -72,6 +75,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       clearTimeout(searchTimer);
       query = next;
       found = { query: "", entries: [] };
+      artistsShown = ARTISTS_AT_A_TIME;
       // Filter albums immediately. Wait for a pause before building the other results.
       searchTimer = query ? setTimeout(() => {
         searchTimer = 0;
@@ -81,7 +85,21 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     }
     renderMatches();
   }
+  const artistsEnd = new IntersectionObserver((seen) => {
+    if (!seen.some((each) => each.isIntersecting)) return;
+    artistsShown += ARTISTS_AT_A_TIME;
+    artistSection(matchLibraryNames(query));
+  }, { root: browser.pane, rootMargin: "0px 0px 800px" });
+  function artistSection(matches) {
+    const all = collection().artists.filter((artist) => matches(artist.name));
+    const node = section("faceArtists", all.slice(0, artistsShown)
+      .map((artist) => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) })));
+    artistsEnd.disconnect();
+    if (all.length > artistsShown) artistsEnd.observe(node.lastChild.lastChild);
+    return node;
+  }
   function renderMatches() {
+    artistsEnd.disconnect();
     if (!query || searchTimer) {
       browser.showMatches([], Boolean(query));
       resultSections.clear();
@@ -93,8 +111,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     browser.showMatches([
       section("faceSongs", songRows(), "shelf-tracks face-songs"),
       section("facePlaylists", playlistTiles(matches)),
-      section("faceArtists", collection().artists.filter(artist => matches(artist.name))
-        .map(artist => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) }))),
+      artistSection(matches),
     ].filter(Boolean), found.query !== query);
     pruneTiles();
   }

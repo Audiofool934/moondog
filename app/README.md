@@ -356,6 +356,7 @@ It needs no model, no music service and none of your data.
 `MOONDOG_HARNESS_THEME=nord` draws one theme once, in its own scheme, `MOONDOG_HARNESS_COVER=strong` sets the album colour strength, and both go into the file name (`reply-nord-strong.png`).
 `MOONDOG_HARNESS_SCALE=1` sets the device scale (1, 1.25, 1.5 or 2); the file name does not carry it, so give each scale its own `MOONDOG_HARNESS_OUT`.
 `MOONDOG_HARNESS_STATES=long MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness` checks tooltip timing and themes, the record handoff and corner placement, and pin feedback in both themes.
+`MOONDOG_HARNESS_STATES=playlist MOONDOG_HARNESS_EVAL=check-long-playlist.mjs npm run harness` checks that a playlist of 50,000 songs draws only the rows in view, and still scrolls, selects and moves by keyboard as one list.
 With `first-run`, `first-run-model-only` and `first-run-netease` among the states, it also checks the first run: both steps from the keyboard, one ended in the terminal, and one skipped with Esc.
 With `first-run-fresh`, it checks a new install's model step: More providers unfolds, a key added there moves its provider up, and a model chosen under it ends the first run.
 The `first-run-*` states draw its steps, sign-ins and skip tooltip on their own.

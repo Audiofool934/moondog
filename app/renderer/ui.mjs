@@ -72,6 +72,8 @@ export function smallRecord() {
   svg.append(element("circle", { cx: 18, cy: 18, r: 3.6, class: "label" }));
   return svg;
 }
+/** Writes a node's property only when it changes, so nothing is laid out again for the same value. */
+export const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
 export const setIcon = (node, name) => node.querySelector("use")?.setAttribute("href", `#i-${name}`);
 
 // An icon button says what it does in its tooltip and to a screen reader; the words never sit on screen.

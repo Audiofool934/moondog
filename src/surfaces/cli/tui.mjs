@@ -1478,6 +1478,7 @@ export async function runMoondogTui({
       if (played.not_found && (mix || played.failed_to_play !== undefined)) detail.push(tr.n(played.not_found, "{count} track was unavailable.", "{count} tracks were unavailable."));
       if (played.unreached && played.state !== "service_unreachable") detail.push(tr.n(played.unreached, "{count} song couldn't be looked up just now.", "{count} songs couldn't be looked up just now."));
       if (played.needs_service) detail.push(tr.n(played.needs_service, "{count} song needs a connected music service.", "{count} songs need a connected music service."));
+      if (played.files_away) detail.push(tr.n(played.files_away, "{count} song's file isn't here right now.", "{count} songs' files aren't here right now."));
       if (played.remaining_count) detail.push(tr.n(played.remaining_count, "{count} later track is outside this queue.", "{count} later tracks are outside this queue."));
       if (played.state !== "playing") {
         const reason = played.state === "empty" ? tr("{name} has nothing in it yet.", { name: nameOf(playlist) })

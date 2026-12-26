@@ -1322,8 +1322,8 @@ export class AppleProjectionDomainServices {
     return this.#listeningHistoryStore?.recentAttention?.({ subjectId: this.#subjectId }) ?? null;
   }
 
-  listeningDays() {
-    return this.#listeningHistoryStore?.listeningDays?.({ subjectId: this.#subjectId }) ?? null;
+  async listeningDays() {
+    return await this.#listeningHistoryStore?.readListeningDays?.({ subjectId: this.#subjectId }) ?? null;
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).

@@ -1260,6 +1260,7 @@ export default {
   "The music service can't be reached right now. Try again in a moment.": "暂时连不上音乐服务，请稍后再试。",
   "The song you chose couldn't be found, so nothing is playing.": "没有找到你选的歌，所以没有播放。",
   "{count} songs need a connected music service.": "有 {count} 首歌需要连接音乐服务。",
+  "{count} songs' files aren't here right now.": "现在找不到 {count} 首歌的文件。",
   "{count} songs couldn't be looked up just now.": "有 {count} 首歌暂时无法查询。",
   "Already in {name}.": "已经在“{name}”里了。",
   "Saved.": "已收藏。",

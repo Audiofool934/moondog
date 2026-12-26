@@ -310,7 +310,7 @@ The model hears timbre, instruments and mood. It doesn't know tempo, key, lyrics
 `/library sound` shows how many songs it has heard, and `/library sound off` deletes the model and what it learned.
 A Mac reads the common formats itself; elsewhere anything but WAV needs FFmpeg.
 
-What Moondog plays of your files counts in your listening history once you have one, as plays from Spotify and the Music app do.
+What Moondog plays of your files counts in your listening history. If you have none yet, the first song you hear for 30 seconds or to its end starts one, kept on this computer like the rest.
 
 A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.

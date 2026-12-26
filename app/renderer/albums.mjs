@@ -194,6 +194,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     const y = row * pitch;
     if (y < pane.scrollTop) pane.scrollTop = y;
     else if (y + pitch > pane.scrollTop + pane.clientHeight) pane.scrollTop = y + pitch - pane.clientHeight;
+    position = pane.scrollTop / pitch * columns;
     paint();
     rows.get(row)?.children[at % columns]?.querySelector(".album-open")?.focus({ preventScroll: true });
   }

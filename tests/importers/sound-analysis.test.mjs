@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -155,6 +155,82 @@ test("a song that can't be read is counted and does not stop the others; closing
   while (asked.heard === heard) await new Promise((resolve) => { setTimeout(resolve, 5); });
   await again.close();
   assert.deepEqual(sound.status().songs, { total: 4, heard: 3, failed: 0, undecoded: 0 });
+});
+
+test("a model that keeps failing is given up without blaming the songs, and downloaded again when asked", async (context) => {
+  let works = false;
+  const many = Object.fromEntries(Array.from({ length: 6 }, (_, n) => [`Song ${n}`, { hz: 200 + n * 100 }]));
+  const { sound, asked } = await room(context, many, { createEngine: () => ({
+    sound: async (samples) => { asked.heard += 1; if (!works) throw new Error("bad graph"); return vectorAt(pitchOf(samples)); }, close: async () => {} }) });
+  await sound.turnOn();
+  await sound.wait();
+  assert.equal(asked.heard, 3);
+  assert.deepEqual([sound.ready(), sound.status().state, sound.status().error.code, sound.status().songs.failed], [false, "off", "sound_model_failed", 0]);
+  // Looking again changes nothing.
+  sound.listen();
+  await sound.wait();
+  assert.equal(asked.heard, 3);
+
+  works = true;
+  await sound.turnOn();
+  await sound.wait();
+  assert.equal(asked.fetched.length, 4, "both files are fetched again");
+  assert.deepEqual([sound.status().error, sound.status().songs.heard], [null, 6]);
+});
+
+test("a song the model can't take is counted as failed once the model has heard another", async (context) => {
+  const { sound, asked } = await room(context, songs, { createEngine: () => ({
+    sound: async (samples) => { if (pitchOf(samples) > 1550) throw new Error("no"); return vectorAt(pitchOf(samples)); }, close: async () => {} }) });
+  await sound.turnOn();
+  await sound.wait();
+  assert.equal(asked.fetched.length, 2);
+  assert.equal(sound.ready(), true);
+  assert.equal(sound.status().songs.heard, 3);
+});
+
+test("a damaged model is noticed, and only what is missing is fetched", async (context) => {
+  const { sound, asked, environment } = await room(context, songs);
+  await sound.turnOn();
+  await sound.wait();
+  await writeFile(path.join(soundAnalysisDirectory(environment), "small", "sounds"), "..");
+  assert.deepEqual([sound.ready(), sound.status().state], [false, "off"]);
+  asked.fetched.length = 0;
+  await sound.turnOn();
+  assert.deepEqual([(await sound.wait()).state, asked.fetched], ["ready", ["https://files.example/weights"]]);
+  assert.equal(sound.status().songs.heard, 4, "what it heard is kept");
+});
+
+test("two windows turning it on at once share one download", async (context) => {
+  const { sound, asked } = await room(context, songs);
+  const [one, two] = await Promise.all([sound.turnOn(), sound.turnOn()]);
+  assert.deepEqual([one.state, two.state], ["downloading", "downloading"]);
+  await sound.wait();
+  assert.deepEqual([sound.status().state, sound.status().error, asked.fetched.length], ["ready", null, 2]);
+});
+
+test("a lock from before the computer started, and audio left by a crash, are cleared away", async (context) => {
+  const { sound, open, environment } = await room(context, songs);
+  await sound.turnOn();
+  await sound.wait();
+  await sound.close();
+  const root = soundAnalysisDirectory(environment);
+  const lock = path.join(root, "working.lock");
+  // A running process that is not Moondog has the number of the one that wrote it.
+  await writeFile(lock, JSON.stringify({ pid: process.ppid, token: "gone" }));
+  const later = await open({ model: { ...smallModel, version: "2" } });
+  context.after(() => later.close());
+  await assert.rejects(later.turnOff(), { code: "setup_busy" });
+  await utimes(lock, new Date(0), new Date(0));
+  await mkdir(path.join(root, "temporary"));
+  await writeFile(path.join(root, "temporary", "left.wav"), "");
+  later.listen();
+  await later.wait();
+  assert.equal(existsSync(path.join(root, "temporary")), false);
+  assert.equal(later.status().songs.heard, 4);
+  await writeFile(lock, JSON.stringify({ pid: process.ppid, token: "gone" }));
+  await utimes(lock, new Date(0), new Date(0));
+  await later.turnOff();
+  assert.equal(existsSync(root), false);
 });
 
 test("a song that is only in iCloud is not read until it is on this computer", async (context) => {

@@ -130,7 +130,7 @@
    and the artists and tracks it rests on. Spacing groups it; nothing has a ground or a line of its own. */
 .taste { position: relative; flex: 1; min-height: 0; }
 /* The page fades under the title bar as the conversation does, so its words never run under the bar's controls. */
-.taste-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px;
+.taste-scroll { height: 100%; overflow-y: auto; scroll-padding-block: calc(var(--bar) + 14px) 24px; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px;
   mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 14px), #000 calc(var(--bar) + 14px), #000 calc(100% - 24px), transparent); }
 /* One left edge for the whole page: the column is as wide as the record and its notes, and the words in it
    keep a reading width. */

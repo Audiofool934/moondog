@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, open, rename, rm, statfs, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { resolveMoondogStateDirectory } from "../../core/state-directory.mjs";
 import { localMusicIndexPath, openLocalMusicIndex } from "../local-music/index-store.mjs";
@@ -23,6 +24,8 @@ const NOTIFY_MS = 250;
 // Counting a library of 50,000 songs takes a moment, so it is told less often while songs are listened to.
 const NOTIFY_LISTENING_MS = 2000;
 const AT_ONCE = 50;
+// The model failing on so many songs in a row is the model's fault, and it is given up until the listener downloads it again.
+const MODEL_FAILURES = 3;
 const LOOK_AGAIN_MS = 30_000;
 // After each song the model rests for a share of the time it worked, so a long library stays in the background.
 const REST_SHARE = 0.25;
@@ -35,6 +38,9 @@ const alive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
 };
+// The process that wrote a lock: one from before this computer started is gone, though its number can be another's now.
+const START_MARGIN_MS = 60_000;
+const holds = (lock, file) => alive(lock.pid) && (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.now() - os.uptime() * 1000 - START_MARGIN_MS;
 const plain = (text) => String(text ?? "").normalize("NFKC").trim().toLowerCase();
 const unit = (vector) => { const length = Math.hypot(...vector) || 1; return vector.map((value) => value / length); };
 
@@ -100,9 +106,16 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
   let failure = null;
   let listening = null;
   let wrote = 0;
+  let broken = false;
+  // Songs the model failed on, by how they were heard, until it is known whether the song or the model is at fault.
+  const suspects = new Map();
 
-  const ready = () => { const kept = readJson(files.ready); return kept?.model === model.id && kept.runtime === runtime.version; };
-  const holder = () => { const lock = readJson(files.lock); return lock && alive(lock.pid) ? lock : null; };
+  const partial = (file) => path.join(files.downloads, `${file.name}.part`);
+  const targets = [...runtime.files.map((file) => ({ file, folder: files.runtime })), ...model.files.map((file) => ({ file, folder: files.model }))];
+  const isKept = ({ file, folder }) => (file.parts
+    ? file.parts.every((part) => sizeOf(path.join(folder, part.name)) === part.to - part.from) : sizeOf(path.join(folder, file.name)) === file.size);
+  const ready = () => { const kept = readJson(files.ready); return !broken && kept?.model === model.id && kept.runtime === runtime.version && targets.every(isKept); };
+  const holder = () => { const lock = readJson(files.lock); return lock && holds(lock, files.lock) ? lock : null; };
   /** { state: off | downloading | ready, model, download, songs, listening, error }. undecoded counts the failed songs that need FFmpeg. */
   function status() {
     const elsewhere = !job && holder();
@@ -135,17 +148,13 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
       } catch (error) { if (error?.code !== "EEXIST") throw error; }
       const lock = readJson(files.lock);
       if (lock?.token === token) return true;
-      if (lock ? alive(lock.pid) : Date.now() - (statSync(files.lock, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 5000) return false;
+      if (lock ? holds(lock, files.lock) : Date.now() - (statSync(files.lock, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 5000) return false;
       await rm(files.lock, { force: true });
     }
     return false;
   }
   const releaseLock = async () => { if (readJson(files.lock)?.token === token) await rm(files.lock, { force: true }); };
 
-  const partial = (file) => path.join(files.downloads, `${file.name}.part`);
-  const targets = [...runtime.files.map((file) => ({ file, folder: files.runtime })), ...model.files.map((file) => ({ file, folder: files.model }))];
-  const isKept = ({ file, folder }) => (file.parts
-    ? file.parts.every((part) => sizeOf(path.join(folder, part.name)) === part.to - part.from) : sizeOf(path.join(folder, file.name)) === file.size);
   const received = () => targets.reduce((sum, each) => sum + (isKept(each) ? each.file.size : Math.min(each.file.size, sizeOf(partial(each.file)) ?? 0)), 0);
 
   // Copies the named ranges of a checked file into files of their own, then deletes it.
@@ -172,6 +181,7 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
   }
 
   async function download({ signal }) {
+    signal.throwIfAborted();
     const missing = targets.filter((each) => !isKept(each));
     // The weights are there twice while they are cut.
     const needed = missing.reduce((sum, { file }) => sum + file.size * (file.parts ? 2 : 1) - Math.min(file.size, sizeOf(partial(file)) ?? 0), SPACE_MARGIN);
@@ -194,24 +204,43 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
   async function turnOn() {
     if (job || closed) return status();
     if (ready()) { listen(); return status(); }
-    if (!await takeLock()) throw setupError("setup_busy", "The sound model is already being set up in the other Moondog window or terminal.");
-    failure = null;
     const controller = new AbortController();
-    job = { controller, received: received() };
-    job.done = (async () => {
-      try { await download(controller); } catch (error) {
-        if (!controller.signal.aborted) {
+    const { signal } = controller;
+    // Set before anything is waited for: two windows can ask at once.
+    const mine = { controller, received: received() };
+    job = mine;
+    failure = null;
+    const locked = takeLock();
+    mine.done = (async () => {
+      let held = false;
+      try {
+        held = await locked;
+        if (!held) return;
+        await stopListening();
+        // A model that kept failing is fetched anew, whatever its files' sizes say.
+        if (broken) await Promise.all([files.model, files.runtime].map((folder) => rm(folder, { recursive: true, force: true })));
+        broken = false;
+        suspects.clear();
+        await engine?.close();
+        engine = null;
+        await download({ signal });
+      } catch (error) {
+        if (!signal.aborted) {
           const known = typeof error?.code === "string" && error.code.startsWith("setup_");
           failure = { code: known ? error.code : "setup_failed", message: known ? error.message : "The sound model could not be set up. Try again." };
         }
       } finally {
-        await releaseLock();
+        if (held) await releaseLock();
         job = null;
       }
-      if (ready()) listen();
+      if (held && ready()) listen();
       notify();
     })();
     notify();
+    if (!await locked) {
+      await mine.done;
+      throw setupError("setup_busy", "The sound model is already being set up in the other Moondog window or terminal.");
+    }
     return status();
   }
   /** Stops a download; what arrived stays, and turning it on again goes on from there. */
@@ -227,6 +256,8 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
     if (!await takeLock()) throw setupError("setup_busy", "The sound model is in use in the other Moondog window or terminal. Close it, then try again.");
     await engine?.close();
     engine = null;
+    broken = false;
+    suspects.clear();
     sql.forget.run(model.id);
     wrote += 1;
     failure = null;
@@ -244,7 +275,7 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
       const filled = fillExcerpt(samples, model.sampleRate * model.excerptSeconds);
       if (!filled) continue;
       signal.throwIfAborted();
-      const vector = await model_().sound(filled);
+      const vector = await model_().sound(filled).catch((error) => { throw Object.assign(new Error(String(error?.message ?? error)), { code: "model_failed" }); });
       vector.forEach((value, n) => { sum[n] += value; });
       heard += 1;
     }
@@ -268,22 +299,32 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
     const work = async () => {
       if (!sql.next.get(...by) || !await takeLock()) return;
       try {
-        let engineFailures = 0;
-        for (let rows = sql.next.all(...by); rows.length && !signal.aborted; rows = rows.length ? rows : sql.next.all(...by)) {
+        // What a converter left behind when Moondog ended in the middle of a song. Only the lock's holder listens.
+        await rm(files.temporary, { recursive: true, force: true });
+        const waiting = () => sql.next.all(...by).filter((row) => !suspects.has(`${row.track_id}:${row.heard}`));
+        for (let rows = waiting(); rows.length && !signal.aborted; rows = rows.length ? rows : waiting()) {
           const row = rows.shift();
           const began = performance.now();
           // Listening to it would download it, and a whole library of them would fill the disk.
           if (await localMusic?.onlyInCloud?.(row.path)) { keep(row, { error: "in_cloud" }); notifySoon(); continue; }
           try {
             keep(row, { vector: await hear(row, signal) });
-            engineFailures = 0;
+            // The model works, so those it failed on before are the songs' fault.
+            for (const each of suspects.values()) keep(each.row, { error: each.error });
+            suspects.clear();
           } catch (error) {
             if (signal.aborted) return;
             // A drive taken away in the middle says nothing about the song: the next scan marks it.
             if (!existsSync(row.path)) return;
-            keep(row, { error: error?.code === "no_decoder" || error?.code === "silent" ? error.code : String(error?.message ?? error).slice(0, 300) });
-            // The model itself failing again and again is not the songs' fault.
-            if (!["no_decoder", "silent"].includes(error?.code) && (engineFailures += 1) >= 20) { failure = { code: "sound_model_failed", message: "The sound model keeps failing, so Moondog stopped listening." }; return; }
+            const message = String(error?.message ?? error).slice(0, 300);
+            if (error?.code === "model_failed") {
+              suspects.set(`${row.track_id}:${row.heard}`, { row, error: message });
+              if (suspects.size >= MODEL_FAILURES) {
+                broken = true;
+                failure = { code: "sound_model_failed", message: "The sound model stopped working. Download it again." };
+                return;
+              }
+            } else keep(row, { error: ["no_decoder", "silent"].includes(error?.code) ? error.code : message });
           }
           notifySoon();
           await pause((performance.now() - began) * REST_SHARE);

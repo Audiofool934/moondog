@@ -122,11 +122,14 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     if (event.button !== 0 || event.target.closest("button") || room.arm.under(deep, event)) return;
     try { root.setPointerCapture(event.pointerId); } catch { /* A synthetic press has no pointer to capture. */ }
     const started = native?.dragWindow?.("start");
-    root.addEventListener("pointerup", async () => {
+    const over = new AbortController();
+    // A press the system takes away lets go of the window too, and is no click.
+    for (const end of ["pointerup", "pointercancel"]) root.addEventListener(end, async () => {
+      over.abort();
       await started;
       const moved = (await native?.dragWindow?.("end")) ?? 0;
-      if (moved < 4 && !pinned) show(false);
-    }, { once: true });
+      if (end === "pointerup" && moved < 4 && !pinned) show(false);
+    }, { signal: over.signal });
   });
   root.addEventListener("click", (event) => { if (event.detail && room.arm.under(deep, event)) room.arm.set(); });
   root.addEventListener("pointermove", (event) => room.arm.near(deep, event));
