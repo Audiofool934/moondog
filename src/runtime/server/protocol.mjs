@@ -28,6 +28,8 @@ export const RUN_VARIABLES = Object.freeze(["MOONDOG_PROVIDER", "MOONDOG_MODEL",
 export const MEMORY_IN_USE_EXIT = 75;
 export const SERVER_OWNS_EXIT = 76;
 
+// Time that a changed clock leaves alone.
+export const elapsed = () => performance.now();
 export const coded = (code, message, details) => Object.assign(new Error(message), { code }, details);
 
 /**

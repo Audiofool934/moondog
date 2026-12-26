@@ -14,6 +14,7 @@ import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
 import { canCut, playableFile } from "./playable-file.mjs";
 import { matchOwnSongs, readPlaylistFile } from "./playlist-file.mjs";
+import { rollBack } from "../../core/sqlite.mjs";
 import { DISC_FOLDER, isAudioFile, loadParser, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
 
 /** The library's collection of these songs. */
@@ -189,7 +190,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   };
   const transaction = (work) => {
     database.exec("BEGIN IMMEDIATE");
-    try { const result = work(); database.exec("COMMIT"); return result; } catch (error) { database.exec("ROLLBACK"); throw error; }
+    try { const result = work(); database.exec("COMMIT"); return result; } catch (error) { rollBack(database); throw error; }
   };
   const now = () => new Date(clock()).toISOString();
   const notify = () => { for (const listener of listeners) { try { listener(status()); } catch { /* A surface's redraw can't stop a scan. */ } } };

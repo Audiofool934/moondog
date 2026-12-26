@@ -259,6 +259,12 @@ test("on a Mac with the app, launchd runs the app's own server once, without key
   assert.ok(!job.includes("fictional-key") && job.includes("a &amp; b") && job.includes(paths.config) && job.includes("ELECTRON_RUN_AS_NODE"));
   assert.ok(!/KeepAlive|RunAtLoad/u.test(job));
   assert.equal(job, launchdJob({ label: /<key>Label<\/key>\s*<string>([^<]+)/u.exec(job)[1], ...app, paths, environment: keyed }));
+  // Over SSH there is no desktop login for launchd to put it in.
+  const started = await startServer({ paths, environment, platform: "darwin", applications, run: async () => { throw new Error("Domain does not support specified action"); } });
+  assert.equal(started.by, "node");
+  await until(() => askServer(paths, "server.status").catch(() => null));
+  assert.equal(await stopServer(paths, { now: true }), "stopped");
+  await until(() => readFile(paths.owner).then(() => false, () => true));
 });
 
 test("a server that cannot start is given up soon, and the client can do without it", posix, async (t) => {
@@ -308,6 +314,74 @@ test("a server whose files are gone lets its reply end, then leaves the clients 
   await client().openRoom({}, { onMessage() {} });
   assert.ok(next, "the last one is in another server");
   assert.deepEqual(heard, [{ type: "exit", restart: 0 }]);
+});
+
+test("a server whose socket is cleaned away makes another, and one whose memory was replaced ends", posix, async (t) => {
+  let displaced = false;
+  const { client, rooms, paths, server } = await served(t, { socketWatchMs: 50, displaced: () => displaced });
+  const heard = [];
+  await client().openRoom({}, { onMessage: (message) => heard.push(message) });
+  await rm(paths.socket);
+  await client({ start: async () => ({ exited: Promise.resolve(76) }) }).openRoom({}, { onMessage() {} });
+  rooms[0].send("still here");
+  await until(() => heard.length === 1, "the first client keeps its connection");
+  displaced = true;
+  await until(() => rooms.every(({ left }) => left === 1));
+  assert.equal(rooms[0].restart, 0, "the clients open again on the files that are there now");
+  for (const { end } of rooms) end();
+  await server.closed;
+});
+
+test("a client waits for a server that is finishing its replies, says so, and does not wait for ever", posix, async (t) => {
+  const { client, rooms, paths, server } = await served(t);
+  await client().openRoom({}, { onMessage() {} });
+  await askServer(paths, "server.stop");
+  const waits = [];
+  let next = null;
+  const opened = client({ endingLimit: 1_500, onWaiting: (why) => waits.push(why), start: async () => {
+    next ??= createRuntimeServer({ paths, version: "0.0.0-test", runCommand: async () => ({}), openRoom: async () => ({ ended: Promise.resolve(), receive() {}, leave() {}, interrupt() {} }) });
+    await next.listen();
+    return { exited: new Promise(() => {}) };
+  } }).openRoom({}, { onMessage() {} });
+  await until(() => waits.length === 1);
+  assert.deepEqual([waits, rooms[0].interrupted], [["ending"], 0]);
+  await server.closed;
+  assert.equal(rooms[0].interrupted, 1, "a reply whose model never answers is stopped in the end");
+  (await opened).close();
+  await next.stop();
+});
+
+test("a server that stopped answering is ended and replaced, and another program is left alone", posix, async (t) => {
+  const { root, environment, paths } = await directories(t);
+  const mute = async (name) => {
+    const file = path.join(root, name);
+    await writeFile(file, `require("node:net").createServer(() => {}).listen(${JSON.stringify(paths.socket)}, () => console.log("ready"));`);
+    const child = spawn(process.execPath, ["--input-type=commonjs", "-e", `require(${JSON.stringify(file)})`, file, "serve"], { stdio: ["ignore", "pipe", "inherit"] });
+    t.after(() => child.kill("SIGKILL"));
+    await once(child.stdout, "data");
+    await writeFile(paths.owner, String(child.pid));
+    return child;
+  };
+  const other = await mute("other.cjs");
+  const waiting = { environment, version: "0.0.0-test", silentMs: 300 };
+  const refused = createRuntimeClient({ ...waiting, start: async () => assert.fail("nothing is started") });
+  t.after(() => refused.close());
+  await assert.rejects(refused.openRoom({}, { onMessage() {} }), { code: "server_unavailable", message: /could not be stopped/u });
+  assert.equal(await stopServer(paths, { now: true, silentMs: 300 }), "busy");
+  assert.equal(other.exitCode ?? other.signalCode, null);
+  other.kill("SIGKILL");
+  await once(other, "exit");
+  await rm(paths.socket, { force: true });
+  const hung = await mute("moondog.mjs");
+  let next = null;
+  const client = createRuntimeClient({ ...waiting, start: async () => {
+    next = createRuntimeServer({ paths, version: "0.0.0-test", runCommand: async () => ({}), openRoom: async () => ({ ended: Promise.resolve(), receive() {}, leave() {}, interrupt() {} }) });
+    await next.listen();
+    return { exited: new Promise(() => {}) };
+  } });
+  t.after(() => { client.close(); return next?.stop({ mode: "interrupt" }); });
+  await client.openRoom({}, { onMessage() {} });
+  assert.equal(hung.signalCode, "SIGKILL");
 });
 
 test("a server closes what it inherited from Electron, and nothing else", { skip: process.platform !== "linux" }, async (t) => {

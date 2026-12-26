@@ -1,7 +1,7 @@
 // Serves this process's rooms and shared commands to local clients. A client draws one room and may leave
 // at any time: a reply under way goes on. What a room does is decided elsewhere (room-host.mjs); this file
 // only carries it.
-import { chmod, rm } from "node:fs/promises";
+import { chmod, lstat, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import { coded, readMessages, secureDirectory, SERVER_PROTOCOL, writeMessage } from "./protocol.mjs";
@@ -10,6 +10,8 @@ export const IDLE_EXIT_MS = 60_000;
 // A client this far behind has stopped reading. It is let go, and opens its room again when it is back.
 export const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
 const HELLO_MS = 10_000;
+// How often the server looks whether its socket is still there. A client gives up after twice this time.
+const SOCKET_WATCH_MS = 4_000;
 // This many stray errors in this time are no longer one room's mistake.
 const RUNAWAY_ERRORS = 50;
 const RUNAWAY_MS = 10_000;
@@ -36,10 +38,11 @@ export function containErrors({ output = process.stderr, exit = () => process.ex
  * once its last reply is saved. runCommand(params) returns a one-shot command's answer. busy(): whether
  * anything else would be lost if the process ended. paths: from serverPaths. settings: the names of the
  * settings the server started with, for its status. windows: whether this server can draw the desktop's room.
- * outdated(): whether the files this server runs from are gone or replaced.
+ * outdated(): whether the files this server runs from are gone or replaced. displaced(): whether the memory
+ * it has open is no longer the one in the state directory. onInterrupt(): a stop that does not wait has begun.
  */
-export function createRuntimeServer({ openRoom, runCommand, busy = () => false, running = () => 0, paths, version, settings = [], windows = false, outdated = () => false,
-  onClose = async () => {}, idleMs = IDLE_EXIT_MS, maxBacklog = MAX_BACKLOG_BYTES }) {
+export function createRuntimeServer({ openRoom, runCommand, busy = () => false, running = () => 0, paths, version, settings = [], windows = false, outdated = () => false, displaced = () => false, onInterrupt = () => {},
+  onListen = async () => {}, onClose = async () => {}, idleMs = IDLE_EXIT_MS, socketWatchMs = SOCKET_WATCH_MS, maxBacklog = MAX_BACKLOG_BYTES }) {
   const clients = new Set();
   const sockets = new Set();
   const rooms = new Set();
@@ -127,7 +130,7 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
       writeMessage(client.socket, { id, error: { code: typeof code === "string" ? code : error instanceof TypeError ? "invalid_request" : "server_error", message, ...(protocol ? { protocol, version: ours } : {}) } });
     }
   }
-  const server = createServer((socket) => {
+  const accept = (socket) => {
     const client = { socket, kind: null, room: null, greeted: false, gone: false };
     sockets.add(socket);
     client.helloTimer = setTimeout(() => socket.destroy(), HELLO_MS);
@@ -148,21 +151,47 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
       client.room?.leave?.();
       if (clients.delete(client)) watchIdle();
     });
-  });
+  };
+  let server = null;
+  let socketId = null;
+  let socketTimer = null;
+  const socketNow = () => lstat(paths.socket).then(({ ino }) => ino, () => null);
 
   /** The caller owns the state directory, so a socket already there was left by a server that ended. */
   async function listen() {
     await secureDirectory(paths.socketDirectory, { create: true });
     await rm(paths.socket, { force: true });
+    server = createServer(accept);
     await new Promise((resolve, reject) => { server.once("error", reject); server.listen(paths.socket, resolve); });
     await chmod(paths.socket, 0o600);
+    socketId = await socketNow();
+    await onListen();
+    watchSocket();
     watchIdle();
+  }
+  // A socket that was cleaned away, such as from /tmp, would leave a server that nobody reaches and that
+  // keeps the memory from everyone else.
+  function watchSocket() {
+    clearTimeout(socketTimer);
+    if (stopping) return;
+    socketTimer = setTimeout(async () => {
+      if (stopping) return;
+      // The listener's files were removed or put back from a copy. What this server writes no longer counts.
+      if (displaced()) return void stop({ restart: 0 });
+      if (await socketNow() === socketId || stopping) return watchSocket();
+      // Connections it already has stay open.
+      server.close();
+      await listen().catch((error) => { process.emitWarning(error); watchSocket(); });
+    }, socketWatchMs);
+    socketTimer.unref();
   }
   /** drain lets the running replies end; interrupt stops and saves them. A later interrupt hurries a drain. */
   function stop({ mode = "drain", restart = null } = {}) {
+    if (mode === "interrupt") onInterrupt();
     if (stopping && mode === "interrupt") for (const room of rooms) room.interrupt();
     stopping ??= (async () => {
       clearTimeout(idleTimer);
+      clearTimeout(socketTimer);
       try {
         const ending = [...rooms].map((room) => { if (mode === "interrupt") room.interrupt(restart); else room.leave(restart); return room.ended; });
         await Promise.allSettled(ending);

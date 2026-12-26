@@ -15,6 +15,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 import { albumFamily, namedLibraryRecording } from "./library-names.mjs";
+import { rollBack } from "./sqlite.mjs";
 import { parsePlaylistLink } from "../integrations/playlist-links.mjs";
 
 const LIBRARY_SCHEMA_VERSION = 1;
@@ -469,7 +470,7 @@ class LibraryStore {
       if (notify) for (const listener of this.#listeners) { try { listener(); } catch { /* A surface's redraw can't undo the write. */ } }
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
