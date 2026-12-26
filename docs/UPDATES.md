@@ -34,7 +34,27 @@ An idle [background server](TERMINAL_GUIDE.md#local-memory) is stopped for you. 
 
 If you use both the npm version and the desktop app, update both.
 While a newer Moondog's server is running, 0.4.0-beta.12 and older wait five seconds and then stop with `database is locked`.
-Your data is not affected: the older version opens it again once the server has stopped.
+The older desktop app shows that line under "Moondog stopped" and quits, before you can use its update button.
+Your data is not affected. To open the older version:
+
+1. Quit the newer Moondog, in the window and in every terminal.
+2. Wait a minute for its server to leave, or run the newer version's `moondog serve --stop`.
+3. Open the older one, and update it from there.
+
+`moondog update` works in 0.4.0-beta.12 even while the desktop app's newer server is running.
+If the older version was open first, a newer terminal opens beside it without the server.
+
+## Going back to 0.4.0-beta.12
+
+Quit Moondog everywhere and run `moondog serve --stop`, because 0.4.0-beta.12 has no command that stops the server. Then:
+
+- **npm:** `npm install --global @audiofool/moondog@0.4.0-beta.12`
+- **Desktop:** install that version from its [GitHub release](https://github.com/Audiofool934/moondog/releases/tag/v0.4.0-beta.12) over the newer one.
+
+It opens the same conversations, library and history. These differ until you update again:
+
+- Messages still waiting behind a reply are not shown. They are kept.
+- Songs from your own music folders stay in your playlists, but that version can't play their files. One you copy to another playlist there loses its link to the file for good, so add it again after updating.
 
 ## Data and interrupted updates
 
