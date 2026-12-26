@@ -334,6 +334,9 @@ function sendLibrary() {
       setTimeout(() => send({ type: "library-point", ids: REAL.filter((each) => wanted.test(`${each.name} ${each.artist} ${each.genre}`)).slice(0, 60).map((each) => `album:${fold(each.name)}|${fold(each.artist)}`) }), Number(process.env.MOONDOG_HARNESS_POINT_AFTER ?? 4000));
     }
   }
+  sendOpen();
+}
+function sendOpen() {
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
 }
 // The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
@@ -446,7 +449,8 @@ function place(kind, id, parentId, beforeId) {
   nodes.forEach(([, each], index) => { each.position = index; });
 }
 function library(data) {
-  if (data.type === "library-open") libraryOpen = data.id ?? null;
+  // As in the app, opening a playlist sends that playlist alone.
+  if (data.type === "library-open") { libraryOpen = data.id ?? null; sendOpen(); return; }
   if (data.type === "library-search") send({ type: "library-found", query: data.query, entries: data.query ? gathered(`search:${data.query}`).entries : [] });
   if (data.type === "library-folder-save") {
     if (!data.id) { const id = `lf${LIBRARY.folders.length + 10}`; LIBRARY.folders.push({ id, parentId: data.parentId ?? null, name: data.name, position: 0 }); place("folder", id, data.parentId ?? null, LIBRARY.folders.find((folder) => (folder.parentId ?? null) === (data.parentId ?? null))?.id); }
@@ -669,6 +673,10 @@ const TASTE_HISTORY = (() => {
 })();
 function tastePage() {
   if (taste.empty) return { type: "taste", state: "empty", lines: ["Nothing to look at yet.", "Import your history or library and it will show up here."] };
+  const page = readTaste();
+  return taste.waiting ? { type: "taste", state: "reading", lines: [], reading: page.reading } : page;
+}
+function readTaste() {
   const subjects = TASTE_SUBJECTS.map((subject) => {
     const stance = taste.choices.get(subject.key) ?? null;
     const said = stance === "like" ? "You said: I like this · 2026-10-12" : stance === "avoid" ? "You said: keep this out · 2026-10-20" : null;
@@ -756,7 +764,8 @@ const STATES = {
   },
   playlist(id = "lp1") {
     STATES.library();
-    setTimeout(() => document.querySelector(`[data-library] .row[data-id="${id}"] .open`)?.click(), 260);
+    const open = () => { const row = document.querySelector(`[data-library] .row[data-id="${id}"] .open`); if (row) row.click(); else setTimeout(open, 30); };
+    setTimeout(open, 260);
   },
   "playlist-saved"() { STATES.playlist("saved"); },
   // The room turned to the library: its top level, a folder stepped into, an album opened, and a search.
@@ -1025,6 +1034,19 @@ const STATES = {
   "settings-playback"() { STATES.reply(); slash("service"); },
   // Music generation beside the music services: on, with the pointer on its row; off with the install
   // found; and not found, its row opened to the folder and Check again.
+  // The listener's own folders of music: one read, one being read, and one on a drive that is away.
+  "settings-music-folders"() {
+    STATES.reply();
+    slash("import");
+    setTimeout(() => {
+      send({ type: "music-folders", scanning: { folder: "/Users/example/Music/Bandcamp", read: 148, total: 312 }, folders: [
+        { id: "f1", path: "/Users/example/Music/Records", songs: 1284, available: true, unreadable: 3 },
+        { id: "f2", path: "/Users/example/Music/Bandcamp", songs: 148, available: true, unreadable: 0 },
+        { id: "f3", path: "/Volumes/Tapes/Live", songs: 96, available: false, unreadable: 0 },
+      ] });
+      setTimeout(() => document.querySelector('.sheet [data-key="import:music-folder"]')?.scrollIntoView({ block: "end" }), 200);
+    }, 300);
+  },
   "settings-generation"() { STATES["settings-playback"](); return { hover: '.sheet [data-key="generation:stable-audio"]' }; },
   "settings-generation-off"() {
     ready({ generation: { ...STATUS.generation, state: "off", enabled: false } });
@@ -1131,6 +1153,8 @@ const STATES = {
     setTimeout(() => document.querySelector('[data-key="subject:track:lanterns on the water|juniper & vale"]')?.click(), 250);
     setTimeout(() => document.querySelector('[data-key="why:track:lanterns on the water|juniper & vale"]')?.click(), 450);
   },
+  // A long history still being read: the saved reading stands, the record is being cut.
+  "taste-reading"() { taste.waiting = true; STATES.taste(); },
   "taste-no-reading"() { taste.reading = false; STATES.taste(); },
   "taste-empty"() { taste.empty = true; STATES.taste(); },
   "taste-short"() { taste.from = "2026-04-06"; STATES.taste(); },

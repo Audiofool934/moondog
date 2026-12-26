@@ -26,7 +26,7 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
 import "./style.css";
@@ -294,6 +294,8 @@ $("flip").addEventListener("click", (event) => {
   if (button.dataset.faceButton === "conversation" && state.face === "conversation" && !state.taste && foldedByHand) { foldRecord(false); renderFlip(); return; }
   void flip(button.dataset.faceButton);
 });
+// The sleeve a playlist, album or artist has on the library's top level.
+const sleeveOnFace = (id) => $("face").querySelector(`:is(.tile[data-key="${CSS.escape(id)}"] .tile-art, .album-item[data-album="${CSS.escape(id)}"] .album-art)`);
 // A playlist, album or artist opens on the library face, which turns round first when the conversation shows.
 function openPlaylist(id) {
   if (state.shelf?.id === id && state.face === "library" && !state.taste) { shelf.focus(); return; }
@@ -301,7 +303,7 @@ function openPlaylist(id) {
   if (state.taste) closeTaste({ quiet: true });
   if (state.shelf?.id !== id) {
     state.shelf = { id, playlist: null };
-    shelf.reset();
+    shelf.reset(state.face === "library" ? sleeveOnFace(id)?.getBoundingClientRect() : null);
     send({ type: "library-open", id });
   }
   if (state.face !== "library") void flip("library");
@@ -310,11 +312,16 @@ function openPlaylist(id) {
 // Closing a playlist goes back up to the library's top level, still on the library face.
 function closePlaylist({ focus = true } = {}) {
   if (!state.shelf) return;
+  const { id } = state.shelf;
+  const from = focus ? shelf.place : null;
   state.shelf = null;
   if (focus) endLibraryReply();
   send({ type: "library-open", id: null });
   renderShelf();
-  if (focus) focusFace();
+  if (!focus) return;
+  focusFace();
+  const sleeve = from && sleeveOnFace(id);
+  if (sleeve) travel(sleeve, from);
 }
 // Capture the location when the listener sends. The name is visible in the message, the id remains
 // exact if two items share a name or the listener browses elsewhere while this message waits.
