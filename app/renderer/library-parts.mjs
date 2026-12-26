@@ -99,7 +99,9 @@ export function songRow({ t, onPlay, onMenu }) {
     const gone = entry.kind === "made" && !entry.audio_kept;
     item.classList.toggle("gone", gone);
     item.classList.toggle("made", entry.kind === "made");
-    if (gone) item.dataset.tip = t()("receiptOnly"); else delete item.dataset.tip;
+    const away = isAway(entry);
+    item.classList.toggle("away", away);
+    if (gone || away) item.dataset.tip = t()(gone ? "receiptOnly" : "songAway"); else delete item.dataset.tip;
     const cover = entryCover(entry);
     if (row.cover !== cover) { row.cover = cover; drawCover(thumb, cover, null, { bare: smallRecord }); }
     more.setAttribute("aria-label", t()("entryActions"));
@@ -112,6 +114,9 @@ export function songRow({ t, onPlay, onMenu }) {
   };
   return row;
 }
+// A song that is only a file of the listener's, on a drive that is not connected or since deleted. A service can still have it.
+const SERVICE_REFS = ["spotify_uri", "apple_music_id", "netease_id", "qq_music_id"];
+export const isAway = (entry) => Boolean(entry.refs?.local_id && !entry.on_device && !SERVICE_REFS.some((ref) => entry.refs[ref]));
 const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
 /** Whether the player's song is this entry: the same name, and one of its artists when the player names any. */
 export function sameSong(entry, now) {

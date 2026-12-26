@@ -1422,7 +1422,16 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The listener's folders of music and how far reading them has come. A scan reports often, so the window hears a few times a second.
   const localMusic = base.localMusic ?? null;
   let foldersTimer = null;
-  const sendMusicFolders = () => { if (localMusic && !closed) send({ type: "music-folders", ...localMusic.status() }); };
+  // A drive that comes or goes changes which songs of the open playlist are here, not the library itself.
+  let foldersHere = null;
+  const sendMusicFolders = () => {
+    if (!localMusic || closed) return;
+    const status = localMusic.status();
+    send({ type: "music-folders", ...status });
+    const here = status.folders.filter((folder) => folder.available).map((folder) => folder.id).join();
+    if (foldersHere !== null && here !== foldersHere) void sendPlaylist().catch(() => {});
+    foldersHere = here;
+  };
   const unsubscribeFolders = localMusic?.subscribe(() => {
     foldersTimer ??= setTimeout(() => { foldersTimer = null; sendMusicFolders(); }, 250);
   }) ?? null;

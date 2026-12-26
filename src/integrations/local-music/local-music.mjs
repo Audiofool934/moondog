@@ -15,7 +15,7 @@ import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from ".
 import { canCut, playableFile } from "./playable-file.mjs";
 import { matchOwnSongs, readPlaylistFile } from "./playlist-file.mjs";
 import { rollBack } from "../../core/sqlite.mjs";
-import { DISC_FOLDER, isAudioFile, loadParser, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
+import { DISC_FOLDER, isAudioFile, loadParser, namesFromPlace, readFolderCover, readTags } from "./read-tags.mjs";
 import { soundOfFile } from "./sound-of-file.mjs";
 
 /** The library's collection of these songs. */
@@ -26,6 +26,10 @@ const BATCH = 100;
 const CHANGE_SETTLES_MS = 3000;
 const LOOK_AGAIN_MS = 10 * 60_000;
 const OPENS_SLOWLY_MS = 2000;
+// While a folder is read for a long time its songs join the library after this long, then each time that doubles.
+const FIRST_SONGS_MS = 5000;
+// The fingerprint of a song that is in iCloud and has not been downloaded, before its path. Nothing in it was read.
+const IN_CLOUD = "cloud:";
 const AWAY = 0;
 const REFUSED = -1;
 
@@ -131,7 +135,7 @@ function resolveFolder(typed, cwd) {
  * libraryStore receives the songs. Everything else about them stays in the index.
  */
 export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date(),
-  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS } = {}) {
+  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, home = homedir() } = {}) {
   const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
   const covers = path.join(localMusicDirectory(environment), "covers");
   const listeners = new Set();
@@ -141,6 +145,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   let progress = null;
   let again = false;
   let watching = null;
+  let started = 0;
+  let fillAfter = 0;
 
   const sql = {
     folders: database.prepare(`SELECT f.folder_id AS id, f.path, f.available, f.scanned_at,
@@ -269,8 +275,13 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       cutters.set(type, can);
       return can;
     };
-    const current = async (row) => {
+    // iCloud Drive keeps a file's name and size when it takes the file off this Mac, and reading one downloads it. A
+    // whole library of them would fill the disk, so they are left where they are until the listener plays them.
+    const inCloud = (file, info) => platform === "darwin" && info.blocks === 0 && info.size > 64 * 1024 && inside(file, home);
+    const current = async (row, away) => {
       if (row.cue === "gone") return false;
+      if (away) return true;
+      if (row.fingerprint.startsWith(IN_CLOUD)) return false;
       const [stamp, how] = row.cue?.split(":") ?? [null, null];
       const beside = sheets.get(row.path)?.stamp ?? null;
       return (stamp === "inside" ? beside === null : stamp === beside) && !(how === "whole" && await cuts(row.path));
@@ -300,16 +311,18 @@ export async function createLocalMusic({ libraryStore, environment = process.env
         if (!info) continue;
         const modified = Math.round(info.mtimeMs);
         const before = known.get(file) ?? [];
+        const away = inCloud(file, info);
         const kept = [];
-        for (const row of before) if (row.size === info.size && row.modified_ms === modified && await current(row)) kept.push(row);
+        // What was read before still names a song that has since left for iCloud, even if it was changed elsewhere.
+        for (const row of before) if ((away || (row.size === info.size && row.modified_ms === modified)) && await current(row, away)) kept.push(row);
         if (kept.length) {
           for (const row of kept) if (row.missing || row.folder_id !== folder.id) batch.push(() => sql.adopt.run(folder.id, row.track_id));
         } else {
-          const fingerprint = await soundOfFile(file, info.size).catch(() => null);
+          const fingerprint = away ? IN_CLOUD + file : await soundOfFile(file, info.size).catch(() => null);
           if (!fingerprint) continue;
           let tags = null;
           let problem = null;
-          try { tags = await readTags(file, { root: folder.path }); }
+          try { if (!away) tags = await readTags(file, { root: folder.path }); }
           catch (error) {
             // A drive taken away in the middle of a reading is not a broken song.
             if (!(await stat(file).catch(() => null))) continue;
@@ -326,7 +339,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
             if (can) songs = parts;
             if (parts || beside) cue = `${beside?.stamp ?? "inside"}:${parts && !can ? "whole" : "cut"}`;
           }
-          songs ??= [{ start_ms: 0, end_ms: null, ...(tags ?? namesFromFile(file)) }];
+          songs ??= [{ start_ms: 0, end_ms: null, ...(tags ?? namesFromPlace(file, folder.path)) }];
           const ids = songs.map((t) => {
             const own = before.find((row) => row.start_ms === t.start_ms);
             if (own) return own.track_id;
@@ -343,7 +356,11 @@ export async function createLocalMusic({ libraryStore, environment = process.env
               t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, cover, cue, now()));
           });
         }
-        if (batch.length >= BATCH) { flush(); await pause(); }
+        if (batch.length >= BATCH) {
+          flush();
+          await pause();
+          if (performance.now() - started >= fillAfter) { fillAfter *= 2; fillLibrary(); }
+        }
       }
     });
     await Promise.all(readers);
@@ -411,6 +428,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     scanning = (async () => {
       // With no folder yet there is nothing to wait for, and `scanning` must be set before it is cleared.
       await null;
+      started = performance.now();
+      fillAfter = firstSongsMs;
       try {
         do {
           again = false;

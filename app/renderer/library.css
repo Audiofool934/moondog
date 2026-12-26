@@ -100,8 +100,8 @@
 .shelf-row .more:hover { background: var(--surface); box-shadow: var(--edge); color: var(--text); }
 /* A made track whose audio a stream already let go keeps its place and receipt: its name steps back and its sleeve is
    printed thin. */
-.shelf-row.gone .shelf-words strong { color: var(--text-3); }
-.shelf-row.gone .sleeve img { filter: grayscale(1); opacity: 0.55; }
+.shelf-row:is(.gone, .away) .shelf-words strong { color: var(--text-3); }
+.shelf-row:is(.gone, .away) .sleeve img { filter: grayscale(1); opacity: 0.55; }
 /* Up one level, to the library's top: a chevron pointing back, where the playlist's sleeve begins. */
 .shelf-back { display: grid; margin: -14px 0 10px max(-6px, calc((100% - var(--shelf)) / 2 - 6px)); color: var(--mark); }
 .shelf-back .icon { width: 13px; height: 13px; }
