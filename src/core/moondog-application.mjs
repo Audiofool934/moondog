@@ -2623,7 +2623,7 @@ export class MoondogApplication {
       typeof this.domainServices.profileStatus === "function"
     ) {
       // The status counts every play, so a long history is read in small steps first.
-      await this.readListeningAhead();
+      await this.readListeningAhead({ checkReading: false });
       return this.domainServices.profileStatus();
     }
     const source = await this.sourceStatus();

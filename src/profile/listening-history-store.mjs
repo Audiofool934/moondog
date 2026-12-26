@@ -2754,9 +2754,10 @@ class ListeningHistoryStore {
    * Reads a long history before anyone asks about it, with a pause after each page of plays, so whatever
    * comes meanwhile is answered between them. Anything written meanwhile ends it, and the next question
    * then reads what is left, as it would have without this. Callers that come while it runs share the one
-   * read, which goes on as long as any of them still wants it.
+   * read, which goes on as long as any of them still wants it. Counts alone need no saved reading, so
+   * `checkReading: false` leaves out checking it, unless another caller wants that too.
    */
-  async readAhead({ subjectId, signal } = {}) {
+  async readAhead({ subjectId, signal, checkReading = true } = {}) {
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     const subject = subjectId.toLowerCase();
     if (this.#closed) return false;
@@ -2764,17 +2765,20 @@ class ListeningHistoryStore {
     const key = `${subject}:${version}:${this.#readingThrough(subject)}`;
     if (this.#readAheadOf === key) return true;
     if (this.#ahead?.key !== key) {
-      const ahead = { key, signals: [signal] };
+      const ahead = { key, signals: [signal], checkReading };
       ahead.done = this.#readUnhurried(subject, () => this.#closed || this.profileDataVersion() !== version ||
-        ahead.signals.every((each) => each?.aborted === true))
-        .then((finished) => { if (finished) this.#readAheadOf = key; return finished; })
+        ahead.signals.every((each) => each?.aborted === true), () => ahead.checkReading)
+        .then((finished) => { if (finished === "checked") this.#readAheadOf = key; return Boolean(finished); })
         .finally(() => { if (this.#ahead === ahead) this.#ahead = null; });
       this.#ahead = ahead;
-    } else this.#ahead.signals.push(signal);
+    } else {
+      this.#ahead.signals.push(signal);
+      this.#ahead.checkReading ||= checkReading;
+    }
     return await this.#ahead.done;
   }
 
-  async #readUnhurried(subject, stopped) {
+  async #readUnhurried(subject, stopped, checksReading) {
     const unhurried = async (steps) => {
       for (;;) {
         const { done, value } = steps.next();
@@ -2784,7 +2788,7 @@ class ListeningHistoryStore {
       }
     };
     // Every reply says what the history covers, and none waits for the rest.
-    this.listeningCoverage({ subjectId: subject });
+    if (checksReading()) this.listeningCoverage({ subjectId: subject });
     await nextTurn();
     if (stopped()) return false;
     if (this.#plays?.subjectId !== subject) {
@@ -2799,11 +2803,14 @@ class ListeningHistoryStore {
       if (!value) return false;
       this.#projection = { version: `${subject}:${this.listeningDataVersion()}`, value };
     }
+    if (!checksReading()) return "counted";
+    // Kept from the start, unless whoever wanted the reading came later.
+    this.listeningCoverage({ subjectId: subject });
     const projection = this.#projection.value;
     // Without a saved reading there is nothing to check against the history.
     const through = this.#readingThrough(subject);
-    if (!through) return true;
-    return Boolean(await unhurried(projection.historyDigests(through)) && await unhurried(this.#storedPlaysDigest(subject)));
+    if (!through) return "checked";
+    return await unhurried(projection.historyDigests(through)) && await unhurried(this.#storedPlaysDigest(subject)) ? "checked" : false;
   }
 
   profileCatalog({ subjectId, readingThrough } = {}) {
