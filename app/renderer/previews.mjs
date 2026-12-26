@@ -26,6 +26,26 @@ const generatedMedia = (value) => /^moondog-media:\/\/generated\/[0-9a-f]{8}-[0-
 const localMedia = (value) => /^moondog-media:\/\/local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(String(value ?? "")) ? value : null;
 const localCover = (value) => /^moondog-media:\/\/local\/cover\/[0-9a-f]{40}\.(?:jpg|png|webp)$/u.test(String(value ?? "")) ? value : null;
 
+// The system's media controls can't open Moondog's own addresses, so they are handed the picture itself.
+let drawn = { image: null, src: null };
+function drawnCover(address) {
+  if (drawn.image !== address) {
+    drawn = { image: address, src: new Promise((resolve) => {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.addEventListener("load", () => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 300 });
+        const side = Math.min(image.naturalWidth, image.naturalHeight);
+        canvas.getContext("2d").drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 300, 300);
+        try { resolve(canvas.toDataURL("image/jpeg", 0.85)); } catch { resolve(null); }
+      }, { once: true });
+      image.addEventListener("error", () => resolve(null), { once: true });
+      image.src = address;
+    }) };
+  }
+  return drawn.src;
+}
+
 // Its cover, which main draws from the track's receipt in characters (src/integrations/stable-audio/cover.mjs).
 const coverOf = (media) => (media ? `${media}/cover.svg` : null);
 
@@ -174,7 +194,10 @@ export function createPreviews({ send, onChange }) {
     const track = current();
     if (session && track) {
       session.metadata = new MediaMetadata({ title: track.title, artist: track.generated ? "Moondog" : track.artist_credit,
-        artwork: track.image && !track.generated && !track.local ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
+        artwork: track.image && !track.generated && !localCover(track.image) ? [{ src: track.image, sizes: "600x600", type: "image/jpeg" }] : [] });
+      if (localCover(track.image)) void drawnCover(track.image).then((src) => {
+        if (src && current() === track && session.metadata) session.metadata.artwork = [{ src, sizes: "300x300", type: "image/jpeg" }];
+      });
       session.playbackState = audioPlaying && !audio.paused ? "playing" : "paused";
     }
     onChange();

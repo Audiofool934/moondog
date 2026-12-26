@@ -8,6 +8,7 @@ import { mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } fro
 import { homedir } from "node:os";
 import path from "node:path";
 import { sourceLibraryId } from "../../core/library-store.mjs";
+import { catalogNameKey, sameCreditedArtist } from "../../core/track-title.mjs";
 import { lexicalCompare } from "../../core/values.mjs";
 import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
@@ -178,6 +179,11 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     track: database.prepare(`SELECT t.*, f.available FROM local_tracks t LEFT JOIN local_folders f ON f.folder_id = t.folder_id WHERE t.track_id = ?`),
     here: database.prepare(`SELECT 1 FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
       WHERE t.track_id = ? AND t.missing = 0 AND t.problem IS NULL AND f.available = 1`),
+    titled: database.prepare(`SELECT t.* FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
+      WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND (t.title = ? COLLATE NOCASE OR t.isrc = ?)`),
+    some: database.prepare(`SELECT t.title, t.artist FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
+      WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND t.title IS NOT NULL AND t.artist IS NOT NULL
+      ORDER BY (t.lead_artist = ? COLLATE NOCASE OR t.artist = ? COLLATE NOCASE) DESC, random() LIMIT ?`),
     meta: database.prepare("SELECT value FROM local_meta WHERE name = ?"),
     setMeta: database.prepare("INSERT INTO local_meta(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value"),
   };
@@ -509,6 +515,25 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     return { name, songs: songs.flat(), unknown: songs.filter((found) => !found.length).length };
   }
 
+  /**
+   * The listener's own file of a song named elsewhere, as a library entry, or null: the same recording by its ISRC, or the
+   * same title and artist, on the same album when both name one. The best file stands for several.
+   */
+  function find({ title, artist_credit: artist, album = null, isrc = null } = {}) {
+    if (!title) return null;
+    const found = sql.titled.all(title, isrc).filter((row) => (isrc && row.isrc ? row.isrc === isrc
+      : row.title.toLowerCase() === title.toLowerCase() && row.artist && sameCreditedArtist(artist, [row.artist]) && (!album || !row.album || catalogNameKey(album) === catalogNameKey(row.album))));
+    return found.length ? librarySong(found.reduce((best, row) => (better(row, best) ? row : best))) : null;
+  }
+
+  /** Some of the listener's own songs, { title, artist }, mixed anew each time after those by one artist. */
+  function some({ artist = null, limit = 60 } = {}) {
+    const few = artist ? sql.some.all(artist, artist, limit) : [];
+    const theirs = few.filter((row) => row.artist.toLowerCase().includes(artist.toLowerCase())).slice(0, 12);
+    const rest = sql.some.all("", "", limit).filter((row) => !theirs.some((each) => each.title === row.title && each.artist === row.artist));
+    return [...theirs, ...rest].slice(0, limit).map((row) => ({ title: row.title, artist: row.artist }));
+  }
+
   /** The song as the listening history keeps it, or null when nobody is known to have made it. */
   function describe(id) {
     const row = sql.track.get(String(id ?? ""));
@@ -543,7 +568,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe, songFile, readPlaylist,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe, songFile, readPlaylist, find, some,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

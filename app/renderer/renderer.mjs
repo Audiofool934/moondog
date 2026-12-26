@@ -2447,7 +2447,7 @@ function resetProposals() {
   askedKey = null;
 }
 const proposalWhere = (now) => (!now || now.making || now.generated || state.onAir ? null
-  : now.local ? (state.playbackService === "apple_music" ? "moondog" : null)
+  : now.local ? (now.file || state.playbackService === "apple_music" ? "moondog" : null)
     : now.service === "netease" ? "netease" : now.service === "apple_music" ? null : "spotify");
 const proposalKey = (now, where) => JSON.stringify([proposalRevision, where, now.title, now.artists ?? []]).slice(0, 2000);
 function askProposals(now, next) {

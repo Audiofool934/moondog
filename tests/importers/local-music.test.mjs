@@ -404,3 +404,21 @@ test("a playlist file becomes a playlist of the listener's own songs and named o
   await writeFile(file, "nobody knows.mp3\n");
   await assert.rejects(application.importPlaylistFile({ file }), { code: "playlist_file_empty" });
 });
+
+test("the listener's own file is found for a song named elsewhere, and other recordings are not", async (context) => {
+  const { album, music, local, idOf, add } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines", { tags: { ISRC: "USABC2600001" } }));
+  await writeFile(path.join(album, "02.wav"), song("Last Tram", { hz: 550 }));
+  await writeFile(path.join(album, "02.24.wav"), song("Last Tram", { hz: 550, bits: 24 }));
+  await writeFile(path.join(music, "live.wav"), song("Last Tram", { hz: 600, seconds: 2, tags: { IPRD: "On Stage" } }));
+  await add();
+  const wanted = { title: "LAST TRAM", artist_credit: "Mara Vale", album: "Glass Highway" };
+  assert.equal(local.find(wanted).refs.local_id, idOf("Last Tram"));
+  assert.equal((await local.track(local.find(wanted).refs.local_id)).file, path.join(album, "02.24.wav"), "the better file");
+  assert.equal(local.find({ ...wanted, album: "On Stage" }).album, "On Stage");
+  assert.equal(local.find({ ...wanted, album: "Somewhere Else" }), null);
+  assert.equal(local.find({ ...wanted, artist_credit: "Lake Choir" }), null);
+  const some = local.some({ artist: "Mara Vale", limit: 2 });
+  assert.equal(some.length, 2);
+  assert.ok(some.every((each) => each.artist === "Mara Vale" && each.title));
+});
