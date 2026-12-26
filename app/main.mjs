@@ -17,7 +17,7 @@ import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
 import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
-import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, savePicture, windowChrome } from "./platform.mjs";
+import { accelerators, choosePlaylistExport, lightsAt, needsLoginShell, playlistExportResult, savePicture, smallestWindow, windowChrome, zoomOf, zoomStep } from "./platform.mjs";
 import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
 import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
@@ -279,6 +279,12 @@ function buildMenu() {
       { label: t("menuPlayer"), accelerator: keys.player, click: command("toggle-inspector") },
       { label: t("menuRecord"), accelerator: keys.record, click: command("toggle-record") },
       { type: "separator" },
+      { label: t("menuZoomNone"), accelerator: keys.zoomNone, click: () => setZoom(1) },
+      { label: t("menuZoomIn"), accelerator: keys.zoomIn, click: () => setZoom(zoomStep(zoom, 1)) },
+      // The same key without Shift, which is the one most hands press.
+      { label: t("menuZoomIn"), accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom(zoomStep(zoom, 1)) },
+      { label: t("menuZoomOut"), accelerator: keys.zoomOut, click: () => setZoom(zoomStep(zoom, -1)) },
+      { type: "separator" },
       ...(dev ? [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }] : []),
       { label: t("menuFullScreen"), role: "togglefullscreen" },
     ] },
@@ -372,12 +378,15 @@ function watchCore(running, reason, replaced = () => false) {
 
 // The window opens where it was, if that place is still on a screen.
 const boundsFile = () => path.join(app.getPath("userData"), "window.json");
+// How large the page is drawn is kept with it.
+let zoom = 1;
 function savedBounds() {
   try {
     const bounds = JSON.parse(readFileSync(boundsFile(), "utf8"));
+    zoom = zoomOf(bounds.zoom);
     const visible = screen.getAllDisplays().some(({ workArea: area }) =>
       bounds.x < area.x + area.width - 80 && bounds.x + bounds.width > area.x + 80 && bounds.y >= area.y - 10 && bounds.y < area.y + area.height - 80);
-    return visible && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isInteger) ? bounds : null;
+    return visible && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isInteger) ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : null;
   } catch { return null; }
 }
 let boundsTimer = null;
@@ -386,9 +395,23 @@ const saveBounds = () => {
   // A window shrunk to a floating record opens at its usual size next time.
   if (immersed) return;
   boundsTimer = setTimeout(() => {
-    try { writeFileSync(boundsFile(), JSON.stringify(window.getNormalBounds())); } catch { /* The next launch uses the default size. */ }
+    try { writeFileSync(boundsFile(), JSON.stringify({ ...window.getNormalBounds(), zoom })); } catch { /* The next launch uses the default size. */ }
   }, 400);
 };
+
+const smallest = () => smallestWindow(MIN_SIZE, zoom, window && screen.getDisplayMatching(window.getBounds()).workArea);
+function setZoom(next) {
+  if (!window || next === zoom) return;
+  zoom = next;
+  window.webContents.setZoomFactor(zoom);
+  if (isMac) window.setWindowButtonPosition(lightsAt(zoom));
+  if (!immersed) {
+    const { width, height } = smallest(), [wide, high] = window.getSize();
+    window.setMinimumSize(width, height);
+    if (wide < width || high < height) window.setSize(Math.max(wide, width), Math.max(high, height));
+  }
+  saveBounds();
+}
 
 // The window's look and the Dock's icon, chosen in Settings and kept beside the window's place.
 // The theme is what the page's prefers-color-scheme sees. The Dock shows the chosen icon while
@@ -425,19 +448,21 @@ function contextMenu(params) {
 
 function createWindow() {
   const bounds = savedBounds();
+  const least = smallestWindow(MIN_SIZE, zoom, bounds ? screen.getDisplayMatching(bounds).workArea : screen.getPrimaryDisplay().workArea);
   window = new BrowserWindow({
     ...(bounds ?? { width: 1240, height: 800 }),
-    minWidth: MIN_SIZE.width,
-    minHeight: MIN_SIZE.height,
+    minWidth: least.width,
+    minHeight: least.height,
     title: "Moondog",
     backgroundColor: background(),
-    ...windowChrome(process.platform),
+    ...windowChrome(process.platform, zoom),
     icon: iconFile("light"),
     show: false,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       contextIsolation: true,
       sandbox: true,
+      zoomFactor: zoom,
       spellcheck: true,
       // The agent starts previews from the core, without a click in the window.
       autoplayPolicy: "no-user-gesture-required",
@@ -460,6 +485,7 @@ function createWindow() {
   const pageReady = Promise.withResolvers();
   window.webContents.once("did-finish-load", () => {
     pageLoaded = true;
+    window.webContents.setZoomFactor(zoom);
     pageReady.resolve();
     if (waitingInvite) { window.webContents.send("invite", waitingInvite); waitingInvite = null; }
   });
@@ -512,7 +538,7 @@ const menuTemplate = (items, choose) => items.map((item) => item.type === "separ
 ipcMain.handle("menu", (_event, { items, x, y, positioningItem }) => new Promise((resolve) => {
   const list = Array.isArray(items) ? items : [];
   const menu = Menu.buildFromTemplate(menuTemplate(list, (id) => resolve(id)));
-  menu.popup({ window, ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.round(x), y: Math.round(y) } : {}),
+  menu.popup({ window, ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.round(x * zoom), y: Math.round(y * zoom) } : {}),
     ...(Number.isInteger(positioningItem) && positioningItem >= 0 && positioningItem < list.length ? { positioningItem } : {}),
     callback: () => setTimeout(() => resolve(null), 150) });
 }));
@@ -710,12 +736,13 @@ ipcMain.on("immersive", (_event, on, mini) => {
   if (!window) return;
   if (on === true && !immersed) {
     immersed = { bounds: window.getBounds(), timer: null, inside: null, mini: false };
-    window.setMinimumSize(RECORD_MIN, RECORD_MIN);
+    const side = Math.round(RECORD_MIN * zoom), size = Math.round(MINI_SIZE * zoom);
+    window.setMinimumSize(side, side);
     // A full-screen window has no corner to shrink to, so there the mini player is the record alone.
     if (mini === true && !window.isFullScreen()) {
       const { x, y, width } = immersed.bounds;
       immersed.mini = true;
-      void resizeFaded({ x: x + width - MINI_SIZE, y, width: MINI_SIZE, height: MINI_SIZE });
+      void resizeFaded({ x: x + width - size, y, width: size, height: size });
     }
     if (mini === true) window.setAlwaysOnTop(true, "floating");
     const watch = () => {
@@ -738,10 +765,11 @@ ipcMain.on("immersive", (_event, on, mini) => {
     immersed = null;
     window.setAlwaysOnTop(false);
     if (isMac) window.setWindowButtonVisibility(true);
-    window.setMinimumSize(MIN_SIZE.width, MIN_SIZE.height);
+    const least = smallest();
+    window.setMinimumSize(least.width, least.height);
     // A window shrunk while it held only the record goes back to the size it had.
     const now = window.getBounds();
-    if (now.width < MIN_SIZE.width || now.height < MIN_SIZE.height) void resizeFaded(bounds);
+    if (now.width < least.width || now.height < least.height) void resizeFaded(bounds);
   }
 });
 // In the record alone the page moves the window itself, so a click can return to the conversation:
