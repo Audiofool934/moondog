@@ -625,16 +625,23 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
   // The drive that holds each folder, by folder id.
   const places = new Map();
+  // The folders that are at their path again and have been read for it, by id. One can still count as away then,
+  // when it is the empty place that a drive is connected to.
+  const returned = new Set();
   let looking = false;
   async function lookForDrives() {
     if (looking) return;
     looking = true;
     try {
       const driveOf = await drives(platform);
-      if (!driveOf || closing.signal.aborted) return;
       let changed = false;
-      for (const { id, path: directory } of folders()) {
-        const place = driveOf(directory);
+      for (const { id, path: directory, available } of folders()) {
+        // Only a folder that is away is looked for itself, so nothing is asked of a drive in use.
+        const back = !available && await lookAt(directory).then(() => true, () => false);
+        if (closing.signal.aborted) return;
+        if (back && !returned.has(id)) changed = true;
+        if (back) returned.add(id); else returned.delete(id);
+        const place = driveOf?.(directory);
         if (places.has(id) && places.get(id) !== place) changed = true;
         places.set(id, place);
       }

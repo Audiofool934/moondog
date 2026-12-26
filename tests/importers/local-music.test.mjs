@@ -288,6 +288,12 @@ test("a drive that goes or comes back is noticed within moments, and a song on i
   await rename(`${music}-ejected`, music);
   connected = true;
   await until(true);
+  // A folder that was moved away and put back is noticed too, although its drive stayed.
+  await rename(music, `${music}-ejected`);
+  await local.scan();
+  assert.equal(local.has(id), false);
+  await rename(`${music}-ejected`, music);
+  await until(true);
 });
 
 test("a network drive that stops answering holds up one look at a file, however many songs on it are played", { timeout: 10_000 }, async (context) => {
