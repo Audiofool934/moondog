@@ -259,6 +259,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   function scan() {
     if (scanning) { again = true; return scanning; }
     scanning = (async () => {
+      // With no folder yet there is nothing to wait for, and `scanning` must be set before it is cleared.
+      await null;
       try {
         do {
           again = false;

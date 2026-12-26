@@ -166,6 +166,8 @@ const libraryArtwork = [
 const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css", "app/check-albums.mjs"];
 // Moving with the music adds the helper's listening, the window's motion and its test.
 const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
+// The engraved record adds its drawing and the test that it keeps to the logo's shapes.
+const engravingFiles = ["app/renderer/engraving.mjs", "tests/core/logo-plate.test.mjs"];
 // The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
 const listeningEvaluationFiles = [
   "docs/LISTENING_EVAL.md",
@@ -186,7 +188,7 @@ const localMusicFiles = [
   "src/integrations/local-music/read-tags.mjs",
   "tests/importers/local-music.test.mjs",
 ];
-export const maximumReleaseEntries = 622 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 622 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

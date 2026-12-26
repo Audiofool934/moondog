@@ -88,6 +88,17 @@ test("songs in a folder join the library as songs, with their album and the cove
   assert.deepEqual(await readFile(path.join(album, "01.wav")), original, "the listener's file is only read");
 });
 
+test("the first folder added while Moondog is already watching is read", { timeout: 10_000 }, async (context) => {
+  const { album, local, songs, music } = await room(context);
+  local.watch();
+  await local.scan();
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  await local.addFolder(music);
+  while (!local.folders()[0].scanned_at) await new Promise((resolve) => { setTimeout(resolve, 20); });
+  await local.scan();
+  assert.deepEqual(songs(), ["Midnight Lines"]);
+});
+
 test("an album whose songs name every member goes by the first, in track order, with two songs of one name", async (context) => {
   const { album, library, songs, add } = await room(context);
   const tags = (title, track, isrc) => [`TITLE=${title}`, "ARTIST=Mara Vale", "ARTIST=Ilse Brandt", "ARTIST=Jon Oak", "ALBUM=Harbour", `TRACKNUMBER=${track}`, "DISCNUMBER=1", `ISRC=${isrc}`];

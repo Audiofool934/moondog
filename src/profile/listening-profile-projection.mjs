@@ -797,13 +797,17 @@ function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
   };
 }
 
+// A pass over every play stops after this many, so the caller can answer others in between.
+const PLAYS_A_STEP = 8192;
+
 function* aggregateEvents(subjectId, eventRows, explanations) {
   const eligible = [];
   const moondogStarted = [];
   let incognitoEventsExcluded = 0;
   let rawPlayedMs = 0;
   let eventsWithPlayedDuration = 0;
-  for (const row of eventRows) {
+  for (const [index, row] of eventRows.entries()) {
+    if (index % PLAYS_A_STEP === PLAYS_A_STEP - 1) yield;
     const event = row.event;
     const hasPlayedDuration = Number.isSafeInteger(event?.played_ms);
     const playedMs = hasPlayedDuration ? event.played_ms : 0;
@@ -866,11 +870,12 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
     if (row.event.occurred_at >= recentCutoff) recentTotal += 1;
   }
 
-  function aggregate(rows, windowKind) {
+  function* aggregate(rows, windowKind) {
     const artists = new Map();
     const tracks = new Map();
     let timed = 0;
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
+      if (index % PLAYS_A_STEP === PLAYS_A_STEP - 1) yield;
       if (row.timed) timed += 1;
       const metadata = trackFields(row);
       const trackKey = metadata.trackRefId;
@@ -959,6 +964,7 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
       if (metadata.artistKnown) artists.set(artistKey, artist);
     }
 
+    yield;
     const byTime = rankingTimeCoverage(rows.length, timed) === "all";
     const rankedArtists = [...artists.entries()]
       .sort(([, left], [, right]) => compareAttention(left, right, byTime) || lexicalCompare(left.name, right.name))
@@ -1038,9 +1044,9 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
   }
 
   yield;
-  const lifetime = aggregate(eligible, "lifetime");
+  const lifetime = yield* aggregate(eligible, "lifetime");
   yield;
-  const recent = aggregate(
+  const recent = yield* aggregate(
     recentCutoff
       ? eligible.filter((row) => row.event.occurred_at >= recentCutoff)
       : [],
