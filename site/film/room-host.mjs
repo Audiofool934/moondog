@@ -2,28 +2,13 @@
 // songs and covers of the project page. Where the page's scene plays itself in a loop, this window waits
 // for the stage (stage.mjs) to call each shot.
 import { coverPalette } from "../../app/renderer/mood.mjs";
-import { runWindowRoom } from "../../app/window-room.mjs";
-import { SceneAgent } from "../window/agent.mjs";
+import { SceneAgent, openSceneRoom } from "../window/agent.mjs";
 import { SceneApplication, createSceneMusicApp } from "../window/application.mjs";
 import { $, HOME, armPoint, inside, middle, settled } from "../window/director.mjs";
 import { EXCHANGES, IDENT } from "../window/scene.mjs";
 import { click, clock, enter, leave, pointer, pointerPlace, type, wait } from "./shots.mjs";
 
-// The window and the core talk over one message port, as in the app (site/window/host.mjs).
-const channel = new MessageChannel();
-const core = {
-  on: (kind, listener) => channel.port1.addEventListener(kind, listener),
-  removeListener: (kind, listener) => channel.port1.removeEventListener(kind, listener),
-  postMessage: (message) => channel.port1.postMessage(message),
-  start: () => channel.port1.start(),
-  close: () => channel.port1.close(),
-};
-const announce = () => window.postMessage("moondog-room", "*", [channel.port2]);
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce, { once: true });
-else announce();
 HTMLElement.prototype.focus = function focusNowhere() {};
-try { localStorage.setItem("moondog.record", "open"); } catch { /* The defaults are the same. */ }
-window.moondogApp = { setLanguage(locale) { document.documentElement.lang = locale; } };
 
 // The stage hears each song as it starts, for the film's sound, and the cover's colours, for its light.
 const tell = (news) => window.parent.postMessage({ source: "moondog-scene", ...news }, location.origin);
@@ -35,16 +20,7 @@ const musicApp = createSceneMusicApp({ onPlay(song) {
 } });
 const application = new SceneApplication({ musicApp });
 const agent = new SceneAgent({ application, musicApp, clock, exchanges: EXCHANGES, model: MODEL });
-void runWindowRoom({
-  application,
-  runtime: agent,
-  modelSettings: {
-    providers: async () => [{ id: MODEL.provider, name: MODEL.providerName, modelCount: 1, signIn: "invite", signedIn: true, source: "saved" }],
-    models: async (provider) => ({ provider, refresh: null, models: [{ id: MODEL.model, name: MODEL.modelName, effortLevels: [] }] }),
-    list: async () => ({ models: [{ provider: MODEL.provider, model: MODEL.model, name: MODEL.modelName, providerName: MODEL.providerName, ready: true, reasoning: false }],
-      default: { provider: MODEL.provider, model: MODEL.model, effort: null, reasoning: false, thinking: null } }),
-  },
-}, { port: core, send: (message) => core.postMessage(message) });
+openSceneRoom({ application, agent, access: { signIn: "invite", source: "saved" } });
 
 const stepsOf = (index) => EXCHANGES[index].steps.reduce((sum, step) => sum + step.ms, 0);
 let home = null;

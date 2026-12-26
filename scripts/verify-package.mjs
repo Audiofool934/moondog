@@ -468,13 +468,16 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     NO_COLOR: "1",
     TMPDIR: consumerTemporaryRoot,
   };
-
-  const help = await execFileAsync(binaryPath, ["help"], {
+  const moondog = (args) => execFileAsync(binaryPath, args, {
     cwd: consumerRoot,
     env: environment,
     encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
     timeout: 30_000,
   });
+  const moondogJson = async (args) => JSON.parse((await moondog(args)).stdout);
+
+  const help = await moondog(["help"]);
   assert(
     help.stdout.includes("moondog taste --from <account-data.zip> --from <extended-history.zip> --html"),
     "The installed CLI help has no two-archive in-memory reconciliation path.",
@@ -495,12 +498,7 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
   assert(help.stdout.includes("moondog taste --card"), "The installed CLI help has no Tasteprint card path.");
   assert(!help.stderr, "The installed CLI help wrote an unexpected error.");
 
-  const catalogHelp = await execFileAsync(binaryPath, ["catalog", "help"], {
-    cwd: consumerRoot,
-    env: environment,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
+  const catalogHelp = await moondog(["catalog", "help"]);
   assert(
     catalogHelp.stdout.includes("without a model") &&
       catalogHelp.stdout.includes("--artist-page <Apple Music artist URL>") &&
@@ -520,21 +518,7 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     consumerRoot,
     "moondog-fictional-history.zip",
   );
-  const fictionalHistoryGeneration = await execFileAsync(
-    binaryPath,
-    [
-      "demo-history",
-      "--output",
-      fictionalHistoryPath,
-      "--json",
-    ],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  );
+  const fictionalHistoryGeneration = await moondog(["demo-history", "--output", fictionalHistoryPath, "--json"]);
   const fictionalHistory = JSON.parse(fictionalHistoryGeneration.stdout);
   assert(
     fictionalHistory.schema === "moondog-fictional-spotify-history/2",
@@ -576,17 +560,7 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     "The installed fictional history generator initialized private state.",
   );
 
-  const fictionalTasteResult = await execFileAsync(
-    binaryPath,
-    ["taste", "--from", fictionalHistoryPath, "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
-      timeout: 30_000,
-    },
-  );
+  const fictionalTasteResult = await moondog(["taste", "--from", fictionalHistoryPath, "--json"]);
   const fictionalTaste = JSON.parse(fictionalTasteResult.stdout);
   assert(
     fictionalTaste.preview_source?.persistent_import === false &&
@@ -620,24 +594,9 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
   );
   const archiveSetExtendedBefore = await stat(archiveSetExtendedPath);
   const archiveSetAccountBefore = await stat(archiveSetAccountPath);
-  const archiveSetTasteResult = await execFileAsync(
-    binaryPath,
-    [
-      "taste",
-      "--from",
-      archiveSetAccountPath,
-      "--from",
-      archiveSetExtendedPath,
-      "--json",
-    ],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
-      timeout: 30_000,
-    },
-  );
+  const archiveSetTasteResult = await moondog([
+    "taste", "--from", archiveSetAccountPath, "--from", archiveSetExtendedPath, "--json",
+  ]);
   const archiveSetTaste = JSON.parse(archiveSetTasteResult.stdout);
   const archiveSetExtendedAfter = await stat(archiveSetExtendedPath);
   const archiveSetAccountAfter = await stat(archiveSetAccountPath);
@@ -664,28 +623,13 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     "The installed two-archive Taste path exposed a source path or initialized persistent state.",
   );
 
-  const emptyDataInspection = await execFileAsync(
-    binaryPath,
-    ["data", "inspect", "--scope", "listening", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  );
+  const emptyDataInspection = await moondog(["data", "inspect", "--scope", "listening", "--json"]);
   const emptyData = JSON.parse(emptyDataInspection.stdout);
   assert(emptyData.state === "empty", "The installed data inspection reported unexpected state.");
   assert(emptyData.writes === "none", "The installed data inspection did not remain read-only.");
   assert(!(await pathExists(stateRoot)), "The installed data inspection initialized local state.");
 
-  const demo = await execFileAsync(binaryPath, ["demo", "--offline", "--json"], {
-    cwd: consumerRoot,
-    env: environment,
-    encoding: "utf8",
-    maxBuffer: 4 * 1024 * 1024,
-    timeout: 30_000,
-  });
+  const demo = await moondog(["demo", "--offline", "--json"]);
   const demoResult = JSON.parse(demo.stdout);
   assert(demoResult.demo_version === "moondog-demo/3", "The installed demo version is invalid.");
   assert(demoResult.tool_trace?.length === 4, "The installed demo tool trace is incomplete.");
@@ -706,17 +650,7 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     await createSyntheticArchive(consumerRoot),
     await createSyntheticAccountArchive(consumerRoot),
   ]) {
-    const savedImport = JSON.parse((await execFileAsync(
-      binaryPath,
-      ["taste", "--from", savedArchivePath, "--save", "--json"],
-      {
-        cwd: consumerRoot,
-        env: environment,
-        encoding: "utf8",
-        maxBuffer: 4 * 1024 * 1024,
-        timeout: 30_000,
-      },
-    )).stdout);
+    const savedImport = await moondogJson(["taste", "--from", savedArchivePath, "--save", "--json"]);
     assert(
       savedImport.preview_source?.persistent_import === true &&
         savedImport.preview_source?.already_imported === false,
@@ -724,46 +658,19 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     );
   }
   assert((await stat(path.join(stateRoot, "listening-history.sqlite"))).isFile(), "The installed CLI did not persist listening history.");
-  const sources = await execFileAsync(binaryPath, ["sources", "--json"], {
-    cwd: consumerRoot, env: environment, encoding: "utf8", timeout: 30_000,
-  });
+  const sources = await moondog(["sources", "--json"]);
   const history = JSON.parse(sources.stdout).importSourceHistory;
   assert(history.total === 2 && history.items[0].supersededEvents === 2 &&
     history.items.reduce((plays, item) => plays + item.effectiveEventDelta, 0) === 3,
     "A new CLI process did not recover the two imports and their actual play-count changes.");
 
-  const correction = JSON.parse((await execFileAsync(
-    binaryPath,
-    [
-      "profile",
-      "correct",
-      "--artist",
-      "Portishead",
-      "--avoid",
-      "--note",
-      "Contextual listening only.",
-      "--json",
-    ],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const correction = await moondogJson([
+    "profile", "correct", "--artist", "Portishead", "--avoid", "--note", "Contextual listening only.", "--json",
+  ]);
   assert(correction.stance === "avoid", "The installed listener correction has the wrong stance.");
   assert(correction.entity_type === "artist", "The installed listener correction has the wrong target type.");
 
-  const correctedTaste = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["taste", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const correctedTaste = await moondogJson(["taste", "--json"]);
   assert(
     correctedTaste.listener_assertions?.avoids?.[0]?.label === "Portishead",
     "The installed Taste projection did not apply the listener correction.",
@@ -773,29 +680,11 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     "The installed listener correction rewrote listening history.",
   );
 
-  const correctionList = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["profile", "corrections", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const correctionList = await moondogJson(["profile", "corrections", "--json"]);
   assert(correctionList.active === 1, "The installed correction list omitted the active assertion.");
 
   // Without --output, the page goes to the private state directory.
-  const tasteprintArtifact = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["taste", "--html", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const tasteprintArtifact = await moondogJson(["taste", "--html", "--json"]);
   assert(
     path.dirname(tasteprintArtifact.path) === path.join(stateRoot, "tasteprints"),
     "The installed Tasteprint did not default to the private state directory.",
@@ -808,22 +697,7 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     consumerRoot,
     "corrected-tasteprint-card.html",
   );
-  const cardArtifact = JSON.parse((await execFileAsync(
-    binaryPath,
-    [
-      "taste",
-      "--card",
-      "--output",
-      correctedTasteprintCardPath,
-      "--json",
-    ],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const cardArtifact = await moondogJson(["taste", "--card", "--output", correctedTasteprintCardPath, "--json"]);
   const correctedTasteprintCard = await readFile(
     correctedTasteprintCardPath,
     "utf8",
@@ -846,61 +720,16 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     "The installed Tasteprint card is not static and self-contained.",
   );
 
-  const retraction = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["profile", "retract", correction.correction_id, "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const retraction = await moondogJson(["profile", "retract", correction.correction_id, "--json"]);
   assert(retraction.state === "retracted", "The installed listener correction was not retractable.");
-  const activeAfterRetraction = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["profile", "corrections", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const activeAfterRetraction = await moondogJson(["profile", "corrections", "--json"]);
   assert(activeAfterRetraction.active === 0, "The installed retraction left an active listener correction.");
 
   const listenBrainzPath = await createSyntheticListenBrainzFile(consumerRoot);
   const listenBrainzBefore = await stat(listenBrainzPath);
-  const firstListenBrainz = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["listenbrainz", "import-history", listenBrainzPath, "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
-  const repeatedListenBrainz = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["listenbrainz", "import-history", listenBrainzPath, "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
-  const multiSourceTaste = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["taste", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const firstListenBrainz = await moondogJson(["listenbrainz", "import-history", listenBrainzPath, "--json"]);
+  const repeatedListenBrainz = await moondogJson(["listenbrainz", "import-history", listenBrainzPath, "--json"]);
+  const multiSourceTaste = await moondogJson(["taste", "--json"]);
   const listenBrainzAfter = await stat(listenBrainzPath);
   assert(firstListenBrainz.inserted_events === 2, "The installed ListenBrainz importer stored the wrong event count.");
   assert(firstListenBrainz.mapped_track_refs === 1, "The installed ListenBrainz importer lost the server mapping.");
@@ -932,16 +761,7 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
     "The installed ListenBrainz importer changed the source JSON.",
   );
 
-  const populatedInspection = JSON.parse((await execFileAsync(
-    binaryPath,
-    ["data", "inspect", "--scope", "listening", "--json"],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const populatedInspection = await moondogJson(["data", "inspect", "--scope", "listening", "--json"]);
   assert(populatedInspection.state === "ready", "The installed data inspection did not find imported history.");
   assert(
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
@@ -952,46 +772,14 @@ async function verifyInstalledPackage({ consumerRoot, tarballPath }) {
   assert(populatedInspection.totals.components >= 2, "The installed data inspection omitted managed components.");
 
   const dataExportPath = path.join(consumerRoot, "local-music-export");
-  const dataExport = JSON.parse((await execFileAsync(
-    binaryPath,
-    [
-      "data",
-      "export",
-      "--scope",
-      "listening",
-      "--output",
-      dataExportPath,
-      "--json",
-    ],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const dataExport = await moondogJson(["data", "export", "--scope", "listening", "--output", dataExportPath, "--json"]);
   assert(dataExport.source_changed === false, "The installed data export changed its source.");
   assert(await pathExists(path.join(dataExportPath, "manifest.json")), "The installed data export has no manifest.");
   assert(await pathExists(path.join(stateRoot, "listening-history.sqlite")), "The installed data export removed listening history.");
 
-  const dataReset = JSON.parse((await execFileAsync(
-    binaryPath,
-    [
-      "data",
-      "reset",
-      "--scope",
-      "listening",
-      "--confirm",
-      populatedInspection.reset_confirmation,
-      "--json",
-    ],
-    {
-      cwd: consumerRoot,
-      env: environment,
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  )).stdout);
+  const dataReset = await moondogJson([
+    "data", "reset", "--scope", "listening", "--confirm", populatedInspection.reset_confirmation, "--json",
+  ]);
   assert(dataReset.state === "archived", "The installed data reset did not archive state.");
   assert(dataReset.deletion === "none", "The installed data reset deleted state.");
   assert(dataReset.archives.length >= 2, "The installed data reset omitted managed components.");
