@@ -60,3 +60,15 @@ test("songs are found after their folder moved, and a guess between two is not m
   assert.equal(match({ file: "/old/renamed.mp3", title: "Rain", artist: "Mara Vale", duration_ms: 400_000 }), null, "another length is another recording");
   assert.equal(match({ title: "Rain", artist: "Lake Choir" }), null);
 });
+
+test("a playlist file made to be slow to read is read at once, and its names are plain", async (context) => {
+  const gap = " ".repeat(15_000);
+  const slow = Array.from({ length: 100 }, () => `#EXTINF:${gap}\n#EXTINF:1,a${gap}b\nx.mp3`).join("\n");
+  const { file } = await written(context, "slow.m3u8", `#EXTM3U\n#PLAYLIST:Night\x1b[2J drive\n${slow}\n#EXTINF:${" ".repeat(3_000_000)}\n#EXTINF:9,Mara\x07 Vale - Pier\nlast.mp3\n`);
+  const began = performance.now();
+  const { name, items } = await readPlaylistFile(file);
+  assert.ok(performance.now() - began < 2000);
+  assert.equal(name, "Night [2J drive");
+  assert.equal(items.length, 101);
+  assert.deepEqual([items.at(-1).artist, items.at(-1).title], ["Mara Vale", "Pier"]);
+});

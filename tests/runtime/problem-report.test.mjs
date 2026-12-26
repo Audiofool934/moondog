@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { noteProblem, recentProblems } from "../../src/core/recent-problems.mjs";
+import { errorForLog, noteProblem, recentProblems } from "../../src/core/recent-problems.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
 import { createProblemReport } from "../../src/runtime/problem-report.mjs";
 import { formatLocalResult, problemReportText } from "../../src/surfaces/cli/format-output.mjs";
@@ -42,4 +42,18 @@ test("only the latest twenty problems are kept", () => {
   for (let index = 0; index < 30; index += 1) noteProblem("tool", `fictional_${index}`);
   assert.equal(recentProblems().length, 20);
   assert.equal(recentProblems()[0].code, "fictional_29");
+});
+
+test("an error in the log says what kind it was and where, and quotes nothing", () => {
+  const folder = path.join(os.homedir(), "private");
+  const error = Object.assign(new SyntaxError("Unexpected token in \"play Harbour Lights\n    at the pier (/tmp/Harbour Lights.txt:1:2)\nkey sk-fictional-secret\""), { code: "bad_reply" });
+  error.stack += `\n    at read (${folder}/read.mjs:4:5)\n    at async file://${folder}/room.mjs:6:7`;
+  const text = errorForLog(error);
+  assert.match(text, /^SyntaxError bad_reply\n {4}at .*problem-report\.test\.mjs:\d+:\d+/u);
+  assert.ok(text.includes("at read (~"));
+  assert.doesNotMatch(text, /Harbour|pier|sk-|token/u);
+  assert.ok(!text.includes(os.homedir()));
+  try { JSON.parse("Harbour Lights"); } catch (parse) { assert.doesNotMatch(errorForLog(parse), /Harbour/u); }
+  assert.equal(errorForLog("Harbour Lights"), "Error unknown");
+  assert.equal(errorForLog(null), "Error unknown");
 });

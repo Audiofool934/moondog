@@ -57,7 +57,8 @@ async function convert(row, output, environment) {
   const ffmpeg = await findProgram("ffmpeg", environment);
   // DSD comes out at a rate no window plays, so it is brought down to one that does.
   const rate = (row.sample_rate ?? 0) > 192_000 ? ["-ar", "96000"] : [];
-  return Boolean(ffmpeg) && run(ffmpeg, ["-nostdin", "-v", "error", "-y",
+  // A file can call itself music and be a list of other places. Nothing but files is opened for it.
+  return Boolean(ffmpeg) && run(ffmpeg, ["-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
     ...(part ? ["-ss", String(row.start_ms / 1000), ...(row.end_ms === null ? [] : ["-t", String((row.end_ms - row.start_ms) / 1000)])] : []), "-i", row.path, "-map", "0:a:0", "-map_metadata", "-1", ...rate,
     "-c:a", deep ? "pcm_s24le" : "pcm_s16le", "-f", "wav", output]);
 }

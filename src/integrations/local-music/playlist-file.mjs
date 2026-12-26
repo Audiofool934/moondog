@@ -5,9 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalogNameKey, sameCreditedArtist } from "../../core/track-title.mjs";
 import { sheetText } from "./cue-sheet.mjs";
-import { repairedText } from "./read-tags.mjs";
+import { nameFrom, repairedText } from "./read-tags.mjs";
 
 const MAX_BYTES = 8 * 1024 ** 2;
+// Longer than any path or link.
+const LONGEST_LINE = 16 * 1024;
 const CLOSE_MS = 3000;
 export const PLAYLIST_FILE = /\.(?:m3u8?|pls)$/iu;
 
@@ -15,7 +17,7 @@ const playlistError = (code, message) => Object.assign(new Error(message), { cod
 
 // "Artist - Title", as players write a song's name.
 function named(text) {
-  const label = repairedText(String(text ?? "")).trim();
+  const label = nameFrom(text) ?? "";
   const at = /\s+[-–—]\s+/u.exec(label);
   return at?.index ? { artist: label.slice(0, at.index), title: label.slice(at.index + at[0].length) } : { artist: null, title: label || null };
 }
@@ -25,9 +27,9 @@ function parseM3u(lines) {
   const playlist = { name: null, items: [] };
   let next = {};
   for (const line of lines) {
-    const info = /^#EXTINF:\s*(-?[\d.]+)?[^,]*,(.*)$/iu.exec(line);
-    if (info) next = { ...named(info[2]), duration_ms: lengthOf(info[1]) };
-    else if (/^#PLAYLIST:/iu.test(line)) playlist.name = repairedText(line.slice(10)).trim() || null;
+    const info = /^#EXTINF:([^,]*),(.*)$/iu.exec(line);
+    if (info) next = { ...named(info[2]), duration_ms: lengthOf(/^\s*(-?[\d.]+)/u.exec(info[1])?.[1]) };
+    else if (/^#PLAYLIST:/iu.test(line)) playlist.name = nameFrom(line.slice(10));
     else if (!line.startsWith("#")) { playlist.items.push({ artist: null, title: null, duration_ms: null, ...next, location: line }); next = {}; }
   }
   return playlist;
@@ -70,9 +72,9 @@ export async function readPlaylistFile(file) {
   const info = await stat(file).catch(() => null);
   if (!info?.isFile() || info.size > MAX_BYTES) throw unreadable();
   const bytes = await readFile(file).catch(() => { throw unreadable(); });
-  const lines = sheetText(bytes).replace(/^\ufeff/u, "").split(/\r\n|\r|\n/u).map((line) => line.trim()).filter(Boolean);
+  const lines = sheetText(bytes).replace(/^\ufeff/u, "").split(/\r\n|\r|\n/u).map((line) => line.trim()).filter((line) => line && line.length <= LONGEST_LINE);
   const { name, items } = /\.pls$/iu.test(file) ? parsePls(lines) : parseM3u(lines);
-  return { name: name ?? path.basename(file, path.extname(file)), items: items.map((item) => {
+  return { name: name ?? nameFrom(path.basename(file, path.extname(file))) ?? "Playlist", items: items.map((item) => {
     if (/^(?:[a-z][a-z\d+.-]+:\/\/|spotify:)/iu.test(item.location)) {
       if (!/^file:/iu.test(item.location)) return { ...item, file: null, refs: linkedRefs(item) };
       try { return { ...item, file: fileURLToPath(item.location), refs: null }; } catch { return { ...item, file: null, refs: null }; }
