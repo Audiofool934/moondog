@@ -51,6 +51,8 @@ const HASH_CHUNK = 1 << 20;
 const HASHED_PLAYS = 2_000;
 // The long reads below go a page of plays at a time, so a reading ahead of need can stop between pages.
 const READ_PLAYS = 2_000;
+// Counting a play into its day takes far less than reading it.
+const DAY_PLAYS = 16_384;
 
 // Goes through a paged read in one go, for a caller that needs its answer now.
 function finish(steps) {
@@ -1322,6 +1324,18 @@ class ListeningHistoryStore {
     return resolveLocalMusicSubject(this.#database, { preferredSubjectId, create, register: true });
   }
 
+  /** What subjectDataStatus() calls the state, without counting every play. */
+  subjectDataState({ subjectId } = {}) {
+    if (this.#closed) throw new Error("Listening history store is closed");
+    if (!isUuid(subjectId)) throw new TypeError("A valid listening profile subject ID is required");
+    const normalized = subjectId.toLowerCase();
+    const played = this.#plays?.subjectId === normalized ? this.#effectivePlays(normalized).rows.length > 0 : this.#database.prepare(
+      `SELECT 1 FROM listening_events e WHERE e.subject_id = ?
+        AND NOT EXISTS (SELECT 1 FROM listening_event_supersessions s WHERE s.superseded_event_id = e.listening_event_id)
+        AND NOT EXISTS (SELECT 1 FROM listening_event_mirrors m WHERE m.mirror_event_id = e.listening_event_id) LIMIT 1`).get(normalized);
+    return played ? "ready" : this.subjectDataStatus({ subjectId }).state;
+  }
+
   subjectDataStatus({ subjectId } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) {
@@ -2222,13 +2236,21 @@ class ListeningHistoryStore {
       .map((row) => JSON.parse(row.record_json));
   }
 
+  // How many rows a table has and the last one's ID. Only mirrors are ever deleted, so in the others the last
+  // ID says both, and a long history isn't counted through each time.
+  #lastOf(table) {
+    if (table === "listening_event_mirrors") return this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(rowid) AS last FROM ${table}`).get();
+    const { last } = this.#database.prepare(`SELECT MAX(rowid) AS last FROM ${table}`).get();
+    return { rows: last ?? 0, last };
+  }
+
   // What the plays held when they were last read. Plays are added a row at a time; everything that
   // changes stored ones, such as an import, also leaves a row in one of the other tables. Asked
   // inside #readTogether, so the mark and the rows read with it are of one moment.
   #playsMark() {
     const version = this.profileDataVersion();
     if (this.#marked?.version === version) return this.#marked;
-    const mark = (table) => this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(rowid) AS last FROM ${table}`).get();
+    const mark = (table) => this.#lastOf(table);
     this.#marked = { version, events: mark("listening_events"), mirrors: mark("listening_event_mirrors"),
       rewrites: JSON.stringify([
         ...["listening_event_supersessions", "listening_history_repairs", "listening_import_receipts"].map(mark),
@@ -2890,7 +2912,22 @@ class ListeningHistoryStore {
   // The listener's own plays a local day at a time, for the window's taste record: every day's plays, the
   // same for the most played artists, and the plays Moondog started, kept apart as recentAttention keeps
   // them. Counts and artist names only. Kept until the stored plays change, since a long history is many rows.
-  listeningDays({ subjectId, artists = 8 } = {}) {
+  listeningDays(options) {
+    return finish(this.#countDays(options));
+  }
+
+  /** The same, with a pause after each page of plays, so a long history holds nothing up. Null once the store closes. */
+  async readListeningDays(options) {
+    const steps = this.#countDays(options);
+    for (;;) {
+      const { done, value } = steps.next();
+      if (done) return value;
+      await nextTurn();
+      if (this.#closed) return null;
+    }
+  }
+
+  * #countDays({ subjectId, artists = 8 } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     if (!Number.isSafeInteger(artists) || artists < 0 || artists > 20) throw new TypeError("Artist count is invalid");
@@ -2907,7 +2944,9 @@ class ListeningHistoryStore {
     const moondog = new Map();
     const credits = new Map();
     const count = (counts, day) => counts.set(day, (counts.get(day) ?? 0) + 1);
-    for (const { event, track, moondog_suggestion_id: started } of rows) {
+    yield;
+    for (const [index, { event, track, moondog_suggestion_id: started }] of rows.entries()) {
+      if (index % DAY_PLAYS === DAY_PLAYS - 1) yield;
       const day = localDate(new Date(event.occurred_at));
       if (started) { count(moondog, day); continue; }
       count(days, day);
@@ -3027,7 +3066,7 @@ class ListeningHistoryStore {
       if (!EVIDENCE_WITHOUT_PLAYS.has(table)) digests[1].update(JSON.stringify(row));
     };
     for (const table of APPENDED_EVIDENCE_TABLES) {
-      add(table, this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(rowid) AS last FROM ${table}`).get());
+      add(table, this.#lastOf(table));
     }
     for (const table of UPDATED_EVIDENCE_TABLES) {
       for (const row of this.#database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).iterate()) add(table, row);

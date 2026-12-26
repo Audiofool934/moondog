@@ -1488,6 +1488,10 @@ test("a history read ahead in steps gives the answers a direct read gives, and a
   const expected = answers(await open());
   assert.equal(await ahead.readAhead({ subjectId }), true);
   assert.deepEqual(answers(ahead), expected);
+  const daily = await open();
+  assert.equal(daily.subjectDataState({ subjectId }), "ready");
+  assert.deepEqual(await daily.readListeningDays({ subjectId }), expected.days);
+  assert.equal(daily.subjectDataState({ subjectId: "00000000-0000-4000-8000-000000000001" }), "empty");
 
   const interrupted = await open();
   const reading = interrupted.readAhead({ subjectId });
