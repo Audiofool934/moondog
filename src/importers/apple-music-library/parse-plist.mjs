@@ -3,6 +3,8 @@ import { readFile, stat } from "node:fs/promises";
 
 import { parse } from "plist";
 
+import { isPlainObject } from "../../core/values.mjs";
+
 export const DEFAULT_APPLE_LIBRARY_LIMITS = Object.freeze({
   maxBytes: 64 * 1024 * 1024,
   maxNodes: 2_000_000,
@@ -26,12 +28,6 @@ export class AppleMusicImportError extends Error {
 
 function fail(code, message, options) {
   throw new AppleMusicImportError(code, message, options);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function mergedLimits(overrides = {}) {

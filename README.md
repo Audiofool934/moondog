@@ -123,7 +123,6 @@ It is kept in the same local database as memory, with every revision, and never 
 A new conversation sees only the practice names and descriptions.
 The full instructions load when the current request needs one.
 Open them with `moondog skills list` and `moondog skills show <name>`, turn one off with `moondog skills archive <name>`, and bring it back with `moondog skills restore <name>`.
-The learned practices note records the transaction, validation, and limits.
 
 ## On the air
 

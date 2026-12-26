@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { openZipArchive } from "../../importers/zip-reader.mjs";
@@ -8,6 +7,7 @@ import {
   spotifyAccountDataEventIdentity,
 } from "./account-data-history.mjs";
 import { SPOTIFY_TRACK_NAMESPACE } from "./recent-activity.mjs";
+import { clippedText, hashParts, lexicalCompare } from "../../core/values.mjs";
 
 export const SPOTIFY_EXTENDED_HISTORY_SOURCE =
   "spotify.extended_streaming_history.music";
@@ -87,20 +87,6 @@ function optionalText(value, maximum, label, index) {
 function nullableBoolean(value, label, index) {
   if (value === null || typeof value === "boolean") return value;
   fail(`Spotify Extended History record ${index + 1} has an invalid ${label}.`);
-}
-
-function hashParts(...parts) {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(String(part)).update("\0");
-  return hash.digest("hex");
-}
-
-function clippedText(value, maximum = 512) {
-  return Array.from(value).slice(0, maximum).join("");
-}
-
-function lexicalCompare(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function standardOccurredAt(occurredAt) {

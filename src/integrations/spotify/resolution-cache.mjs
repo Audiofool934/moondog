@@ -3,6 +3,8 @@ import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { isPlainObject } from "../../core/values.mjs";
+
 export const SPOTIFY_RESOLUTION_CACHE_SCHEMA_VERSION = 1;
 export const SPOTIFY_RESOLUTION_CACHE_KEY_VERSION = 2;
 
@@ -63,12 +65,6 @@ CREATE TABLE IF NOT EXISTS track_resolutions (
 `;
 
 const matchQualityValues = new Set(["alternate_master", "exact", "standard"]);
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 function cleanStoredText(value, maximum) {
   if (typeof value !== "string") return null;

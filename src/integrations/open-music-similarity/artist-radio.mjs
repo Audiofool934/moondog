@@ -1,5 +1,6 @@
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { MOONDOG_USER_AGENT } from "../user-agent.mjs";
+import { isPlainObject, normalizeForMatch } from "../../core/values.mjs";
 
 export const LISTENBRAINZ_RECORDING_TRACK_NAMESPACE =
   "1ea3cad6-a0a2-58a5-a584-64953336f69f";
@@ -38,12 +39,6 @@ function fail(code, message, provider) {
   throw new OpenMusicSimilarityError(code, message, provider);
 }
 
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function cleanText(value, maximum) {
   if (typeof value !== "string") return null;
   const cleaned = value
@@ -76,15 +71,6 @@ function requiredArtistName(value) {
     );
   }
   return cleaned.replace(/\s+(?:feat\.?|featuring|ft\.?)\s+.+$/iu, "").trim();
-}
-
-function normalizeForMatch(value) {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase("und")
-    .replace(/["'‘’“”`]/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
 }
 
 function languageForArtist(value) {

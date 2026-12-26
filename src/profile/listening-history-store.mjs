@@ -18,6 +18,7 @@ import {
   listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, sameCompletedRecording, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
 } from "./moondog-suggestions.mjs";
 import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-store.mjs";
+import { isPlainObject, lexicalCompare } from "../core/values.mjs";
 
 export const LISTENING_HISTORY_SCHEMA_VERSION = 7;
 const SPOTIFY_QUICK_FORMAT = "spotify_quick_import_v1";
@@ -302,12 +303,6 @@ function listenerCorrectionError(code, message) {
   error.name = "ListenerCorrectionError";
   error.code = code;
   return error;
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function suggestionsByIdentity(suggestions) {
@@ -903,7 +898,6 @@ function linkMusicAppMirrors(database, subjectId, events, createdAt) {
 
 const foldLabel = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase("und")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const lexicalCompare = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 /**
  * Many Last.fm scrobbles repeat plays that another service recorded too. Each scrobble
@@ -3006,23 +3000,17 @@ export class ListeningHistoryStore {
     return row ? historyAvoidArtists(JSON.parse(row.track), row.source) : null;
   }
 
-  rediscoveryCandidates({ subjectId, limit = 6 } = {}) {
-    if (!Number.isInteger(limit) || limit < 1 || limit > 12) {
-      throw new TypeError("Listening rediscovery limit is invalid");
-    }
-    const summary = this.#summary(subjectId, limit);
-    const candidates = summary.listening_behavior.rediscovery_tracks ?? [];
+  // The four listening-history candidate lists share one track shape; each adds its own evidence.
+  #historyCandidateTracks(candidates, label, evidence, playCountKey = "play_count") {
     const trackStatement = this.#database.prepare(
       `SELECT record_json FROM track_refs
       WHERE track_ref_id = ?
       ORDER BY revision DESC
       LIMIT 1`,
     );
-    const tracks = candidates.map((candidate) => {
+    return candidates.map((candidate) => {
       const row = trackStatement.get(candidate.track_ref_id);
-      if (!row) {
-        throw new Error("A rediscovery track is missing from the trusted store");
-      }
+      if (!row) throw new Error(`A ${label} track is missing from the trusted store`);
       const track = JSON.parse(row.record_json);
       const artistCredit = track.artist_credits?.[0]?.name;
       if (
@@ -3030,8 +3018,9 @@ export class ListeningHistoryStore {
         typeof artistCredit !== "string" ||
         track.track_ref_id !== candidate.track_ref_id
       ) {
-        throw new Error("A trusted rediscovery track is invalid");
+        throw new Error(`A trusted ${label} track is invalid`);
       }
+      const playCount = candidate[playCountKey];
       return {
         track_ref_id: candidate.track_ref_id,
         title: track.title,
@@ -3047,30 +3036,12 @@ export class ListeningHistoryStore {
         observation_summary: {
           preference_signals: [],
           familiarity: {
-            level:
-              candidate.play_count >= 20
-                ? "high"
-                : candidate.play_count >= 5
-                  ? "medium"
-                  : "low",
+            level: playCount >= 20 ? "high" : playCount >= 5 ? "medium" : "low",
             basis: "effective_listening_history",
-            play_count: candidate.play_count,
+            play_count: playCount,
           },
         },
-        rediscovery: {
-          listening_minutes: candidate.listening_minutes,
-          engaged_play_count: candidate.engaged_play_count,
-          explicit_skips: candidate.explicit_skips,
-          first_played_at: candidate.first_played_at,
-          last_played_at: candidate.last_played_at,
-          quiet_days: candidate.quiet_days,
-          rediscovery_signal: candidate.rediscovery_signal,
-          peak_year: candidate.peak_year,
-          peak_year_play_count: candidate.peak_year_play_count,
-          peak_year_listening_minutes:
-            candidate.peak_year_listening_minutes,
-          evidence_id: candidate.evidence_id,
-        },
+        ...evidence(candidate),
         ...(Number.isInteger(track.duration_ms)
           ? { duration_ms: track.duration_ms }
           : {}),
@@ -3079,6 +3050,30 @@ export class ListeningHistoryStore {
           : {}),
       };
     });
+  }
+
+  rediscoveryCandidates({ subjectId, limit = 6 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 12) {
+      throw new TypeError("Listening rediscovery limit is invalid");
+    }
+    const summary = this.#summary(subjectId, limit);
+    const candidates = summary.listening_behavior.rediscovery_tracks ?? [];
+    const tracks = this.#historyCandidateTracks(candidates, "rediscovery", (candidate) => ({
+      rediscovery: {
+        listening_minutes: candidate.listening_minutes,
+        engaged_play_count: candidate.engaged_play_count,
+        explicit_skips: candidate.explicit_skips,
+        first_played_at: candidate.first_played_at,
+        last_played_at: candidate.last_played_at,
+        quiet_days: candidate.quiet_days,
+        rediscovery_signal: candidate.rediscovery_signal,
+        peak_year: candidate.peak_year,
+        peak_year_play_count: candidate.peak_year_play_count,
+        peak_year_listening_minutes:
+          candidate.peak_year_listening_minutes,
+        evidence_id: candidate.evidence_id,
+      },
+    }));
     return {
       reference_date: summary.listening_behavior.context.reference_date,
       quiet_days: summary.listening_behavior.context.rediscovery_quiet_days,
@@ -3100,74 +3095,21 @@ export class ListeningHistoryStore {
     const summary = this.#summary(subjectId, limit);
     const candidates =
       summary.listening_behavior.historical_return_tracks ?? [];
-    const trackStatement = this.#database.prepare(
-      `SELECT record_json FROM track_refs
-      WHERE track_ref_id = ?
-      ORDER BY revision DESC
-      LIMIT 1`,
-    );
-    const tracks = candidates.map((candidate) => {
-      const row = trackStatement.get(candidate.track_ref_id);
-      if (!row) {
-        throw new Error(
-          "A historical-return track is missing from the trusted store",
-        );
-      }
-      const track = JSON.parse(row.record_json);
-      const artistCredit = track.artist_credits?.[0]?.name;
-      if (
-        typeof track.title !== "string" ||
-        typeof artistCredit !== "string" ||
-        track.track_ref_id !== candidate.track_ref_id
-      ) {
-        throw new Error("A trusted historical-return track is invalid");
-      }
-      return {
-        track_ref_id: candidate.track_ref_id,
-        title: track.title,
-        artist_credit: artistCredit,
-        release:
-          typeof track.release?.title === "string" && track.release.title.trim()
-            ? track.release.title
-            : "Unknown release",
-        candidate_scope: "private_history",
-        identity_status:
-          track.identity_status === "resolved" ? "resolved" : "provisional",
-        labels: { genres: [] },
-        observation_summary: {
-          preference_signals: [],
-          familiarity: {
-            level:
-              candidate.play_count >= 20
-                ? "high"
-                : candidate.play_count >= 5
-                  ? "medium"
-                  : "low",
-            basis: "effective_listening_history",
-            play_count: candidate.play_count,
-          },
-        },
-        historical_return: {
-          listening_minutes: candidate.listening_minutes,
-          engaged_play_count: candidate.engaged_play_count,
-          explicit_skips: candidate.explicit_skips,
-          first_played_at: candidate.first_played_at,
-          last_played_at: candidate.last_played_at,
-          return_count: candidate.return_count,
-          longest_gap_days: candidate.longest_gap_days,
-          latest_return_at: candidate.latest_return_at,
-          latest_return_gap_days: candidate.latest_return_gap_days,
-          historical_return_signal: candidate.historical_return_signal,
-          evidence_id: candidate.evidence_id,
-        },
-        ...(Number.isInteger(track.duration_ms)
-          ? { duration_ms: track.duration_ms }
-          : {}),
-        ...(Array.isArray(track.external_refs)
-          ? { external_refs: structuredClone(track.external_refs) }
-          : {}),
-      };
-    });
+    const tracks = this.#historyCandidateTracks(candidates, "historical-return", (candidate) => ({
+      historical_return: {
+        listening_minutes: candidate.listening_minutes,
+        engaged_play_count: candidate.engaged_play_count,
+        explicit_skips: candidate.explicit_skips,
+        first_played_at: candidate.first_played_at,
+        last_played_at: candidate.last_played_at,
+        return_count: candidate.return_count,
+        longest_gap_days: candidate.longest_gap_days,
+        latest_return_at: candidate.latest_return_at,
+        latest_return_gap_days: candidate.latest_return_gap_days,
+        historical_return_signal: candidate.historical_return_signal,
+        evidence_id: candidate.evidence_id,
+      },
+    }));
     return {
       reference_date: summary.listening_behavior.context.reference_date,
       minimum_gap_days:
@@ -3191,71 +3133,20 @@ export class ListeningHistoryStore {
     }
     const summary = this.#summary(subjectId, limit);
     const candidates = summary.listening_behavior.back_to_back_tracks ?? [];
-    const trackStatement = this.#database.prepare(
-      `SELECT record_json FROM track_refs
-      WHERE track_ref_id = ?
-      ORDER BY revision DESC
-      LIMIT 1`,
-    );
-    const tracks = candidates.map((candidate) => {
-      const row = trackStatement.get(candidate.track_ref_id);
-      if (!row) {
-        throw new Error("A back-to-back track is missing from the trusted store");
-      }
-      const track = JSON.parse(row.record_json);
-      const artistCredit = track.artist_credits?.[0]?.name;
-      if (
-        typeof track.title !== "string" ||
-        typeof artistCredit !== "string" ||
-        track.track_ref_id !== candidate.track_ref_id
-      ) {
-        throw new Error("A trusted back-to-back track is invalid");
-      }
-      return {
-        track_ref_id: candidate.track_ref_id,
-        title: track.title,
-        artist_credit: artistCredit,
-        release:
-          typeof track.release?.title === "string" && track.release.title.trim()
-            ? track.release.title
-            : "Unknown release",
-        candidate_scope: "private_history",
-        identity_status:
-          track.identity_status === "resolved" ? "resolved" : "provisional",
-        labels: { genres: [] },
-        observation_summary: {
-          preference_signals: [],
-          familiarity: {
-            level:
-              candidate.play_count >= 20
-                ? "high"
-                : candidate.play_count >= 5
-                  ? "medium"
-                  : "low",
-            basis: "effective_listening_history",
-            play_count: candidate.play_count,
-          },
-        },
-        back_to_back: {
-          engaged_play_count: candidate.engaged_play_count,
-          explicit_skips: candidate.explicit_skips,
-          burst_count: candidate.burst_count,
-          maximum_consecutive_plays: candidate.maximum_consecutive_plays,
-          plays_in_bursts: candidate.plays_in_bursts,
-          listening_minutes_in_bursts:
-            candidate.listening_minutes_in_bursts,
-          latest_burst_at: candidate.latest_burst_at,
-          sequence_signal: candidate.sequence_signal,
-          evidence_id: candidate.evidence_id,
-        },
-        ...(Number.isInteger(track.duration_ms)
-          ? { duration_ms: track.duration_ms }
-          : {}),
-        ...(Array.isArray(track.external_refs)
-          ? { external_refs: structuredClone(track.external_refs) }
-          : {}),
-      };
-    });
+    const tracks = this.#historyCandidateTracks(candidates, "back-to-back", (candidate) => ({
+      back_to_back: {
+        engaged_play_count: candidate.engaged_play_count,
+        explicit_skips: candidate.explicit_skips,
+        burst_count: candidate.burst_count,
+        maximum_consecutive_plays: candidate.maximum_consecutive_plays,
+        plays_in_bursts: candidate.plays_in_bursts,
+        listening_minutes_in_bursts:
+          candidate.listening_minutes_in_bursts,
+        latest_burst_at: candidate.latest_burst_at,
+        sequence_signal: candidate.sequence_signal,
+        evidence_id: candidate.evidence_id,
+      },
+    }));
     return {
       reference_date: summary.listening_behavior.context.reference_date,
       minimum_consecutive_plays:
@@ -3277,69 +3168,18 @@ export class ListeningHistoryStore {
     }
     const summary = this.#summary(subjectId, limit);
     const candidates = summary.listening_behavior.time_capsule_tracks ?? [];
-    const trackStatement = this.#database.prepare(
-      `SELECT record_json FROM track_refs
-      WHERE track_ref_id = ?
-      ORDER BY revision DESC
-      LIMIT 1`,
-    );
-    const tracks = candidates.map((candidate) => {
-      const row = trackStatement.get(candidate.track_ref_id);
-      if (!row) {
-        throw new Error("A time capsule track is missing from the trusted store");
-      }
-      const track = JSON.parse(row.record_json);
-      const artistCredit = track.artist_credits?.[0]?.name;
-      if (
-        typeof track.title !== "string" ||
-        typeof artistCredit !== "string" ||
-        track.track_ref_id !== candidate.track_ref_id
-      ) {
-        throw new Error("A trusted time capsule track is invalid");
-      }
-      return {
-        track_ref_id: candidate.track_ref_id,
-        title: track.title,
-        artist_credit: artistCredit,
-        release:
-          typeof track.release?.title === "string" && track.release.title.trim()
-            ? track.release.title
-            : "Unknown release",
-        candidate_scope: "private_history",
-        identity_status:
-          track.identity_status === "resolved" ? "resolved" : "provisional",
-        labels: { genres: [] },
-        observation_summary: {
-          preference_signals: [],
-          familiarity: {
-            level:
-              candidate.lifetime_play_count >= 20
-                ? "high"
-                : candidate.lifetime_play_count >= 5
-                  ? "medium"
-                  : "low",
-            basis: "effective_listening_history",
-            play_count: candidate.lifetime_play_count,
-          },
-        },
-        time_capsule: {
-          year: candidate.capsule_year,
-          year_play_count: candidate.year_play_count,
-          year_engaged_play_count: candidate.year_engaged_play_count,
-          year_listening_minutes: candidate.year_listening_minutes,
-          year_explicit_skips: candidate.year_explicit_skips,
-          lifetime_listening_minutes: candidate.lifetime_listening_minutes,
-          representative_signal: candidate.representative_signal,
-          evidence_id: candidate.evidence_id,
-        },
-        ...(Number.isInteger(track.duration_ms)
-          ? { duration_ms: track.duration_ms }
-          : {}),
-        ...(Array.isArray(track.external_refs)
-          ? { external_refs: structuredClone(track.external_refs) }
-          : {}),
-      };
-    });
+    const tracks = this.#historyCandidateTracks(candidates, "time capsule", (candidate) => ({
+      time_capsule: {
+        year: candidate.capsule_year,
+        year_play_count: candidate.year_play_count,
+        year_engaged_play_count: candidate.year_engaged_play_count,
+        year_listening_minutes: candidate.year_listening_minutes,
+        year_explicit_skips: candidate.year_explicit_skips,
+        lifetime_listening_minutes: candidate.lifetime_listening_minutes,
+        representative_signal: candidate.representative_signal,
+        evidence_id: candidate.evidence_id,
+      },
+    }), "lifetime_play_count");
     const years = tracks.map((track) => track.time_capsule.year);
     return {
       reference_date: summary.listening_behavior.context.reference_date,

@@ -1,5 +1,6 @@
 import { ARTIST_CREDIT_SEPARATORS as artistSeparators } from "../../core/listener-avoids.mjs";
 import { spotifyResolutionCacheKey } from "./resolution-cache.mjs";
+import { isPlainObject, normalizeForMatch } from "../../core/values.mjs";
 
 export const SPOTIFY_CATALOG_RESOLVER_LIMITS = Object.freeze({
   tracksPerCallMax: 12,
@@ -48,12 +49,6 @@ function fail(code, message) {
   throw new SpotifyCatalogResolverError(code, message);
 }
 
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function cleanInputText(value, maximum, code, field) {
   if (
     typeof value !== "string" ||
@@ -100,15 +95,6 @@ export function primaryArtistName(artistCredit) {
     .map((segment) => segment.trim())
     .filter(Boolean);
   return segments[0] ?? artistCredit.trim();
-}
-
-function normalizeForMatch(value) {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase("und")
-    .replace(/["'‘’“”`]/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
 }
 
 function descriptorDetails(value) {

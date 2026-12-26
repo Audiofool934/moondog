@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { openZipArchive } from "../../importers/zip-reader.mjs";
@@ -9,6 +8,7 @@ import {
   mergeSpotifyAccountProfile,
   projectSpotifyAccountDataProfile,
 } from "./account-data-profile.mjs";
+import { clippedText, hashParts, lexicalCompare } from "../../core/values.mjs";
 
 export const SPOTIFY_ACCOUNT_DATA_HISTORY_SOURCE =
   "spotify.account_data.streaming_history";
@@ -95,20 +95,6 @@ function cleanText(value, label, index) {
 
 function normalizedIdentityText(value) {
   return value.normalize("NFKC").toLowerCase();
-}
-
-function hashParts(...parts) {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(part).update("\0");
-  return hash.digest("hex");
-}
-
-function clippedText(value, maximum = 512) {
-  return Array.from(value).slice(0, maximum).join("");
-}
-
-function lexicalCompare(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function accountDataEventTuple({ occurredAt, artist, title, playedMs }) {

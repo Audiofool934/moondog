@@ -1,3 +1,5 @@
+import { normalizeForMatch } from "../core/values.mjs";
+
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const recoverableCatalogStates = new Set(["ambiguous_artist", "not_found"]);
@@ -21,15 +23,6 @@ function cleanText(value, maximum, field) {
     fail(`The public ${field} is invalid.`);
   }
   return cleaned;
-}
-
-function normalizeForMatch(value) {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase("und")
-    .replace(/["'‘’“”`]/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
 }
 
 function boundedDistinctIds(
