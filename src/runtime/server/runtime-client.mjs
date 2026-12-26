@@ -6,6 +6,8 @@ import { createConnection } from "node:net";
 import { coded, MEMORY_IN_USE_EXIT, readMessages, secureDirectory, SERVER_PROTOCOL, serverPaths, writeMessage } from "./protocol.mjs";
 import { startServer } from "./start-server.mjs";
 
+// How long the clients of a replaced server leave starting the next one to the client that replaced it.
+const HANDOVER_MS = 5_000;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // Nothing answers at the socket: no server, or one that has just ended.
 const ABSENT = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "connection_lost", "server_stopping", "server_replaced"]);
@@ -65,7 +67,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
   async function replace(link, { version: theirs }) {
     const { running } = await link.request("server.status");
     const now = running > 0 && await onOlderServer({ version: theirs, running }) === "stop";
-    await link.request("server.stop", { now, restart: true });
+    await link.request("server.stop", { now, restart: HANDOVER_MS });
     while (!link.lost) await wait(50);
     throw coded("server_replaced", "The older Moondog server has stopped.");
   }
@@ -90,8 +92,10 @@ export function createRuntimeClient({ environment = process.env, client = "termi
       throw error;
     }
   }
-  async function connect(handlers = {}) {
-    let deadline = Date.now() + startTimeout;
+  // startAfter: leaves starting a server to someone else for this long.
+  async function connect(handlers = {}, startAfter = 0) {
+    const patience = Date.now() + startAfter;
+    let deadline = patience + startTimeout;
     let starting = null;
     let refused = false;
     let failure = null;
@@ -107,6 +111,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
         throw refused ? coded("memory_in_use", "Another Moondog is open with this state directory. Close it and try again.")
           : coded("server_unavailable", `The Moondog server did not start. ${failure ? `${failure.message.split("\n")[0]} ` : ""}Its log is ${paths.log}.`);
       }
+      if (!starting && Date.now() < patience) { await wait(200); continue; }
       if (!starting) {
         const mine = starting = { ended: false };
         try {
@@ -122,10 +127,10 @@ export function createRuntimeClient({ environment = process.env, client = "termi
 
   return {
     /** Opens this client's room. onLost: the server went away; what was saved is there when it opens again. */
-    async openRoom(params, { onMessage, onLost = () => {} }) {
+    async openRoom(params, { onMessage, onLost = () => {}, startAfter = 0 }) {
       for (;;) {
         let open = false;
-        const link = await connect({ onRoom: onMessage, onLost: () => { links.delete(link); if (open) onLost(); } });
+        const link = await connect({ onRoom: onMessage, onLost: () => { links.delete(link); if (open) onLost(); } }, startAfter);
         try {
           await link.request("room.open", params);
           open = true;
@@ -160,9 +165,10 @@ export async function askServer(paths, method, params = {}) {
 
 /**
  * Stops a running server and waits for it to be gone. "none": there was none. "busy": it has a client or a
- * reply, and now is false; it is left alone.
+ * reply, and now is false; it is left alone. restart: the milliseconds its other clients leave for the next
+ * server to start before they start one; without it they close.
  */
-export async function stopServer(paths, { now = false, restart = false } = {}) {
+export async function stopServer(paths, { now = false, restart } = {}) {
   let link;
   try { link = await connectToServer(paths); }
   catch (error) { if (ABSENT.has(error.code)) return "none"; throw error; }

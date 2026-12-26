@@ -63,14 +63,14 @@ export function createRoomHost({ services, lyrics, window = null }) {
       } });
       send({ type: "call", id, name, params });
     });
-    let restart = false;
+    let restart = null;
     let left = false;
     // The terminal is free as soon as the room is off it; a reply may go on behind.
     const release = (request) => {
       if (left) return;
       left = true;
       for (const { settle } of [...calls.values()]) settle({ error: { code: "client_left", message: "This terminal has closed." } });
-      send({ type: "exit", ...(restart ? { restart: true } : {}), ...(request ? { request } : {}), ...(signals.exitCode ? { exitCode: signals.exitCode } : {}) });
+      send({ type: "exit", ...(restart === null ? {} : { restart }), ...(request ? { request } : {}), ...(signals.exitCode ? { exitCode: signals.exitCode } : {}) });
       terminal.release();
       client.detach();
     };
@@ -91,13 +91,20 @@ export function createRoomHost({ services, lyrics, window = null }) {
         else if (message?.type === "call-progress") calls.get(message.id)?.onProgress?.(message.text);
         else terminal.receive(message);
       },
-      leave(again = false) { restart ||= again; leave.abort(); },
-      interrupt(again = false) { restart ||= again; interrupt.abort(); signals.emit("SIGTERM"); },
+      leave(again = null) { restart ??= again; leave.abort(); },
+      interrupt(again = null) { restart ??= again; interrupt.abort(); signals.emit("SIGTERM"); },
       ended,
     };
   }
 
-  async function openWindow({ environment: sent, resume }, send) {
+  async function openWindow({ environment: sent, resume }, post) {
+    let shown = null;
+    // The page is told which conversation it shows, and the client keeps it for the next server.
+    const send = (message) => {
+      const session = message.port?.type === "ready" || message.port?.type === "session" ? message.port.current : shown;
+      if (session !== shown) post({ type: "session", id: shown = session });
+      post(message);
+    };
     if (!window) throw coded("windows_unsupported", "This Moondog server can't draw the desktop's window.");
     const port = createPort((data) => send({ port: data }));
     const hostPort = createPort((data) => send({ host: data }));
@@ -110,16 +117,16 @@ export function createRoomHost({ services, lyrics, window = null }) {
     const { runRoom, createPlayer } = await window();
     const previewPlayer = createPlayer(port);
     const client = await services.openClient({ environment: environmentFor(sent), previewPlayer, host: { musicPreviewPlayer: previewPlayer } });
-    let restart = false;
+    let restart = null;
     const ended = (async () => {
       try {
         const runtime = await client.createAgent();
         await runRoom({ ...createRoomServices({ services: client, runtime, lyrics, host: {} }), replies },
           { port, hostPort, send: (message) => port.postMessage(message), quit: quit.signal, interrupt: interrupt.signal, focus, resume });
-      } finally { send({ host: { type: "exit", ...(restart ? { restart: true } : {}) } }); await client.close(); }
+      } finally { send({ host: { type: "exit", ...(restart === null ? {} : { restart }) } }); await client.close(); }
     })();
     const end = (reason, again) => {
-      restart ||= again === true;
+      restart ??= again ?? null;
       if (quit.signal.aborted) return;
       if (reason === "leave") client.detach();
       quit.abort(reason);

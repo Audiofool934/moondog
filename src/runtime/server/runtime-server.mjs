@@ -64,9 +64,9 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
   const always = {
     "server.status": async () => ({ result: { protocol: SERVER_PROTOCOL, version, pid: process.pid, clients: clients.size, rooms: rooms.size,
       running: running(), busy: occupied(), stopping: Boolean(stopping), windows, settings } }),
-    // restart: the clients open their rooms again, in the server that comes next.
-    "server.stop": async (_client, { now = false, restart = false }) => ({ result: { stopping: true },
-      after: () => void stop({ mode: now === true ? "interrupt" : "drain", restart: restart === true }) }),
+    // restart: the clients open their rooms again in the server that comes next, and start it themselves after this many milliseconds.
+    "server.stop": async (_client, { now = false, restart = null }) => ({ result: { stopping: true },
+      after: () => void stop({ mode: now === true ? "interrupt" : "drain", restart: Number.isFinite(restart) ? restart : null }) }),
   };
   function hello(client, { protocol, version: theirs, client: kind, state, config }) {
     if (protocol !== SERVER_PROTOCOL) {
@@ -129,7 +129,7 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
     watchIdle();
   }
   /** drain lets the running replies end; interrupt stops and saves them. A later interrupt hurries a drain. */
-  function stop({ mode = "drain", restart = false } = {}) {
+  function stop({ mode = "drain", restart = null } = {}) {
     if (stopping && mode === "interrupt") for (const room of rooms) room.interrupt();
     stopping ??= (async () => {
       clearTimeout(idleTimer);

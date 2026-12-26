@@ -73,17 +73,20 @@ export async function runTerminalClient({ client, environment, cwd = process.cwd
   const onSignal = Object.fromEntries(Object.entries(signals).map(([name, exitCode]) => [name, () => leaving.resolve({ exitCode })]));
   for (const [name, listener] of Object.entries(onSignal)) signalTarget.once(name, listener);
   const restarts = [];
+  let startAfter = 0;
   try {
     for (;;) {
       const ended = Promise.withResolvers();
       channel = await client.openRoom({ kind: "terminal", environment, cwd, ...size(), resume }, {
         onMessage: (message) => { if (message.type === "exit") ended.resolve(message); else receive[message.type]?.(message); },
         onLost: () => ended.resolve({ lost: true }),
+        startAfter,
       });
       const end = await Promise.race([ended.promise, leaving.promise]);
       const mine = channel;
-      if (end.lost || end.restart) {
+      if (end.lost || end.restart !== undefined) {
         reset();
+        startAfter = end.restart ?? 0;
         restarts.push(Date.now());
         if (restarts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw new Error("The Moondog server keeps stopping. Its log is server.log in the state directory.");
         continue;
