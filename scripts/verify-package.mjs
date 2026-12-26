@@ -75,7 +75,7 @@ const maximumPackedBytes = 2_600_000;
 // The host reads the current song before it changes playback in answer to a comment about that song.
 // Album selections and recommendations share the library's edition and recording matches.
 // The rooms a local server hosts, and the terminal's side of them, add about 33 KB (2026-12-26).
-const maximumUnpackedBytes = 5_980_000;
+const maximumUnpackedBytes = 5_990_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE
@@ -106,7 +106,8 @@ const maximumUnpackedBytes = 5_980_000;
 // Handing a playlist between the files and a music service adds one (2026-12-26).
 // Splitting an album kept as one file by its CUE sheet adds two (2026-12-26).
 // Keeping plays of those files in the listening history adds one (2026-12-26).
-const maximumEntries = 231;
+// What the stores do after a failed write, such as on a full disk, adds one (2026-12-26).
+const maximumEntries = 232;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
