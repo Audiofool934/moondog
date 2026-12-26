@@ -148,11 +148,51 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
       anchor = id;
     }
   }
+  // Albums that join the wall while it shows are printed onto it, one just after another. A folder being read brings
+  // more of them every moment and each time the wall is drawn again, so a print goes on from where it was.
+  // A sleeve with a cover waits as paper until the cover is there.
+  const PRINT_MS = 640;
+  const WAIT_MS = 5000;
+  let joined = { ids: new Set(), until: 0 };
+  let scanning = false;   // A folder was read into the empty wall, so what comes next joins it.
+  const printing = new Map();   // Each album being printed: its turn, and when its print began.
+  const over = ({ turn, begun }, now) => now - (begun ?? turn) > (begun === null ? WAIT_MS : PRINT_MS);
+  function join(ids) {
+    const now = performance.now();
+    for (const [id, print] of printing) if (over(print, now)) printing.delete(id);
+    joined = { ids, until: now + 300 };
+  }
+  /** The print an album's sleeve is in the middle of, or starts now. */
+  function printOf(id) {
+    const now = performance.now();
+    if (!printing.has(id) && joined.ids.has(id) && now < joined.until) {
+      const last = Math.max(now, ...Array.from(printing.values(), (print) => print.turn));
+      printing.set(id, { turn: Math.min(now + 500, last + 28), begun: null });
+    }
+    const print = printing.get(id);
+    return print && !over(print, now) ? print : null;
+  }
+  function begin(item, print) {
+    const now = performance.now();
+    print.begun ??= Math.max(now, print.turn);
+    item.classList.remove("awaiting");
+    item.style.setProperty("--print-from", `${Math.round(print.begun - now)}ms`);
+  }
   function tile(album, at) {
     const item = make("div", "album-item");
     item.dataset.album = album.id;
+    const print = printOf(album.id), cover = coverUrl(album.cover);
     const art = make("span", "album-art");
-    drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id, album: albumTitle(album) });
+    // A cover about to be printed is hidden, and one put off until it is seen would never be read.
+    drawCover(art, cover, "record", { now: Boolean(print), songs: album.count ?? null, name: album.id, album: albumTitle(album) });
+    if (print) {
+      item.classList.add("joining");
+      if (cover && print.begun === null) {
+        item.classList.add("awaiting");
+        item.style.setProperty("--print-from", "0ms");
+        for (const end of ["load", "error"]) art.firstChild.addEventListener(end, () => begin(item, print), { once: true });
+      } else begin(item, print);
+    }
     const words = make("span", "album-caption");
     words.append(make("strong", "", album.name), make("span", "", album.artist));
     const enter = button("album-open", "", (event) => {
@@ -339,6 +379,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
   // A library with nothing in it yet offers what to do; while a music folder is read into it, a record is being cut.
   function drawEmpty() {
     const scan = state.musicScan;
+    scanning ||= Boolean(scan);
     if (scan && !scanWords.isConnected) empty.replaceChildren(blankRecord({ cutting: true }), scanWords);
     if (scan) {
       const number = new Intl.NumberFormat(state.locale).format;
@@ -405,6 +446,9 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
       previous = null;
     }
     if (source !== albums) {
+      const known = new Set(index.keys());
+      if (source && incoming === picks && (known.size || scanning)) join(new Set(albums.map((album) => album.id).filter((id) => !known.has(id))));
+      if (albums.length) scanning = false;
       source = albums;
       index.clear();
       for (const album of albums) index.set(album.id, album);
