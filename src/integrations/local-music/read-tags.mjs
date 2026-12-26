@@ -57,7 +57,7 @@ const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : nul
 export function namesFromFile(file) {
   const base = path.basename(file, path.extname(file)).replace(/_/gu, " ").replace(/\s+/gu, " ").trim();
   const numbered = /^(\d{1,3})(?:\s*[-.、]\s*|\s+)(?=\S)(.+)$/u.exec(base);
-  const track = numbered ? Number(numbered[1]) : null;
+  const track = numbered ? Number(numbered[1]) : /^\d{1,2}$/u.test(base) ? Number(base) : null;
   const rest = numbered ? numbered[2] : base;
   const parted = /^(.+?)\s+[-–—]\s+(.+)$/u.exec(rest);
   return { title: (parted ? parted[2] : rest) || base, artist: parted ? parted[1] : null, track: whole(track) };
