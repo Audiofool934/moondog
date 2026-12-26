@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { within } from "../../src/core/host.mjs";
+import { watchForWake, within } from "../../src/core/host.mjs";
 
 const host = new URL("../../src/core/host.mjs", import.meta.url).href;
 
@@ -43,4 +43,20 @@ test("a clock that was set back makes no wait longer", () => {
   assert.equal(within(1_000, 500, 1_400), true);
   assert.equal(within(1_000, 500, 1_500), false);
   assert.equal(within(1_000, 500, 999), false);
+});
+
+test("a clock that moves on without its timers means the computer slept", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 0 });
+  let woke = 0;
+  const stop = watchForWake(() => { woke += 1; });
+  t.mock.timers.tick(5_000);
+  t.mock.timers.setTime(5_000);
+  assert.equal(woke, 0);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 600_000);
+  t.mock.timers.tick(5_000);
+  assert.equal(woke, 1);
+  t.mock.timers.tick(5_000);
+  assert.equal(woke, 1, "one sleep is one wake");
+  stop();
 });

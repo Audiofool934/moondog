@@ -67,3 +67,19 @@ export function openInDefaultBrowser(url, platform = process.platform) {
     });
   });
 }
+
+/**
+ * Tells when the computer has slept: the clock moved on much further than a timer did. A clock set ahead by hand
+ * looks the same. Returns a function that stops watching.
+ */
+export function watchForWake(onWake, { every = 5_000, gap = 30_000 } = {}) {
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const slept = now - last > every + gap;
+    last = now;
+    if (slept) onWake();
+  }, every);
+  timer.unref();
+  return () => clearInterval(timer);
+}
