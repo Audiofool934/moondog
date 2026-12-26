@@ -77,6 +77,7 @@ const schema = `
     map_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
   ) STRICT;
+  -- Rooms the listener kept before 0.4.0-beta.11. Nothing reads them now; the table stays so they are not lost.
   CREATE TABLE IF NOT EXISTS library_room (
     room_id INTEGER PRIMARY KEY CHECK (room_id = 1),
     room_json TEXT NOT NULL,
@@ -645,22 +646,6 @@ export class LibraryStore {
         .sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name)),
       together,
     };
-  }
-
-  /** The listening room's scene as it was last kept, or null. */
-  room() {
-    this.#open();
-    const row = this.#database.prepare("SELECT room_json FROM library_room WHERE room_id = 1").get();
-    return row ? row.room_json : null;
-  }
-
-  /** Keeps the listening room's scene, or with null goes back to the room Moondog opens with. It tells every surface. */
-  saveRoom(room) {
-    return this.#transaction(() => {
-      if (!room) { this.#database.prepare("DELETE FROM library_room WHERE room_id = 1").run(); return; }
-      this.#database.prepare(`INSERT INTO library_room(room_id, room_json, updated_at) VALUES (1, ?, ?)
-        ON CONFLICT(room_id) DO UPDATE SET room_json = excluded.room_json, updated_at = excluded.updated_at`).run(JSON.stringify(room), this.#now());
-    });
   }
 
   /** The music map as it was last kept, or null. */

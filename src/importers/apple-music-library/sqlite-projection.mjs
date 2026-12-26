@@ -170,10 +170,6 @@ function fail(code, message, options) {
   throw new AppleMusicImportError(code, message, options);
 }
 
-function compareText(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function isPathInside(parent, candidate) {
   const relative = path.relative(parent, candidate);
   return (

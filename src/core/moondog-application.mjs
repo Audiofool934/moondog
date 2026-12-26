@@ -21,7 +21,6 @@ import { recoverArtistReleasesWithCrossCatalogIdentity } from "../integrations/c
 import { webProviderName } from "../integrations/web/web-result.mjs";
 import { musicAppSource, readListeningNow, requestsCurrentReplay } from "./listening-now.mjs";
 import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
-import { changeListeningRoom, checkListeningRoom, DEFAULT_ROOM, readRoomShelf, roomNamed, shelfWith } from "./listening-room.mjs";
 import { drawnMusicMap, placeMusicMap, readMusicMap } from "./music-map.mjs";
 
 // How many artists the host is asked to place in one answer; the rest are placed beside these.
@@ -856,52 +855,6 @@ export class MoondogApplication {
     this.recordPointListeners ??= new Set();
     this.recordPointListeners.add(listener);
     return () => this.recordPointListeners.delete(listener);
-  }
-
-  /** The listening room on the library face as the host designed it; null while it is the room Moondog opens with. */
-  listeningRoom() {
-    if (!this.libraryReady()) return null;
-    const shelf = readRoomShelf(this.libraryStore.room());
-    return shelf.current ? roomNamed(shelf, shelf.current) ?? null : null;
-  }
-
-  /** The rooms the listener can switch between, by name, and the one in use. The opening room is always there. */
-  listeningRooms() {
-    if (!this.libraryReady()) return null;
-    const shelf = readRoomShelf(this.libraryStore.room());
-    return { current: shelf.current ?? DEFAULT_ROOM.name,
-      rooms: [{ name: DEFAULT_ROOM.name, note: "The room Moondog opens with." }, ...shelf.rooms.map(({ name, note }) => ({ name, note }))] };
-  }
-
-  /**
-   * Keeps a room the host designed, or with reset goes back to the room Moondog opens with. A scene that does not
-   * hold is not kept: the answer says what to fix, and the room stays as it was.
-   */
-  designListeningRoom({ scene = null, changes = null, room: wanted = null, forget = null } = {}) {
-    const store = this.requireLibrary();
-    const shelf = readRoomShelf(store.room());
-    const names = () => [DEFAULT_ROOM.name, ...shelf.rooms.map((each) => each.name)];
-    if (forget) {
-      const gone = roomNamed(shelf, forget);
-      if (!gone || gone === DEFAULT_ROOM) return { state: "not_kept", problems: [`There is no room named ${forget} to forget. Rooms: ${names().join(", ")}.`] };
-      store.saveRoom({ current: shelf.current === gone.name ? null : shelf.current, rooms: shelf.rooms.filter((each) => each !== gone) });
-      return { state: "forgotten", name: gone.name };
-    }
-    // The room to switch to, or the room the changes start from.
-    const base = wanted ? roomNamed(shelf, wanted) : shelf.current ? roomNamed(shelf, shelf.current) : DEFAULT_ROOM;
-    if (wanted && !base && !scene && !changes) return { state: "not_kept", problems: [`There is no room named ${wanted}. Rooms: ${names().join(", ")}.`] };
-    if (!scene && !changes) {
-      store.saveRoom({ current: base === DEFAULT_ROOM ? null : base.name, rooms: shelf.rooms });
-      return { state: "switched", room: base };
-    }
-    // A changed opening room is a room of its own, since the opening room itself is never stored.
-    const fallback = base === DEFAULT_ROOM || !base ? "My room" : base.name;
-    const made = scene ? checkListeningRoom({ ...scene, name: scene.name ?? wanted ?? fallback })
-      : changeListeningRoom(base ?? DEFAULT_ROOM, { ...changes, name: changes.name ?? (base === DEFAULT_ROOM || !base ? wanted ?? fallback : base.name) });
-    if (!made.room) return { state: "not_kept", problems: made.problems };
-    if (made.room.name.trim().toLowerCase() === DEFAULT_ROOM.name.toLowerCase()) made.room.name = fallback === DEFAULT_ROOM.name ? "My room" : fallback;
-    store.saveRoom(shelfWith(shelf, made.room));
-    return { state: "kept", room: made.room };
   }
 
   // One playlist with its entries; a made track says whether its audio is still on this Mac.

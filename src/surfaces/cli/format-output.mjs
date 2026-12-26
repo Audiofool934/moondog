@@ -134,10 +134,6 @@ export function safeInlineText(value) {
     .trim();
 }
 
-function formatInteger(value) {
-  return Number.isInteger(value) ? value.toLocaleString("en-US") : "unknown";
-}
-
 export function formatListeningTime(minutes, tr) {
   if (!Number.isFinite(minutes) || minutes < 0) return tr("unknown duration");
   if (minutes < 120) return tr("{minutes} min", { minutes: Math.round(minutes) });

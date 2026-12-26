@@ -110,7 +110,7 @@ function integerArgument(value, { label, minimum = 0, maximum }) {
   return number;
 }
 
-function parseResolveFlags(action, rest) {
+function parseResolveFlags(rest) {
   const flags = {};
   for (let index = 0; index < rest.length; index += 2) {
     const flag = rest[index];
@@ -790,7 +790,7 @@ export async function runSpotifyCommand({
   }
 
   if (action === "resolve") {
-    const flags = parseResolveFlags(action, options.rest);
+    const flags = parseResolveFlags(options.rest);
     const resolver = await runtime.resolver(resolutionCache);
     const result = await externalCall(
       () =>
