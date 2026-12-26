@@ -934,8 +934,7 @@ export class MoondogApplication {
   // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the
   // listener's own files says when its file is here (on_device).
   async libraryPlaylist(id) {
-    if (isCollectionId(id)) await this.requireLibrary().readAhead();
-    const playlist = this.requireLibrary().playlist(id);
+    const playlist = await this.requireLibrary().readPlaylist(id);
     if (!playlist) return null;
     await this.#markOnDevice(playlist.entries);
     this.#findCovers(playlist.entries);
@@ -2856,9 +2855,9 @@ export class MoondogApplication {
 
   // The listener's own plays a day at a time, with the most played artists' and Moondog's own kept
   // apart, for the window's taste record. Host-only; never a model tool.
-  listeningDays() {
+  async listeningDays() {
     if (!this.profileServicesReady()) return null;
-    return this.domainServices?.listeningDays?.() ?? null;
+    return await this.domainServices?.listeningDays?.() ?? null;
   }
 
   async refreshSpotifyTopArtists({ signal } = {}) {

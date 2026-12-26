@@ -589,10 +589,39 @@ class LibraryStore {
   /** One playlist with its entries in order, or null. An album, artist, made or search id reads a collection. */
   playlist(id) {
     this.#open();
-    if (isCollectionId(id)) return this.#gathered(String(id));
-    const row =this.#database.prepare("SELECT * FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
+    return isCollectionId(id) ? this.#gathered(String(id)) : finish(this.#playlistSteps(id));
+  }
+
+  /** The same, read in short parts, so that one of tens of thousands of songs holds nothing up. Null once the library closes. */
+  async readPlaylist(id) {
+    if (isCollectionId(id)) {
+      await this.readAhead();
+      return this.#closed ? null : this.playlist(id);
+    }
+    // A write starts it over; where writes keep coming, it is read at once.
+    for (let starts = 0; starts < 5; starts += 1) {
+      const version = this.#version();
+      const steps = this.#playlistSteps(id);
+      while (this.#version() === version) {
+        for (const until = performance.now() + PART_MS; performance.now() < until;) {
+          const { done, value } = steps.next();
+          if (done) return value;
+        }
+        await nextTurn();
+        if (this.#closed) return null;
+      }
+    }
+    return this.playlist(id);
+  }
+
+  *#playlistSteps(id) {
+    const row = this.#database.prepare("SELECT * FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
     if (!row) return null;
-    const entries = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? ORDER BY position, added_at").all(row.playlist_id).map(entryOf);
+    const entries = [];
+    for (const rows of this.#pagesOf(row.playlist_id)) {
+      for (const each of rows) entries.push(entryOf(each));
+      yield;
+    }
     const exports = this.#database.prepare("SELECT provider, remote_id, url, count, signature, exported_at FROM library_exports WHERE playlist_id = ? ORDER BY provider")
       .all(row.playlist_id).map((copy) => ({ provider: copy.provider, id: copy.remote_id, url: copy.url ?? null, count: copy.count,
         signature: copy.signature ?? null, exportedAt: copy.exported_at }));
@@ -708,16 +737,24 @@ class LibraryStore {
     return { entries, leadArtist, albumOf, albumSongs, artistSongs, editions, formerIds, collection, words: null };
   }
 
+  // A playlist's rows in order, a page at a time.
+  *#pagesOf(playlistId) {
+    const page = this.#database.prepare(`SELECT * FROM library_entries WHERE playlist_id = ? AND (position, added_at, entry_id) > (?, ?, ?)
+      ORDER BY position, added_at, entry_id LIMIT 200`);
+    for (let last = { position: Number.MIN_SAFE_INTEGER, added_at: "", entry_id: "" }; last;) {
+      const rows = page.all(playlistId, last.position, last.added_at, last.entry_id);
+      if (rows.length) yield rows;
+      last = rows.length === 200 ? rows.at(-1) : null;
+    }
+  }
+
   // Every song and made track in the library once, read across all its playlists: Saved first, then the playlists in
   // their order, so a song kept in several places is the one Saved holds. Each entry keeps the playlist it came from.
   *#everything() {
-    const page = this.#database.prepare(`SELECT * FROM library_entries WHERE playlist_id = ? AND (position, added_at, entry_id) > (?, ?, ?)
-      ORDER BY position, added_at, entry_id LIMIT 200`);
     const seen = new LibraryRecordings();
     const entries = [];
     for (const { playlist_id: playlistId } of this.#database.prepare("SELECT playlist_id FROM library_playlists ORDER BY position, playlist_id").all()) {
-      for (let last = { position: Number.MIN_SAFE_INTEGER, added_at: "", entry_id: "" }; last;) {
-        const rows = page.all(playlistId, last.position, last.added_at, last.entry_id);
+      for (const rows of this.#pagesOf(playlistId)) {
         for (const row of rows) {
           yield;
           const entry = { ...entryOf(row), playlist_id: playlistId };
@@ -725,7 +762,6 @@ class LibraryStore {
           if (kept === entry) entries.push(entry);
           if (!(kept.playlist_ids ??= []).includes(playlistId)) kept.playlist_ids.push(playlistId);
         }
-        last = rows.at(-1);
       }
     }
     return entries;

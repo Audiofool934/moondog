@@ -275,11 +275,35 @@ export function projectedPlay(event, shared) {
   };
 }
 
-function aggregateHistoryArc(rows) {
+// Says when a pass has worked for this long, so that it stops and the caller can answer others in between.
+const PART_MS = 20;
+function pace() {
+  let since = performance.now();
+  let count = 0;
+  return () => {
+    count += 1;
+    if (count % 128 || performance.now() - since < PART_MS) return false;
+    since = performance.now();
+    return true;
+  };
+}
+function* mapInParts(items, change) {
+  const due = pace();
+  const changed = [];
+  for (const item of items) {
+    if (due()) yield;
+    changed.push(change(item));
+  }
+  return changed;
+}
+
+function* aggregateHistoryArc(rows) {
   const years = new Map();
   const firstObservedYearByTrack = new Map();
 
+  const due = pace();
   for (const row of rows) {
+    if (due()) yield;
     const { year } = row;
     if (!Number.isInteger(year)) continue;
 
@@ -317,9 +341,7 @@ function aggregateHistoryArc(rows) {
   }
 
   const rankedYears = [];
-  const historyArc = [...years.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([year, aggregate]) => {
+  const historyArc = yield* mapInParts([...years.entries()].sort(([left], [right]) => left - right), ([year, aggregate]) => {
       const byTime = rankingTimeCoverage(aggregate.playCount, aggregate.timedPlayCount) === "all";
       const artists = [...aggregate.artists.values()].sort((left, right) => {
         if (byTime && right.playedMs !== left.playedMs) return right.playedMs - left.playedMs;
@@ -491,7 +513,7 @@ function seasonKey(index) {
   return `${String(year).padStart(4, "0")}-Q${quarter}`;
 }
 
-function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
+function* aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
   const retainedFirstMonth = eventAnalysis.earliest?.slice(0, 7) ?? "";
   const retainedLastMonth = eventAnalysis.latest?.slice(0, 7) ?? "";
   const retainedFirstMonthIndex = monthIndex(retainedFirstMonth);
@@ -517,7 +539,9 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
   const firstObservedSeasonByTrack = new Map();
   const aggregates = new Map();
 
+  const due = pace();
   for (const row of eventAnalysis.eligible) {
+    if (due()) yield;
     const observedMonthIndex = row.month;
     if (observedMonthIndex === null) continue;
     const observedSeasonIndex = seasonIndexForMonth(observedMonthIndex);
@@ -599,6 +623,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
     index <= lastSeasonIndex;
     index += 1
   ) {
+    yield;
     const aggregate = aggregates.get(index);
     const calendarFirstMonthIndex = index * 3;
     const calendarLastMonthIndex = calendarFirstMonthIndex + 2;
@@ -712,7 +737,7 @@ function aggregateListeningSeasons(subjectId, eventAnalysis, explanations) {
   };
 }
 
-function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
+function* aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
   const firstMonth = eventAnalysis.earliest?.slice(0, 7) ?? "";
   const lastMonth = eventAnalysis.latest?.slice(0, 7) ?? "";
   const firstIndex = monthIndex(firstMonth);
@@ -727,7 +752,9 @@ function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
     lastIndex - monthlyActivityMaximumMonths + 1,
   );
   const aggregates = new Map();
+  const due = pace();
   for (const row of eventAnalysis.eligible) {
+    if (due()) yield;
     const index = row.month;
     if (index === null || index < representedFirstIndex || index > lastIndex) {
       continue;
@@ -797,17 +824,15 @@ function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
   };
 }
 
-// A pass over every play stops after this many, so the caller can answer others in between.
-const PLAYS_A_STEP = 8192;
-
 function* aggregateEvents(subjectId, eventRows, explanations) {
   const eligible = [];
   const moondogStarted = [];
   let incognitoEventsExcluded = 0;
   let rawPlayedMs = 0;
   let eventsWithPlayedDuration = 0;
-  for (const [index, row] of eventRows.entries()) {
-    if (index % PLAYS_A_STEP === PLAYS_A_STEP - 1) yield;
+  const due = pace();
+  for (const row of eventRows) {
+    if (due()) yield;
     const event = row.event;
     const hasPlayedDuration = Number.isSafeInteger(event?.played_ms);
     const playedMs = hasPlayedDuration ? event.played_ms : 0;
@@ -845,6 +870,7 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
         typeof event?.extensions?.["local.skipped"] === "boolean",
     });
   }
+  yield;
   const earliest = eligible.reduce(
     (value, row) =>
       value === null || row.event.occurred_at < value
@@ -867,6 +893,7 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
   const yearTotals = new Map();
   let recentTotal = 0;
   for (const row of eligible) {
+    if (due()) yield;
     const { year } = row;
     if (Number.isInteger(year)) yearTotals.set(year, (yearTotals.get(year) ?? 0) + 1);
     if (row.event.occurred_at >= recentCutoff) recentTotal += 1;
@@ -876,8 +903,8 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
     const artists = new Map();
     const tracks = new Map();
     let timed = 0;
-    for (const [index, row] of rows.entries()) {
-      if (index % PLAYS_A_STEP === PLAYS_A_STEP - 1) yield;
+    for (const row of rows) {
+      if (due()) yield;
       if (row.timed) timed += 1;
       const metadata = trackFields(row);
       const trackKey = metadata.trackRefId;
@@ -968,9 +995,9 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
 
     yield;
     const byTime = rankingTimeCoverage(rows.length, timed) === "all";
-    const rankedArtists = [...artists.entries()]
-      .sort(([, left], [, right]) => compareAttention(left, right, byTime) || lexicalCompare(left.name, right.name))
-      .map(([key, item]) => {
+    const rankedArtists = yield* mapInParts([...artists.entries()]
+      .sort(([, left], [, right]) => compareAttention(left, right, byTime) || lexicalCompare(left.name, right.name)),
+      ([key, item]) => {
         const evidenceId = aggregateEvidenceId(
           subjectId,
           `artist-${windowKind}`,
@@ -1008,9 +1035,10 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
         };
       });
 
-    const rankedTracks = [...tracks.values()]
-      .sort((left, right) => compareAttention(left, right, byTime) || lexicalCompare(left.title, right.title) || lexicalCompare(left.artist, right.artist))
-      .map((item) => {
+    yield;
+    const rankedTracks = yield* mapInParts([...tracks.values()]
+      .sort((left, right) => compareAttention(left, right, byTime) || lexicalCompare(left.title, right.title) || lexicalCompare(left.artist, right.artist)),
+      (item) => {
         const evidenceId = aggregateEvidenceId(
           subjectId,
           `track-${windowKind}`,
@@ -1055,10 +1083,12 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
     "recent",
   );
   yield;
-  const { historyArc, rankedYears } = aggregateHistoryArc(eligible);
+  const { historyArc, rankedYears } = yield* aggregateHistoryArc(eligible);
+  yield;
   // Spotify's details repeat across plays, so each set of them is read once, with its plays.
   const details = new Map();
   for (const { event: { extensions } } of eligible) details.set(extensions, (details.get(extensions) ?? 0) + 1);
+  yield;
   const playsWith = (key, test) => [...details].reduce((sum, [extensions, plays]) => test(extensions?.[key]) ? sum + plays : sum, 0);
   const isReason = (reason) => typeof reason === "string" && reason.trim() !== "";
   const isTrackdone = (reason) => isReason(reason) && normalizedText(reason.trim()) === "trackdone";
@@ -1069,6 +1099,7 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
     timedPlayCount: eligible.filter((row) => row.timed).length,
     skipKnownCount: eligible.filter((row) => row.skipKnown).length,
   });
+  yield;
   const context = {
     reference_date: latest,
     recent_window_days: recentWindowDays,
@@ -1091,6 +1122,7 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
     incognito_events_excluded: incognitoEventsExcluded,
     ...(moondogStarted.length ? { moondog_started_events_excluded: moondogStarted.length } : {}),
   };
+  yield;
   return {
     eligible,
     moondogStarted,
@@ -1230,9 +1262,11 @@ function yearlyArtistTransitions(subjectId, eventAnalysis, explanations) {
   });
 }
 
-function releaseDepth(subjectId, eventAnalysis, explanations) {
+function* releaseDepth(subjectId, eventAnalysis, explanations) {
   const releases = new Map();
+  const due = pace();
   for (const row of eventAnalysis.eligible) {
+    if (due()) yield;
     const metadata = trackFields(row);
     if (!metadata.release || typeof metadata.trackRefId !== "string") continue;
     const key = metadata.releaseKey;
@@ -1258,7 +1292,8 @@ function releaseDepth(subjectId, eventAnalysis, explanations) {
     releases.set(key, release);
   }
 
-  return [...releases.entries()]
+  yield;
+  return yield* mapInParts([...releases.entries()]
     .filter(([, release]) =>
       release.trackRefs.size >= releaseMinimumDistinctTracks,
     )
@@ -1274,8 +1309,7 @@ function releaseDepth(subjectId, eventAnalysis, explanations) {
       }
       const artistOrder = lexicalCompare(left.artist, right.artist);
       return artistOrder || lexicalCompare(left.title, right.title);
-    })
-    .map(([key, release]) => {
+    }), ([key, release]) => {
       const years = [...release.years].sort((left, right) => left - right);
       const firstYear = years[0];
       const lastYear = years.at(-1);
@@ -1322,7 +1356,7 @@ function median(values) {
   return Math.round(value * 10) / 10;
 }
 
-function listeningSessionSummary(subjectId, eventAnalysis, explanations) {
+function* listeningSessionSummary(subjectId, eventAnalysis, explanations) {
   const rows = eventAnalysis.eligible
     .filter(
       (row) =>
@@ -1341,10 +1375,13 @@ function listeningSessionSummary(subjectId, eventAnalysis, explanations) {
       );
     });
   if (rows.length === 0) return null;
+  yield;
 
   const sessions = [];
   let current = [];
+  const due = pace();
   for (const row of rows) {
+    if (due()) yield;
     const previous = current.at(-1);
     const gap = previous
       ? row.atMs - previous.atMs
@@ -1357,6 +1394,7 @@ function listeningSessionSummary(subjectId, eventAnalysis, explanations) {
   }
   if (current.length > 0) sessions.push(current);
 
+  yield;
   const sessionPlayCounts = sessions.map((session) => session.length);
   const sessionListeningMinutes = sessions.map((session) =>
     minutes(session.reduce((sum, row) => sum + row.playedMs, 0)),
@@ -1408,7 +1446,7 @@ function listeningSessionSummary(subjectId, eventAnalysis, explanations) {
   };
 }
 
-function backToBackTracks(
+function* backToBackTracks(
   subjectId,
   eventAnalysis,
   evidence,
@@ -1432,9 +1470,12 @@ function backToBackTracks(
         String(right.event?.listening_event_id ?? ""),
       );
     });
+  yield;
+  const due = pace();
   const bursts = [];
   let current = [];
   for (const row of rows) {
+    if (due()) yield;
     const occurredAtMs = row.atMs;
     const metadata = trackFields(row);
     const eligible =
@@ -2123,7 +2164,7 @@ function rediscoveryPeakYear(track) {
     }))[0] ?? null;
 }
 
-function rediscoveryTracks(
+function* rediscoveryTracks(
   subjectId,
   eventAnalysis,
   evidence,
@@ -2133,8 +2174,7 @@ function rediscoveryTracks(
   const latestMs = Date.parse(eventAnalysis.latest ?? "");
   if (!Number.isFinite(latestMs)) return [];
   const avoided = historyAvoidCheck(direct, evidence);
-  const candidates = [...eventAnalysis.lifetime.tracks.values()]
-    .map((track) => {
+  const candidates = (yield* mapInParts(eventAnalysis.lifetime.tracks.values(), (track) => {
       const lastPlayedMs = Date.parse(track.lastPlayedAt);
       const quietDays = Math.floor((latestMs - lastPlayedMs) / dayMs);
       const signal = rediscoverySignal(track, evidence, direct);
@@ -2144,7 +2184,7 @@ function rediscoveryTracks(
         signal,
         peak: rediscoveryPeakYear(track),
       };
-    })
+    }))
     .filter(
       ({ track, quietDays }) =>
         quietDays >= recentWindowDays &&
@@ -2155,7 +2195,8 @@ function rediscoveryTracks(
         !avoided(track),
     );
   const byTime = candidates.every(({ track }) => fullyTimed(track));
-  return candidates
+  yield;
+  return yield* mapInParts(candidates
     .sort((left, right) => {
       if (right.signal.rank !== left.signal.rank) {
         return right.signal.rank - left.signal.rank;
@@ -2171,8 +2212,7 @@ function rediscoveryTracks(
       }
       const titleOrder = lexicalCompare(left.track.title, right.track.title);
       return titleOrder || lexicalCompare(left.track.artist, right.track.artist);
-    })
-    .map(({ track, quietDays, signal, peak }) => {
+    }), ({ track, quietDays, signal, peak }) => {
       const evidenceId = aggregateEvidenceId(
         subjectId,
         "track-rediscovery",
@@ -2239,7 +2279,7 @@ function historicalReturnGaps(track) {
   return returns;
 }
 
-function historicalReturnTracks(
+function* historicalReturnTracks(
   subjectId,
   eventAnalysis,
   evidence,
@@ -2247,12 +2287,11 @@ function historicalReturnTracks(
   explanations,
 ) {
   const avoided = historyAvoidCheck(direct, evidence);
-  const candidates = [...eventAnalysis.lifetime.tracks.values()]
-    .map((track) => ({
+  const candidates = (yield* mapInParts(eventAnalysis.lifetime.tracks.values(), (track) => ({
       track,
       returns: historicalReturnGaps(track),
       signal: rediscoverySignal(track, evidence, direct),
-    }))
+    })))
     .filter(
       ({ track, returns }) =>
         returns.length > 0 &&
@@ -2263,7 +2302,8 @@ function historicalReturnTracks(
         !avoided(track),
     );
   const byTime = candidates.every(({ track }) => fullyTimed(track));
-  return candidates
+  yield;
+  return yield* mapInParts(candidates
     .sort((left, right) => {
       if (right.returns.length !== left.returns.length) {
         return right.returns.length - left.returns.length;
@@ -2286,8 +2326,7 @@ function historicalReturnTracks(
       }
       const titleOrder = lexicalCompare(left.track.title, right.track.title);
       return titleOrder || lexicalCompare(left.track.artist, right.track.artist);
-    })
-    .map(({ track, returns, signal }) => {
+    }), ({ track, returns, signal }) => {
       const longestGapDays = Math.max(
         ...returns.map((item) => item.gap_days),
       );
@@ -2357,14 +2396,16 @@ function evenlySpaced(values, maximum) {
   return selected;
 }
 
-function timeCapsuleRanking(
+function* timeCapsuleRanking(
   eventAnalysis,
   evidence,
   direct,
 ) {
   const avoided = historyAvoidCheck(direct, evidence);
   const byYear = new Map();
+  const due = pace();
   for (const track of eventAnalysis.lifetime.tracks.values()) {
+    if (due()) yield;
     if (avoided(track)) continue;
     const peak = rediscoveryPeakYear(track);
     if (
@@ -2549,13 +2590,13 @@ function* analyzeProfile({
   const explanations = new Map();
   const events = yield* aggregateEvents(normalizedSubjectId, eventRows, explanations);
   yield;
-  const monthlyActivity = aggregateMonthlyActivity(
+  const monthlyActivity = yield* aggregateMonthlyActivity(
     normalizedSubjectId,
     events,
     explanations,
   );
   yield;
-  const listeningSeasons = aggregateListeningSeasons(
+  const listeningSeasons = yield* aggregateListeningSeasons(
     normalizedSubjectId,
     events,
     explanations,
@@ -2573,7 +2614,7 @@ function* analyzeProfile({
     explanations,
   );
   yield;
-  const rediscovery = rediscoveryTracks(
+  const rediscovery = yield* rediscoveryTracks(
     normalizedSubjectId,
     events,
     evidence,
@@ -2581,14 +2622,14 @@ function* analyzeProfile({
     explanations,
   );
   yield;
-  const historicalReturns = historicalReturnTracks(
+  const historicalReturns = yield* historicalReturnTracks(
     normalizedSubjectId,
     events,
     evidence,
     direct,
     explanations,
   );
-  const timeCapsuleYears = timeCapsuleRanking(
+  const timeCapsuleYears = yield* timeCapsuleRanking(
     events,
     evidence,
     direct,
@@ -2605,25 +2646,26 @@ function* analyzeProfile({
     explanations,
   );
   yield;
-  const releases = releaseDepth(
+  const releases = yield* releaseDepth(
     normalizedSubjectId,
     events,
     explanations,
   );
   yield;
-  const sessions = listeningSessionSummary(
+  const sessions = yield* listeningSessionSummary(
     normalizedSubjectId,
     events,
     explanations,
   );
   yield;
-  const backToBack = backToBackTracks(
+  const backToBack = yield* backToBackTracks(
     normalizedSubjectId,
     events,
     evidence,
     direct,
     explanations,
   );
+  yield;
   const kindCounts = Object.fromEntries(
     [...evidence.byKind.entries()]
       .map(([kind, values]) => [kind, values.length])
@@ -2639,6 +2681,7 @@ function* analyzeProfile({
   const crossFormatTrackLinks = new Set(
     crossFormatLinkedRows.map((row) => row.cross_format_source_track_ref_id),
   ).size;
+  yield;
   const crossFormatAmbiguousRows = eventRows.filter(
     (row) => typeof row?.cross_format_ambiguous_track_ref_id === "string",
   );
@@ -2647,6 +2690,7 @@ function* analyzeProfile({
       (row) => row.cross_format_ambiguous_track_ref_id,
     ),
   ).size;
+  yield;
   const latestProviderCapture = deduplicatedEvidence.reduce(
     (latest, record) =>
       !latest || record.provenance.captured_at > latest
@@ -2672,6 +2716,7 @@ function* analyzeProfile({
     },
     null,
   );
+  yield;
   const listeningProviders = [
     ...new Set(
       eventRows

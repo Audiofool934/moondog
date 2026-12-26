@@ -511,7 +511,7 @@ class ListeningProfileDomainServices {
 
   // What profileStatus() calls the state, without counting every play.
   profileState() {
-    return this.#store.subjectDataStatus({ subjectId: this.#subjectId }).state;
+    return this.#store.subjectDataState({ subjectId: this.#subjectId });
   }
 
   async readAhead(options) {
@@ -522,8 +522,8 @@ class ListeningProfileDomainServices {
     return this.#store.recentAttention?.({ subjectId: this.#subjectId }) ?? null;
   }
 
-  listeningDays() {
-    return this.#store.listeningDays?.({ subjectId: this.#subjectId }) ?? null;
+  async listeningDays() {
+    return await this.#store.readListeningDays?.({ subjectId: this.#subjectId }) ?? null;
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
