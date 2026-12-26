@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { within } from "../../src/core/host.mjs";
+
+const host = new URL("../../src/core/host.mjs", import.meta.url).href;
+
+test("a running process follows the computer to another time zone, and keeps one the listener set", { skip: process.platform === "win32" }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moondog-zone-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // In a process of its own, since a zone belongs to the whole process.
+  const hours = (name, TZ) => {
+    const { TZ: _own, ...environment } = process.env;
+    const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { rmSync, symlinkSync } from "node:fs";
+      import { setTimeout as wait } from "node:timers/promises";
+      import { followTimeZone } from ${JSON.stringify(host)};
+      const link = ${JSON.stringify(path.join(directory, name))};
+      const move = (zone) => { rmSync(link, { force: true }); symlinkSync("/var/db/timezone/zoneinfo/" + zone, link); };
+      const hour = () => new Date(Date.UTC(2026, 0, 1, 12)).getHours();
+      const before = hour();
+      move("Etc/UTC");
+      const stop = followTimeZone({ link, every: 20 });
+      await wait(100);
+      const seen = [hour() === before];
+      for (const zone of ["Asia/Tokyo", "America/New_York"]) { move(zone); await wait(200); seen.push(hour()); }
+      stop();
+      move("Asia/Tokyo");
+      await wait(100);
+      console.log(JSON.stringify([...seen, hour()]));`], { env: { ...environment, ...(TZ ? { TZ } : {}) }, encoding: "utf8" });
+    assert.equal(stderr, "");
+    return JSON.parse(stdout);
+  };
+  assert.deepEqual(hours("followed"), [true, 21, 7, 7]);
+  assert.deepEqual(hours("set", "Europe/Berlin"), [true, 13, 13, 13]);
+});
+
+test("a clock that was set back makes no wait longer", () => {
+  assert.equal(within(1_000, 500, 1_400), true);
+  assert.equal(within(1_000, 500, 1_500), false);
+  assert.equal(within(1_000, 500, 999), false);
+});

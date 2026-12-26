@@ -13,11 +13,15 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { beforeComputerStarted } from "../../core/host.mjs";
 import { apiKeyPiProviderIds } from "./provider-registry.mjs";
 
 const AUTH_DOCUMENT_VERSION = 1;
 const MAX_AUTH_FILE_BYTES = 64 * 1024;
 const LOCK_TIMEOUT_MS = 30_000;
+// Whoever makes a lock names itself in it at once. One that names nobody for this long was left by a crash.
+const EMPTY_LOCK_MS = 5_000;
+const OWNER_FILE = /^owner-[\da-f-]{36}\.json$/u;
 // API keys for services other than models, such as Brave Search for web lookups.
 export const serviceApiKeyIds = Object.freeze(["brave"]);
 const apiKeyProviderIds = Object.freeze([...apiKeyPiProviderIds, ...serviceApiKeyIds]);
@@ -489,7 +493,7 @@ export class PersistentCredentialStore {
       const names = await readdir(this.lockDirectory);
       if (names.length !== 1) return undefined;
       const [name] = names;
-      if (name !== "owner.json" && !/^owner-[\da-f-]{36}\.json$/u.test(name)) return undefined;
+      if (name !== "owner.json" && !OWNER_FILE.test(name)) return undefined;
       handle = await open(
         path.join(this.lockDirectory, name),
         safeOpenFlags(fsConstants.O_RDONLY),
@@ -533,7 +537,8 @@ export class PersistentCredentialStore {
     }
   }
 
-  async recoverStaleLock() {
+  /** seen: this wait's last look at a lock that names nobody. */
+  async recoverStaleLock(seen = {}) {
     let lockStat;
     try {
       lockStat = await lstat(this.lockDirectory);
@@ -554,9 +559,10 @@ export class PersistentCredentialStore {
     assertOwned(lockStat, "lock directory");
 
     const owner = await this.readLockOwner();
-    // An empty/partial owner can be a live creator. Legacy fixed filenames
+    // An empty/partial owner can be a live creator, for a moment. Legacy fixed filenames
     // cannot be reclaimed without a reaper deleting a successor's owner.
-    if (!owner || owner.legacy || this.processIsAlive(owner.pid)) return false;
+    if (!owner) return await this.recoverEmptyLock(lockStat, seen);
+    if (owner.legacy || (this.processIsAlive(owner.pid) && !beforeComputerStarted(owner.createdAt))) return false;
     try {
       await unlink(owner.file);
     } catch (error) {
@@ -572,10 +578,26 @@ export class PersistentCredentialStore {
     }
   }
 
+  async recoverEmptyLock({ ino, mtimeMs }, seen) {
+    const lock = `${ino}:${mtimeMs}`;
+    if (seen.lock !== lock) Object.assign(seen, { lock, since: performance.now() });
+    if (performance.now() - seen.since < EMPTY_LOCK_MS) return false;
+    try {
+      // The name was not written to its end. Whoever removes it first may remove the directory, as above.
+      for (const name of await readdir(this.lockDirectory)) {
+        if (!OWNER_FILE.test(name)) return false;
+        await unlink(path.join(this.lockDirectory, name));
+      }
+    } catch { return false; }
+    try { await rmdir(this.lockDirectory); return true; }
+    catch (error) { return isMissing(error); }
+  }
+
   async acquireLock(options = {}) {
     assertNotAborted(options.signal);
     await this.ensureDirectory({ create: true });
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    const deadline = performance.now() + LOCK_TIMEOUT_MS;
+    const seen = {};
 
     while (true) {
       assertNotAborted(options.signal);
@@ -630,8 +652,8 @@ export class PersistentCredentialStore {
         if (error?.code !== "EEXIST") throw error;
       }
 
-      if (await this.recoverStaleLock()) continue;
-      if (Date.now() >= deadline) {
+      if (await this.recoverStaleLock(seen)) continue;
+      if (performance.now() >= deadline) {
         throw safeError(
           "credential_store_locked",
           "Moondog credential storage is busy in another process.",

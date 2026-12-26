@@ -11,6 +11,7 @@ import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
+import { within } from "../src/core/host.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
@@ -462,7 +463,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     playingNow = player?.is_playing === true && Boolean(item);
     // Spotify on another device, such as a phone, plays nothing on this Mac.
     heard("spotify", playingNow && base.spotifyOnThisMac?.(player.device) === true, startedAt);
-    if (item && (queueStale || item.uri !== queueRead.uri || Date.now() - queueRead.at >= QUEUE_READ_MS)) {
+    if (item && (queueStale || item.uri !== queueRead.uri || !within(queueRead.at, QUEUE_READ_MS))) {
       queueStale = false;
       queueRead = { uri: item.uri, at: Date.now(), queue: await service.queue?.().catch(() => null) };
     }
@@ -525,7 +526,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let chosenLast = null;
   let chosenReadAt = 0;
   let shownSource = null;
-  let hold = { source: null, until: 0 };
+  let hold = { source: null, at: 0 };
   async function readPlayer({ chosen = true } = {}) {
     const music = await readMusicApp();
     let own = chosenLast;
@@ -539,7 +540,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     const musicFirst = base.playbackService === "apple_music";
     const rank = (now, first) => (now?.playing ? 0 : now ? 2 : 4) + (first ? 0 : 1);
-    const holding = Date.now() < hold.until;
+    const holding = within(hold.at, CONTROL_HOLD_MS);
     const showMusic = Boolean(music) && (holding && hold.source === "apple_music" ? true
       : holding && hold.source === "chosen" && own?.now ? false
         : rank(music.now, musicFirst) < rank(own?.now, !musicFirst));
@@ -593,10 +594,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const now = Date.now();
     const netease = base.playbackService === "netease";
     const songLeftMs = playingNow && last?.durationMs ? last.durationMs - (last.progressMs ?? 0) - (now - last.at) : Infinity;
-    const chosenDue = netease ? chosenReadAt + (visible ? NETEASE_POLL_MS : PLAYER_POLL_MS.hidden)
+    // A clock that was set back leaves the last read still to come.
+    const readAt = Math.min(chosenReadAt, now);
+    const chosenDue = netease ? readAt + (visible ? NETEASE_POLL_MS : PLAYER_POLL_MS.hidden)
       : spotifyLimitedUntil > now ? spotifyLimitedUntil + 1000
-        : !visible ? chosenReadAt + PLAYER_POLL_MS.hidden
-          : Math.max(now + 1_000, Math.min(chosenReadAt + PLAYER_POLL_MS.showing, now + songLeftMs + SONG_END_SLACK_MS));
+        : !visible ? readAt + PLAYER_POLL_MS.hidden
+          : Math.max(now + 1_000, Math.min(readAt + PLAYER_POLL_MS.showing, now + songLeftMs + SONG_END_SLACK_MS));
     // While the Music app runs, it is read more often than Spotify; it is local and costs no quota.
     const musicDue = musicAppRunning ? now + (visible ? MUSIC_APP_POLL_MS : PLAYER_POLL_MS.hidden) : Infinity;
     pollTimer = setTimeout(() => void refreshPlayer({ chosen: Date.now() >= chosenDue - 500 }), Math.max(0, Math.min(chosenDue, musicDue) - now));
@@ -619,7 +622,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     // Only NetEase's player, which Moondog runs, stops; Spotify and the Music app pause instead.
     if (action === "stop" && !netease) return;
     toolTrace?.record({ source: "window", tool: "player_control", state: "start", args: { action, via: via ?? "button" } });
-    hold = { source: shownSource, until: Date.now() + CONTROL_HOLD_MS };
+    hold = { source: shownSource, at: Date.now() };
     const act = async () => {
       if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
@@ -1633,7 +1636,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         ...(taken.missingImages.length ? { imagesLost: true } : {}),
         ...(taken.extras.profileSeed ? { profileSeed: taken.extras.profileSeed } : {}), ...(taken.extras.libraryRef ? { libraryRef: taken.extras.libraryRef } : {}) });
     },
-    cancel: () => { if (current.turn) runtime.cancel({ runId: current.turn.id }); else if (remote?.session === sessionOf(current)) replies?.cancel(remote.live.id); },
+    // The window may have moved on to another conversation since the listener pressed Stop.
+    cancel: ({ session = sessionOf(current) }) => {
+      const turn = slots.find((slot) => sessionOf(slot) === session)?.turn;
+      if (turn) runtime.cancel({ runId: turn.id }); else if (remote?.session === session) replies?.cancel(remote.live.id);
+    },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
     edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
@@ -1962,7 +1969,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     else quit?.addEventListener("abort", () => void stop(), { once: true });
     let focusReadAt = -Infinity;
     focus?.addEventListener("focus", () => {
-      if (Date.now() - focusReadAt < FOCUS_READ_MS) return;
+      if (within(focusReadAt, FOCUS_READ_MS)) return;
       focusReadAt = Date.now();
       void refreshPlayer();
     });
@@ -1972,8 +1979,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         if (data.type === "quit") return void await stop();
         await handlers[data.type]?.(data);
       } catch (error) {
-        const picture = data.type === "prompt" && data.images?.length && data.session && data.key;
-        send({ type: "notice", code: data.type, message: errorText(error), ...(picture ? { session: data.session, key: data.key, text: data.text } : {}) });
+        // A message that could not be saved, as on a full disk, goes back to the composer whole.
+        const { session, key, text, images, libraryRef, profileSeed } = data;
+        send({ type: "notice", code: data.type, message: errorText(error), ...(data.type === "prompt" && session ? { session, text,
+          ...(key && (images?.length || libraryRef || profileSeed) ? { key } : {}), ...(libraryRef ? { libraryRef } : {}), ...(profileSeed ? { profileSeed } : {}) } : {}) });
       }
     });
     port.start();

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { tmpdir, uptime } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { activeInstallationProcesses, compareReleaseVersions, createApplicationUpdater, releaseVersion } from "../../src/core/application-update.mjs";
@@ -230,6 +230,34 @@ test("installation lock excludes a second updater with a different config home a
     await assert.rejects(second.assertNotUpdating(), { code: "update_busy" });
   } finally { releasePreparation(); }
   assert.equal((await installing).state, "updated");
+});
+
+test("an update lock left by a crash or a power cut does not keep Moondog from opening", async t => {
+  const f = await fixture(t);
+  const root = await realpath(f.options.root);
+  const lock = path.join(path.dirname(root), ".moondog-update-" + createHash("sha256").update(root).digest("hex").slice(0, 24) + ".lock");
+  const left = async (owner, time) => {
+    await rm(lock, { recursive: true, force: true });
+    await mkdir(lock);
+    if (owner !== null) await writeFile(path.join(lock, "owner.json"), owner);
+    await utimes(lock, time, time);
+  };
+  const minutes = (count) => new Date(Date.now() - count * 60_000);
+  for (const owner of [null, "", '{"pid":']) {
+    await left(owner, minutes(0));
+    await assert.rejects(f.updater.assertNotUpdating(), { code: "update_busy" });
+    await left(owner, minutes(5));
+    await f.updater.assertNotUpdating();
+  }
+  // This process runs, but the lock is from before the computer started, when another had its number.
+  const running = JSON.stringify({ pid: process.pid });
+  await left(running, minutes(uptime() / 60 + 60));
+  await f.updater.assertNotUpdating();
+  await left(running, minutes(0));
+  await assert.rejects(f.updater.assertNotUpdating(), { code: "update_busy" });
+  // Another update still needs the lock removed by hand, and says where it is.
+  await left(null, minutes(5));
+  await assert.rejects(f.updater.apply(), (error) => error.code === "update_busy" && error.message.includes(lock));
 });
 
 test("cancellation before replacement preserves old files; cancellation after replacement reports success truthfully", async t => {

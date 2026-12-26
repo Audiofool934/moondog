@@ -2889,13 +2889,13 @@ class ListeningHistoryStore {
 
   // The listener's own plays a local day at a time, for the window's taste record: every day's plays, the
   // same for the most played artists, and the plays Moondog started, kept apart as recentAttention keeps
-  // them. Counts and artist names only. Kept until the stored plays change, since a long history is many rows.
+  // them. Counts and artist names only. Kept until the stored plays or the time zone change, since a long history is many rows.
   listeningDays({ subjectId, artists = 8 } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     if (!Number.isSafeInteger(artists) || artists < 0 || artists > 20) throw new TypeError("Artist count is invalid");
     const subject = subjectId.toLowerCase();
-    const version = `${this.listeningDataVersion() && this.#evidence.plays}:${subject}:${artists}`;
+    const version = `${this.listeningDataVersion() && this.#evidence.plays}:${subject}:${artists}:${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
     if (this.#listeningDays?.version === version) return structuredClone(this.#listeningDays.value);
     const suggestions = this.#suggestionsForMatching();
     const since = suggestions.length ? new Date(Date.parse(suggestions[0].requested_at) - SUGGESTION_WINDOW.beforeMs).toISOString() : null;

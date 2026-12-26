@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 // The release workflow checks a tag with scripts/release-version.mjs before npm ci, so this module and
 // what it imports load no npm package. settings.json lives beside auth.json.
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
+import { beforeComputerStarted } from "./host.mjs";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 
 const exec = promisify(execFile);
@@ -15,6 +16,8 @@ export const UPDATE_PACKAGE = "@audiofool/moondog";
 const REPOSITORY = "https://github.com/Audiofool934/moondog";
 const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const CACHE_MS = 24 * 60 * 60_000;
+// An update names itself in its lock at once. A lock that names nobody for longer was left by a crash.
+const UNNAMED_LOCK_MS = 60_000;
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const exists = async file => { try { await lstat(file); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
 const readJson = async file => JSON.parse(await readFile(file, "utf8"));
@@ -133,9 +136,11 @@ export function createApplicationUpdater({ root = DEFAULT_ROOT, environment = pr
   }
   async function assertNotUpdating() {
     if (await exists(recovery)) throw failure("update_recovery_required", `An interrupted update needs recovery. See ${recovery}.`);
-    if (!await exists(lock)) return;
+    // Without a recovery record nothing was replaced yet, so a lock left by a crash or a power cut stops nobody from opening Moondog.
+    const made = await lstat(lock).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+    if (!made || beforeComputerStarted(made.mtimeMs)) return;
     let owner;
-    try { owner = await readJson(path.join(lock, "owner.json")); } catch { throw failure("update_busy", "Another update is starting. Wait for it to finish."); }
+    try { owner = await readJson(path.join(lock, "owner.json")); } catch { if (Date.now() - made.mtimeMs > UNNAMED_LOCK_MS) return; throw failure("update_busy", "Another update is starting. Wait for it to finish."); }
     if (!Number.isInteger(owner.pid) || owner.pid < 1 || alive(owner.pid)) throw failure("update_busy", "Another Moondog update is running. Wait for it to finish.");
   }
   async function check({ channel, force = false, signal } = {}) {

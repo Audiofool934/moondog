@@ -1878,7 +1878,7 @@ function renderQueued() {
 }
 // `stop` is the send button's press: while a reply runs the button stops it. Enter never stops a reply.
 function submit({ stop = true } = {}) {
-  if (state.streaming && stop) { send({ type: "cancel" }); return; }
+  if (state.streaming && stop) { send({ type: "cancel", session: state.current }); return; }
   if (photos.reading) return;
   const text = input.value.trim();
   const attachments = photos.images;
@@ -1915,7 +1915,7 @@ input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit({ stop: false }); }
   // Up in an empty composer takes the last waiting message back.
   if (event.key === "ArrowUp" && state.queued.length && composerEmpty() && !event.isComposing) { event.preventDefault(); takeBack(state.queued.at(-1).id); }
-  if (event.key === "Escape" && state.streaming) { event.preventDefault(); send({ type: "cancel" }); }
+  if (event.key === "Escape" && state.streaming) { event.preventDefault(); send({ type: "cancel", session: state.current }); }
   else if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste && !input.value) { event.preventDefault(); closePlaylist(); }
   else if (event.key === "Escape" && state.taste && !input.value) { event.preventDefault(); closeTaste(); }
   // The conversation scrolls from the composer, so reading back never needs the mouse.
@@ -2129,7 +2129,7 @@ function toggleOnAir() {
   // Asked and not on air yet: the request is taken back, with the reply making it.
   if (onAirPending()) {
     // Only the reply to the click, in the conversation it was sent in, is stopped.
-    if (state.streaming && state.current === onAirAsk.session) send({ type: "cancel" });
+    if (state.streaming && state.current === onAirAsk.session) send({ type: "cancel", session: state.current });
     dropOnAirAsk();
     liftOnAirCue();
     renderInspector();
@@ -2152,7 +2152,7 @@ function toggleOnAir() {
 // failure to try again.
 function stopOnAir() {
   send({ type: "on-air-stop" });
-  if (state.onAir?.phase === "starting" && startingHere()) send({ type: "cancel" });
+  if (state.onAir?.phase === "starting" && startingHere()) send({ type: "cancel", session: state.current });
   dropOnAirAsk();
   liftOnAirCue();
   renderInspector();
@@ -2829,7 +2829,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.taste && event.target.matches?.(".taste-search")) { closeTaste(); return; }
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
-  if (event.key === "Escape" && state.streaming) { send({ type: "cancel" }); return; }
+  if (event.key === "Escape" && state.streaming) { send({ type: "cancel", session: state.current }); return; }
   if (event.key === "Escape" && state.face === "conversation" && !state.taste && paragraphCopy()) { markParagraph(null); return; }
   if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste) { closePlaylist(); return; }
   if (event.key === "Escape" && state.taste) { closeTaste(); return; }
@@ -2841,7 +2841,7 @@ window.moondogApp?.onCommand?.((command) => {
   // A command that shows the conversation, a panel or Settings first brings the window back from the record alone.
   if (fullWindow.on && ["new", "settings", "toggle-sidebar", "toggle-library", "toggle-taste", "toggle-inspector", "toggle-record"].includes(command)) fullWindow.leave();
   if (command === "new") openSession(null);
-  if (command === "stop" && state.streaming) send({ type: "cancel" });
+  if (command === "stop" && state.streaming) send({ type: "cancel", session: state.current });
   if (command === "settings") settings.show();
   if (command === "toggle-playback") control("toggle", "menu");
   if (command === "next") control("next", "menu");
@@ -3025,8 +3025,8 @@ function receive({ data }) {
         renderComposer();
       }
     }
-    // A message the full queue did not take had no bubble; its words go back as well.
-    else if (data.code === "message_busy" && data.text && onScreen(data)) {
+    // A message sent during a reply that could not wait had no bubble; its words go back as well.
+    else if ((data.code === "message_busy" || data.code === "prompt") && data.text && onScreen(data)) {
       input.value = [data.text, input.value].filter(Boolean).join("\n");
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
       saveDraft(data.profileSeed);
