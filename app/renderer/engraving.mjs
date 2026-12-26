@@ -498,7 +498,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
     open() { opened = performance.now(); wake(); },
     // How far the record has turned, so another drawing of it can take over in place.
     get turned() { return angle; },
-    set turned(next) { angle = next; wake(); },
+    // Drawn at once, before the next frame shows it, or that frame would have it as it was left.
+    set turned(next) { angle = next; if (size) draw(performance.now()); wake(); },
     near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; wake(); },
     spin(distance) {
       if (!size || !distance) return;

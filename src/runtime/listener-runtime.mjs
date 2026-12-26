@@ -9,12 +9,11 @@ export const WAITING_LIMIT = 30;
 export const APPROVAL_HOLD_MS = 30 * 60_000;
 
 const sameSelection = (left, right) => ["provider", "model", "effort"].every((key) => (left?.[key] ?? null) === (right?.[key] ?? null));
-const sameEnvironment = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 const coded = (code, message) => Object.assign(new Error(message), { code });
 
 /**
  * application, agent: the conversation this process starts with.
- * openConversation({ sessionId, reason }), rebuildAgent(selection, application?, environment?): how another one is built, and an agent again.
+ * openConversation({ sessionId, reason }), rebuildAgent(selection, application?): how another one is built, and an agent again.
  * selectionOf(sessionId): the model chosen for a conversation, or null for the default.
  * gate(): a promise while every new reply has to wait, such as while an import is saved, or null.
  * beforeStart(slot, input, { waited }): false when an accepted message can no longer be sent.
@@ -24,7 +23,7 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
 export function createListenerRuntime({ application, agent, openConversation, rebuildAgent, selectionOf = () => null, gate = () => null,
   beforeStart = () => true, replies = null, commands = false, autoStart = true, maxSessions = 4, now = Date.now }) {
   const newSlot = (opened) => ({ application: opened.application, runtime: opened.runtime, close: opened.close ?? null,
-    selection: null, environment: null, nextEnvironment: null, stale: null, rebuilding: null, turn: null, live: null, waiting: false, usedAt: now() });
+    selection: null, stale: null, rebuilding: null, turn: null, live: null, waiting: false, usedAt: now() });
   const slots = [newSlot({ application, runtime: agent })];
   const waitingBySession = new Map();
   // Conversations whose next message waits for a reply another process writes, with the slot kept for them.
@@ -133,23 +132,20 @@ export function createListenerRuntime({ application, agent, openConversation, re
     if (slot.turn || sameSelection(slot.selection, wanted)) return;
     await rebuild(slot, wanted);
   }
-  // A rebuilt agent keeps the conversation so far. A null selection builds the default. environment holds
-  // the model and keys one client sent with one message; without it the process's own settings apply.
-  async function rebuild(slot, selection, environment = null) {
+  // A rebuilt agent keeps the conversation so far. A null selection builds the default.
+  async function rebuild(slot, selection) {
     const earlier = slot.rebuilding;
     let finish = () => {};
     const work = new Promise((resolve) => { finish = resolve; });
     // Set before any await, so a message in this turn waits for this rebuild and not an older one.
     slot.rebuilding = work;
-    slot.nextEnvironment = environment;
     try {
       if (earlier) await earlier.catch(() => {});
       // A newer choice queued behind this one does the swap. This one must not finish last and replace it.
       if (slot.rebuilding !== work) return;
       slot.stale = null;
       const previous = slot.runtime;
-      const next = environment ? await rebuildAgent(selection ?? undefined, slot.application, environment)
-        : slot === slots[0] ? await rebuildAgent(selection ?? undefined) : await rebuildAgent(selection ?? undefined, slot.application);
+      const next = slot === slots[0] ? await rebuildAgent(selection ?? undefined) : await rebuildAgent(selection ?? undefined, slot.application);
       if (slot.rebuilding !== work) {
         try { next.reset?.(); } catch { /* The newer rebuild owns the slot. */ }
         return;
@@ -157,11 +153,10 @@ export function createListenerRuntime({ application, agent, openConversation, re
       next.restoreSession?.();
       slot.runtime = next;
       slot.selection = selection ?? null;
-      slot.environment = environment;
       try { previous.reset?.(); } catch { /* A finished agent has nothing left to clear. */ }
     } finally {
       finish();
-      if (slot.rebuilding === work) { slot.rebuilding = null; slot.nextEnvironment = slot.environment; }
+      if (slot.rebuilding === work) slot.rebuilding = null;
     }
   }
   /** Rebuilds now, or when the reply under way ends. */
@@ -175,9 +170,9 @@ export function createListenerRuntime({ application, agent, openConversation, re
   const mustWait = (slot) => Boolean(slot.turn || slot.waiting || blocked.has(sessionOf(slot)) || elsewhere(slot));
 
   // extras go to the agent with the message; context is the client's own, kept with it.
-  function accept(slot, { commandId, text, images = [], extras = {}, context = null, kind = "message", environment = null }) {
+  function accept(slot, { commandId, text, images = [], extras = {}, context = null, kind = "message" }) {
     const runId = randomUUID();
-    const input = { runId, commandId: commandId ?? runId, kind, text, images, extras, context, held: false, missingImages: [], environment };
+    const input = { runId, commandId: commandId ?? runId, kind, text, images, extras, context, held: false, missingImages: [] };
     // Saved before anyone is told it was accepted.
     const saved = slot.application.acceptInput?.({ runId, commandId: input.commandId, kind, text, extras: extrasOf(input) });
     return saved?.duplicate ? { duplicate: { runId: saved.runId, state: saved.state } } : { input };
@@ -189,14 +184,14 @@ export function createListenerRuntime({ application, agent, openConversation, re
    * Accepts a message for an open conversation. It starts at once, or waits its turn. The same commandId
    * again returns the first run. done settles when a message that started at once has ended.
    */
-  function submit({ sessionId, commandId, text, images, extras, context, kind, environment }) {
+  function submit({ sessionId, commandId, text, images, extras, context, kind }) {
     const slot = slotFor(sessionId);
     if (!slot || closed) throw coded("session_not_open", "Open this conversation before sending to it.");
     const wait = mustWait(slot);
     // A retry of one that already waits is not another message.
     const retried = waitingOf(sessionId).some((item) => item.commandId === commandId);
     if (wait && !retried && waitingOf(sessionId).length >= WAITING_LIMIT) throw coded("queue_full", "Too many messages are waiting in this conversation.");
-    const { duplicate, input } = accept(slot, { commandId, text, images, extras, context, kind, environment });
+    const { duplicate, input } = accept(slot, { commandId, text, images, extras, context, kind });
     if (duplicate) return { ...duplicate, done: Promise.resolve(null) };
     slot.usedAt = now();
     if (wait) {
@@ -298,22 +293,12 @@ export function createListenerRuntime({ application, agent, openConversation, re
   async function start(slot, input, { waited = false } = {}) {
     const sessionId = sessionOf(slot);
     taken.add(input.runId);
-    // The agent is built with what this message was sent with, again if another change came in between.
-    let builds = 0;
-    const prepare = () => {
-      if (sameEnvironment(slot.nextEnvironment, input.environment) || (builds += 1) > 3) return;
-      void rebuild(slot, slot.stale?.selection ?? slot.selection, input.environment ?? null).catch(() => {});
-    };
-    prepare();
     // A new agent being built, or an import replacing the profile under every agent, finishes first.
     // The slot stays reserved for this conversation until the message starts.
     if (gate() || slot.rebuilding) {
       slot.waiting = true;
       if (gate()) emit("run.gated", sessionId, { runId: input.runId });
-      while (slot.rebuilding || gate()) {
-        await (slot.rebuilding ?? gate()).catch(() => {});
-        prepare();
-      }
+      while (slot.rebuilding || gate()) await (slot.rebuilding ?? gate()).catch(() => {});
       if (closed || sessionOf(slot) !== sessionId || slot.turn) {
         slot.waiting = false;
         // After a quit it stays saved, for the next launch.
@@ -351,7 +336,6 @@ export function createListenerRuntime({ application, agent, openConversation, re
       if (move(slot, input, "starting") === false) throw coded("input_not_waiting", "This message was already sent or taken back.");
       emit("run.started", sessionId, { runId, input, slot, waited });
       shared = replies?.add({ runId, sessionId, live, owner: slots, cancel: () => cancel({ runId }) }) ?? null;
-      if (!sameEnvironment(slot.environment, input.environment)) throw coded("model_unavailable", "Couldn't set up the model this message was sent with.");
       unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
         if (event.type === "tool_execution_start") {
           const call = { call: event.toolCallId, tool: event.toolName, args: event.args ?? {}, state: "running" };
@@ -403,8 +387,6 @@ export function createListenerRuntime({ application, agent, openConversation, re
     // failed the rest keep waiting, so a model out of reach does not fail them one by one; they go on
     // after the next reply that ends.
     if (!failed) drain(slot);
-    // Keys sent with a message leave with its reply.
-    if (slot.environment && !slot.turn && !slot.waiting && !closed) void rebuild(slot, slot.selection).catch(() => {});
     return { result, error };
   }
 

@@ -10,9 +10,9 @@ import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
 import { icon, make, name, songBands, travel } from "./ui.mjs";
 
-export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {} }) {
+export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {}, onPoster = null }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
-  const actions = libraryActions({ state, send, t, menu, open, onExport });
+  const actions = libraryActions({ state, send, t, menu, open, onExport, onPoster: onPoster && ((current) => onPoster({ title: shownName(current), line: [by.textContent, counted.textContent].filter(Boolean).join(" · "), entries: current.entries })) });
   const scroller = make("div", "shelf-scroll");
   const back = make("button", "tool shelf-back");
   back.type = "button";

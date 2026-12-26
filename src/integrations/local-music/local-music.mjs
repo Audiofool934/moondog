@@ -179,8 +179,11 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     track: database.prepare(`SELECT t.*, f.available FROM local_tracks t LEFT JOIN local_folders f ON f.folder_id = t.folder_id WHERE t.track_id = ?`),
     here: database.prepare(`SELECT 1 FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
       WHERE t.track_id = ? AND t.missing = 0 AND t.problem IS NULL AND f.available = 1`),
+    // Two lookups, each by its index: with an OR between them, SQLite reads every song.
     titled: database.prepare(`SELECT t.* FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
-      WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND (t.title = ? COLLATE NOCASE OR t.isrc = ?)`),
+      WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND t.track_id IN (
+        SELECT track_id FROM local_tracks WHERE title = ? COLLATE NOCASE UNION SELECT track_id FROM local_tracks WHERE isrc = ?)
+      ORDER BY t.rowid`),
     some: database.prepare(`SELECT t.title, t.artist FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
       WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND t.title IS NOT NULL AND t.artist IS NOT NULL
       ORDER BY (t.lead_artist = ? COLLATE NOCASE OR t.artist = ? COLLATE NOCASE) DESC, random() LIMIT ?`),
