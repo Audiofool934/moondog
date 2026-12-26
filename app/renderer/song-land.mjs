@@ -87,10 +87,15 @@ export function printLand(ctx, { land, left, right, top, bottom, rise, colour, g
     ctx.fillStyle = ground;
     ctx.fill();
     // The line is a shape of its own, heavier where the land is high; a moment nobody heard is a hair.
-    const half = (height) => (land[row] ? pitch * (0.1 + 0.15 * Math.min(1, height)) : pitch * 0.04);
+    // On a slope it is as deep as it takes to keep that weight across it, up to a point.
+    const half = (at) => {
+      if (!land[row]) return pitch * 0.04;
+      const slope = ((line[at + 1] ?? line[at]) - (line[at - 1] ?? line[at])) * rise * steps / (right - left) / 2;
+      return pitch * (0.1 + 0.15 * Math.min(1, line[at])) * Math.min(2.4, Math.hypot(1, slope));
+    };
     ctx.beginPath();
-    for (let at = 0; at <= steps; at += 1) ctx[at ? "lineTo" : "moveTo"](x(at), y - line[at] * rise - half(line[at]));
-    for (let at = steps; at >= 0; at -= 1) ctx.lineTo(x(at), y - line[at] * rise + half(line[at]));
+    for (let at = 0; at <= steps; at += 1) ctx[at ? "lineTo" : "moveTo"](x(at), y - line[at] * rise - half(at));
+    for (let at = steps; at >= 0; at -= 1) ctx.lineTo(x(at), y - line[at] * rise + half(at));
     ctx.fillStyle = colour(row / (land.length - 1));
     ctx.fill();
   });
