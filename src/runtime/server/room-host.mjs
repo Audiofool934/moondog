@@ -66,11 +66,11 @@ export function createRoomHost({ services, lyrics, window = null }) {
     let restart = null;
     let left = false;
     // The terminal is free as soon as the room is off it; a reply may go on behind.
-    const release = (request) => {
+    const release = (request, error) => {
       if (left) return;
       left = true;
       for (const { settle } of [...calls.values()]) settle({ error: { code: "client_left", message: "This terminal has closed." } });
-      send({ type: "exit", ...(restart === null ? {} : { restart }), ...(request ? { request } : {}), ...(signals.exitCode ? { exitCode: signals.exitCode } : {}) });
+      send({ type: "exit", ...(restart === null ? {} : { restart }), ...(request ? { request } : {}), ...(signals.exitCode ? { exitCode: signals.exitCode } : {}), ...(error ? { error: error.message } : {}) });
       terminal.release();
       client.detach();
     };
@@ -83,7 +83,8 @@ export function createRoomHost({ services, lyrics, window = null }) {
           replies, leave: { signal: leave.signal, interrupt: interrupt.signal, left: release }, signalTarget: signals, cwd, environment, resume,
         });
         release(request);
-      } finally { release(); await client.close(); }
+      } catch (error) { release(undefined, error); throw error; }
+      finally { await client.close(); }
     })();
     return {
       receive(message) {
@@ -118,12 +119,15 @@ export function createRoomHost({ services, lyrics, window = null }) {
     const previewPlayer = createPlayer(port);
     const client = await services.openClient({ environment: environmentFor(sent), previewPlayer, host: { musicPreviewPlayer: previewPlayer } });
     let restart = null;
+    const exit = (error) => send({ host: { type: "exit", ...(restart === null ? {} : { restart }), ...(error ? { error: error.message } : {}) } });
     const ended = (async () => {
       try {
         const runtime = await client.createAgent();
         await runRoom({ ...createRoomServices({ services: client, runtime, lyrics, host: {} }), replies },
           { port, hostPort, send: (message) => port.postMessage(message), quit: quit.signal, interrupt: interrupt.signal, focus, resume });
-      } finally { send({ host: { type: "exit", ...(restart === null ? {} : { restart }) } }); await client.close(); }
+        exit();
+      } catch (error) { exit(error); throw error; }
+      finally { await client.close(); }
     })();
     const end = (reason, again) => {
       restart ??= again ?? null;

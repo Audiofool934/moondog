@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { openServerCore } from "../../app/server-core.mjs";
+import { runTerminalClient } from "../../src/surfaces/cli/terminal-client.mjs";
 import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { supportedPiProviderIds } from "../../src/runtime/pi/provider-registry.mjs";
 import { clientEnvironment, environmentFor, readClientEnvironment } from "../../src/runtime/server/client-environment.mjs";
@@ -39,7 +41,7 @@ async function served(t, options = {}) {
   const { environment, paths } = await directories(t);
   const rooms = [];
   const server = createRuntimeServer({ paths, version: "0.0.0-test", runCommand: async ({ options: { command } }) => ({ output: `${command}\n`, exitCode: 0 }),
-    openRoom: async (params, { send, client }) => {
+    windows: true, openRoom: async (params, { send, client }) => {
       const { promise: ended, resolve: end } = Promise.withResolvers();
       const room = { params, send, client, end, ended, received: [], left: 0, interrupted: 0,
         receive(message) { room.received.push(message); }, leave(restart) { room.left += 1; room.restart = restart; }, interrupt() { room.interrupted += 1; end(); } };
@@ -69,6 +71,21 @@ test("a room and its client exchange messages in order, and closing the client l
   room.close();
   await until(() => rooms[0].left === 1);
   assert.equal(rooms[0].interrupted, 0);
+});
+
+test("a room that fails says why, in the terminal and in the window", posix, async (t) => {
+  const { environment, client, rooms } = await served(t);
+  const terminal = { columns: 80, rows: 24, stop() {} };
+  const quiet = Object.assign(new EventEmitter(), { setRawMode() {}, pause() {} });
+  const ended = runTerminalClient({ client: client(), environment: {}, terminal, stdin: quiet, stdout: { write() {} }, signalTarget: new EventEmitter() });
+  const core = openServerCore({ version: "0.0.0-test", environment, createClient: () => client({ client: "desktop" }),
+    connectPage: async () => Object.assign(new EventEmitter(), { start() {}, postMessage() {}, close() {} }) });
+  await until(() => rooms.length === 2);
+  const exit = once(core, "exit");
+  for (const room of rooms) room.send(room.client === "terminal" ? { type: "exit", error: "Fictional failure" } : { host: { type: "exit", error: "Fictional failure" } });
+  await assert.rejects(ended, /Fictional failure/u);
+  const [code, error] = await exit;
+  assert.deepEqual([code, error.message], [1, "Fictional failure"]);
 });
 
 test("a client that stops reading is let go, and holds up nobody", posix, async (t) => {

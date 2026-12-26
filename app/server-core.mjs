@@ -60,6 +60,7 @@ export function openServerCore({ version, environment, connectPage, createClient
       mine.close();
       if (ended) return;
       // The server was stopped by hand, or the room itself ended.
+      if (last.error) throw new Error(last.error);
       if (last.type === "exit" && last.restart === undefined) return end(0);
       startAfter = last.restart ?? 0;
       starts.push(Date.now());

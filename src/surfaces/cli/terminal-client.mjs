@@ -91,6 +91,7 @@ export async function runTerminalClient({ client, environment, cwd = process.cwd
         if (restarts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw new Error("The Moondog server keeps stopping. Its log is server.log in the state directory.");
         continue;
       }
+      if (end.error) throw new Error(end.error);
       // Leaving on a signal: the room hears that this client is gone, and its reply goes on.
       if (end.exitCode !== undefined && !end.type) reset();
       channel = null;
