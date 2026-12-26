@@ -160,7 +160,6 @@ const forbiddenBasenames = new Set([
 const libraryArtwork = [
   "app/renderer/divider.webp",
   "app/renderer/note.webp",
-  "app/renderer/paper.webp",
   "app/renderer/patina.webp",
 ];
 const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css", "app/check-albums.mjs"];
