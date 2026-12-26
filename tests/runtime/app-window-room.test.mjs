@@ -151,6 +151,7 @@ async function openRoom(extras = {}) {
     send: (message) => { messages.push(message); },
     quit: quit.signal,
     focus,
+    resume: extras.resume ?? null,
   });
   const post = (data) => listener({ data });
   if (!extras.quitNow) await tick();
@@ -517,6 +518,15 @@ test("a conversation keeps the model chosen for it across launches", async () =>
     assert.equal(relaunch.messages.findLast((message) => message.type === "status")?.model.own, true);
   } finally {
     await relaunch.stop();
+  }
+  // A window whose server ended opens the conversation it had, which answers with its own model again.
+  const reopened = await openRoom({ application: application("new"), resume: "A", services: { modelSettings: settings } });
+  try {
+    assert.deepEqual(reopened.built, ["opus"]);
+    const { own, model } = reopened.messages.findLast((message) => message.type === "status").model;
+    assert.deepEqual({ own, model }, { own: true, model: "opus" });
+  } finally {
+    await reopened.stop();
   }
 });
 

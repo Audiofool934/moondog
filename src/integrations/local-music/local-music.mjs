@@ -4,7 +4,7 @@
 // and when the listener asks.
 import { createHash, randomUUID } from "node:crypto";
 import { watch as watchDirectory } from "node:fs";
-import { mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { sourceLibraryId } from "../../core/library-store.mjs";
@@ -15,32 +15,32 @@ import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from ".
 import { canCut, playableFile } from "./playable-file.mjs";
 import { matchOwnSongs, readPlaylistFile } from "./playlist-file.mjs";
 import { rollBack } from "../../core/sqlite.mjs";
-import { DISC_FOLDER, isAudioFile, loadParser, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
+import { DISC_FOLDER, isAudioFile, loadParser, namesFromPlace, readFolderCover, readTags } from "./read-tags.mjs";
+import { soundOfFile } from "./sound-of-file.mjs";
 
 /** The library's collection of these songs. */
 export const LOCAL_LIBRARY_ID = sourceLibraryId("local");
 const UNKNOWN_ARTIST = "Unknown artist";
-const FINGERPRINT_BYTES = 64 * 1024;
 const READERS = 4;
 const BATCH = 100;
 const CHANGE_SETTLES_MS = 3000;
 const LOOK_AGAIN_MS = 10 * 60_000;
 const OPENS_SLOWLY_MS = 2000;
+// While a folder is read for a long time its songs join the library after this long, then each time that doubles.
+const FIRST_SONGS_MS = 5000;
+// The fingerprint of a song that is in iCloud and has not been downloaded, before its path. Nothing in it was read.
+const IN_CLOUD = "cloud:";
 const AWAY = 0;
 const REFUSED = -1;
 
 const localError = (code, message) => Object.assign(new Error(message), { code });
 const isRefusal = (error) => error?.code === "EPERM" || error?.code === "EACCES";
 const pause = () => new Promise((resolve) => setImmediate(resolve));
-
-// Which file this is, wherever it sits: its size, and what is in its middle, past any tags.
-async function fingerprintOf(file, size) {
-  const handle = await open(file, "r");
-  try {
-    const length = Math.min(FINGERPRINT_BYTES, size);
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, Math.floor((size - length) / 2));
-    return createHash("sha256").update(`${size}:`).update(buffer.subarray(0, bytesRead)).digest("hex");
-  } finally { await handle.close(); }
+// A long loop asks due() at each step and awaits rest() when it is, so that it never holds everything else up for long.
+const PART_MS = 15;
+function parts() {
+  let since = performance.now();
+  return { due: () => performance.now() - since > PART_MS, rest: async () => { await pause(); since = performance.now(); } };
 }
 
 const imageType = (data) => (data[0] === 0xff && data[1] === 0xd8 ? "jpg" : data[0] === 0x89 && data[1] === 0x50 ? "png"
@@ -101,7 +101,8 @@ const folded = (text) => String(text ?? "").normalize("NFKC").trim().toLowerCase
  * album for each of them. Songs of one album name in one folder are kept together: by the artist all or most of
  * them name, or by Various Artists.
  */
-function withAlbumArtists(rows) {
+async function withAlbumArtists(rows) {
+  const { due, rest } = parts();
   const albums = new Map();
   for (const row of rows) {
     if (!row.album) continue;
@@ -109,8 +110,10 @@ function withAlbumArtists(rows) {
     const key = JSON.stringify([DISC_FOLDER.test(path.basename(folder)) ? path.dirname(folder) : folder, folded(row.album)]);
     const songs = albums.get(key);
     if (songs) songs.push(row); else albums.set(key, [row]);
+    if (due()) await rest();
   }
   for (const songs of albums.values()) {
+    if (due()) await rest();
     const named = new Set(songs.map((row) => row.album_artist).filter(Boolean));
     if (named.size > 1 || songs.every((row) => row.album_artist)) continue;
     let artist = [...named][0];
@@ -141,7 +144,10 @@ function resolveFolder(typed, cwd) {
  * libraryStore receives the songs. Everything else about them stays in the index.
  */
 export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date(),
-  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS } = {}) {
+  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, home = homedir() } = {}) {
+  // iCloud Drive keeps a file's name and size when it takes the file off this Mac, and reading one downloads it. A
+  // whole library of them would fill the disk, so they are left where they are until the listener plays them.
+  const inCloud = (file, info) => platform === "darwin" && info.blocks === 0 && info.size > 64 * 1024 && inside(file, home);
   const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
   const covers = path.join(localMusicDirectory(environment), "covers");
   const listeners = new Set();
@@ -151,6 +157,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   let progress = null;
   let again = false;
   let watching = null;
+  let started = 0;
+  let fillAfter = 0;
 
   const sql = {
     folders: database.prepare(`SELECT f.folder_id AS id, f.path, f.available, f.scanned_at,
@@ -160,7 +168,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     addFolder: database.prepare("INSERT INTO local_folders(folder_id, path, added_at) VALUES (?, ?, ?)"),
     dropFolder: database.prepare("DELETE FROM local_folders WHERE folder_id = ?"),
     folderState: database.prepare("UPDATE local_folders SET available = ?, scanned_at = COALESCE(?, scanned_at) WHERE folder_id = ?"),
-    tracks: database.prepare("SELECT track_id, folder_id, path, start_ms, size, modified_ms, fingerprint, missing, problem, cue FROM local_tracks"),
+    tracks: database.prepare("SELECT track_id, folder_id, path, start_ms, size, modified_ms, fingerprint, missing, problem, cue, rowid AS place FROM local_tracks WHERE rowid > ? ORDER BY rowid LIMIT 1000"),
     adopt: database.prepare("UPDATE local_tracks SET folder_id = ?, missing = 0 WHERE track_id = ?"),
     missing: database.prepare("UPDATE local_tracks SET missing = 1 WHERE track_id = ?"),
     // The file is here but no longer has this song in it.
@@ -175,8 +183,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
         duration_ms = excluded.duration_ms, container = excluded.container, codec = excluded.codec, lossless = excluded.lossless, bitrate = excluded.bitrate,
         sample_rate = excluded.sample_rate, bits = excluded.bits, cover = excluded.cover, cue = excluded.cue
       ON CONFLICT(path, start_ms) DO NOTHING`),
-    songs: database.prepare(`SELECT t.track_id, t.title, t.artist, t.album, t.album_artist, t.lead_artist, t.disc, t.track, t.isrc, t.duration_ms, t.lossless, t.bitrate, t.sample_rate, t.bits, t.cover, t.path, t.start_ms
-      FROM local_tracks t WHERE t.missing = 0 AND t.problem IS NULL AND t.folder_id IS NOT NULL`),
+    songs: database.prepare(`SELECT t.track_id, t.title, t.artist, t.album, t.album_artist, t.lead_artist, t.disc, t.track, t.isrc, t.duration_ms, t.lossless, t.bitrate, t.sample_rate, t.bits, t.cover, t.path, t.start_ms, t.rowid AS place
+      FROM local_tracks t WHERE t.rowid > ? AND t.missing = 0 AND t.problem IS NULL AND t.folder_id IS NOT NULL ORDER BY t.rowid LIMIT 1000`),
     track: database.prepare(`SELECT t.*, f.available FROM local_tracks t LEFT JOIN local_folders f ON f.folder_id = t.folder_id WHERE t.track_id = ?`),
     here: database.prepare(`SELECT 1 FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
       WHERE t.track_id = ? AND t.missing = 0 AND t.problem IS NULL AND f.available = 1`),
@@ -195,6 +203,15 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     database.exec("BEGIN IMMEDIATE");
     try { const result = work(); database.exec("COMMIT"); return result; } catch (error) { rollBack(database); throw error; }
   };
+  async function allOf(statement) {
+    const { due, rest } = parts();
+    const rows = [];
+    for (let some = statement.all(0); some.length; some = statement.all(some.at(-1).place)) {
+      for (const row of some) rows.push(row);
+      if (due()) await rest();
+    }
+    return rows;
+  }
   const now = () => new Date(clock()).toISOString();
   const notify = () => { for (const listener of listeners) { try { listener(status()); } catch { /* A surface's redraw can't stop a scan. */ } } };
   const folders = () => sql.folders.all().map((row) => ({ id: row.id, path: row.path, available: row.available === 1, refused: row.available === REFUSED, scanned_at: row.scanned_at ?? null,
@@ -251,7 +268,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     }
     const { found, closed, pictures } = await listAudio(folder.path, signal);
     if (closed.includes(folder.path)) { sql.folderState.run(AWAY, null, folder.id); return; }
-    const rows = sql.tracks.all();
+    const rows = await allOf(sql.tracks);
     // The place where a drive was connected can stay behind, empty.
     if (!found.length && !pictures.get(folder.path)?.length && pictures.size === 1 && rows.some((row) => row.folder_id === folder.id && !row.missing)) {
       sql.folderState.run(AWAY, null, folder.id);
@@ -279,8 +296,10 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       cutters.set(type, can);
       return can;
     };
-    const current = async (row) => {
+    const current = async (row, away) => {
       if (row.cue === "gone") return false;
+      if (away) return true;
+      if (row.fingerprint.startsWith(IN_CLOUD)) return false;
       const [stamp, how] = row.cue?.split(":") ?? [null, null];
       const beside = sheets.get(row.path)?.stamp ?? null;
       return (stamp === "inside" ? beside === null : stamp === beside) && !(how === "whole" && await cuts(row.path));
@@ -310,16 +329,18 @@ export async function createLocalMusic({ libraryStore, environment = process.env
         if (!info) continue;
         const modified = Math.round(info.mtimeMs);
         const before = known.get(file) ?? [];
+        const away = inCloud(file, info);
         const kept = [];
-        for (const row of before) if (row.size === info.size && row.modified_ms === modified && await current(row)) kept.push(row);
+        // What was read before still names a song that has since left for iCloud, even if it was changed elsewhere.
+        for (const row of before) if ((away || (row.size === info.size && row.modified_ms === modified)) && await current(row, away)) kept.push(row);
         if (kept.length) {
           for (const row of kept) if (row.missing || row.folder_id !== folder.id) batch.push(() => sql.adopt.run(folder.id, row.track_id));
         } else {
-          const fingerprint = await fingerprintOf(file, info.size).catch(() => null);
+          const fingerprint = away ? IN_CLOUD + file : await soundOfFile(file, info.size).catch(() => null);
           if (!fingerprint) continue;
           let tags = null;
           let problem = null;
-          try { tags = await readTags(file, { root: folder.path }); }
+          try { if (!away) tags = await readTags(file, { root: folder.path }); }
           catch (error) {
             // A drive taken away in the middle of a reading is not a broken song.
             if (!(await stat(file).catch(() => null))) continue;
@@ -336,7 +357,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
             if (can) songs = parts;
             if (parts || beside) cue = `${beside?.stamp ?? "inside"}:${parts && !can ? "whole" : "cut"}`;
           }
-          songs ??= [{ start_ms: 0, end_ms: null, ...(tags ?? namesFromFile(file)) }];
+          songs ??= [{ start_ms: 0, end_ms: null, ...(tags ?? namesFromPlace(file, folder.path)) }];
           const ids = songs.map((t) => {
             const own = before.find((row) => row.start_ms === t.start_ms);
             if (own) return own.track_id;
@@ -353,7 +374,11 @@ export async function createLocalMusic({ libraryStore, environment = process.env
               t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, cover, cue, now()));
           });
         }
-        if (batch.length >= BATCH) { flush(); await pause(); }
+        if (batch.length >= BATCH) {
+          flush();
+          await pause();
+          if (performance.now() - started >= fillAfter) { fillAfter *= 2; await fillLibrary(); }
+        }
       }
     });
     await Promise.all(readers);
@@ -376,9 +401,11 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   // The same song kept twice, as an MP3 beside a FLAC, is one song in the library: the better file stands for both.
   const quality = (row) => [row.lossless, row.bits ?? 0, row.sample_rate ?? 0, row.bitrate ?? 0];
   const better = (a, b) => { const x = quality(a), y = quality(b); const at = x.findIndex((value, index) => value !== y[index]); return at < 0 ? a.path < b.path : x[at] > y[at]; };
-  function chosenSongs() {
+  async function chosenSongs() {
     const chosen = new Map();
-    for (const row of withAlbumArtists(sql.songs.all())) {
+    const { due, rest } = parts();
+    for (const row of await withAlbumArtists(await allOf(sql.songs))) {
+      if (due()) await rest();
       const key = JSON.stringify([row.title, row.artist, row.album, row.disc, row.track].map((value) => String(value ?? "").normalize("NFKC").toLowerCase()));
       const same = chosen.get(key) ?? [];
       const twin = row.album ? same.findIndex(({ row: other }) => Math.abs((other.duration_ms ?? 0) - (row.duration_ms ?? 0)) < 3000) : -1;
@@ -396,20 +423,31 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
   const librarySong = (row) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, album: row.album, isrc: row.isrc,
     refs: { local_id: row.track_id, ...(row.album_artist ? { album_artist: row.album_artist } : {}), ...(row.lead_artist ? { lead_artist: row.lead_artist } : {}), ...(row.cover ? { artwork_url: `moondog-media://local/cover/${row.cover}` } : {}) } });
+  let filling = Promise.resolve();
+  /** Brings the library in step with the index, one time after another. */
   function fillLibrary() {
+    const filled = filling.then(fill);
+    filling = filled.catch(() => {});
+    return filled;
+  }
+  async function fill() {
     if (!libraryStore) return;
     const held = libraryStore.hasPlaylist(LOCAL_LIBRARY_ID);
     // Read before the songs: a change that lands while they are read is met by the next scan.
     const version = sql.meta.get("songs_version")?.value ?? "";
     if (held && folders().length && sql.meta.get("library_version")?.value === version) return;
-    const songs = chosenSongs().map(({ row }) => librarySong(row));
+    const rest = async () => { await pause(); closing.signal.throwIfAborted(); };
+    const songs = (await chosenSongs()).map(({ row }) => librarySong(row));
+    await rest();
     const signature = createHash("sha256").update(JSON.stringify(songs)).digest("hex");
     if (!songs.length && !folders().length) {
       if (held) libraryStore.deletePlaylist(LOCAL_LIBRARY_ID);
       return;
     }
     if (!held || sql.meta.get("library")?.value !== signature) {
-      libraryStore.saveSourceLibrary("local", songs, { name: "Local music" });
+      // Were Moondog to stop partway, the next scan would find that what the library holds is unknown.
+      sql.setMeta.run("library", "");
+      await libraryStore.fillSourceLibrary("local", songs, { name: "Local music" }, rest);
       sql.setMeta.run("library", signature);
     }
     sql.setMeta.run("library_version", version);
@@ -421,12 +459,14 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     scanning = (async () => {
       // With no folder yet there is nothing to wait for, and `scanning` must be set before it is cleared.
       await null;
+      started = performance.now();
+      fillAfter = firstSongsMs;
       try {
         do {
           again = false;
           for (const folder of folders()) await readFolder(folder, closing.signal);
           closing.signal.throwIfAborted();
-          fillLibrary();
+          await fillLibrary();
         } while (again);
       } finally {
         scanning = null;
@@ -475,7 +515,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     if (!folder) throw localError("local_music_folder_missing", "That folder isn't one of the music folders.");
     transaction(() => { sql.leaveFolder.run(id); sql.dropFolder.run(id); });
     rewatch();
-    fillLibrary();
+    await fillLibrary();
     notify();
     return { folder };
   }
@@ -511,7 +551,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     // Songs still being read could be the ones it lists.
     await scanning?.catch(() => {});
     closing.signal.throwIfAborted();
-    const own = chosenSongs().map(({ row, files }) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, duration_ms: row.duration_ms, files, row }));
+    const own = (await chosenSongs()).map(({ row, files }) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, duration_ms: row.duration_ms, files, row }));
     const matches = matchOwnSongs(items, own);
     // A link that is not to a song is a radio station or a web page.
     const songs = items.map((item, at) => matches[at]?.map(({ row }) => librarySong(row))
@@ -572,7 +612,10 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe, songFile, readPlaylist, find, some,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe,
+    /** Whether a file is only in iCloud now, so that reading it would download it. */
+    onlyInCloud: async (file) => { const info = await stat(file).catch(() => null); return Boolean(info) && inCloud(file, info); },
+    songFile, readPlaylist, find, some,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -586,6 +629,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
         watching = null;
       }
       await scanning?.catch(() => {});
+      await filling;
       listeners.clear();
       database.close();
     },

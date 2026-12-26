@@ -324,7 +324,7 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 .immersive .record { width: min(82vmin, 1100px); height: min(82vmin, 1100px); translate: 3.5% 0; color: var(--text);
   animation: immerse 520ms var(--out) backwards; }
 @keyframes immerse { from { transform: scale(0.96); } }
-.window.immersed > :not(.immersive, .mood, .ambient, .scratch) { visibility: hidden; }
+.window.immersed > :not(.immersive, .mood, .ambient, .scratch, .poster) { visibility: hidden; }
 /* What plays, under the record while the pointer is over the window. A small window has no room for it. */
 .immersive-now { position: absolute; inset: auto 40px max(16px, 2.6vmin); margin: 0; display: grid; justify-items: center; gap: 1px; text-align: center; pointer-events: none;
   opacity: 0; transition: opacity 420ms var(--soft); }
@@ -342,11 +342,12 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 .corner { position: absolute; right: 12px; color: var(--text-2); opacity: 0; -webkit-app-region: no-drag;
   transition: opacity 420ms var(--soft), background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .corner[data-pin] { top: 10px; }
+.corner[data-song-poster] { top: 10px; right: 174px; }
+.corner[hidden] { display: none; }
 .corner.scenes { top: 10px; right: 48px; display: flex; gap: 2px; }
 .scenes .tool { color: var(--text-3); }
 .scenes .tool:hover { color: var(--text-2); }
 .scenes .tool[aria-pressed="true"] { color: var(--text); }
-.scenes[hidden] { display: none; }
 .corner[data-pin] .icon { transform: rotate(-35deg); transition: transform var(--quick) var(--out); }
 .corner[data-pin][aria-pressed="true"] .icon { transform: none; transition: none; }
 .corner[aria-pressed="true"] { color: var(--text); }

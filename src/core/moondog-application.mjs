@@ -339,6 +339,7 @@ export class MoondogApplication {
   // Keep the listener's click order even when recordings take different times to resolve.
   #libraryAppends = Promise.resolve();
   #requestedProfileBuilds = 0;
+  #profileBuilds = new Set();
 
   constructor({
     importsRoot = resolveAppleMusicImportsRoot(),
@@ -518,6 +519,12 @@ export class MoondogApplication {
 
   /** Whether a build the listener asked for is under way. */
   get buildingProfile() { return this.#requestedProfileBuilds > 0; }
+  /** The builds under way, the background one included. Each writes to the store it began with until it ends. */
+  get profileBuilds() { return [...this.#profileBuilds]; }
+  async #keepBuild(build) {
+    this.#profileBuilds.add(build);
+    try { return await build; } finally { this.#profileBuilds.delete(build); }
+  }
 
   async buildListenerProfile(options = {}) {
     // A build the listener asks for replaces a background one, resuming its saved draft.
@@ -525,7 +532,7 @@ export class MoondogApplication {
     this.backgroundProfileBuild?.abort();
     try {
       const { runListenerProfileBuild } = await import("../profile/listener-profile-worker.mjs");
-      return await runListenerProfileBuild({ ...options, application: this });
+      return await this.#keepBuild(runListenerProfileBuild({ ...options, application: this }));
     } finally {
       this.#requestedProfileBuilds--;
     }
@@ -571,7 +578,7 @@ export class MoondogApplication {
     this.backgroundProfileBuild = controller;
     try {
       const { refreshListenerProfileIfDue } = await import("../profile/listener-profile-worker.mjs");
-      return await refreshListenerProfileIfDue({ ...options, signal: controller.signal, application: this });
+      return await this.#keepBuild(refreshListenerProfileIfDue({ ...options, signal: controller.signal, application: this }));
     } finally {
       signal?.removeEventListener("abort", stop);
       if (this.backgroundProfileBuild === controller) this.backgroundProfileBuild = null;
@@ -1471,6 +1478,10 @@ export class MoondogApplication {
       const here = entries.filter((entry) => entry.kind === "made" || onDevice(entry));
       waiting = entries.length - here.length;
       entries = here;
+    }
+    // A file on a drive that is not connected is not a song that waits for a music service.
+    if (!serviceReady && entryId && !waiting && entries[0].refs?.local_id && !entries[0].refs.spotify_uri && !entries[0].refs.netease_id && !onDevice(entries[0])) {
+      throw Object.assign(new Error("That song's file isn't here right now."), { code: "local_music_song_away" });
     }
     const chosen = entryId && !shuffle ? entries[0] : null;
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";

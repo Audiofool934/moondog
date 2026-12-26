@@ -65,6 +65,13 @@ export function blankRecord({ cutting = false } = {}) {
   svg.append(element("circle", { cx: 100, cy: 100, r: 30 }), element("circle", { cx: 100, cy: 100, r: 1.6, class: "spindle" }));
   return svg;
 }
+/** The record on a song's small sleeve when it has no picture: a few grooves, as many as its size can show. */
+export function smallRecord() {
+  const svg = element("svg", { class: "small-record", viewBox: "0 0 36 36", "aria-hidden": "true" });
+  for (const r of [13.5, 11, 8.5]) svg.append(element("circle", { cx: 18, cy: 18, r }));
+  svg.append(element("circle", { cx: 18, cy: 18, r: 3.6, class: "label" }));
+  return svg;
+}
 export const setIcon = (node, name) => node.querySelector("use")?.setAttribute("href", `#i-${name}`);
 
 // An icon button says what it does in its tooltip and to a screen reader; the words never sit on screen.
@@ -266,4 +273,16 @@ export function travel(sleeve, from) {
     { transformOrigin: "0 0", transform: "none" },
   ], { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
   animation.onfinish = animation.oncancel = () => sleeve.classList.remove("travelling");
+}
+
+// A small cover that is missing or can't load gives way to a small record, never a broken-image mark.
+export function thumb(src, lazy = false) {
+  const bare = () => { const sleeve = make("span", "thumb"); sleeve.append(smallRecord()); return sleeve; };
+  if (!src) return bare();
+  const image = make("img");
+  image.alt = "";
+  if (lazy) image.loading = "lazy";
+  image.addEventListener("error", () => image.replaceWith(bare()), { once: true });
+  image.src = src;
+  return image;
 }

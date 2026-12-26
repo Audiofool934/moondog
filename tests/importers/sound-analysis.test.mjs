@@ -157,6 +157,23 @@ test("a song that can't be read is counted and does not stop the others; closing
   assert.deepEqual(sound.status().songs, { total: 4, heard: 3, failed: 0, undecoded: 0 });
 });
 
+test("a song that is only in iCloud is not read until it is on this computer", async (context) => {
+  const read = [];
+  const { sound, open, local } = await room(context, songs, { readSound: (name, ...rest) => { read.push(path.basename(name)); return readExcerpts(name, ...rest); } });
+  const away = { ...local, onlyInCloud: async (file) => file.endsWith("Low.wav") };
+  const first = await open({ localMusic: away });
+  context.after(() => first.close());
+  await first.turnOn();
+  await first.wait();
+  assert.deepEqual([read.includes("Low.wav"), first.status().songs], [false, { total: 4, heard: 3, failed: 0, undecoded: 0 }]);
+
+  const later = await open();
+  context.after(() => later.close());
+  later.listen();
+  await later.wait();
+  assert.deepEqual([read.includes("Low.wav"), sound.status().songs.heard], [true, 4]);
+});
+
 test("the library opens what sounds like a song as a collection, and the host's search answers with library songs", async (context) => {
   const { sound, local, library, idOf } = await room(context, songs);
   const app = new MoondogApplication({ libraryStore: library, localMusic: local, soundAnalysis: sound });

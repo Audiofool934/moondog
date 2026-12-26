@@ -76,8 +76,9 @@
 .album-rail button { font-size: 12px; height: 23px; min-height: 15px; line-height: 1; color: var(--text-3); }
 .album-rail button:hover { color: var(--text); font-weight: 650; }
 .album-empty { text-align: center; color: var(--text-2); margin-top: 20%; overflow-wrap: anywhere; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
 .album-empty:has(.blank-record) { margin-top: 9%; }
-.album-empty .blank-record { width: min(240px, 50%); margin: 0 auto 26px; }
+.album-empty .blank-record { width: min(240px, 50%, 100vh - 380px); margin: 0 auto 26px; }
 .as-list .album-item { height: calc(var(--row-cover) + 14px); display: flex; align-items: center; padding-right: 38px; border-bottom: 1px solid var(--line); }
 .as-list .album-open { display: flex; align-items: center; gap: 14px; }
 .as-list .album-art { width: var(--row-cover); flex: none; }

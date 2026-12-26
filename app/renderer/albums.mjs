@@ -58,7 +58,8 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
   bar.append(leading, finder, tools);
   const pane = make("div", "album-pane");
   const sheet = make("div", "album-sheet");
-  const empty = make("p", "album-empty");
+  const empty = make("div", "album-empty");
+  const start = make("div", "empty-actions");
   const rail = make("div", "album-rail");
   const results = make("div", "face-sections album-results");
   pane.append(sheet, results, empty);
@@ -294,10 +295,12 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     if (!picks && byArtist) items.sort((a, b) => key(a).localeCompare(key(b)));
     const initials = new Map();
     items.forEach((album, i) => {
-      const letter = Array.from(key(album))[0]?.toUpperCase();
-      if (letter && !initials.has(letter)) initials.set(letter, i);
+      // An accented letter stands with its plain one; a name in another script, a digit or a sign stands under #.
+      const first = key(album).normalize("NFD")[0]?.toUpperCase();
+      const letter = /^[A-Z]$/u.test(first) ? first : "#";
+      if (first && !initials.has(letter)) initials.set(letter, i);
     });
-    const stops = [...initials].filter(([letter]) => /^[A-Z]$/u.test(letter));
+    const stops = [...initials];
     rail.replaceChildren(...stops.map(([letter, i]) => {
       const jump = button("", "", () => { pane.scrollTop = Math.floor(i / columns) * pitch; paint(); focusAt(i); });
       jump.textContent = letter;
@@ -323,7 +326,12 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     reset.hidden = !search.value;
     empty.hidden = Boolean(items.length);
     onSearch(picks ? "" : search.value.trim());
-    empty.replaceChildren(...(search.value ? [t()("searchNothing", { query: search.value })] : [blankRecord(), t()("faceEmpty")]));
+    // A redraw leaves the empty library alone while one of its buttons has the focus.
+    if (search.value) empty.replaceChildren(t()("searchNothing", { query: search.value }));
+    else if (!items.length && !start.contains(document.activeElement)) {
+      start.replaceChildren(...actions.starts());
+      empty.replaceChildren(blankRecord(), t()("faceEmpty"), start);
+    }
     focused = keep ? Math.max(0, items.findIndex((album) => album.id === keep)) : 0;
     layout(at, false);
   }

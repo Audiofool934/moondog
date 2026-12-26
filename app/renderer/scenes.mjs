@@ -11,8 +11,9 @@
 //   Signal  A radio mast on a hill, on the air. A ring leaves its tip for each moment of the music and carries it out:
 //           thick where that moment's notes lay round the circle of fifths. The moon crosses the sky once in a song.
 //
-// None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
+// The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
+import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
 
 export const SCENES = Object.freeze(["hills", "stars", "signal"]);
@@ -39,7 +40,7 @@ precision highp float;
 uniform vec2 size;      // the bitmap, in pixels
 uniform float unit;     // pixels to a CSS pixel
 uniform vec3 ink, rings[3];
-uniform float dark, song, open, level, pulse, clock;
+uniform float dark, song, open, level, pulse, clock, phase;
 float covered(float away, float half_) { return clamp(half_ - away + .5, 0., 1.); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
@@ -50,6 +51,11 @@ float noise(vec2 p) {
 }
 // Under a pixel a line keeps its width and gives up strength instead, so it never breaks.
 float line(float away, float half_) { return covered(away, max(half_, .5)) * min(1., half_ * 2.); }
+// The day's phase on the moon's face, as moon.mjs has it; its night side keeps a trace of earthlight.
+float sunlit(vec2 v) {
+  float turn = cos(phase * 6.28319), edge = turn * sqrt(max(0., 1. - v.y * v.y));
+  return mix(.02, 1., smoothstep(0., 1., ((phase < .5 ? v.x : -v.x) - edge) / .12 + .5 - turn * .5));
+}
 vec3 tint(float at) { return at < .5 ? mix(rings[0], rings[1], at * 2.) : mix(rings[1], rings[2], at * 2. - 1.); }
 `;
 const FLAT = `#version 300 es
@@ -67,9 +73,9 @@ void main() {
   float away = abs(fract(p.y / pitch + .012 * sin(v.x * 1.7)) - .5) * pitch;
   float a = 0.;
   if (d < 1.) {
-    // Lit from the upper left, with the seas darker; on paper the light is what the ink leaves.
+    // The seas are darker, yet never as dark as the night side, so the phase keeps its edge; on paper the light is what the ink leaves.
     float seas = noise(v * 2.3 + 9.) * .65 + noise(v * 5.7 + 2.) * .35;
-    float light = clamp(.62 + dot(v, vec2(-.32, -.42)) + (seas - .5) * 1.25, 0., 1.);
+    float light = clamp(.78 + dot(v, vec2(-.12, -.16)) + (seas - .5) * 1.2, .42, 1.) * sunlit(v);
     float tone = mix(1. - light, light, dark);
     a = line(away, pitch * mix(.05, .46, tone));
   } else {
@@ -207,7 +213,7 @@ float heard(int slot, float around) {
   return mix(texelFetch(sent, ivec2(note, slot), 0).r, texelFetch(sent, ivec2((note + 1) % 12, slot), 0).r, smoothstep(0., 1., fract(hour)));
 }
 float moon(vec2 v, float radius) {
-  float light = clamp(.6 + dot(v, vec2(-.3, -.4)) / radius + (noise(v / radius * 2.4 + 9.) - .5) * 1.1, 0., 1.);
+  float light = clamp(.76 + dot(v, vec2(-.12, -.16)) / radius + (noise(v / radius * 2.4 + 9.) - .5) * 1.05, .42, 1.) * sunlit(v / radius);
   float gap = 3.4 * unit;
   return max(line(abs(fract(v.y / gap) - .5) * gap, gap * mix(.05, .46, mix(1. - light, light, dark))), line(abs(length(v) - radius), .55 * unit));
 }
@@ -400,6 +406,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       gl.uniform1f(places.level, heard?.level ?? 0);
       gl.uniform1f(places.pulse, heard?.pulse ?? 0);
       gl.uniform1f(places.clock, clock);
+      gl.uniform1f(places.phase, moonPhase());
       return places;
     };
     gl.viewport(0, 0, canvas.width, canvas.height);

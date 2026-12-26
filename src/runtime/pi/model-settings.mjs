@@ -8,7 +8,7 @@ import {
 } from "./authentication.mjs";
 import { isEndpointProvider, removeEndpoint, saveEndpoint } from "./custom-endpoints.mjs";
 import { LEGACY_MODEL_ALIASES } from "./model-catalog.mjs";
-import { readConversationModels, readModelList, sameModel, writeConversationModel, writeModelList } from "./model-list.mjs";
+import { changeModelList, MAX_MODELS, readConversationModels, readModelList, sameModel, writeConversationModel, writeModelList } from "./model-list.mjs";
 import { isMoondogProvider, MOONDOG_MODEL, MOONDOG_PROVIDER, removeInvite, saveInvite } from "./moondog-model.mjs";
 import { followChatModel, MODEL_ROLES, modelRole, readModelRoles, writeModelRole } from "./model-roles.mjs";
 import { chatgptProviderId } from "./provider-registry.mjs";
@@ -143,6 +143,22 @@ export function createModelSettings({
     if (selection && !entries.some(entry => sameModel(entry, selection))) entries = [{ provider: selection.provider, model: selection.model }, ...entries];
     return entries;
   };
+
+  // Changes the menu, as it is with the given default. change returns the same array to leave it alone.
+  const changeMenu = (selection, change) => changeModelList(async () => {
+    const entries = await menu(selection);
+    const next = change(entries);
+    if (next === entries) return;
+    try {
+      await writeModelList(next, environment);
+    } catch (error) {
+      throw moondogError(error) ?? failure("model_list_invalid", "Moondog could not save its model list.");
+    }
+  });
+  const adding = (added) => (entries) => [...entries, ...added.filter(entry => !entries.some(kept => sameModel(kept, entry)))];
+  // What comes with an endpoint or an invite code takes the room that is left, and never overfills it.
+  const fitting = (added) => (entries) => adding(added)(entries).slice(0, MAX_MODELS);
+  const removing = (test) => (entries) => entries.some(test) ? entries.filter(entry => !test(entry)) : entries;
 
   const assertSignInProvider = (providerId) => {
     if (!supportedAuthProviderIds.includes(providerId)) {
@@ -280,30 +296,18 @@ export function createModelSettings({
       const selection = await current();
       const entry = { provider: String(provider ?? "").trim().toLowerCase(), model: String(model ?? "").trim() };
       if (!listed && sameModel(entry, selection)) return;
-      const entries = await menu(selection);
-      const next = listed ? (entries.some(kept => sameModel(kept, entry)) ? entries : [...entries, entry])
-        : entries.filter(kept => !sameModel(kept, entry));
-      try {
-        await writeModelList(next, environment);
-      } catch (error) {
-        throw moondogError(error) ?? failure("model_list_invalid", "Moondog could not save its model list.");
-      }
+      await changeMenu(selection, listed ? adding([entry]) : removing(kept => sameModel(kept, entry)));
     },
 
     // Puts the menu's models in the order given. A model the order leaves out keeps its place after
     // the ones it names, and a model the menu lacks is not added.
     async setOrder(order) {
-      const entries = await menu(await current());
-      const wanted = (Array.isArray(order) ? order : [])
-        .map(entry => ({ provider: String(entry?.provider ?? "").trim().toLowerCase(), model: String(entry?.model ?? "").trim() }))
-        .map(entry => entries.find(kept => sameModel(kept, entry)))
-        .filter(Boolean);
-      const next = [...wanted, ...entries.filter(entry => !wanted.some(kept => sameModel(kept, entry)))];
-      try {
-        await writeModelList(next, environment);
-      } catch (error) {
-        throw moondogError(error) ?? failure("model_list_invalid", "Moondog could not save its model list.");
-      }
+      const named = (Array.isArray(order) ? order : [])
+        .map(entry => ({ provider: String(entry?.provider ?? "").trim().toLowerCase(), model: String(entry?.model ?? "").trim() }));
+      await changeMenu(await current(), (entries) => {
+        const wanted = named.map(entry => entries.find(kept => sameModel(kept, entry))).filter(Boolean);
+        return [...wanted, ...entries.filter(entry => !wanted.some(kept => sameModel(kept, entry)))];
+      });
     },
 
     // A new endpoint whose model IDs were typed goes straight into the menu with them; listed ones
@@ -316,9 +320,7 @@ export function createModelSettings({
         throw moondogError(error) ?? failure("endpoint_save_failed", "Moondog could not save that endpoint.");
       }
       if (!input?.id && saved.typedModels) {
-        const entries = await menu(await current());
-        const added = saved.endpoint.models.map(model => ({ provider: saved.endpoint.id, model }));
-        await writeModelList([...entries, ...added.filter(entry => !entries.some(kept => sameModel(kept, entry)))].slice(0, 40), environment);
+        await changeMenu(await current(), fitting(saved.endpoint.models.map(model => ({ provider: saved.endpoint.id, model }))));
       }
       await (await catalog()).readEndpoints?.();
       return saved.endpoint;
@@ -346,11 +348,10 @@ export function createModelSettings({
           await writePiRuntimeSelection(own, environment);
           await followChatModel(own, environment);
         }
-        const entries = await menu(becameDefault ? own : selection);
-        await writeModelList(entries.some(entry => sameModel(entry, own)) ? entries : [...entries, own].slice(0, 40), environment);
       } catch (error) {
-        throw moondogError(error) ?? failure("model_list_invalid", "Moondog could not save its model list.");
+        throw moondogError(error) ?? failure("runtime_settings_invalid", "Moondog could not save runtime settings.");
       }
+      await changeMenu(becameDefault ? own : selection, fitting([own]));
       return { ...allowance, becameDefault };
     },
 
@@ -363,9 +364,7 @@ export function createModelSettings({
         throw moondogError(error) ?? failure("invite_remove_failed", "Moondog could not remove the invite code.");
       }
       const selection = await current().catch(() => null);
-      const entries = await menu(null);
-      const kept = entries.filter(entry => entry.provider !== MOONDOG_PROVIDER || sameModel(entry, selection));
-      if (kept.length !== entries.length) await writeModelList(kept, environment);
+      await changeMenu(null, removing(entry => entry.provider === MOONDOG_PROVIDER && !sameModel(entry, selection)));
       await (await catalog()).readEndpoints?.();
     },
 
@@ -378,9 +377,7 @@ export function createModelSettings({
         throw moondogError(error) ?? failure("endpoint_remove_failed", "Moondog could not remove that endpoint.");
       }
       const selection = await current();
-      const entries = await menu(null);
-      const kept = entries.filter(entry => entry.provider !== id || sameModel(entry, selection));
-      if (kept.length !== entries.length) await writeModelList(kept, environment);
+      await changeMenu(null, removing(entry => entry.provider === id && !sameModel(entry, selection)));
       await (await catalog()).readEndpoints?.();
     },
 

@@ -20,6 +20,9 @@ export const soundAnalysisDirectory = (environment = process.env) => path.join(r
 
 const SPACE_MARGIN = 512 * 1024 ** 2;
 const NOTIFY_MS = 250;
+// Counting a library of 50,000 songs takes a moment, so it is told less often while songs are listened to.
+const NOTIFY_LISTENING_MS = 2000;
+const AT_ONCE = 50;
 const LOOK_AGAIN_MS = 30_000;
 // After each song the model rests for a share of the time it worked, so a long library stays in the background.
 const REST_SHARE = 0.25;
@@ -72,16 +75,19 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
   const ROW = `SELECT 1 FROM local_analysis a WHERE a.track_id = t.track_id AND a.analyzer = ? AND a.version = ? AND a.fingerprint = ${HEARD}`;
   const by = [model.id, model.version];
   const sql = {
-    next: database.prepare(`SELECT t.track_id, t.path, t.start_ms, t.end_ms, t.duration_ms, ${HEARD} AS heard ${HERE} AND NOT EXISTS (${ROW}) ORDER BY t.added_at, t.path, t.start_ms LIMIT 1`),
-    counts: database.prepare(`SELECT COUNT(*) AS songs, SUM(EXISTS (${ROW} AND a.status = 'done')) AS heard, SUM(EXISTS (${ROW} AND a.status = 'failed')) AS failed,
-      SUM(EXISTS (${ROW} AND a.error = 'no_decoder')) AS undecoded ${HERE}`),
+    next: database.prepare(`SELECT t.track_id, t.path, t.start_ms, t.end_ms, t.duration_ms, ${HEARD} AS heard ${HERE} AND NOT EXISTS (${ROW}) ORDER BY t.added_at, t.path, t.start_ms LIMIT ${AT_ONCE}`),
+    counts: database.prepare(`SELECT COUNT(*) AS songs, SUM(a.status = 'done') AS heard, SUM(a.status = 'failed' AND a.error <> 'in_cloud') AS failed, SUM(a.error = 'no_decoder') AS undecoded
+      FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
+      LEFT JOIN local_analysis a ON a.track_id = t.track_id AND a.analyzer = ? AND a.version = ? AND a.fingerprint = ${HEARD}
+      WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1`),
     put: database.prepare(`INSERT INTO local_analysis(track_id, analyzer, version, status, fingerprint, vector, error, analyzed_at)
       SELECT t.track_id, ?, ?, ?, ?, ?, ?, ? FROM local_tracks t WHERE t.track_id = ?
       ON CONFLICT(track_id, analyzer, version) DO UPDATE SET status = excluded.status, fingerprint = excluded.fingerprint, vector = excluded.vector, error = excluded.error, analyzed_at = excluded.analyzed_at`),
     vectors: database.prepare(`SELECT t.track_id, t.title, t.artist, t.album, t.fingerprint, t.start_ms, a.vector FROM local_analysis a JOIN local_tracks t ON t.track_id = a.track_id
       WHERE a.analyzer = ? AND a.version = ? AND a.status = 'done' AND a.fingerprint = ${HEARD} AND t.missing = 0 AND t.problem IS NULL AND t.folder_id IS NOT NULL`),
-    // A file nothing here could read is tried again each time Moondog opens, as FFmpeg may have come since.
-    retry: database.prepare("DELETE FROM local_analysis WHERE analyzer = ? AND status = 'failed' AND error = 'no_decoder'"),
+    // Tried again each time Moondog opens: a file nothing here could read, as FFmpeg may have come since, and one that
+    // was only in iCloud, as it may have been downloaded.
+    retry: database.prepare("DELETE FROM local_analysis WHERE analyzer = ? AND status = 'failed' AND error IN ('no_decoder', 'in_cloud')"),
     old: database.prepare("DELETE FROM local_analysis WHERE analyzer = ? AND version <> ?"),
     forget: database.prepare("DELETE FROM local_analysis WHERE analyzer = ?"),
     changes: database.prepare("PRAGMA data_version"),
@@ -101,7 +107,7 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
   function status() {
     const elsewhere = !job && holder();
     const downloading = job ?? (elsewhere && elsewhere.token !== token && !ready() ? elsewhere : null);
-    const row = sql.counts.get(...by, ...by, ...by);
+    const row = sql.counts.get(...by);
     return {
       state: downloading ? "downloading" : ready() ? "ready" : "off",
       model: { id: model.id, name: model.name, maker: model.maker, license: { ...model.license } },
@@ -118,7 +124,7 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
     const now = status();
     for (const listener of [...listeners]) { try { listener(now); } catch { /* A surface's redraw can't stop the work. */ } }
   };
-  const notifySoon = () => { timer ??= setTimeout(notify, NOTIFY_MS); timer.unref?.(); };
+  const notifySoon = () => { timer ??= setTimeout(notify, listening ? NOTIFY_LISTENING_MS : NOTIFY_MS); timer.unref?.(); };
 
   async function takeLock() {
     await mkdir(root, { recursive: true, mode: 0o700 });
@@ -263,8 +269,11 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
       if (!sql.next.get(...by) || !await takeLock()) return;
       try {
         let engineFailures = 0;
-        for (let row = sql.next.get(...by); row && !signal.aborted; row = sql.next.get(...by)) {
+        for (let rows = sql.next.all(...by); rows.length && !signal.aborted; rows = rows.length ? rows : sql.next.all(...by)) {
+          const row = rows.shift();
           const began = performance.now();
+          // Listening to it would download it, and a whole library of them would fill the disk.
+          if (await localMusic?.onlyInCloud?.(row.path)) { keep(row, { error: "in_cloud" }); notifySoon(); continue; }
           try {
             keep(row, { vector: await hear(row, signal) });
             engineFailures = 0;

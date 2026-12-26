@@ -18,10 +18,11 @@ const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars"
 /**
  * `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
  * it is folded; `playing()`, `armDown()` and `colours()` now; `renderProgress()`, which places the song; `arm`, how a
- * record answers the pointer; and `onLeave()`, which lays the conversation out again.
+ * record answers the pointer; `land()`, the land the song has made so far, if enough of it was heard, and `onPoster()`,
+ * which prints it; and `onLeave()`, which lays the conversation out again.
  */
 export function createFullWindow({ $, t, store, room, native = globalThis.window?.moondogApp }) {
-  const root = $("immersive"), canvas = $("immersive-record"), land = $("scene"), pin = $("pin");
+  const root = $("immersive"), canvas = $("immersive-record"), land = $("scene"), pin = $("pin"), poster = $("song-poster");
   const buttons = [...root.querySelectorAll("[data-scene-button]")];
   let deep = null;
   let scenes = null;
@@ -77,6 +78,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     turn();
   }
   function turn() {
+    poster.hidden = mini || !room.land();
     const playing = on() && room.playing();
     deep?.turn(playing && view === "record");
     scenes?.turn(playing && view !== "record");
@@ -110,6 +112,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   }
 
   for (const button of buttons) button.addEventListener("click", () => choose(button.dataset.sceneButton));
+  poster.addEventListener("click", () => room.onPoster());
   $("expand").addEventListener("click", () => show(true));
   $("mini-player").addEventListener("click", () => show(true, { small: true }));
   // The main process moves the window while the button is held; a press that barely moved is a click.
@@ -160,6 +163,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     language() {
       root.setAttribute("aria-label", t()("restore"));
       for (const [node, key] of [[$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [pin, "keepOnTop"], [$("scenes"), "scenes"]]) node.setAttribute("aria-label", t()(key));
+      name(poster, t()("makePoster"));
       for (const button of buttons) name(button, t()(LABELS[button.dataset.sceneButton]));
     },
   };

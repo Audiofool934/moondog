@@ -160,10 +160,11 @@
 .taste-findings span { display: block; margin-top: 2px; font-size: var(--t-small); color: var(--text-3); }
 .taste-note { margin: 0; font-size: var(--t-small); line-height: 1.5; color: var(--text-3); }
 .taste-empty { display: grid; justify-items: center; text-align: center; margin: 6vh auto 0; }
-.taste-empty .blank-record { width: min(260px, 60%); margin-bottom: 26px; }
+.taste-empty .blank-record { width: min(260px, 60%, 100vh - 380px); margin-bottom: 26px; }
 /* Shown only when reading takes long enough to notice. */
 .taste-waiting { animation: page-in 400ms 250ms var(--soft) backwards; }
 .taste-waiting + .taste-reading { margin-top: 40px; }
+.taste-empty .button { margin-top: 18px; }
 .taste-empty p { margin: 0 0 4px; font-size: var(--t-ui); color: var(--text-3); }
 .taste-filters { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; margin-inline-start: -8px; }
 .taste-filter { height: 26px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-2); font-size: var(--t-small);
@@ -288,6 +289,9 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 24px), transparent); }
 /* The sleeve lies on the sheet: a hairline about it and the screen's dotted lip under it. The picture is never screened. */
 .art { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r-1); overflow: visible; background: var(--hover); box-shadow: var(--sleeve); }
+.art-record { position: absolute; inset: 0; display: grid; place-items: center; }
+.art-record .icon { position: relative; width: 17%; height: 17%; color: var(--text-3); }
+.art:is(.unplayed, :has(.blank-record)) .art-record { display: none; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .art img, .art .blank { border-radius: inherit; }
 .art:not(.unplayed)::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;

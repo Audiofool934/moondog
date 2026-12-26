@@ -60,6 +60,7 @@ const IMPORT_ERRORS = {
   history_import_zip_unreadable: "importZipUnreadable",
   history_import_zip_changed: "importZipChanged",
   history_import_json_unsupported: "importJsonUnsupported",
+  history_import_too_long: "importTooLong",
 };
 const LASTFM_ACCESS = new Set(["lastfm_key_missing", "lastfm_key_invalid"]);
 // Notices about a settings action, shown in the sheet when the renderer passes them on: where they
@@ -84,7 +85,8 @@ const INVITE_ERRORS ={ invite_invalid: "inviteInvalid", invite_revoked: "inviteR
 // Window keys on the left, player keys on the right.
 const SHORTCUTS = [[shortcuts.new, "newConversation"], [shortcuts.settings, "settings"], [shortcuts.stop, "stopReply"], ["/", "commands"], [shortcuts.sidebar, "conversations"],
   [shortcuts.library, "library"], [shortcuts.taste, "taste"],
-  [shortcuts.player, "player"], [shortcuts.record, "record"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"]];
+  [shortcuts.player, "player"], [shortcuts.record, "record"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"],
+  [shortcuts.zoomIn, "zoomIn"], [shortcuts.zoomOut, "zoomOut"], [shortcuts.zoomNone, "zoomNone"]];
 const warn = (what, message) => { if (message) console.warn(`[moondog] ${what}: ${message}`); };
 
 // Each control carries a key, so the focus comes back to it when the section redraws. A button
@@ -1315,6 +1317,12 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
         key: "service:apple_music", lead: icon("apple-music", "icon fill mark"), onChoose: pick("apple_music") }),
       ...(state.netease === "ready" ? [choice({ label: say("netease"), detail: say("neteaseNote"),
         key: "service:netease", lead: icon("netease", "icon fill mark"), onChoose: pick("netease") })] : []),
+      // A listener whose music is all in files needs no service: a folder answers the question too.
+      ...(window.moondogApp?.chooseFolder ? [choice({ label: say("addMusicFolder"), detail: say("addMusicFolderNote"),
+        key: "service:own", lead: icon("folder", "icon mark"), onChoose: () => {
+          const { answer } = asking;
+          void chooseMusicFolder({ send, title: say("addMusicFolder") }).then((chosen) => { if (chosen) answer("playback", { own: true }); });
+        } })] : []),
     ]);
     return [question("firstRunService"), sectionError(), services, steps()].filter(Boolean);
   }

@@ -25,6 +25,7 @@ import { restateInLanguage } from "./reply-language.mjs";
 import { chooseRecordName, RECORD_NAME_RULES } from "./record-name.mjs";
 import { chooseNextSongs } from "./next-songs.mjs";
 import { backgroundRequestHeaders, moondogUsage } from "./moondog-model.mjs";
+import { PI_CATALOG_VERSION } from "./public-model-catalog.mjs";
 import { chooseMusicMap } from "./music-map.mjs";
 import { unfinishedConversationReply } from "../../memory/local-memory-store.mjs";
 import {
@@ -8116,7 +8117,7 @@ export class PiAgentRuntime {
     this.runtimeStatus = {
       state: "configured",
       adapter: "pi_agent_core",
-      pi_version: "1.6.0",
+      pi_version: PI_CATALOG_VERSION,
       provider,
       model: modelId,
       ...(effort ? { effort } : {}),

@@ -4,6 +4,8 @@
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { entryCover } from "./library-parts.mjs";
 import { coverPalette, grooveColours } from "./mood.mjs";
+import { moonPhase, sunlit } from "./moon.mjs";
+import { printLand } from "./song-land.mjs";
 import { make } from "./ui.mjs";
 
 const WIDE = 1000, HIGH = 1414, EDGE = 72;
@@ -181,34 +183,24 @@ function titleLines(ctx, words, room, font) {
   return { size: 42, lines: [first.trimEnd(), fitted(ctx, parts.join("").trimStart(), room)].filter(Boolean) };
 }
 
-/**
- * Prints a sheet on `canvas`, `width` pixels wide. `bands` are the record's, from the rim in; `rows` are what is on it,
- * each { mark, title, by, colour }; `line` stands under the name and `made` in the lower corner.
- */
-export function printPoster(canvas, { title, line = "", rows = [], bands, made = "", ink, ground, dark, sans, serif }, { width = FULL } = {}) {
-  const scale = width / WIDE;
-  canvas.width = width;
-  canvas.height = Math.round(HIGH * scale);
-  const ctx = canvas.getContext("2d");
+// The logo's record on the sheet, its grooves pressed with `bands`.
+function record(canvas, ctx, scale, { bands, ink, dark }) {
   const plate = logoPlate({ reach: 420 });
-  ctx.fillStyle = css(ground);
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
   // The grooves stop short of the dog, the craters and the arm, as in the logo.
-  const record = layer(canvas);
-  onPage(record, scale);
-  grooves(record, { bands, ink, dark }, DISC.r * plate.record.inner / plate.record.rim);
-  onDisc(record, scale, plate.record);
-  record.globalCompositeOperation = "destination-out";
-  record.lineJoin = "round";
-  record.lineWidth = plate.halo * 2;
-  for (const path of [plate.head, plate.band, ...plate.arm.parts]) { const shape = new Path2D(path); record.fill(shape); record.stroke(shape); }
-  record.beginPath(); record.arc(plate.cup.cx, plate.cup.cy, plate.cup.r + plate.halo, 0, TAU); record.fill();
-  for (const { cx, cy, r } of plate.craters) { record.beginPath(); record.arc(cx, cy, r + 9, 0, TAU); record.fill(); }
-  record.globalCompositeOperation = "source-over";
-  record.strokeStyle = record.fillStyle = css(ink);
-  craters(record, plate);
-  ctx.drawImage(record.canvas, 0, 0);
+  const disc = layer(canvas);
+  onPage(disc, scale);
+  grooves(disc, { bands, ink, dark }, DISC.r * plate.record.inner / plate.record.rim);
+  onDisc(disc, scale, plate.record);
+  disc.globalCompositeOperation = "destination-out";
+  disc.lineJoin = "round";
+  disc.lineWidth = plate.halo * 2;
+  for (const path of [plate.head, plate.band, ...plate.arm.parts]) { const shape = new Path2D(path); disc.fill(shape); disc.stroke(shape); }
+  disc.beginPath(); disc.arc(plate.cup.cx, plate.cup.cy, plate.cup.r + plate.halo, 0, TAU); disc.fill();
+  for (const { cx, cy, r } of plate.craters) { disc.beginPath(); disc.arc(cx, cy, r + 9, 0, TAU); disc.fill(); }
+  disc.globalCompositeOperation = "source-over";
+  disc.strokeStyle = disc.fillStyle = css(ink);
+  craters(disc, plate);
+  ctx.drawImage(disc.canvas, 0, 0);
   for (const draw of [dog, arm]) {
     const over = layer(canvas);
     onDisc(over, scale, plate.record);
@@ -216,21 +208,43 @@ export function printPoster(canvas, { title, line = "", rows = [], bands, made =
     draw(over, plate);
     ctx.drawImage(over.canvas, 0, 0);
   }
+}
 
+// The land a song made, under the moon of the night it is printed, engraved in level lines.
+function landscape(ctx, scale, { land, colours, ink, ground, dark }) {
   onPage(ctx, scale);
-  ctx.textBaseline = "alphabetic";
-  const room = WIDE - EDGE * 2;
-  const heading = titleLines(ctx, title, room, (size) => `500 ${size}px ${serif}`);
-  let y = 1046 - (heading.lines.length - 1) * 14;
+  const moon = { x: 676, y: 232, r: 84 }, gap = 6.6, phase = moonPhase();
+  const shade = chance("moon"), seas = Array.from({ length: 7 }, () => ({ x: (shade() - 0.5) * 1.3, y: (shade() - 0.5) * 1.3, r: 0.2 + shade() * 0.3 }));
   ctx.fillStyle = css(ink);
-  for (const words of heading.lines) { ctx.fillText(words, EDGE - heading.size * 0.04, y); y += heading.size * 1.12; }
-  // The line under it stands clear of the tail of a "g", however large the name is set.
-  y += 25 + heading.size * 0.24 - heading.size * 1.12;
-  if (line) { ctx.font = `400 16px ${sans}`; ctx.fillStyle = css(ink, 0.62); ctx.fillText(fitted(ctx, line, room), EDGE, y); }
+  for (let y = -moon.r + gap / 2; y < moon.r; y += gap) {
+    const wide = Math.sqrt(moon.r ** 2 - y ** 2), steps = 90;
+    const half = (x) => {
+      const [u, v] = [x / moon.r, y / moon.r];
+      const sea = Math.min(1, seas.reduce((sum, each) => sum + Math.exp(-(((u - each.x) ** 2 + (v - each.y) ** 2) / each.r ** 2) * 2.2), 0));
+      const light = Math.min(1, Math.max(0, 0.72 - u * 0.12 - v * 0.14 - (sea - 0.5) * 0.6)) * (0.1 + 0.9 * sunlit(u, v, phase));
+      return gap * (0.05 + 0.36 * (dark ? light : 1 - light));
+    };
+    ctx.beginPath();
+    for (let step = 0; step <= steps; step += 1) { const x = -wide + 2 * wide * step / steps; ctx[step ? "lineTo" : "moveTo"](moon.x + x, moon.y + y - half(x)); }
+    for (let step = steps; step >= 0; step -= 1) { const x = -wide + 2 * wide * step / steps; ctx.lineTo(moon.x + x, moon.y + y + half(x)); }
+    ctx.fill();
+  }
+  ctx.strokeStyle = css(ink);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(moon.x, moon.y, moon.r, 0, TAU); ctx.stroke();
+  // The colours run from the first line to the last, as they run in from a record's rim.
+  const tones = colours?.length ? colours : [ink];
+  const colour = (at) => {
+    const place = at * (tones.length - 1), from = Math.min(tones.length - 1, Math.floor(place)), to = Math.min(tones.length - 1, from + 1);
+    return css(tones[from].map((value, channel) => value + (tones[to][channel] - value) * (place - from)));
+  };
+  printLand(ctx, { land, left: EDGE, right: WIDE - EDGE, top: 420, bottom: 1150, rise: 150, colour, ground: css(ground) });
+}
 
-  // As many columns as the names need, so a short list keeps its lines long.
+// What is on the sheet, in as many columns as the names need, so a short list keeps its lines long.
+function names(ctx, { rows, top, room, ink, sans }) {
   const large = rows.length <= 7 ? 1.32 : 1, type = (size) => `${size * large}px ${sans}`;
-  const top = y + 48 + (large - 1) * 20, step = 20.5 * large, most = Math.min(ROWS, Math.floor((HIGH - EDGE - 20 - top) / step) + 1);
+  const first = top + (large - 1) * 20, step = 20.5 * large, most = Math.min(ROWS, Math.floor((HIGH - EDGE - 20 - first) / step) + 1);
   const columns = rows.length <= most ? (rows.length > 7 ? 2 : 1) : rows.length <= most * 2 ? 2 : COLUMNS;
   const deep = Math.min(most, Math.ceil(rows.length / columns));
   const gutter = 30, wide = (room - gutter * (COLUMNS - 1)) / COLUMNS, span = columns === COLUMNS ? wide : (room - gutter) / 2;
@@ -238,7 +252,7 @@ export function printPoster(canvas, { title, line = "", rows = [], bands, made =
   ctx.font = `400 ${type(13)}`;
   const marks = Math.max(18 * large, ...rows.slice(0, held).map((row) => ctx.measureText(row.mark).width)) + 12;
   rows.slice(0, held).forEach((row, index) => {
-    const x = EDGE + Math.floor(index / deep) * (span + gutter), at = top + index % deep * step;
+    const x = EDGE + Math.floor(index / deep) * (span + gutter), at = first + index % deep * step;
     ctx.font = `400 ${type(13)}`;
     ctx.fillStyle = css(row.colour ?? ink, row.colour ? 1 : 0.5);
     ctx.fillText(row.mark, x, at);
@@ -253,8 +267,38 @@ export function printPoster(canvas, { title, line = "", rows = [], bands, made =
   });
   if (held < rows.length) {
     ctx.font = `400 ${type(14)}`; ctx.fillStyle = css(ink, 0.55);
-    ctx.fillText(`+ ${rows.length - held}`, EDGE + (columns - 1) * (span + gutter) + marks, top + (deep - 1) * step);
+    ctx.fillText(`+ ${rows.length - held}`, EDGE + (columns - 1) * (span + gutter) + marks, first + (deep - 1) * step);
   }
+}
+
+/**
+ * Prints a sheet on `canvas`, `width` pixels wide. `bands` are the record's, from the rim in; `rows` are what is on it,
+ * each { mark, title, by, colour }; `line` stands under the name and `made` in the lower corner. With `land`, a song's own
+ * (song-land.mjs), the sheet shows that in the record's place, in `colours` from its first line to its last.
+ */
+export function printPoster(canvas, { title, line = "", rows = [], bands, land = null, colours = null, made = "", ink, ground, dark, sans, serif }, { width = FULL } = {}) {
+  const scale = width / WIDE;
+  canvas.width = width;
+  canvas.height = Math.round(HIGH * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = css(ground);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (land) landscape(ctx, scale, { land, colours, ink, ground, dark });
+  else record(canvas, ctx, scale, { bands, ink, dark });
+
+  onPage(ctx, scale);
+  ctx.textBaseline = "alphabetic";
+  const room = WIDE - EDGE * 2;
+  const heading = titleLines(ctx, title, room, (size) => `500 ${size}px ${serif}`);
+  let y = (land ? 1258 : 1046) - (heading.lines.length - 1) * 14;
+  ctx.fillStyle = css(ink);
+  for (const words of heading.lines) { ctx.fillText(words, EDGE - heading.size * 0.04, y); y += heading.size * 1.12; }
+  // The line under it stands clear of the tail of a "g", however large the name is set.
+  y += 25 + heading.size * 0.24 - heading.size * 1.12;
+  if (line) { ctx.font = `400 16px ${sans}`; ctx.fillStyle = css(ink, 0.62); ctx.fillText(fitted(ctx, line, room), EDGE, y); }
+
+  if (rows.length) names(ctx, { rows, top: y + 48, room, ink, sans });
   ctx.font = `400 12px ${sans}`;
   ctx.fillStyle = css(ink, 0.5);
   ctx.fillText("Moondog", EDGE, HIGH - 44);
@@ -277,8 +321,8 @@ const COVER_MS = 4000;
 const soon = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, COVER_MS, null))]);
 
 /**
- * The poster over the window: the sheet as it will be saved, its two papers and Save. `playlist` and `history` open it,
- * with a playlist and its entries, or with what the taste record shows (pressing.mjs, print).
+ * The poster over the window: the sheet as it will be saved, its two papers and Save. `playlist`, `history` and
+ * `song` open it, with a playlist and its entries, with what the taste record shows (pressing.mjs, print), or with a land.
  */
 export function createPoster({ root, t, locale, dark, notice, native = globalThis.window?.moondogApp }) {
   const sheet = make("canvas", "poster-sheet");
@@ -307,8 +351,9 @@ export function createPoster({ root, t, locale, dark, notice, native = globalThi
     papers.forEach((button, index) => button.setAttribute("aria-pressed", String(Object.keys(PAPERS)[index] === chosen)));
     printPoster(on, {
       ...shown, ...paper, made: new Intl.DateTimeFormat(locale(), { dateStyle: "long" }).format(new Date()),
-      bands: shown.bands.map((band) => ({ ...band, colour: coloured(band.palette) })),
-      rows: shown.rows.map((row) => ({ ...row, colour: coloured(row.palette) })),
+      colours: shown.palette ? grooveColours(shown.palette, paper.dark) : null,
+      bands: shown.bands?.map((band) => ({ ...band, colour: coloured(band.palette) })),
+      rows: shown.rows?.map((row) => ({ ...row, colour: coloured(row.palette) })),
       sans: style.getPropertyValue("--sans"), serif: SERIF,
     }, { width });
   }
@@ -372,6 +417,8 @@ export function createPoster({ root, t, locale, dark, notice, native = globalThi
         bands: entries.map((entry, index) => ({ ...songBand(entry), palette: palettes[index] })),
         rows: entries.map((entry, index) => ({ mark: String(index + 1), title: entry.title, by: entry.artist_credit ?? "", palette: palettes[index] })) });
     },
+    /** The land a song made while it was heard, in its cover's colours. */
+    song(what) { asked += 1; show(what); },
     history({ title, line, turns, loud }) {
       asked += 1;
       show({ title, line, bands: turns.map((turn) => playsBand(turn.plays, loud)), rows: turns.filter((turn) => turn.title).map(({ mark, title: name, by }) => ({ mark, title: name, by })) });

@@ -78,3 +78,15 @@ test("runtime settings keep an optional effort level and reject unknown ones", a
     { code: "runtime_settings_invalid" },
   );
 });
+
+test("another Moondog never reads settings that are half saved", async (context) => {
+  const { environment } = await settingsFixture(context);
+  await writePiRuntimeSelection({ provider: "openai", model: "first" }, environment);
+  let saving = true;
+  const reading = (async () => {
+    while (saving) assert.equal((await readPiRuntimeSelection(environment)).provider, "openai");
+  })();
+  for (let count = 0; count < 100; count += 1) await writePiRuntimeSelection({ provider: "openai", model: `model-${count}` }, environment);
+  saving = false;
+  await reading;
+});

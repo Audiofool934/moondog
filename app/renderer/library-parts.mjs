@@ -1,7 +1,7 @@
 // What the library's three places share: the sidebar's list (library.mjs), the room's library face (face.mjs)
 // and a playlist open on it (shelf.mjs). Covers, one song row, and what a playlist or folder can be asked to do,
 // so a row and a menu read the same wherever the listener meets them.
-import { icon, make, songBands } from "./ui.mjs";
+import { icon, make, smallRecord, songBands } from "./ui.mjs";
 
 export const MAX_DEPTH = 4;
 
@@ -29,10 +29,10 @@ export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.ma
 /**
  * Draws a cover into its holder, lazily; one that is missing or fails leaves the glyph, or nothing. `now` is for a
  * cover the window has already read and shows this instant: it is not put off. `songs` is how many a large sleeve
- * holds: with no picture it shows their record about the glyph.
+ * holds: with no picture it shows their record about the glyph; `bare` draws what a small sleeve shows instead.
  */
-export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "" } = {}) {
-  const blank = () => { holder.replaceChildren(...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
+export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "", bare = null } = {}) {
+  const blank = () => { holder.replaceChildren(...(bare ? [bare()] : []), ...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
   if (!url) { blank(); return; }
   const image = make("img");
   image.alt = "";
@@ -99,9 +99,11 @@ export function songRow({ t, onPlay, onMenu }) {
     const gone = entry.kind === "made" && !entry.audio_kept;
     item.classList.toggle("gone", gone);
     item.classList.toggle("made", entry.kind === "made");
-    if (gone) item.dataset.tip = t()("receiptOnly"); else delete item.dataset.tip;
+    const away = isAway(entry);
+    item.classList.toggle("away", away);
+    if (gone || away) item.dataset.tip = t()(gone ? "receiptOnly" : "songAway"); else delete item.dataset.tip;
     const cover = entryCover(entry);
-    if (row.cover !== cover) { row.cover = cover; drawCover(thumb, cover); }
+    if (row.cover !== cover) { row.cover = cover; drawCover(thumb, cover, null, { bare: smallRecord }); }
     more.setAttribute("aria-label", t()("entryActions"));
   };
   // The song the player holds: its bars show, and move while it sounds.
@@ -112,6 +114,9 @@ export function songRow({ t, onPlay, onMenu }) {
   };
   return row;
 }
+// A song that is only a file of the listener's, on a drive that is not connected or since deleted. A service can still have it.
+const SERVICE_REFS = ["spotify_uri", "apple_music_id", "netease_id", "qq_music_id"];
+export const isAway = (entry) => Boolean(entry.refs?.local_id && !entry.on_device && !SERVICE_REFS.some((ref) => entry.refs[ref]));
 const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
 /** Whether the player's song is this entry: the same name, and one of its artists when the player names any. */
 export function sameSong(entry, now) {
@@ -196,9 +201,11 @@ const shortTitle = (title) => { const letters = [...title]; return letters.lengt
 /** What a collection is called where its name stands alone. */
 export const collectionName = (playlist, t) => (playlist.saved ? t("saved") : playlist.collection === "made" ? t("madeByMoondog")
   : playlist.collection === "similar" ? t("similarTo", { name: shortTitle(playlist.name) }) : playlist.name);
+/** Asks for a folder of the listener's own music and adds it; answers whether one was chosen. */
 export async function chooseMusicFolder({ native = globalThis.window?.moondogApp, send, title }) {
   const path = await native?.chooseFolder?.({ title });
   if (path) send({ type: "music-folder-add", path });
+  return Boolean(path);
 }
 
 /** A playlist file: the one at path, or one the listener chooses. */
@@ -330,6 +337,17 @@ export function libraryActions({ state, send, t, menu, open = () => {}, onExport
     else return chosen;
     return null;
   });
+  /** What an empty library offers: a folder of the listener's own music, and a playlist from a link or a file. */
+  function starts() {
+    const offer = (label, act) => {
+      const button = make("button", "button", label);
+      button.type = "button";
+      button.addEventListener("click", act);
+      return button;
+    };
+    return native?.chooseFolder ? [offer(`${t()("addMusicFolder")}…`, () => void chooseMusicFolder({ native, send, title: t()("addMusicFolder") })),
+      offer(`${t()("importPlaylistFile")}…`, () => void importPlaylistFile({ native, send, t: t() }))] : [];
+  }
   // A row can append only to the player the listener sees. Music.app exposes no editable queue.
   function queuePlayer(entry, now) {
     if (!now || now.making || now.canQueue === false || state.onAir) return null;
@@ -365,7 +383,7 @@ export function libraryActions({ state, send, t, menu, open = () => {}, onExport
     else send(kind === "folder" ? { type: "library-folder-save", name: value, parentId } : { type: "library-playlist-save", name: value, folderId: parentId });
   }
   const newLabel = (kind) => ({ folder: t()("newFolder"), import: t()("pastePlaylistLink") }[kind] ?? t()("newPlaylist"));
-  return { library, folderOf, depthOf, inside, children, fits, play, playlistMenu, hasPlaylistMenu, folderMenu, newMenu, entryMenu, deletePlaylist, create: make_, newLabel };
+  return { library, folderOf, depthOf, inside, children, fits, play, playlistMenu, hasPlaylistMenu, folderMenu, newMenu, starts, entryMenu, deletePlaylist, create: make_, newLabel };
 }
 
 /** An inline name: Enter or leaving keeps it, Esc or an empty name leaves things as they were. `done` gets the name or null. */
