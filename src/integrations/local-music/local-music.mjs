@@ -221,7 +221,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     songs: row.songs, unreadable: row.unreadable }));
 
   function status() {
-    return { scanning: progress ? { ...progress } : null, waiting: [...opening][0] ?? null, folders: folders() };
+    // Listing a large folder takes a moment, and until then there is nothing to count.
+    return { scanning: progress ? { ...progress } : scanning ? { folder: null, read: 0, total: 0 } : null, waiting: [...opening][0] ?? null, folders: folders() };
   }
 
   /**
@@ -509,8 +510,8 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       for (const folder of existing) if (inside(folder.path, directory)) sql.dropFolder.run(folder.id);
     });
     rewatch();
-    notify();
     scanSoon();
+    notify();
     return { folder: folders().find((folder) => folder.id === id), already: false };
   }
 

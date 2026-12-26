@@ -60,6 +60,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
   const sheet = make("div", "album-sheet");
   const empty = make("div", "album-empty");
   const start = make("div", "empty-actions");
+  const scanWords = make("span");
   const rail = make("div", "album-rail");
   const results = make("div", "face-sections album-results");
   pane.append(sheet, results, empty);
@@ -330,11 +331,22 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     // A redraw leaves the empty library alone while one of its buttons has the focus.
     if (search.value) empty.replaceChildren(t()("searchNothing", { query: search.value }));
     else if (!items.length && !start.contains(document.activeElement)) {
-      start.replaceChildren(...actions.starts());
-      empty.replaceChildren(blankRecord(), t()("faceEmpty"), start);
+      drawEmpty();
     }
     focused = keep ? Math.max(0, items.findIndex((album) => album.id === keep)) : 0;
     layout(at, false);
+  }
+  // A library with nothing in it yet offers what to do; while a music folder is read into it, a record is being cut.
+  function drawEmpty() {
+    const scan = state.musicScan;
+    if (scan && !scanWords.isConnected) empty.replaceChildren(blankRecord({ cutting: true }), scanWords);
+    if (scan) {
+      const number = new Intl.NumberFormat(state.locale).format;
+      scanWords.textContent = scan.total ? t()("musicFolderReading", { read: number(scan.read), total: number(scan.total) }) : t()("loading");
+      return;
+    }
+    start.replaceChildren(...actions.starts());
+    empty.replaceChildren(blankRecord(), t()("faceEmpty"), start);
   }
   function filter() {
     if (search.value && priorSearch === undefined) priorSearch = pane.scrollTop / pitch * columns;
@@ -362,6 +374,10 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
   // The count stays beside Playlists too, where the wall itself is not drawn.
   function count(albums) { if (source !== albums) total.textContent = albums.length.toLocaleString(); }
 
+  /** How far reading the music folders has come changed (state.musicScan). */
+  function scanned() {
+    if (!empty.hidden && !search.value) drawEmpty();
+  }
   function update(albums) {
     const incoming = state.pointed?.records;
     // The scroll event that records the place comes a frame late, so a change while the wall scrolls would take it back.
@@ -412,7 +428,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     }
   }
   return {
-    stage, leading, total, tray, update, count, search, location, results, pane, add,
+    stage, leading, total, tray, update, scanned, count, search, location, results, pane, add,
     showMatches(nodes, waiting) {
       reconcile(results, nodes);
       empty.hidden = Boolean(items.length || nodes.length || waiting);

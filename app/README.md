@@ -32,6 +32,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 ## The window
 
 - The first launch asks once, over the empty room, where you listen and which model Moondog uses.
+  In a window 980 points wide or more, with the sidebar closed, it reads as an open sleeve: the record on the left, clear, and the question on the same sheet beside it. The composer and the bar step aside meanwhile, and the last answer sends the record home over the composer. In a narrower window the question is a sheet over the pale room.
   Each step shows the same rows as Settings, under a question and without Settings' other places.
   First come Spotify, Apple Music, and NetEase Music once it is ready, each by its mark; then the model's accounts, with sign-in in the browser or with an API key.
   Choosing a service saves it and moves on; the model step ends once a model can answer, and the core then ends the first run by itself.
@@ -39,6 +40,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The close button, or Esc, skips the rest; a click beside the sheet does not.
   Spotify's account and NetEase's setup stay in Settings › Playback.
   The terminal shares the first run (`first-run.json` beside `playback.json`), so one finished or skipped there closes it here within a few seconds, and it never comes back on either side.
+  After a music folder, the model's step says under its question that the folder is being read, and the Library opens once nothing is asked any more; until the first album is there, a record is cut in the empty Library with how far reading has come.
+  Until a service is chosen or Spotify is connected, the composer shows a loudspeaker in the service's place, and names none.
   Settings opened while it asks takes the sheet, and the first run returns when Settings closes.
 - Before anything is said, the lunar record stands alone over the composer: the brand's key visual as a living engraving, drawn at the screen's own resolution at any size.
   Its one groove winds in from the rim. It takes the cover's colours, swells and thins with the moon's surface, and bends round the craters as they ride by; the light on the vinyl stays still.

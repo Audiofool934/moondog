@@ -1377,7 +1377,7 @@ export async function runMoondogTui({
       const stop = music.subscribe((status) => {
         const { scanning } = status;
         sayWaiting(status);
-        if (scanning && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
+        if (scanning?.total && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
       });
       try { await music.scan(); } finally { stop(); }
       if (cleanedUp) return;

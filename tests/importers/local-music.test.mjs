@@ -104,6 +104,19 @@ test("the first folder added while Moondog is already watching is read", { timeo
   assert.deepEqual(songs(), ["Midnight Lines"]);
 });
 
+test("a folder counts as being read from the moment it is added, before its files are listed", async (context) => {
+  const { album, local, music } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  const told = [];
+  context.after(local.subscribe((status) => { if (status.folders.length) told.push(status.scanning); }));
+  assert.equal(local.status().scanning, null);
+  await local.addFolder(music);
+  await local.scan();
+  // Nothing in between says that no folder is being read, or the window would call the library empty.
+  assert.deepEqual([told[0], told.at(-1)], [{ folder: null, read: 0, total: 0 }, null]);
+  assert.equal(told.indexOf(null), told.length - 1);
+});
+
 test("an album whose songs name every member goes by the first, in track order, with two songs of one name", async (context) => {
   const { album, library, songs, add } = await room(context);
   const tags = (title, track, isrc) => [`TITLE=${title}`, "ARTIST=Mara Vale", "ARTIST=Ilse Brandt", "ARTIST=Jon Oak", "ALBUM=Harbour", `TRACKNUMBER=${track}`, "DISCNUMBER=1", `ISRC=${isrc}`];

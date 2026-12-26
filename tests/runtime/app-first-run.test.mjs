@@ -9,11 +9,11 @@ function sheet() {
     ask(flow) { this.asked = flow; this.asking = Boolean(flow); this.open = Boolean(flow); },
   };
 }
-function room(run, { modelReady = false } = {}) {
+function room(run, { modelReady = false, onOwnMusic } = {}) {
   const settings = sheet();
   const sent = [];
   const core = { run, modelReady };
-  const firstRun = createFirstRun({ settings, send: (message) => sent.push(message), read: () => core });
+  const firstRun = createFirstRun({ settings, send: (message) => sent.push(message), read: () => core, onOwnMusic });
   return { settings, sent, core, firstRun };
 }
 
@@ -93,4 +93,24 @@ test("Settings opened by hand keeps the sheet, and the first run comes back when
   settings.open = false;
   firstRun.update();
   assert.equal(settings.asked.step, "playback");
+});
+
+test("after a first run with a music folder, the Library opens once, whether the rest was answered or skipped", () => {
+  for (const end of ["answered", "skipped"]) {
+    let opened = 0;
+    const { settings, core, firstRun } = room({ needed: true, service: null, model: false }, { onOwnMusic: () => { opened += 1; } });
+    firstRun.update();
+    settings.asked.answer("playback", { own: true });
+    assert.equal(opened, 0, "The model question comes first");
+    if (end === "skipped") settings.asked.skip();
+    else { core.modelReady = true; firstRun.update(); }
+    firstRun.update();
+    assert.equal(opened, 1, end);
+  }
+  let opened = 0;
+  const { settings, firstRun } = room({ needed: true, service: null, model: false }, { onOwnMusic: () => { opened += 1; } });
+  firstRun.update();
+  settings.asked.answer("playback");
+  settings.asked.skip();
+  assert.equal(opened, 0, "A service chosen leaves the room where it is");
 });
