@@ -176,6 +176,32 @@ test("the window appends the selected Library row and reads the changed queue im
   assert.deepEqual([player.now.title, player.now.playing, player.now.progressMs, ...player.next.map((track) => track.title)], ["Current", false, 32000, "Selected"]);
 });
 
+test("Up next shows what another player takes over, and not what Spotify would go on to by itself", async (t) => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const messages = [];
+  const item = { uri: "spotify:track:current", name: "Current", artists: ["Band"] };
+  const calls = [];
+  const service = { currentPlayer: async () => ({ state: "available", item, device: { id: "desk" }, is_playing: true, progress_ms: 0 }),
+    queue: async () => ({ queue: [{ uri: "spotify:track:last", name: "Last here", artists: ["Band"] }, { uri: "spotify:track:auto", name: "Suggested", artists: ["Other"] }] }),
+    async next() { calls.push("service"); } };
+  const app = { ...application(store), spotifyReady: () => true, spotifyConnection: { service },
+    songsAfter: () => ({ local: false, left: 1, songs: [{ title: "From a file", artists: ["Mara Vale"] }] }),
+    onSongsAfter: () => () => {}, async skipToNextRun() { calls.push("relay"); return true; } };
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; store.close(); });
+  await settle();
+  const player = messages.findLast((message) => message.type === "player");
+  assert.deepEqual([player.next.map((track) => track.title), player.after.map((track) => track.title)], [["Last here"], ["From a file"]]);
+  listener({ data: { type: "control", action: "next" } });
+  await settle();
+  assert.deepEqual(calls, ["relay"]);
+});
+
 test("the window adds a folder of music, hears it read, and deleting the collection forgets the folder", { timeout: 15_000 }, async t => {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-window-folder-"));
   const music = path.join(root, "Music");

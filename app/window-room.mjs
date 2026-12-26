@@ -536,6 +536,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     last = { playing, at: now, progressMs: player?.progress_ms ?? null, durationMs: item?.duration_ms ?? null };
   }
+  // A playlist that goes between Moondog's player and a service: what the other one plays afterwards belongs to Up
+  // next too. A service at the end of its part lists songs of its own choosing, which will not play.
+  function withSongsAfter(read) {
+    const after = base.songsAfter?.();
+    if (!after) return read;
+    const own = !after.local && read.now?.service !== "apple_music";
+    return { ...read, ...(own ? { next: (read.next ?? []).slice(0, after.left) } : {}), after: after.songs.slice(0, 8) };
+  }
   // One read at a time; a request while one runs reads again right after it.
   let again = false;
   // A refresh after something that can change up next (a tool, a control) reads the queue too.
@@ -543,7 +551,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (closed) return;
     if (queue) queueStale = true;
     if (polling) { again = true; return polling; }
-    polling = readPlayer({ chosen: chosen || queue }).then(send, (error) => send({ type: "player", spotify: "error", message: errorText(error), now: null, next: [] }))
+    polling = readPlayer({ chosen: chosen || queue }).then((read) => send(withSongsAfter(read)), (error) => send({ type: "player", spotify: "error", message: errorText(error), now: null, next: [] }))
       .finally(() => {
         polling = null;
         // Each read sets the next one, so a skip, a pause or a new song moves the time of that read.
@@ -593,6 +601,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       else if (action === "remove") service.remove({ ahead });
       else if (action === "jump" && netease) await service.jump({ ahead });
       else if (action === "jump") for (let skip = 0; skip < ahead; skip += 1) await service.next({});
+      else if (action === "next" && !musicApp && await base.skipToNextRun?.()) return;
       else if (action === "resume" && !musicApp && !netease) await service.resume({}, { onPlaybackStarted: base.spotifyPlaybackStarted });
       else await service[action]({});
     };
@@ -1366,6 +1375,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     clearTimeout(libraryTimer);
     libraryTimer = setTimeout(() => { void sendLibrary().catch(() => {}); }, 40);
   };
+  const unsubscribeSongsAfter = base.onSongsAfter?.(() => { if (!closed) void refreshPlayer({ queue: true }); }) ?? null;
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
@@ -1873,6 +1883,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unsubscribeStream?.();
       unsubscribeLibrary?.();
       unsubscribeFolders?.();
+      unsubscribeSongsAfter?.();
       clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);

@@ -75,9 +75,21 @@ export function nameFitsLanguage(name, locale) {
   if (locale === "ja" && (guess === "zh" || guess === "zh-Hant") && !/\p{Script=Hangul}/u.test(text)) return true;
   return guess === locale;
 }
+import { createSongRelay, relayRuns } from "./song-relay.mjs";
 import { createPlaybackSelection, DEFAULT_PLAYBACK_SERVICE, normalizePlaybackService } from "./playback-preferences.mjs";
 
 const minimumNodeVersion = [22, 19, 0];
+
+// Every conversation shares Moondog's player, so the relay that hands songs to and from it is kept with it.
+const songRelays = new WeakMap();
+const relayBoardOf = (player) => {
+  if (!player) return { relay: null, listeners: new Set() };
+  if (!songRelays.has(player)) songRelays.set(player, { relay: null, listeners: new Set() });
+  return songRelays.get(player);
+};
+const RELAY_SONGS = 100;
+// The most songs one start takes: Moondog's player, Spotify and NetEase.
+const RUN_SONGS = { local: 50, spotify: 100, netease: 20 };
 
 // Confirming players return original queue occurrences, including when two rows name the same recording.
 // Older host adapters return the accepted list, or finish without a value after accepting it.
@@ -1324,8 +1336,9 @@ export class MoondogApplication {
    * Plays a playlist from the library, from its first entry or from one entry. It plays on the listener's
    * chosen service unless the listener asks to play this mix with Apple Music. Moondog can hold Apple
    * songs, the listener's own files and made tracks in one queue. Choosing a row whose audio is on this computer
-   * starts that audio on any service. On Spotify or NetEase, a playlist that also needs the service plays there
-   * whole: the service is asked for its recording of a song the listener has as a file.
+   * starts that audio on any service. With Spotify or NetEase on this computer, a playlist that holds the
+   * listener's files and the service's songs goes between Moondog's player and the service, in its order. When
+   * Spotify plays on another device it plays there whole: it is asked for its recording of a song kept as a file.
    * songIds plays those entries of the library instead of a playlist, in the order given.
    * The listener's own playlist is their pick, so nothing of it goes in the suggestions ledger.
    * A song whose lookup failed is counted as unreached, apart from one the service does not have. A song the
@@ -1368,7 +1381,11 @@ export class MoondogApplication {
     const onDevice = (entry) => (entry.kind === "made" ? entry.audio_kept : entry.on_device === true);
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
     if (selectedMade && !entries[0].audio_kept) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
-    if (entryId && onDevice(entries[0]) && service !== "apple_music") {
+    // The listener's files and a service's songs play in one order, each where it is, when both are heard here.
+    const relayed = service !== "apple_music" && entries.some((entry) => entry.on_device) &&
+      entries.some((entry) => entry.kind === "song" && !entry.on_device) && await this.#canRelay(service, { signal });
+    this.#endRelay();
+    if (!relayed && entryId && onDevice(entries[0]) && service !== "apple_music") {
       // A double-click on a song that is on this computer starts here. The local player can continue through
       // the ones after it without sending a different recording to the selected service.
       const nextSong = entries.findIndex((entry) => !onDevice(entry));
@@ -1385,6 +1402,7 @@ export class MoondogApplication {
     // What is on this computer plays on any service, so only a service's songs stop when the listener chooses another.
     if (fromService && selection) signal = request ? AbortSignal.any([request, selection.signal]) : selection.signal;
     signal?.throwIfAborted();
+    if (relayed && fromService) return this.#playRelay(entries, { service, onDevice, named, chosen, missingMade, avoided: avoided.length, signal });
     // Only audio on this computer, or Apple Music chosen: Moondog's own player, with all of it in one queue.
     if (!fromService || service === "apple_music") {
       if (typeof this.musicPreviewPlayer?.playList !== "function") throw Object.assign(new Error("Moondog's local player is unavailable."), { code: "library_no_player" });
@@ -1482,6 +1500,161 @@ export class MoondogApplication {
         left_out_made: leftOut, ...extra };
     }
     throw Object.assign(new Error("No player here can play this playlist."), { code: "library_no_player" });
+  }
+
+  // Songs can be handed between two players only when both are heard on this computer.
+  async #canRelay(service, { signal } = {}) {
+    const player = this.musicPreviewPlayer;
+    if (typeof player?.playList !== "function" || typeof player.subscribe !== "function") return false;
+    if (service === "netease") return this.neteaseReady();
+    if (service !== "spotify" || !this.spotifyPlaybackReady()) return false;
+    try {
+      const { device } = await this.requireSpotifyService().currentPlayer({ signal });
+      return !device || this.spotifyOnThisMac(device);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return false;
+    }
+  }
+
+  #endRelay() {
+    relayBoardOf(this.musicPreviewPlayer).relay?.cancel();
+  }
+
+  /** What plays after the run of songs now playing, when a playlist goes between two players; null otherwise. */
+  songsAfter() {
+    const ahead = relayBoardOf(this.musicPreviewPlayer).relay?.ahead();
+    return ahead ? { local: ahead.local, left: ahead.left, songs: ahead.songs.map(({ entry }) => ({ title: entry.title,
+      artists: entry.artist_credit ? [entry.artist_credit] : [], album: entry.album ?? null, image: entry.refs?.artwork_url ?? null, ...(entry.kind === "made" ? { generated: true } : {}) })) } : null;
+  }
+
+  /** Calls the listener each time songsAfter() changes. */
+  onSongsAfter(listener) {
+    const { listeners } = relayBoardOf(this.musicPreviewPlayer);
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  /** A skip past the last song a service has for now goes on to the next player's. False leaves the skip to the service. */
+  async skipToNextRun() {
+    return await relayBoardOf(this.musicPreviewPlayer).relay?.skip() === true;
+  }
+
+  // Plays entries in their order, each run of neighbours on the player that has them (song-relay.mjs).
+  async #playRelay(entries, { service, onDevice, named, chosen, missingMade, avoided, signal }) {
+    const list = entries.slice(0, RELAY_SONGS);
+    const extra = entries.length > list.length ? { remaining_count: entries.length - list.length } : {};
+    const rows = list.map((entry) => ({ entry, local: onDevice(entry) }));
+    let avoidedFound = [];
+    let unreached = [];
+    if (service === "spotify") {
+      const asked = rows.filter((row) => !row.local);
+      const found = await this.#spotifyUrisOf(asked.map((row) => row.entry), { signal, sameRecording: true });
+      asked.forEach((row, index) => { row.uri = found.uris[index]; });
+      ({ avoidedFound, unreached } = found);
+    }
+    const songs = rows.filter((row) => row.local || service !== "spotify" || row.uri);
+    let notFound = missingMade + rows.length - songs.length - avoidedFound.length - unreached.length;
+    if (avoided + avoidedFound.length) extra.skipped_avoided_count = avoided + avoidedFound.length;
+    if (unreached.length) extra.unreached = unreached.length;
+    const missing = missingPlay(chosen, { list, found: rows.map((row) => row.local || service !== "spotify" || row.uri), avoidedFound, unreached });
+    if (missing) return { ...missing, playlist: named, not_found: notFound, ...extra };
+    const runs = relayRuns(songs, (row) => row.local).flatMap((run) => {
+      const most = RUN_SONGS[run.local ? "local" : service];
+      return Array.from({ length: Math.ceil(run.songs.length / most) }, (_, part) => ({ ...run, songs: run.songs.slice(part * most, (part + 1) * most) }));
+    });
+    await this.#endStream("replaced");
+    // The first run that plays anything starts the list. The listener's chosen song plays or nothing does.
+    let first = 0;
+    for (; first < runs.length; first += 1) {
+      const asked = runs[first].songs.length;
+      const started = await this.#playRun(runs[first], service, { signal, chosen: first === 0 && Boolean(chosen) });
+      notFound += asked - (started ? runs[first].songs.length : 0);
+      if (started) break;
+      if (chosen) return { state: "not_found", chosen: true, playlist: named, not_found: notFound, ...extra };
+    }
+    if (first === runs.length) return { state: "not_found", playlist: named, not_found: notFound, ...extra };
+    signal?.throwIfAborted();
+    const playing = runs.slice(first);
+    if (playing.length > 1) this.#relay(playing, service);
+    const count = (local) => playing.filter((run) => run.local === local).reduce((sum, run) => sum + run.songs.length, 0);
+    return { state: "playing", player: playing[0].local ? "moondog" : service, playlist: named, playing: count(true) + count(false),
+      own_files: count(true), from_service: count(false), whole_songs: true, not_found: notFound, ...extra };
+  }
+
+  #relay(runs, service) {
+    const player = this.musicPreviewPlayer;
+    const board = relayBoardOf(player);
+    const relay = createSongRelay({ runs,
+      play: (run, { signal }) => (this.closed ? false : this.#playRun(run, service, { signal })),
+      read: (run, options) => this.#readRun(run, service, options),
+      onChange: () => { for (const listener of board.listeners) listener(); } });
+    board.relay = relay;
+    relay.service = service;
+    const stops = [player.subscribe((event) => { if (event.type === "stopped") relay.localStopped(event.reason); }),
+      this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); })];
+    relay.signal.addEventListener("abort", () => {
+      for (const stop of stops) stop?.();
+      if (board.relay === relay) board.relay = null;
+    }, { once: true });
+    // A first run of a moment can be over before anyone listened for its end.
+    if (runs[0].local && player.nowPlaying?.() === null) relay.localStopped("ended");
+    for (const listener of board.listeners) listener();
+  }
+
+  // Starts one run where its songs are, and keeps in it the songs that play. Avoid is asked again, as it may be new.
+  async #playRun(run, service, { signal, chosen = false }) {
+    run.songs = run.songs.filter(({ entry }) => entry.kind === "made" || this.avoidAllows({ title: entry.title, artist_credit: entry.artist_credit }));
+    if (!run.songs.length) return false;
+    if (run.local) {
+      const tracks = await Promise.all(run.songs.map(async ({ entry }) => {
+        if (entry.kind !== "made") return this.#localTrack(entry);
+        const file = await this.localGenerator?.trackFile?.(entry.made_id);
+        return file ? { generated: true, id: entry.made_id, title: entry.title, file } : null;
+      }));
+      if (chosen && !tracks[0]) return false;
+      run.songs = run.songs.filter((_, index) => tracks[index]);
+      const here = tracks.filter(Boolean);
+      if (!here.length) return false;
+      await this.quietOtherPlayers("apple_music", { signal });
+      signal?.throwIfAborted();
+      const { result } = localPlaybackReceipt(await this.musicPreviewPlayer.playList(here, { confirmStart: true, signal }), here);
+      return !["none", "failed"].includes(result);
+    }
+    if (service === "spotify") {
+      const receipt = await this.requireSpotifyService().resume({ uris: run.songs.map((song) => song.uri) }, { signal,
+        onPlaybackStarted: this.spotifyPlaybackStarted, preferredDeviceId: this.spotifyPreferredPlaybackDevice });
+      return receipt?.state === "accepted";
+    }
+    const receipt = await this.requireNetease().play({ items: run.songs.map(({ entry }) => ({ title: entry.title, artist: entry.artist_credit,
+      ...(entry.refs?.netease_id ? { recordingId: entry.refs.netease_id } : {}) })), mode: "play", library: true, chosen, signal, intent: "播放听者自己的歌单",
+    beforePlay: async () => { await this.quietOtherPlayers("netease", { signal }); signal?.throwIfAborted(); },
+    allow: (song) => !signal?.aborted && this.avoidAllows(Array.isArray(song.artists) ? { title: song.title, artist_credit: song.artists.join(", "), artists: song.artists } : song) });
+    if (receipt?.mode !== "playing") return false;
+    // NetEase answers with the recordings it queued, which are the ones to follow.
+    run.songs = (receipt.songs ?? []).map((song) => ({ entry: { title: song.title, artist_credit: (song.artists ?? []).join(", "), album: song.album ?? null, refs: {} } }));
+    return run.songs.length > 0;
+  }
+
+  // What the service plays now, and where in the run that is.
+  async #readRun(run, service, { signal, index = 0 }) {
+    const place = (is) => {
+      const after = run.songs.findIndex((song, at) => at >= index && is(song));
+      return after >= 0 ? after : run.songs.findIndex(is);
+    };
+    if (service === "spotify") {
+      const player = await this.requireSpotifyService().currentPlayer({ signal });
+      const item = player?.state === "available" ? player.item : null;
+      if (!item) return { state: "stopped", at: -1 };
+      // Spotify can play another copy of a recording than the one asked for, under the same names.
+      const exact = place((song) => song.uri === item.uri);
+      return { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
+        at: exact >= 0 ? exact : place(({ entry }) => storedRecordingAgrees(entry, item.name, item.artists ?? [])) };
+    }
+    const now = await this.neteaseNowPlaying();
+    if (!now.song) return { state: "stopped", at: -1 };
+    return { state: now.state, position_ms: now.position_ms, duration_ms: now.song.duration_ms ?? undefined,
+      at: place(({ entry }) => entry.title === now.song.title && (!entry.artist_credit || entry.artist_credit === now.song.artists.join(", "))) };
   }
 
   // A library song from the listener's own files, as Moondog's player takes it, or null when its file is not here.
@@ -2069,6 +2242,7 @@ export class MoondogApplication {
       }
       if (service === "netease" && this.neteaseReady()) {
         const player = this.neteasePlayer;
+        if (command === "skip" && await this.skipToNextRun()) return result("skipped");
         return result(await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player));
       }
       if (service !== "spotify" || !this.spotifyPlaybackReady()) return result("unavailable");
@@ -2082,6 +2256,7 @@ export class MoondogApplication {
           !device?.id || device.is_active !== true || device.is_restricted !== false ||
           player.disallowed_actions?.includes(restriction)) return result("unavailable");
       const target = { deviceId: device.id };
+      if (command === "skip" && await this.skipToNextRun()) return result("skipped");
       const receipt = command === "skip" ? await spotify.next(target, { signal }) : await spotify.pause(target, { signal });
       if (receipt?.ok !== true || receipt.state !== "accepted") return result("unavailable");
       if (receipt.already) return result("idle");
@@ -2174,6 +2349,10 @@ export class MoondogApplication {
   // starting is "apple_music" (Moondog's own player), "music_app", "spotify" or "netease".
   async quietOtherPlayers(starting, { signal } = {}) {
     signal?.throwIfAborted();
+    // Other music ends a playlist that goes between players. Resuming the service it is on does not: the relay
+    // reads what plays there, and lets go by itself when that is something else.
+    const { relay } = relayBoardOf(this.musicPreviewPlayer);
+    if (relay && relay.signal !== signal && (relay.ahead()?.local !== false || relay.service !== starting)) relay.cancel();
     await Promise.allSettled([
       (async () => {
         if (starting !== "music_app" && (await this.musicApp?.nowPlaying?.())?.state === "playing" && !signal?.aborted) await this.musicApp.pause();
@@ -5830,6 +6009,7 @@ export class MoondogApplication {
   }
 
   close() {
+    if (this.ownsServices) this.#endRelay();
     this.closed = true;
     stopPendingMusicPreviews(this.musicPreviewPlayer, this.ownsServices ? null : this);
     for (const naming of this.#naming) naming.abort();

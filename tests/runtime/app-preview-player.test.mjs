@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { createPreviews } from "../../app/renderer/previews.mjs";
 import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
 
 const tracks = [{
@@ -118,6 +119,27 @@ test("the window plays the listener's own files by id, never by path, and does n
   assert.equal(player.holdsCatalogSongs(), false);
   assert.deepEqual(player.recordingForKeep(sent[0].tracks[0].keepRef).refs, { local_id: file.id, artwork_url: file.artwork_url });
   assert.equal(player.nowPlaying().song.id, file.id);
+});
+
+test("the window says whether its queue ran out or was stopped", (t) => {
+  const original = { Audio: globalThis.Audio, window: globalThis.window };
+  let audio;
+  globalThis.Audio = class extends EventTarget { paused = true; constructor() { super(); audio = this; } async play() { this.paused = false; } pause() { this.paused = true; } load() {} removeAttribute() {} };
+  globalThis.window = {};
+  t.after(() => Object.assign(globalThis, original));
+  const sent = [];
+  const view = createPreviews({ onChange() {}, send: (message) => sent.push(message) });
+  const start = (id) => view.receive({ type: "preview", id, tracks: [{ title: "One", artist_credit: "Mara Vale", local: true, media_url: "moondog-media://local/12345678-1234-4234-8234-123456789abc" }] });
+  const reason = () => sent.findLast((message) => message.event?.type === "stopped")?.event.reason;
+  start(1);
+  audio.dispatchEvent(new Event("ended"));
+  assert.equal(reason(), "ended");
+  start(2);
+  view.next();
+  assert.deepEqual([sent.at(-1).id, reason()], [2, "ended"], "a skip past the last song is its end too");
+  start(3);
+  view.stop();
+  assert.deepEqual([sent.at(-1).id, reason()], [3, undefined]);
 });
 
 test("Library enqueues catalog and made tracks after existing songs without playing or resuming the current song", (t) => {

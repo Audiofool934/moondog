@@ -179,13 +179,15 @@ const listeningEvaluationFiles = [
   "tests/runtime/listening-relationship.test.mjs",
   "tests/runtime/listening-session.test.mjs",
 ];
-// The listener's own music files: the folder reader, its index, their playback and their tests.
+// The listener's own music files: the folder reader, its index, their playback beside a service's songs, and their tests.
 const localMusicFiles = [
+  "src/core/song-relay.mjs",
   "src/integrations/local-music/index-store.mjs",
   "src/integrations/local-music/local-music.mjs",
   "src/integrations/local-music/media-request.mjs",
   "src/integrations/local-music/playable-file.mjs",
   "src/integrations/local-music/read-tags.mjs",
+  "tests/core/song-relay.test.mjs",
   "tests/importers/local-music.test.mjs",
 ];
 export const maximumReleaseEntries = 622 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
