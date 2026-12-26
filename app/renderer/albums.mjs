@@ -1,7 +1,7 @@
 // One album browser for the collection, search results and the host's picks.
 import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
 import { albumSleeves, matchLibraryNames } from "../../src/core/library-names.mjs";
-import { coverUrl, drawCover, menuKey, reconcile } from "./library-parts.mjs";
+import { albumTitle, coverUrl, drawCover, menuKey, reconcile } from "./library-parts.mjs";
 import { blankRecord, icon, make, name, setIcon } from "./ui.mjs";
 import { primaryModifier } from "./platform.mjs";
 
@@ -92,7 +92,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     const nodes = chosen.map((id) => {
       const album = index.get(id);
       const remove = button("album-ref", "", () => select(id));
-      drawCover(remove, coverUrl(album.cover), "record", { now: true });
+      drawCover(remove, coverUrl(album.cover), "record", { now: true, album: albumTitle(album), small: true });
       name(remove, t()("remove") + " · " + label(album));
       return remove;
     });
@@ -151,7 +151,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     const item = make("div", "album-item");
     item.dataset.album = album.id;
     const art = make("span", "album-art");
-    drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id });
+    drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id, album: albumTitle(album) });
     const words = make("span", "album-caption");
     words.append(make("strong", "", album.name), make("span", "", album.artist));
     const enter = button("album-open", "", (event) => {

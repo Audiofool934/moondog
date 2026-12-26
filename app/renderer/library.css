@@ -145,6 +145,10 @@
 .tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; animation: cover-in 420ms var(--out) both; }
 .tile-art.blank-art { color: var(--text-4); }
 .tile-art.blank-art .icon { width: 30%; height: 30%; }
+/* An album with no picture has a print of its own (sleeves.mjs), in the ink on paper or in the paper on ink. */
+.printed-sleeve { display: block; width: 100%; height: 100%; border-radius: inherit; }
+.printed-sleeve rect, .printed-sleeve.night path { fill: var(--sleeve-paper); }
+.printed-sleeve path, .printed-sleeve.night rect { fill: var(--sleeve-ink); }
 /* A sleeve with no picture shows its songs as bands of grooves, with the glyph on the label. */
 .song-bands { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: rgb(var(--ink-rgb) / 0.5); stroke-width: 0.9; }
 .song-bands :is(.edge, .bare) { stroke: rgb(var(--ink-rgb) / 0.22); }

@@ -1,5 +1,6 @@
 // Up next in the player: the songs queued, then the host's picks, then the record On Air is cutting.
-import { icon, make, name, thumb } from "./ui.mjs";
+import { thumb } from "./sleeves.mjs";
+import { icon, make, name } from "./ui.mjs";
 
 /**
  * `room` is what the player lends: `now()`, the song and its queue; `can(now, action)`, whether the service allows it;
@@ -14,7 +15,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     const item = make("li");
     item.dataset.at = String(at);
     item.tabIndex = at === 0 ? 0 : -1;
-    item.append(thumb(track.image, true));
+    item.append(thumb(track.image, true, track.album));
     const words = make("div");
     words.append(make("strong", "", track.title), make("span", "", track.generated ? t()("madeByMoondog") : track.artists.join(", ")));
     const play = make("button", "queue-action");

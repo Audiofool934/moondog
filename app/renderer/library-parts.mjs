@@ -1,6 +1,7 @@
 // What the library's three places share: the sidebar's list (library.mjs), the room's library face (face.mjs)
 // and a playlist open on it (shelf.mjs). Covers, one song row, and what a playlist or folder can be asked to do,
 // so a row and a menu read the same wherever the listener meets them.
+import { printedSleeve } from "./sleeves.mjs";
 import { icon, make, smallRecord, songBands } from "./ui.mjs";
 
 export const MAX_DEPTH = 4;
@@ -24,15 +25,22 @@ export function coverUrl(cover) {
   if (cover?.made_id) return madeCover(cover.made_id);
   return cover?.artwork_url ?? null;
 }
+/** The title a sleeve is printed for, when a collection is an album; an artist, a playlist and the made tracks have none. */
+export const albumTitle = (collection) => (String(collection?.id).startsWith("album:") ? collection.name ?? "" : "");
 export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) : entry.refs?.artwork_url ?? null);
 
 /**
  * Draws a cover into its holder, lazily; one that is missing or fails leaves the glyph, or nothing. `now` is for a
  * cover the window has already read and shows this instant: it is not put off. `songs` is how many a large sleeve
- * holds: with no picture it shows their record about the glyph; `bare` draws what a small sleeve shows instead.
+ * holds: with no picture it shows their record about the glyph. An album says its title in `album` and shows a print of
+ * its own instead; `small` is for a sleeve the size of a song's row, which without either shows a small record.
  */
-export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "", bare = null } = {}) {
-  const blank = () => { holder.replaceChildren(...(bare ? [bare()] : []), ...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
+export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "", album = "", small = false } = {}) {
+  const blank = () => {
+    if (album || small) { holder.classList.remove("blank-art"); holder.replaceChildren(album ? printedSleeve(album, { small }) : smallRecord()); return; }
+    holder.replaceChildren(...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : []));
+    holder.classList.toggle("blank-art", Boolean(glyph));
+  };
   if (!url) { blank(); return; }
   const image = make("img");
   image.alt = "";
@@ -102,8 +110,8 @@ export function songRow({ t, onPlay, onMenu }) {
     const away = isAway(entry);
     item.classList.toggle("away", away);
     if (gone || away) item.dataset.tip = t()(gone ? "receiptOnly" : "songAway"); else delete item.dataset.tip;
-    const cover = entryCover(entry);
-    if (row.cover !== cover) { row.cover = cover; drawCover(thumb, cover, null, { bare: smallRecord }); }
+    const cover = entryCover(entry), shown = cover ?? `album:${entry.album ?? ""}`;
+    if (row.cover !== shown) { row.cover = shown; drawCover(thumb, cover, null, { album: entry.album ?? "", small: true }); }
     more.setAttribute("aria-label", t()("entryActions"));
   };
   // The song the player holds: its bars show, and move while it sounds.

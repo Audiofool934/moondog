@@ -30,9 +30,10 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, smallRecord, thumb, tooltips, travel } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
+import { printedSleeve, thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
 import { createLightbox, readImage } from "./pictures.mjs";
 import { createUpNext } from "./up-next.mjs";
@@ -2111,8 +2112,13 @@ function tick() {
 }
 document.addEventListener("visibilitychange", tick);
 // Under the cover lies the song's record, for a song with no picture or one whose picture can't load.
-drawCover($("art-record"), null, "record", { songs: 1 });
-$("mini-record").append(smallRecord());
+let bareAlbum = null;
+function showBareSleeve(album) {
+  if (album === bareAlbum) return;
+  bareAlbum = album;
+  drawCover($("art-record"), null, "record", { songs: 1, album });
+  drawCover($("mini-record"), null, null, { album, small: true });
+}
 // Up next, with the songs queued and the host's picks after them (up-next.mjs).
 const upNext = createUpNext({ list: $("queue"), panel: $("next-panel"), state, send, t: tr, menu: (items, event) => menu(items, event), previews, room: {
   now: nowPlaying,
@@ -2165,6 +2171,7 @@ function renderInspector() {
   shelf.syncPlaying(now);
   face.syncPlaying(now);
   const art = $("art");
+  showBareSleeve(now?.album ?? "");
   showCover(art, now?.image ?? null, "cover");
   set($("blank"), "hidden", Boolean(now));
   art.classList.toggle("unplayed", !now);
