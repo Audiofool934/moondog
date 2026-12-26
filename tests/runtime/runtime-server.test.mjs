@@ -260,13 +260,16 @@ test("on a Mac with the app, launchd runs the app's own server once, without key
 });
 
 test("a server that cannot start is given up soon, and the client can do without it", posix, async (t) => {
-  const { environment } = await directories(t);
+  const { environment, paths } = await directories(t);
   let started = 0;
   const client = createRuntimeClient({ environment, version: "0.4.0", start: async () => { started += 1; return { exited: Promise.resolve(1) }; } });
   t.after(() => client.close());
   const since = Date.now();
   await assert.rejects(client.openRoom({}, { onMessage() {} }), (error) => error.code === "server_unavailable" && runsWithoutServer(error));
   assert.deepEqual([started, Date.now() - since < 5_000], [3, true]);
+  // Something else at the socket's place.
+  await mkdir(path.join(paths.socket, "taken"), { recursive: true });
+  await assert.rejects(client.openRoom({}, { onMessage() {} }), { code: "server_unavailable" });
 });
 
 test("a client replaces an older server and leaves a newer one alone", posix, async (t) => {

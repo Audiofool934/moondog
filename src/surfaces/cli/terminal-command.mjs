@@ -23,7 +23,7 @@ export async function openTerminalRoom() {
     const words = String(error.message).replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ");
     // Such as beside an older app, which keeps its own memory open. This terminal joins it as before the server.
     if (runsWithoutServer(error)) {
-      if (error.code !== "memory_in_use") process.stderr.write(`moondog: ${words} This terminal runs without it.\n`);
+      process.stderr.write(error.code === "memory_in_use" ? "Another Moondog is open without the server. Opening beside it.\n" : `moondog: ${words} This terminal runs without it.\n`);
       return [];
     }
     process.stderr.write(`moondog: ${words}\n`);

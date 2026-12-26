@@ -282,7 +282,9 @@ test("an open Moondog of another version and the server refuse each other, and a
   const databasePath = path.join(found.paths.state, "memory.sqlite");
   const older = await openLocalMemoryStore({ databasePath });
   const status = { options: { command: "status", rest: [] }, environment: {} };
-  await assert.rejects(found.client({ startTimeout: 4_000 }).command(status, { start: true }), { code: "memory_in_use" });
+  const since = Date.now();
+  await assert.rejects(found.client().command(status, { start: true }), { code: "memory_in_use" });
+  assert.ok(Date.now() - since < 9_000, "a Moondog without a server is not waited for");
   // A question is then answered without a server.
   const asking = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", launcher, "ask", "Which records?"], { env: found.environment, stdio: ["ignore", "pipe", "inherit"] });
   let answer = "";
@@ -298,6 +300,6 @@ test("an open Moondog of another version and the server refuse each other, and a
   const second = spawn(process.execPath, [launcher, "serve"], { env: found.environment, stdio: ["ignore", "ignore", "pipe"] });
   let words = "";
   second.stderr.on("data", (chunk) => { words += chunk; });
-  assert.deepEqual(await once(second, "exit"), [75, null]);
+  assert.deepEqual(await once(second, "exit"), [76, null], "another server has the memory");
   assert.match(words, /Another Moondog is using this state directory/u);
 });

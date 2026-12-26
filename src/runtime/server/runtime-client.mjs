@@ -3,17 +3,20 @@
 import { lstat } from "node:fs/promises";
 import { createConnection } from "node:net";
 
-import { coded, MEMORY_IN_USE_EXIT, readMessages, secureDirectory, SERVER_PROTOCOL, serverPaths, writeMessage } from "./protocol.mjs";
+import { coded, MEMORY_IN_USE_EXIT, readMessages, secureDirectory, SERVER_OWNS_EXIT, SERVER_PROTOCOL, serverPaths, writeMessage } from "./protocol.mjs";
 import { startServer } from "./start-server.mjs";
 
 // How long the clients of a replaced server leave starting the next one to the client that replaced it.
 const HANDOVER_MS = 5_000;
-const REFUSED_MS = 5_000;
+// How long to look for a server that has the memory after all, when several start at once and refuse each other.
+const REFUSED_MS = 1_500;
 // One that ends with an error this often is not going to start.
 const START_ATTEMPTS = 3;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // Nothing answers at the socket: no server, or one that has just ended.
-const ABSENT = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "connection_lost", "server_stopping", "server_replaced"]);
+const ABSENT = new Set(["ENOENT", "ECONNRESET", "EPIPE", "connection_lost", "server_stopping", "server_replaced"]);
+// Failing to connect has a different code on each system when something else is at the socket's place.
+const absent = (error) => error.syscall === "connect" || ABSENT.has(error.code);
 
 /** One connection. request() rejects with the server's code, or connection_lost. */
 export async function connectToServer(paths, { onRoom = () => {}, onLost = () => {} } = {}) {
@@ -107,7 +110,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
       if (closed) throw coded("client_closed", "This client has closed.");
       try { return await greet(handlers); }
       catch (error) {
-        if (!ABSENT.has(error.code)) throw error;
+        if (!absent(error)) throw error;
         // Waiting for an older server to finish its replies is not part of starting one.
         if (error.code === "server_replaced") deadline = Date.now() + startTimeout;
       }
@@ -123,9 +126,9 @@ export function createRuntimeClient({ environment = process.env, client = "termi
           // One that lost the race to another client's server ends at once. Look for that server, then try again.
           void exited.then((code) => {
             mine.ended = true;
-            if (code && code !== MEMORY_IN_USE_EXIT && ++failures === START_ATTEMPTS) deadline = 0;
+            if (code && ![MEMORY_IN_USE_EXIT, SERVER_OWNS_EXIT].includes(code) && ++failures === START_ATTEMPTS) deadline = 0;
+            if (code === SERVER_OWNS_EXIT && refused) { refused = false; deadline = Date.now() + startTimeout; }
             if (code !== MEMORY_IN_USE_EXIT || refused) return;
-            // The winner of that race answers soon. An older Moondog, which has no server, never does.
             refused = true;
             deadline = Math.min(deadline, Date.now() + REFUSED_MS);
           });
@@ -174,7 +177,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
     async command(params, { start: mayStart = false } = {}) {
       let link;
       try { link = mayStart ? await connect() : await greet({}); }
-      catch (error) { if (!mayStart && ABSENT.has(error.code)) return null; throw error; }
+      catch (error) { if (!mayStart && absent(error)) return null; throw error; }
       try { return await link.request("command.run", params); } finally { release(link); }
     },
     close() { closed = true; for (const link of [...links]) release(link); },
@@ -185,7 +188,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
 export async function askServer(paths, method, params = {}) {
   let link;
   try { link = await connectToServer(paths); }
-  catch (error) { if (ABSENT.has(error.code)) return null; throw error; }
+  catch (error) { if (absent(error)) return null; throw error; }
   try { return await link.request(method, params); } finally { link.close(); }
 }
 
@@ -197,7 +200,7 @@ export async function askServer(paths, method, params = {}) {
 export async function stopServer(paths, { now = false, restart } = {}) {
   let link;
   try { link = await connectToServer(paths); }
-  catch (error) { if (ABSENT.has(error.code)) return "none"; throw error; }
+  catch (error) { if (absent(error)) return "none"; throw error; }
   try {
     if (!now) {
       const { clients, busy } = await link.request("server.status");
