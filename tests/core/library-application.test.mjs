@@ -1167,6 +1167,7 @@ test("a service chosen while a Library playlist is looked up stops that play, bu
 
 test("a song kept from a service plays from the listener's own file when the service can't play it whole", async (t) => {
   const id = "12345678-1234-4234-8234-123456789abc";
+  const gone = "87654321-1234-4234-8234-123456789abc";
   const find = ({ title }) => (title === "Two" ? { title, artist_credit: "Group", refs: { local_id: id } } : null);
   const stage = async (options) => {
     const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
@@ -1201,10 +1202,20 @@ test("a song kept from a service plays from the listener's own file when the ser
   assert.equal(isAway(away), true);
   await assert.rejects(apart.app.playLibrary({ playlistId: apart.id, entryId: away.id }), { code: "local_music_song_away" });
   apart.app.localMusic.track = track;
+  const back = await apart.app.playLibrary({ playlistId: apart.id });
+  assert.deepEqual([back.needs_service, back.files_away, files(apart).length], [1, undefined, 2], "every song on a drive that came back plays, and none of them needs a service");
   assert.equal((await apart.app.playLibrary({ playlistId: apart.id, entryId: away.id })).state, "playing", "its drive came back since the last reading");
   apart.app.localMusic.has = () => true;
   apart.app.localMusic.track = async () => null;
   await assert.rejects(apart.app.playLibrary({ playlistId: apart.id, entryId: away.id }), { code: "local_music_song_away" }, "its drive went since the last reading");
+  apart.app.localMusic.has = (file) => file !== gone;
+  apart.app.localMusic.track = async (file) => (file === gone ? null : track(file));
+  apart.app.libraryStore.addEntries(apart.id, [{ kind: "song", title: "Elsewhere", artist: "Group", refs: { local_id: gone } }]);
+  const some = await apart.app.playLibrary({ playlistId: apart.id });
+  assert.deepEqual([some.state, some.needs_service, some.files_away], ["playing", 1, 1], "a file that is away is counted as that");
+  const only = apart.app.libraryStore.savePlaylist({ name: "Only", entries: [{ title: "Elsewhere", artist: "Group", refs: { local_id: gone } }] });
+  await assert.rejects(apart.app.playLibrary({ playlistId: only.id }), { code: "local_music_song_away" });
+  apart.app.localMusic.has = () => true;
   apart.app.localMusic.track = track;
   assert.equal(isAway((await apart.app.libraryPlaylist(apart.id)).entries.at(-1)), false);
   const saved = await apart.app.saveToLibrary({ songs: [{ title: "Two", artist: "Group" }, { title: "One", artist: "Group" }], playlistName: "Named" });
