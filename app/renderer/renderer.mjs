@@ -1380,7 +1380,8 @@ function showImmersed(on, resized) {
       deep.needle(armDown(nowPlaying()), true);
     }
     deep.tint(grooveColours(moodPalette, dark.matches), true);
-    deep.open?.();
+    // One record: it takes over where the other has turned to. Only a record with no place to come from is cut afresh.
+    if (from) { if (record?.turned !== undefined) deep.turned = record.turned; } else deep.open?.();
     immersive.classList.add("hovered");
     immersive.focus({ preventScroll: true });
     travel($("immersive-record"), from);
@@ -1391,6 +1392,7 @@ function showImmersed(on, resized) {
     renderInspector();
     placeSoon();
     input.focus({ preventScroll: true });
+    if (from && deep?.turned !== undefined && record) record.turned = deep.turned;
     if (from) requestAnimationFrame(() => { if (!immersed()) travel($("record"), from); });
   }
   deep?.turn(on && Boolean(nowPlaying()?.playing));

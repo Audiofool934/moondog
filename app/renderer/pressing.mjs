@@ -557,6 +557,8 @@ export function createPressing({ t, locale }) {
 
   // Motion: the needle eases toward its target, so a needle drop spins the record there and the arm swings in.
   function moveTo(t, instant = false) {
+    // The words under the record, and what a screen reader hears, follow the needle again until the pointer moves.
+    if (hover === "groove") hover = null;
     target = Math.max(shown.first, Math.min(shown.last, t));
     if (instant || reduced.matches) { T = target; frame(); return; }
     if (!raf) raf = requestAnimationFrame(tick);
