@@ -30,7 +30,8 @@ import { createMusicAppPlayer } from "../integrations/apple-music/music-app.mjs"
 import { createOpenMusicSimilarity, createWikidataArtistResolver } from "../integrations/open-music-similarity/artist-radio.mjs";
 import { createLanguageSelection, resolveListenerLocale, writeLanguagePreference } from "../i18n/preferences.mjs";
 import { createModelSwitch } from "./pi/model-switch.mjs";
-import { createProblemReport } from "./problem-report.mjs";
+import { createProblemReport, problemsFile } from "./problem-report.mjs";
+import { keepProblems } from "../core/recent-problems.mjs";
 import { createPlaybackSelection, resolvePlaybackService, watchPlaybackPreference, writePlaybackPreference } from "../core/playback-preferences.mjs";
 
 // A playlist imported into the library adds its songs to the listener's taste evidence, as a kept playlist, the
@@ -416,6 +417,7 @@ export async function createListenerServices({ room = false, server = false, hos
   let listeningUpkeep = null;
   /** What only a room needs: lyrics, the Music app's plays, and the background upkeep. */
   async function startRoom() {
+    keepProblems(problemsFile(process.env));
     unfollowTimeZone = followTimeZone();
     lyrics = await createLyricService().catch(() => null);
     musicAppListening?.watch();

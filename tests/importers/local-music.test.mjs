@@ -611,3 +611,36 @@ test("the listener's own file is found for a song named elsewhere, and other rec
   assert.equal(some.length, 2);
   assert.ok(some.every((each) => each.artist === "Mara Vale" && each.title));
 });
+
+test("a file's words can't move a terminal's cursor, turn a line around or run on for ever", async (context) => {
+  const { album, local, library, songs, add, idOf } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Pier\x1b]0;Taken over\x07\x1b[2J\nLights \u202edne", { tags: { IART: "Mara\x1b[5m Vale" } }));
+  await writeFile(path.join(album, "02.wav"), song("L".repeat(100_000), { hz: 550 }));
+  await writeFile(path.join(album, "03.wav"), song("Gap", { hz: 660, tags: { IPRD: `A${" ".repeat(200_000)}B` } }));
+  if (process.platform !== "win32") {
+    await writeFile(path.join(album, "\x1b\x07.wav"), wave({ hz: 770 }));
+    await writeFile(path.join(album, "Rain\x1b[31m\nred.wav"), wave({ hz: 880 }));
+  }
+  const began = performance.now();
+  await add();
+  assert.ok(performance.now() - began < 5000);
+  const held = library.playlist(LOCAL_LIBRARY_ID).entries;
+  assert.equal(held.length, process.platform === "win32" ? 3 : 5);
+  for (const { id } of held.map(({ refs }) => ({ id: refs.local_id }))) {
+    const { title, artist_credit: artist, album: name } = await local.track(id);
+    for (const text of [title, artist, name].filter(Boolean)) {
+      assert.doesNotMatch(text, /[\p{Cc}\p{Bidi_Control}]/u);
+      assert.ok(text.length <= 500);
+    }
+  }
+  assert.equal((await local.track(idOf("Pier ]0;Taken over [2J Lights dne"))).artist_credit, "Mara [5m Vale");
+  if (process.platform !== "win32") assert.ok(songs().includes("Untitled"));
+});
+
+test("a CUE sheet made to be slow to read is read at once", () => {
+  const gap = " ".repeat(200_000);
+  const began = performance.now();
+  const sheet = parseCueSheet(`TITLE Harbour${gap}Lights\nFILE a${gap}b.wav WAVE\nREM GENRE x${gap}y\n  TRACK 01 AUDIO${gap}`);
+  assert.ok(performance.now() - began < 1000);
+  assert.equal(sheet.title, "Harbour");
+});

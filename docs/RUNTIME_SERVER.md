@@ -159,6 +159,7 @@ This section describes the server as phase 3 left it.
 
 `scripts/moondog.mjs serve` starts the runtime and listens.
 Clients start it on demand, detached from themselves, with its output going to `server.log` in the state directory.
+The log names an error by its kind, its code and where it happened, never by its message, which could quote a conversation or a song.
 On Linux it first closes the window's sockets and storage, which Electron passes on to what it starts. Otherwise the app could not open again beside its own server.
 
 One server serves one pair of state and config directories.

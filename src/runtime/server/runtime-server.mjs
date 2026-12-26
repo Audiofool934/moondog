@@ -5,7 +5,7 @@ import { chmod, lstat, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import { coded, readMessages, secureDirectory, SERVER_PROTOCOL, writeMessage } from "./protocol.mjs";
-import { noteProblem } from "../../core/recent-problems.mjs";
+import { errorForLog, noteProblem } from "../../core/recent-problems.mjs";
 
 export const IDLE_EXIT_MS = 60_000;
 // A client this far behind has stopped reading. It is let go, and opens its room again when it is back.
@@ -20,19 +20,22 @@ const RUNAWAY_MS = 10_000;
 /**
  * Keeps the server going when something in it fails and nobody waits for it, such as an answer that comes
  * after its room has closed. Every room is in this process, so ending it would end them all. The log gets
- * the error. If they keep coming, the process ends, and the clients open their rooms in the next one.
+ * where it happened, in no words that could be the listener's. If they keep coming, the process ends, and the clients open their rooms in the next one.
  */
 export function containErrors({ output = process.stderr, exit = () => process.exit(1), target = process } = {}) {
   let recent = [];
   const contain = (error) => {
     noteProblem("server", error);
     const now = Date.now();
-    output.write(`${new Date(now).toISOString()} A stray error in the Moondog server: ${error?.stack ?? String(error)}\n`);
+    output.write(`${new Date(now).toISOString()} A stray error in the Moondog server: ${errorForLog(error)}\n`);
     recent = [...recent.filter((at) => now - at < RUNAWAY_MS), now];
     if (recent.length >= RUNAWAY_ERRORS) exit();
   };
   target.on("uncaughtException", contain);
   target.on("unhandledRejection", contain);
+  // Node would write a warning out whole.
+  target.removeAllListeners("warning");
+  target.on("warning", (warning) => output.write(`${new Date().toISOString()} A warning in the Moondog server: ${errorForLog(warning)}\n`));
 }
 
 /**
