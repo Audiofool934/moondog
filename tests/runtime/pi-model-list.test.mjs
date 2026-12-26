@@ -51,6 +51,14 @@ test("the menu takes the order it is given, keeps models the order leaves out, a
   assert.deepEqual((await settings.list()).models.map(entry => entry.model), ["gpt-5", "claude-sonnet-5-5", "claude-opus-5-5"]);
 });
 
+test("models added at once, in one window or two, all stay in the menu", async t => {
+  const { environment, settings } = await fixture(t);
+  await writePiRuntimeSelection({ provider: "anthropic", model: "claude-opus-5-5" }, environment);
+  const other = createModelSettings({ environment });
+  await Promise.all([settings.setListed("openai", "gpt-5", true), other.setListed("anthropic", "claude-sonnet-5-5", true), settings.setListed("xai", "grok-9", true)]);
+  assert.deepEqual((await settings.list()).models.map(entry => entry.model).sort(), ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-5", "grok-9"]);
+});
+
 test("an endpoint keeps its key private, never sends it to a new address, and joins the catalog", async t => {
   const { root, environment, settings } = await fixture(t);
   await writePiRuntimeSelection({ provider: "anthropic", model: "claude-opus-5-5" }, environment);
