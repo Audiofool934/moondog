@@ -4,12 +4,14 @@
 // and when the listener asks.
 import { createHash, randomUUID } from "node:crypto";
 import { watch as watchDirectory } from "node:fs";
-import { mkdir, open, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { sourceLibraryId } from "../../core/library-store.mjs";
 import { lexicalCompare } from "../../core/values.mjs";
+import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
+import { canCut } from "./playable-file.mjs";
 import { isAudioFile, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
 
 /** The library's collection of these songs. */
@@ -60,6 +62,30 @@ async function listAudio(root, signal) {
   return { found, closed, pictures };
 }
 
+const LARGEST_SHEET = 256 * 1024;
+// The audio files that a CUE sheet beside them splits into songs: path → { sheet, file, stamp }, where the stamp
+// changes with the sheet.
+async function readSheets(pictures) {
+  const split = new Map();
+  for (const [directory, names] of pictures) {
+    const audio = names.filter(isAudioFile);
+    if (!audio.length) continue;
+    for (const name of names.filter((each) => /\.cue$/iu.test(each)).sort()) {
+      const file = path.join(directory, name);
+      if (!((await stat(file).catch(() => null))?.size <= LARGEST_SHEET)) continue;
+      const bytes = await readFile(file).catch(() => null);
+      if (!bytes) continue;
+      const sheet = parseCueSheet(bytes);
+      const stamp = createHash("sha256").update(name).update("\0").update(bytes).digest("hex").slice(0, 16);
+      for (const [each, part] of filesInSheet(sheet, name, audio)) {
+        const whole = path.join(directory, each);
+        if (!split.has(whole)) split.set(whole, { sheet, file: part, stamp });
+      }
+    }
+  }
+  return split;
+}
+
 const inside = (file, directory) => file === directory || file.startsWith(directory.endsWith(path.sep) ? directory : directory + path.sep);
 
 /** The path a listener typed, from where they typed it. */
@@ -93,18 +119,20 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     addFolder: database.prepare("INSERT INTO local_folders(folder_id, path, added_at) VALUES (?, ?, ?)"),
     dropFolder: database.prepare("DELETE FROM local_folders WHERE folder_id = ?"),
     folderState: database.prepare("UPDATE local_folders SET available = ?, scanned_at = COALESCE(?, scanned_at) WHERE folder_id = ?"),
-    tracks: database.prepare("SELECT track_id, folder_id, path, start_ms, size, modified_ms, fingerprint, missing, problem FROM local_tracks"),
+    tracks: database.prepare("SELECT track_id, folder_id, path, start_ms, size, modified_ms, fingerprint, missing, problem, cue FROM local_tracks"),
     adopt: database.prepare("UPDATE local_tracks SET folder_id = ?, missing = 0 WHERE track_id = ?"),
     missing: database.prepare("UPDATE local_tracks SET missing = 1 WHERE track_id = ?"),
+    // The file is here but no longer has this song in it.
+    retire: database.prepare("UPDATE local_tracks SET missing = 1, cue = 'gone' WHERE track_id = ?"),
     leaveFolder: database.prepare("UPDATE local_tracks SET missing = 1 WHERE folder_id = ?"),
     put: database.prepare(`INSERT INTO local_tracks(track_id, folder_id, path, start_ms, end_ms, size, modified_ms, fingerprint, missing, problem, title, artist, album,
-        album_artist, lead_artist, disc, track, year, genre, isrc, duration_ms, container, codec, lossless, bitrate, sample_rate, bits, cover, added_at)
-      VALUES (?, ?, ?, 0, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(track_id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, size = excluded.size, modified_ms = excluded.modified_ms,
+        album_artist, lead_artist, disc, track, year, genre, isrc, duration_ms, container, codec, lossless, bitrate, sample_rate, bits, cover, cue, added_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(track_id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, start_ms = excluded.start_ms, end_ms = excluded.end_ms, size = excluded.size, modified_ms = excluded.modified_ms,
         fingerprint = excluded.fingerprint, missing = 0, problem = excluded.problem, title = excluded.title, artist = excluded.artist, album = excluded.album,
         album_artist = excluded.album_artist, lead_artist = excluded.lead_artist, disc = excluded.disc, track = excluded.track, year = excluded.year, genre = excluded.genre, isrc = excluded.isrc,
         duration_ms = excluded.duration_ms, container = excluded.container, codec = excluded.codec, lossless = excluded.lossless, bitrate = excluded.bitrate,
-        sample_rate = excluded.sample_rate, bits = excluded.bits, cover = excluded.cover
+        sample_rate = excluded.sample_rate, bits = excluded.bits, cover = excluded.cover, cue = excluded.cue
       ON CONFLICT(path, start_ms) DO NOTHING`),
     songs: database.prepare(`SELECT t.track_id, t.title, t.artist, t.album, t.album_artist, t.lead_artist, t.disc, t.track, t.isrc, t.duration_ms, t.lossless, t.bitrate, t.sample_rate, t.bits, t.cover, t.path, t.start_ms
       FROM local_tracks t WHERE t.missing = 0 AND t.problem IS NULL AND t.folder_id IS NOT NULL`),
@@ -148,16 +176,39 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     if (!root?.isDirectory()) { sql.folderState.run(0, null, folder.id); return; }
     const { found, closed, pictures } = await listAudio(folder.path, signal);
     if (closed.includes(folder.path)) { sql.folderState.run(0, null, folder.id); return; }
+    const rows = sql.tracks.all();
+    // The place where a drive was connected can stay behind, empty.
+    if (!found.length && !pictures.get(folder.path)?.length && pictures.size === 1 && rows.some((row) => row.folder_id === folder.id && !row.missing)) {
+      sql.folderState.run(0, null, folder.id);
+      return;
+    }
+    const sheets = await readSheets(pictures);
+    const sound = (row) => `${row.fingerprint}:${row.start_ms}`;
     const known = new Map();
     const lost = new Map();
-    for (const row of sql.tracks.all()) {
-      known.set(row.path, row);
-      if (row.missing) lost.set(row.fingerprint, row);
+    for (const row of rows) {
+      const same = known.get(row.path);
+      if (same) same.push(row); else known.set(row.path, [row]);
+      if (row.missing) lost.set(sound(row), row);
     }
     const seen = new Set(found);
-    for (const row of known.values()) {
-      if (row.folder_id === folder.id && !row.missing && !seen.has(row.path)) lost.set(row.fingerprint, row);
-    }
+    for (const row of rows) if (row.folder_id === folder.id && !row.missing && !seen.has(row.path)) lost.set(sound(row), row);
+    // A song's cue is null for a file with no sheet, or "<the sheet's stamp, or inside>:<cut or whole>". A file left
+    // whole because nothing here could cut it is read again once something can.
+    const cutters = new Map();
+    const cuts = (file) => {
+      const type = path.extname(file).toLowerCase();
+      if (!/\.wav$/u.test(type) && cutters.has(type)) return cutters.get(type);
+      const can = canCut(file, environment);
+      cutters.set(type, can);
+      return can;
+    };
+    const current = async (row) => {
+      if (row.cue === "gone") return false;
+      const [stamp, how] = row.cue?.split(":") ?? [null, null];
+      const beside = sheets.get(row.path)?.stamp ?? null;
+      return (stamp === "inside" ? beside === null : stamp === beside) && !(how === "whole" && await cuts(row.path));
+    };
     progress = { folder: folder.path, read: 0, total: found.length };
     notify();
     const folderCovers = new Map();
@@ -168,9 +219,9 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     let batch = [];
     const flush = () => {
       if (!batch.length) return;
-      const rows = batch;
+      const writes = batch;
       batch = [];
-      transaction(() => { for (const write of rows) write(); });
+      transaction(() => { for (const write of writes) write(); });
       notify();
     };
     let next = 0;
@@ -182,25 +233,49 @@ export async function createLocalMusic({ libraryStore, environment = process.env
         progress.read += 1;
         if (!info) continue;
         const modified = Math.round(info.mtimeMs);
-        const before = known.get(file);
-        if (before && before.size === info.size && before.modified_ms === modified) {
-          if (before.missing || before.folder_id !== folder.id) batch.push(() => sql.adopt.run(folder.id, before.track_id));
+        const before = known.get(file) ?? [];
+        const kept = [];
+        for (const row of before) if (row.size === info.size && row.modified_ms === modified && await current(row)) kept.push(row);
+        if (kept.length) {
+          for (const row of kept) if (row.missing || row.folder_id !== folder.id) batch.push(() => sql.adopt.run(folder.id, row.track_id));
         } else {
           const fingerprint = await fingerprintOf(file, info.size).catch(() => null);
           if (!fingerprint) continue;
-          // A new path with a lost song's sound is that song, moved or renamed.
-          const moved = before ? null : lost.get(fingerprint);
-          if (moved) lost.delete(fingerprint);
           let tags = null;
           let problem = null;
-          try { tags = await readTags(file); }
-          catch (error) { problem = String(error?.message ?? error).slice(0, 300); }
+          try { tags = await readTags(file, { root: folder.path }); }
+          catch (error) {
+            // A drive taken away in the middle of a reading is not a broken song.
+            if (!(await stat(file).catch(() => null))) continue;
+            problem = String(error?.message ?? error).slice(0, 300);
+          }
           const cover = tags ? await keepCover(tags.cover) ?? await coverBeside(path.dirname(file)) : null;
-          const id = before?.track_id ?? moved?.track_id ?? randomUUID();
-          const t = tags ?? namesFromFile(file);
-          batch.push(() => sql.put.run(id, folder.id, file, info.size, modified, fingerprint, problem, t.title ?? null, t.artist ?? null, t.album ?? null,
-            t.album_artist ?? null, t.lead_artist ?? null, t.disc ?? null, t.track ?? null, t.year ?? null, t.genre ?? null, t.isrc ?? null, t.duration_ms ?? null, t.container ?? null,
-            t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, cover, now()));
+          let songs = null;
+          let cue = null;
+          const beside = sheets.get(file);
+          if (tags && (beside || tags.cue)) {
+            const sheet = beside?.sheet ?? parseCueSheet(tags.cue);
+            const parts = songsInFile(sheet, beside?.file ?? sheet.files[0] ?? { tracks: [] }, tags);
+            const can = parts && await cuts(file);
+            if (can) songs = parts;
+            if (parts || beside) cue = `${beside?.stamp ?? "inside"}:${parts && !can ? "whole" : "cut"}`;
+          }
+          songs ??= [{ start_ms: 0, end_ms: null, ...(tags ?? namesFromFile(file)) }];
+          const ids = songs.map((t) => {
+            const own = before.find((row) => row.start_ms === t.start_ms);
+            if (own) return own.track_id;
+            // A new path with a lost song's sound is that song, moved or renamed.
+            const key = `${fingerprint}:${t.start_ms}`;
+            const moved = before.length ? null : lost.get(key);
+            if (moved) lost.delete(key);
+            return moved?.track_id ?? randomUUID();
+          });
+          batch.push(() => {
+            for (const row of before) if (!ids.includes(row.track_id)) sql.retire.run(row.track_id);
+            songs.forEach((t, at) => sql.put.run(ids[at], folder.id, file, t.start_ms, t.end_ms, info.size, modified, fingerprint, problem, t.title ?? null, t.artist ?? null, t.album ?? null,
+              t.album_artist ?? null, t.lead_artist ?? null, t.disc ?? null, t.track ?? null, t.year ?? null, t.genre ?? null, t.isrc ?? null, t.duration_ms ?? null, t.container ?? null,
+              t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, cover, cue, now()));
+          });
         }
         if (batch.length >= BATCH) { flush(); await pause(); }
       }
@@ -212,11 +287,10 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       for (const row of lost.values()) {
         if (row.folder_id === folder.id && !row.missing && !closed.some((directory) => inside(row.path, directory))) sql.missing.run(row.track_id);
       }
-      for (const row of known.values()) {
-        if (row.folder_id === folder.id && !row.missing && !seen.has(row.path) && !lost.has(row.fingerprint)) {
+      for (const row of rows) {
+        if (row.folder_id === folder.id && !row.missing && !seen.has(row.path) && !lost.has(sound(row))) {
           // Two copies shared one sound: the row that did not move is gone too.
-          const current = sql.track.get(row.track_id);
-          if (current?.path === row.path && !closed.some((directory) => inside(row.path, directory))) sql.missing.run(row.track_id);
+          if (sql.track.get(row.track_id)?.path === row.path && !closed.some((directory) => inside(row.path, directory))) sql.missing.run(row.track_id);
         }
       }
       sql.folderState.run(1, now(), folder.id);
@@ -325,13 +399,14 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     for (const folder of folders()) await removeFolder(folder.id);
   }
 
-  /** The song's file and what plays it, or null when it is not on this computer now. */
+  /** The song's file and what plays it, or null when it is not on this computer now. part is for a song that has to be cut out of it. */
   async function track(id) {
     const row = sql.track.get(String(id ?? ""));
     if (!row || row.missing || row.problem || !row.available) return null;
     const info = await stat(row.path).catch(() => null);
     if (!info?.isFile()) return null;
-    return { id: row.track_id, file: row.path, start_ms: row.start_ms, end_ms: row.end_ms ?? null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
+    const { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } = row;
+    return { id: track_id, file: whole, part: start_ms > 0 || end_ms !== null ? { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } : null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
       album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
   }
 

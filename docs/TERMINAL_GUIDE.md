@@ -282,6 +282,9 @@ Use `/auth` and `/model` only when you want agent conversation.
 
 `/library add-folder ~/Music/Albums` adds a folder, and every song in it joins the library beside the ones from your music services.
 Its albums, artists and covers come from the files' own tags; a picture named `cover` or `folder` beside them stands in when a file has none.
+When a numbered song's tags leave out the album, its folder's name is used, and `CD 2` or `Disc 2` gives the disc.
+An album kept as one file with a CUE sheet, beside it or inside it, is split into its songs. The file itself stays whole.
+Where nothing can cut it (macOS cuts FLAC, Apple Lossless, WAV, MP3 and AAC itself; other systems and formats need FFmpeg, except WAV), it stays one song.
 They are in a collection called Local music, and any of them can go in Saved or a playlist.
 Moondog only reads the files. It reads a folder again when something in it changes, and a renamed or moved song keeps its place in your playlists.
 

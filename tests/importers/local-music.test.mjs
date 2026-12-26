@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { createLocalMusic, LOCAL_LIBRARY_ID } from "../../src/integrations/local-music/local-music.mjs";
 import { createLocalMedia } from "../../src/integrations/local-music/media-request.mjs";
-import { namesFromFile, repairedText } from "../../src/integrations/local-music/read-tags.mjs";
+import { filesInSheet, parseCueSheet } from "../../src/integrations/local-music/cue-sheet.mjs";
+import { namesFromFile, namesFromFolders, repairedText } from "../../src/integrations/local-music/read-tags.mjs";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const chunk = (id, data) => {
@@ -17,11 +18,11 @@ const chunk = (id, data) => {
   return Buffer.concat([head, data, Buffer.alloc(data.length % 2)]);
 };
 /** A second of a quiet tone. The frequency makes one file's sound differ from another's. */
-function wave({ hz = 440, bits = 16, tags = {} } = {}) {
+function wave({ hz = 440, bits = 16, seconds = 1, tags = {} } = {}) {
   const rate = 8000;
   const bytes = bits / 8;
-  const sound = Buffer.alloc(rate * bytes);
-  for (let at = 0; at < rate; at += 1) sound.writeIntLE(Math.round(Math.sin(at * hz * 2 * Math.PI / rate) * 2000), at * bytes, bytes);
+  const sound = Buffer.alloc(seconds * rate * bytes);
+  for (let at = 0; at < seconds * rate; at += 1) sound.writeIntLE(Math.round(Math.sin(at * hz * 2 * Math.PI / rate) * 2000), at * bytes, bytes);
   const format = Buffer.alloc(16);
   format.writeUInt16LE(1, 0);
   format.writeUInt16LE(1, 2);
@@ -210,6 +211,116 @@ test("the window can ask for a song by its id and for nothing else", async (cont
   assert.deepEqual(await media.find(`moondog-media://local/${idOf("Midnight Lines")}`), { file, type: "audio/wav" });
   for (const wrong of ["moondog-media://local/11111111-1111-4111-8111-111111111111", "moondog-media://local/cover/../index.sqlite",
     "moondog-media://local/index.sqlite", `moondog-media://generated/${idOf("Midnight Lines")}`]) assert.equal(await media.find(wrong), null, wrong);
+});
+
+const sheet = (file, starts = ["00:00:00", "00:02:00", "00:05:37"]) => `REM DATE 1998\r\nREM DISCNUMBER 2\r\nPERFORMER "Mara Vale"\r\nTITLE "Harbour"\r\nFILE "${file}" WAVE\r\n${starts.map((at, index) =>
+  `  TRACK 0${index + 1} AUDIO\r\n    TITLE "${["Low Tide", "Pier", "Last Boat"][index]}"\r\n${index === 1 ? "    PERFORMER \"Ilse Brandt\"\r\n    INDEX 00 00:01:50\r\n" : ""}    INDEX 01 ${at}\r\n`).join("")}`;
+
+test("an album kept as one file is the songs its CUE sheet names, each playing its own part", async (context) => {
+  const { music, album, environment, library, local, songs, idOf, add } = await room(context);
+  const whole = wave({ seconds: 8 });
+  await writeFile(path.join(album, "Harbour.wav"), whole);
+  await writeFile(path.join(album, "Harbour.cue"), sheet("Harbour.wav"));
+  await add();
+  assert.deepEqual(songs(), ["Low Tide", "Pier", "Last Boat"]);
+  const { entries } = library.playlist(LOCAL_LIBRARY_ID);
+  assert.deepEqual(entries.map((entry) => entry.artist_credit), ["Mara Vale", "Ilse Brandt", "Mara Vale"]);
+  assert.deepEqual(library.collection().albums.map((each) => [each.name, each.artist, each.count]), [["Harbour", "Mara Vale", 3]]);
+  const pier = await local.track(idOf("Pier"));
+  assert.deepEqual([pier.duration_ms, pier.part.start_ms, pier.part.end_ms], [3493, 2000, 5493]);
+  const sound = whole.subarray(44);
+  const media = createLocalMedia({ environment });
+  const parts = [];
+  for (const title of songs()) parts.push((await readFile((await media.find(`moondog-media://local/${idOf(title)}`)).file)).subarray(44));
+  assert.deepEqual(Buffer.concat(parts), sound, "the parts join into the album without a gap");
+
+  const ids = entries.map((entry) => entry.refs.local_id);
+  const version = () => library.playlist(LOCAL_LIBRARY_ID).entries.map((entry) => entry.refs.local_id);
+  await mkdir(path.join(music, "Moved"));
+  for (const name of ["Harbour.wav", "Harbour.cue"]) await rename(path.join(album, name), path.join(music, "Moved", name));
+  await local.scan();
+  assert.deepEqual(version(), ids, "moved together, they are the same songs");
+  await rm(path.join(music, "Moved", "Harbour.cue"));
+  await local.scan();
+  assert.deepEqual(songs(), ["Harbour"], "without the sheet it is one song again");
+  await local.scan();
+  assert.equal(songs().length, 1, "and the songs it had stay away");
+  await writeFile(path.join(music, "Moved", "Harbour.cue"), sheet("Harbour.wav"));
+  await local.scan();
+  assert.deepEqual(version(), ids);
+  await writeFile(path.join(music, "Moved", "Harbour.cue"), sheet("Harbour.wav", ["00:00:00", "00:02:00"]));
+  await local.scan();
+  assert.deepEqual(songs(), ["Low Tide", "Pier"], "a changed sheet is read again");
+});
+
+test("a CUE sheet that does not fit its file, or a file nothing here can cut, leaves the file as one song", async (context) => {
+  const { album, songs, add } = await room(context);
+  await writeFile(path.join(album, "Short.wav"), song("Short", { seconds: 3 }));
+  await writeFile(path.join(album, "Short.cue"), sheet("Short.wav"));
+  await writeFile(path.join(album, "Odd.ogg"), "not music");
+  await add();
+  assert.deepEqual(songs(), ["Short"]);
+});
+
+test("a CUE sheet inside a FLAC is used, and read again once the computer can cut it", { skip: process.platform !== "linux" }, async (context) => {
+  const { music, album, environment, local, songs, add } = await room(context);
+  await writeFile(path.join(album, "Harbour.flac"), flac(["TITLE=Harbour, whole", `CUESHEET=${sheet("Harbour.wav")}`], 7));
+  await add();
+  assert.deepEqual(songs(), ["Harbour, whole"]);
+  const programs = path.join(path.dirname(music), "bin");
+  await mkdir(programs);
+  await writeFile(path.join(programs, "ffmpeg"), "#!/bin/sh\n", { mode: 0o755 });
+  environment.PATH = programs;
+  await local.scan();
+  assert.deepEqual(songs(), ["Low Tide", "Pier", "Last Boat"]);
+  await local.scan();
+  assert.equal(songs().length, 3);
+});
+
+test("a CUE sheet is matched to its audio and read in the encodings it comes in", () => {
+  const names = (parsed, cue, files) => [...filesInSheet(parsed, cue, files).keys()];
+  const parsed = parseCueSheet(sheet("D:\\Rips\\Harbour.wav"));
+  assert.deepEqual([parsed.title, parsed.year, parsed.disc, parsed.files[0].tracks[1].start_ms], ["Harbour", 1998, 2, 2000]);
+  assert.deepEqual(names(parsed, "x.cue", ["Harbour.ape", "Other.ape"]), ["Harbour.ape"]);
+  assert.deepEqual(names(parsed, "CD1.cue", ["CD1.flac", "CD2.flac"]), ["CD1.flac"]);
+  assert.deepEqual(names(parsed, "x.cue", ["album.flac"]), ["album.flac"]);
+  assert.deepEqual(names(parsed, "x.cue", ["a.flac", "b.flac"]), []);
+  const eachItsOwn = parseCueSheet('FILE "1.wav" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE "2.wav" WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00');
+  assert.deepEqual(names(eachItsOwn, "x.cue", ["1.wav", "2.wav"]), []);
+  const titled = (...bytes) => parseCueSheet(Buffer.concat([Buffer.from('TITLE "'), Buffer.from(bytes), Buffer.from('"\r\n')])).title;
+  assert.equal(titled(0xba, 0xa3, 0xc0, 0xab, 0xcc, 0xec, 0xbf, 0xd5), "海阔天空");
+  assert.equal(titled(0x83, 0x54, 0x83, 0x4e, 0x83, 0x89), "サクラ");
+  assert.equal(titled(0x42, 0x6a, 0xf6, 0x72, 0x6b), "Björk");
+});
+
+test("the folders around a song name its album when its tags do not", async (context) => {
+  const from = (file) => namesFromFolders(`/music/${file}`, "/music");
+  assert.deepEqual(from("Mara Vale - 1998 - Harbour/CD 2/03 Pier.mp3"), { album: "Harbour", artist: "Mara Vale", disc: 2 });
+  assert.deepEqual(from("Harbour (1998) [FLAC]/01.flac"), { album: "Harbour", artist: null, disc: null });
+  assert.deepEqual(from("1998 - Harbour/01.flac").album, "Harbour");
+  assert.deepEqual(from("Live 1998/01.flac").album, "Live 1998");
+  assert.deepEqual(from("1979/01.flac").album, "1979");
+  assert.deepEqual(from("01.flac"), { album: null, artist: null, disc: null });
+  const { music, library, add } = await room(context);
+  for (const disc of [1, 2]) {
+    await mkdir(path.join(music, "Mara Vale - Harbour", `CD${disc}`), { recursive: true });
+    await writeFile(path.join(music, "Mara Vale - Harbour", `CD${disc}`, "01 Low Tide.wav"), wave({ hz: 300 * disc }));
+  }
+  await writeFile(path.join(music, "Glass Highway", "Loose.wav"), wave({ hz: 900 }));
+  await add();
+  const { albums } = library.collection();
+  assert.deepEqual(albums.map((each) => [each.name, each.artist, each.count]), [["Harbour", "Mara Vale", 2]]);
+});
+
+test("an empty place where a drive was connected does not take its songs away", async (context) => {
+  const { music, album, local, songs, idOf, add } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  await add();
+  const id = idOf("Midnight Lines");
+  await rename(music, `${music}-unplugged`);
+  await mkdir(music);
+  await local.scan();
+  assert.deepEqual([songs(), local.has(id), local.folders()[0].available], [["Midnight Lines"], false, false]);
 });
 
 test("names come back from GBK read as Latin-1, and from file names", () => {
