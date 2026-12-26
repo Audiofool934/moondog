@@ -97,7 +97,9 @@ void main() {
   vec2 q = p - PIVOT;
   q = vec2(q.x * swing.x + q.y * swing.y, q.y * swing.x - q.x * swing.y) + PIVOT;
   vec2 cell = (q - vec2(${ARM_BOX.x}, ${ARM_BOX.y})) / ${ARM_BOX.side};
-  vec2 needle = all(greaterThan(cell, vec2(0))) && all(lessThan(cell, vec2(1))) ? texture(arm, cell).rg : vec2(0);
+  // Read everywhere, then kept to its box: a texture read on one side of a branch alone has no size to pick its
+  // detail by along the edge, and a GPU may take its coarsest there, which shows as a hairline.
+  vec2 needle = texture(arm, cell).rg * float(all(greaterThan(cell, vec2(0))) && all(lessThan(cell, vec2(1))));
 
   float grooves = 0., played = 0.;
   if (r < 1.02 && shape.g < .999) {
