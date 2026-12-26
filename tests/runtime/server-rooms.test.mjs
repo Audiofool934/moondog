@@ -222,6 +222,7 @@ test("after the server is killed mid-reply both clients come back to the convers
   await one.shows("The first half.");
   assert.equal((await found.status()).rooms, 2);
   assert.equal(found.model.open.length, 1, "nothing is asked again");
+  assert.match(found.run("doctor").stdout, /Server: running, this process open for \d+ min\n[\s\S]*server: ended_without_closing/u);
   assert.ok(!(await readFile(found.paths.log, "utf8")).includes("The first half"), "the log holds no conversation");
   // It goes on in the same conversation.
   await one.ask("And the second half?");

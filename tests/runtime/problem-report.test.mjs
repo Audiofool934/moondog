@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { errorForLog, noteProblem, recentProblems } from "../../src/core/recent-problems.mjs";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { errorForLog, keepProblems, noteProblem, readProblems, recentProblems } from "../../src/core/recent-problems.mjs";
+import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
-import { createProblemReport } from "../../src/runtime/problem-report.mjs";
+import { createProblemReport, problemsFile } from "../../src/runtime/problem-report.mjs";
 import { formatLocalResult, problemReportText } from "../../src/surfaces/cli/format-output.mjs";
 
 const home = path.join(os.tmpdir(), "mara-vale-fictional");
@@ -56,4 +61,50 @@ test("an error in the log says what kind it was and where, and quotes nothing", 
   try { JSON.parse("Harbour Lights"); } catch (parse) { assert.doesNotMatch(errorForLog(parse), /Harbour/u); }
   assert.equal(errorForLog("Harbour Lights"), "Error unknown");
   assert.equal(errorForLog(null), "Error unknown");
+});
+
+test("a tool call the model filled in wrongly is counted, without what it said", async (t) => {
+  const app = new MoondogApplication({ importsRoot: "/moondog-fictional-missing-source" });
+  t.after(() => app.close());
+  const faux = fauxProvider(), models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const wrong = (name, input) => fauxAssistantMessage([fauxToolCall(name, input)], { stopReason: "toolUse" });
+  const [tool] = runtime.agent.state.tools.filter(({ parameters }) => parameters.required?.length);
+  faux.setResponses([wrong(tool.name, { harbour_lights: 1 }), wrong(tool.name, { harbour_lights: 2 }), wrong("harbour_lights", {}), fauxAssistantMessage([fauxText("Sorry.")])]);
+  await runtime.prompt("Hello.");
+  assert.deepEqual(recentProblems().slice(0, 2).map(({ area, code, count }) => [area, code, count]), [["tool", "tool_unknown", 1], ["tool", "arguments_invalid", 2]]);
+});
+
+// The last test: from here on this process keeps its problems.
+test("the last errors are there after Moondog has closed", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "moondog-problems-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const place = { HOME: root, MOONDOG_STATE_HOME: root, MOONDOG_CONFIG_HOME: root };
+  const file = problemsFile(place);
+  const report = (now = Date.now()) => createProblemReport({ environment: place, home: root })({ runtime: null }, now);
+  assert.equal(report().running_minutes, null);
+  // Another process had them, and was killed.
+  spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { keepProblems, noteProblem } from ${JSON.stringify(new URL("../../src/core/recent-problems.mjs", import.meta.url).href)};
+    noteProblem("tool", "before_opening");
+    keepProblems(${JSON.stringify(file)});
+    noteProblem("model", Object.assign(new Error("Harbour Lights"), { code: "ECONNRESET" }));
+    process.kill(process.pid, "SIGKILL");
+  `]);
+  if (process.platform !== "win32") {
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.equal(report().server, "not_running");
+    await writeFile(path.join(root, "server.pid"), "99999999");
+    assert.match(problemReportText(report(Date.now() + 5 * 3_600_000)), /Server: not running, and the last one ended without closing\n[\s\S]* {2}5 hours ago, model: ECONNRESET\n {2}5 hours ago, tool: before_opening\n/u);
+  }
+  assert.deepEqual(report().problems.slice(0, 2).map(({ code }) => code), ["ECONNRESET", "before_opening"]);
+  // The next one goes on from there, and a file that makes no sense counts as empty.
+  keepProblems(file);
+  noteProblem("tool", "after_opening");
+  assert.equal(readProblems(file).at(-1).code, "after_opening");
+  assert.ok(readProblems(file).length <= 20);
+  assert.equal(report().running_minutes >= 0, true);
+  await writeFile(file, JSON.stringify([{ area: "tool", code: "Harbour Lights", at: 1, count: 1 }, { at: 1, count: 1 }, null, 7]));
+  assert.deepEqual(readProblems(file), []);
 });

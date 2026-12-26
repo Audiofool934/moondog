@@ -9112,6 +9112,9 @@ export class PiAgentRuntime {
             }
             this.toolTrace?.record({ session: this.application.ensureMemorySession?.()?.session_id ?? null, call: event.toolCallId,
               tool: event.toolName, state: event.isError ? "error" : "done", result: traced });
+            // A call that never reached its tool. One that did has noted its own error.
+            const refused = event.isError && /^(?:(Validation failed for tool)|(Tool \S+ not found$)|Tool call "[^"]*" was not executed)/u.exec(resultText);
+            if (refused) noteProblem("tool", refused[1] ? "arguments_invalid" : refused[2] ? "tool_unknown" : "call_cut_off");
             let projected;
             try { projected = JSON.parse(event.result?.content?.find((block) => block.type === "text")?.text); } catch { /* Failed/withheld projection cannot establish a selection. */ }
             if (projected && ["spotify.search", "spotify.discovery.search", "spotify.catalog.resolve", "library.search", "music.catalog.track_search"].includes(descriptor?.capability_id)) {
