@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { spawn } from "node:child_process";
 import {
   access,
   chmod,
@@ -18,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import {
   copyReleaseFiles,
   createReleaseTreeManifest,
+  run,
   visibleReleasePaths,
 } from "./public-source-tree.mjs";
 
@@ -38,20 +38,6 @@ async function pathExists(filePath) {
     if (error?.code === "ENOENT") return false;
     throw error;
   }
-}
-
-function run(command, args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: "inherit",
-      ...options,
-    });
-    child.once("error", reject);
-    child.once("exit", (code, signal) => {
-      if (code === 0) resolve();
-      else reject(new Error(`${command} exited with ${code ?? signal}`));
-    });
-  });
 }
 
 export function parseArguments(args) {

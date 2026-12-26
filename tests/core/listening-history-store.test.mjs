@@ -1446,6 +1446,8 @@ test("a new play or a Like does not read the whole history again", async (t) => 
   };
   assert.equal(openTaste(), 2);
   assert.equal(rowsRead, 2);
+  assert.equal(store.listeningDays({ subjectId }).artists[0].plays, 2);
+  assert.equal(rowsRead, 2, "the daily record reads the plays already kept");
   assert.equal(openTaste(), 2);
   assert.equal(rowsRead, 2, "opening Taste again reads no play");
   store.recordListenerCorrection({ subjectId, entityType: "artist", label: "Pink Floyd", stance: "like", occurredAt: capturedAt, recordedAt: capturedAt });
@@ -1455,6 +1457,54 @@ test("a new play or a Like does not read the whole history again", async (t) => 
   rowsRead = 0;
   assert.equal(openTaste(), 3);
   assert.equal(rowsRead, 1, "a new play reads one");
+});
+
+test("a history read ahead in steps gives the answers a direct read gives, and a play saved meanwhile is never missed", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-read-ahead-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const open = async () => {
+    const store = await openListeningHistoryStore({ databasePath: path.join(root, "history.sqlite") });
+    t.after(() => store.close());
+    return store;
+  };
+  const store = await open();
+  // More plays than one page holds, so a pause falls in the middle of the history.
+  store.ingestImport(projectSpotifyExtendedStreamingHistory({ subjectId, capturedAt, archiveSha256: "a".repeat(64), archiveSizeBytes: 2048,
+    memberNames: ["Streaming_History_Audio_2024.json"], records: Array.from({ length: 4_500 }, (_, index) => ({
+      ts: new Date(Date.UTC(2024, 0, 1, 0, index * 5)).toISOString().replace(".000", ""), ms_played: 150_000 + index,
+      master_metadata_track_name: `Piece ${index % 90}`, master_metadata_album_artist_name: `Artist ${index % 9}`,
+      master_metadata_album_album_name: "Harbor", spotify_track_uri: `spotify:track:${String(index % 90).padStart(22, "0")}`,
+      shuffle: false, skipped: index % 7 === 0, offline: false, incognito_mode: false })) }));
+  const answers = (source) => ({ summary: source.profileSummary({ subjectId, maxItems: 10 }), days: source.listeningDays({ subjectId }),
+    catalog: source.profileCatalog({ subjectId, readingThrough: "2024-01-05T00:00:00.000Z" }), revision: source.profileEvidenceRevision({ subjectId }) });
+  const saveReading = (source) => {
+    const reading = { coverage: { coverage: { latest_played_at: "2024-01-05T00:00:00.000Z" } } };
+    const database = new DatabaseSync(path.join(root, "history.sqlite"));
+    database.prepare("INSERT INTO listener_profile_revisions VALUES ('reading', ?, 1, 'digest', ?)").run(subjectId, JSON.stringify(reading));
+    database.close();
+    return source;
+  };
+  const ahead = saveReading(await open());
+  const expected = answers(await open());
+  assert.equal(await ahead.readAhead({ subjectId }), true);
+  assert.deepEqual(answers(ahead), expected);
+
+  const interrupted = await open();
+  const reading = interrupted.readAhead({ subjectId });
+  await new Promise((resolve) => setImmediate(resolve));
+  store.ingest(projectSpotifyRecentActivity({ subjectId, page: recentPage(), capturedAt }));
+  assert.equal(await reading, false, "the read stops when another window saves a play");
+  const latest = answers(await open());
+  assert.notDeepEqual(latest, expected);
+  assert.deepEqual(answers(interrupted), latest);
+  assert.deepEqual(answers(ahead), latest);
+
+  const stopped = await open();
+  assert.equal(await stopped.readAhead({ subjectId, signal: AbortSignal.abort() }), false);
+  const closing = await open();
+  const last = closing.readAhead({ subjectId });
+  closing.close();
+  assert.equal(await last, false, "closing the store ends the read");
 });
 
 test("private-session plays stay out of recent attention and the daily Taste record", async t => {

@@ -2645,10 +2645,10 @@ test("home artwork and lyrics animate, pause during interaction, and stop with m
   const expectMotion = async (label) => {
     await delay(25);
     terminal.output = "";
-    await delay(300);
-    const frames = terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? [];
-    assert.ok(frames.length >= 2, `${label}: the idle homepage must display successive animation frames`);
-    assert.ok(new Set(frames).size >= 2, `${label}: successive rendered frames must visibly differ`);
+    // A busy machine can hold a frame back, so wait for two that differ rather than for a set time.
+    const frames = () => new Set(terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? []);
+    await waitFor(() => frames().size >= 2, 10_000).catch(() => {});
+    assert.ok(frames().size >= 2, `${label}: the idle homepage must display successive animation frames that visibly differ`);
   };
   const expectStill = async (label) => {
     await delay(25);

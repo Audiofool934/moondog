@@ -5,6 +5,7 @@ import path from "node:path";
 import { TextDecoder } from "node:util";
 
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
+import { clippedText, hashParts, isPlainObject, lexicalCompare } from "../../core/values.mjs";
 
 export const LISTENBRAINZ_HISTORY_SOURCE = "listenbrainz.listen_history";
 export const LISTENBRAINZ_HISTORY_FORMAT = "listenbrainz_listen_json_v1";
@@ -50,16 +51,6 @@ function unusable(message) {
   fail(message, UNUSABLE_LISTEN);
 }
 
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function lexicalCompare(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function normalizedTimestamp(value, label) {
   if (typeof value !== "string") fail(`${label} is invalid.`);
   const milliseconds = Date.parse(value);
@@ -85,16 +76,6 @@ function cleanText(value, maximum, label, index) {
 
 function normalizedIdentityText(value) {
   return value.normalize("NFKC").toLocaleLowerCase("und");
-}
-
-function hashParts(...parts) {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(String(part)).update("\0");
-  return hash.digest("hex");
-}
-
-function clippedText(value, maximum = 512) {
-  return Array.from(value).slice(0, maximum).join("");
 }
 
 function listenedAtTimestamp(value, capturedMilliseconds, index) {

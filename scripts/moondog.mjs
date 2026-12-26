@@ -27,6 +27,7 @@ import { runProfileCommand } from "../src/surfaces/cli/profile-command.mjs";
 import { runListenerProfileCommand, savedProfileActions } from "../src/surfaces/cli/listener-profile-command.mjs";
 import { createWebResearch } from "../src/integrations/web/web-research.mjs";
 import { runModelRolesCommand } from "../src/surfaces/cli/model-roles-command.mjs";
+import { runServeCommand } from "../src/surfaces/cli/serve-command.mjs";
 import { runWebCommand } from "../src/surfaces/cli/web-command.mjs";
 import { runSpotifyCommand } from "../src/surfaces/cli/spotify-command.mjs";
 import { runListenBrainzCommand } from "../src/surfaces/cli/listenbrainz-command.mjs";
@@ -323,6 +324,12 @@ async function main() {
   }
 
   await updater.assertNotUpdating();
+
+  if (options.command === "serve") {
+    // --stop, --now and --status are the command's own.
+    await runServeCommand({ args: argv.slice(1), version: await updater.version() });
+    return;
+  }
 
   if (options.command === "web") {
     if (options.dryRun || options.offline || options.html || options.card || options.save || options.from || options.output) {
@@ -961,7 +968,7 @@ async function main() {
 main()
   .catch((error) => {
     process.stderr.write(`moondog: ${sanitizeTerminalText(error.message)}\n`);
-    process.exitCode = 1;
+    process.exitCode = error.exitCode ?? 1;
   })
   .finally(() => {
     closeSpotifyResolutionCache();

@@ -265,7 +265,7 @@ Eight hours of atmosphere stream a day is dozens to more than a hundred tracks, 
 If those plays counted as recent attention, they would outweigh the listener's own plays within days.
 Moondog would then make more of the same music for a taste that it had made itself.
 In simulations, a recommender trained on data that its own picks shaped made user behavior more uniform without making it more useful ([Chaney et al., 2018](https://arxiv.org/abs/1710.11214)).
-The listening loop already prevents this for stored streaming plays, because a play that Moondog started is not the listener's attention (The listening loop).
+The listening loop already prevents this for stored streaming plays, because a play that Moondog started is not the listener's attention.
 Spotify's own ranking of top artists still includes those plays, and the ledger cannot take them out.
 Generated tracks follow the same rule, and no outside ranking counts them, so the rule holds for them in full.
 
@@ -283,7 +283,7 @@ The evidence attaches to the measured sound, not to the prompt, because a model 
 This may be the most direct way to give the profile its sound dimension.
 
 In the background, a completed track says little.
-The listening loop plans outcome signals for streaming songs; Moondog's own player already records them for the tracks it makes (Next slices).
+The listening loop plans outcome signals for streaming songs; Moondog's own player already records them for the tracks it makes.
 In that plan, a change within 30 seconds is a skip proxy, and a play to the end is a completion.
 A background track that plays to its end often means only that the listener did not notice it.
 So in the atmosphere stream, skips and saves are the signals, completions are mostly noise, and the calibration loop weights them that way.
@@ -360,7 +360,7 @@ The endpoints come only from sources that clear the source-terms gate.
   Decided for generation on 2026-10-29: recent attention from stored plays, recent-play sync rows included, may shape descriptors, while Spotify's own top artists stay out and no name ever reaches a prompt.
   A saved reading partly built from Web API rows raises the same question for the reading source.
   Building prompts only from export-derived evidence is one option.
-  The listening loop's Owner decisions hold the same question for conversations.
+  The same question is open for conversations.
 - Checking each audio source's terms before its recordings are embedded, fingerprinted, or used as generation seeds or interpolation endpoints.
   Apple's Media Services Terms bar measurement or analysis of Content from Apple's services, iTunes Store purchases included.
   They also bar using that Content or its outputs to train, fine-tune, or improve AI models.

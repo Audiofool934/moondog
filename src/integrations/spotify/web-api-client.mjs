@@ -1,5 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { isPlainObject } from "../../core/values.mjs";
+
 export const SPOTIFY_WEB_API_BASE_URL = "https://api.spotify.com/v1";
 
 export const SPOTIFY_WEB_API_LIMITS = Object.freeze({
@@ -65,12 +67,6 @@ export class SpotifyWebApiError extends Error {
 
 function fail(code, message, options) {
   throw new SpotifyWebApiError(code, message, options);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function safeText(value, maximum = SPOTIFY_WEB_API_LIMITS.textLengthMax) {
