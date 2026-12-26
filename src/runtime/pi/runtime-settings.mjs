@@ -1,9 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 
-import { watchSharedFile } from "../../core/state-directory.mjs";
+import { watchSharedFile, writePrivateJson } from "../../core/state-directory.mjs";
 import { resolveMoondogAuthFile } from "./persistent-credential-store.mjs";
 
 const SETTINGS_VERSION = 1;
@@ -94,13 +94,7 @@ export async function writePiRuntimeSelection(
   environment = process.env,
 ) {
   const normalized = normalizeSelection(selection);
-  const settingsFile = resolveMoondogSettingsFile(environment);
-  await mkdir(path.dirname(settingsFile), { recursive: true, mode: 0o700 });
-  await writeFile(
-    settingsFile,
-    `${JSON.stringify({ version: SETTINGS_VERSION, ...normalized }, null, 2)}\n`,
-    { encoding: "utf8", mode: 0o600 },
-  );
+  await writePrivateJson(resolveMoondogSettingsFile(environment), { version: SETTINGS_VERSION, ...normalized });
   return normalized;
 }
 

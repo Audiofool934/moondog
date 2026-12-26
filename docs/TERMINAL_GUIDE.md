@@ -1656,6 +1656,7 @@ Moondog now keeps its initial persistent relationship state in a local SQLite da
 The default path is `~/.local/state/moondog/memory.sqlite`.
 
 `MOONDOG_STATE_HOME`, `MOONDOG_CONFIG_HOME`, and `XDG_STATE_HOME` can redirect that user-state location.
+Keep it out of folders that iCloud Drive, Dropbox, or OneDrive sync: they copy an open database piece by piece, and two computers would overwrite each other's conversations.
 
 The stable local route is `local:main`.
 

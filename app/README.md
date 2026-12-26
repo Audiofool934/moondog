@@ -67,7 +67,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Where the bar has no room between its controls, the title gives way first, then the mark.
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
   It can show one of three scenes in the record's place, engraved in the cover's colours and moved by the same music. Four buttons in its corner, or the left and right arrow keys, choose between them, and the choice is kept.
-  Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last half minute of the song lies behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes.
+  Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last half minute of the song lies behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes. The moon, here, over the mast and on a song's poster, wears its phase of the day, worked out from the date (`moon.mjs`).
   Stars is the sky about its pole, exposed for as long as the song lasts: each trail grows from where its star was at the first note. Trails swell where the notes lie, and an attack runs out through them.
   Signal is a radio mast on a hill: a ring leaves its tip for each moment of the music and carries that moment's notes outward, thick where they lie. The moon crosses the sky once in a song.
   A scene draws at most thirty frames a second and none while nothing moves; with reduced motion it is a still picture that follows the song's place. The mini player is always the record.
@@ -76,6 +76,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - A poster is one engraved sheet to keep, printed from a playlist or album (its page's menu, Make a poster…) or from the listening on the Taste page's record (Poster, beside its range).
   A playlist's record has a band for each song from the rim in, in the colour of its cover, with a width and a swell of the song's own that are the same on every print. A history's bands swell with the plays, and its rows name each year's song, or the artist played most in each part of a shorter range.
   It prints on light or dark paper and saves as an A4 PNG at 300 dots an inch, only where the save dialog says. It is drawn in the window and sent nowhere.
+- A song can be printed too, as the land it made. With Settings › Appearance › Move with the music on, the window keeps how loud each moment was and which notes sounded;
+  once a quarter of the song has been heard, the full window offers its poster. Each line is a moment, the first at the back, risen where its notes lie, and level where nothing was heard.
+  It is kept for the last six songs, only in the window's memory, and never leaves the Mac unless you save the picture (`song-land.mjs`).
 - Conversations on the left are the terminal's conversations, in both directions: one started here shows up in `/resume`, and the other way round.
   While the window shows, a conversation or folder saved in the terminal appears within about two seconds; the core asks SQLite whether another process wrote to the memory store, so nothing is sent when nothing changed.
   The window and the terminal show the same conversation: the one either opened last, with `/new`, `/resume`, `/branch`, Branch, the sidebar or a launch.

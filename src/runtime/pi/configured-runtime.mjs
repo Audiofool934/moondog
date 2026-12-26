@@ -4,7 +4,7 @@ import { PiAgentRuntime } from "./agent-runtime.mjs";
 import { createPiAuthContext } from "./authentication.mjs";
 import { readModelRoles } from "./model-roles.mjs";
 import { isMoondogProvider } from "./moondog-model.mjs";
-import { getPublicPiModelCatalog } from "./public-model-catalog.mjs";
+import { getPublicPiModelCatalog, PI_CATALOG_VERSION } from "./public-model-catalog.mjs";
 import { createPersistentCredentialStore } from "./persistent-credential-store.mjs";
 import { clampEffort, EFFORT_LEVELS, readPiRuntimeSelection } from "./runtime-settings.mjs";
 
@@ -18,7 +18,7 @@ export class OfflineAgentRuntime {
     return {
       state: "offline",
       adapter: "pi_agent_core",
-      pi_version: "1.6.0",
+      pi_version: PI_CATALOG_VERSION,
       reason: this.reason,
       ...this.selection,
       session_persistence: "none",

@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { writePrivateJson } from "../../core/state-directory.mjs";
 import { resolveMoondogAuthFile } from "../../runtime/pi/persistent-credential-store.mjs";
 
 const SETTINGS_VERSION = 1;
@@ -68,8 +69,6 @@ export async function readLastfmConfiguration(environment = process.env) {
 
 export async function writeLastfmConfiguration(apiKey, environment = process.env) {
   const normalized = normalizeLastfmApiKey(apiKey);
-  const settingsFile = resolveLastfmSettingsFile(environment);
-  await mkdir(path.dirname(settingsFile), { recursive: true, mode: 0o700 });
-  await writeFile(settingsFile, `${JSON.stringify({ version: SETTINGS_VERSION, api_key: normalized }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(resolveLastfmSettingsFile(environment), { version: SETTINGS_VERSION, api_key: normalized });
   return { apiKey: normalized, source: "settings", root: apiRoot(environment) };
 }

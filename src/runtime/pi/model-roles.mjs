@@ -1,7 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { writePrivateJson } from "../../core/state-directory.mjs";
 import { isMoondogProvider } from "./moondog-model.mjs";
 import { resolveMoondogAuthFile } from "./persistent-credential-store.mjs";
 
@@ -121,16 +121,7 @@ export function writeModelRole(roleId, value, environment = process.env) {
     const roles = { ...(await readDocument(environment).catch(() => ({}))) };
     if (choice) roles[roleId] = choice;
     else delete roles[roleId];
-    const file = resolveModelRolesFile(environment);
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    // Another Moondog may read the roles at any moment, so it never sees half a file.
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, `${JSON.stringify({ version: ROLES_VERSION, roles }, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-      await rename(temporary, file);
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writePrivateJson(resolveModelRolesFile(environment), { version: ROLES_VERSION, roles });
     return choice;
   });
   writing = next.catch(() => {});
