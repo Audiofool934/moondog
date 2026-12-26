@@ -1190,6 +1190,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // view model, so the two say the same thing in the same words. The saved reading comes beside it. The window
   // asks again each time the page opens and after anything that can change it: a reply, an import, a choice.
   let tasteSequence = 0;
+  let tasteShown = false;
   let buildState = { state: "idle" };
   let activeBuild = null;
   let playlistTasteImport = null;
@@ -1245,13 +1246,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const show = (page) => {
       if (closed || sequence !== tasteSequence) return false;
       send({ type: "taste", ...page, build: buildState });
+      tasteShown ||= page.state === "ready";
       return true;
     };
     const tr = screenTranslator(base.locale);
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
     const importSourceHistory = await base.importSourceHistory?.();
     if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
-    // A long history is read in small steps, so the rest of the window is answered meanwhile.
+    // A long history takes a while to read. Until a first full page, the saved reading is shown meanwhile.
+    if (!tasteShown && await base.listeningReadSoon?.() === false) {
+      show({ state: "reading", lines: [], reading: await savedReading(tr, { unchecked: true }), importSourceHistory });
+    }
     await base.readListeningAhead?.();
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
     const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
@@ -1270,9 +1275,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       ask: tr("Find me 3 songs to go to from here, and tell me why each one.") });
   }
   // The reading a connected model wrote with /profile build: its summary and the findings /profile saved shows.
-  async function savedReading(tr) {
+  async function savedReading(tr, input = { includeBuildStatus: true }) {
     if (base.profileBuildReady?.() !== true) return null;
-    const value = await base.getListenerProfile?.({ includeBuildStatus: true });
+    const value = await base.getListenerProfile?.(input);
     const resumeBuildId = value?.resumable_build?.build_id;
     const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
     const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};

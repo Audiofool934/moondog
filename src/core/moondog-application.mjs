@@ -58,8 +58,8 @@ const playlistEntries = (found) => found.tracks.map((track) => ({
   ...(track.album ? { album: track.album } : {}), ...(track.isrc ? { isrc: track.isrc } : {}),
 }));
 const playlistSource = ({ provider, id, url, cover }) => ({ provider, id, url, ...(cover ? { cover } : {}) });
-// How long a reply waits for a long history to be read before it goes on with the reading as saved.
-const REPLY_PATIENCE_MS = 300;
+// How long a reply or the Taste page waits for a long history to be read before it goes on with the reading as saved.
+const READ_PATIENCE_MS = 300;
 const TITLE_LANGUAGE_TIMEOUT_MS = 10_000;
 
 // Whether a record's name is written in a language. A short name gives the word-based guess little to
@@ -516,16 +516,21 @@ export class MoondogApplication {
     return await this.domainServices?.readAhead?.(options) ?? null;
   }
 
-  /**
-   * The profile's state and the saved reading, for a reply. A reply doesn't wait for a long history: past
-   * a moment, it gets the reading as saved, marked as not checked yet, and the read goes on behind it.
-   */
-  async replyProfile({ patienceMs = REPLY_PATIENCE_MS } = {}) {
+  /** Whether the history is read within a moment. The read goes on when it isn't. */
+  async listeningReadSoon({ patienceMs = READ_PATIENCE_MS } = {}) {
     let timer;
     const read = this.readListeningAhead().catch(() => null);
     const outcome = await Promise.race([read, new Promise((resolve) => { timer = setTimeout(resolve, patienceMs, false); })]);
     clearTimeout(timer);
-    if (outcome !== false) {
+    return outcome !== false;
+  }
+
+  /**
+   * The profile's state and the saved reading, for a reply. A reply doesn't wait for a long history: past
+   * a moment, it gets the reading as saved, marked as not checked yet, and the read goes on behind it.
+   */
+  async replyProfile(options) {
+    if (await this.listeningReadSoon(options)) {
       const [profile, reading] = await Promise.all([this.profileStatus(), this.getListenerProfile()]);
       return { state: profile.state, reading };
     }
