@@ -548,6 +548,26 @@ test("a 429 is asked again only when the provider asks for a short wait", async 
   assert.deepEqual(fixture.waits, [2000]);
 });
 
+test("a reply that breaks off is asked again before its first byte, and ends as a lost connection after it", async () => {
+  const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+  // One that sends its headers and nothing else, then one that breaks within the words.
+  const breaking = (...texts) => {
+    const parts = texts.map((text) => new TextEncoder().encode(text));
+    return new Response(new ReadableStream({ pull(controller) { if (parts.length) controller.enqueue(parts.shift()); else controller.error(new TypeError("terminated", { cause: reset })); } },
+      { highWaterMark: 0 }), { headers: { "content-type": "text/event-stream" } });
+  };
+  const early = runtimeFixture(({ count }) => count === 1 ? breaking() : textResponse("The ferry."));
+  const retries = [];
+  const whole = await early.runtime.prompt("A question", { onModelRetry: (retry) => retries.push(retry) });
+  assert.equal(whole.text, "The ferry.");
+  assert.deepEqual([early.requests.length, retries.length], [2, 1]);
+
+  const late = runtimeFixture(() => breaking(eventText(completionChunk({ content: "Try the " }))));
+  let shown = "";
+  await assert.rejects(late.runtime.prompt("A question", { onTextDelta: (delta) => { shown += delta; } }), { code: "model_connection_failed" });
+  assert.deepEqual([shown, late.requests.length], ["Try the ", 1]);
+});
+
 test("a connection that died while the computer slept is given up, and asked again when no answer had begun", async (t) => {
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
@@ -580,7 +600,7 @@ test("a connection that died while the computer slept is given up, and asked aga
   assert.equal(new TextDecoder().decode((await reader.read()).value), "half");
   const rest = reader.read();
   wake();
-  await assert.rejects(rest, { code: "ECONNRESET" });
+  await assert.rejects(rest, { code: "model_connection_failed" });
   assert.equal(watchers.size, 0);
 
   const third = await ask(url, { method: "POST", body: "{}" });
@@ -588,4 +608,10 @@ test("a connection that died while the computer slept is given up, and asked aga
   assert.equal(await third.text(), "half and whole");
   await delay(100);
   assert.equal(watchers.size, 0, "a finished reply is no longer watched");
+
+  const stop = new AbortController();
+  await ask(url, { method: "POST", body: "{}", signal: stop.signal });
+  assert.equal(watchers.size, 1);
+  stop.abort();
+  assert.equal(watchers.size, 0, "nor is a stopped one whose reader is dropped");
 });

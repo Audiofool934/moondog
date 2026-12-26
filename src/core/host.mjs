@@ -69,6 +69,17 @@ export function openInDefaultBrowser(url, platform = process.platform) {
 }
 
 /**
+ * A signal that aborts after ms, or with any of the given signals. Node never frees an
+ * AbortSignal.any() with an AbortSignal.timeout() in it when the other signal aborts it and nothing listened, and
+ * a server that runs for days makes many.
+ */
+export function signalWithin(ms, ...signals) {
+  const late = new AbortController();
+  setTimeout(() => late.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms).unref?.();
+  return AbortSignal.any([late.signal, ...signals.filter(Boolean)]);
+}
+
+/**
  * Tells when the computer has slept: the clock moved on much further than a timer did. A clock set ahead by hand
  * looks the same. Returns a function that stops watching.
  */

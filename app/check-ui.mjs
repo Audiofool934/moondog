@@ -1,5 +1,5 @@
 // Page-side interaction checks for the fictional-data harness, not shipped with the app.
-// MOONDOG_HARNESS_STATES=long,player,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error,reply,taste-view,taste@760x600 MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
+// MOONDOG_HARNESS_STATES=long,player,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error,reply,taste-view,dropped,taste@760x600 MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const $ = (name) => document.querySelector(`[data-${name}]`);
@@ -258,6 +258,16 @@ if (harness.state === "reply") {
   window.dispatchEvent(new Event("focus"));
   await drawn();
   assert(before !== after && words() === before, "The conversations move to their new day when the window is looked at after midnight");
+}
+
+// A reply whose connection broke keeps its words and says why, and the message behind it says that it waits.
+if (harness.state === "dropped") {
+  await wait(2500);
+  const text = document.querySelector(".turn.reply:last-of-type .text").textContent;
+  assert(text.startsWith("Two candidates so far.") && text.endsWith("The connection to the model dropped."), "The words already read stay, with the reason after them");
+  assert([...document.querySelectorAll(".turn .actions .button")].some((button) => button.textContent === "Try again"), "The question can be asked again");
+  assert($("queued-messages").textContent.startsWith("Paused. These go after the next reply."), "The waiting message says why it waits");
+  return { dropped: "checked" };
 }
 
 // Messages sent while a reply runs: they wait above the composer in order, Enter adds one without

@@ -723,7 +723,7 @@ function drawStatus(node, turn) {
 }
 // A reply updates in place: the words redraw as they arrive, the status changes only when it changes.
 function drawReply(node, turn, index) {
-  const className = `turn reply${turn.streaming ? " streaming" : ""}${turn.failed ? " failed" : ""}${turn.local ? " local" : ""}`;
+  const className = `turn reply${turn.streaming ? " streaming" : ""}${turn.failed && !turn.kept ? " failed" : ""}${turn.local ? " local" : ""}`;
   if (node.className.replace(" arrive", "") !== className) node.className = `${className}${node.classList.contains("arrive") ? " arrive" : ""}`;
   const parts = node.parts ??= { memo: { blocks: [], nodes: [] } };
   drawStatus(node, turn);
@@ -1751,10 +1751,16 @@ function takeBack(id) {
   input.focus();
   if (composerEmpty()) send({ type: "unqueue", session: composerSession, id, back: true });
 }
-function renderQueued() {
+// After a reply that failed, the waiting messages stay until one ends well. The next one starts at once after any
+// other, so the line that says so comes only when nothing has started for a moment.
+let pausedTimer = null;
+const queuePaused = () => !state.streaming && state.queued.some((item) => !item.imagesLost);
+function renderQueued({ paused = false } = {}) {
+  clearTimeout(pausedTimer);
+  if (!paused && queuePaused()) pausedTimer = setTimeout(() => { if (queuePaused()) renderQueued({ paused: true }); }, 1000);
   const list = $("queued-messages");
   list.hidden = !state.queued.length;
-  list.replaceChildren(...state.queued.map((item) => {
+  list.replaceChildren(...(paused ? [make("p", "queued-paused", t("queuePaused"))] : []), ...state.queued.map((item) => {
     const row = make("div", "queued-message");
     const words = make("button", "queued-words");
     words.type = "button";
@@ -2999,7 +3005,10 @@ function receive({ data }) {
           const reason = data.connection ? "unreachable" : MODEL_REFUSALS[data.code];
           if (reason) turn.text += `\n\n${t(reason)}`;
         } else {
-          turn.text = data.connection ? t("unreachable") : t(MODEL_REFUSALS[data.code] ?? "noticeFailed");
+          // The words already read stay, with why they end there. After a tool ran they may claim what did not happen.
+          turn.kept = Boolean(turn.text.trim()) && !data.toolsExecuted;
+          const reason = t(data.connection ? turn.kept ? "connectionDropped" : "unreachable" : MODEL_REFUSALS[data.code] ?? "noticeFailed");
+          turn.text = turn.kept ? `${turn.text}\n\n${reason}` : reason;
           turn.failed = true;
         }
         if (data.message) console.warn(`[moondog] turn failed: ${data.message}`);
@@ -3007,6 +3016,7 @@ function receive({ data }) {
       }
       if (state.streaming === data.id) state.streaming = null;
     }
+    renderQueued();
     renderConversation();
     renderInspector();
   }

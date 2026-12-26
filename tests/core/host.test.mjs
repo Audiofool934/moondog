@@ -4,8 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
-import { watchForWake, within } from "../../src/core/host.mjs";
+import { signalWithin, watchForWake, within } from "../../src/core/host.mjs";
 
 const host = new URL("../../src/core/host.mjs", import.meta.url).href;
 
@@ -59,4 +62,25 @@ test("a clock that moves on without its timers means the computer slept", async 
   t.mock.timers.tick(5_000);
   assert.equal(woke, 1, "one sleep is one wake");
   stop();
+});
+
+test("a signal with a time limit aborts late or with another, and is freed when nobody listened", async () => {
+  const short = signalWithin(5);
+  await delay(50);
+  assert.throws(() => short.throwIfAborted(), { name: "TimeoutError" });
+  const stop = new AbortController();
+  const signal = signalWithin(60_000, undefined, stop.signal);
+  stop.abort(new Error("Stopped."));
+  assert.throws(() => signal.throwIfAborted(), /Stopped/u);
+
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc");
+  const made = Array.from({ length: 20 }, () => {
+    const other = new AbortController();
+    const unheard = new WeakRef(signalWithin(60_000, other.signal));
+    other.abort();
+    return unheard;
+  });
+  for (let round = 0; round < 10 && made.some((ref) => ref.deref()); round += 1) { await delay(10); collect(); }
+  assert.equal(made.filter((ref) => ref.deref()).length, 0);
 });

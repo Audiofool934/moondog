@@ -127,23 +127,34 @@ function wakeGuard(signal, { watch, silenceMs }) {
     late = setTimeout(() => lost.abort(Object.assign(new Error("The connection was lost while the computer slept."), { code: "ECONNRESET" })), silenceMs);
   };
   const stopWatching = watch(() => { wokeAt = performance.now(); arm(); });
-  const end = () => { clearTimeout(late); stopWatching(); };
+  const end = () => { clearTimeout(late); stopWatching(); signal?.removeEventListener("abort", end); };
+  // Whoever stops a reply may leave its body unread, without a word to it.
+  signal?.addEventListener("abort", end);
   return {
     signal: signal ? AbortSignal.any([signal, lost.signal]) : lost.signal,
     end,
-    /** The same response, whose body tells the guard what arrives. */
-    follow(response) {
+    /**
+     * The same response, once its first bytes are here: one that breaks before them rejects, so it can be asked again.
+     * broken(cause) gives the error for one that breaks later.
+     */
+    async follow(response, broken) {
       if (!response.ok || !(response.body instanceof ReadableStream)) { end(); return response; }
       const reader = response.body.getReader();
+      const read = async () => {
+        const part = await reader.read();
+        if (part.done) end();
+        else if (late && performance.now() - wokeAt < WAKE_LEFTOVERS_MS) arm();
+        else { clearTimeout(late); late = null; }
+        return part;
+      };
+      let first = await read();
       const body = new ReadableStream({
         async pull(controller) {
           try {
-            const { done, value } = await reader.read();
-            if (done) { end(); controller.close(); return; }
-            if (late && performance.now() - wokeAt < WAKE_LEFTOVERS_MS) arm();
-            else { clearTimeout(late); late = null; }
-            controller.enqueue(value);
-          } catch (error) { end(); controller.error(error); }
+            const { done, value } = first ?? await read();
+            first = null;
+            if (done) controller.close(); else controller.enqueue(value);
+          } catch (error) { end(); controller.error(broken(error)); }
         },
         cancel(reason) { end(); return reader.cancel(reason); },
       }, { highWaterMark: 0 });
@@ -153,7 +164,7 @@ function wakeGuard(signal, { watch, silenceMs }) {
   };
 }
 
-/** Recover rejected model HTTP fetches, and overloaded answers, before a stream exists. */
+/** Recover rejected model HTTP fetches, and overloaded answers, before anything of the answer arrived. */
 export function createModelFetch({
   provider,
   fetchImpl = globalThis.fetch,
@@ -170,11 +181,18 @@ export function createModelFetch({
     // Connection failures and overloaded answers each have their own small budget.
     let overloadAttempts = 0;
     let attempt = 0;
+    const lostConnection = (cause) => {
+      const error = createModelConnectionError({ provider, cause });
+      onFailure?.(error);
+      return error;
+    };
+    // What arrived can't be taken back, so an answer that breaks off ends there, as a lost connection.
+    const broken = (cause) => (signal?.aborted || !connectionFailure(cause) ? cause : lostConnection(cause));
     for (;;) {
       signal?.throwIfAborted();
       const guard = wakeGuard(signal, { watch, silenceMs: wakeSilenceMs });
       try {
-        const response = guard.follow(await fetchImpl(input, { ...init, signal: guard.signal }));
+        const response = await guard.follow(await fetchImpl(input, { ...init, signal: guard.signal }), broken);
         // A provider that is overloaded answers before it produces anything, so the same request
         // is sent again after a short wait. Other status codes and body errors stay Pi's.
         const retryAfter = overloadRetryDelay(response, overloadAttempts);
@@ -203,9 +221,7 @@ export function createModelFetch({
           attempt += 1;
           continue;
         }
-        const error = createModelConnectionError({ provider, cause });
-        onFailure?.(error);
-        throw error;
+        throw lostConnection(cause);
       }
     }
   };

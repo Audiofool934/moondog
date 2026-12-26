@@ -75,6 +75,7 @@ export function nameFitsLanguage(name, locale) {
   if (locale === "ja" && (guess === "zh" || guess === "zh-Hant") && !/\p{Script=Hangul}/u.test(text)) return true;
   return guess === locale;
 }
+import { signalWithin } from "./host.mjs";
 import { createSongRelay, relayRuns } from "./song-relay.mjs";
 import { createPlaybackSelection, DEFAULT_PLAYBACK_SERVICE, normalizePlaybackService } from "./playback-preferences.mjs";
 
@@ -2168,7 +2169,7 @@ export class MoondogApplication {
   async #titleInSettingLanguage(compiled, nameRecord, signal) {
     if (typeof nameRecord !== "function" || nameFitsLanguage(compiled.title, this.locale)) return compiled.title;
     const terms = compiled.descriptors.map((descriptor) => descriptor.term);
-    const timeout = AbortSignal.timeout(TITLE_LANGUAGE_TIMEOUT_MS);
+    const timeout = signalWithin(TITLE_LANGUAGE_TIMEOUT_MS);
     try {
       const name = await Promise.race([
         this.#streamNamer(nameRecord, compiled)({ draft: compiled.title, featured: terms.slice(0, 3), sound: terms.slice(3),

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { signalWithin } from "../../core/host.mjs";
 import { musicHash, musicText, prepareMusicBundle } from "../../profile/music-import-bundle.mjs";
 import { readLastfmConfiguration } from "./settings.mjs";
 import { MOONDOG_USER_AGENT } from "../user-agent.mjs";
@@ -70,7 +71,7 @@ async function lastfmCall({ root, apiKey, method, params, fetchImpl, signal, sle
   for (let attempt = 1; ; attempt += 1) {
     signal?.throwIfAborted();
     await pace();
-    const timeout = AbortSignal.timeout(20_000);
+    const timeout = signalWithin(20_000);
     let response;
     let body = null;
     try {

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // The release workflow checks a tag with scripts/release-version.mjs before npm ci, so this module and
 // what it imports load no npm package. settings.json lives beside auth.json.
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
-import { beforeComputerStarted } from "./host.mjs";
+import { beforeComputerStarted, signalWithin } from "./host.mjs";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 
 const exec = promisify(execFile);
@@ -165,7 +165,7 @@ export function createApplicationUpdater({ root = DEFAULT_ROOT, environment = pr
     }
     let result;
     try {
-      const controller = AbortSignal.timeout(5_000);
+      const controller = signalWithin(5_000);
       const fetchChannel = async candidate => {
         const response = await fetchImpl(`https://registry.npmjs.org/@audiofool%2fmoondog/${candidate}`, {
           signal: signal ? AbortSignal.any([signal, controller]) : controller,
@@ -271,7 +271,7 @@ export function createApplicationUpdater({ root = DEFAULT_ROOT, environment = pr
       } else {
         const prefix = path.join(stage, "install");
         const response = await fetchImpl(release.tarball, { redirect: "error",
-          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
+          signal: signalWithin(60_000, signal) });
         if (!response.ok) throw failure("update_download_failed", "The release package could not be downloaded. Nothing was installed.");
         const archive = await boundedBody(response, 16 * 1024 * 1024);
         if (`sha512-${createHash("sha512").update(archive).digest("base64")}` !== release.integrity) throw failure("update_integrity_failed", "The package did not match the published checksum. Nothing was installed.");
