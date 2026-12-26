@@ -55,7 +55,7 @@ try {
         [...(keep ? ["-crop", "0", "0", String(width), String(kept)] : []), ...(scaled ? ["-resize", String(scaled), "0"] : [])]);
       console.log(`${name}-${theme}.webp ${scaled ?? width}x${scaled ? Math.round(kept * scaled / width) : kept}`);
     }
-    await webp(path.join(root, "assets", "demo", `moondog-desktop-${theme}.png`), path.join(out, `room-${theme}.webp`));
+    await webp(path.join(root, "assets", "demo", `moondog-desktop-${theme}.webp`), path.join(out, `room-${theme}.webp`));
     console.log(`room-${theme}.webp`);
   }
 } finally {
