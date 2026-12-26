@@ -141,13 +141,13 @@ img { -webkit-user-drag: none; }
   color: var(--text-2); font-size: var(--t-small); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .mini-song:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
 .mini-song:active { background: var(--press); }
-.mini-song img { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
-.mini-song img:not([src]) { visibility: hidden; }
-.mini-song span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-song img, .mini-record { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
+.mini-song img:not([src]), .mini-song img[src] + .mini-record { display: none; }
+.mini-record { background: var(--hover); overflow: hidden; }
+.mini-song [data-mini-song] { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Too little room for a few letters: the cover stands alone, and the words stay the button's name and tooltip. */
-.mini-song.cover-only:has(img[src]) { gap: 0; padding-inline: 4px; }
-.mini-song.cover-only:has(img[src]) span { width: 0; }
-.mini-song.cover-only img:not([src]) { display: none; }
+.mini-song.cover-only { gap: 0; padding-inline: 4px; }
+.mini-song.cover-only [data-mini-song] { width: 0; }
 .mini .tool { color: var(--text-2); }
 .mini .tool .icon { width: 14px; height: 14px; }
 /* On Air, Moondog's own channel, stands evenly spaced with the window's own controls after it, so the

@@ -294,10 +294,12 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     if (!picks && byArtist) items.sort((a, b) => key(a).localeCompare(key(b)));
     const initials = new Map();
     items.forEach((album, i) => {
-      const letter = Array.from(key(album))[0]?.toUpperCase();
-      if (letter && !initials.has(letter)) initials.set(letter, i);
+      // An accented letter stands with its plain one; a name in another script, a digit or a sign stands under #.
+      const first = key(album).normalize("NFD")[0]?.toUpperCase();
+      const letter = /^[A-Z]$/u.test(first) ? first : "#";
+      if (first && !initials.has(letter)) initials.set(letter, i);
     });
-    const stops = [...initials].filter(([letter]) => /^[A-Z]$/u.test(letter));
+    const stops = [...initials];
     rail.replaceChildren(...stops.map(([letter, i]) => {
       const jump = button("", "", () => { pane.scrollTop = Math.floor(i / columns) * pitch; paint(); focusAt(i); });
       jump.textContent = letter;

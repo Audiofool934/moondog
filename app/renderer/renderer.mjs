@@ -18,7 +18,7 @@ import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl, drawCover, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -30,7 +30,7 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, thumb, tooltips, travel } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, smallRecord, thumb, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
 import { createUpNext } from "./up-next.mjs";
@@ -2305,6 +2305,9 @@ function tick() {
   tickTimer = setTimeout(tick, 1000 - (now.progressMs % 1000) + 4);
 }
 document.addEventListener("visibilitychange", tick);
+// Under the cover lies the song's record, for a song with no picture or one whose picture can't load.
+drawCover($("art-record"), null, "record", { songs: 1 });
+$("mini-record").append(smallRecord());
 // Up next, with the songs queued and the host's picks after them (up-next.mjs).
 const upNext = createUpNext({ list: $("queue"), panel: $("next-panel"), state, send, t: tr, menu: (items, event) => menu(items, event), previews, room: {
   now: nowPlaying,
