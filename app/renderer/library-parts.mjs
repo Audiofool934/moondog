@@ -184,6 +184,15 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
   if (confirmed) send({ type: "library-refresh", token: preview.token });
 }
 
+/** The collection of the listener's own music files (src/integrations/local-music). Its name is Moondog's until they give it another. */
+export const LOCAL_MUSIC = "library:local";
+export const localName = (playlist, t) => (playlist?.id === LOCAL_MUSIC && (playlist.unnamed || playlist.name === "Local music")
+  ? { ...playlist, unnamed: true, name: t("localMusic") } : playlist);
+export async function chooseMusicFolder({ native = globalThis.window?.moondogApp, send, title }) {
+  const path = await native?.chooseFolder?.({ title });
+  if (path) send({ type: "music-folder-add", path });
+}
+
 /**
  * The menus the sidebar, the face and the open playlist share. Each place adds only what is its own: where a
  * name is typed (`rename`), and what making something new means there.
@@ -229,8 +238,9 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
   };
   /** Asks, then deletes; answers whether the playlist went. */
   async function deletePlaylist(playlist) {
-    const confirmed = await window.moondogApp?.confirm?.({ message: t()("deletePlaylistQuestion", { name: playlist.name }), detail: t()("deletePlaylistDetail"),
-      confirm: t()("delete"), cancel: t()("cancel") });
+    const local = playlist.id === LOCAL_MUSIC;
+    const confirmed = await window.moondogApp?.confirm?.({ message: local ? t()("localMusicRemoveQuestion") : t()("deletePlaylistQuestion", { name: playlist.name }),
+      detail: t()(local ? "musicFolderRemoveDetail" : "deletePlaylistDetail"), confirm: t()(local ? "musicFolderRemove" : "delete"), cancel: t()("cancel") });
     if (confirmed) send({ type: "library-playlist-delete", id: playlist.id });
     return Boolean(confirmed);
   }
@@ -292,11 +302,17 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
   }
   /** The menu for making something new; answers "playlist", "folder" or "import". */
   const newMenu = (event, { folders = true } = {}) => menu([{ id: "playlist", label: t()("newPlaylist") }, { id: "folder", label: t()("newFolder"), enabled: folders },
-    { type: "separator" }, { id: "import", label: t()("importPlaylist") }], event);
+    { type: "separator" }, { id: "import", label: t()("importPlaylist") },
+    ...(native?.chooseFolder ? [{ id: "music-folder", label: `${t()("addMusicFolder")}…` }] : [])], event).then((chosen) => {
+    // A folder of music needs no name typed, so it is done here for every place that offers the menu.
+    if (chosen !== "music-folder") return chosen;
+    void chooseMusicFolder({ native, send, title: t()("addMusicFolder") });
+    return null;
+  });
   // A row can append only to the player the listener sees. Music.app exposes no editable queue.
   function queuePlayer(entry, now) {
     if (!now || now.making || now.canQueue === false || state.onAir) return null;
-    if (now.local) return (entry.kind === "made" ? entry.audio_kept : state.playbackService === "apple_music") ? "moondog" : null;
+    if (now.local) return (entry.kind === "made" ? entry.audio_kept : entry.on_device || state.playbackService === "apple_music") ? "moondog" : null;
     const service = now.service ?? "spotify";
     return entry.kind === "song" && service === state.playbackService && ["spotify", "netease"].includes(service) ? service : null;
   }

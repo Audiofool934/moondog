@@ -286,6 +286,7 @@ They are in a collection called Local music, and any of them can go in Saved or 
 Moondog only reads the files. It reads a folder again when something in it changes, and a renamed or moved song keeps its place in your playlists.
 
 `/library folders` lists the folders, `/library scan` reads them again now, and `/library remove-folder` takes one out without touching its files.
+In the desktop app, Settings under Import does the same.
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
 A playlist that is all files plays on any service. With Apple Music chosen, files and Apple Music songs play in one queue.

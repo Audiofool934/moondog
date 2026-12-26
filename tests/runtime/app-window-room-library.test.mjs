@@ -10,9 +10,10 @@ import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
 import { createPreviews } from "../../app/renderer/previews.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { createLocalMusic } from "../../src/integrations/local-music/local-music.mjs";
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 
@@ -173,6 +174,62 @@ test("the window appends the selected Library row and reads the changed queue im
   assert.equal(messages.findLast((message) => message.type === "library-queued").state, "queued");
   const player = messages.findLast((message) => message.type === "player");
   assert.deepEqual([player.now.title, player.now.playing, player.now.progressMs, ...player.next.map((track) => track.title)], ["Current", false, 32000, "Selected"]);
+});
+
+test("the window adds a folder of music, hears it read, and deleting the collection forgets the folder", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-window-folder-"));
+  const music = path.join(root, "Music");
+  await mkdir(music);
+  // A silent wave too short to say much; its name gives the song.
+  await writeFile(path.join(music, "01 - Mara Vale - Midnight Lines.wav"), Buffer.from("524946462600000057415645666d74201000000001000100401f0000401f00000100080064617461020000008080", "hex"));
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const localMusic = await createLocalMusic({ libraryStore: store, environment: { MOONDOG_STATE_HOME: path.join(root, "state"), PATH: "" } });
+  const messages = [];
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: { ...application(store), localMusic }, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; await localMusic.close(); store.close(); await rm(root, { recursive: true, force: true }); });
+  const latest = (type) => messages.findLast((message) => message.type === type);
+  const until = async (ready) => { while (!ready()) await new Promise((resolve) => { setTimeout(resolve, 20); }); };
+  await settle();
+  assert.deepEqual(latest("music-folders").folders, []);
+
+  listener({ data: { type: "music-folder-add", path: path.join(root, "Nowhere") } });
+  await until(() => latest("notice"));
+  assert.equal(latest("notice").code, "local_music_folder_missing");
+
+  listener({ data: { type: "music-folder-add", path: music } });
+  await until(() => latest("music-folders").folders[0]?.songs === 1 && !latest("music-folders").scanning && latest("library").playlists.some((each) => each.id === "library:local"));
+  assert.equal(latest("music-folder-added").name, "Music");
+
+  listener({ data: { type: "library-playlist-delete", id: "library:local" } });
+  await until(() => !latest("music-folders").folders.length && !latest("library").playlists.some((each) => each.id === "library:local"));
+  assert.deepEqual(await readdir(music), ["01 - Mara Vale - Midnight Lines.wav"], "the listener's file stays");
+});
+
+test("Local music is named in the window's language until the listener names it", () => {
+  const given = { id: "library:local", name: "Local music" };
+  const shown = localName(given, windowStrings("zh"));
+  assert.equal(shown.name, "本地音乐");
+  assert.equal(localName(shown, windowStrings("fr")).name, "Musique locale", "a new language renames it again");
+  assert.equal(localName({ ...given, name: "My records" }, windowStrings("zh")).name, "My records");
+  assert.equal(localName({ id: "other", name: "Local music" }, windowStrings("zh")).name, "Local music");
+});
+
+test("the new menu adds a folder of music where the desktop can choose one", async () => {
+  const sent = [];
+  const make = (native) => libraryActions({ state: {}, send: (message) => sent.push(message), t: () => windowStrings("en"), native,
+    menu: async (items) => items.find((item) => item.id === "music-folder")?.id ?? "playlist" });
+  assert.equal(await make({ chooseFolder: async () => "/music" }).newMenu({}), null);
+  await tick();
+  assert.deepEqual(sent, [{ type: "music-folder-add", path: "/music" }]);
+  assert.equal(await make({ chooseFolder: async () => null }).newMenu({}), null);
+  await tick();
+  assert.equal(sent.length, 1, "a cancelled choice adds nothing");
+  assert.equal(await make({}).newMenu({}), "playlist");
 });
 
 test("Saved and the listener's playlists offer file export offline in the sidebar and open sleeve", async () => {

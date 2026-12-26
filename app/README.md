@@ -228,6 +228,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A longer reply or a question answered in words opens the conversation as it arrives.
 - The library is also the sidebar's second view: Saved, then folders and playlists, folders inside folders four levels deep, with songs and the tracks Moondog made side by side.
   Its `+` makes a playlist or a folder, or imports a playlist from a Spotify, Apple Music, NetEase Music or QQ Music link; the window shows what it read and asks before it keeps the copy, and whether it should shape your taste.
+  It also adds a folder of your own music files, as do Settings under Import and a folder dropped on the window.
+  The songs in it are songs like any other: they play from their files, and go in Saved, playlists and albums beside the ones from your services.
+  Settings shows how far reading a folder has come and takes one out again; the files are only read.
   The sidebar's tabs switch only the sidebar; a click on a playlist turns the room to the library and opens it there, and its `⋯` button or a right-click opens its menu.
   It is the same library as `/library` in the terminal, in `library.sqlite` in Moondog's state folder.
 - The sidebar's views show as tabs or split in two.

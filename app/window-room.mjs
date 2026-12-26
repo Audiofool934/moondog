@@ -4,6 +4,7 @@
 // Several conversations can answer at once, each in its own slot; settings, sign-in,
 // devices and imports go through the same services the terminal uses.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
 import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
@@ -11,6 +12,7 @@ import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
+import { LOCAL_LIBRARY_ID } from "../src/integrations/local-music/local-music.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
@@ -1376,6 +1378,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (!first) librarySoon();
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
+  // The listener's folders of music and how far reading them has come. A scan reports often, so the window hears a few times a second.
+  const localMusic = base.localMusic ?? null;
+  let foldersTimer = null;
+  const sendMusicFolders = () => { if (localMusic && !closed) send({ type: "music-folders", ...localMusic.status() }); };
+  const unsubscribeFolders = localMusic?.subscribe(() => {
+    foldersTimer ??= setTimeout(() => { foldersTimer = null; sendMusicFolders(); }, 250);
+  }) ?? null;
   const libraryNotice = (error, action) => send({ type: "notice",
     code: action === "library-refresh" && error?.code === "playlist_preview_gone" ? "playlist_refresh_stale" : error?.code ?? "library_failed",
     message: errorText(error) });
@@ -1404,7 +1413,19 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (!data.id) send({ type: "library-made", id: saved.id });
     },
     // The open playlist's next read finds it gone and closes it in the window.
-    "library-playlist-delete": (data) => { library.deletePlaylist(String(data.id ?? "")); },
+    "library-playlist-delete": async (data) => {
+      const id = String(data.id ?? "");
+      // The collection of local music is read from its folders, so it goes when they do.
+      if (id === LOCAL_LIBRARY_ID && localMusic?.folders().length) await localMusic.removeAll();
+      else library.deletePlaylist(id);
+    },
+    "music-folders": () => sendMusicFolders(),
+    "music-folder-add": async (data) => {
+      if (!localMusic) throw Object.assign(new Error("Local music isn't available."), { code: "library_not_ready" });
+      const { folder } = await localMusic.addFolder(String(data.path ?? ""));
+      send({ type: "music-folder-added", name: path.basename(folder.path) });
+    },
+    "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },
     "library-entries-remove": (data) => library.removeEntries(String(data.playlistId ?? ""), idsOf(data)),
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.
@@ -1852,6 +1873,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unwatchFirstRun?.();
       unsubscribeStream?.();
       unsubscribeLibrary?.();
+      unsubscribeFolders?.();
+      clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
@@ -1910,6 +1933,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: session, pending, running: [], transcript: [] });
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
+    sendMusicFolders();
     void base.refreshLibraryCovers?.().catch(() => {});
     void refreshFirstRun();
     void refreshPlayer();
