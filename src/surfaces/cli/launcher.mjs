@@ -15,7 +15,7 @@ import { runProfileCommand } from "./profile-command.mjs";
 import { runListenerProfileCommand, savedProfileActions } from "./listener-profile-command.mjs";
 import { createWebResearch } from "../../integrations/web/web-research.mjs";
 import { runServeCommand } from "./serve-command.mjs";
-import { serverPaths, usesServer } from "../../runtime/server/protocol.mjs";
+import { runsWithoutServer, serverPaths, usesServer } from "../../runtime/server/protocol.mjs";
 import { createRuntimeClient, stopServer } from "../../runtime/server/runtime-client.mjs";
 import { clientEnvironment } from "../../runtime/server/client-environment.mjs";
 import { runWebCommand } from "./web-command.mjs";
@@ -507,7 +507,8 @@ async function main() {
     const client = createRuntimeClient({ version: await updater.version() });
     try {
       const answer = await client.command({ options: { ...options, output: options.output && path.resolve(options.output) },
-        environment: clientEnvironment() }, { start: usesServer() && options.command === "ask" });
+        environment: clientEnvironment() }, { start: usesServer() && options.command === "ask" })
+        .catch((error) => { if (runsWithoutServer(error)) return null; throw error; });
       if (answer) {
         process.stdout.write(answer.output);
         process.exitCode = answer.exitCode;

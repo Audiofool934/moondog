@@ -38,6 +38,11 @@ export function usesServer(environment = process.env, platform = process.platfor
   return platform !== "win32" && ["1", "on"].includes(choice);
 }
 
+// No server can be had: another Moondog keeps the memory open, or none starts. The client then runs on its own.
+// The lock on the memory still decides, so this never opens it beside a server.
+const WITHOUT_SERVER = new Set(["memory_in_use", "server_unavailable", "server_directory_unsafe"]);
+export const runsWithoutServer = (error) => WITHOUT_SERVER.has(error?.code);
+
 const real = (directory) => {
   try { return realpathSync(directory); } catch { return path.resolve(directory); }
 };

@@ -2,6 +2,8 @@
 // room draws comes back. If the server goes away, the terminal is put back in order and the room opens again.
 import { ProcessTerminal } from "@earendil-works/pi-tui";
 
+import { coded } from "../../runtime/server/protocol.mjs";
+
 // Undoes what a room may have set, for one that could not do it itself: a held frame, the mouse, no wrapping,
 // colour notices, the alternate screen and a hidden cursor.
 const RESTORE = ["\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?7h\x1b[?2031l", "\x1b[?1049l\x1b[?25h"];
@@ -88,7 +90,7 @@ export async function runTerminalClient({ client, environment, cwd = process.cwd
         reset();
         startAfter = end.restart ?? 0;
         restarts.push(Date.now());
-        if (restarts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw new Error("The Moondog server keeps stopping. Its log is server.log in the state directory.");
+        if (restarts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw coded("server_unavailable", "The Moondog server keeps stopping. Its log is server.log in the state directory.");
         continue;
       }
       if (end.error) throw new Error(end.error);

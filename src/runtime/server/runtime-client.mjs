@@ -9,6 +9,8 @@ import { startServer } from "./start-server.mjs";
 // How long the clients of a replaced server leave starting the next one to the client that replaced it.
 const HANDOVER_MS = 5_000;
 const REFUSED_MS = 5_000;
+// One that ends with an error this often is not going to start.
+const START_ATTEMPTS = 3;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // Nothing answers at the socket: no server, or one that has just ended.
 const ABSENT = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "connection_lost", "server_stopping", "server_replaced"]);
@@ -99,6 +101,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
     let deadline = patience + startTimeout;
     let starting = null;
     let refused = false;
+    let failures = 0;
     let failure = null;
     for (;;) {
       if (closed) throw coded("client_closed", "This client has closed.");
@@ -118,7 +121,9 @@ export function createRuntimeClient({ environment = process.env, client = "termi
         try {
           const { exited } = await start({ paths, environment });
           // One that lost the race to another client's server ends at once. Look for that server, then try again.
-          void exited.then((code) => { mine.ended = true; 
+          void exited.then((code) => {
+            mine.ended = true;
+            if (code && code !== MEMORY_IN_USE_EXIT && ++failures === START_ATTEMPTS) deadline = 0;
             if (code !== MEMORY_IN_USE_EXIT || refused) return;
             // The winner of that race answers soon. An older Moondog, which has no server, never does.
             refused = true;

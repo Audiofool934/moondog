@@ -1,6 +1,7 @@
 // `moondog` with nothing after it, when the listening room runs in the server.
 import { createApplicationUpdater } from "../../core/application-update.mjs";
 import { clientEnvironment } from "../../runtime/server/client-environment.mjs";
+import { runsWithoutServer } from "../../runtime/server/protocol.mjs";
 import { createRuntimeClient } from "../../runtime/server/runtime-client.mjs";
 import { runTerminalClient } from "./terminal-client.mjs";
 import { runUpdateCommand } from "./update-command.mjs";
@@ -18,10 +19,14 @@ export async function openTerminalRoom() {
     process.exitCode = exitCode;
     return request?.update ? ["update", "--channel", request.update.channel] : null;
   } catch (error) {
-    // A Moondog that keeps its own memory open is here, such as an older app. This one joins it as before the server.
-    if (error.code === "memory_in_use") return [];
     // A server's words can hold a name or a path, but never codes for the terminal.
-    process.stderr.write(`moondog: ${String(error.message).replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ")}\n`);
+    const words = String(error.message).replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ");
+    // Such as beside an older app, which keeps its own memory open. This terminal joins it as before the server.
+    if (runsWithoutServer(error)) {
+      if (error.code !== "memory_in_use") process.stderr.write(`moondog: ${words} This terminal runs without it.\n`);
+      return [];
+    }
+    process.stderr.write(`moondog: ${words}\n`);
     process.exitCode = 1;
     return null;
   } finally { client?.close(); }

@@ -20,7 +20,7 @@ import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
 import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
-import { usesServer } from "../src/runtime/server/protocol.mjs";
+import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
 import { openServerCore, stopServerForUpdate } from "./server-core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -318,8 +318,9 @@ async function openCore(pageReady) {
     core = openServerCore({ version, environment: coreEnvironment(shellPath),
       connectPage: ({ again }) => connectPage(again ? reloadPage() : pageReady) });
     watchCore(core, (error) => error?.message, (error) => {
-      if (error?.code !== "memory_in_use") return false;
-      // A Moondog that keeps its own memory open is here, such as an older terminal. This one joins it as before the server.
+      if (!runsWithoutServer(error)) return false;
+      // Such as beside an older terminal, which keeps its own memory open. This app joins it as before the server.
+      process.stderr.write(`${error.message}\n`);
       if (window) forkCore(shellPath, connectPage(pageReady.then(reloadPage)));
       return true;
     });

@@ -11,7 +11,7 @@ import { runTerminalClient } from "../../src/surfaces/cli/terminal-client.mjs";
 import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { supportedPiProviderIds } from "../../src/runtime/pi/provider-registry.mjs";
 import { clientEnvironment, environmentFor, readClientEnvironment } from "../../src/runtime/server/client-environment.mjs";
-import { RUN_VARIABLES, secureDirectory, SERVER_PROTOCOL, serverPaths, usesServer } from "../../src/runtime/server/protocol.mjs";
+import { RUN_VARIABLES, runsWithoutServer, secureDirectory, SERVER_PROTOCOL, serverPaths, usesServer } from "../../src/runtime/server/protocol.mjs";
 import { askServer, connectToServer, createRuntimeClient, stopServer } from "../../src/runtime/server/runtime-client.mjs";
 import { createRuntimeServer } from "../../src/runtime/server/runtime-server.mjs";
 import { findMacApp, launchdJob, serverEnvironment, startServer } from "../../src/runtime/server/start-server.mjs";
@@ -228,7 +228,9 @@ test("on a Mac with the app, launchd runs the app's own server once, without key
 
   const loaded = new Set();
   const asked = [];
+  const launchd = { runs: 0, code: null };
   const run = async ([verb, target, file]) => {
+    if (verb === "print") return `\tstate = not running\n\truns = ${launchd.runs}\n\tlast exit code = ${launchd.code ?? "(never exited)"}\n`;
     asked.push(verb);
     if (verb === "bootstrap") loaded.add(/<key>Label<\/key>\s*<string>([^<]+)/u.exec(await readFile(file, "utf8"))[1]);
     if (verb === "bootout" && !loaded.delete(target.split("/").at(-1))) throw new Error("not loaded");
@@ -240,10 +242,31 @@ test("on a Mac with the app, launchd runs the app's own server once, without key
   assert.deepEqual(asked.splice(0), ["bootout", "bootstrap", "kickstart"]);
   await start();
   assert.deepEqual(asked.splice(0), ["kickstart"], "the same job is only started, which leaves a running one alone");
+  Object.assign(launchd, { runs: 1, code: 75 });
+  const { exited } = await start();
+  let code = null;
+  void exited.then((found) => { code = found; });
+  // Asking launchd keeps no process open, so this waits by itself.
+  await new Promise((resolve) => { setTimeout(resolve, 600); });
+  assert.equal(code, null, "how an earlier run ended says nothing about this one");
+  launchd.runs = 2;
+  for (let tries = 0; code === null && tries < 20; tries += 1) await new Promise((resolve) => { setTimeout(resolve, 100); });
+  assert.equal(code, 75, "this one found the memory in use, which the client has to know");
+  asked.length = 0;
   const job = await readFile(path.join(paths.state, "server.plist"), "utf8");
   assert.ok(!job.includes("fictional-key") && job.includes("a &amp; b") && job.includes(paths.config) && job.includes("ELECTRON_RUN_AS_NODE"));
   assert.ok(!/KeepAlive|RunAtLoad/u.test(job));
   assert.equal(job, launchdJob({ label: /<key>Label<\/key>\s*<string>([^<]+)/u.exec(job)[1], ...app, paths, environment: keyed }));
+});
+
+test("a server that cannot start is given up soon, and the client can do without it", posix, async (t) => {
+  const { environment } = await directories(t);
+  let started = 0;
+  const client = createRuntimeClient({ environment, version: "0.4.0", start: async () => { started += 1; return { exited: Promise.resolve(1) }; } });
+  t.after(() => client.close());
+  const since = Date.now();
+  await assert.rejects(client.openRoom({}, { onMessage() {} }), (error) => error.code === "server_unavailable" && runsWithoutServer(error));
+  assert.deepEqual([started, Date.now() - since < 5_000], [3, true]);
 });
 
 test("a client replaces an older server and leaves a newer one alone", posix, async (t) => {

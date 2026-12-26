@@ -272,6 +272,15 @@ test("an open Moondog of another version and the server refuse each other, and a
   const older = await openLocalMemoryStore({ databasePath });
   const status = { options: { command: "status", rest: [] }, environment: {} };
   await assert.rejects(found.client({ startTimeout: 4_000 }).command(status, { start: true }), { code: "memory_in_use" });
+  // A question is then answered without a server.
+  const asking = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", launcher, "ask", "Which records?"], { env: found.environment, stdio: ["ignore", "pipe", "inherit"] });
+  let answer = "";
+  asking.stdout.on("data", (chunk) => { answer += chunk; });
+  const asked = await until(() => found.model.open.at(-1), "the question arrives");
+  asked.say("Quiet ones.");
+  asked.end();
+  assert.deepEqual(await once(asking, "exit"), [0, null]);
+  assert.match(answer, /Quiet ones\./u);
   older.close();
   await found.client().command(status, { start: true });
   await assert.rejects(openLocalMemoryStore({ databasePath }), { code: "memory_in_use" });

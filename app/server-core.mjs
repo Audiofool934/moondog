@@ -3,7 +3,7 @@
 import { EventEmitter } from "node:events";
 
 import { clientEnvironment } from "../src/runtime/server/client-environment.mjs";
-import { serverPaths } from "../src/runtime/server/protocol.mjs";
+import { coded, serverPaths } from "../src/runtime/server/protocol.mjs";
 import { createRuntimeClient, stopServer } from "../src/runtime/server/runtime-client.mjs";
 
 // A server that keeps ending is not started for ever.
@@ -64,7 +64,7 @@ export function openServerCore({ version, environment, connectPage, createClient
       if (last.type === "exit" && last.restart === undefined) return end(0);
       startAfter = last.restart ?? 0;
       starts.push(Date.now());
-      if (starts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw new Error(`The Moondog server keeps stopping. Its log is ${serverPaths(environment).log}.`);
+      if (starts.filter((at) => Date.now() - at < RESTART_WINDOW_MS).length > RESTARTS) throw coded("server_unavailable", `The Moondog server keeps stopping. Its log is ${serverPaths(environment).log}.`);
     }
   }
   void run().catch((error) => end(1, error));
