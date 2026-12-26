@@ -582,6 +582,8 @@ export default {
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab 浏览 · ctrl+p 命令       enter 发送 · shift+enter 换行",
   "tab explore · ctrl+p commands": "tab 浏览 · ctrl+p 命令",
   "queued drafts paused · up edits the last": "等待中的草稿已暂停 · 上键编辑最后一条",
+  "images missing": "图片已丢失",
+  "This message's images were lost when Moondog closed. Add their file paths before you send it.": "这条消息的图片在 Moondog 关闭时丢失了。发送前请添加图片文件的路径。",
   "enter send · shift+enter newline · alt+r rewind": "enter 发送 · shift+enter 换行 · alt+r 回退",
   "enter send · /rewind": "enter 发送 · /rewind",
   "You": "你",

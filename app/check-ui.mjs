@@ -290,6 +290,17 @@ if (harness.state === "queued") {
   $("send").click();
   await wait(100);
   assert(sent("cancel").length === 1, "The send button stops the running reply");
+
+  // One whose images were lost when Moondog closed says so, and again when it is taken back.
+  const lost = { id: "lost", text: "What do you make of the sleeve on this one, and the lettering down its spine?", images: ["sleeve.png"], imagesLost: true };
+  harness.send({ type: "queued", session: null, items: [lost, { id: "kept", text: "Then something slower", images: [] }] });
+  await wait(50);
+  const marks = [...list.querySelectorAll(".queued-lost")];
+  assert(marks.length === 1 && list.firstElementChild.contains(marks[0]) && list.firstElementChild.offsetHeight === 26 &&
+    marks[0].scrollWidth <= marks[0].clientWidth, "Only the message without its images says so, on the same line");
+  harness.send({ type: "unqueued", session: null, id: lost.id, text: lost.text, imagesLost: true });
+  await wait(50);
+  assert(input.value === lost.text && !$("notice").hidden, "Taking it back says that its images need attaching again");
   return { queued: "checked" };
 }
 

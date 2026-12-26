@@ -12,6 +12,9 @@ export function unfinishedConversationReply(partial) {
   return [partial, notice].filter(Boolean).join("\n\n");
 }
 
+// How long a finished message still answers a retry of the same command.
+const SESSION_INPUT_RETRY_MS = 24 * 60 * 60 * 1000;
+
 function writerIsAlive(pid) {
   try { process.kill(pid, 0); return true; }
   catch (error) { return error.code !== "ESRCH"; }
@@ -184,6 +187,22 @@ const schema = `
     session_id TEXT NOT NULL,
     pid INTEGER NOT NULL
   ) STRICT;
+
+  -- Messages Moondog accepted, under the ID their reply will have. One that has not begun is kept with the
+  -- process holding it, so a message left by a process that ended waits here instead of being lost.
+  CREATE TABLE IF NOT EXISTS session_inputs (
+    run_id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES conversation_branches(session_id) ON DELETE CASCADE,
+    command_id TEXT NOT NULL UNIQUE,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'command')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'held', 'starting', 'started', 'withdrawn')),
+    text TEXT NOT NULL,
+    extras_json TEXT NOT NULL DEFAULT '{}',
+    pid INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS session_inputs_waiting ON session_inputs(session_id, state, position);
 
   CREATE TABLE IF NOT EXISTS memory_claims (
     memory_id TEXT PRIMARY KEY NOT NULL,
@@ -1305,7 +1324,8 @@ export class LocalMemoryStore {
         l.title AS label_title,
         COALESCE((SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position LIMIT 1),
           (SELECT content FROM turns WHERE session_id = s.session_id AND role = 'user' ORDER BY position LIMIT 1),
-          picked.title || ' · ' || picked.artist, NULLIF(b.draft, ''), json_extract(b.queued_json, '$[0]'), '') AS first_text,
+          picked.title || ' · ' || picked.artist, NULLIF(b.draft, ''), json_extract(b.queued_json, '$[0]'),
+            (SELECT text FROM session_inputs WHERE session_id = s.session_id AND state IN ('queued', 'held') ORDER BY position LIMIT 1), '') AS first_text,
         l.title IS NOT NULL AS custom_title, l.pinned_at, l.folder_id,
         b.parent_session_id,
         CASE WHEN b.parent_session_id IS NOT NULL AND l.title IS NULL THEN
@@ -1322,7 +1342,8 @@ export class LocalMemoryStore {
         LEFT JOIN conversation_labels l ON l.session_id = s.session_id
       WHERE s.route_key = ? AND (
         EXISTS (SELECT 1 FROM conversation_entries WHERE session_id = s.session_id) OR
-        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '' OR json_array_length(b.queued_json) > 0)
+        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '' OR json_array_length(b.queued_json) > 0 OR
+          EXISTS (SELECT 1 FROM session_inputs WHERE session_id = s.session_id AND state IN ('queued', 'held')))
       ORDER BY l.pinned_at IS NULL, updated_at DESC, s.started_at DESC, s.rowid DESC LIMIT ?
     `).all(route, bounded).map(row => {
       // An unnamed conversation shows its first message, cut short.
@@ -1752,7 +1773,77 @@ export class LocalMemoryStore {
     }
   }
 
-  beginConversationEntry(sessionId, user, libraryRef = null, listenerText = user) {
+  // Accepts a message once per command ID. The same command again returns the first acceptance.
+  acceptSessionInput({ runId, sessionId, commandId, text, kind = "message", extras = {} }) {
+    this.#assertOpen();
+    // Images can go without words.
+    if (typeof text !== "string" || (!text.trim() && !extras.imageNames?.length) || text.length > 8_000) throw new TypeError("Conversation input is invalid");
+    const extrasJson = JSON.stringify(extras);
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const now = this.#clock();
+      // Finished rows only answer a retry, and nothing retries after a day.
+      this.#database.prepare("DELETE FROM session_inputs WHERE state IN ('started', 'withdrawn') AND created_at <= ?")
+        .run(new Date(now.getTime() - SESSION_INPUT_RETRY_MS).toISOString());
+      const earlier = this.#database.prepare("SELECT * FROM session_inputs WHERE command_id = ?").get(commandId);
+      if (earlier && (earlier.session_id !== sessionId || earlier.text !== text || earlier.kind !== kind || earlier.extras_json !== extrasJson)) {
+        throw Object.assign(new Error("This command ID was already used for another message."), { code: "command_reused" });
+      }
+      if (!earlier) {
+        this.#ensureConversation(sessionId);
+        this.#insertSessionInput({ runId, sessionId, commandId, text, kind, extrasJson, state: "queued" });
+      }
+      this.#database.exec("COMMIT");
+      return earlier ? { runId: earlier.run_id, state: earlier.state, duplicate: true } : { runId, state: "queued", duplicate: false };
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  #insertSessionInput({ runId, sessionId, commandId, text, kind, extrasJson = "{}", state }) {
+    this.#database.prepare(`INSERT INTO session_inputs(run_id, session_id, command_id, position, kind, state, text, extras_json, pid, created_at)
+      VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM session_inputs WHERE session_id = ?), ?, ?, ?, ?, ?, ?)`)
+      .run(runId, sessionId, commandId, sessionId, kind, state, text, extrasJson, this.#processId, isoTimestamp(this.#clock));
+  }
+
+  // The messages waiting in a conversation that this process may send, oldest first. Those left by a process
+  // that ended become this one's, held. Another live process keeps its own. The desktop has no slash commands,
+  // so with commands: false they stay for the terminal, as do messages an older terminal saved with the draft.
+  takeOverSessionInputs(sessionId, { commands = true } = {}) {
+    this.#assertOpen();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      this.#ensureConversation(sessionId);
+      const kinds = commands ? ["message", "command"] : ["message"];
+      const left = this.#database.prepare(`SELECT run_id, pid FROM session_inputs WHERE session_id = ? AND pid != ?
+        AND state IN ('queued', 'held', 'starting') AND kind IN (${kinds.map(() => "?").join(", ")})`).all(sessionId, this.#processId, ...kinds);
+      const adopt = this.#database.prepare("UPDATE session_inputs SET pid = ?, state = 'held' WHERE run_id = ?");
+      for (const { run_id, pid } of left) if (!writerIsAlive(pid)) adopt.run(this.#processId, run_id);
+      if (commands) {
+        const saved = this.#database.prepare("SELECT queued_json FROM conversation_branches WHERE session_id = ?").get(sessionId).queued_json;
+        for (const text of JSON.parse(saved)) {
+          if (!text) continue;
+          this.#insertSessionInput({ runId: randomUUID(), sessionId, commandId: randomUUID(), text, kind: text.startsWith("/") ? "command" : "message", state: "held" });
+        }
+        if (saved !== "[]") this.#database.prepare("UPDATE conversation_branches SET queued_json = '[]' WHERE session_id = ?").run(sessionId);
+      }
+      const rows = this.#database.prepare(`SELECT run_id, command_id, kind, state, text, extras_json FROM session_inputs WHERE session_id = ? AND pid = ?
+        AND state IN ('queued', 'held') AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY position`).all(sessionId, this.#processId, ...kinds);
+      this.#database.exec("COMMIT");
+      return rows.map((row) => ({ runId: row.run_id, commandId: row.command_id, kind: row.kind, held: row.state === "held", text: row.text, extras: JSON.parse(row.extras_json) }));
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  // Moves this process's message on: "starting" before its agent runs, "queued" when it goes back to the
+  // queue, "withdrawn" when it will not be sent. False when it already began or is another process's.
+  moveSessionInput(runId, state) {
+    this.#assertOpen();
+    const from = { starting: ["queued", "held"], queued: ["starting"], withdrawn: ["queued", "held", "starting"] }[state];
+    if (!from) throw new TypeError("Conversation input state is invalid");
+    return this.#database.prepare(`UPDATE session_inputs SET state = ? WHERE run_id = ? AND pid = ? AND state IN (${from.map(() => "?").join(", ")})`)
+      .run(state, runId, this.#processId, ...from).changes === 1;
+  }
+
+  // With a runId, the accepted message and its entry change together and share that ID.
+  beginConversationEntry(sessionId, user, libraryRef = null, listenerText = user, runId = null) {
     this.#assertOpen();
     if (typeof user !== 'string' || !user.trim() || user.length > 8_000) throw new TypeError("Conversation input is invalid");
     const text = user;
@@ -1763,7 +1854,11 @@ export class LocalMemoryStore {
         throw Object.assign(new Error("Moondog is answering in this conversation in another window or terminal."), { code: "conversation_busy" });
       }
       const position = this.#database.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS n FROM conversation_entries WHERE session_id = ?").get(sessionId).n;
-      const entryId = randomUUID();
+      if (runId && this.#database.prepare("UPDATE session_inputs SET state = 'started' WHERE run_id = ? AND session_id = ? AND pid = ? AND state = 'starting'")
+        .run(runId, sessionId, this.#processId).changes !== 1) {
+        throw Object.assign(new Error("This message was already sent or taken back."), { code: "input_not_waiting" });
+      }
+      const entryId = runId ?? randomUUID();
       this.#database.prepare(`INSERT INTO conversation_entries(entry_id, session_id, position, user_text, outcome, created_at)
         VALUES (?, ?, ?, ?, 'running', ?)`).run(entryId, sessionId, position, text, isoTimestamp(this.#clock));
       if (libraryRef) this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)").run(entryId, libraryRef);
@@ -1882,8 +1977,9 @@ export class LocalMemoryStore {
       const row = this.#database.prepare(`SELECT b.draft, b.queued_json, t.subject_id, t.title, t.artist, l.ref, l.label
         FROM conversation_branches b LEFT JOIN conversation_draft_tracks t USING(session_id)
         LEFT JOIN conversation_draft_library l USING(session_id) WHERE b.session_id = ?`).get(sessionId);
+      const waiting = this.#database.prepare("SELECT text FROM session_inputs WHERE session_id = ? AND state IN ('queued', 'held') ORDER BY position").all(sessionId);
       this.#database.exec("COMMIT");
-      return { draft: row.draft, queued: JSON.parse(row.queued_json),
+      return { draft: row.draft, queued: [...waiting.map(({ text }) => text), ...JSON.parse(row.queued_json)],
         ...(row.ref ? { libraryLocation: { ref: row.ref, label: row.label } } : {}),
         ...(row.subject_id ? { profileSeed: { subjectId: row.subject_id, entityType: "track", label: row.title, artistCredit: row.artist } } : {}) };
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }

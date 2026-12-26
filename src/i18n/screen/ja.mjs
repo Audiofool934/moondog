@@ -582,6 +582,8 @@ export default {
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab 探索 · ctrl+p コマンド       enter 送信 · shift+enter 改行",
   "tab explore · ctrl+p commands": "tab 探索 · ctrl+p コマンド",
   "queued drafts paused · up edits the last": "待ちの下書きは一時停止中 · 上キーで最後を編集",
+  "images missing": "画像がありません",
+  "This message's images were lost when Moondog closed. Add their file paths before you send it.": "Moondog の終了時に、このメッセージの画像が失われました。送信する前にファイルのパスを追加してください。",
   "enter send · shift+enter newline · alt+r rewind": "enter 送信 · shift+enter 改行 · alt+r 巻き戻し",
   "enter send · /rewind": "enter 送信 · /rewind",
   "You": "あなた",

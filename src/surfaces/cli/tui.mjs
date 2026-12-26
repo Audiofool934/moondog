@@ -1,4 +1,5 @@
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../core/library-draft.mjs";
+import { createListenerRuntime } from "../../runtime/listener-runtime.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
@@ -298,6 +299,10 @@ export async function runMoondogTui({
   application.startNewSession?.("tui_start");
   activeRuntime.reset();
   let runtimeStatus = activeRuntime.publicStatus();
+  // The reply under way and the messages waiting behind it, saved with their conversation. Slash commands
+  // wait in the same line, so the terminal starts each one itself.
+  const room = createListenerRuntime({ application, agent: runtime, commands: true, autoStart: false, maxSessions: 1 });
+  const waiting = () => room.waitingOf(room.sessionOf(room.slots[0]));
   // Read before the room opens, so a first launch opens on the first run rather than the sleeve.
   const firstRunAtLaunch = firstRun ? await firstRun.state({ modelReady: runtimeStatus.state === "configured" }).catch(() => null) : null;
   const sourceStatusTask = Promise.resolve().then(() => application.sourceStatus?.()).then(
@@ -355,7 +360,7 @@ export async function runMoondogTui({
   let profileSnapshot = null;
   let profileNeedsRefresh = false;
   let profileDiscoveryDraft = null;
-  let savedPending = { draft: "", queued: [] };
+  let savedPending = { draft: "" };
   let libraryLocation = null;
   let homeFocused = false;
   let homeSelected = 0;
@@ -369,10 +374,11 @@ export async function runMoondogTui({
   let activeSubmission = null;
   let rewindPending = false;
   let queuePaused = false;
-  const messageQueue = [];
-  const queuedLineCount = () => messageQueue.length === 0
+  // A message the desktop queued with images, which were lost when it closed, stays until it is taken back.
+  const imagesLost = (input) => input.missingImages.length > 0;
+  const queuedLineCount = () => waiting().length === 0
     ? 0
-    : Math.min(messageQueue.length, 4) + (messageQueue.length > 4 ? 1 : 0);
+    : Math.min(waiting().length, 4) + (waiting().length > 4 ? 1 : 0);
   // The preview now playing sits on its own line above the draft.
   let nowPlaying = null;
   // Moondog's stream as the core shows it: null, or { phase, started_at, ends_at, tracks_made }.
@@ -571,17 +577,18 @@ export async function runMoondogTui({
           : theme.accent(prefix) + theme.text(truncateToWidth(song, Math.max(1, width - visibleWidth(prefix)), "…")), width, theme));
       }
       if (downloadRows()) lines.push(paintBrandLine(downloadLine(width), width, theme));
-      if (messageQueue.length) {
-        const hidden = Math.max(0, messageQueue.length - 4);
-        const shown = messageQueue.slice(-4);
-        const firstNumber = messageQueue.length - shown.length + 1;
+      if (waiting().length) {
+        const hidden = Math.max(0, waiting().length - 4);
+        const shown = waiting().slice(-4);
+        const firstNumber = waiting().length - shown.length + 1;
         if (hidden) lines.push(paintBrandLine(theme.faint(`  ${tr.n(hidden, "{count} more queued", "{count} more queued")}`), width, theme));
-        shown.forEach((text, index) => {
+        shown.forEach((input, index) => {
           const number = String(firstNumber + index);
           const prefix = `  ${number}  `;
-          const message = text.replace(/\s+/gu, " ").trim();
+          const message = sanitizeTerminalText(input.text || input.missingImages.join(", ")).replace(/\s+/gu, " ").trim();
+          const lost = imagesLost(input) ? ` · ${tr("images missing")}` : "";
           lines.push(paintBrandLine(
-            theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix)), "…")),
+            theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix) - visibleWidth(lost)), "…")) + theme.text(lost),
             width,
             theme,
           ));
@@ -636,6 +643,7 @@ export async function runMoondogTui({
       if (updateNotice && homeVisible && [tr("Ready."), tr("New conversation · /resume history")].includes(footerText) && !editor.getText() && !busy && !profileView && !importView && !firstRunView && !tui.hasOverlay() && !editor.isShowingAutocomplete()) statusText = updateNotice;
       const lines = [paintBrandLine(` ${markerInk(marker)} ${footerColor(statusText)}`, width, theme)];
       if (terminal.rows >= 20) {
+        const queuedCount = waiting().length;
         const keys = firstRunView
           ? tui.hasOverlay() ? "" : busy ? tr("One moment...") : tr("↑↓ choose · enter select · esc skip setup")
           : importView
@@ -649,17 +657,17 @@ export async function runMoondogTui({
             : width >= 76 ? tr("type filter · ↑↓ select · enter actions · tab views · esc back") : tr("↑↓ select · enter actions · tab views · esc back")
           : tui.hasOverlay() ? tr("Enter chooses · Esc back")
           : busy ? cancellationRequested
-            ? messageQueue.length ? tr("stopping · the queue waits") : tr("stopping")
-            : messageQueue.length
-              ? cancelWork ? tr.n(messageQueue.length, "{count} queued · up edits the last · ctrl+c cancel", "{count} queued · up edits the last · ctrl+c cancel")
-                : elsewhere ? tr.n(messageQueue.length, "{count} queued · up edits the last · answering in another window", "{count} queued · up edits the last · answering in another window")
-                : tr.n(messageQueue.length, "{count} queued · up edits the last · waiting for command", "{count} queued · up edits the last · waiting for command")
+            ? queuedCount ? tr("stopping · the queue waits") : tr("stopping")
+            : queuedCount
+              ? cancelWork ? tr.n(queuedCount, "{count} queued · up edits the last · ctrl+c cancel", "{count} queued · up edits the last · ctrl+c cancel")
+                : elsewhere ? tr.n(queuedCount, "{count} queued · up edits the last · answering in another window", "{count} queued · up edits the last · answering in another window")
+                : tr.n(queuedCount, "{count} queued · up edits the last · waiting for command", "{count} queued · up edits the last · waiting for command")
               : cancelWork ? tr("enter queues the next one · ctrl+c cancel")
                 : elsewhere ? tr("enter queues the next one · answering in another window")
                 : tr("enter queues the next one · waiting for command")
           : editor.isShowingAutocomplete() ? tr("↑↓ choose · tab/enter complete · esc dismiss") : homeFocused
           ? tr("↑ ↓ choose · enter open · esc type")
-          : queuePaused && messageQueue.length ? tr("queued drafts paused · up edits the last")
+          : queuePaused && queuedCount ? tr("queued drafts paused · up edits the last")
           : homeVisible && !editor.getText()
             ? width >= 60 ? tr("tab explore · ctrl+p commands       enter send · shift+enter newline") : tr("tab explore · ctrl+p commands")
             : width >= 72 ? tr("enter send · shift+enter newline · alt+r rewind") : tr("enter send · /rewind");
@@ -1730,7 +1738,7 @@ export async function runMoondogTui({
     const nextRuntime = await rebuildRuntime(selection);
     const nextStatus = nextRuntime.publicStatus();
     const previousRuntime = activeRuntime;
-    activeRuntime = nextRuntime;
+    activeRuntime = room.slots[0].runtime = nextRuntime;
     runtimeStatus = nextStatus;
     try {
       previousRuntime.reset();
@@ -2663,18 +2671,21 @@ export async function runMoondogTui({
     if (!state.service && neteaseState() === "unknown") void application.neteasePlayer.check().then(() => refreshFirstRun(), () => {});
   };
 
+  // The waiting messages are the runtime's; only the draft is kept here.
+  const savedDraft = () => {
+    const pending = application.conversationPending?.();
+    if (!pending) return null;
+    const { queued: _queued, ...draft } = pending;
+    return draft;
+  };
   // Last writer wins: words edited here replace the saved draft; an untouched editor leaves it as it is.
   function savePendingConversation(words = editor.getText()) {
     const profileSeed = profileSeedForDraft(words, profileDiscoveryDraft);
     const location = words && !words.startsWith("/") && !profileSeed && libraryLocation?.session === sessionId() ? libraryDraftLocation(libraryLocation) : null;
     const draft = location ? libraryDraftText(words, location) : words;
-    const pending = { draft, queued: [...messageQueue], ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) };
+    const pending = { draft, ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) };
     if (JSON.stringify(pending) === JSON.stringify(savedPending)) return;
-    const { queued, ...draftFields } = pending;
-    const { queued: savedQueue, ...savedDraft } = savedPending;
-    const draftEdited = JSON.stringify(draftFields) !== JSON.stringify(savedDraft);
-    const queueChanged = JSON.stringify(queued) !== JSON.stringify(savedQueue);
-    application.conversationPending?.({ ...(draftEdited ? draftFields : application.conversationPending()), ...(queueChanged ? { queued } : {}) });
+    application.conversationPending?.(pending);
     savedPending = pending;
   }
 
@@ -2682,9 +2693,9 @@ export async function runMoondogTui({
   const saveBeforeLeaving = () => { try { savePendingConversation(); } catch { /* Nothing left to save it in. */ } };
 
   const restorePendingConversation = ({ rewound = false } = {}) => {
-    const pending = application.conversationPending?.();
+    const pending = savedDraft();
     profileDiscoveryDraft = profileSeedForDraft(pending?.draft, pending?.profileSeed);
-    savedPending = pending ?? { draft: "", queued: [] };
+    savedPending = pending ?? { draft: "" };
     if (!pending) return;
     const location = libraryDraftLocation(pending.libraryLocation);
     if (location && hasLibraryDraftHeader(pending.draft, location)) {
@@ -2696,8 +2707,8 @@ export async function runMoondogTui({
     }
     // A draft merely mirrored from the store should follow the next conversation until edited here.
     composingDraft = rewound && Boolean(editor.getText());
-    messageQueue.splice(0, messageQueue.length, ...pending.queued);
-    queuePaused = pending.queued.length > 0;
+    room.restore(room.slots[0]);
+    queuePaused = waiting().length > 0;
     releaseQueue = !queuePaused;
   };
   const rewindConversation = async (args) => {
@@ -3095,11 +3106,10 @@ export async function runMoondogTui({
       drawn = { session: sessionId(), ids: new Set() };
       seenVersion = null;
       editor.setText('');
-      messageQueue.splice(0);
       queuePaused = false;
       installRecall(sessionId(), []);
       activeRuntime.reset();
-      savedPending = { draft: "", queued: [] };
+      savedPending = { draft: "" };
       profileDiscoveryDraft = null;
       libraryLocation = null;
       conversationTitle = "";
@@ -3149,12 +3159,24 @@ export async function runMoondogTui({
 
   let releaseQueue = true;
   const settleQueue = () => {
-    if (busy || cleanedUp || !releaseQueue || messageQueue.length === 0) return;
-    const next = messageQueue.shift();
-    void editor.onSubmit(next, { fromQueue: true });
+    if (busy || cleanedUp || !releaseQueue || waiting().length === 0) return;
+    const next = room.next(sessionId());
+    if (!next) return;
+    void editor.onSubmit(next.text, { fromQueue: next });
   };
-  const submitListeningTurn = async (rawValue, { fromQueue = false } = {}) => {
+  // Draws the reply under way. The model names a new conversation after its first reply; the header shows
+  // that name from then on.
+  let turnView = null;
+  room.subscribe({}, ({ type, ...event }) => {
+    turnView?.[type]?.(event);
+    if (type !== "session.named" || cleanedUp || application.memorySession?.session_id !== event.named.session_id) return;
+    conversationTitle = Array.from(event.named.title).slice(0, 160).join("");
+    renderHeader();
+  });
+  const submitListeningTurn = async (rawValue, { fromQueue = null } = {}) => {
     const value = sanitizeTerminalText(rawValue).trim();
+    // A command leaves the queue as it runs; it never reaches the agent.
+    if (fromQueue && (!value || value.startsWith("/"))) room.finish(sessionId(), fromQueue);
     if (!value) return;
 
     if (value.startsWith("/")) {
@@ -3226,9 +3248,12 @@ export async function runMoondogTui({
     // A queued request must not replace newer words the listener is already editing.
     const holdBack = () => {
       releaseQueue = false;
-      if (fromQueue && editor.getText()) messageQueue.unshift(rawValue);
-      else editor.setText(rawValue);
-      queuePaused = messageQueue.length > 0;
+      if (fromQueue && editor.getText()) room.putBack(sessionId(), fromQueue);
+      else {
+        editor.setText(rawValue);
+        if (fromQueue) room.finish(sessionId(), fromQueue);
+      }
+      queuePaused = waiting().length > 0;
     };
     if (location && application.libraryLocationAvailable?.(location.ref) === false) {
       holdBack();
@@ -3249,6 +3274,7 @@ export async function runMoondogTui({
       if (!fromQueue && savedPending.draft && !editor.getText()) savePendingConversation(rawValue);
     } catch (error) {
       if (!editor.getText()) editor.setText(rawValue);
+      if (fromQueue) room.putBack(sessionId(), fromQueue);
       setFooter(tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) }), failure);
       return;
     }
@@ -3259,7 +3285,8 @@ export async function runMoondogTui({
     addUserMessage(said);
     enterConversation();
 
-    setBusy(true, () => activeRuntime.abort());
+    let running = null;
+    setBusy(true, () => { if (running) room.cancel({ runId: running }); });
     // While the model thinks, the host's own line from behind the decks, a new one each time it goes back to thinking.
     const lines = hostLines(tr);
     let thoughts = Math.floor(Math.random() * lines.length);
@@ -3300,42 +3327,29 @@ export async function runMoondogTui({
       // An image path in the message goes with it, as Hermes Agent's terminal does; the words stay.
       const images = await imagesFromText(value);
       if (images.length) setFooter(tr("Looking at the attached images... Ctrl+C cancels."));
-      const result = await activeRuntime.prompt(said, {
-        ...(location ? { libraryRef: location.ref } : {}),
-        ...(profileSeed ? { profileSeed } : {}),
-        ...(images.length ? { images } : {}),
-        onTextDelta: (delta) => {
+      turnView = {
+        "run.started": ({ runId }) => { running = runId; },
+        "run.text": ({ append, replace }) => {
           if (cleanedUp) return;
-          work.quiet();
-          streamedText += sanitizeTerminalText(delta);
+          streamedText = replace === undefined ? streamedText + sanitizeTerminalText(append) : sanitizeTerminalText(replace);
+          if (replace === undefined || streamedText.trim()) work.quiet();
           response.setText(streamedText);
           tui.requestRender();
         },
-        onTextReplace: (replacement) => {
-          if (cleanedUp) return;
-          streamedText = sanitizeTerminalText(replacement);
-          if (streamedText.trim()) work.quiet();
-          response.setText(streamedText);
-          tui.requestRender();
-        },
-        onModelRetry: ({ attempt, maxRetries }) => {
+        "run.retry": ({ attempt, maxRetries }) => {
           if (!cancellationRequested) setFooter(tr("Can't reach the model. Trying again ({attempt}/{max})...", { attempt, max: maxRetries }), warning);
         },
-        onToolStart: (tool) => updateTool(tool, "running"),
-        // Making a track says where it is, from warming up to saving it.
-        onToolUpdate: (tool) => {
-          const stage = generationStages[tool?.stage];
-          if (cleanedUp || cancellationRequested || !stage) return;
-          setFooter(`${sanitizeTerminalText(tr.marked(tool.label ?? "Music tool"))} · ${tr.marked(stage)}...`);
+        "run.tool": ({ stage, tool }) => {
+          if (stage !== "update") return updateTool(tool, stage === "start" ? "running" : tool?.isError ? "failed" : "completed");
+          // Making a track says where it is, from warming up to saving it.
+          const step = generationStages[tool?.stage];
+          if (cleanedUp || cancellationRequested || !step) return;
+          setFooter(`${sanitizeTerminalText(tr.marked(tool.label ?? "Music tool"))} · ${tr.marked(step)}...`);
         },
-        onToolEnd: (tool) => updateTool(tool, tool?.isError ? "failed" : "completed"),
-        // The model names a new conversation after its first reply; the header shows that name from then on.
-        onConversationNamed: ({ session_id, title }) => {
-          if (cleanedUp || application.memorySession?.session_id !== session_id) return;
-          conversationTitle = Array.from(title).slice(0, 160).join("");
-          renderHeader();
-        },
-      });
+      };
+      const { result, error } = await room.send({ sessionId: sessionId(), input: fromQueue, text: said, images,
+        extras: { ...(location ? { libraryRef: location.ref } : {}), ...(profileSeed ? { profileSeed } : {}) } }).done;
+      if (error) throw error;
       if (cleanedUp) return;
       if (result.status === "aborted") {
         if (streamedText.length === 0 && result.text) {
@@ -3372,6 +3386,7 @@ export async function runMoondogTui({
           : tr("Lost the model. ↑ brings your message back.")
         : tr("The model couldn't answer."), failure);
     } finally {
+      turnView = null;
       // The local reply is already drawn. Other entries still belong to the transcript watcher.
       if (!cleanedUp) {
         try {
@@ -3383,7 +3398,7 @@ export async function runMoondogTui({
         } catch { /* A missing journal must not leave the terminal busy. */ }
       }
       if (savedPending.libraryLocation?.ref === location?.ref && savedPending.draft.trim() === said &&
-        application.conversationPending?.()?.draft === "") savedPending = { draft: "", queued: savedPending.queued };
+        application.conversationPending?.()?.draft === "") savedPending = { draft: "" };
       if (!cleanedUp && work.calls.length) work.settle(elapsedTime(workStartedAt));
       setBusy(false);
       if (!cleanedUp) tui.requestRender();
@@ -3395,7 +3410,7 @@ export async function runMoondogTui({
       if (rewindPending) return;
       rewindPending = true;
       releaseQueue = false;
-      queuePaused = messageQueue.length > 0;
+      queuePaused = waiting().length > 0;
       let timer;
       try {
         if (busy) {
@@ -3427,11 +3442,17 @@ export async function runMoondogTui({
       }
       // /onair stops a stream at once; the request to go on air waits in the queue like any message.
       const queued = onAirControls && pending === "/onair" ? onAirRequest() : pending;
-      if (queued) {
-        if (messageQueue.length >= 30) editor.setText(queued);
-        else messageQueue.push(queued);
-        if (rewindPending) queuePaused = true;
+      if (options?.fromQueue) room.putBack(sessionId(), options.fromQueue);
+      else if (queued) {
+        try {
+          room.queue({ sessionId: sessionId(), text: queued, kind: queued.startsWith("/") ? "command" : "message" });
+        } catch (error) {
+          // A full queue, or one that can't be saved, gives the words back.
+          editor.setText(queued);
+          if (error?.code !== "queue_full") setFooter(tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) }), failure);
+        }
       }
+      if (queued && rewindPending) queuePaused = true;
       if (!cleanedUp) tui.requestRender();
       return;
     }
@@ -3487,7 +3508,7 @@ export async function runMoondogTui({
   };
   const followElsewhere = () => {
     const id = application.activeConversationId?.();
-    if (!id || id === sessionId() || composingDraft || (elsewhere && !queuePaused && messageQueue.length)) return;
+    if (!id || id === sessionId() || composingDraft || (elsewhere && !queuePaused && waiting().length)) return;
     storeRecall();
     savePendingConversation();
     if (!application.followActiveConversation?.()) return;
@@ -3554,7 +3575,7 @@ export async function runMoondogTui({
       seenVersion = version;
       showElsewhere();
       // A draft only mirrored here follows the saved one, so a draft sent or cleared in another window leaves this editor too.
-      if (!composingDraft && JSON.stringify(messageQueue) === JSON.stringify(savedPending.queued) &&
+      if (!composingDraft && (queuePaused || !waiting().length) &&
         application.conversationPending?.()?.draft !== savedPending.draft) {
         restorePendingConversation();
         tui.requestRender();
@@ -3652,8 +3673,10 @@ export async function runMoondogTui({
         }
       }
     }
-    if ((busy || queuePaused) && !editor.isShowingAutocomplete() && matchesKey(data, "up") && !editor.getText() && messageQueue.length) {
-      editor.setText(messageQueue.pop());
+    if ((busy || queuePaused) && !editor.isShowingAutocomplete() && matchesKey(data, "up") && !editor.getText() && waiting().length) {
+      const taken = room.withdraw(waiting().at(-1));
+      editor.setText(taken?.text ?? "");
+      if (taken && imagesLost(taken)) setFooter(tr("This message's images were lost when Moondog closed. Add their file paths before you send it."), warning);
       tui.requestRender();
       return { consume: true };
     }

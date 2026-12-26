@@ -2863,12 +2863,12 @@ export class MoondogApplication {
   }
 
   listSavedSessions({ limit = 200 } = {}) {
-    if (!this.memoryStore) return [...this.localConversations.values()].filter(row => row.entries.length || row.pending.draft || row.pending.queued.length)
+    if (!this.memoryStore) return [...this.localConversations.values()].filter(row => row.entries.length || row.pending.draft || this.#waitingTexts(row).length)
       .reverse().sort((left, right) => Number(!left.label.pinned_at) - Number(!right.label.pinned_at))
       .slice(0, limit).map(row => ({ session_id: row.session_id, started_at: row.started_at,
         updated_at: row.entries.at(-1)?.created_at ?? row.started_at, turn_count: row.entries.length * 2,
         title: row.label.title ?? shortConversationTitle(row.entries[0]?.user_text ?? (row.pending.profileSeed
-          ? `${row.pending.profileSeed.label} · ${row.pending.profileSeed.artistCredit}` : row.pending.draft || row.pending.queued[0])),
+          ? `${row.pending.profileSeed.label} · ${row.pending.profileSeed.artistCredit}` : row.pending.draft || this.#waitingTexts(row)[0])),
         custom_title: row.label.title !== null,
         pinned_at: row.label.pinned_at, folder_id: row.label.folder_id,
         ...(row.parent_session_id ? { parent_session_id: row.parent_session_id, last_message: row.pending.draft || row.entries.at(-1)?.user_text || '' } : {}) }));
@@ -3125,12 +3125,12 @@ export class MoondogApplication {
       Date.parse(entry.created_at) + LISTENING_MOMENT_TTL_MS > now ? this.#localListeningMoments.get(entry) : null);
   }
 
-  beginConversationEntry(text, libraryRef = null, listenerText = text) {
+  beginConversationEntry(text, libraryRef = null, listenerText = text, runId = null) {
     if (this.conversationEntry) throw new Error("A conversation turn is already active");
     if (typeof text !== 'string' || !text.trim() || text.length > 8_000) throw new TypeError("Conversation input is invalid");
     this.#leaveDeletedSession();
     const sessionId = this.ensureMemorySession().session_id;
-    const entryId = this.memoryStore ? this.memoryStore.beginConversationEntry(sessionId, text, libraryRef, listenerText) : randomUUID();
+    const entryId = this.memoryStore ? this.memoryStore.beginConversationEntry(sessionId, text, libraryRef, listenerText, runId) : runId ?? randomUUID();
     let moment;
     try { moment = this.#savedListeningMoment(sessionId); }
     catch (error) {
@@ -3197,6 +3197,56 @@ export class MoondogApplication {
     ].filter(turn => turn.text);
   }
 
+  // The messages accepted in this application's conversation (src/runtime/listener-runtime.mjs). Without a
+  // memory store they last as long as the process, and another process can hold none of them.
+  acceptInput({ runId, commandId, text, kind = "message", extras = {} }) {
+    this.#leaveDeletedSession();
+    const sessionId = this.ensureMemorySession().session_id;
+    if (this.memoryStore) return this.memoryStore.acceptSessionInput({ runId, sessionId, commandId, text, kind, extras });
+    const inputs = this.localConversations.get(sessionId).inputs ??= [];
+    const earlier = inputs.find((input) => input.commandId === commandId);
+    if (earlier && (earlier.text !== text || earlier.kind !== kind || JSON.stringify(earlier.extras) !== JSON.stringify(extras))) {
+      throw Object.assign(new Error("This command ID was already used for another message."), { code: "command_reused" });
+    }
+    if (!earlier) inputs.push({ runId, commandId, text, kind, extras: structuredClone(extras), state: "queued" });
+    return earlier ? { runId: earlier.runId, state: earlier.state, duplicate: true } : { runId, state: "queued", duplicate: false };
+  }
+
+  takeOverInputs({ commands = true } = {}) {
+    const sessionId = this.ensureMemorySession().session_id;
+    if (this.memoryStore) return this.memoryStore.takeOverSessionInputs(sessionId, { commands });
+    const row = this.localConversations.get(sessionId);
+    row.inputs ??= [];
+    if (commands) {
+      for (const text of row.pending.queued.splice(0)) {
+        row.inputs.push({ runId: randomUUID(), commandId: randomUUID(), text, kind: text.startsWith("/") ? "command" : "message", extras: {}, state: "held" });
+      }
+    }
+    return row.inputs.filter(({ state, kind }) => ["queued", "held"].includes(state) && (commands || kind === "message"))
+      .map(({ state, ...input }) => structuredClone({ ...input, held: state === "held" }));
+  }
+
+  moveInput(runId, state) {
+    if (this.memoryStore) return this.memoryStore.moveSessionInput(runId, state);
+    for (const { inputs = [] } of this.localConversations.values()) {
+      const input = inputs.find((candidate) => candidate.runId === runId);
+      if (input) { input.state = state; return true; }
+    }
+    return false;
+  }
+
+  #waitingTexts({ inputs = [], pending }) {
+    return [...inputs.filter(({ state }) => ["queued", "held"].includes(state)).map(({ text }) => text), ...pending.queued];
+  }
+
+  // What waits for the listener's yes in this conversation and exists only in this object, or null.
+  pendingApproval() {
+    if (this.pendingSpotifyRemoval) return { kind: "library_removal" };
+    if (this.pendingSpotifyPlaylistEdit) return { kind: "playlist_edit" };
+    if (this.pendingSpotifyPlaylist) return { kind: "playlist_plan" };
+    return null;
+  }
+
   conversationPending(pending, { expectedDraft, expectedLibraryRef } = {}) {
     this.#leaveDeletedSession();
     const sessionId = this.ensureMemorySession().session_id;
@@ -3222,7 +3272,7 @@ export class MoondogApplication {
         (expectedLibraryRef === undefined || (row.pending.libraryLocation?.ref ?? null) === expectedLibraryRef)) {
         row.pending = structuredClone({ ...write, queued: write.queued ?? row.pending.queued });
       }
-      stored = structuredClone(row.pending);
+      stored = structuredClone({ ...row.pending, queued: this.#waitingTexts(row) });
     }
     const { profileSeed, ...plain } = stored;
     const target = profileSeed && profileSeed.subjectId === subject() && profileSeedForDraft(plain.draft, profileSeed);

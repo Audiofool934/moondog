@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import { CURSOR_MARKER, TuiAltScreen, getCapabilities, getCellDimensions, setCapabilities, setCellDimensions, visibleWidth } from "@earendil-works/pi-tui";
@@ -2947,11 +2948,14 @@ test("update check remains in the room and a late startup notice cannot replace 
 
 test("queued update waits for current listening work, saves later drafts and restores terminal before returning", async () => {
   const terminal = new FakeTerminal(), signalTarget = new EventEmitter();
-  let started = false, release, updateCalls = 0, pending;
+  let started = false, release, updateCalls = 0;
+  const saved = new Map();
   const gate = new Promise(resolve => { release = resolve; });
   const runtime = { ...fakeRuntime(), publicStatus: () => ({ state: "configured", provider: "fixture", model: "fixture" }),
     async prompt() { started = true; await gate; return { status: "completed", text: "Listening work completed." }; } };
-  const running = runMoondogTui({ application: { ...fakeApplication(), conversationPending: value => { pending = value; } }, runtime, terminal, signalTarget,
+  const running = runMoondogTui({ application: { ...fakeApplication(), 
+      acceptInput: ({ runId, text }) => { saved.set(runId, { text, state: "queued" }); return { runId, state: "queued", duplicate: false }; },
+      moveInput: (runId, state) => { saved.get(runId).state = state; return true; } }, runtime, terminal, signalTarget,
     providers: () => [], models: () => [],
     runUpdate: async () => { updateCalls++; assert.ok(started); return { text: "Closing before install.", update: { channel: "beta" } }; },
   });
@@ -2962,9 +2966,28 @@ test("queued update waits for current listening work, saves later drafts and res
     assert.equal(updateCalls, 0); release();
     assert.deepEqual(await running, { update: { channel: "beta" } });
     assert.equal(updateCalls, 1); assert.equal(terminal.stopCount, 1);
-    assert.deepEqual(pending.queued, ["another request to keep"]);
+    assert.deepEqual([...saved.values()].filter(({ state }) => state === "queued").map(({ text }) => text), ["another request to keep"]);
     assert.equal(signalTarget.listenerCount("SIGTERM"), 0);
   } finally { release(); signalTarget.emit("SIGTERM"); await running; }
+});
+
+test("a message the desktop queued with images it lost says so in the terminal, and when Up takes it back", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [{ user: "Something for the walk", assistant: "A slow one." }]);
+  const { runtime, terminal } = fixture;
+  // The desktop is another process, which has ended.
+  const desktop = await openLocalMemoryStore({ databasePath: fixture.databasePath, processId: spawnSync(process.execPath, ["-e", ""]).pid });
+  for (const [runId, text, extras] of [["a", "Then something slower", {}], ["b", "What is this sleeve", { imageNames: ["sleeve.png"] }]]) {
+    desktop.acceptSessionInput({ runId, commandId: runId, sessionId: fixture.saved[0].session_id, text, extras });
+  }
+  desktop.close();
+  await fixture.launch();
+  await fixture.submit("/resume", "Pick up where you left off");
+  terminal.output = "";
+  terminal.send("\r");
+  await fixture.outputIncludes("What is this sleeve · images missing");
+  terminal.send("\x1b[A");
+  await fixture.outputIncludes("images were lost when Moondog closed");
+  assert.deepEqual(runtime.prompts, []);
 });
 
 test("cancelling an update check does not exit the room or dispatch installation", async () => {

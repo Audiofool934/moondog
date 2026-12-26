@@ -44,7 +44,8 @@ const tr = () => t;
 const state = { sessions: [], folders: [], running: [], current: null, turns: [], model: null, spotify: null, spotifyAccount: null,
   playbackService: "spotify", locale, locales: [], player: null, streaming: null, ready: false, waiting: null, update: { phase: "idle" }, firstRun: null,
   onAir: null,
-  // The messages sent while this conversation answers, waiting their turn: [{ id, text, images: [name] }].
+  // The messages sent while this conversation answers, waiting their turn: [{ id, text, images: [name], imagesLost }].
+  // One whose images were lost with an earlier run stays until it is taken back.
   queued: [],
   // The listener's library, and the playlist open in the room in the conversation's place ({ id, playlist }, or none).
   library: { folders: [], playlists: [] }, shelf: null,
@@ -1878,7 +1879,7 @@ function renderQueued() {
     remove.append(icon("close"));
     name(remove, t("remove"));
     remove.addEventListener("click", () => { photos.take(composerSession, item.id); libraryRequests.delete(item.id); send({ type: "unqueue", session: composerSession, id: item.id }); input.focus(); });
-    row.append(words, remove);
+    row.append(words, ...(item.imagesLost ? [make("span", "queued-lost", t("imagesMissing"))] : []), remove);
     return row;
   }));
   // More than a few scroll; the last one, which Up takes back, stays next to the composer.
@@ -3311,6 +3312,7 @@ function receive({ data }) {
     renderComposer();
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
+    if (data.imagesLost) notice(t("noticeImagesLost"));
   }
   if (data.type === "turn" && data.state === "start" && !onScreen(data)) photos.take(data.session, data.key ?? data.queued);
   if (data.type === "turn" && onScreen(data)) {
