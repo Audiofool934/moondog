@@ -1,6 +1,6 @@
 # Moondog runtime and server: phases 1 to 3
 
-**Build spec, for review** · Phase 1 is implemented · Phases 2 and 3 are not started or agreed
+**Build spec** · Phase 1 is implemented · Phases 2 and 3 are not started, and starting them is not agreed
 
 Links to line numbers point at [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839), the code this was written against.
 
@@ -154,7 +154,7 @@ It exits 60 seconds after the last client leaves, once no run is active and no a
 ### Startup
 
 1. The client connects to the socket. If that works, it is done.
-2. Otherwise it starts a server and retries for up to 10 seconds. On a Mac, see [who starts it](#proposal-who-starts-the-server-on-a-mac).
+2. Otherwise it starts a server and retries for up to 10 seconds. On a Mac, see [who starts it](#who-starts-the-server-on-a-mac).
 3. The server takes ownership of `memory.sqlite`. If it cannot, it exits, and the client keeps trying the socket.
 4. Only the owner removes a leftover socket file and listens.
 
@@ -225,9 +225,9 @@ A permission given to Terminal would probably not carry over once Terminal quits
 Not tested: the real server, Music while it is playing, a Mac that never gave permission, files replaced during an app update, and logging out.
 The first real server build has to cover these.
 
-### Proposal: who starts the server on a Mac
+### Who starts the server on a Mac
 
-This is for review and is not decided.
+Decided on 2026-12-26, before any of it was built.
 
 | Installed | What starts the server | Who reads the Music app |
 | --- | --- | --- |
@@ -313,7 +313,7 @@ The server reaches them over the client's connection, with the same calls as the
 
 - A run uses the player of the client that sent it.
 - If that client has left, the tool answers that no player is attached, and the reply says so. Sound never moves to another client by itself.
-- Music app reads follow the [proposal above](#proposal-who-starts-the-server-on-a-mac), if it is accepted.
+- Music app reads follow [who starts the server](#who-starts-the-server-on-a-mac).
 - Spotify and NetEase playback do not need a client, so a run can still control them.
 - Lost contact is reported as an unknown outcome. The server does not send Play again.
 
@@ -333,9 +333,12 @@ The server reaches them over the client's connection, with the same calls as the
 - A reply that plays a song after its client has quit says there is no player, and plays nothing elsewhere.
 - Every writer in the table above has a test that runs it while the server is up.
 
-## Questions for review
+## Owner decisions
 
-1. **Should quitting let a running reply finish?** This spec says yes, because it is the point of the work. The cost is that Moondog stays alive for a short time after Quit, and keeps using the model.
-2. **Should provider keys from a terminal's environment go to the server for each run?** The alternative is to accept only saved sign-ins, which is simpler but breaks setups that use variables such as an API key today.
-3. **Is one release long enough to keep the in-process fallback?**
-4. **Should the terminal client start the Mac app's program when the app is installed?** See the [proposal](#proposal-who-starts-the-server-on-a-mac). Without it, Music app reads stay in the clients on every Mac.
+The project owner decided these on 2026-12-26.
+They settle how phases 2 and 3 work, not whether to start them.
+
+1. **Quitting lets a running reply finish in the background.** Moondog stays alive for a short time after Quit and keeps using the model. Stop still stops the reply.
+2. **Provider keys from a terminal's environment go to the server with each message.** They are held in memory for that run, and never saved or logged.
+3. **The in-process fallback is kept for one release only.**
+4. **When the Mac app is installed, the terminal client starts the server from the app's own program.** The app has to be recent enough to speak the terminal's protocol. See [who starts the server](#who-starts-the-server-on-a-mac).
