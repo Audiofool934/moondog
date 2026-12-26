@@ -239,6 +239,38 @@ test("the window adds a folder of music, hears it read, and deleting the collect
   assert.deepEqual(await readdir(music), ["01 - Mara Vale - Midnight Lines.wav"], "the listener's file stays");
 });
 
+test("the window follows the sound model, turns it on and off, and says why it couldn't", { timeout: 5000 }, async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const asked = [];
+  let changed;
+  let status = { state: "off", download: { received: 0, total: 431 }, songs: { total: 2, heard: 0, failed: 0, undecoded: 0 }, listening: false, error: null };
+  const soundAnalysis = { status: () => status, subscribe(listener) { changed = listener; return () => { changed = null; }; },
+    turnOn: async () => { asked.push("on"); status = { ...status, state: "downloading" }; changed(); }, cancel: async () => { asked.push("cancel"); },
+    turnOff: async () => { throw Object.assign(new Error("busy"), { code: "setup_busy" }); } };
+  const messages = [];
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: { ...application(store), soundAnalysis }, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(() => store.close());
+  await settle();
+  const latest = (type) => messages.findLast((message) => message.type === type);
+  assert.equal(latest("sound-analysis").sound.state, "off");
+  listener({ data: { type: "sound-on" } });
+  await settle();
+  assert.equal(latest("sound-analysis").sound.state, "downloading");
+  listener({ data: { type: "sound-cancel" } });
+  listener({ data: { type: "sound-off" } });
+  await settle();
+  assert.deepEqual(asked, ["on", "cancel"]);
+  assert.deepEqual([latest("notice").code, latest("notice").error], ["sound-analysis", "setup_busy"]);
+  quit.abort();
+  await room;
+  assert.equal(changed, null, "a closed window stops listening");
+});
+
 test("dropped folders all join the library, and what is held over the window says what will happen", () => {
   const folder = (name) => [{ name, type: "" }, { type: "", webkitGetAsEntry: () => ({ isDirectory: true }) }];
   const plain = (name, type) => [{ name, type }, { type, webkitGetAsEntry: () => ({ isDirectory: false }) }];

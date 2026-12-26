@@ -4,7 +4,7 @@ import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 
 // Where a WAV keeps its format and its sound, or null when it is not uncompressed sound.
-async function layout(file) {
+export async function waveLayout(file) {
   const handle = await open(file, "r");
   try {
     const { size } = await handle.stat();
@@ -29,11 +29,11 @@ async function layout(file) {
 }
 
 /** Whether a file is a WAV that can be cut here. */
-export const isPlainWave = async (file) => Boolean(await layout(file).catch(() => null));
+export const isPlainWave = async (file) => Boolean(await waveLayout(file).catch(() => null));
 
 /** Writes start_ms to end_ms (null for the end) of a WAV to output. False when it is not one that can be cut. */
 export async function writeWavePart(file, output, { start_ms, end_ms = null }) {
-  const wave = await layout(file).catch(() => null);
+  const wave = await waveLayout(file).catch(() => null);
   if (!wave) return false;
   const rate = wave.format.readUInt32LE(4);
   const frame = wave.format.readUInt16LE(12);

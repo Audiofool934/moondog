@@ -1,6 +1,19 @@
 // Screen text in Simplified Chinese.
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Find your own files by how they sound": "按声音查找你自己的歌曲文件",
+  "Download the sound model and listen to your files": "下载声音模型并听你的歌曲文件",
+  "Delete the sound model and what it learned": "删除声音模型和它听到的结果",
+  "Use `/library sound on` or `/library sound off`.": "请用 `/library sound on` 或 `/library sound off`。",
+  "Deleted the sound model and what it learned. Your files are untouched.": "已删除声音模型和它听到的结果。你的文件没有改动。",
+  "{size} MB": "{size} MB",
+  "Downloading the sound model… {received} of {total}": "正在下载声音模型… {received}/{total}",
+  "Moondog can listen to a little of each of your files, to find songs that sound alike or fit a description. It runs on this computer and uploads no audio. Turn it on with `/library sound on`, a download of {size}.": "Moondog 可以听每个文件的一小段，帮你找听起来相似或符合描述的歌。全程在这台电脑上进行，不上传音频。用 `/library sound on` 开启，需要下载 {size}。",
+  "Listening to your files in the background: {heard} of {total} songs so far.": "正在后台听你的歌：已听 {heard}/{total} 首。",
+  "Moondog has listened to {heard} of {total} songs.": "Moondog 已听 {heard}/{total} 首。",
+  "Install FFmpeg so it can hear the others.": "安装 FFmpeg 后，它才能听其余的歌。",
+  "Ask for one of your own songs by its mood or sound, or for songs like another.": "你可以按氛围或声音点自己的歌，也可以找和某首歌相似的歌。",
+  "Listen for a sound": "按声音查找",
   "List your music folders": "列出你的音乐文件夹",
   "Add a folder of your own music files": "添加一个本地音乐文件夹",
   "Take out a music folder": "移除一个音乐文件夹",

@@ -1474,7 +1474,54 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       onChoose: () => { data.error = null; chooseMusicFolder({ send, title: say("addMusicFolder") }); } }));
     // Said here, beside the folders, since the top of the section can be out of sight.
     if (data.error?.section === "music-folders") rows.push(failure(data.error.key));
+    if (data.sound && folders.length) rows.push(...soundRows(data.sound));
     return group(say("localMusic"), choices(rows));
+  }
+  // Finding those songs by their sound: what it is and its size first, then its download, then how many songs it has
+  // listened to. Remove deletes the model and what it learned.
+  function soundRows(sound) {
+    const number = new Intl.NumberFormat(state.locale).format;
+    const { received, total } = sound.download;
+    const megabytes = new Intl.NumberFormat(languageTag(state.locale), { style: "unit", unit: "megabyte", maximumFractionDigits: 0 }).format(total / 1e6);
+    const downloading = sound.state === "downloading";
+    const removing = data.soundRemoving === true && sound.state === "ready";
+    const { heard, total: songs, failed, undecoded } = sound.songs;
+    const heardWords = [say(sound.listening ? "soundListening" : "soundHeard", { heard: number(heard), total: number(songs) }),
+      failed ? say(undecoded ? "soundNeedsFfmpeg" : "musicFolderUnreadable", { count: number(undecoded || failed) }) : ""].filter(Boolean).join(" · ");
+    const line = downloading ? `${say("generationDownloading")} · ${percent(received / total)}`
+      : removing ? say("soundRemoveAsk") : sound.state === "ready" ? heardWords : say("soundSearchNote", { size: megabytes });
+    const item = make("div", "choice model");
+    const main = make("div", "choice-main");
+    const words = make("span", "choice-words");
+    const shown = make("span", "choice-detail", line);
+    if (!removing) shown.dataset.progress = "sound:words";
+    words.append(make("span", "choice-label", say("soundSearch")), shown);
+    if (downloading) {
+      const meter = make("span", "meter");
+      meter.setAttribute("role", "progressbar");
+      meter.setAttribute("aria-label", say("soundSearch"));
+      const fill = make("i");
+      fill.style.transform = `scaleX(${Math.min(1, received / total).toFixed(3)})`;
+      fill.dataset.progress = "sound:bar";
+      meter.append(fill);
+      words.append(meter);
+    }
+    main.append(words);
+    const actions = make("span", "row-actions");
+    const turnOn = () => { data.soundError = null; send({ type: "sound-on" }); render(); };
+    if (removing) {
+      actions.classList.add("asking");
+      actions.append(button(say("cancel"), "button quiet small", () => { data.soundRemoving = false; render(); }, "sound:keep"),
+        button(say("remove"), "button primary small", () => { data.soundRemoving = false; send({ type: "sound-off" }); render(); }, "sound:remove-yes"));
+    } else if (downloading) actions.append(button(say("cancel"), "button quiet small reveal", () => send({ type: "sound-cancel" }), "sound:cancel"));
+    else if (sound.state === "ready") actions.append(button(say("remove"), "button quiet small reveal", () => { data.soundRemoving = true; data.focus = "sound:keep"; render(); }, "sound:remove"));
+    else actions.append(button(say("download"), "button small", turnOn, "sound:download"));
+    item.append(main, actions);
+    const error = data.soundError ?? sound.error?.code;
+    if (!error || downloading) return [item];
+    const panel = make("div", "panel");
+    panel.append(failure(say(machineText({ setup_disk_full: "generationNoSpace", setup_offline: "generationOffline", setup_busy: "generationBusy" }[error] ?? "soundFailed"))));
+    return [item, panel];
   }
   function library() {
     const job = data.importing;
@@ -1736,6 +1783,11 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "memories") data.memories = message.memories ?? [];
     if (message.type === "music-folders") data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
+    if (message.type === "sound-analysis") {
+      data.sound = message.sound;
+      if (data.sound.state !== "ready") data.soundRemoving = false;
+      if (data.sound.state !== "off") data.soundError = null;
+    }
     if (message.type === "netease-checked") data.neteaseCheck = "done";
     if (message.type === "apple-library") data.appleLibrary = message.stage === "done" ? { stage: "done", result: message.result } : { stage: "error" };
     if (message.type === "generation-checked") data.generationCheck = "done";
@@ -1807,6 +1859,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "notice") {
       if (message.code === "lastfm-key") { data.lastfm.savingKey = false; data.lastfm.keyError = true; }
+      else if (message.code === "sound-analysis") { data.soundError = message.error || "sound_failed"; warn("sound analysis", message.message); }
       else if (message.code === "generation-install") {
         // Licenses agreed to on another Mac's copy of the folder, or since forgotten, are asked for again.
         if (message.error === "setup_license_required") data.agreeing = data.installing;

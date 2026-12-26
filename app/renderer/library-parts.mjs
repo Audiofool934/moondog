@@ -189,6 +189,9 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
 export const LOCAL_MUSIC = "library:local";
 export const localName = (playlist, t) => (playlist?.id === LOCAL_MUSIC && (playlist.unnamed || playlist.name === "Local music")
   ? { ...playlist, unnamed: true, name: t("localMusic") } : playlist);
+/** What a collection is called where its name stands alone. */
+export const collectionName = (playlist, t) => (playlist.saved ? t("saved") : playlist.collection === "made" ? t("madeByMoondog")
+  : playlist.collection === "similar" ? t("similarTo", { name: playlist.name }) : playlist.name);
 export async function chooseMusicFolder({ native = globalThis.window?.moondogApp, send, title }) {
   const path = await native?.chooseFolder?.({ title });
   if (path) send({ type: "music-folder-add", path });
@@ -198,7 +201,7 @@ export async function chooseMusicFolder({ native = globalThis.window?.moondogApp
  * The menus the sidebar, the face and the open playlist share. Each place adds only what is its own: where a
  * name is typed (`rename`), and what making something new means there.
  */
-export function libraryActions({ state, send, t, menu, onExport = () => {}, native = globalThis.window?.moondogApp }) {
+export function libraryActions({ state, send, t, menu, open = () => {}, onExport = () => {}, native = globalThis.window?.moondogApp }) {
   const library = () => state.library ?? { folders: [], playlists: [] };
   const folderOf = (id) => library().folders.find((folder) => folder.id === id) ?? null;
   const depthOf = (folderId) => { let depth = 0; for (let at = folderOf(folderId); at; at = folderOf(at.parentId)) depth += 1; return depth; };
@@ -322,7 +325,8 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
     const chosen = await menu([
       ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) },
-        { id: "queue", label: t()("addToUpNext"), enabled: Boolean(where) }, { type: "separator" }] : []),
+        { id: "queue", label: t()("addToUpNext"), enabled: Boolean(where) },
+        ...(entry.on_device && entry.refs?.local_id && state.sound?.state === "ready" ? [{ id: "similar", label: t()("similarSongs") }] : []), { type: "separator" }] : []),
       ...(saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
       { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
       ...(removable ? [{ type: "separator" },
@@ -330,6 +334,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, nati
     ], event);
     if (!chosen) return null;
     if (chosen === "play") play(from, { entryId: entry.id });
+    if (chosen === "similar") open(`similar:${entry.refs.local_id}`);
     if (chosen === "queue" && where) send({ type: "library-queue", playlistId: from, entryId: entry.id, where });
     if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: "saved" });
     if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: chosen.slice(3) });

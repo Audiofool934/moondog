@@ -22,7 +22,8 @@ function playsDirectly(row) {
   return !isPart(row) && Object.hasOwn(TYPES, path.extname(row.path).toLowerCase()) && !apple(row);
 }
 
-async function findProgram(name, environment) {
+/** A program's file, or null when this computer doesn't have it. */
+export async function findProgram(name, environment) {
   // An app opened from Finder has a short PATH, so Homebrew's folders are looked in as well.
   const folders = [...String(environment.PATH ?? "").split(path.delimiter), ...(process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : [])];
   for (const folder of folders.filter((each) => path.isAbsolute(each))) {

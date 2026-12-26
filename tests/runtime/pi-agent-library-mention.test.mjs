@@ -115,6 +115,38 @@ test("the host finds the listener's own files by name and plays the ones it pick
   assert.deepEqual(played[0].songIds, [idOf("Last Tram"), idOf("Midnight Lines")]);
 });
 
+test("the host finds the listener's own files by sound, and plays them by the same short ids", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const own = (title, id) => ({ title, artist_credit: "Mara Vale", album: "Glass Highway", refs: { local_id: `${id}2345678-1234-4234-8234-123456789abc` } });
+  libraryStore.saveSourceLibrary("local", [own("Midnight Lines", 1), own("Last Tram", 2)], { name: "Local music" });
+  const [first, second] = [1, 2].map((id) => own("", id).refs.local_id);
+  const asked = [];
+  const soundAnalysis = { ready: () => true, status: () => ({ songs: { heard: 2, total: 3 }, listening: true }),
+    describe: async (text) => { asked.push(text); return [{ id: second, score: 0.3 }]; }, similar: (id) => { asked.push(id); return [{ id: first, score: 0.9 }]; } };
+  const played = [];
+  const app = new MoondogApplication({ libraryStore, localMusic: { has: () => true, libraryId: "library:local" }, soundAnalysis });
+  app.playLibrary = async (request) => { played.push(request); return { state: "playing", player: "moondog", playlist: { id: null, name: "Last Tram - Mara Vale" }, playing: 1, not_found: 0 }; };
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  let found, like;
+  const details = (context) => context.messages.findLast((message) => message.role === "toolResult").details;
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("moondog_collection_sound", { description: "slow solo piano" })]),
+    (context) => { found = details(context); return fauxAssistantMessage([fauxToolCall("moondog_collection_sound", { like_song_id: "s1" })]); },
+    (context) => { like = details(context); return fauxAssistantMessage([fauxToolCall("moondog_collection_play", { song_ids: ["s1", "s2"] })]); },
+    () => fauxAssistantMessage([fauxText("Two of your own.")]),
+  ]);
+  await runtime.prompt("从我的本地音乐里放点安静的钢琴");
+  assert.deepEqual(asked, ["slow solo piano", second]);
+  assert.deepEqual(found, { songs: [{ id: "s1", title: "Last Tram", artist: "Mara Vale", on_device: true, album: "Glass Highway" }], heard: 2, total: 3, listening: true });
+  assert.deepEqual(like.songs.map((song) => [song.id, song.title]), [["s2", "Midnight Lines"]]);
+  const idOf = (title) => libraryStore.playlist("library:local").entries.find((entry) => entry.title === title).id;
+  assert.deepEqual(played[0].songIds, [idOf("Last Tram"), idOf("Midnight Lines")]);
+});
+
 test("visible record picks can deliver their introduction with the selection, using ids local to that turn", async t => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   libraryStore.savePlaylist({ name: "Dusk", entries: ["Evening", "Morning"].map(album =>

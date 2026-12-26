@@ -358,6 +358,8 @@ export class MoondogApplication {
     libraryStore = null,
     // The listener's own music files (src/integrations/local-music), whose songs the library holds beside the services'.
     localMusic = null,
+    // What those files sound like (src/integrations/sound-analysis), once the listener turns that on.
+    soundAnalysis = null,
     // Adds an imported playlist's songs to the listener's taste evidence: async ({ provider, id, url, name, tracks }) => receipt.
     playlistTaste = null,
     agentHostNotes = [],
@@ -422,6 +424,7 @@ export class MoondogApplication {
     this.musicApp = musicApp;
     this.libraryStore = libraryStore;
     this.localMusic = localMusic;
+    this.soundAnalysis = soundAnalysis;
     this.playlistTaste = playlistTaste;
     // Playlists read from links and waiting for the listener's yes, by token, newest last.
     this.pendingPlaylistPreviews = new Map();
@@ -804,7 +807,7 @@ export class MoondogApplication {
       const ids = selectedAlbums(ref);
       return Boolean(ids) && ids.every((id) => this.libraryStore.currentCollectionId(id));
     }
-    return Boolean(this.libraryStore.playlist(ref));
+    return Boolean(this.#collected(ref));
   }
 
   // The library by albums, artists and made tracks, for the room's library face.
@@ -912,10 +915,50 @@ export class MoondogApplication {
     return entries;
   }
 
+  /** Whether the listener's own files can be found by how they sound. */
+  soundSearchReady() {
+    return this.libraryReady() && this.soundAnalysis?.ready() === true;
+  }
+
+  // The library entries of songs found by sound, in the order found.
+  #soundEntries(found) {
+    const entries = new Map((this.libraryStore.playlist(this.localMusic.libraryId)?.entries ?? []).map((entry) => [entry.refs?.local_id, entry]));
+    return found.map(({ id }) => entries.get(id)).filter(Boolean);
+  }
+
+  // A playlist or collection by its id. The store knows all of them but one: `similar:<local id>`, the listener's own
+  // files that sound most like that one.
+  #collected(id) {
+    if (typeof id !== "string" || !id.startsWith("similar:")) return this.libraryStore.playlist(id);
+    if (!this.soundSearchReady()) return null;
+    const [song] = this.#soundEntries([{ id: id.slice(8) }]);
+    if (!song) return null;
+    return { id, name: song.title, collection: "similar", entries: this.#soundEntries(this.soundAnalysis.similar(id.slice(8)) ?? []) };
+  }
+
+  /**
+   * The listener's own files that fit a description in English, or that sound like one of their songs (likeEntryId),
+   * closest first. heard and total say how much of their local music that was looked for in.
+   */
+  async findSongsBySound({ description, likeEntryId } = {}, { limit = 20 } = {}) {
+    if (!this.soundSearchReady()) throw Object.assign(new Error("Finding songs by sound is off. The listener can turn it on in Settings, or with /library sound on in the terminal."), { code: "sound_not_ready" });
+    if (Boolean(description?.trim()) === Boolean(likeEntryId)) throw Object.assign(new Error("Give a description or a song, and not both."), { code: "library_invalid" });
+    let found;
+    if (likeEntryId) {
+      const [song] = this.requireLibrary().entries([likeEntryId]);
+      if (!song?.refs?.local_id) throw Object.assign(new Error("Only the listener's own files (on_device) can be compared by sound."), { code: "sound_song_not_local" });
+      found = this.soundAnalysis.similar(song.refs.local_id, { limit });
+      if (!found) throw Object.assign(new Error("Moondog hasn't listened to that song yet."), { code: "sound_song_not_heard" });
+    } else found = await this.soundAnalysis.describe(description, { limit });
+    const { songs, listening } = this.soundAnalysis.status();
+    return { songs: await this.#markOnDevice(this.#soundEntries(found)), heard: songs.heard, total: songs.total, listening };
+  }
+
   // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the
   // listener's own files says when its file is here (on_device).
   async libraryPlaylist(id) {
-    const playlist = this.requireLibrary().playlist(id);
+    this.requireLibrary();
+    const playlist = this.#collected(id);
     if (!playlist) return null;
     await this.#markOnDevice(playlist.entries);
     this.#findCovers(playlist.entries);
@@ -1051,7 +1094,7 @@ export class MoondogApplication {
         ];
         if (sleeves.length) lines.push(`- Library sleeves matching "${plain(id.slice(7))}" (${sleeves.length}):`, ...sleeves.slice(0, 20).map((line) => `  - ${line}`));
       }
-      const playlist = library.playlist(id);
+      const playlist = this.#collected(id);
       if (!playlist) {
         lines.push(id.startsWith("search:") ? "- No matching songs." : "- The referenced library item is no longer available.");
         continue;
@@ -1059,7 +1102,8 @@ export class MoondogApplication {
       const shown = playlist.entries.slice(0, Math.min(room, LIBRARY_NOTE_ENTRIES_EACH));
       room -= shown.length;
       const rest = playlist.entries.length - shown.length;
-      const subject = playlist.collection ? `Read-only ${playlist.collection} "${shownName(playlist)}"${playlist.artist ? ` by "${plain(playlist.artist)}"` : ""}` : `Playlist "${shownName(playlist)}"`;
+      const subject = playlist.collection === "similar" ? `The listener's own files that sound most like "${shownName(playlist)}"`
+        : playlist.collection ? `Read-only ${playlist.collection} "${shownName(playlist)}"${playlist.artist ? ` by "${plain(playlist.artist)}"` : ""}` : `Playlist "${shownName(playlist)}"`;
       const count = playlist.entries.length;
       lines.push(`- ${subject} (playlist_id ${playlist.id}, ${count} ${count === 1 ? "song" : "songs"}${rest ? `; the first ${shown.length} are here, moondog_collection_list reads on from offset ${shown.length}` : ""})${shown.length ? ":" : "."}`,
         ...shown.map((entry, index) => `  ${index + 1}. ${plain(entry.title)} - ${entry.kind === "made" ? "made by Moondog" : plain(entry.artist_credit)}`));
@@ -1687,7 +1731,8 @@ export class MoondogApplication {
   }
 
   async #appendLibraryEntry({ playlistId, entryId, where } = {}) {
-    const entry = this.requireLibrary().playlist(playlistId)?.entries.find((song) => song.id === entryId);
+    this.requireLibrary();
+    const entry = this.#collected(playlistId)?.entries.find((song) => song.id === entryId);
     if (!entry) return { state: "not_found" };
     const selected = () => !this.closed && !this.streamStatus() && (where === "moondog"
       ? typeof this.musicPreviewPlayer?.enqueue === "function" && (entry.kind === "made" || this.playbackService === "apple_music" || this.localMusic?.has(entry.refs?.local_id))
@@ -1702,7 +1747,7 @@ export class MoondogApplication {
       if (!uris[0]) return { state: avoidedFound.length ? "avoided" : "not_found" };
       const player = await service.currentPlayer();
       if (!selected() || !player?.item || !player.device?.id || player.device.is_active === false || player.device.is_restricted) return { state: "not_playing" };
-      const stored = this.requireLibrary().playlist(playlistId)?.entries.find((row) => row.id === entryId);
+      const stored = this.#collected(playlistId)?.entries.find((row) => row.id === entryId);
       const refs = stored?.refs;
       if (refs?.spotify_uri !== uris[0] || !storedRecordingAgrees(stored, refs.spotify_title ?? stored.title, [refs.spotify_credit])) return { state: "not_found" };
       const recording = { title: refs.spotify_title, artist_credit: refs.spotify_credit };
@@ -5639,6 +5684,7 @@ export class MoondogApplication {
       tasteChoicesReady: this.tasteChoicesReady(),
       localGenerationReady: this.localGenerationReady(),
       scoreGenerationReady: this.scoreGenerationReady(),
+      soundSearchReady: this.soundSearchReady(),
     };
   }
 

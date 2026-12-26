@@ -1,6 +1,19 @@
 // Screen text in Spanish (neutral, informal tú).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Find your own files by how they sound": "Encuentra tus archivos por su sonido",
+  "Download the sound model and listen to your files": "Descarga el modelo de sonido y escucha tus archivos",
+  "Delete the sound model and what it learned": "Elimina el modelo de sonido y lo que aprendió",
+  "Use `/library sound on` or `/library sound off`.": "Usa `/library sound on` o `/library sound off`.",
+  "Deleted the sound model and what it learned. Your files are untouched.": "Se eliminó el modelo de sonido y lo que aprendió. Tus archivos siguen intactos.",
+  "{size} MB": "{size} MB",
+  "Downloading the sound model… {received} of {total}": "Descargando el modelo de sonido… {received} de {total}",
+  "Moondog can listen to a little of each of your files, to find songs that sound alike or fit a description. It runs on this computer and uploads no audio. Turn it on with `/library sound on`, a download of {size}.": "Moondog puede escuchar un poco de cada archivo para encontrar canciones que suenan parecido o encajan con una descripción. Funciona en este ordenador y no sube audio. Actívalo con `/library sound on`, una descarga de {size}.",
+  "Listening to your files in the background: {heard} of {total} songs so far.": "Escuchando tus archivos en segundo plano: {heard} de {total} canciones hasta ahora.",
+  "Moondog has listened to {heard} of {total} songs.": "Moondog ha escuchado {heard} de {total} canciones.",
+  "Install FFmpeg so it can hear the others.": "Instala FFmpeg para que pueda escuchar las demás.",
+  "Ask for one of your own songs by its mood or sound, or for songs like another.": "Pide una de tus canciones por su ambiente o sonido, o canciones parecidas a otra.",
+  "Listen for a sound": "Buscar por sonido",
   "List your music folders": "Ver tus carpetas de música",
   "Add a folder of your own music files": "Añadir una carpeta con tus archivos de música",
   "Take out a music folder": "Quitar una carpeta de música",

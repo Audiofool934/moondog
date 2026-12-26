@@ -1425,6 +1425,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const unsubscribeFolders = localMusic?.subscribe(() => {
     foldersTimer ??= setTimeout(() => { foldersTimer = null; sendMusicFolders(); }, 250);
   }) ?? null;
+  // Finding those songs by their sound: off, downloading its model, or how many songs it has listened to.
+  const soundAnalysis = base.soundAnalysis ?? null;
+  const sendSound = () => { if (soundAnalysis && !closed) send({ type: "sound-analysis", sound: soundAnalysis.status() }); };
+  const unsubscribeSound = soundAnalysis?.subscribe(sendSound) ?? null;
   const libraryNotice = (error, action) => send({ type: "notice",
     code: action === "library-refresh" && error?.code === "playlist_preview_gone" ? "playlist_refresh_stale" : error?.code ?? "library_failed",
     message: errorText(error) });
@@ -1471,12 +1475,20 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "music-folder-added", name: path.basename(folder.path) });
     },
     "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },
+    // A refusal is told in the row that asked; a download that fails later says so in its status.
+    "sound-on": async () => {
+      try { await soundAnalysis?.turnOn(); } catch (error) { send({ type: "notice", code: "sound-analysis", error: String(error?.code ?? ""), message: errorText(error) }); }
+    },
+    "sound-cancel": async () => { await soundAnalysis?.cancel(); },
+    "sound-off": async () => {
+      try { await soundAnalysis?.turnOff(); } catch (error) { send({ type: "notice", code: "sound-analysis", error: String(error?.code ?? ""), message: errorText(error) }); }
+    },
     "library-entries-remove": (data) => library.removeEntries(String(data.playlistId ?? ""), idsOf(data)),
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.
-    "library-entries-copy": (data) => {
+    "library-entries-copy": async (data) => {
       const from = String(data.fromPlaylistId ?? "");
-      const source = albumView?.id === from ? albumView : library.playlist(from);
+      const source = albumView?.id === from ? albumView : library.playlist(from) ?? await base.libraryPlaylist(from);
       const wanted = new Set(idsOf(data));
       const entries = (source?.entries ?? []).filter((entry) => wanted.has(entry.id)).map((entry) => (entry.kind === "made"
         ? { kind: "made", id: entry.made_id, title: entry.title } : { ...entry, refs: entry.refs }));
@@ -1920,6 +1932,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unsubscribeStream?.();
       unsubscribeLibrary?.();
       unsubscribeFolders?.();
+      unsubscribeSound?.();
       unsubscribeSongsAfter?.();
       clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);
@@ -1988,6 +2001,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
     sendMusicFolders();
+    sendSound();
     void base.refreshLibraryCovers?.().catch(() => {});
     void refreshFirstRun();
     void refreshPlayer();

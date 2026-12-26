@@ -233,6 +233,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   It also adds a folder of your own music files, as do Settings under Import and a folder dropped on the window.
   The songs in it are songs like any other: they play from their files, and go in Saved, playlists and albums beside the ones from your services.
   Settings shows how far reading a folder has come and takes one out again; the files are only read.
+  Under the folders, **Find songs by sound** is off until you download its model; it then listens to a little of each song on this computer, and a song's menu gains **Find similar songs**.
   The sidebar's tabs switch only the sidebar; a click on a playlist turns the room to the library and opens it there, and its `⋯` button or a right-click opens its menu.
   It is the same library as `/library` in the terminal, in `library.sqlite` in Moondog's state folder.
 - The sidebar's views show as tabs or split in two.

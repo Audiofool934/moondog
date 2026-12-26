@@ -194,7 +194,22 @@ const localMusicFiles = [
   "tests/importers/local-listening.test.mjs",
   "tests/importers/local-music.test.mjs",
 ];
-export const maximumReleaseEntries = 634 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+// Finding the listener's own files by sound: the shared checked download, the model's graphs without weights, and its parts.
+const soundAnalysisFiles = [
+  "scripts/export-sound-model.py",
+  "src/integrations/sound-analysis/clap2-small/audio.onnx",
+  "src/integrations/sound-analysis/clap2-small/text.onnx",
+  "src/integrations/sound-analysis/engine-worker.mjs",
+  "src/integrations/sound-analysis/engine.mjs",
+  "src/integrations/sound-analysis/excerpts.mjs",
+  "src/integrations/sound-analysis/features.mjs",
+  "src/integrations/sound-analysis/models.mjs",
+  "src/integrations/sound-analysis/sound-analysis.mjs",
+  "src/integrations/sound-analysis/tokenizer.mjs",
+  "src/integrations/verified-download.mjs",
+  "tests/importers/sound-analysis.test.mjs",
+];
+export const maximumReleaseEntries = 634 + localMusicFiles.length + soundAnalysisFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

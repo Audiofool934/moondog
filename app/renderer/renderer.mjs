@@ -17,7 +17,7 @@ import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { collectionName, confirmPlaylistRefresh, coverUrl, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -335,7 +335,7 @@ function libraryLocation() {
   const open = playlist ?? state.library.playlists.find((each) => each.id === id)
     ?? state.collection?.albums?.find((each) => each.id === id) ?? state.collection?.artists?.find((each) => each.id === id);
   if (!open) return null;
-  const label = open.saved ? t("saved") : [open.name, open.artist].filter(Boolean).join(" · ");
+  const label = open.saved || open.collection === "similar" ? collectionName(open, t) : [open.name, open.artist].filter(Boolean).join(" · ");
   return { ref: id, label };
 }
 function openLibraryRef(ref) {
@@ -3066,7 +3066,7 @@ function streamingTurn(id) {
 }
 const onScreen = (data) => !data.session || data.session === state.current;
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "music-folders", "notice", "netease-checked", "generation-checked", "generation-setup"]);
+const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "music-folders", "sound-analysis", "notice", "netease-checked", "generation-checked", "generation-setup"]);
 function receive({ data }) {
   if (!data?.type) return;
   if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
@@ -3111,6 +3111,7 @@ function receive({ data }) {
     else if (data.state === "not_found") notice(t("libraryQueueNotFound"));
     else if (data.state === "failed") notice(t("noticeAddToUpNextFailed"));
   }
+  if (data.type === "sound-analysis") state.sound = data.sound;
   if (data.type === "library") {
     state.library = { folders: data.folders ?? [], playlists: (data.playlists ?? []).map((playlist) => localName(playlist, t)) };
     if (Array.isArray(data.savedRecordings)) savedRecordings = new Set(data.savedRecordings);

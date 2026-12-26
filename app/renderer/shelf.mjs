@@ -5,14 +5,14 @@
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
 import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
-import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
+import { collectionName, coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
 import { icon, make, name, songBands, travel } from "./ui.mjs";
 
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
-  const actions = libraryActions({ state, send, t, menu, onExport });
+  const actions = libraryActions({ state, send, t, menu, open, onExport });
   const scroller = make("div", "shelf-scroll");
   const back = make("button", "tool shelf-back");
   back.type = "button";
@@ -75,7 +75,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const playlist = () => state.shelf?.playlist ?? null;
   // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
   const gathered = () => Boolean(playlist()?.collection);
-  const shownName = (value) => (value.saved ? t()("saved") : value.collection === "made" ? t()("madeByMoondog") : value.name);
+  const shownName = (value) => collectionName(value, t());
 
   play.addEventListener("click", () => playlist() && actions.play(playlist().id));
   shuffle.addEventListener("click", () => playlist() && actions.play(playlist().id, { shuffle: true }));
@@ -280,7 +280,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     const ids = new Set(current.entries.map((entry) => entry.id));
     for (const id of [...rows.keys()]) if (!ids.has(id)) { rows.delete(id); selected.delete(id); }
     reconcile(list, items);
-    empty.textContent = songs ? "" : current.saved ? t()("savedEmpty") : t()("playlistEmpty");
+    empty.textContent = songs ? "" : current.saved ? t()("savedEmpty") : current.collection === "similar" ? t()("similarNone") : t()("playlistEmpty");
     empty.hidden = Boolean(songs);
     paint();
     turnIfPlaying();
