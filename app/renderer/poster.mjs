@@ -268,6 +268,9 @@ const PAPERS = Object.freeze({
   light: { ink: [27, 26, 23], ground: [247, 246, 242], dark: false },
   dark: { ink: [236, 234, 228], ground: [20, 20, 19], dark: true },
 });
+// The title's face, by names a canvas resolves on a Mac, which finds neither New York nor ui-serif. The Latin faces come
+// first, so a dash between two dates keeps its Latin width, and each other script finds its own after them.
+const SERIF = '"Iowan Old Style", Charter, Georgia, "Songti SC", "Songti TC", "Hiragino Mincho ProN", AppleMyungjo, serif';
 // A cover that answers slowly leaves its song in ink rather than keep the listener waiting.
 const COVER_MS = 4000;
 const soon = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, COVER_MS, null))]);
@@ -305,7 +308,7 @@ export function createPoster({ root, t, locale, dark, notice, native = globalThi
       ...shown, ...paper, made: new Intl.DateTimeFormat(locale(), { dateStyle: "long" }).format(new Date()),
       bands: shown.bands.map((band) => ({ ...band, colour: coloured(band.palette) })),
       rows: shown.rows.map((row) => ({ ...row, colour: coloured(row.palette) })),
-      sans: style.getPropertyValue("--sans"), serif: style.getPropertyValue("--serif"),
+      sans: style.getPropertyValue("--sans"), serif: SERIF,
     }, { width });
   }
   function show(what) {
