@@ -1975,7 +1975,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     void modelSettings?.current?.().then((selection) => { defaults ??= selection ?? null; }, () => {});
     void modelSettings?.conversationModels?.().then((saved) => {
       for (const [session, selection] of Object.entries(saved ?? {})) if (!picks.has(session)) picks.set(session, selection);
-    }, () => {});
+      // A conversation opened before this, as after the server ended, was built on the default.
+      if (!picks.has(sessionOf(slots[0]))) return;
+      return settle(slots[0]).then(sendStatus);
+    }).catch(() => {});
     // Each launch opens a new conversation, as the terminal does; earlier ones wait in the sidebar.
     // One whose server ended opens the conversation it had.
     let resumed = false;
