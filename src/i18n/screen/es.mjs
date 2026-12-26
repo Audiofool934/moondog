@@ -500,6 +500,7 @@ export default {
   "{songs} across {count} services": "{songs} en {count} servicios",
   "{services} history": "Historial de {services}",
   "History": "Historial",
+  "Local music": "Música local",
   "Library as of {date}": "Biblioteca a fecha de {date}",
   "Build a saved reading: /profile build": "Crea una lectura guardada: /profile build",
   "Saved reading v{version} needs update: /profile build": "La lectura guardada v{version} necesita actualizarse: /profile build",

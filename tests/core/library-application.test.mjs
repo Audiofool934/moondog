@@ -132,16 +132,19 @@ test("with Spotify on this computer, files and Spotify songs play in one order, 
     const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
     const listeners = new Set();
     const player = { ...ownPlayer(), subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
-    const app = new MoondogApplication({ libraryStore, playbackService: "spotify", musicPreviewPlayer: player,
+    const open = (ownsServices) => new MoondogApplication({ libraryStore, playbackService: "spotify", musicPreviewPlayer: player, ownsServices,
       localMusic: { has: () => true, track: async (id) => ({ id, duration_ms: 5000, file: `/fictional/${id[0]}.flac` }) } });
+    const app = open(true);
     t.after(() => app.close());
     const resumed = [];
     const device = { id: "d", name: deviceName, type: "Computer" };
     const spotify = { currentPlayer: async () => ({ state: "available", device, is_playing: false, item: null }), pause: async () => {},
       async resume(request, { signal, onPlaybackStarted }) { resumed.push(request.uris); await onPlaybackStarted(device, { signal }); return { state: "accepted" }; } };
-    Object.assign(app, { avoidAllows: () => true, spotifyPlaybackReady: () => true, spotifyReady: () => true, requireSpotifyService: () => spotify });
+    const connect = (each) => Object.assign(each, { avoidAllows() { assert.ok(!this.closed); return true; }, spotifyPlaybackReady: () => true, spotifyReady: () => true,
+      requireSpotifyService: () => spotify });
+    connect(app);
     const { id } = libraryStore.savePlaylist({ name: "Mixed", entries: [file("One", 1), streamed("Two"), streamed("Three"), file("Four", 4)] });
-    return { app, player, resumed, id, libraryStore, end: (reason) => { for (const listener of [...listeners]) listener({ type: "stopped", ...(reason ? { reason } : {}) }); } };
+    return { app, player, resumed, id, libraryStore, join: () => connect(open(false)), end: (reason) => { for (const listener of [...listeners]) listener({ type: "stopped", ...(reason ? { reason } : {}) }); } };
   };
   const wait = async () => { for (let step = 0; step < 12; step += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
   const here = hostname().replace(/\.local$/iu, "");
@@ -168,6 +171,29 @@ test("with Spotify on this computer, files and Spotify songs play in one order, 
   end();
   await wait();
   assert.deepEqual([app.songsAfter(), resumed.length], [null, 1]);
+
+  // The list is the player's: it goes on when its conversation closes and others are open, and ends when the player goes.
+  const shared = await stage(here);
+  const others = Array.from({ length: 6 }, () => shared.join());
+  await others[0].playLibrary({ playlistId: shared.id });
+  for (const each of others.slice(0, 5)) each.close();
+  assert.ok(shared.app.songsAfter());
+  shared.end("ended");
+  await wait();
+  assert.equal(shared.resumed.length, 1, "the next songs start from a conversation still open");
+  others[5].close();
+  assert.ok(shared.app.songsAfter());
+  shared.app.leavePlayer();
+
+  for (const leave of ["close", "leavePlayer"]) {
+    const gone = await stage(here);
+    await gone.app.playLibrary({ playlistId: gone.id });
+    gone.app[leave]();
+    assert.equal(gone.app.songsAfter(), null);
+    gone.end("ended");
+    await wait();
+    assert.deepEqual(gone.resumed, []);
+  }
 
   // Music on another device stays together there, with Spotify's own copies of the files' songs.
   const away = await stage("Kitchen speaker");
