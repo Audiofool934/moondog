@@ -66,6 +66,10 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   `⌥⌘R` again, or the conversation half of the switch while the conversation shows, opens it and returns home under it.
   Where the bar has no room between its controls, the title gives way first, then the mark.
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
+  It can show one of two scenes in the record's place, engraved in the cover's colours and moved by the same music. Three buttons in its corner, or the left and right arrow keys, choose between them, and the choice is kept.
+  Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last half minute of the song lies behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes.
+  Stars is the sky about its pole, exposed for as long as the song lasts: each trail grows from where its star was at the first note. Trails swell where the notes lie, and an attack runs out through them.
+  A scene draws at most thirty frames a second and none while nothing moves; with reduced motion it is a still picture that follows the song's place. The mini player is always the record.
   The full-window view can shrink to a small square; the pin turns upright and solid when it keeps the window on top.
   The arm and the wheel work there as above the words. A click anywhere else in it, or Esc, returns to the conversation; a drag moves the window. The pin also locks the view: while it is on, clicks and Esc stay on the record, and a second click on the pin releases it. The page moves the window itself, because a native drag region never passes it the click.
 - Conversations on the left are the terminal's conversations, in both directions: one started here shows up in `/resume`, and the other way round.
