@@ -20,7 +20,7 @@ import {
 import { recoverArtistReleasesWithCrossCatalogIdentity } from "../integrations/cross-catalog-artist-identity.mjs";
 import { webProviderName } from "../integrations/web/web-result.mjs";
 import { musicAppSource, readListeningNow, requestsCurrentReplay } from "./listening-now.mjs";
-import { libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
+import { isCollectionId, libraryMentions, MAX_ENTRIES, SAVED_PLAYLIST_ID } from "./library-store.mjs";
 import { drawnMusicMap, placeMusicMap, readMusicMap } from "./music-map.mjs";
 
 // How many artists the host is asked to place in one answer; the rest are placed beside these.
@@ -812,12 +812,14 @@ export class MoondogApplication {
       const ids = selectedAlbums(ref);
       return Boolean(ids) && ids.every((id) => this.libraryStore.currentCollectionId(id));
     }
-    return Boolean(this.libraryStore.playlist(ref));
+    return isCollectionId(ref) ? Boolean(this.libraryStore.playlist(ref)) : this.libraryStore.hasPlaylist(ref);
   }
 
   // The library by albums, artists and made tracks, for the room's library face.
-  libraryCollection() {
-    return this.libraryReady() ? this.libraryStore.collection() : null;
+  async libraryCollection() {
+    if (!this.libraryReady()) return null;
+    await this.libraryStore.readAhead();
+    return this.libraryStore.collection();
   }
 
   // Kept album ids as the library names those albums now. Two kept under different credits can be one album since;
@@ -923,6 +925,7 @@ export class MoondogApplication {
   // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the
   // listener's own files says when its file is here (on_device).
   async libraryPlaylist(id) {
+    if (isCollectionId(id)) await this.requireLibrary().readAhead();
     const playlist = this.requireLibrary().playlist(id);
     if (!playlist) return null;
     await this.#markOnDevice(playlist.entries);
@@ -1316,7 +1319,7 @@ export class MoondogApplication {
     for (const { id, origin } of library.view().playlists) {
       if (!readers[origin] || this.libraryCoversTried.has(id)) continue;
       this.libraryCoversTried.add(id);
-      const source = library.playlist(id)?.source;
+      const source = library.playlistSource(id);
       if (source?.provider !== origin || !source.id || source.cover) continue;
       // A playlist since made private or deleted keeps the first song's cover.
       const cover = await readers[origin](source).catch(() => null);
