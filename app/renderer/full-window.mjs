@@ -33,6 +33,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   let mini = false;
   let miniSwitch = 0;
   const on = () => !root.hidden;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
   function renderPin() {
     pin.setAttribute("aria-pressed", String(pinned));
@@ -52,6 +53,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     const passes = !resized && view === "record" && !room.recordAway();
     const from = passes ? (next ? $("record") : canvas).getBoundingClientRect() : null;
     root.hidden = !next;
+    root.querySelector(".leaving")?.remove();
     $("window").classList.toggle("immersed", next);
     pinChange += 1;
     pinned = mini;
@@ -86,15 +88,38 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     wearSleeve();
   }
 
+  // What stood in the window goes dot by dot, as a halftone lightens, while what comes next is drawn over it.
+  function dissolve() {
+    const gone = root.querySelector(".leaving");
+    gone?.remove();
+    const [from, art] = canvas.hidden ? [land, scenes] : [canvas, deep];
+    if (!on() || from.hidden || !art?.printOn || reduced.matches || document.hidden) return;
+    const leaving = document.createElement("canvas");
+    leaving.className = "leaving";
+    leaving.setAttribute("aria-hidden", "true");
+    leaving.width = from.width;
+    leaving.height = from.height;
+    const box = from.getBoundingClientRect();
+    Object.assign(leaving.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    art.printOn(leaving.getContext("2d"));
+    leaving.addEventListener("animationend", () => leaving.remove());
+    land.before(leaving);
+  }
+  let worn = "";
   function wearSleeve() {
     if (!scenes || view !== "sleeve") return;
-    const { kind, upright, numbers } = sleeveShape(room.album());
+    const album = room.album();
+    if (worn !== album && !land.hidden && worn) dissolve();
+    worn = album;
+    const { kind, upright, numbers } = sleeveShape(album);
     scenes.sleeve({ picture: PICTURES.indexOf(kind), upright, numbers });
   }
 
   // The choice between the record and the scenes is kept; the mini player is always the record.
   function choose(next) {
     if (next === view || mini) return;
+    dissolve();
+    worn = "";
     view = next;
     store.set("moondog.room.scene", next);
     renderView();

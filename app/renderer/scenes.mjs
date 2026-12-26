@@ -634,6 +634,8 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       wake();
     },
     open() { opened = performance.now(); wake(); },
+    // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
+    printOn(context) { if (colour) { draw(performance.now()); context.drawImage(canvas, 0, 0, context.canvas.width, context.canvas.height); } },
     tint(colours, instant = false) {
       const next = colours?.length ? colours.slice(0, 3) : null;
       if (JSON.stringify(next) === JSON.stringify(rings.to)) return;
