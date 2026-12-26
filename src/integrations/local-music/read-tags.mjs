@@ -48,6 +48,9 @@ const clean = (value) => {
   const text = repairedText(value);
   return typeof text === "string" && text ? text : null;
 };
+// What rippers and players write when they do not know.
+const PLACEHOLDER = /^<?(?:unknown(?: (?:artist|album|title))?|未知(?:艺术家|艺人|歌手|专辑|標題|标题)?|untitled album|no (?:artist|title))>?$/iu;
+const said = (value) => { const text = clean(value); return text && !PLACEHOLDER.test(text) ? text : null; };
 const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
 
 /** A name for a file without tags: "03 - Mara Vale - Midnight Lines.flac" gives its number, artist and title. */
@@ -60,13 +63,16 @@ export function namesFromFile(file) {
   return { title: (parted ? parted[2] : rest) || base, artist: parted ? parted[1] : null, track: whole(track) };
 }
 
+/** A folder that holds one disc of an album. */
+export const DISC_FOLDER = /^(?:cd|dis[ck]|disque|碟|第)[\s_.-]*(\d{1,2})(?:$|[\s_.張张碟-])/iu;
+
 /**
  * What the folders around a song say when its tags do not: "Mara Vale - 1998 - Harbour/CD 2/03 Pier.mp3" gives the
  * album, its artist and the disc. root is the folder the listener added, whose own name says nothing.
  */
 export function namesFromFolders(file, root) {
   const folders = path.relative(root, path.dirname(file)).split(path.sep).filter(Boolean);
-  const disc = /^(?:cd|dis[ck]|disque|碟|第)[\s_.-]*(\d{1,2})(?:$|[\s_.張张碟-])/iu.exec(folders.at(-1) ?? "");
+  const disc = DISC_FOLDER.exec(folders.at(-1) ?? "");
   if (disc) folders.pop();
   const year = String.raw`(?:19|20)\d{2}`;
   const name = (folders.at(-1) ?? "").replace(/_/gu, " ").replace(/\s*[[(](?:flac|mp3|ape|wav|m4a|alac|aac|\d+\s*k(?:bps)?|\d+bit)[^\])]*[\])]/giu, "")
@@ -94,12 +100,15 @@ export async function readTags(file, { root = path.dirname(file) } = {}) {
   const around = namesFromFolders(file, root);
   const picture = selectCover(common.picture);
   // A tag can name each artist on its own; the first is who the song goes by, and the credit names them all.
-  const artists = [...new Set((common.artists?.length ? common.artists : [common.artist]).map(clean).filter(Boolean))];
-  const albumArtist = clean(common.albumArtist) ?? (common.compilation ? "Various Artists" : null);
-  const title = clean(common.title);
+  const artists = [...new Set((common.artists?.length ? common.artists : [common.artist]).map(said).filter(Boolean))];
+  const albumArtist = said(common.albumArtist) ?? (common.compilation ? "Various Artists" : null);
+  const title = said(common.title);
   const track = whole(common.trackNumber) ?? named.track;
   // A numbered song sits in an album's folder; one without a number may be in a folder of anything.
-  const album = clean(common.album) ?? (track ? around.album : null);
+  const tagged = said(common.album);
+  // Discs tagged "Harbour (Disc 1)" and "Harbour (Disc 2)" are one album.
+  const disc = tagged && /^(.*\S)\s*[([](?:cd|dis[ck])\s*(\d{1,2})[)\]]$/iu.exec(tagged);
+  const album = disc ? disc[1] : tagged ?? (track ? around.album : null);
   const cue = Object.values(native ?? {}).flat().find((tag) => /^(?:TXXX:)?cuesheet$/iu.test(tag.id) && typeof tag.value === "string")?.value ?? null;
   return {
     // A title from the tags with no artist keeps the title; the file name may still say who it is by.
@@ -108,7 +117,7 @@ export async function readTags(file, { root = path.dirname(file) } = {}) {
     lead_artist: artists.length > 1 ? artists[0] : null,
     album,
     album_artist: albumArtist,
-    disc: whole(common.discNumber) ?? around.disc,
+    disc: disc ? Number(disc[2]) : whole(common.discNumber) ?? around.disc,
     track,
     year: whole(common.year),
     genre: clean(common.genres?.[0]),

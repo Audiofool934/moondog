@@ -312,6 +312,23 @@ test("the folders around a song name its album when its tags do not", async (con
   assert.deepEqual(albums.map((each) => [each.name, each.artist, each.count]), [["Harbour", "Mara Vale", 2]]);
 });
 
+test("a compilation stays one album, discs tagged as albums join, and placeholder tags count as none", async (context) => {
+  const { music, library, add } = await room(context);
+  let hz = 200;
+  const put = async (file, title, artist, album) => {
+    await mkdir(path.dirname(path.join(music, file)), { recursive: true });
+    await writeFile(path.join(music, file), wave({ hz: hz += 20, tags: { INAM: title, IART: artist, IPRD: album } }));
+  };
+  for (const [index, artist] of ["Mara Vale", "Ilse Brandt", "Jon Oak"].entries()) await put(`Night Drive/${index + 1}.wav`, `Road ${index + 1}`, artist, "Night Drive");
+  for (const [index, artist] of ["Mara Vale", "Mara Vale feat. Jon Oak", "Teo Lund"].entries()) await put(`Guests/${index + 1}.wav`, `Guest ${index + 1}`, artist, "Guests");
+  for (const disc of [1, 2]) await put(`Box/CD${disc}/1.wav`, `Box ${disc}`, "Jon Oak", `The Box (Disc ${disc})`);
+  for (const artist of ["Mara Vale", "Jon Oak"]) await put(`${artist}/Hits/1.wav`, "Hit", artist, "Hits");
+  await put("Ilse Brandt - Pier/01.wav", "Dawn", "Unknown Artist", "Unknown Album");
+  await add();
+  assert.deepEqual(library.collection().albums.map((each) => `${each.name}, ${each.artist}, ${each.count}`).sort(), ["Guests, Mara Vale, 3", "Hits, Jon Oak, 1",
+    "Hits, Mara Vale, 1", "Night Drive, Various Artists, 3", "Pier, Ilse Brandt, 1", "The Box, Jon Oak, 2"]);
+});
+
 test("an empty place where a drive was connected does not take its songs away", async (context) => {
   const { music, album, local, songs, idOf, add } = await room(context);
   await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));

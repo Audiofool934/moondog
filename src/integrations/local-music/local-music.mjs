@@ -12,7 +12,7 @@ import { lexicalCompare } from "../../core/values.mjs";
 import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
 import { canCut } from "./playable-file.mjs";
-import { isAudioFile, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
+import { DISC_FOLDER, isAudioFile, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
 
 /** The library's collection of these songs. */
 export const LOCAL_LIBRARY_ID = sourceLibraryId("local");
@@ -87,6 +87,38 @@ async function readSheets(pictures) {
 }
 
 const inside = (file, directory) => file === directory || file.startsWith(directory.endsWith(path.sep) ? directory : directory + path.sep);
+
+const folded = (text) => String(text ?? "").normalize("NFKC").trim().toLowerCase();
+/**
+ * An album whose songs are by different people and whose tags do not say whose it is would fall apart into one
+ * album for each of them. Songs of one album name in one folder are kept together: by the artist all or most of
+ * them name, or by Various Artists.
+ */
+function withAlbumArtists(rows) {
+  const albums = new Map();
+  for (const row of rows) {
+    if (!row.album) continue;
+    const folder = path.dirname(row.path);
+    const key = JSON.stringify([DISC_FOLDER.test(path.basename(folder)) ? path.dirname(folder) : folder, folded(row.album)]);
+    const songs = albums.get(key);
+    if (songs) songs.push(row); else albums.set(key, [row]);
+  }
+  for (const songs of albums.values()) {
+    const named = new Set(songs.map((row) => row.album_artist).filter(Boolean));
+    if (named.size > 1 || songs.every((row) => row.album_artist)) continue;
+    let artist = [...named][0];
+    if (!artist) {
+      const leads = new Map();
+      for (const row of songs) { const lead = row.lead_artist ?? row.artist; if (lead) leads.set(folded(lead), { lead, count: (leads.get(folded(lead))?.count ?? 0) + 1 }); }
+      if (leads.size < 2) continue;
+      const names = (row, who) => { const credit = folded(row.artist); return credit === who || (credit.startsWith(who) && /^[^\p{L}\p{N}]/u.test(credit.slice(who.length))); };
+      const [most] = [...leads].map(([who, { lead }]) => ({ lead, songs: songs.filter((row) => names(row, who)).length })).sort((a, b) => b.songs - a.songs);
+      artist = most.songs * 2 > songs.length ? most.lead : "Various Artists";
+    }
+    for (const row of songs) row.album_artist ??= artist;
+  }
+  return rows;
+}
 
 /** The path a listener typed, from where they typed it. */
 function resolveFolder(typed, cwd) {
@@ -302,7 +334,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   const better = (a, b) => { const x = quality(a), y = quality(b); const at = x.findIndex((value, index) => value !== y[index]); return at < 0 ? a.path < b.path : x[at] > y[at]; };
   function songsForLibrary() {
     const chosen = new Map();
-    for (const row of sql.songs.all()) {
+    for (const row of withAlbumArtists(sql.songs.all())) {
       const key = JSON.stringify([row.title, row.artist, row.album, row.disc, row.track].map((value) => String(value ?? "").normalize("NFKC").toLowerCase()));
       const same = chosen.get(key) ?? [];
       const twin = row.album ? same.findIndex((other) => Math.abs((other.duration_ms ?? 0) - (row.duration_ms ?? 0)) < 3000) : -1;
