@@ -213,7 +213,6 @@ The framing, `hello`, `server.status`, and `server.stop` stay the same in every 
 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
-- **Files replaced under a running server:** it leaves its clients to the next server as soon as no reply, command, music, taste build, or music setup would be cut off. It looks when a client arrives or leaves.
 
 A room that drains takes no new messages.
 The desktop puts such a message back in the composer, with its pictures and its place in the Library, and they are still there in the next server.
@@ -280,12 +279,13 @@ Not tested: Music while it is paused or playing, a Mac that never gave permissio
 
 ### Who starts the server on a Mac
 
-Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac. Passing Music app reads from a client is not built.
+Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac.
+The plan also had the terminal pass its Music app reads to a server that npm started. That was dropped: such a server asks macOS for permission as the terminal did before, so nothing is worse, and the Mac app is the way to keep it.
 
 | Installed | What starts the server | Who reads the Music app |
 | --- | --- | --- |
 | The Mac app, with or without npm | The app's bundled program. The desktop starts it directly, and the terminal client starts it through `launchd`. | The server |
-| npm only | The terminal client starts it with Node, as on Linux | The terminal client, which passes what it reads to the server |
+| npm only | The terminal client starts it with Node, as on Linux | The server, with the permission macOS asks for in the terminal's name |
 
 It fits the rest of this spec with these rules:
 
@@ -293,7 +293,6 @@ It fits the rest of this spec with these rules:
 - **Lifetime.** The `launchd` job runs once and is not kept alive, so the 60-second exit and `serve --stop` still work. It does not start at login.
 - **Environment.** A `launchd` job does not get the terminal's variables. The client passes the state and config directories explicitly, and the rest follows the table above.
 - **Ownership.** Nothing changes. The lock decides between a server from the app and one from npm.
-- **Music without a reader.** In the npm row, Music app plays are not recorded once the terminal client has left. If the desktop joins a server that npm started, the desktop reads Music while it is open.
 - **Updating.** A server from the app does not block `moondog update`, which looks only at its own install. The desktop update has to stop it, including when the terminal started it.
 
 [Tests](../tests/runtime/runtime-server.test.mjs) cover the connection, starting, replacing, and leaving.
@@ -386,9 +385,9 @@ The desktop's are reached over the client's connection, by the same [player brid
 - **Quit** lets go of the room. A running reply goes on, and the terminal says so. Another window or terminal can stop it.
 - **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop, and so does `data reset`. One with a client or a reply is left alone, and the update is refused as before.
 - **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. A reply this cuts off is saved with a note that it did not finish. Open terminals wait up to 45 seconds for the new one.
-- **Files replaced any other way**, such as an app dragged over the old one. The server sees that its own launcher is another file. Once no reply runs and a client comes or goes, it hands its clients to the next server.
+- **Files replaced any other way**, such as an app dragged over the old one. The server sees that its own launcher is another file. When a client comes or goes and no reply, command, music, taste build, or music setup would be cut off, it hands its clients to the next server.
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
-- **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops.
+- **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops. Pictures not sent yet stay in its composer.
 
 [Tests](../tests/runtime/server-rooms.test.mjs) run real servers with both kinds of client, temporary state, and a made-up model:
 
@@ -401,7 +400,6 @@ The desktop's are reached over the client's connection, by the same [player brid
 Still to do:
 
 - Try a real update install and a signed build on a Mac. On Linux, an AppImage was updated from a local feed while a terminal's reply ran: the terminal came back to its conversation in the new version's server, with the text saved and marked unfinished.
-- Pass Music app reads from a terminal to a server that npm started. Until then such a server asks macOS for its own permission.
 - One release after it became the default, remove the fallback, cross-process polling, and `conversation_writers`.
 
 ## Owner decisions
