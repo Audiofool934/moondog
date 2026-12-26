@@ -50,9 +50,9 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
   const occupied = () => rooms.size > 0 || working > 0 || busy();
 
   // Without its files a server can't load what it has not needed yet, and macOS takes back its permission to
-  // read Music. Once no reply runs, it leaves the clients to the next one.
+  // read Music. Once nothing runs that this would cut off, it leaves the clients to the next one.
   function makeWay() {
-    if (!outdated() || running() > 0 || working > 0) return false;
+    if (!outdated() || running() > 0 || working > 0 || busy()) return false;
     void stop({ restart: 0 });
     return true;
   }

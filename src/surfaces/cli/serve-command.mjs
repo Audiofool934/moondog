@@ -74,7 +74,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
     const { lyrics } = await services.startRoom();
     const windows = existsSync(WINDOW);
     const rooms = createRoomHost({ services, lyrics, window: windows ? loadWindow : null });
-    const server = createRuntimeServer({ openRoom: rooms.openRoom, runCommand: rooms.runCommand, running: () => rooms.replies.sessions().length,
+    const server = createRuntimeServer({ openRoom: rooms.openRoom, runCommand: rooms.runCommand, busy: services.busy, running: () => rooms.replies.sessions().length,
       paths, version, idleMs, windows, outdated: () => launcherId() !== launcher, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
     containErrors();

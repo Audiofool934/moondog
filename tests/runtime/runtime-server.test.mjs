@@ -278,7 +278,8 @@ test("a server whose files are gone lets its reply end, then leaves the clients 
   const { environment, paths } = await directories(t);
   let gone = false;
   let running = 1;
-  const make = () => createRuntimeServer({ paths, version: "0.4.0", runCommand: async () => ({}), outdated: () => gone, running: () => running,
+  let busy = false;
+  const make = () => createRuntimeServer({ paths, version: "0.4.0", runCommand: async () => ({}), outdated: () => gone, running: () => running, busy: () => busy,
     openRoom: async (_params, { send }) => {
       const { promise: ended, resolve } = Promise.withResolvers();
       return { ended, receive: send, interrupt: resolve, leave(restart) { send({ type: "exit", restart }); resolve(); } };
@@ -300,6 +301,10 @@ test("a server whose files are gone lets its reply end, then leaves the clients 
   await client().openRoom({}, { onMessage() {} });
   assert.equal(next, null, "a reply is running, so it still takes clients");
   running = 0;
+  busy = true;
+  await client().openRoom({}, { onMessage() {} });
+  assert.equal(next, null, "music plays or a profile is built, which a new client must not cut off");
+  busy = false;
   await client().openRoom({}, { onMessage() {} });
   assert.ok(next, "the last one is in another server");
   assert.deepEqual(heard, [{ type: "exit", restart: 0 }]);

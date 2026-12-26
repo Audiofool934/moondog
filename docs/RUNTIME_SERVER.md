@@ -213,6 +213,10 @@ The framing, `hello`, `server.status`, and `server.stop` stay the same in every 
 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
+- **Files replaced under a running server:** it leaves its clients to the next server as soon as no reply, command, music, taste build, or music setup would be cut off. It looks when a client arrives or leaves.
+
+A room that drains takes no new messages.
+The desktop puts such a message back in the composer, with its pictures and its place in the Library, and they are still there in the next server.
 
 ### Environment
 
@@ -258,7 +262,7 @@ It ran from an unsigned packaged app, with temporary state and a made-up model.
 | Does a newer client replace the server? | Yes, after its reply ended. The older client was then told to update. |
 
 So the desktop has to stop the server before it installs an update.
-An app replaced by hand leaves a server that says Music is not allowed until it restarts, although the permission is on.
+An app replaced by hand used to leave a server that said Music was not allowed, although the permission was on. Such a server now hands over to a new one.
 After the server ends, its stopped `launchd` job stays until the next logout, and its job file stays in the state directory.
 
 The two clients on the server were checked the same day, with the same kind of app:
@@ -269,6 +273,7 @@ The two clients on the server were checked the same day, with the same kind of a
 | Does quitting leave the reply running? | Yes. The app was gone in about a second and the reply was saved whole. |
 | Do they come back after the server is killed? | Yes, three times out of three, in 1.4 to 4.9 seconds, with the text once and nothing asked again. |
 | Do previews and local files play? | Yes, a preview in the app, and a local song in the app and in the terminal. |
+| Does an app replaced by hand mid-reply hand over? | Yes. The reply arrived whole, and both clients went on in a new server. Music could be read before and after, so the run could not show the hand-over curing a refusal. |
 | Does the server read a protected folder, such as Downloads? | macOS asks in Moondog's name. The app kept answering while the question waited. |
 
 Not tested: Music while it is paused or playing, a Mac that never gave permission, logging out, a real update install, and a signed build of the server.
