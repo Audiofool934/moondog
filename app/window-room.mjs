@@ -84,7 +84,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // application and agent. The core closes every conversation after the room ends.
   const runtime = createListenerRuntime({ application: base, agent: services.runtime, openConversation, rebuildAgent: rebuildRuntime, maxSessions: MAX_SLOTS,
     selectionOf: (session) => picks.get(session) ?? null, gate: () => saving, beforeStart });
-  const { slots, sessionOf, slotFor, settle, rebuild } = runtime;
+  const { slots, sessionOf, slotFor, settle } = runtime;
   let current = slots[0];
   let visible = true;
   let pollTimer = null;

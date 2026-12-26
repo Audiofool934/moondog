@@ -312,7 +312,6 @@ export async function runMoondogTui({
   let theme = createMoondogTheme({ environment });
   const getTheme = () => theme;
   const color = (name) => (text) => theme[name](text);
-  const accent = color("accent");
   // Status stays black and white; prism colors mark only success, caution, and failure.
   const success = color("success");
   const warning = color("warning");

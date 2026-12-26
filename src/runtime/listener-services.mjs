@@ -228,11 +228,55 @@ function watchMusicAppForStream(stream, { musicApp, interval = STREAM_MUSIC_APP_
 }
 
 /**
+ * The player of one client, a window or a terminal, and the music Moondog makes for it. Each client keeps
+ * one generator, so each makes one track at a time; a choice saved by one is checked again by the others.
+ */
+async function openPlaying({ host, previewPlayer, libraryStore, generationSetup, musicApp }) {
+  const localGenerator = previewPlayer ? createLocalGenerator({ keeps: (id) => libraryStore?.holdsMade(id) === true }) : null;
+  // A model set up or removed, here or on the other side, is checked again.
+  const unwatchGenerationSetup = localGenerator ? generationSetup?.subscribe(() => { void localGenerator.check().catch(() => {}); }) : null;
+  await localGenerator?.check();
+  void localGenerator?.sweep().catch(() => {});
+  const unwatchGeneration = localGenerator?.watch();
+  // How each made track landed (played through, skipped, stopped) comes from this client's player.
+  await localGenerator?.load();
+  const unobservePlayer = localGenerator ? previewPlayer.subscribe?.((event) => localGenerator.observe(event)) : null;
+  // Moondog's atmosphere stream: one per client, on its generator and its player, moved along by what the player reports.
+  const atmosphereStream = localGenerator && typeof previewPlayer?.enqueueGenerated === "function"
+    ? createAtmosphereStream({ generator: localGenerator, player: previewPlayer }) : null;
+  // After the generator's own observer: the stream may stop the player while an event is still being
+  // delivered, and the generator must record that event's outcome first.
+  const unobserveStream = atmosphereStream ? previewPlayer.subscribe?.((event) => atmosphereStream.observe(event)) : null;
+  // Music making turned off, here or on the other surface, ends the stream.
+  const unwatchStreamGeneration = atmosphereStream ? localGenerator.subscribe((status) => { if (status.state !== "ready") atmosphereStream.stop("generation_off"); }) : null;
+  // The window watches the Music app for its own stream; the terminal has no window, so while its
+  // stream runs it reads the Music app itself, and music the listener starts there ends the stream.
+  const unwatchStreamMusicApp = atmosphereStream && !host ? watchMusicAppForStream(atmosphereStream, { musicApp }) : null;
+  return { previewPlayer, localGenerator, atmosphereStream,
+    async close() {
+      unwatchGeneration?.();
+      unwatchGenerationSetup?.();
+      // A made track still playing is stopped while the generator listens, so its outcome is kept.
+      if (localGenerator) {
+        previewPlayer?.stop?.();
+        await localGenerator.flush?.();
+      }
+      unobservePlayer?.();
+      unobserveStream?.();
+      unwatchStreamGeneration?.();
+      unwatchStreamMusicApp?.();
+      atmosphereStream?.stop("closed");
+    } };
+}
+
+/**
  * Builds everything one Moondog process shares between its conversations: the stores, the music services,
  * the players and the main application. A room also gets a player and reads the Music app; a one-shot
- * command does not. A memoryStore opened by the caller is used and closed with the rest. close() ends all of it, in the order the parts depend on each other.
+ * command does not. A server has no player of its own: it keeps what is shared, and openClient() adds each
+ * window and terminal. A memoryStore opened by the caller is used and closed with the rest. close() ends all
+ * of it, in the order the parts depend on each other.
  */
-export async function createListenerServices({ room = false, host = null, syncRecentPlays = async () => null, memoryStore: ownedStore = null } = {}) {
+export async function createListenerServices({ room = false, server = false, host = null, syncRecentPlays = async () => null, memoryStore: ownedStore = null } = {}) {
   const domainState = await loadDomainServices();
   const memoryStore = ownedStore ?? await openLocalMemoryStore();
   // The listener's library: Saved, their playlists and folders, on one file the terminal and the window share.
@@ -259,7 +303,7 @@ export async function createListenerServices({ room = false, host = null, syncRe
   const playbackService = await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
   let musicAppWrites = Promise.resolve();
-  if (room && musicApp.available) {
+  if ((room || server) && musicApp.available) {
     musicAppListening = createMusicAppListening({
       read: () => musicApp.nowPlaying(),
       record: (play) => { musicAppWrites = musicAppWrites.then(() => recordMusicAppPlays([play])).catch(() => null); },
@@ -269,62 +313,48 @@ export async function createListenerServices({ room = false, host = null, syncRe
   }
   // Moondog makes music on this Mac with Stable Audio 3 once the listener turns it on, in a room
   // that can play what it makes: Moondog's own install, downloaded when they ask, or their folder.
-  // The terminal and the window each keep one generator, so each makes one track at a time; a
-  // choice saved on one side is checked again on the other.
-  const localGenerator = previewPlayer ? createLocalGenerator({ keeps: (id) => libraryStore?.holdsMade(id) === true }) : null;
-  const generationSetup = localGenerator ? createStableAudioSetup() : null;
-  // A model set up or removed, here or on the other side, is checked again.
-  const unwatchGenerationSetup = generationSetup?.subscribe(() => { void localGenerator.check().catch(() => {}); }) ?? (() => {});
-  await localGenerator?.check();
-  void localGenerator?.sweep().catch(() => {});
-  const unwatchGeneration = localGenerator?.watch() ?? (() => {});
-  // How each made track landed (played through, skipped, stopped) comes from this room's player.
-  await localGenerator?.load();
-  const unobservePlayer = localGenerator ? previewPlayer.subscribe?.((event) => localGenerator.observe(event)) : null;
-  // Moondog's atmosphere stream: one per room, on its generator and its player, moved along by what the player reports.
-  const atmosphereStream = localGenerator && typeof previewPlayer?.enqueueGenerated === "function"
-    ? createAtmosphereStream({ generator: localGenerator, player: previewPlayer }) : null;
-  // After the generator's own observer: the stream may stop the player while an event is still being
-  // delivered, and the generator must record that event's outcome first.
-  const unobserveStream = atmosphereStream ? previewPlayer.subscribe?.((event) => atmosphereStream.observe(event)) : null;
-  // Music making turned off, here or on the other surface, ends the stream.
-  const unwatchStreamGeneration = atmosphereStream ? localGenerator.subscribe((status) => { if (status.state !== "ready") atmosphereStream.stop("generation_off"); }) : null;
-  // The window watches the Music app for its own stream; the terminal has no window, so while its
-  // stream runs it reads the Music app itself, and music the listener starts there ends the stream.
-  const unwatchStreamMusicApp = atmosphereStream && !host ? watchMusicAppForStream(atmosphereStream, { musicApp }) : null;
+  const generationSetup = previewPlayer || server ? createStableAudioSetup() : null;
+  const playing = await openPlaying({ host, previewPlayer, libraryStore, generationSetup, musicApp });
   const playbackSelection = createPlaybackSelection({ service: playbackService, save: writePlaybackPreference });
   // A reply language the listener asks for in words is saved like the picker's and reaches every surface.
   const languageSelection = createLanguageSelection({ save: (locale) => writeLanguagePreference(locale) });
   // The listener's model menu, shared by the window, the terminal and a model asked for in words.
   const modelSettings = createModelSettings({ environment: process.env });
   const modelSwitch = createModelSwitch({ list: () => modelSettings.list() });
+  // The main application's own parts. Each client a server opens has its own of these.
+  const main = { application: null, memoryStore, webResearch, modelSettings, modelSwitch, playing, environment: process.env };
   // The main application and every conversation the window opens beside it are built from
   // this one list, so they cannot drift apart. Each passes in what may change after launch:
   // its domain services, the Spotify connection, the language and the music service.
   // Spotify's four-week top artists, as the listening upkeep last read them.
   const spotifyTopArtists = { read_at: null, artists: [] };
-  const applicationOptions = ({ domainServices, domainServicesError, spotifyConnection, locale, playbackService }) => ({
-    domainServices, domainServicesError, spotifyConnection, locale, playbackService, playbackSelection, languageSelection, modelSwitch,
-    webResearch, memoryStore, musicCatalog, musicPreviewPlayer: previewPlayer, neteasePlayer, localGenerator, atmosphereStream, musicSimilarity, artistIdentityResolver,
+  const applicationOptions = ({ domainServices, domainServicesError, spotifyConnection, locale, playbackService }, client = main) => ({
+    domainServices, domainServicesError, spotifyConnection, locale, playbackService, playbackSelection, languageSelection, modelSwitch: client.modelSwitch,
+    webResearch: client.webResearch, memoryStore: client.memoryStore, musicCatalog, musicPreviewPlayer: client.playing.previewPlayer, neteasePlayer,
+    localGenerator: client.playing.localGenerator, atmosphereStream: client.playing.atmosphereStream, musicSimilarity, artistIdentityResolver,
     appleCatalogPlaylistReader: readCatalogPlaylist,
     spotifyTopArtists, musicApp, libraryStore,
     // A playlist that shapes the taste reloads the profile services at once, so the evidence counts in this session.
     playlistTaste: async (found) => { const receipt = await addPlaylistToTaste(found); replaceDomainServices(await loadDomainServices()); return receipt; },
   });
-  const application = new MoondogApplication(applicationOptions({
+  const application = main.application = new MoondogApplication(applicationOptions({
     ...domainState, spotifyConnection, locale: await resolveListenerLocale(), playbackService,
   }));
+  // Every application on a fork of the main one's services: a client's own, and those it runs beside it.
+  const conversations = new Set();
+  const clients = new Set();
   // The terminal and the window share playback.json. Switching away in the other
   // client also stops this client's Apple lookups and songs. Made tracks keep playing.
   const unwatchPlayback = watchPlaybackPreference(playbackSelection, {
     onChange: (service) => {
       if (service === "apple_music") return;
-      application.cancelPendingMusicPreviews();
-      if (previewPlayer?.holdsCatalogSongs?.() !== false) previewPlayer?.stop?.();
+      for (const client of [main, ...clients]) {
+        const { previewPlayer: player } = client.playing;
+        client.application.cancelPendingMusicPreviews();
+        if (player?.holdsCatalogSongs?.() !== false) player?.stop?.();
+      }
     },
   });
-  // The conversations the window runs beside the main one, each with its own application and agent.
-  const conversations = new Set();
   // An import replaces the domain services under the main application and every open
   // conversation. The old ones close last, once every fork over them has been replaced.
   const replaceDomainServices = (next) => {
@@ -345,8 +375,9 @@ export async function createListenerServices({ room = false, host = null, syncRe
   };
   // The command keeps a local trace of the agent's tool calls in the state directory.
   const toolTrace = createToolTrace(process.env);
-  const createAgent = (target = application, { environment = null, ...options } = {}) =>
-    createConfiguredRuntime(target, environment ? { ...process.env, ...environment } : process.env, { ...options, toolTrace });
+  const agentsOf = (client) => (target = client.application, { environment = null, ...options } = {}) =>
+    createConfiguredRuntime(target, environment ? { ...client.environment, ...environment } : client.environment, { ...options, toolTrace });
+  const createAgent = agentsOf(main);
 
   let lyrics = null;
   let listeningUpkeep = null;
@@ -375,26 +406,28 @@ export async function createListenerServices({ room = false, host = null, syncRe
     return { lyrics };
   }
 
-  // The window answers in several sessions at the same time: each busy session gets its own
-  // application on the shared services, with its own fork of the domain services, and its own
-  // agent. The terminal never opens one.
-  const openConversation = async ({ sessionId = null, reason = "user_new" } = {}) => {
+  // Another application on the shared services, with its own fork of the domain services.
+  const applicationFor = (client) => new MoondogApplication({
+    ...applicationOptions({
+      domainServices: application.domainServices?.fork?.() ?? null,
+      domainServicesError: application.domainServicesError,
+      spotifyConnection: application.spotifyConnection,
+      locale: (client.application ?? application).locale,
+      playbackService: application.playbackService,
+    }, client),
+    ownsServices: false,
+  });
+  // The window answers in several sessions at the same time: each busy session gets its own application
+  // and its own agent. The terminal never opens one.
+  const conversationsOf = (client) => async ({ sessionId = null, reason = "user_new" } = {}) => {
     // Two agents writing one session would mix their turns.
-    const bound = [application, ...[...conversations].map((conversation) => conversation.application)];
+    const bound = [client.application, ...[...conversations].filter((conversation) => conversation.client === client).map((conversation) => conversation.application)];
     if (sessionId && bound.some((candidate) => candidate.memorySession?.session_id === sessionId)) {
       throw new Error("That conversation is already open.");
     }
-    const conversationApplication = new MoondogApplication({
-      ...applicationOptions({
-        domainServices: application.domainServices?.fork?.() ?? null,
-        domainServicesError: application.domainServicesError,
-        spotifyConnection: application.spotifyConnection,
-        locale: application.locale,
-        playbackService: application.playbackService,
-      }),
-      ownsServices: false,
-    });
+    const conversationApplication = applicationFor(client);
     const conversation = {
+      client,
       application: conversationApplication,
       runtime: null,
       close() {
@@ -408,31 +441,49 @@ export async function createListenerServices({ room = false, host = null, syncRe
       // The agent reads the session's turns when it is built, so the session comes first.
       if (sessionId) conversationApplication.resumeSession(sessionId);
       else conversationApplication.startNewSession(reason);
-      conversation.runtime = await createAgent(conversationApplication);
+      conversation.runtime = await agentsOf(client)(conversationApplication);
       return conversation;
     } catch (error) {
       conversation.close();
       throw error;
     }
   };
+  const openConversation = conversationsOf(main);
+
+  /**
+   * Adds one window or terminal to a server. environment holds only what that client sent, such as its
+   * language or a provider key: it stays in memory, and applies to nobody else. previewPlayer plays in
+   * the client. close() ends its conversations and its player, and leaves the rest open.
+   */
+  async function openClient({ host = null, previewPlayer: player = null, environment: sent = {} }) {
+    const environment = { ...process.env, ...sent };
+    const settings = createModelSettings({ environment });
+    const client = { application: null, environment, modelSettings: settings, modelSwitch: createModelSwitch({ list: () => settings.list() }),
+      memoryStore: memoryStore.view(), webResearch: await createWebResearch({ environment }),
+      playing: await openPlaying({ host, previewPlayer: player, libraryStore, generationSetup, musicApp }) };
+    client.application = applicationFor(client);
+    client.application.locale = await resolveListenerLocale(environment);
+    const own = { client, application: client.application, close() { conversations.delete(own); client.application.close(); } };
+    conversations.add(own);
+    clients.add(client);
+    return { application: client.application, webResearch: client.webResearch, previewPlayer: player, localGenerator: client.playing.localGenerator,
+      generationSetup, modelSettings: settings, toolTrace, environment, lyrics,
+      createAgent: agentsOf(client), openConversation: conversationsOf(client), replaceDomainServices, setSpotifyConnection,
+      async close() {
+        clients.delete(client);
+        await client.playing.close();
+        for (const conversation of [...conversations]) if (conversation.client === client) conversation.close();
+        client.webResearch.close?.();
+        client.memoryStore.close();
+      } };
+  }
 
   async function close() {
     unwatchPlayback();
-    unwatchGeneration();
-    unwatchGenerationSetup();
     // A download or uv run this process owns would keep it alive after the room closes; it stops and
     // resumes next time. One owned by the other window or terminal runs on.
     await generationSetup?.close?.();
-    // A made track still playing is stopped while the generator listens, so its outcome is kept.
-    if (localGenerator) {
-      previewPlayer?.stop?.();
-      await localGenerator.flush?.();
-    }
-    unobservePlayer?.();
-    unobserveStream?.();
-    unwatchStreamGeneration?.();
-    unwatchStreamMusicApp?.();
-    atmosphereStream?.stop("closed");
+    await playing.close();
     listeningUpkeep?.stop();
     musicAppListening?.stop();
     await musicAppWrites;
@@ -442,6 +493,6 @@ export async function createListenerServices({ room = false, host = null, syncRe
     application.close();
   }
 
-  return { application, webResearch, previewPlayer, localGenerator, generationSetup, modelSettings, toolTrace,
-    createAgent, openConversation, replaceDomainServices, setSpotifyConnection, startRoom, close };
+  return { application, webResearch, previewPlayer, localGenerator: playing.localGenerator, generationSetup, modelSettings, toolTrace, memoryStore,
+    environment: process.env, createAgent, openConversation, openClient, replaceDomainServices, setSpotifyConnection, startRoom, close };
 }
