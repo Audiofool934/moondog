@@ -483,11 +483,8 @@ export async function createListenerServices({ room = false, server = false, hos
     let detached = null;
     const detach = () => detached ??= (async () => {
       clients.delete(client);
-      const closing = client.playing.close();
-      for (const conversation of conversations) {
-        if (conversation.client === client) Object.assign(conversation.application, { musicPreviewPlayer: null, atmosphereStream: null });
-      }
-      await closing;
+      for (const conversation of conversations) if (conversation.client === client) conversation.application.leavePlayer();
+      await client.playing.close();
     })();
     return { application: client.application, webResearch: client.webResearch, previewPlayer: player, localGenerator: client.playing.localGenerator,
       generationSetup, modelSettings: settings, toolTrace, environment, lyrics,

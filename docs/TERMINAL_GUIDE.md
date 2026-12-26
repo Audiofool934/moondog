@@ -1153,7 +1153,7 @@ Reset rechecks the token, refuses busy databases, moves each selected path to a 
 
 It performs no deletion and attempts to roll back completed moves if a later move fails.
 
-Conversation memory, model settings, OAuth credentials, Spotify client configuration, and original provider ZIPs are excluded from every scope.
+The library and its playlists, the index and covers of your own music files, the tracks Moondog made, lyrics, conversation memory, model settings, OAuth credentials, Spotify client configuration, and original provider ZIPs are excluded from every scope.
 
 If Apple and listening sources resolve to different subjects, export and reset fail closed until the conflict is reviewed.
 

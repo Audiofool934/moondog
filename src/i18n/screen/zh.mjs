@@ -513,6 +513,7 @@ export default {
   "{songs} across {count} services": "{count} 个平台共 {songs}",
   "{services} history": "{services} 历史",
   "History": "历史",
+  "Local music": "本地音乐",
   "Library as of {date}": "资料库截至 {date}",
   "Build a saved reading: /profile build": "生成一份保存的解读：/profile build",
   "Saved reading v{version} needs update: /profile build": "保存的解读 v{version} 需要更新：/profile build",

@@ -116,7 +116,7 @@ function formatProfile(profile, tr) {
     Number.isInteger(profile.effective_listening_events) ? tr.n(profile.effective_listening_events, "{count} play", "{count} plays") : null,
     typeof profile.listening_hours === "number" && profile.listening_hours > 0 ? tr("{hours} h", { hours: tr.number(profile.listening_hours) }) : null,
     Array.isArray(profile.listening_sources) && profile.listening_sources.length > 0
-      ? tr("from {services}", { services: profile.listening_sources.map((source) => serviceNames[source] ?? words(source)).join(", ") })
+      ? tr("from {services}", { services: profile.listening_sources.map((source) => source === "local" ? tr("Local music") : serviceNames[source] ?? words(source)).join(", ") })
       : null,
   ].filter(Boolean);
   if (listening.length > 0) lines.push(`- ${listening.join(" · ")}`);

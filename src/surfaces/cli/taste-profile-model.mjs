@@ -128,6 +128,7 @@ function overview(profile, tr, { playCount, timedCount, hours }) {
     lastfm: "Last.fm",
     apple_music: "Apple Music",
     youtube_music: "YouTube Music",
+    local: tr("Local music"),
   })[provider] ?? provider);
   const earliest = date(source.listening_range?.earliest);
   const latest = date(source.listening_range?.latest);

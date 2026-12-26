@@ -513,6 +513,7 @@ export default {
   "{songs} across {count} services": "{count} つのサービスに {songs}",
   "{services} history": "{services} の履歴",
   "History": "履歴",
+  "Local music": "ローカルの音楽",
   "Library as of {date}": "{date} 時点のライブラリ",
   "Build a saved reading: /profile build": "保存する読み取りを作成: /profile build",
   "Saved reading v{version} needs update: /profile build": "保存した読み取り v{version} は更新が必要です: /profile build",
