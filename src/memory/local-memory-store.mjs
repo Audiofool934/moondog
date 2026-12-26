@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ export function unfinishedConversationReply(partial) {
 const SESSION_INPUT_RETRY_MS = 24 * 60 * 60 * 1000;
 
 // Who writes in a store its process owns: larger than any process ID, and never one an earlier owner left behind.
-const writerId = () => 2 ** 40 + randomInt(2 ** 40);
+const writerId = () => 2 ** 40 + Math.floor(Math.random() * 2 ** 40);
 
 function writerIsAlive(pid) {
   try { process.kill(pid, 0); return true; }
