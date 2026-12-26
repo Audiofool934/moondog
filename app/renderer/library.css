@@ -5,7 +5,9 @@
 .shelf { position: relative; flex: 1; min-height: 0; }
 .shelf, .face { --shelf: 920px; }
 .shelf-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px; container-type: inline-size;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+  /* Rows fade out under the bar, whose own words stand over them, and above the composer. The keyboard keeps its row clear of both. */
+  scroll-padding-block: calc(var(--bar) + 12px) 24px;
+  mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 12px), #000 calc(var(--bar) + 12px), #000 calc(100% - 24px), transparent); }
 .shelf-head, .shelf-tracks, .shelf-empty { max-width: var(--shelf); margin-inline: auto; }
 .shelf-head { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
 /* The sleeve lies on the sheet: a hairline round it and the cast under it. A blank one is a patch of the screen. */
