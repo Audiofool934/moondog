@@ -21,6 +21,7 @@ import { formatWebSources } from "../../surfaces/cli/web-command.mjs";
 import { chooseConversationName } from "./conversation-name.mjs";
 import { prepareImageInput } from "./image-input.mjs";
 import { withArgumentRepair } from "./tool-arguments.mjs";
+import { capabilityText, summaryWithin, withoutRepetition, withPlainChoices } from "./compact-results.mjs";
 import { restateInLanguage } from "./reply-language.mjs";
 import { chooseRecordName, RECORD_NAME_RULES } from "./record-name.mjs";
 import { chooseNextSongs } from "./next-songs.mjs";
@@ -178,9 +179,10 @@ function inspectSafeResult(value, path = "$", seen = new Set(), spotifyMetadata 
   seen.delete(value);
 }
 
-function jsonToolResult(value) {
+// say gives the model a shorter text of the same value; the details keep the value whole.
+function jsonToolResult(value, say = (whole) => whole) {
   inspectSafeResult(value, "$", new Set(), value?.provider === "spotify");
-  const serialized = JSON.stringify(value);
+  const serialized = JSON.stringify(say(value));
   if (Buffer.byteLength(serialized, "utf8") > maximumToolResultBytes) {
     throw new Error("domain_result_too_large");
   }
@@ -3087,11 +3089,11 @@ function spotifyFailureDetails(error) {
   };
 }
 
-function executeDomain(operation, project, onSuccess, onFailure) {
+function executeDomain(operation, project, onSuccess, onFailure, say) {
   return async (...args) => {
     try {
       const result = project(await operation(...args));
-      const toolResult = jsonToolResult(result);
+      const toolResult = jsonToolResult(result, say);
       onSuccess?.(structuredClone(result), ...args);
       return toolResult;
     } catch (error) {
@@ -5414,7 +5416,7 @@ function createToolFactories(
         parameters: emptyParameters,
         executionMode: "parallel",
         execute: async () =>
-          jsonToolResult(structuredClone(application.toolsStatus())),
+          jsonToolResult(structuredClone(application.toolsStatus()), capabilityText),
       }),
     ],
     [
@@ -6729,6 +6731,9 @@ function createToolFactories(
           async (_toolCallId, parameters) =>
             application.getProfileSummary({ maxItems: parameters.max_items }),
           projectProfileSummary,
+          undefined,
+          undefined,
+          (summary) => summaryWithin(summary, maximumToolResultBytes),
         ),
       }),
     ],
@@ -6800,6 +6805,9 @@ function createToolFactories(
           async (_toolCallId, parameters) =>
             application.getRediscoveryCandidates({ limit: parameters.limit }),
           projectRediscoveryCandidateSet,
+          undefined,
+          undefined,
+          withoutRepetition,
         ),
       }),
     ],
@@ -6825,6 +6833,9 @@ function createToolFactories(
               limit: parameters.limit,
             }),
           projectHistoricalReturnCandidateSet,
+          undefined,
+          undefined,
+          withoutRepetition,
         ),
       }),
     ],
@@ -6848,6 +6859,9 @@ function createToolFactories(
           async (_toolCallId, parameters) =>
             application.getTimeCapsuleCandidates({ limit: parameters.limit }),
           projectTimeCapsuleCandidateSet,
+          undefined,
+          undefined,
+          withoutRepetition,
         ),
       }),
     ],
@@ -6871,6 +6885,9 @@ function createToolFactories(
           async (_toolCallId, parameters) =>
             application.getBackToBackCandidates({ limit: parameters.limit }),
           projectBackToBackCandidateSet,
+          undefined,
+          undefined,
+          withoutRepetition,
         ),
       }),
     ],
@@ -7245,7 +7262,9 @@ function createAgentTools(application, runtimeStatus, descriptors, callbacks) {
   for (const descriptor of descriptors) {
     if (!agentCapabilityAllowed(descriptor)) continue;
     const factory = factories.get(descriptor.capability_id);
-    if (factory) tools.push(withArgumentRepair(factory(descriptor)));
+    if (!factory) continue;
+    const tool = factory(descriptor);
+    tools.push(withArgumentRepair({ ...tool, parameters: withPlainChoices(tool.parameters) }));
   }
   return tools;
 }
