@@ -9,9 +9,9 @@
     {
       "files": ["app/renderer/**", "app/check-*.mjs", "app/*preload.cjs", "site/**"],
       "env": { "browser": true },
-      "globals": {
-        "close": "off", "event": "off", "external": "off", "find": "off", "focus": "off", "history": "off", "length": "off",
-        "name": "off", "open": "off", "origin": "off", "parent": "off", "print": "off", "scroll": "off", "self": "off", "status": "off", "stop": "off", "top": "off"
+      "rules": {
+        "no-restricted-globals": ["error", "close", "event", "external", "find", "focus", "history", "length", "name", "open", "origin",
+          "parent", "print", "scroll", "self", "status", "stop", "top"]
       }
     }
   ]
