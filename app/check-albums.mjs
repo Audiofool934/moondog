@@ -56,6 +56,18 @@ for (const selector of [".album-open", ".album-select"]) {
   push(() => {});
   await waitFor(() => document.activeElement !== node && document.activeElement.isConnected, "The collection did not come back");
 }
+// Changes that arrive all through a scroll leave it alone.
+document.activeElement.blur();
+const from = pane.scrollTop;
+for (let step = 1; step <= 5; step += 1) {
+  pane.scrollTop = from + step * 200;
+  push((albums) => { albums.at(-1).cover = null; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+check(Math.abs(pane.scrollTop - from - 1000) < 2, `A changed collection took the wall back while it scrolled, to ${pane.scrollTop} from ${from + 1000}`);
+pane.scrollTop = from;
+push(() => {});
+await new Promise((resolve) => setTimeout(resolve, 200));
 const removed = onto(".album-open");
 push((albums) => { albums.splice(albums.findIndex((album) => album.id === removed), 1); });
 await waitFor(() => !albums().includes(removed), "The removed album stayed");
