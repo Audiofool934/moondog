@@ -124,9 +124,16 @@ const browserPlugin = {
   },
 };
 
-// The documents. The page and the guide name the Mac download. The window's markup is the app's own
-// index.html, with this page's policy and bundle, three resting traffic lights where the app's sit, and
-// its composer set aside from the first frame, where the page's cover speaks (window/host.css).
+// The app's own index.html as one of this site's windows: this page's policy, the named bundle, and three
+// resting traffic lights where the app's sit.
+const appWindow = async (name) => (await readFile(path.join(root, "app", "renderer", "index.html"), "utf8"))
+  .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/u, policyTag("window"))
+  .replace('href="renderer.css"', `href="${name}.css"`)
+  .replace(/(<textarea[^>]*?) autofocus/u, "$1")
+  .replace('<script type="module" src="renderer.js"></script>',
+    `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>\n  <script type="module" src="${name}.js"></script>`);
+// The documents. The page and the guide name the Mac download. The scene's window sets its composer aside
+// from the first frame, where the page's cover speaks (window/host.css).
 const withMac = (html) => html
   .replaceAll("{{mac.url}}", mac.url)
   .replaceAll("{{mac.version}}", mac.version ? `Version ${mac.version}` : "From the releases page");
@@ -137,26 +144,16 @@ const documents = {
     .replace("{{desktop.downloads}}", additionalDownloads),
   "start.html": async () => withMac(await readFile(path.join(here, "start.html"), "utf8"))
     .replace("<!-- policy -->", policyTag("guide")),
-  "window.html": async () => (await readFile(path.join(root, "app", "renderer", "index.html"), "utf8"))
-    .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/u, `${policyTag("window")}\n  <meta name="referrer" content="no-referrer">`)
-    .replace('href="renderer.css"', 'href="window.css"')
-    .replace(/(<textarea[^>]*?) autofocus/u, "$1")
-    .replace("<body>", '<body class="waiting">')
-    .replace('<script type="module" src="renderer.js"></script>',
-      '<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>\n  <script type="module" src="window.js"></script>'),
+  "window.html": async () => (await appWindow("window"))
+    .replace(/(<meta http-equiv="Content-Security-Policy"[^>]*>)/u, '$1\n  <meta name="referrer" content="no-referrer">')
+    .replace("<body>", '<body class="waiting">'),
 };
 // The film (film/): its stage, and the app's window on the scene's core and on the harness's core. They
 // are built only when asked for, and nothing on the page links them.
-const filmWindow = (name) => async () => (await readFile(path.join(root, "app", "renderer", "index.html"), "utf8"))
-  .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/u, policyTag("window"))
-  .replace('href="renderer.css"', `href="${name}.css"`)
-  .replace(/(<textarea[^>]*?) autofocus/u, "$1")
-  .replace('<script type="module" src="renderer.js"></script>',
-    `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>\n  <script type="module" src="${name}.js"></script>`);
 if (flags.has("--film")) Object.assign(documents, {
   "film.html": () => readFile(path.join(here, "film", "film.html"), "utf8"),
-  "room.html": filmWindow("room"),
-  "harness.html": filmWindow("harness"),
+  "room.html": () => appWindow("room"),
+  "harness.html": () => appWindow("harness"),
 });
 // Cloudflare keeps scripts and styles for hours, so a published document asks for each one by its
 // content: a new deploy never pairs new markup with an old stylesheet.
