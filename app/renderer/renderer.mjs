@@ -155,7 +155,7 @@ const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint:
   onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
 const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(), onPoster: (what) => poster.history(what),
-  onChooseModel: () => settings.show("model") });
+  onChooseModel: () => settings.show("model"), onImport: () => settings.show("import") });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
 const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: askFromTaste,
   onSelect: (name) => { if (name && !state.taste) openTaste({ fromView: true }); taste.pin(name); } });

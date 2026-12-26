@@ -160,10 +160,11 @@
 .taste-findings span { display: block; margin-top: 2px; font-size: var(--t-small); color: var(--text-3); }
 .taste-note { margin: 0; font-size: var(--t-small); line-height: 1.5; color: var(--text-3); }
 .taste-empty { display: grid; justify-items: center; text-align: center; margin: 6vh auto 0; }
-.taste-empty .blank-record { width: min(260px, 60%); margin-bottom: 26px; }
+.taste-empty .blank-record { width: min(260px, 60%, 30vh); margin-bottom: 26px; }
 /* Shown only when reading takes long enough to notice. */
 .taste-waiting { animation: page-in 400ms 250ms var(--soft) backwards; }
 .taste-waiting + .taste-reading { margin-top: 40px; }
+.taste-empty .button { margin-top: 18px; }
 .taste-empty p { margin: 0 0 4px; font-size: var(--t-ui); color: var(--text-3); }
 .taste-filters { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; margin-inline-start: -8px; }
 .taste-filter { height: 26px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-2); font-size: var(--t-small);

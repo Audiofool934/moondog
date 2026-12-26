@@ -66,7 +66,7 @@ function importHistory({ state, send }) {
   };
 }
 
-export function createTaste({ root, state, send, t, onClose, onChooseModel, onPoster }) {
+export function createTaste({ root, state, send, t, onClose, onChooseModel, onImport, onPoster }) {
   const say = (key, params) => t()(key, params);
   const scroller = make("div", "taste-scroll");
   const column = make("div", "taste-column");
@@ -222,6 +222,10 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel, onPo
         const empty = make("div", "taste-empty");
         empty.append(blankRecord());
         for (const line of data.lines ?? []) empty.append(make("p", "", line));
+        const bring = make("button", "button", say("importHistory"));
+        bring.type = "button";
+        bring.addEventListener("click", onImport);
+        empty.append(bring);
         nodes.push(empty);
       }
     } else {

@@ -191,9 +191,11 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
 export const LOCAL_MUSIC = "library:local";
 export const localName = (playlist, t) => (playlist?.id === LOCAL_MUSIC && (playlist.unnamed || playlist.name === "Local music")
   ? { ...playlist, unnamed: true, name: t("localMusic") } : playlist);
+/** Asks for a folder of the listener's own music and adds it; answers whether one was chosen. */
 export async function chooseMusicFolder({ native = globalThis.window?.moondogApp, send, title }) {
   const path = await native?.chooseFolder?.({ title });
   if (path) send({ type: "music-folder-add", path });
+  return Boolean(path);
 }
 
 /** A playlist file: the one at path, or one the listener chooses. */
@@ -325,6 +327,17 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, onPo
     else return chosen;
     return null;
   });
+  /** What an empty library offers: a folder of the listener's own music, and a playlist from a link or a file. */
+  function starts() {
+    const offer = (label, act) => {
+      const button = make("button", "button", label);
+      button.type = "button";
+      button.addEventListener("click", act);
+      return button;
+    };
+    return native?.chooseFolder ? [offer(`${t()("addMusicFolder")}…`, () => void chooseMusicFolder({ native, send, title: t()("addMusicFolder") })),
+      offer(`${t()("importPlaylistFile")}…`, () => void importPlaylistFile({ native, send, t: t() }))] : [];
+  }
   // A row can append only to the player the listener sees. Music.app exposes no editable queue.
   function queuePlayer(entry, now) {
     if (!now || now.making || now.canQueue === false || state.onAir) return null;
@@ -358,7 +371,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, onPo
     else send(kind === "folder" ? { type: "library-folder-save", name: value, parentId } : { type: "library-playlist-save", name: value, folderId: parentId });
   }
   const newLabel = (kind) => ({ folder: t()("newFolder"), import: t()("pastePlaylistLink") }[kind] ?? t()("newPlaylist"));
-  return { library, folderOf, depthOf, inside, children, fits, play, playlistMenu, hasPlaylistMenu, folderMenu, newMenu, entryMenu, deletePlaylist, create: make_, newLabel };
+  return { library, folderOf, depthOf, inside, children, fits, play, playlistMenu, hasPlaylistMenu, folderMenu, newMenu, starts, entryMenu, deletePlaylist, create: make_, newLabel };
 }
 
 /** An inline name: Enter or leaving keeps it, Esc or an empty name leaves things as they were. `done` gets the name or null. */
