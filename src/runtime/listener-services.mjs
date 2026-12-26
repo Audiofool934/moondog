@@ -15,6 +15,7 @@ import { readSpotifyConfiguration } from "../integrations/spotify/settings.mjs";
 import { openListeningHistoryStore } from "../profile/listening-history-store.mjs";
 import { createMusicAppListening, projectMusicAppPlays } from "../integrations/apple-music/music-app-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../profile/music-import-bundle.mjs";
+import { createLocalMusic } from "../integrations/local-music/local-music.mjs";
 import { createLyricService } from "../core/lyric-service.mjs";
 import { startListeningUpkeep } from "../core/listening-upkeep.mjs";
 import { createAppleMusicCatalog } from "../integrations/apple-music/catalog.mjs";
@@ -238,6 +239,8 @@ export async function createListenerServices({ room = false, host = null, syncRe
   // The listener's library: Saved, their playlists and folders, on one file the terminal and the window share.
   // A library that can't open leaves the rest of Moondog working, without it.
   const libraryStore = await openLibraryStore().catch(() => null);
+  // The listener's own music files, whose songs go in that library. Without an index the rest works as before.
+  const localMusic = libraryStore ? await createLocalMusic({ libraryStore }).catch(() => null) : null;
   const spotifyConnection = await loadSpotifyConnection();
   const musicCatalog = createAppleMusicCatalog();
   const artistIdentityResolver = createWikidataArtistResolver();
@@ -307,7 +310,7 @@ export async function createListenerServices({ room = false, host = null, syncRe
     domainServices, domainServicesError, spotifyConnection, locale, playbackService, playbackSelection, languageSelection, modelSwitch,
     webResearch, memoryStore, musicCatalog, musicPreviewPlayer: previewPlayer, neteasePlayer, localGenerator, atmosphereStream, musicSimilarity, artistIdentityResolver,
     appleCatalogPlaylistReader: readCatalogPlaylist,
-    spotifyTopArtists, musicApp, libraryStore,
+    spotifyTopArtists, musicApp, libraryStore, localMusic,
     // A playlist that shapes the taste reloads the profile services at once, so the evidence counts in this session.
     playlistTaste: async (found) => { const receipt = await addPlaylistToTaste(found); replaceDomainServices(await loadDomainServices()); return receipt; },
   });
@@ -354,6 +357,7 @@ export async function createListenerServices({ room = false, host = null, syncRe
   async function startRoom() {
     lyrics = await createLyricService().catch(() => null);
     musicAppListening?.watch();
+    localMusic?.watch();
     // Each step stands alone, so a Spotify outage does not hold back a due rebuild.
     listeningUpkeep = startListeningUpkeep({
       run: async ({ signal }) => {
@@ -437,6 +441,7 @@ export async function createListenerServices({ room = false, host = null, syncRe
     musicAppListening?.stop();
     await musicAppWrites;
     lyrics?.close();
+    await localMusic?.close();
     // Conversations close first: their domain services are forks of the main application's.
     for (const conversation of conversations) conversation.close();
     application.close();

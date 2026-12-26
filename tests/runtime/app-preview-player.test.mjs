@@ -108,6 +108,18 @@ test("a Library play returns the original rows accepted into the window queue", 
   assert.deepEqual(player.playList(rows), []);
 });
 
+test("the window plays the listener's own files by id, never by path, and does not count them as Apple Music", (t) => {
+  const { player, sent } = fixture(t);
+  const file = { local: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Midnight Lines", artist_credit: "Mara Vale", album: "Glass Highway", seconds: 12,
+    artwork_url: `moondog-media://local/cover/${"a".repeat(40)}.jpg`, file: "/fictional/Music/01.flac" };
+  assert.deepEqual(player.playList([{ ...file, id: "../secret" }, file]), [file]);
+  assert.equal(sent[0].tracks[0].media_url, `moondog-media://local/${file.id}`);
+  assert.doesNotMatch(JSON.stringify(sent), /fictional/u);
+  assert.equal(player.holdsCatalogSongs(), false);
+  assert.deepEqual(player.recordingForKeep(sent[0].tracks[0].keepRef).refs, { local_id: file.id, artwork_url: file.artwork_url });
+  assert.equal(player.nowPlaying().song.id, file.id);
+});
+
 test("Library enqueues catalog and made tracks after existing songs without playing or resuming the current song", (t) => {
   const { player, sent, receive } = fixture(t);
   const made = { generated: true, id: "7a2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "Tide glass", seconds: 12 };

@@ -1,6 +1,20 @@
 // Screen text in Japanese (polite です・ます).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "List your music folders": "音楽フォルダを一覧表示",
+  "Add a folder of your own music files": "自分の音楽ファイルのフォルダを追加",
+  "Take out a music folder": "音楽フォルダを外す",
+  "Read your music folders again": "音楽フォルダを読み直す",
+  "Your own music files can't be read here.": "ここでは自分の音楽ファイルを読み込めません。",
+  "not connected": "未接続",
+  "Choose a music folder to take out": "外す音楽フォルダを選択",
+  "No music folders yet.": "音楽フォルダはまだありません。",
+  "Took out {folder}. Its files are untouched.": "{folder} を外しました。ファイルはそのままです。",
+  "Use /library add-folder <folder of music files>.": "/library add-folder <音楽ファイルのフォルダ> を使ってください。",
+  "Reading your music files… {read} of {total}": "音楽ファイルを読み込んでいます… {read}/{total}",
+  "Your music folders:": "音楽フォルダ:",
+  "No music folders yet. Add one with `/library add-folder <folder>`.": "音楽フォルダはまだありません。`/library add-folder <フォルダ>` で追加できます。",
+  "{count} files couldn't be read": "{count} 個のファイルを読み込めませんでした",
   "Type `/library ` and press Tab for more.": "`/library ` と入力して Tab キーを押すと、ほかの操作が表示されます。",
   "Choose a playlist to play": "再生するプレイリストを選択",
   "Write a playlist to disk": "プレイリストをファイルに書き出す",

@@ -2020,7 +2020,7 @@ async function pickService(event) {
 }
 // Leaving Apple Music stops its songs in the window's player, never a track Moondog made: On Air and
 // Moondog's own records are no music service's.
-const holdsSongs = () => previews.active() && !previews.state()?.generated;
+const holdsSongs = () => previews.active() && !previews.state()?.generated && !previews.state()?.file;
 function chooseService(service) {
   if (service === (sourceWanted ?? state.playbackService)) return;
   if (holdsSongs() && service === "spotify") previews.stop();
@@ -2204,7 +2204,7 @@ function nowPlaying() {
   }
   // local: it plays in the window (whole songs or previews); preview: it is a 30-second preview.
   // A track Moondog made is its own record, never a preview.
-  if (preview && (preview.playing || !now?.playing)) return { ...preview, local: true, preview: !preview.full && !preview.generated };
+  if (preview && (preview.playing || !now?.playing)) return { ...preview, local: true, preview: !preview.full && !preview.generated && !preview.file };
   if (!now) return null;
   const progressMs = now.playing ? now.progressMs + (Date.now() - now.observedAt) : now.progressMs;
   return { ...now, progressMs: now.durationMs ? Math.min(progressMs, now.durationMs) : progressMs, next: state.player.next ?? [] };
@@ -2554,7 +2554,7 @@ function renderInspector() {
   // playing in the window, or NetEase playing through ncm-cli on this Mac.
   const neteaseNow = now?.service === "netease";
   const spotifyNow = now && !now.local && !neteaseNow;
-  const appleNow = now?.local && !now.generated && state.playbackService === "apple_music";
+  const appleNow = now?.local && !now.generated && !now.file && state.playbackService === "apple_music";
   set($("where"), "hidden", !(spotifyNow ? now.device || now.link : now?.local || neteaseNow));
   set($("device-row"), "hidden", spotifyNow ? !now.device : !(appleNow || neteaseNow));
   if (spotifyNow) {
