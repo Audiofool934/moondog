@@ -328,6 +328,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       source: found.source ?? null, model: found.model ?? null, managed: found.managed === true, setup: setupShown } : null;
   }
   const sendStatus = () => {
+    // What a room started can end after it closed, and in the server an error then would end every room.
+    if (closed) return;
     send({ type: "status", ...status() });
     // Until the first run is over, any change of model or music service may end it.
     if (firstRun && firstRunState?.needed !== false) void refreshFirstRun();

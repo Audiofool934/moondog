@@ -1363,6 +1363,21 @@ test("Stable Audio 3's setup reaches the window as it goes, and a download start
   }
 });
 
+test("a check that ends after the room closed neither reads its conversation nor fails", async () => {
+  const checked = deferred();
+  const desk = application("A");
+  desk.neteasePlayer = { status: () => ({ state: "unknown" }), check: () => checked.promise };
+  const harness = await openRoom({ application: desk });
+  await tick();
+  await harness.stop();
+  let read = 0;
+  // As a conversation answers once the server closed it.
+  desk.spotifyStatus = () => { read += 1; throw new Error("This conversation is closed."); };
+  checked.resolve();
+  await tick();
+  assert.equal(read, 0);
+});
+
 test("transport presses reach NetEase one at a time, and the window's stop ends NetEase only", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const calls = [];
