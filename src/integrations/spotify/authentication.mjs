@@ -30,7 +30,7 @@ export const SPOTIFY_DEFAULT_SCOPES = Object.freeze([
   "user-follow-read",
 ]);
 
-export class SpotifyAuthenticationError extends Error {
+class SpotifyAuthenticationError extends Error {
   constructor(code, message) {
     super(message);
     this.name = "SpotifyAuthenticationError";

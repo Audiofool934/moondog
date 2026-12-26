@@ -2,9 +2,9 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { isPlainObject } from "../../core/values.mjs";
 
-export const SPOTIFY_WEB_API_BASE_URL = "https://api.spotify.com/v1";
+const SPOTIFY_WEB_API_BASE_URL = "https://api.spotify.com/v1";
 
-export const SPOTIFY_WEB_API_LIMITS = Object.freeze({
+const SPOTIFY_WEB_API_LIMITS = Object.freeze({
   responseBytesMax: 2_000_000,
   textLengthMax: 256,
   devicesMax: 20,

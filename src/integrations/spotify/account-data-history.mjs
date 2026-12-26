@@ -12,17 +12,17 @@ import { clippedText, hashParts, lexicalCompare } from "../../core/values.mjs";
 
 export const SPOTIFY_ACCOUNT_DATA_HISTORY_SOURCE =
   "spotify.account_data.streaming_history";
-export const SPOTIFY_ACCOUNT_DATA_HISTORY_FORMAT =
+const SPOTIFY_ACCOUNT_DATA_HISTORY_FORMAT =
   "spotify_account_data_streaming_history_v1";
 export const SPOTIFY_ACCOUNT_DATA_HISTORY_SCOPE = "past_year_account_data";
-export const SPOTIFY_ACCOUNT_DATA_TRACK_NAMESPACE =
+const SPOTIFY_ACCOUNT_DATA_TRACK_NAMESPACE =
   "a3ac8a61-684b-58e0-8bb0-c9691b9323e7";
-export const SPOTIFY_ACCOUNT_DATA_EVENT_NAMESPACE =
+const SPOTIFY_ACCOUNT_DATA_EVENT_NAMESPACE =
   "18f7b1ad-0da4-51f9-a023-2807e7b8d5cf";
-export const SPOTIFY_ACCOUNT_DATA_BATCH_NAMESPACE =
+const SPOTIFY_ACCOUNT_DATA_BATCH_NAMESPACE =
   "47382c18-99ba-5d22-a1e1-4adf89145cdb";
 
-export const SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS = Object.freeze({
+const SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS = Object.freeze({
   maximumArchiveBytes: 512 * 1024 * 1024,
   maximumHistoryMembers: 100,
   maximumMemberBytes: 64 * 1024 * 1024,
@@ -38,7 +38,7 @@ const unsafeTextPattern =
   /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
 const sha256Pattern = /^[a-f0-9]{64}$/u;
 
-export class SpotifyAccountDataHistoryError extends Error {
+class SpotifyAccountDataHistoryError extends Error {
   constructor(message, code = "spotify_account_data_invalid") {
     super(message);
     this.name = "SpotifyAccountDataHistoryError";
@@ -106,7 +106,7 @@ function accountDataEventTuple({ occurredAt, artist, title, playedMs }) {
   ].join("\0");
 }
 
-export function spotifyAccountDataTrackIdentity({ artist, title } = {}) {
+function spotifyAccountDataTrackIdentity({ artist, title } = {}) {
   if (typeof artist !== "string" || typeof title !== "string") {
     fail("Spotify account-data track identity is invalid.");
   }

@@ -17,18 +17,18 @@ import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 import { albumFamily, namedLibraryRecording } from "./library-names.mjs";
 import { parsePlaylistLink } from "../integrations/playlist-links.mjs";
 
-export const LIBRARY_SCHEMA_VERSION = 1;
+const LIBRARY_SCHEMA_VERSION = 1;
 export const SAVED_PLAYLIST_ID = "saved";
 export const MAX_DEPTH = 4;
 export const MAX_ENTRIES = 2000;
 // A whole library read from a service is one collection of its own, far larger than a playlist someone made.
-export const MAX_SOURCE_LIBRARY = 50_000;
-export const sourceLibraryId = (provider) => `library:${provider}`;
+const MAX_SOURCE_LIBRARY = 50_000;
+const sourceLibraryId = (provider) => `library:${provider}`;
 const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file"]);
 // "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
 const ADDERS = new Set(["listener", "moondog", "source"]);
 
-export const resolveLibraryPath = (environment = process.env) => path.join(resolveMoondogStateDirectory(environment), "library.sqlite");
+const resolveLibraryPath = (environment = process.env) => path.join(resolveMoondogStateDirectory(environment), "library.sqlite");
 
 const schema = `
   CREATE TABLE IF NOT EXISTS library_folders (
@@ -90,9 +90,9 @@ const schema = `
 const libraryError = (code, message) => Object.assign(new Error(message), { code });
 
 // The collections the room's library face opens beside the playlists; none is stored, each is read from the entries.
-export const MADE_COLLECTION_ID = "made";
+const MADE_COLLECTION_ID = "made";
 const SEARCH_LIMIT = 200;
-export const isCollectionId = (id) => {
+const isCollectionId = (id) => {
   const text = String(id ?? "");
   return text === MADE_COLLECTION_ID || /^(album|artist|search):/u.test(text);
 };
@@ -220,7 +220,7 @@ function cleanRefs(refs) {
 }
 
 /** One entry to add, as it is kept. A song has a title and an artist; a made track has its id and title. */
-export function normalizeLibraryEntry(entry) {
+function normalizeLibraryEntry(entry) {
   if (!entry || typeof entry !== "object") throw libraryError("library_invalid", "An entry must be an object.");
   const kind = entry.kind === "made" ? "made" : "song";
   if (kind === "made") {
@@ -261,7 +261,7 @@ function recordingIds(entry) {
   for (const key of providerRefs) if (entry.refs?.[key]) ids.push(`${key}:${entry.refs[key]}`);
   return ids;
 }
-export const entryIdentity = entry => recordingIds(entry)[0] ?? `song:${nameKey(entry.title)}|${nameKey(entry.artist_credit)}`;
+const entryIdentity = entry => recordingIds(entry)[0] ?? `song:${nameKey(entry.title)}|${nameKey(entry.artist_credit)}`;
 function compatibleRecordings(a, b) {
   if (a.isrc && b.isrc && a.isrc !== b.isrc) return false;
   return providerRefs.every(key => !a.refs[key] || !b.refs[key] || a.refs[key] === b.refs[key]);
@@ -438,7 +438,7 @@ function fromLink(song, playlist, marked) {
 // Snapshot only the rows a refresh can change. Renames, folder moves and exports survive a confirmation.
 const refreshBasis = (playlist) => JSON.stringify([playlist.origin, playlist.source, playlist.entries]);
 
-export class LibraryStore {
+class LibraryStore {
   #database;
   #clock;
   #closed = false;

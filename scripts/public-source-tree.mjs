@@ -30,7 +30,7 @@ function normalizedReleasePath(relativePath) {
   return normalized;
 }
 
-export function parseNullSeparatedReleasePaths(buffer) {
+function parseNullSeparatedReleasePaths(buffer) {
   const paths = buffer
     .toString("utf8")
     .split("\0")

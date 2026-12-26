@@ -60,7 +60,7 @@ export function cleanText(value) {
 }
 
 // Search engines mark matches with HTML; the agent and the screen want plain words.
-export function plainText(value) {
+function plainText(value) {
   const entities = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
   return String(value ?? "")
     .replace(/<[^>]*>/gu, "")

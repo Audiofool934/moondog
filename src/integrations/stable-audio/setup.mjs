@@ -31,7 +31,7 @@ const cancelled = () => setupError("setup_cancelled", "The download was cancelle
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /** The listener's agreement to the licenses, kept with the settings so removing the install keeps it. */
-export function resolveStableAudioLicenseFile(environment = process.env) {
+function resolveStableAudioLicenseFile(environment = process.env) {
   return path.join(path.dirname(resolveGenerationSettingsFile(environment)), "stable-audio-3-licenses.json");
 }
 

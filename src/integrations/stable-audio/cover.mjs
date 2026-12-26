@@ -38,7 +38,7 @@ const BAND = { least: 0.06, most: 0.36, reach: 0.62 };
 const RING_WIDTH = 2;
 // A shape is cut as a stencil is: its edge is this many points wide, enough to be smooth, and never a soft fade.
 const EDGE = 1.2;
-export const COVER_VERSION = 2;
+const COVER_VERSION = 2;
 
 // ── Loudness ──────────────────────────────────────────────────────────────────────────────────
 

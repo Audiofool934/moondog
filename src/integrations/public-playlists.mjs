@@ -14,7 +14,7 @@ function allowedUrl(value) {
   return url;
 }
 
-export function playlistLink(input) {
+function playlistLink(input) {
   const links = String(input).match(/https?:\/\/[^\s<>"“”]+/gu) ?? [];
   if (links.length !== 1) throw new Error("Paste one playlist share link at a time.");
   return allowedUrl(links[0]);

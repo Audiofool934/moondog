@@ -21,7 +21,7 @@ import {
 import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-store.mjs";
 import { isPlainObject, lexicalCompare } from "../core/values.mjs";
 
-export const LISTENING_HISTORY_SCHEMA_VERSION = 7;
+const LISTENING_HISTORY_SCHEMA_VERSION = 7;
 const SPOTIFY_QUICK_FORMAT = "spotify_quick_import_v1";
 
 // The profile excludes Spotify's explicit private-session flag. Both attention views use the same rule.
@@ -76,7 +76,7 @@ export function resolveListeningHistoryPath(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "listening-history.sqlite");
 }
 
-export const defaultListeningHistoryPath = resolveListeningHistoryPath();
+const defaultListeningHistoryPath = resolveListeningHistoryPath();
 
 const schema = `
   PRAGMA foreign_keys = ON;
@@ -1281,7 +1281,7 @@ function resolveLocalMusicSubject(database, { preferredSubjectId, create = false
   return resolved;
 }
 
-export class ListeningHistoryStore {
+class ListeningHistoryStore {
   #database;
   #maxMirrorPairs;
   #closed = false;

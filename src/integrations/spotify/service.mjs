@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
-export const SPOTIFY_SERVICE_LIMITS = Object.freeze({
+const SPOTIFY_SERVICE_LIMITS = Object.freeze({
   deviceIdLengthMax: 256,
   playbackUrisMax: 100,
   positionMsMax: 86_400_000,
