@@ -7,8 +7,8 @@ import { repairedText } from "./read-tags.mjs";
 const FRAMES = 75;
 const strict = (label, bytes) => { try { return new TextDecoder(label, { fatal: true }).decode(bytes); } catch { return null; } };
 
-/** A sheet's text. Few say how they are written: UTF-8, then Japanese when kana says so, then line by line. */
-function sheetText(bytes) {
+/** The text of a sheet or a playlist file. Few say how they are written: UTF-8, then Japanese when kana says so, then line by line. */
+export function sheetText(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   const unicode = strict("utf-8", bytes);

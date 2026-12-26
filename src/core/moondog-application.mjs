@@ -1319,6 +1319,20 @@ export class MoondogApplication {
     return this.importPlaylistLink({ token: preview.token, taste, name, folderId });
   }
 
+  /**
+   * Imports a playlist file (M3U, M3U8 or PLS). Its songs that are the listener's own files play from them, wherever the
+   * file says they are; the others keep their names and links. A relative path starts at cwd.
+   */
+  async importPlaylistFile({ file, name, folderId } = {}, { cwd } = {}) {
+    const library = this.requireLibrary();
+    if (!this.localMusic) throw Object.assign(new Error("Local music isn't available."), { code: "library_not_ready" });
+    const found = await this.localMusic.readPlaylist(file, { cwd });
+    if (!found.songs.length) throw Object.assign(new Error("No songs in that playlist file could be recognized. Add the folder with its music first."), { code: "playlist_file_empty" });
+    const made = library.savePlaylist({ name: typeof name === "string" && name.trim() ? name : found.name, folderId: folderId ?? null, entries: found.songs.slice(0, MAX_ENTRIES) });
+    return { playlist: { id: made.id, name: library.playlist(made.id).name }, added: made.added, left_out: found.unknown + Math.max(0, found.songs.length - MAX_ENTRIES),
+      on_device: found.songs.filter((song) => song.refs.local_id).length };
+  }
+
   /** Playlists by name for the agent, or the newest ones when no words are given. */
   findLibraryPlaylists(query) {
     return this.requireLibrary().findPlaylists(query).map(({ id, name, count, made, origin, saved }) => ({
@@ -1797,6 +1811,7 @@ export class MoondogApplication {
       playlist: { name: playlist.saved ? savedName || "Saved" : playlist.name, origin: playlist.origin, storefront, entries: playlist.entries },
       directory, signal,
       trackFile: this.localGenerator?.trackFile?.bind(this.localGenerator) ?? retainedTrackFile,
+      songFile: this.localMusic?.songFile,
     });
   }
 

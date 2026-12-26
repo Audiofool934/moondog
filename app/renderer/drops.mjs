@@ -9,9 +9,12 @@ export function dropHint(items) {
   return items.length > 0 && [...items].every((item) => !item.type) ? "dropToAddMusic" : "dropToImport";
 }
 
-/** { folders, file, songs } of a drop: every folder's path, the first other file's, and whether that is a song. */
+const PLAYLIST_FILE = /\.(?:m3u8?|pls)$/iu;
+
+/** { folders, playlists, file, songs } of a drop: every folder's and playlist file's path, the first other file's, and whether that is a song. */
 export function droppedPaths({ files, items }, pathOf) {
   const dropped = [...files].map((file, at) => ({ path: pathOf(file), type: file.type, folder: items[at]?.webkitGetAsEntry?.()?.isDirectory === true })).filter(({ path }) => path);
-  const file = dropped.find(({ folder }) => !folder);
-  return { folders: dropped.filter(({ folder }) => folder).map(({ path }) => path), file: file?.path ?? null, songs: Boolean(file?.type?.startsWith("audio/")) };
+  const isPlaylist = ({ folder, path }) => !folder && PLAYLIST_FILE.test(path);
+  const file = dropped.find((each) => !each.folder && !isPlaylist(each));
+  return { folders: dropped.filter(({ folder }) => folder).map(({ path }) => path), playlists: dropped.filter(isPlaylist).map(({ path }) => path), file: file?.path ?? null, songs: Boolean(file?.type?.startsWith("audio/")) };
 }

@@ -44,6 +44,7 @@ import { SeasonsChart } from "./seasons-chart.mjs";
 import { LOGO_MOTION_INTERVAL_MS } from "./terminal-art.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "./taste-profile-model.mjs";
 import { TasteProfileView } from "./taste-profile-view.mjs";
+import { PLAYLIST_FILE } from "../../integrations/local-music/playlist-file.mjs";
 import { lyricTrackKey } from "../../core/lyric-profile.mjs";
 import { matchLibraryNames } from "../../core/library-names.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../core/profile-discovery-draft.mjs";
@@ -221,6 +222,12 @@ export function parseTuiArguments(text) {
   if (quote) throw new Error("Unclosed quote in command arguments.");
   if (started) values.push(value);
   return values;
+}
+
+// A path as a listener types or drags it into the terminal: in quotes, or with its spaces escaped.
+function typedPath(text) {
+  const quoted = /^["']/u.test(text) ? parseTuiArguments(text) : null;
+  return quoted?.length === 1 ? quoted[0] : text.replace(/\\(?=[ ()'&])/gu, "");
 }
 
 function offlineDraftHint(status, tr) {
@@ -1308,8 +1315,8 @@ export async function runMoondogTui({
     const result = await application.exportLibraryFiles({ playlistId: selected.value, directory, savedName: tr("Saved") }, { signal });
     if (cleanedUp) return;
     const receipt = tr("Exported {name}.", { name: safeInlineText(selected.label) });
-    const counts = tr("Entries {entries} · songs with links {linked} · made tracks with audio {copied}", {
-      entries: tr.number(result.entries), linked: tr.number(result.catalogLinked), copied: tr.number(result.madeCopied),
+    const counts = tr("Entries {entries} · songs with links {linked} · songs with audio {copied}", {
+      entries: tr.number(result.entries), linked: tr.number(result.catalogLinked), copied: tr.number(result.audioCopied),
     });
     const unavailable = result.missingAudio || result.unlinkedSongs ? tr("Missing audio {missing} · songs without links {unlinked}", {
       missing: tr.number(result.missingAudio), unlinked: tr.number(result.unlinkedSongs),
@@ -1343,8 +1350,7 @@ export async function runMoondogTui({
       return;
     }
     if (action === "add-folder") {
-      const quoted = /^["']/u.test(words) ? parseTuiArguments(words) : null;
-      const folder = quoted?.length === 1 ? quoted[0] : words.replace(/\\(?=[ ()'&])/gu, "");
+      const folder = typedPath(words);
       if (!folder) throw new Error(tr("Use /library add-folder <folder of music files>."));
       const stop = music.subscribe(sayWaiting);
       try { await music.addFolder(folder, { cwd }); }
@@ -1462,10 +1468,18 @@ export async function runMoondogTui({
     }
     // A playlist link: a copy in the library, and its songs in the listener's taste when they made it or say taste.
     if (action === "import") {
-      const choice = rest.find((word) => ["taste", "no-taste"].includes(word));
-      const link = rest.filter((word) => word !== choice).join(" ").trim();
-      if (!link) throw new Error(tr("Paste a playlist link after /library import."));
+      const parts = words.split(/\s+/u);
+      const choice = parts.find((word) => ["taste", "no-taste"].includes(word));
+      const link = parts.filter((word) => word !== choice).join(" ").trim();
+      if (!link) throw new Error(tr("Add a playlist link or file after /library import."));
       setFooter(tr("Reading the playlist…"));
+      if (PLAYLIST_FILE.test(typedPath(words)) && !/^https?:/iu.test(words)) {
+        const { playlist, added, on_device: here, left_out: leftOut } = await application.importPlaylistFile({ file: typedPath(words) }, { cwd });
+        addMoondogMessage([tr("Imported {name}.", { name: playlist.name }), tr.n(added, "{count} song came in.", "{count} songs came in."),
+          tr("From your own files: {count}.", { count: tr.number(here) }), leftOut ? tr("Songs that couldn't be recognized: {count}.", { count: tr.number(leftOut) }) : ""].filter(Boolean).join(" "));
+        setFooter(tr("Imported {name}.", { name: playlist.name }), success);
+        return;
+      }
       const imported = await application.importPlaylistFromLink({ link, ...(choice ? { taste: choice === "taste" } : {}) });
       let counted;
       if (imported.partial && (imported.total === null || imported.total === imported.read)) {
@@ -3285,7 +3299,7 @@ export async function runMoondogTui({
         setFooter(`/${command}...`);
         const argumentText = value.slice(1).trim().slice(rawCommand.length).trim();
         const parsedArgs = command === "import" ? argumentText ? [argumentText] : []
-          : command === "library" && ["export-files", "add-folder"].includes(args[0]) ? [args[0], argumentText.slice(args[0].length).trimStart()]
+          : command === "library" && ["export-files", "add-folder", "import"].includes(args[0]) ? [args[0], argumentText.slice(args[0].length).trimStart()]
           : ["profile", "spotify", "web", "generation"].includes(command)
           ? parseTuiArguments(argumentText)
           : args;

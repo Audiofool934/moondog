@@ -106,7 +106,7 @@ const maximumUnpackedBytes = 5_980_000;
 // Handing a playlist between the files and a music service adds one (2026-12-26).
 // Splitting an album kept as one file by its CUE sheet adds two (2026-12-26).
 // Keeping plays of those files in the listening history adds one (2026-12-26).
-const maximumEntries = 230;
+const maximumEntries = 231;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

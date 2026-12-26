@@ -509,7 +509,7 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
   playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
   playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked",
-  local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
+  playlist_file_unreadable: "noticePlaylistFileUnreadable", playlist_file_empty: "noticePlaylistFileEmpty", local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -3001,11 +3001,12 @@ window.addEventListener("drop", (event) => {
   dragDepth = 0;
   hideDrops();
   if (onlyImages(event.dataTransfer.files)) { void attachImages(event.dataTransfer.files); return; }
-  const { folders, file, songs } = droppedPaths(event.dataTransfer, (each) => window.moondogApp?.pathForFile?.(each) ?? null);
+  const { folders, playlists, file, songs } = droppedPaths(event.dataTransfer, (each) => window.moondogApp?.pathForFile?.(each) ?? null);
   for (const path of folders) send({ type: "music-folder-add", path });
+  for (const path of playlists) importPlaylistFile({ send, notice, t, path });
   if (file && !songs) send({ type: "import-file", path: file });
   if (folders.length || (file && !songs)) settings.show("library");
-  else if (songs) notice(t("noticeDropMusicFolder"));
+  else if (songs && !playlists.length) notice(t("noticeDropMusicFolder"));
 });
 
 // Keys: typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat

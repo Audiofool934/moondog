@@ -188,11 +188,13 @@ const localMusicFiles = [
   "src/integrations/local-music/local-music.mjs",
   "src/integrations/local-music/media-request.mjs",
   "src/integrations/local-music/playable-file.mjs",
+  "src/integrations/local-music/playlist-file.mjs",
   "src/integrations/local-music/read-tags.mjs",
   "src/integrations/local-music/wave-part.mjs",
   "tests/core/song-relay.test.mjs",
   "tests/importers/local-listening.test.mjs",
   "tests/importers/local-music.test.mjs",
+  "tests/importers/playlist-file.test.mjs",
 ];
 export const maximumReleaseEntries = 634 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;

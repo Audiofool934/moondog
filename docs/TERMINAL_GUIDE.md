@@ -228,6 +228,11 @@ Connect Spotify to open a Spotify link. The other services read public links wit
 On a Mac with a compatible Moondog desktop app, the terminal can read past the first page of a public Apple Music playlist.
 The desktop uses the same reader. If the Mac helper is unavailable or a later page fails, the preview shows the songs it could verify.
 
+`/library import ~/Music/Night.m3u8` reads a playlist file (M3U, M3U8 or PLS) into your library.
+Songs from your music folders play from your own files, even if the files have moved since the playlist was written.
+The others keep their names, so your music service can play them.
+In the desktop app, drop the file on the window or choose **Import a playlist file…** in the Library's new menu.
+
 Use `/library refresh` to choose a linked copy, or `/library refresh Night drive` to find it by name.
 If you already opened a linked playlist in this conversation, `/library refresh` previews that copy directly.
 The preview shows how much of the source Moondog could read, how many songs it would add or remove, and whether their order would change.
@@ -241,8 +246,8 @@ Use an existing destination folder. Spaces in its name are fine.
 If a playlist or Saved is open in this conversation, Moondog exports it directly.
 Otherwise, choose a playlist by name and folder, or press Esc to cancel.
 Moondog shows the new folder's path and counts the entries with and without song links or audio.
-The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made.
-Repeated entries for the same made track share one WAV file.
+The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made and of your own music files.
+Repeated entries for the same track share one file.
 
 `/library export Night drive` sends a playlist to Spotify as a playlist there.
 Spotify decides who can see it: the copy can show as a public playlist, and Spotify's Web API gives Moondog no way to make it private, so change that in Spotify if you want to.

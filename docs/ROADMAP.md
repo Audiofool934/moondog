@@ -112,7 +112,8 @@ The product should feel useful before a model or music-service connection is req
 - [x] Bring an imported playlist up to date from its link in the desktop Library or with `/library refresh`.
   The listener previews the change, and a partial read can only add songs.
 - [x] Export a playlist as open files in the desktop Library and terminal.
-  Each export includes a UTF-8 M3U8, ordered JSON, and available WAV files for tracks made in Moondog.
+  Each export includes a UTF-8 M3U8, ordered JSON, and the audio of made tracks and of the listener's own files.
+  M3U, M3U8 and PLS files come in the same way they go out.
 - [ ] Export a playlist directly to the Music app.
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
   The desktop playlist menu and `/library play-mix` can play the mix once using Apple's catalog and local audio.
