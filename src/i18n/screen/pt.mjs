@@ -1246,6 +1246,7 @@ export default {
   "Some songs couldn't be found.": "Algumas músicas não foram encontradas.",
   "The music service can't be reached right now. Try again in a moment.": "Não foi possível acessar o serviço de música agora. Tente de novo daqui a pouco.",
   "The song you chose couldn't be found, so nothing is playing.": "A música que você escolheu não foi encontrada, então nada está tocando.",
+  "{count} songs need a connected music service.": { one: "{count} música precisa de um serviço de música conectado.", other: "{count} músicas precisam de um serviço de música conectado." },
   "{count} songs couldn't be looked up just now.": { one: "Não foi possível procurar {count} música agora.", other: "Não foi possível procurar {count} músicas agora." },
   "Already in {name}.": "Já está em {name}.",
   "Saved.": "Salva.",

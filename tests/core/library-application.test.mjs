@@ -1171,6 +1171,10 @@ test("a song kept from a service plays from the listener's own file when the ser
   const played = await apart.app.playLibrary({ playlistId: apart.id, entryId: apart.entries[1].id });
   assert.deepEqual([played.state, played.player, files(apart)], ["playing", "moondog", ["/fictional/two.flac"]]);
 
+  const mixed = await apart.app.playLibrary({ playlistId: apart.id });
+  assert.deepEqual([mixed.state, mixed.playing, mixed.needs_service, files(apart)], ["playing", 1, 1, ["/fictional/two.flac"]], "with no service the files play and the rest wait");
+  assert.doesNotMatch(JSON.stringify(mixed), /fictional|\.flac/u, "a receipt, which the model reads, has no path");
+  await assert.rejects(apart.app.playLibrary({ playlistId: apart.id, entryId: apart.entries[0].id }), { code: "spotify_not_ready" });
   const saved = await apart.app.saveToLibrary({ songs: [{ title: "Two", artist: "Group" }, { title: "One", artist: "Group" }], playlistName: "Named" });
   const named = await apart.app.libraryPlaylist(saved.playlist.id);
   assert.deepEqual(named.entries.map((entry) => entry.on_device === true), [true, false], "a song named for a playlist is the listener's file of it");
