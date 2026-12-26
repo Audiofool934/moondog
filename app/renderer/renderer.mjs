@@ -3118,6 +3118,8 @@ function receive({ data }) {
       // The window opens on the face the listener left.
       if (store.get("moondog.room.face") === "library") state.face = "library";
       renderSidebarMode();
+      // The view the listener left showing asks for its content, as a click on its tab does.
+      if (views.showing("taste")) send({ type: "taste" });
       renderShelf();
     }
     renderMentions();

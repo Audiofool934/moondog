@@ -2311,6 +2311,7 @@ class ListeningHistoryStore {
   }
 
   * #readPlays(subjectId) {
+    // Few plays are superseded, so starting from the links takes far less than from every play.
     const linkCandidates = this.#database
       .prepare(
         `SELECT
@@ -2330,8 +2331,8 @@ class ListeningHistoryStore {
         JOIN track_refs target_track
           ON target_track.track_ref_id = superseding.track_ref_id
           AND target_track.revision = superseding.track_ref_revision
-        WHERE superseded.subject_id = ?
-          AND superseding.subject_id = ?
+        WHERE +superseded.subject_id = ?
+          AND +superseding.subject_id = ?
         ORDER BY
           superseded.track_ref_id,
           superseding.track_ref_id,
@@ -2789,9 +2790,7 @@ class ListeningHistoryStore {
       }
     };
     // Every reply says what the history covers, and none waits for the rest.
-    if (checksReading()) this.listeningCoverage({ subjectId: subject });
-    await nextTurn();
-    if (stopped()) return false;
+    if (checksReading() && !await this.#coverUnhurried(subject, unhurried)) return false;
     if (this.#plays?.subjectId !== subject) {
       const mark = this.#playsMark();
       if (mark.events.rows > KEPT_PLAYS_LIMIT) return false;
@@ -2806,12 +2805,20 @@ class ListeningHistoryStore {
     }
     if (!checksReading()) return "counted";
     // Kept from the start, unless whoever wanted the reading came later.
-    this.listeningCoverage({ subjectId: subject });
+    if (!await this.#coverUnhurried(subject, unhurried)) return false;
     const projection = this.#projection.value;
     // Without a saved reading there is nothing to check against the history.
     const through = this.#readingThrough(subject);
     if (!through) return "checked";
     return await unhurried(projection.historyDigests(through)) && await unhurried(this.#storedPlaysDigest(subject)) ? "checked" : false;
+  }
+
+  async #coverUnhurried(subject, unhurried) {
+    const version = `${subject}:${this.listeningDataVersion()}`;
+    if (this.#coverageSources?.version === version) return true;
+    const counts = await unhurried(this.#playsBySource(subject));
+    if (counts) this.#coverageSources = { version, sources: this.#keepSources(counts) };
+    return Boolean(counts);
   }
 
   profileCatalog({ subjectId, readingThrough } = {}) {
@@ -2928,7 +2935,7 @@ class ListeningHistoryStore {
     // Reading every play is the slow part, so its counts are kept, and new plays are added to them.
     const version = `${subject}:${this.listeningDataVersion()}`;
     if (this.#coverageSources?.version !== version) {
-      this.#coverageSources = { version, sources: this.#readTogether(() => this.#playsBySource(subject)) };
+      this.#coverageSources = { version, sources: this.#readTogether(() => this.#keepSources(finish(this.#playsBySource(subject)))) };
     }
     const { sources } = this.#coverageSources;
     // A history file imported later can fill a span that a sync missed.
@@ -2949,27 +2956,36 @@ class ListeningHistoryStore {
     });
   }
 
-  // Every stored play by source. A Music app play that another window also kept is one play.
-  #playsBySource(subjectId) {
+  // Every stored play by source, a page at a time. A Music app play that another window also kept is one play.
+  * #playsBySource(subjectId) {
     const mark = this.#playsMark();
     const kept = this.#coverageCounts;
     const from = kept?.subjectId === subjectId && this.#playsOnlyAdded(kept.mark, mark) ? kept : { sources: new Map(), mark: null };
     const kind = "json_extract(e.record_json, '$.provenance.external_ref.entity_type')";
     const sources = new Map(from.sources);
-    for (const row of this.#database.prepare(`SELECT ${kind} AS kind, COUNT(*) AS plays, MIN(e.occurred_at) AS first_played_at,
-      MAX(e.occurred_at) AS last_played_at FROM listening_events e WHERE +e.subject_id = ? AND e.rowid > ? GROUP BY kind`)
-      .all(subjectId, from.mark?.events.last ?? 0)) {
-      const counted = sources.get(row.kind);
-      sources.set(row.kind, !counted ? { ...row } : { kind: row.kind, plays: counted.plays + row.plays,
-        first_played_at: row.first_played_at < counted.first_played_at ? row.first_played_at : counted.first_played_at,
-        last_played_at: row.last_played_at > counted.last_played_at ? row.last_played_at : counted.last_played_at });
+    const page = this.#database.prepare(`SELECT ${kind} AS kind, COUNT(*) AS plays, MIN(e.occurred_at) AS first_played_at,
+      MAX(e.occurred_at) AS last_played_at FROM listening_events e WHERE +e.subject_id = ? AND e.rowid > ? AND e.rowid <= ? GROUP BY kind`);
+    const last = mark.events.last ?? 0;
+    for (let after = from.mark?.events.last ?? 0; after < last; after += READ_PLAYS) {
+      for (const row of page.all(subjectId, after, Math.min(after + READ_PLAYS, last))) {
+        const counted = sources.get(row.kind);
+        sources.set(row.kind, !counted ? { ...row } : { kind: row.kind, plays: counted.plays + row.plays,
+          first_played_at: row.first_played_at < counted.first_played_at ? row.first_played_at : counted.first_played_at,
+          last_played_at: row.last_played_at > counted.last_played_at ? row.last_played_at : counted.last_played_at });
+      }
+      yield;
     }
     const { repeated } = this.#database.prepare(`SELECT COUNT(*) AS repeated FROM listening_event_mirrors m
       JOIN listening_events e ON e.listening_event_id = m.mirror_event_id
       WHERE m.rowid > ? AND +e.subject_id = ? AND ${kind} = '${MUSIC_APP_PLAY}'`).get(from.mark?.mirrors.last ?? 0, subjectId);
     if (repeated) sources.set(MUSIC_APP_PLAY, { ...sources.get(MUSIC_APP_PLAY), plays: sources.get(MUSIC_APP_PLAY).plays - repeated });
-    this.#coverageCounts = { subjectId, mark, sources };
-    return [...sources.values()].sort((left, right) => lexicalCompare(left.first_played_at, right.first_played_at) ||
+    return { subjectId, mark, sources };
+  }
+
+  // Keeps the counts, so that new plays are added to them, and lists them for the coverage.
+  #keepSources(counts) {
+    this.#coverageCounts = counts;
+    return [...counts.sources.values()].sort((left, right) => lexicalCompare(left.first_played_at, right.first_played_at) ||
       lexicalCompare(left.kind ?? "", right.kind ?? ""));
   }
 
