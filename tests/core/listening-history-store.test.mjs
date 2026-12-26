@@ -1475,7 +1475,7 @@ test("a history read ahead in steps gives the answers a direct read gives, and a
       master_metadata_track_name: `Piece ${index % 90}`, master_metadata_album_artist_name: `Artist ${index % 9}`,
       master_metadata_album_album_name: "Harbor", spotify_track_uri: `spotify:track:${String(index % 90).padStart(22, "0")}`,
       shuffle: false, skipped: index % 7 === 0, offline: false, incognito_mode: false })) }));
-  const answers = (source) => ({ summary: source.profileSummary({ subjectId, maxItems: 10 }), days: source.listeningDays({ subjectId }),
+  const answers = (source) => ({ summary: source.profileSummary({ subjectId, maxItems: 10 }), days: source.listeningDays({ subjectId }), coverage: source.listeningCoverage({ subjectId }),
     catalog: source.profileCatalog({ subjectId, readingThrough: "2024-01-05T00:00:00.000Z" }), revision: source.profileEvidenceRevision({ subjectId }) });
   const saveReading = (source) => {
     const reading = { coverage: { coverage: { latest_played_at: "2024-01-05T00:00:00.000Z" } } };

@@ -188,6 +188,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Press Down from search to focus the first album, use the arrow keys to browse and press Enter to open a sleeve.
   Switch between **Albums** and **Playlists** at the upper left.
   Playlists holds Saved, tracks Moondog made, your folders and your playlists.
+  An album or playlist without a cover shows a drawn record instead, with a band for each song up to twelve.
+  A cover travels to its page as you open it and back as you leave, and the page shows its record partly out of the sleeve.
   The back arrow inside a folder takes you up one level.
   Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
   Drag the slider beside search to resize covers in the grid and list.

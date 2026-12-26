@@ -271,9 +271,9 @@ function armMask(side) {
 }
 
 /**
- * Draws the engraved record into `canvas`, sized by its CSS box, with the controls mountRecord returns, and two of
- * its own: along(fraction) says how far into the song the needle is, and open() cuts the record afresh as it
- * comes into view. `fps` is the most frames it draws a second. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
+ * Draws the engraved record into `canvas`, sized by its CSS box, with the controls mountRecord returns, and three of
+ * its own: along(fraction) says how far into the song the needle is, open() cuts the record afresh as it
+ * comes into view, and turned is how far round it is. `fps` is the most frames it draws a second. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
  */
 export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
@@ -496,6 +496,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
       wake();
     },
     open() { opened = performance.now(); wake(); },
+    // How far the record has turned, so another drawing of it can take over in place.
+    get turned() { return angle; },
+    set turned(next) { angle = next; wake(); },
     near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; wake(); },
     spin(distance) {
       if (!size || !distance) return;
