@@ -13,6 +13,7 @@ import { mountRecord } from "./record.mjs";
 import { mountEngraving } from "./engraving.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
+import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
@@ -1608,7 +1609,6 @@ function syncMenu() {
 // Pasted or dropped images wait above the composer and go with the next message. The core routes
 // them to a model that sees, or to the vision model chosen in Settings (Auxiliary models). Large ones
 // are scaled down here first, so a phone screenshot or a camera photo stays a reasonable request.
-const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const IMAGE_SIDE = 2048;
 const IMAGE_KEEP_BYTES = 1_500_000;
 const dataOf = (blob) => new Promise((resolve, reject) => {
@@ -2969,16 +2969,15 @@ marquee($("sessions"), ".row, .folder-head", {
 marquee($("now"), ".song h2, .song p", { tail: () => 16 });
 
 // A music history file dropped anywhere goes to import, which shows what it read before saving.
-// Images go with the next message instead, and the hint says which will happen.
+// Folders of music join the library, images go with the next message, and the hint says which will happen.
 let dragDepth = 0;
 const hasFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes("Files");
-const onlyImages = (list) => list.length > 0 && [...list].every((entry) => IMAGE_TYPES.has(entry.type));
 const hideDrops = () => { $("drop").hidden = true; };
 window.addEventListener("dragenter", (event) => {
   if (!hasFiles(event)) return;
   dragDepth += 1;
   const images = onlyImages(event.dataTransfer.items ?? []);
-  $("drop-hint").textContent = t(images ? "dropToAttach" : "dropToImport");
+  $("drop-hint").textContent = t(dropHint(event.dataTransfer.items ?? []));
   setIcon($("drop"), images ? "plus" : "record");
   $("drop").hidden = false;
 });
@@ -2990,11 +2989,11 @@ window.addEventListener("drop", (event) => {
   dragDepth = 0;
   hideDrops();
   if (onlyImages(event.dataTransfer.files)) { void attachImages(event.dataTransfer.files); return; }
-  const file = event.dataTransfer.files[0];
-  const folder = event.dataTransfer.items[0]?.webkitGetAsEntry?.()?.isDirectory === true;
-  const path = file ? window.moondogApp?.pathForFile?.(file) : null;
-  // A folder dropped is one of music.
-  if (path) { send({ type: folder ? "music-folder-add" : "import-file", path }); settings.show("library"); }
+  const { folders, file, songs } = droppedPaths(event.dataTransfer, (each) => window.moondogApp?.pathForFile?.(each) ?? null);
+  for (const path of folders) send({ type: "music-folder-add", path });
+  if (file && !songs) send({ type: "import-file", path: file });
+  if (folders.length || (file && !songs)) settings.show("library");
+  else if (songs) notice(t("noticeDropMusicFolder"));
 });
 
 // Keys: typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat
