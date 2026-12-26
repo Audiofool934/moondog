@@ -1,7 +1,7 @@
 // Library opens on albums. The same two buttons stay at the start of both toolbars.
 import { primaryModifier } from "./platform.mjs";
 import { matchLibraryNames } from "../../src/core/library-names.mjs";
-import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
+import { coverUrl, drawCover, libraryActions, menuKey, nameField, playingFinder, reconcile, songRow } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 import { albumBrowser } from "./albums.mjs";
 const SEARCH_WAIT_MS = 140;
@@ -339,7 +339,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     if (!query || found.query !== query) return [];
     const wanted = new Set(found.entries.map((entry) => entry.id));
     for (const id of [...rows.keys()]) if (!wanted.has(id)) rows.delete(id);
-    return found.entries.map((entry) => {
+    const items = found.entries.map((entry) => {
       let row = rows.get(entry.id);
       if (!row) {
         row = songRow({ t, onPlay: (each) => actions.play(from(), { entryId: each.id }), onMenu: (each, event) => actions.entryMenu(each, event, { from: from(), now: playingNow }) });
@@ -349,11 +349,17 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         rows.set(entry.id, row);
       }
       row.update(entry, null);
-      row.setPlaying(playingNow);
       return row.item;
     });
+    markPlaying();
+    return items;
   }
   let playingNow = null;
+  const findPlaying = playingFinder();
+  function markPlaying() {
+    const ids = findPlaying(found.entries, playingNow);
+    for (const [id, row] of rows) row.setPlaying(ids.has(id), Boolean(playingNow?.playing));
+  }
 
   function render() {
     root.hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
@@ -427,7 +433,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     focusSearch() { if (filing) showAlbums(); browser.search.focus(); browser.search.select(); },
     syncPlaying(now) {
       playingNow = now ?? null;
-      for (const row of rows.values()) row.setPlaying(playingNow);
+      markPlaying();
     },
     setBusy(value) {
       for (const button of [add, browser.add]) button.classList.toggle("busy", Boolean(value));

@@ -1513,7 +1513,8 @@ export class MoondogApplication {
         return { ...song.track };
       });
       signal?.throwIfAborted();
-      const tracks = found.filter(Boolean);
+      // The player says which row plays, for a list that holds a song twice.
+      const tracks = found.map((track, at) => track && { ...track, entry_id: list[at].id }).filter(Boolean);
       const notFound = missingMade + found.length - tracks.length - avoidedFound.length - unreached.length;
       const skipped = avoided.length + avoidedFound.length;
       Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {}, unreached.length ? { unreached: unreached.length } : {});
@@ -1700,9 +1701,12 @@ export class MoondogApplication {
     if (!run.songs.length) return false;
     if (run.local) {
       const tracks = await Promise.all(run.songs.map(async ({ entry }) => {
-        if (entry.kind !== "made") return this.#localTrack(entry);
+        if (entry.kind !== "made") {
+          const own = await this.#localTrack(entry);
+          return own && { ...own, entry_id: entry.id };
+        }
         const file = await this.localGenerator?.trackFile?.(entry.made_id);
-        return file ? { generated: true, id: entry.made_id, title: entry.title, file } : null;
+        return file ? { generated: true, id: entry.made_id, title: entry.title, file, entry_id: entry.id } : null;
       }));
       if (chosen && !tracks[0]) return false;
       run.songs = run.songs.filter((_, index) => tracks[index]);

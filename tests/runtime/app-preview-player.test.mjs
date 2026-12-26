@@ -115,6 +115,8 @@ test("the window plays the listener's own files by id, never by path, and does n
     artwork_url: `moondog-media://local/cover/${"a".repeat(40)}.jpg`, file: "/fictional/Music/01.flac" };
   assert.deepEqual(player.playList([{ ...file, id: "../secret" }, file]), [file]);
   assert.equal(sent[0].tracks[0].media_url, `moondog-media://local/${file.id}`);
+  player.playList([{ ...file, entry_id: "row" }]);
+  assert.equal(sent.at(-1).tracks[0].entry_id, "row");
   assert.doesNotMatch(JSON.stringify(sent), /fictional/u);
   assert.equal(player.holdsCatalogSongs(), false);
   assert.deepEqual(player.recordingForKeep(sent[0].tracks[0].keepRef).refs, { local_id: file.id, artwork_url: file.artwork_url });
@@ -140,6 +142,9 @@ test("the window says whether its queue ran out or was stopped", (t) => {
   start(3);
   view.stop();
   assert.deepEqual([sent.at(-1).id, reason()], [3, undefined]);
+  const file = (title, album) => ({ title, album, artist_credit: "Mara Vale", local: true, entry_id: `row-${title}`, media_url: "moondog-media://local/12345678-1234-4234-8234-123456789abc" });
+  view.receive({ type: "preview", id: 4, tracks: [file("One", "Tidewater"), file("Two", "Glass Highway")] });
+  assert.deepEqual([view.state().entryId, view.state().next.map((track) => track.album)], ["row-One", ["Glass Highway"]], "a list knows its row, and Up next the album");
 });
 
 test("Library enqueues catalog and made tracks after existing songs without playing or resuming the current song", (t) => {

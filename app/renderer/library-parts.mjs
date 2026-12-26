@@ -107,10 +107,9 @@ export function songRow({ t, onPlay, onMenu }) {
     more.setAttribute("aria-label", t()("entryActions"));
   };
   // The song the player holds: its bars show, and move while it sounds.
-  row.setPlaying = (now) => {
-    const mine = Boolean(now && row.entry && sameSong(row.entry, now));
+  row.setPlaying = (mine, sounding) => {
     item.classList.toggle("current", mine);
-    item.classList.toggle("sounding", mine && Boolean(now.playing));
+    item.classList.toggle("sounding", mine && sounding);
   };
   return row;
 }
@@ -118,12 +117,43 @@ export function songRow({ t, onPlay, onMenu }) {
 const SERVICE_REFS = ["spotify_uri", "apple_music_id", "netease_id", "qq_music_id"];
 export const isAway = (entry) => Boolean(entry.refs?.local_id && !entry.on_device && !SERVICE_REFS.some((ref) => entry.refs[ref]));
 const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
-/** Whether the player's song is this entry: the same name, and one of its artists when the player names any. */
-export function sameSong(entry, now) {
-  if (!now?.title || told(now.title) !== told(entry.title)) return false;
-  if (entry.kind === "made") return Boolean(now.generated);
+// How surely an entry is the player's song: 0 when it is not, 1 by its name alone, 2 by its album too, 3 by the recording.
+function matchOf(entry, now) {
+  const [, key, id] = /^(\w+):(.+)$/su.exec(now.keepRef ?? "") ?? [];
+  const own = entry.kind === "made" ? key === "made" && entry.made_id : key && entry.refs?.[key];
+  if (own && String(own) === id) return 3;
+  if (own && (key === "made" || key === "local_id")) return 0;
+  if (!now.title || told(now.title) !== told(entry.title)) return 0;
+  if (entry.kind === "made" || now.generated) return entry.kind === "made" && now.generated ? 1 : 0;
   const artists = (now.artists ?? []).map(told).filter(Boolean);
-  return !artists.length || artists.some((artist) => told(entry.artist_credit).includes(artist));
+  if (artists.length && !artists.some((artist) => told(entry.artist_credit).includes(artist))) return 0;
+  if (now.album && entry.album && told(now.album) === told(entry.album)) return 2;
+  // A service can play its own copy of a recording under another id, but then the album is the same.
+  return own ? 0 : 1;
+}
+
+/**
+ * Finds which entries of a list the player's song is, as a set of their ids: the closest matches only. A song that is in
+ * the list twice is one row when the player says which it plays, and otherwise both. The answer is kept until the list or
+ * the song changes, because a window asks several times a second.
+ */
+export function playingFinder() {
+  let last = { entries: null };
+  return (entries, now) => {
+    const song = now ? JSON.stringify([now.entryId, now.keepRef, now.title, now.artists, now.album]) : null;
+    if (last.entries === entries && last.count === entries.length && last.song === song) return last.ids;
+    let best = 1;
+    let ids = new Set();
+    for (const entry of now ? entries : []) {
+      const match = matchOf(entry, now);
+      if (match < best) continue;
+      if (match > best) { best = match; ids = new Set(); }
+      ids.add(entry.id);
+    }
+    if (ids.has(now?.entryId)) ids = new Set([now.entryId]);
+    last = { entries, count: entries.length, song, ids };
+    return ids;
+  };
 }
 
 // ── What a playlist or a folder can be asked to do ─────────────────────────────────────────

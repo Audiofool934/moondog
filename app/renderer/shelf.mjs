@@ -5,7 +5,7 @@
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
 import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
-import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
+import { coverUrl, drawCover, entryCover, libraryActions, playingFinder, reconcile, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { createLongList } from "./long-list.mjs";
 import { primaryModifier } from "./platform.mjs";
@@ -47,11 +47,13 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   // A record button (disc.mjs): its glints turn while this playlist plays.
   const playDisc = discButton(play, { size: 36, glyph: "play-disc", fill: true });
   let playingNow = null;
-  const turnIfPlaying = () => {
-    const current = playlist();
-    playDisc.setTurning(Boolean(playingNow?.playing && current?.entries.some((entry) => sameSong(entry, playingNow))));
-    for (const row of rows.values()) row.setPlaying(playingNow);
+  const findPlaying = playingFinder();
+  const markPlaying = () => {
+    const ids = findPlaying(playlist()?.entries ?? [], playingNow);
+    for (const [id, row] of rows) row.setPlaying(ids.has(id), Boolean(playingNow?.playing));
+    return ids;
   };
+  const turnIfPlaying = () => playDisc.setTurning(markPlaying().size > 0 && Boolean(playingNow?.playing));
   const shuffle = make("button", "tool");
   shuffle.type = "button";
   shuffle.append(icon("shuffle"));
@@ -219,7 +221,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     reconcile(list, items);
     if (focused && !focused.isConnected) list.focus({ preventScroll: true });
     paint();
-    for (const id of ids) rows.get(id).setPlaying(playingNow);
+    markPlaying();
   }
   // Up and Down go from a row to the next, which a long list may not have drawn.
   function step(id, by) {

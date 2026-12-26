@@ -179,7 +179,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     const empty = !next.length && !cutting && !picks.length;
     if (panel.hidden !== empty) panel.hidden = empty;
     list.classList.toggle("can-jump", canJump(now));
-    const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.image]), cutting && t()("makingNext"), picks.map((song) => song.ref)]);
+    const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.album, track.image]), cutting && t()("makingNext"), picks.map((song) => song.ref)]);
     if (shownQueue !== drawnQueue) {
       drawnQueue = shownQueue;
       // A row chosen from the keyboard keeps the focus, or the row now in its place.
