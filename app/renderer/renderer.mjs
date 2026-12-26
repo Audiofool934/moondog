@@ -11,7 +11,7 @@ import { scratchMark } from "./mark.mjs";
 import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { mountEngraving } from "./engraving.mjs";
-import { mountScenes, SCENES } from "./scenes.mjs";
+import { createFullWindow } from "./full-window.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
@@ -59,7 +59,6 @@ const state = { sessions: [], folders: [], running: [], current: null, turns: []
   // The listener's taste: the core's latest page of it, for the taste view and the page, and the page open in the
   // room in the conversation's place ({} while open, or none).
   tasteData: null, tasteBuild: null, taste: null };
-const sceneButtons = [...document.querySelectorAll("[data-scene-button]")];
 const store = {
   get: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* A private window keeps the default. */ } },
@@ -211,11 +210,8 @@ function applyLanguage(next) {
   renderFlip();
   name($("keep"), t("saveToSaved"));
   // These self-explanatory controls keep accessible names without floating labels over the record.
-  for (const [node, key] of [[recordButton, "foldRecord"], [$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [$("pin"), "keepOnTop"], [$("immersive"), "restore"]]) {
-    node.setAttribute("aria-label", t(key));
-  }
-  $("scenes").setAttribute("aria-label", t("scenes"));
-  for (const button of sceneButtons) name(button, t({ record: "sceneRecord", hills: "sceneHills", stars: "sceneStars" }[button.dataset.sceneButton]));
+  recordButton.setAttribute("aria-label", t("foldRecord"));
+  fullWindow.language();
   name($("settings-button"), t("settings"), shortcuts.settings);
   renderUpdate();
   name($("previous"), t("previous"), shortcuts.previous);
@@ -1178,7 +1174,7 @@ let placed = "";
 function placeRecord() {
   placing = 0;
   placeTitle();
-  if (!talking() || immersed()) return;
+  if (!talking() || fullWindow.on) return;
   const size = recordSize();
   const where = measure();
   let at = foldWanted(size);
@@ -1224,7 +1220,7 @@ function placeRecord() {
     // The words fade out just under the record.
     scroller.style.setProperty("--veil", `${Math.max(BAR, bottom + 10).toFixed(1)}px`);
   }
-  record.turn(nowPlaying()?.playing && at.dock < 1 && !immersed());
+  record.turn(nowPlaying()?.playing && at.dock < 1 && !fullWindow.on);
   // A room that changed (the conversation did, or the record folded) keeps an anchored view at its
   // place; a view in hand stays on the same words, held there by the browser.
   if (leadHeight !== reach) { leadHeight = reach; lead.style.height = `${reach}px`; keep(); }
@@ -1288,7 +1284,7 @@ function setArm() {
   if (state.model?.state === "configured") cue = { at: Date.now(), seen: false, ended: 0 };
   // The arm has nothing more to offer a click until the music plays, so it stops answering the pointer.
   record?.near(null);
-  deep?.near(null);
+  fullWindow.rest();
   renderInspector();
 }
 // Whether a request still waits for what it asked for: the arm for its song, On Air for its stream.
@@ -1372,135 +1368,23 @@ function stopHanding() {
   handing = 0;
 }
 
-// The record alone: the window holds only the record, engraved (engraving.mjs), or a scene in its place, over the cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
-// window. A pin keeps the window above the others and locks it on the record: clicks and Esc leave it
-// there until the pin is clicked again. The pin shows while the pointer is over the window.
-const immersive = $("immersive");
-let deep = null;
-let scenes = null;
-let view = SCENES.includes(store.get("moondog.room.scene")) ? store.get("moondog.room.scene") : "record";
-let pinned = false;
-let pinChange = 0;
-const immersed = () => !immersive.hidden;
-function renderPin() {
-  $("pin").setAttribute("aria-pressed", String(pinned));
-  setIcon($("pin"), pinned ? "pin-filled" : "pin");
-}
-// The mini player is the record alone in a small square that floats above the others, pinned.
-// Going in or out of it, the main process fades the window out, resizes it and fades it back in;
-// the page changes only once the window is out of sight, so neither view is seen squeezed.
-const MINI_FADE = 120;
-let mini = false;
-let miniSwitch = 0;
-function immerse(on, { small = false } = {}) {
-  if (on === immersed() || miniSwitch) return;
-  const resizing = on ? small : mini;
-  mini = on && small;
-  window.moondogApp?.setImmersive?.(on, small);
-  if (resizing) {
-    miniSwitch = setTimeout(() => { miniSwitch = 0; showImmersed(on, true); }, MINI_FADE);
-  } else showImmersed(on, false);
-}
-function showImmersed(on, resized) {
-  // The record grows out of its place above the words and goes back to it, unless the window itself changes size.
-  const passes = !resized && view === "record" && !recordButton.classList.contains("away");
-  const from = passes ? $(on ? "record" : "immersive-record").getBoundingClientRect() : null;
-  immersive.hidden = !on;
-  layout.classList.toggle("immersed", on);
-  pinChange += 1;
-  pinned = mini;
-  renderPin();
-  if (on) {
-    record?.turn(false);
-    if (!deep) {
-      deep = mountEngraving($("immersive-record")) ?? mountRecord($("immersive-record"), { across: 160 });
-      renderProgress(nowPlaying());
-      deep.needle(armDown(nowPlaying()), true);
-    }
-    deep.tint(grooveColours(moodPalette, dark.matches), true);
-    showScene();
-    // One record: it takes over where the other has turned to. Only a record with no place to come from is cut afresh.
-    if (from) { if (record?.turned !== undefined) deep.turned = record.turned; } else deep.open?.();
-    immersive.classList.add("hovered");
-    immersive.focus({ preventScroll: true });
-    travel($("immersive-record"), from);
-  } else {
-    immersive.classList.remove("hovered");
+// The record or a scene alone in the window, and the mini player (full-window.mjs).
+const fullWindow = createFullWindow({ $, t: tr, store, room: {
+  record: () => record,
+  recordAway: () => recordButton.classList.contains("away"),
+  playing: () => Boolean(nowPlaying()?.playing),
+  armDown: () => armDown(nowPlaying()),
+  colours: () => grooveColours(moodPalette, dark.matches),
+  renderProgress: () => renderProgress(nowPlaying()),
+  arm: { under: onArm, near: nearArm, set: () => setArm(), scratch: (target, event) => scratchWith(target, event) },
+  onLeave() {
     // Reconcile the conversation once, at the final width, rather than lay it out behind each live resize.
     renderPanels();
     renderInspector();
     placeSoon();
     input.focus({ preventScroll: true });
-    if (from && deep?.turned !== undefined && record) record.turned = deep.turned;
-    if (from) requestAnimationFrame(() => { if (!immersed()) travel($("record"), from); });
-  }
-  turnImmersed();
-}
-// What the full window shows: the record, or one of the scenes (scenes.mjs) in its place. The choice is kept;
-// the mini player is always the record.
-function turnImmersed() {
-  const playing = immersed() && Boolean(nowPlaying()?.playing);
-  deep?.turn(playing && view === "record");
-  scenes?.turn(playing && view !== "record");
-}
-function chooseScene(to) {
-  if (to === view || mini) return;
-  view = to;
-  store.set("moondog.room.scene", to);
-  showScene();
-  turnImmersed();
-  if (view === "record") deep?.open?.();
-}
-function showScene() {
-  if (!mini && view !== "record" && !scenes) {
-    $("scene").hidden = false;
-    scenes = mountScenes($("scene"));
-    if (!scenes) view = "record";
-    else renderProgress(nowPlaying());
-  }
-  const scene = !mini && view !== "record";
-  $("scene").hidden = !scene;
-  $("immersive-record").hidden = scene;
-  $("scenes").hidden = mini;
-  for (const button of sceneButtons) button.setAttribute("aria-pressed", String(button.dataset.sceneButton === view));
-  if (!scene) return;
-  scenes.tint(grooveColours(moodPalette, dark.matches), true);
-  scenes.show(view);
-  scenes.open();
-}
-for (const button of sceneButtons) button.addEventListener("click", () => chooseScene(button.dataset.sceneButton));
-expand.addEventListener("click", () => immerse(true));
-miniPlayer.addEventListener("click", () => immerse(true, { small: true }));
-// The main process moves the window while the button is held; a press that barely moved is a click.
-// A press on the arm stays with the arm, which plays and pauses here as it does above the words,
-// and the wheel anywhere scratches the record.
-immersive.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || event.target.closest("button") || onArm(deep, event)) return;
-  try { immersive.setPointerCapture(event.pointerId); } catch { /* A synthetic press has no pointer to capture. */ }
-  const started = window.moondogApp?.dragWindow?.("start");
-  immersive.addEventListener("pointerup", async () => {
-    await started;
-    const moved = (await window.moondogApp?.dragWindow?.("end")) ?? 0;
-    if (moved < 4 && !pinned) immerse(false);
-  }, { once: true });
-});
-immersive.addEventListener("click", (event) => { if (event.detail && onArm(deep, event)) setArm(); });
-immersive.addEventListener("pointermove", (event) => nearArm(deep, event));
-immersive.addEventListener("wheel", (event) => scratchWith(deep, event), { passive: false });
-$("pin").addEventListener("click", async () => {
-  const change = ++pinChange;
-  const before = pinned;
-  const want = !pinned;
-  pinned = want;
-  renderPin();
-  try {
-    const actual = (await window.moondogApp?.setPinned?.(want)) ?? want;
-    if (change === pinChange) { pinned = actual; renderPin(); }
-  } catch {
-    if (change === pinChange) { pinned = before; renderPin(); }
-  }
-});
-window.moondogApp?.onHover?.((inside) => immersive.classList.toggle("hovered", inside));
+  },
+} });
 
 // The room before anything is said: the record alone over the composer. Leaving it, the record
 // moves to its place above the words and the composer glides down to its own, instead of jumping.
@@ -2246,7 +2130,7 @@ function toggleOnAir() {
   if (!nowPlaying() && state.model?.state === "configured") {
     cue = onAirCue = { at: Date.now(), seen: false, ended: 0 };
     record?.near(null);
-    deep?.near(null);
+    fullWindow.rest();
   }
   renderInspector();
 }
@@ -2353,8 +2237,7 @@ function paintMood(event) {
   moodColours(moodPalette, dark.matches).forEach((colour, index) => moodNode.style.setProperty(`--mood-${index + 1}`, colour));
   const rings = grooveColours(moodPalette, dark.matches);
   record?.tint(rings, Boolean(event));
-  deep?.tint(rings, Boolean(event));
-  scenes?.tint(rings, Boolean(event));
+  fullWindow.tint(rings, Boolean(event));
   for (let index = 0; index < 3; index += 1) {
     if (rings) layout.style.setProperty(`--groove-${index + 1}`, `rgb(${rings[index].join(" ")})`); else layout.style.removeProperty(`--groove-${index + 1}`);
   }
@@ -2379,7 +2262,7 @@ const songPlace = (now) => Math.min(1, Math.max(0, seeking ? seeking.fraction : 
 function renderProgress(now, { jump = false } = {}) {
   const progress = $("progress");
   set(progress, "hidden", !now?.durationMs);
-  for (const each of [record, deep, scenes]) each?.along?.(now?.durationMs ? songPlace(now) : 0);
+  for (const each of [record, fullWindow]) each?.along?.(now?.durationMs ? songPlace(now) : 0);
   if (!now?.durationMs) return;
   const track = $("track");
   track.classList.toggle("seekable", can(now, "seeking"));
@@ -2644,7 +2527,7 @@ function renderInspector() {
 
   // The record On Air is cutting can't be played, paused or skipped, so it offers no transport.
   set($("transport"), "hidden", !now || Boolean(now.making));
-  turnImmersed();
+  fullWindow.turn();
   if (now && !now.making) {
     drawControls(now, $("toggle"), $("next"));
     set($("previous"), "disabled", !can(now, "skipping_prev"));
@@ -2715,7 +2598,7 @@ function renderInspector() {
   record?.turn(now?.playing && (!talking() || fold.dock < 1));
   const down = armDown(now);
   record?.needle(down);
-  deep?.needle(down);
+  fullWindow.needle(down);
   renderMood(now);
   tick();
   syncMenu();
@@ -2966,7 +2849,7 @@ function slidePanels() {
   requestAnimationFrame(track);
 }
 addEventListener("resize", () => {
-  if (immersed()) return;
+  if (fullWindow.on) return;
   for (const panel of ["inspector", "sidebar"]) if (forced[panel]) makeRoom(panel);
   renderPanels();
   renderInspector();
@@ -3087,15 +2970,7 @@ window.addEventListener("drop", (event) => {
 document.addEventListener("keydown", (event) => {
   // Escape that just closed Settings is spent; it must not also stop the reply behind it.
   if (settings.open || event.defaultPrevented) return;
-  if (immersed()) {
-    if (event.key === "Escape" && !pinned) immerse(false);
-    const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    if (by && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      const all = ["record", ...SCENES];
-      chooseScene(all[(all.indexOf(view) + by + all.length) % all.length]);
-    }
-    return;
-  }
+  if (fullWindow.on) { fullWindow.key(event); return; }
   if (state.face === "library" && !state.shelf && !state.taste && primaryModifier(event) && !event.altKey && !event.shiftKey && !event.isComposing) {
     const key = event.key.toLowerCase();
     if (key === "k" || key === "f") { event.preventDefault(); face.focusSearch(); return; }
@@ -3114,7 +2989,7 @@ document.addEventListener("keydown", (event) => {
 window.moondogApp?.onCommand?.((command) => {
   if (settings.open && !["settings", "stop", "toggle-playback", "next", "previous", "on-air"].includes(command)) return;
   // A command that shows the conversation, a panel or Settings first brings the window back from the record alone.
-  if (immersed() && ["new", "settings", "toggle-sidebar", "toggle-library", "toggle-taste", "toggle-inspector", "toggle-record"].includes(command)) immerse(false);
+  if (fullWindow.on && ["new", "settings", "toggle-sidebar", "toggle-library", "toggle-taste", "toggle-inspector", "toggle-record"].includes(command)) fullWindow.leave();
   if (command === "new") openSession(null);
   if (command === "stop" && state.streaming) send({ type: "cancel" });
   if (command === "settings") settings.show();
@@ -3130,7 +3005,7 @@ window.moondogApp?.onCommand?.((command) => {
 });
 // An invite link, moondog://invite/<code>, brought the listener here.
 window.moondogApp?.onInvite?.((code) => {
-  if (immersed()) immerse(false);
+  if (fullWindow.on) fullWindow.leave();
   settings.useInvite(code);
 });
 document.addEventListener("visibilitychange", () => send({ type: "visible", visible: !document.hidden }));
