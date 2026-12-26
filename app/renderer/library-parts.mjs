@@ -189,9 +189,11 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
 export const LOCAL_MUSIC = "library:local";
 export const localName = (playlist, t) => (playlist?.id === LOCAL_MUSIC && (playlist.unnamed || playlist.name === "Local music")
   ? { ...playlist, unnamed: true, name: t("localMusic") } : playlist);
+// Room for a title inside another heading.
+const shortTitle = (title) => { const letters = [...title]; return letters.length > 48 ? `${letters.slice(0, 47).join("").trimEnd()}…` : title; };
 /** What a collection is called where its name stands alone. */
 export const collectionName = (playlist, t) => (playlist.saved ? t("saved") : playlist.collection === "made" ? t("madeByMoondog")
-  : playlist.collection === "similar" ? t("similarTo", { name: playlist.name }) : playlist.name);
+  : playlist.collection === "similar" ? t("similarTo", { name: shortTitle(playlist.name) }) : playlist.name);
 export async function chooseMusicFolder({ native = globalThis.window?.moondogApp, send, title }) {
   const path = await native?.chooseFolder?.({ title });
   if (path) send({ type: "music-folder-add", path });

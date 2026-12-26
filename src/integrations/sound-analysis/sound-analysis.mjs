@@ -23,7 +23,7 @@ const NOTIFY_MS = 250;
 const LOOK_AGAIN_MS = 30_000;
 // After each song the model rests for a share of the time it worked, so a long library stays in the background.
 const REST_SHARE = 0.25;
-// Two songs of one album at most, so what sounds alike is not the rest of the record.
+// Two songs of one album at first, so what sounds alike is not the rest of the record. A small library's others follow.
 const PER_ALBUM = 2;
 
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
@@ -313,6 +313,7 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
       return { song, score };
     }).sort((a, b) => b.score - a.score);
     const found = [];
+    const held = [];
     const albums = new Map();
     const names = new Set();
     for (const { song, score } of scores) {
@@ -320,12 +321,13 @@ export async function createSoundAnalysis({ localMusic, environment = process.en
       if (skip(song)) continue;
       const album = song.album ? plain(song.album) : null;
       const name = JSON.stringify([plain(song.title), plain(song.artist)]);
-      if (names.has(name) || (album && (albums.get(album) ?? 0) >= PER_ALBUM)) continue;
+      if (names.has(name)) continue;
       names.add(name);
+      if (album && (albums.get(album) ?? 0) >= PER_ALBUM) { held.push({ id: song.track_id, score }); continue; }
       if (album) albums.set(album, (albums.get(album) ?? 0) + 1);
       found.push({ id: song.track_id, score });
     }
-    return found;
+    return [...found, ...held.slice(0, limit - found.length)];
   }
 
   /** The songs that sound most like one of them, best first: [{ id, score }], or null when that song has not been heard. */

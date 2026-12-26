@@ -38,7 +38,7 @@ const file = (name, extra = {}) => { const url = `https://files.example/${name}`
   return { name, url, size: served[url].length, sha256: createHash("sha256").update(served[url]).digest("hex"), ...extra }; };
 const smallRuntime = { version: "1", files: [file("runtime")] };
 // A pretend model of two dimensions: how high a sound is, so songs of near frequencies are alike.
-const smallModel = { ...SOUND_MODELS["clap2-small"], id: "small", dimensions: 2, sampleRate: 8000, excerptSeconds: 1,
+const smallModel = { ...SOUND_MODELS["clap2-xxs"], id: "small", dimensions: 2, sampleRate: 8000, excerptSeconds: 1,
   files: [file("weights", { parts: [{ name: "sounds", from: 2, to: 8 }, { name: "words", from: 10, to: 15 }] })] };
 const vectorAt = (hz) => Float32Array.from([Math.cos(hz / 1000), Math.sin(hz / 1000)]);
 const pitchOf = (samples) => { let turns = 0; for (let n = 1; n < samples.length; n += 1) if (samples[n - 1] < 0 && samples[n] >= 0) turns += 1; return turns; };
@@ -100,12 +100,13 @@ test("once on, songs are found by likeness and by words, and off deletes the mod
   assert.equal(existsSync(soundAnalysisDirectory(environment)), false);
 });
 
-test("an answer leaves out the song itself, its copies, and more than two songs of one album", async (context) => {
+test("an answer leaves out the song itself, and names more than two songs of one album only when others run out", async (context) => {
   const { sound, idOf, titles } = await room(context, { One: { hz: 300, album: "Glass" }, Two: { hz: 310, album: "Glass" }, Three: { hz: 320, album: "Glass" },
     Four: { hz: 330, album: "Glass" }, Far: { hz: 1500 } });
   await sound.turnOn();
   await sound.wait();
-  assert.deepEqual(titles(sound.similar(idOf("One"))), ["Two", "Three", "Far"]);
+  assert.deepEqual(titles(sound.similar(idOf("One"))), ["Two", "Three", "Far", "Four"]);
+  assert.deepEqual(titles(sound.similar(idOf("One"), { limit: 3 })), ["Two", "Three", "Far"]);
   assert.equal(sound.similar(["unknown"]), null);
 });
 
@@ -215,10 +216,10 @@ test("words become GPT-2's byte pairs, the lowest number joined first, between t
 });
 
 test("every pinned file has a size and a checksum, and the parts lie inside their file", () => {
-  for (const each of [...SOUND_RUNTIME.files, ...SOUND_MODELS["clap2-small"].files]) {
+  for (const each of [...SOUND_RUNTIME.files, ...SOUND_MODELS["clap2-xxs"].files]) {
     assert.match(each.sha256, /^[0-9a-f]{64}$/u);
     assert.match(each.url, /^https:\/\/(?:huggingface\.co\/laion\/[^/]+\/resolve\/[0-9a-f]{40}|cdn\.jsdelivr\.net\/npm\/[^/]+@[\d.]+)\//u);
     for (const part of each.parts ?? []) assert.ok(part.from < part.to && part.to <= each.size);
   }
-  assert.equal(soundDownloadBytes(SOUND_MODELS["clap2-small"]), 431_378_337);
+  assert.equal(soundDownloadBytes(SOUND_MODELS["clap2-xxs"]), 124_962_969);
 });

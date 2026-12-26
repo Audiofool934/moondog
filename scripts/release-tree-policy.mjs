@@ -196,9 +196,10 @@ const localMusicFiles = [
 ];
 // Finding the listener's own files by sound: the shared checked download, the model's graphs without weights, and its parts.
 const soundAnalysisFiles = [
+  "docs/SOUND_ANALYSIS.md",
   "scripts/export-sound-model.py",
-  "src/integrations/sound-analysis/clap2-small/audio.onnx",
-  "src/integrations/sound-analysis/clap2-small/text.onnx",
+  "src/integrations/sound-analysis/clap2-xxs/audio.onnx",
+  "src/integrations/sound-analysis/clap2-xxs/text.onnx",
   "src/integrations/sound-analysis/engine-worker.mjs",
   "src/integrations/sound-analysis/engine.mjs",
   "src/integrations/sound-analysis/excerpts.mjs",

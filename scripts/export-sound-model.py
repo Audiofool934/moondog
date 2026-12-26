@@ -1,11 +1,11 @@
-"""Writes the two graphs in src/integrations/sound-analysis/clap2-small from LAION's CLAP2-S.
+"""Writes the two graphs of one of LAION's CLAP2 models, for src/integrations/sound-analysis.
 
 The graphs hold no weights. Each names its weights by their place in LAION's own file, which Moondog downloads
 from LAION and cuts in two: the sound part and the words part (models.mjs has the byte ranges). A graph has to be
 written again only for another model or another revision of this one.
 
   pip install "open_clip_torch==4.3.0" onnx onnxscript onnxruntime
-  python scripts/export-sound-model.py <output folder>
+  python scripts/export-sound-model.py laion/clap2-xxs-audioxl-s1B <revision> <output folder>
 """
 import hashlib
 import json
@@ -22,8 +22,7 @@ import torch
 from huggingface_hub import hf_hub_download
 from onnx import TensorProto, helper, numpy_helper
 
-REPOSITORY = "laion/clap2-small-audioxl-s1B"
-REVISION = "c36ea6e8f98edc0e2ae847c6cf534f72655337d0"
+REPOSITORY, REVISION = sys.argv[1:3]
 RATE, SECONDS = 32000, 10
 digest = lambda data: hashlib.sha256(data).digest()
 
@@ -98,7 +97,7 @@ def without_weights(graph_file, weights_name, tensors, start):
 
 
 def main():
-    out = Path(sys.argv[1])
+    out = Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
     source = hf_hub_download(REPOSITORY, "open_clip_model.safetensors", revision=REVISION)
     raw = Path(source).read_bytes()

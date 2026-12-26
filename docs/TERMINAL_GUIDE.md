@@ -295,7 +295,7 @@ macOS asks before Moondog reads Downloads, Documents, the Desktop or another dri
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
 `/library sound on` lets Moondog find these songs by how they sound.
-It downloads a model once, about 431 MB: LAION's CLAP2-S (Apache 2.0) and the ONNX Runtime that runs it.
+It downloads a model once, about 125 MB: LAION's CLAP2-XXS (Apache 2.0) and the ONNX Runtime that runs it.
 Then it listens to three ten-second parts of each song in the background, on this computer. The audio is not uploaded, and new songs are heard as they arrive.
 Ask for your own songs by mood or sound ("something slow with piano from my files"), or for ones like a song you name. In the desktop app, a song's menu also has **Find similar songs**.
 The model hears timbre, instruments and mood. It doesn't know tempo, key, lyrics or who is playing, so treat its picks as suggestions.

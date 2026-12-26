@@ -8,7 +8,7 @@
 // version, so changing either makes songs be listened to again and never mixes two models' vectors.
 
 const RUNTIME = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
-const CLAP2 = "https://huggingface.co/laion/clap2-small-audioxl-s1B/resolve/c36ea6e8f98edc0e2ae847c6cf534f72655337d0/";
+const CLAP2 = "https://huggingface.co/laion/clap2-xxs-audioxl-s1B/resolve/2557ac6ae340055f69cf6c2213899a123817d776/";
 
 /** ONNX Runtime's WebAssembly build (MIT, Microsoft): one build for every computer, with nothing to compile or sign. */
 export const SOUND_RUNTIME = Object.freeze({
@@ -21,28 +21,29 @@ export const SOUND_RUNTIME = Object.freeze({
 });
 
 export const SOUND_MODELS = Object.freeze({
-  "clap2-small": Object.freeze({
-    id: "clap2-small",
+  "clap2-xxs": Object.freeze({
+    id: "clap2-xxs",
     // Goes up when the same weights would give a song another vector, such as with other excerpts.
     version: "1",
-    name: "CLAP2-S",
+    name: "CLAP2-XXS",
     maker: "LAION",
-    license: Object.freeze({ name: "Apache 2.0", url: "https://huggingface.co/laion/clap2-small-audioxl-s1B" }),
-    dimensions: 512,
+    license: Object.freeze({ name: "Apache 2.0", url: "https://huggingface.co/laion/clap2-xxs-audioxl-s1B" }),
+    dimensions: 224,
     sampleRate: 32_000,
     excerptSeconds: 10,
-    // Where in a song its excerpts are centered.
+    // Where in a song its excerpts are centered. In a test on 544 songs, three found clearly more than one or two, and
+    // this smallest CLAP2 found about as much as CLAP2-S, which is four times the size (docs/SOUND_ANALYSIS.md).
     excerpts: Object.freeze([0.2, 0.5, 0.8]),
-    graphs: new URL("./clap2-small/", import.meta.url),
+    graphs: new URL("./clap2-xxs/", import.meta.url),
     files: Object.freeze([
       Object.freeze({ name: "r50k_base.tiktoken", url: `${CLAP2}open_clip_tiktoken/r50k_base.tiktoken`, size: 835_554, sha256: "306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930" }),
       // Cut into its two parts once checked, so the part for words is not in memory while songs are listened to.
-      Object.freeze({ name: "open_clip_model.safetensors", url: `${CLAP2}open_clip_model.safetensors`, size: 415_615_468, sha256: "5cf19eefa2d65686851b5f0ae81d22b5918ff6eb9479fa35f762669cca1eab5c",
-        parts: Object.freeze([Object.freeze({ name: "audio.weights", from: 27_624, to: 167_137_768 }), Object.freeze({ name: "text.weights", from: 167_137_772, to: 415_615_468 })]) }),
+      Object.freeze({ name: "open_clip_model.safetensors", url: `${CLAP2}open_clip_model.safetensors`, size: 109_200_100, sha256: "6d431770e34c278dbfdebc227da16729a406a2e667a75c9899f926794017176a",
+        parts: Object.freeze([Object.freeze({ name: "audio.weights", from: 27_936, to: 33_057_568 }), Object.freeze({ name: "text.weights", from: 33_057_572, to: 109_200_100 })]) }),
     ]),
   }),
 });
-export const DEFAULT_SOUND_MODEL = "clap2-small";
+export const DEFAULT_SOUND_MODEL = "clap2-xxs";
 
 /** Everything a model downloads, in bytes. */
 export const soundDownloadBytes = (model, runtime = SOUND_RUNTIME) => [...runtime.files, ...model.files].reduce((sum, file) => sum + file.size, 0);

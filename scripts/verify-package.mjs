@@ -75,8 +75,8 @@ const maximumPackedBytes = 2_600_000;
 // The host reads the current song before it changes playback in answer to a comment about that song.
 // Album selections and recommendations share the library's edition and recording matches.
 // The rooms a local server hosts, and the terminal's side of them, add about 33 KB (2026-12-26).
-// Finding songs by sound adds about 300 KB, 240 KB of it the model's graphs without weights (2026-12-26).
-const maximumUnpackedBytes = 6_290_000;
+// Finding songs by sound adds about 390 KB, 330 KB of it the model's graphs without weights (2026-12-26).
+const maximumUnpackedBytes = 6_370_000;
 // Endpoints, the model menu's list and the terminal's endpoint command add three
 // entries and about 20 KB. Local music generation and its taste compiler add two
 // entries and about 30 KB. The Stability AI Community License copy and the NOTICE

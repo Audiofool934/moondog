@@ -13,7 +13,7 @@ import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createLocalMusic } from "../../src/integrations/local-music/local-music.mjs";
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { collectionName, confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
 import { dropHint, droppedPaths } from "../../app/renderer/drops.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
@@ -1127,4 +1127,11 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   const raw = new DatabaseSync(databasePath);
   try { raw.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(draft, session); } finally { raw.close(); }
   assert.deepEqual(other.conversationPending(session), { draft, queued: ["A terminal request"] });
+});
+
+test("a long title is cut where it names what sounds like it", () => {
+  const t = windowStrings("en");
+  const name = (title) => collectionName({ name: title, collection: "similar" }, t);
+  assert.equal(name("Low"), "Sounds like Low");
+  assert.equal(name("a".repeat(80)), `Sounds like ${"a".repeat(47)}…`);
 });
