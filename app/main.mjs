@@ -304,10 +304,17 @@ async function openCore(pageReady) {
     const { version } = JSON.parse(readFileSync(path.join(here, "..", "package.json"), "utf8"));
     core = openServerCore({ version, environment: coreEnvironment(shellPath),
       connectPage: ({ again }) => connectPage(again ? reloadPage() : pageReady) });
-    watchCore(core, (error) => error?.message);
+    watchCore(core, (error) => error?.message, (error) => {
+      if (error?.code !== "memory_in_use") return false;
+      // A Moondog that keeps its own memory open is here, such as an older terminal. This one joins it as before the server.
+      if (window) forkCore(shellPath, connectPage(pageReady.then(reloadPage)));
+      return true;
+    });
     return;
   }
-  const port = connectPage(pageReady);
+  forkCore(shellPath, connectPage(pageReady));
+}
+function forkCore(shellPath, port) {
   let errors = "";
   const debugPort = Number(process.env.MOONDOG_APP_DEBUG_PORT);
   // Development can run the window on a simulated Spotify (core-sim.mjs, not packaged).
@@ -327,7 +334,7 @@ async function openCore(pageReady) {
   watchCore(core, () => errors.trim());
   core.postMessage({ type: "port" }, [port]);
 }
-function watchCore(running, reason) {
+function watchCore(running, reason, replaced = () => false) {
   running.on("message", (message) => {
     if (message?.type === "library-export-files-result" && !quitting && window) {
       void dialog.showMessageBox(window, playlistExportResult(message, windowStrings(locale)));
@@ -335,7 +342,7 @@ function watchCore(running, reason) {
   });
   running.once("exit", (code, error) => {
     core = null;
-    if (quitting) return;
+    if (quitting || replaced(error)) return;
     if (code) dialog.showErrorBox("Moondog stopped", reason(error) || `The core process exited with code ${code}.`);
     app.quit();
   });

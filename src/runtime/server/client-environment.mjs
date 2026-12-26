@@ -5,7 +5,7 @@ import { coded, RUN_VARIABLES } from "./protocol.mjs";
 // What a terminal says about itself. The terminal library reads these from the process, wherever it draws.
 const TERMINAL = /^(?:TERM|COLORTERM|COLORFGBG|TERM_PROGRAM(?:_VERSION)?|TERMINAL_EMULATOR|LC_TERMINAL(?:_VERSION)?|TMUX|STY|ZELLIJ|KITTY_WINDOW_ID|GHOSTTY_RESOURCES_DIR|WEZTERM_PANE|WARP_\w+|ITERM_SESSION_ID|WT_SESSION|SSH_CONNECTION|SSH_CLIENT|SSH_TTY|ALACRITTY_\w+|VTE_VERSION|KONSOLE_VERSION|ORCA_\w+|TERMUX_VERSION|NO_COLOR|FORCE_COLOR|PI_\w+)$/u;
 // Where things are kept is the server's.
-const OWN = /^(?:LANG|LC_ALL|LC_MESSAGES|MOONDOG_(?!STATE_HOME$|CONFIG_HOME$|SERVER$)\w+)$/u;
+const OWN = /^(?:LANG|LC_ALL|LC_MESSAGES|MOONDOG_(?!STATE_HOME$|CONFIG_HOME$|SERVER$|CODE_CACHE$)\w+)$/u;
 const only = (environment, wanted) => Object.fromEntries(Object.entries(environment).filter(([name, value]) => value !== undefined && wanted(name)));
 const taken = (name) => TERMINAL.test(name) || OWN.test(name) || RUN_VARIABLES.includes(name);
 

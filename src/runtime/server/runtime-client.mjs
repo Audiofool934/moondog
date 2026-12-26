@@ -8,6 +8,7 @@ import { startServer } from "./start-server.mjs";
 
 // How long the clients of a replaced server leave starting the next one to the client that replaced it.
 const HANDOVER_MS = 5_000;
+const REFUSED_MS = 5_000;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // Nothing answers at the socket: no server, or one that has just ended.
 const ABSENT = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "connection_lost", "server_stopping", "server_replaced"]);
@@ -117,7 +118,12 @@ export function createRuntimeClient({ environment = process.env, client = "termi
         try {
           const { exited } = await start({ paths, environment });
           // One that lost the race to another client's server ends at once. Look for that server, then try again.
-          void exited.then((code) => { mine.ended = true; refused = code === MEMORY_IN_USE_EXIT; });
+          void exited.then((code) => { mine.ended = true; 
+            if (code !== MEMORY_IN_USE_EXIT || refused) return;
+            // The winner of that race answers soon. An older Moondog, which has no server, never does.
+            refused = true;
+            deadline = Math.min(deadline, Date.now() + REFUSED_MS);
+          });
         } catch (error) { failure = error; mine.ended = true; }
       } else if (starting.ended) starting = null;
       await wait(50 + Math.random() * 100);
@@ -130,7 +136,8 @@ export function createRuntimeClient({ environment = process.env, client = "termi
     async openRoom(params, { onMessage, onLost = () => {}, startAfter = 0 }) {
       for (;;) {
         let open = false;
-        const link = await connect({ onRoom: onMessage, onLost: () => { links.delete(link); if (open) onLost(); } }, startAfter);
+        // An attempt that never got as far as this one's room can also lose its connection.
+        const link = await connect({ onRoom: onMessage, onLost: () => { if (open) onLost(); } }, startAfter);
         try {
           await link.request("room.open", params);
           open = true;

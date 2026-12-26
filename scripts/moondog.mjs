@@ -540,10 +540,15 @@ async function main() {
       end = await runTerminalClient({ client, environment: clientEnvironment(),
         checkUpdates: (options) => updater.startupCheck(options),
         runUpdate: (args, options) => runUpdateCommand({ args, updater, deferInstall: true, ...options }) });
+    } catch (error) {
+      // A Moondog that keeps its own memory open is here, such as an older app. This one joins it as before the server.
+      if (error.code !== "memory_in_use") throw error;
     } finally { client.close(); }
-    process.exitCode = end.exitCode;
-    if (end.request?.update) await installUpdate(["--channel", end.request.update.channel]);
-    return;
+    if (end) {
+      process.exitCode = end.exitCode;
+      if (end.request?.update) await installUpdate(["--channel", end.request.update.channel]);
+      return;
+    }
   }
   const services = await createListenerServices({ room: !options.command, host, syncRecentPlays: syncRecentSpotifyListening });
   let exitRequest;

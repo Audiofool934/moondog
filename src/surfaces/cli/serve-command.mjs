@@ -53,8 +53,8 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   }
   // A model or key belongs to the client that sent it, never to whoever started the server.
   for (const name of RUN_VARIABLES) delete environment[name];
-  const shellPath = process.platform === "darwin" ? await readLoginShellPath() : null;
-  if (shellPath) environment.PATH = shellPath;
+  // Asking the shell takes a while. Until it answers, whoever started the server has a PATH that will do.
+  if (process.platform === "darwin") void readLoginShellPath().then((found) => { if (found) environment.PATH = found; });
 
   let services;
   try { services = await createListenerServices({ server: true, memoryStore, syncRecentPlays: syncRecentSpotifyListening }); }

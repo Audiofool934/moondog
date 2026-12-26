@@ -3747,6 +3747,8 @@ export async function runMoondogTui({
       tui.requestRender();
     }).catch(() => {});
     void updateHomeLyrics();
+    // The client may have gone while the room was opening.
+    if (leave?.signal.aborted && !cleanedUp) shutdown();
     await stoppedPromise;
   } finally {
     cleanup();

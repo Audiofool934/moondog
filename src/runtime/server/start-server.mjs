@@ -17,8 +17,9 @@ const ARGUMENTS = ["--disable-warning=ExperimentalWarning"];
 
 /** What a server inherits: the caller's environment without its model, its keys, or its terminal. */
 export function serverEnvironment({ state, config }, environment = process.env) {
-  const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => !RUN_VARIABLES.includes(name) && !["TERM", "COLUMNS", "LINES", "NODE_OPTIONS"].includes(name)));
-  return { ...kept, MOONDOG_STATE_HOME: state, MOONDOG_CONFIG_HOME: config };
+  const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => !RUN_VARIABLES.includes(name) && !["TERM", "COLUMNS", "LINES", "NODE_OPTIONS", "MOONDOG_CODE_CACHE"].includes(name)));
+  // Node keeps the compiled form of the server's files here, so only its first start compiles them.
+  return { ...kept, NODE_COMPILE_CACHE: path.join(state, "server-cache"), MOONDOG_STATE_HOME: state, MOONDOG_CONFIG_HOME: config };
 }
 
 /** The Mac app whose server this client can talk to. outdated: one is installed, but speaks another protocol. */
@@ -43,7 +44,7 @@ const xml = (value) => String(value).replace(/[&<>]/gu, (character) => ({ "&": "
 export function launchdJob({ label, program, launcher, paths, environment }) {
   // This is written to a file, so only settings Moondog knows go in, and no keys.
   const settings = Object.fromEntries(Object.entries(serverEnvironment(paths, environment))
-    .filter(([name]) => name === "PATH" || name === "MOONDOG_STATE_HOME" || name === "MOONDOG_CONFIG_HOME" || (/^MOONDOG_/u.test(name) && !/KEY|TOKEN|SECRET/u.test(name))));
+    .filter(([name]) => name === "PATH" || name === "NODE_COMPILE_CACHE" || name === "MOONDOG_STATE_HOME" || name === "MOONDOG_CONFIG_HOME" || (/^MOONDOG_/u.test(name) && !/KEY|TOKEN|SECRET/u.test(name))));
   const pair = (name, value) => `    <key>${xml(name)}</key>\n    <string>${xml(value)}</string>\n`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
