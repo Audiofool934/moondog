@@ -14,15 +14,23 @@ const COVER_NAMES = ["cover", "folder", "front", "album", "albumart"];
 const CP1252 = new Map([..."€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ"].map((letter, index) => [letter, 0x80 + index]));
 const strictText = (label) => new TextDecoder(label, { fatal: true });
 
+const HAN = /\p{Script=Han}/u;
+const EAST_ASIAN = /[\u3000-\u30ff\uff00-\uff60\uffe0-\uffef]|\p{Script=Han}/u;
+const decoded = (label, bytes) => { try { return strictText(label).decode(bytes); } catch { return null; } };
+// One that comes out in the middle of a Latin word was that word's own accents.
+const eastAsian = (label, bytes) => { const text = decoded(label, bytes); return text === null || /[a-z]\p{Script=Han}|\p{Script=Han}[a-z]/u.test(text) ? null : text; };
+const foreignTo = (text) => [...text].filter((letter) => letter.codePointAt(0) > 0x7f);
+const isAll = (letters, kind) => letters.every((letter) => kind.test(letter));
+
 /**
- * Older Chinese taggers wrote GBK bytes into a field that says it is Latin-1, which reads as "ÖÜ½ÜÂ×". Two or more
- * accented letters side by side that are also valid GB18030 made only of common Chinese are put back; "Björk",
- * "Sigur Rós" and "Motörhead" have no such run.
+ * Older taggers in East Asia wrote their own encoding into a field that says it is Latin-1, so a name reads as
+ * "ÖÜ½ÜÂ×". Two or more accented letters side by side that are also valid GBK, Shift-JIS or Big5, made only of the
+ * characters each is mostly used for, are put back; "Björk", "Sigur Rós" and "Motörhead" have no such run.
  */
 export function repairedText(value) {
   if (typeof value !== "string") return value;
   const text = value.replace(/\u0000+$/gu, "").trim();
-  if (!/[\u0080-\u00ff]{2}/u.test(text)) return text;
+  if (!/[^\u0000-\u007f]{2}/u.test(text) && !/[\u0080-\u00a0]|[‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ][^\s]/u.test(text)) return text;
   const bytes = [];
   for (const letter of text) {
     const byte = CP1252.get(letter) ?? letter.codePointAt(0);
@@ -31,17 +39,35 @@ export function repairedText(value) {
   }
   const buffer = Uint8Array.from(bytes);
   // UTF-8 stored in a Latin-1 field is certain when it decodes at all.
-  try { return strictText("utf-8").decode(buffer); } catch { /* Not UTF-8. */ }
-  try {
-    const decoded = strictText("gb18030").decode(buffer);
-    const foreign = [...decoded].filter((letter) => letter.codePointAt(0) > 0x7f);
-    // GB2312's own characters are the ones in use; a chance match from accented letters lands among the rare ones.
-    const common = foreign.filter((letter) => /[\u3000-\u303f\uff00-\uffef]/u.test(letter) || /\p{Script=Han}/u.test(letter));
-    const pairs = bytes.filter((byte) => byte >= 0xa1).length;
-    // One such pair inside a Latin name is more likely that name's own accents.
-    const enough = foreign.length > 1 || (foreign.length === 1 && !/[a-z]/iu.test(decoded));
-    return enough && common.length === foreign.length && pairs === foreign.length * 2 ? decoded : text;
-  } catch { return text; }
+  const utf8 = decoded("utf-8", buffer);
+  if (utf8 !== null) return utf8;
+  const chinese = eastAsian("gb18030", buffer);
+  const han = chinese === null ? [] : foreignTo(chinese);
+  // GB2312's own characters, two high bytes each, are the ones in use; a chance match from accented letters lands
+  // among the rare ones. One of them inside a Latin name is more likely that name's own accents.
+  const high = bytes.filter((byte) => byte >= 0xa1).length;
+  if (isAll(han, EAST_ASIAN) && high === han.length * 2 && (han.length > 1 || (han.length === 1 && !/[a-z]/iu.test(chinese)))) return chinese;
+  // Shift-JIS gives the commonest Chinese bytes to half-width kana, which no song is named in, so those tell them apart.
+  const japanese = eastAsian("shift_jis", buffer);
+  const kanji = japanese === null ? [] : foreignTo(japanese);
+  if (kanji.length > 1 && isAll(kanji, EAST_ASIAN) && (/[\u3040-\u30ff]/u.test(japanese) || isAll(kanji, HAN))) return japanese;
+  // Traditional characters are in GBK's extension; at least half of a name is usually in GB2312 all the same.
+  const common = han.filter((letter) => HAN.test(letter)).length;
+  if (common > 1 && isAll(han, EAST_ASIAN) && strictPairs(bytes) * 2 >= han.length) return chinese;
+  const traditional = eastAsian("big5", buffer);
+  const signs = traditional === null ? [] : foreignTo(traditional);
+  return signs.length > 1 && isAll(signs, HAN) && leads(bytes).every((byte) => byte >= 0xa4 && byte <= 0xc6) ? traditional : text;
+}
+// The first bytes of a text's two-byte characters, and how many of those characters are GB2312's.
+function leads(bytes) {
+  const found = [];
+  for (let at = 0; at < bytes.length; at += 1) if (bytes[at] > 0x80) { found.push(bytes[at]); at += 1; }
+  return found;
+}
+function strictPairs(bytes) {
+  let pairs = 0;
+  for (let at = 0; at < bytes.length; at += 1) if (bytes[at] > 0x80) { if (bytes[at] >= 0xb0 && bytes[at] <= 0xf7 && bytes[at + 1] >= 0xa1) pairs += 1; at += 1; }
+  return pairs;
 }
 
 const clean = (value) => {
@@ -80,6 +106,14 @@ export function namesFromFolders(file, root) {
     .replace(new RegExp(String.raw`^(?:[[(]${year}[\])]|${year}\s*[-–—.])\s*`, "u"), "").replace(new RegExp(String.raw`\s*(?:[[(]${year}[\])]|[-–—]\s*${year})$`, "u"), "").trim();
   const parted = new RegExp(String.raw`^(.+?)\s+[-–—]\s+(?:[[(]?${year}[\])]?\s+[-–—]\s+)?(.+)$`, "u").exec(name);
   return { album: (parted ? parted[2] : name) || null, artist: parted ? parted[1] : null, disc: disc ? whole(Number(disc[1])) : null };
+}
+
+/** All that is known of a file nothing was read from. */
+export function namesFromPlace(file, root) {
+  const named = namesFromFile(file);
+  // A numbered song sits in an album's folder; one without a number may be in a folder of anything.
+  const around = named.track ? namesFromFolders(file, root) : {};
+  return { ...named, artist: named.artist ?? around.artist ?? null, album: around.album ?? null, disc: around.disc ?? null };
 }
 
 let parser = null;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -155,6 +155,40 @@ test("a folder reached through a link is the folder it leads to, and its songs a
   await local.scan();
   assert.deepEqual([songs(), idOf("Midnight Lines"), local.folders().length], [["Midnight Lines"], id, 1]);
   assert.equal(local.has(id), true, "the link is not needed again");
+});
+
+test("songs join the library while a folder is still being read", async (context) => {
+  const { album, library, songs, add } = await room(context, { firstSongsMs: 0.01 });
+  for (let at = 0; at < 130; at += 1) await writeFile(path.join(album, `${at}.wav`), song(`Take ${at}`, { hz: 200 + at }));
+  const counts = [];
+  library.subscribe(() => counts.push(songs().length));
+  await add();
+  assert.ok(counts[0] >= 100 && counts[0] < 130, `some songs came early: ${counts}`);
+  assert.equal(counts.at(-1), 130);
+});
+
+test("a scan leaves songs that are only in iCloud where they are, and reads them once they are here", { skip: process.platform === "win32" }, async (context) => {
+  const home = await realpath(tmpdir());
+  const { album, library, local, songs, idOf, add } = await room(context, { platform: "darwin", home });
+  const file = path.join(album, "02 - Mara Vale - Midnight Lines.wav");
+  // A file with a size and nothing on the disk, as iCloud leaves one.
+  const sound = song("Midnight Lines (2019)", { seconds: 6 });
+  await truncate(await writeFile(file, "").then(() => file), sound.length);
+  await add();
+  assert.deepEqual(songs(), ["Midnight Lines"]);
+  const id = idOf("Midnight Lines");
+  assert.equal(library.playlist(LOCAL_LIBRARY_ID).entries[0].artist_credit, "Mara Vale");
+  assert.equal(local.has(id), true, "it can be played, which downloads it");
+  const { mtime } = await stat(file);
+  await writeFile(file, sound);
+  await utimes(file, mtime, mtime);
+  await local.scan();
+  assert.deepEqual([songs(), idOf("Midnight Lines (2019)")], [["Midnight Lines (2019)"], id]);
+  // Taken off the Mac again, it keeps what was read.
+  await writeFile(file, "");
+  await truncate(file, sound.length);
+  await local.scan();
+  assert.deepEqual([songs(), idOf("Midnight Lines (2019)")], [["Midnight Lines (2019)"], id]);
 });
 
 test("a file that a tagger rewrote and moved at once is still the same song, under its new names in every playlist", async (context) => {
@@ -421,10 +455,16 @@ test("names come back from GBK read as Latin-1, and from file names", () => {
   assert.equal(repairedText("ÖÜ½ÜÂ×"), "周杰伦");
   assert.equal(repairedText("Beyond - º£À«Ìì¿Õ"), "Beyond - 海阔天空");
   assert.equal(repairedText("CafÃ© del Mar"), "Café del Mar");
-  for (const name of ["Björk", "Sigur Rós", "Motörhead", "Nuñéz", "Mötley Crüe", "Hüsker Dü", "周杰伦"]) assert.equal(repairedText(name), name);
+  for (const name of ["Björk", "Sigur Rós", "Motörhead", "Nuñéz", "Mötley Crüe", "Hüsker Dü", "“Heroes”", "C’était “ça”…", "’Til", "Þú ert jörðin", "Queensrÿche", "周杰伦"]) assert.equal(repairedText(name), name);
   assert.deepEqual(namesFromFile("/x/03 - Mara Vale - Midnight Lines.flac"), { title: "Midnight Lines", artist: "Mara Vale", track: 3 });
   assert.deepEqual(namesFromFile("/x/99 Luftballons.mp3"), { title: "Luftballons", artist: null, track: 99 });
   assert.deepEqual(namesFromFile("/x/1979.mp3"), { title: "1979", artist: null, track: null });
+});
+
+test("names come back from Shift-JIS, Big5 and GBK's traditional characters", () => {
+  const read = (bytes) => [Buffer.from(bytes, "hex").toString("latin1"), new TextDecoder("windows-1252").decode(Buffer.from(bytes, "hex"))].map(repairedText);
+  for (const [bytes, name] of [["96e982c98bec82af82e9", "夜に駆ける"], ["92c596bc97d18ce7", "椎名林檎"], ["4c656d6f6e2095c492c38cba8e74", "Lemon 米津玄師"],
+    ["d566bac3b5c4d0d2b8a3c4d8", "說好的幸福呢"], ["aefcc1efa4d1aac5", "海闊天空"], ["a950aa4eaddb", "周杰倫"]]) assert.deepEqual(read(bytes), [name, name]);
 });
 
 test("a playlist file becomes a playlist of the listener's own songs and named ones, and goes out again with their audio", async (context) => {

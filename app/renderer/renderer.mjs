@@ -543,7 +543,7 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
   playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
   playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked",
-  playlist_file_unreadable: "noticePlaylistFileUnreadable", playlist_file_empty: "noticePlaylistFileEmpty", local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
+  playlist_file_unreadable: "noticePlaylistFileUnreadable", playlist_file_empty: "noticePlaylistFileEmpty", local_music_song_away: "songAway", local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -2400,17 +2400,17 @@ function renderInspector() {
     set($("previous"), "disabled", !can(now, "skipping_prev"));
   }
   // Where the music plays opens the choice of device and service: Spotify's device, Apple Music
-  // playing in the window, or NetEase playing through ncm-cli on this Mac.
+  // playing in the window, NetEase playing through ncm-cli on this Mac, or the listener's own file.
   const neteaseNow = now?.service === "netease";
   const spotifyNow = now && !now.local && !neteaseNow;
   const appleNow = now?.local && !now.generated && !now.file && state.playbackService === "apple_music";
   set($("where"), "hidden", !(spotifyNow ? now.device || now.link : now?.local || neteaseNow));
-  set($("device-row"), "hidden", spotifyNow ? !now.device : !(appleNow || neteaseNow));
+  set($("device-row"), "hidden", spotifyNow ? !now.device : !(appleNow || neteaseNow || now?.file));
   if (spotifyNow) {
     set($("device-name"), "textContent", now.device ?? "");
     setIcon($("device-row"), DEVICE_ICONS[String(now.deviceType ?? "").toLowerCase()] ?? "speaker");
-  } else if (appleNow || neteaseNow) {
-    set($("device-name"), "textContent", appleNow ? "Apple Music" : t("netease"));
+  } else if (appleNow || neteaseNow || now?.file) {
+    set($("device-name"), "textContent", now.file ? t("localMusic") : appleNow ? "Apple Music" : t("netease"));
     setIcon($("device-row"), "laptop");
   }
   set($("repeat"), "hidden", !spotifyNow || now.repeat !== "track");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -216,7 +216,11 @@ test("the window adds a folder of music, hears it read, and deleting the collect
   const messages = [];
   let listener;
   const quit = new AbortController();
-  const room = runWindowRoom({ application: { ...application(store), localMusic }, runtime, modelSettings: { async models() { return { models: [] }; } },
+  const room = runWindowRoom({ application: { ...application(store), localMusic, async libraryPlaylist(id) {
+    const playlist = store.playlist(id);
+    for (const entry of playlist?.entries ?? []) entry.on_device = localMusic.has(entry.refs.local_id);
+    return playlist;
+  } }, runtime, modelSettings: { async models() { return { models: [] }; } },
     openConversation: async () => { throw new Error("unused"); } }, {
     port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
   });
@@ -233,6 +237,17 @@ test("the window adds a folder of music, hears it read, and deleting the collect
   listener({ data: { type: "music-folder-add", path: music } });
   await until(() => latest("music-folders").folders[0]?.songs === 1 && !latest("music-folders").scanning && latest("library").playlists.some((each) => each.id === "library:local"));
   assert.equal(latest("music-folder-added").name, "Music");
+
+  // The drive goes and comes back while its songs are on screen.
+  const here = () => latest("library-playlist")?.playlist?.entries[0]?.on_device;
+  listener({ data: { type: "library-open", id: "library:local" } });
+  await until(() => here() === true);
+  await rename(music, `${music} unplugged`);
+  await localMusic.scan();
+  await until(() => here() === false);
+  await rename(`${music} unplugged`, music);
+  await localMusic.scan();
+  await until(() => here() === true);
 
   listener({ data: { type: "library-playlist-delete", id: "library:local" } });
   await until(() => !latest("music-folders").folders.length && !latest("library").playlists.some((each) => each.id === "library:local"));

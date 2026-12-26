@@ -1426,6 +1426,10 @@ export class MoondogApplication {
       waiting = entries.length - here.length;
       entries = here;
     }
+    // A file on a drive that is not connected is not a song that waits for a music service.
+    if (!serviceReady && entryId && !waiting && entries[0].refs?.local_id && !entries[0].refs.spotify_uri && !entries[0].refs.netease_id && !onDevice(entries[0])) {
+      throw Object.assign(new Error("That song's file isn't here right now."), { code: "local_music_song_away" });
+    }
     const chosen = entryId && !shuffle ? entries[0] : null;
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
     if (selectedMade && !entries[0].audio_kept) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
