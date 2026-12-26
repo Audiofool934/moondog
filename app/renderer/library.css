@@ -87,6 +87,8 @@
 .one-album .shelf-album .icon { width: 14px; height: 14px; flex: none; }
 @media (prefers-reduced-motion: reduce) { .shelf-row.sounding .shelf-bars i { animation: none; } }
 .shelf-row .sleeve { width: 36px; height: 36px; border-radius: var(--r-sleeve); overflow: hidden; background: var(--hover); box-shadow: var(--edge); }
+.small-record { display: block; width: 100%; height: 100%; fill: none; stroke: rgb(var(--ink-rgb) / 0.34); stroke-width: 0.8; }
+.small-record .label { fill: rgb(var(--ink-rgb) / 0.34); stroke: none; }
 .shelf-row .sleeve img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .shelf-words { display: grid; min-width: 0; }
 .shelf-words strong, .shelf-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

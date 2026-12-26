@@ -150,7 +150,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
   function cuttingItem() {
     const item = make("li", "making");
     const sleeve = thumb(null);
-    sleeve.append(icon("record"));
+    sleeve.replaceChildren(icon("record"));
     item.append(sleeve);
     const words = make("div");
     words.append(make("strong", "", t()("makingNext")));
