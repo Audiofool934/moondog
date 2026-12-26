@@ -183,7 +183,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND (t.title = ? COLLATE NOCASE OR t.isrc = ?)`),
     some: database.prepare(`SELECT t.title, t.artist FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
       WHERE t.missing = 0 AND t.problem IS NULL AND f.available = 1 AND t.title IS NOT NULL AND t.artist IS NOT NULL
-      ORDER BY (t.lead_artist = ?1 COLLATE NOCASE OR t.artist = ?1 COLLATE NOCASE) DESC, random() LIMIT ?2`),
+      ORDER BY (t.lead_artist = ? COLLATE NOCASE OR t.artist = ? COLLATE NOCASE) DESC, random() LIMIT ?`),
     meta: database.prepare("SELECT value FROM local_meta WHERE name = ?"),
     setMeta: database.prepare("INSERT INTO local_meta(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value"),
   };
@@ -528,9 +528,9 @@ export async function createLocalMusic({ libraryStore, environment = process.env
 
   /** Some of the listener's own songs, { title, artist }, mixed anew each time after those by one artist. */
   function some({ artist = null, limit = 60 } = {}) {
-    const few = artist ? sql.some.all(artist, limit) : [];
+    const few = artist ? sql.some.all(artist, artist, limit) : [];
     const theirs = few.filter((row) => row.artist.toLowerCase().includes(artist.toLowerCase())).slice(0, 12);
-    const rest = sql.some.all("", limit).filter((row) => !theirs.some((each) => each.title === row.title && each.artist === row.artist));
+    const rest = sql.some.all("", "", limit).filter((row) => !theirs.some((each) => each.title === row.title && each.artist === row.artist));
     return [...theirs, ...rest].slice(0, limit).map((row) => ({ title: row.title, artist: row.artist }));
   }
 
