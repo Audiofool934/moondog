@@ -758,8 +758,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     send({ type: "library-draft-unavailable", key: commandId, session: sessionOf(slot), gone: true, pending: composerOf(slot) });
     return true;
   }
-  const takeDraft = (slot, { context }) => { if (context?.origin) slot.application.conversationPending({ draft: "" },
-    { expectedDraft: context.origin.draft, expectedLibraryRef: context.origin.libraryLocation.ref }); };
+  // The message is already accepted here, so a draft that can't be cleared must not make it look refused.
+  const takeDraft = (slot, { context }) => {
+    if (!context?.origin) return;
+    try { slot.application.conversationPending({ draft: "" }, { expectedDraft: context.origin.draft, expectedLibraryRef: context.origin.libraryLocation.ref }); }
+    catch { /* The words stay as a draft too. */ }
+  };
   function beforeStart(slot, input, { waited }) {
     if (originGone(slot, input, { waited })) return false;
     if (!waited) takeDraft(slot, input);

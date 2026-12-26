@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { access, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { constants, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,8 +49,18 @@ function channelName(value) {
 async function atomicJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${randomUUID()}.tmp`;
-  try { await writeFile(temporary, JSON.stringify(value) + "\n", { mode: 0o600 }); await rename(temporary, file); }
+  try {
+    // On disk before anyone relies on it, also after a power cut: that no recovery record exists means nothing was replaced.
+    await writeFile(temporary, JSON.stringify(value) + "\n", { mode: 0o600, flush: true });
+    await rename(temporary, file);
+    await syncDirectory(path.dirname(file));
+  }
   finally { await rm(temporary, { force: true }); }
+}
+async function syncDirectory(directory) {
+  // Windows can't open a directory to sync it.
+  const handle = await open(directory, "r").catch(() => null);
+  try { await handle?.sync(); } catch { /* Some file systems refuse. */ } finally { await handle?.close(); }
 }
 async function command(binary, args, options = {}) {
   return (await exec(binary, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 2 * 1024 * 1024, ...options })).stdout.trim();

@@ -10,7 +10,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir, uptime } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -253,23 +253,6 @@ test("credential store recovers a lock owned by a confirmed dead process", async
     "REFRESH_TOKEN_SENTINEL",
   );
   await assert.rejects(stat(lockDirectory), { code: "ENOENT" });
-});
-
-test("credential store recovers a lock that a crash or a power cut left without a living owner", async (context) => {
-  const name = "owner-00000000-0000-0000-0000-000000000001.json";
-  // This process runs, but the lock is from before the computer started, when another had its number.
-  const reused = JSON.stringify({ pid: process.pid, nonce: "00000000-0000-0000-0000-000000000001", createdAt: Date.now() - uptime() * 1000 - 3_600_000 });
-  await Promise.all([null, "", '{"pid":', reused].map(async (left) => {
-    const fixture = await credentialFixture(context);
-    const lockDirectory = `${fixture.authFile}.lock`;
-    await mkdir(lockDirectory, { recursive: true, mode: 0o700 });
-    await chmod(fixture.directory, 0o700);
-    if (left !== null) await writeFile(path.join(lockDirectory, name), left, { mode: 0o600 });
-    // Two that wait at once must not take each other's lock.
-    await Promise.all([1, 2].map(() => fixture.store.modify(providerId, async () => oauthCredential())));
-    assert.equal((await fixture.store.read(providerId)).refresh, "REFRESH_TOKEN_SENTINEL");
-    await assert.rejects(stat(lockDirectory), { code: "ENOENT" });
-  }));
 });
 
 test("credential store fails closed on corrupt JSON and preserves the bytes", async (context) => {

@@ -1067,7 +1067,7 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
     const close = async () => { quit.abort(); await done; memoryStore.close(); };
     t.after(close);
     await settle();
-    return { ask: data => read({ data }), last: type => messages.findLast(message => message.type === type), close };
+    return { ask: data => read({ data }), last: type => messages.findLast(message => message.type === type), app, close };
   };
   const draft = "@After Hours\nWhat connects these tracks?";
   const location = { ref: b.id, label: "After Hours" };
@@ -1083,6 +1083,16 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   await second.ask({ type: "open", id: session });
   assert.deepEqual(second.last("session").pending, { draft, libraryLocation: location });
   const send = () => second.ask({ type: "prompt", session, text: draft, libraryRef: b.id, libraryDraft: true });
+  const pending = second.app.conversationPending;
+  second.app.conversationPending = function (patch, ...rest) {
+    if (patch?.draft === "") throw new Error("There is no space left.");
+    return pending.call(this, patch, ...rest);
+  };
+  await send();
+  assert.equal(calls.length, 1, "an accepted message is asked, though its draft can't be cleared");
+  assert.equal(second.last("notice"), undefined, "and its words don't come back to be sent twice");
+  delete second.app.conversationPending;
+  calls.length = 0;
   await send();
   assert.match(calls[0], /Quartz Parade/u);
   assert.doesNotMatch(calls[0], /Lantern Arithmetic/u);

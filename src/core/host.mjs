@@ -15,7 +15,6 @@ export const readLoginShellPath = () => new Promise((resolve) => {
     (_error, stdout) => resolve(String(stdout ?? "").match(/__MOONDOG_PATH__(.+)/u)?.[1] ?? null));
 });
 
-/** Opens a link in the default browser, and resolves once the opener has started. */
 // The clock can be corrected after the computer starts.
 const START_MARGIN_MS = 5 * 60_000;
 const ZONE_LINK = "/etc/localtime";
@@ -47,6 +46,7 @@ export const within = (moment, ms, now = Date.now()) => moment <= now && now - m
 /** Whether a time is from before this computer started. What ran then is gone, though another program can have its process number now. */
 export const beforeComputerStarted = (time) => time < Date.now() - os.uptime() * 1000 - START_MARGIN_MS;
 
+/** Opens a link in the default browser, and resolves once the opener has started. */
 export function openInDefaultBrowser(url, platform = process.platform) {
   const [command, args] =
     platform === "darwin"
