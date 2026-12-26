@@ -21,7 +21,7 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
  * commands: whether this client also queues slash commands. autoStart: false when the client starts waiting messages itself.
  */
 export function createListenerRuntime({ application, agent, openConversation, rebuildAgent, selectionOf = () => null, gate = () => null,
-  beforeStart = () => true, replies = null, commands = false, autoStart = true, maxSessions = 4, now = Date.now }) {
+  beforeStart = () => true, replies = null, commands = false, autoStart = true, maxSessions = 4, now = () => performance.now() }) {
   const newSlot = (opened) => ({ application: opened.application, runtime: opened.runtime, close: opened.close ?? null,
     selection: null, stale: null, rebuilding: null, turn: null, live: null, waiting: false, usedAt: now() });
   const slots = [newSlot({ application, runtime: agent })];

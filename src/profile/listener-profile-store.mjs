@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rollBack } from "../core/sqlite.mjs";
 import { profileDigest } from "./listener-profile-build.mjs";
 
 const isAbort = (error) => error?.name === "AbortError" || error?.code === "ABORT_ERR";
@@ -101,7 +102,7 @@ export class ListenerProfileStore {
         .run(build.build_id, this.subjectId, input.input_digest, modelKey, build.lease_token, JSON.stringify(build));
       this.database.exec("COMMIT");
       return { ...build, resumed: Boolean(resumable) };
-    } catch (error) { this.database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.database); throw error; }
   }
 
   #assertLease(build) {
@@ -122,7 +123,7 @@ export class ListenerProfileStore {
       this.database.prepare("UPDATE listener_profile_builds SET record_json = ? WHERE build_id = ?")
         .run(JSON.stringify(record), build.build_id);
       this.database.exec("COMMIT");
-    } catch (error) { this.database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.database); throw error; }
   }
 
   // The reason stays with the build, so the taste page and /taste can say why a reading stopped updating.
@@ -178,6 +179,6 @@ export class ListenerProfileStore {
       this.database.prepare("UPDATE listener_profile_builds SET state = 'complete' WHERE build_id = ?").run(build.build_id);
       this.database.exec("COMMIT");
       return revision;
-    } catch (error) { this.database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.database); throw error; }
   }
 }

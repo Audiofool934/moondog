@@ -213,6 +213,8 @@ The framing, `hello`, `server.status`, and `server.stop` stay the same in every 
 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
+- **A server that is ending:** a client that arrives meanwhile says what it waits for. After a minute it has the replies stopped and saved, because one whose model never answers would keep Moondog closed.
+- **A server that does not answer** within 15 seconds has stopped working. The client ends that process, after checking that it is a Moondog server, and starts another.
 
 A room that drains takes no new messages.
 The desktop puts such a message back in the composer, with its pictures and its place in the Library, and they are still there in the next server.
@@ -290,6 +292,7 @@ The plan also had the terminal pass its Music app reads to a server that npm sta
 It fits the rest of this spec with these rules:
 
 - **Version.** The terminal client checks that the app speaks its protocol before starting it. Otherwise a newer terminal would drain an older server and then start the same older one again. If the app is too old, the terminal says to update it and uses the npm row until then.
+- **Without a desktop login**, such as over SSH, `launchd` can't take the job. The terminal then starts the server with Node.
 - **Lifetime.** The `launchd` job runs once and is not kept alive, so the 60-second exit and `serve --stop` still work. It does not start at login.
 - **Environment.** A `launchd` job does not get the terminal's variables. The client passes the state and config directories explicitly, and the rest follows the table above.
 - **Ownership.** Nothing changes. The lock decides between a server from the app and one from npm.
@@ -386,6 +389,8 @@ The desktop's are reached over the client's connection, by the same [player brid
 - **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop, and so does `data reset`. One with a client or a reply is left alone, and the update is refused as before.
 - **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. A reply this cuts off is saved with a note that it did not finish. Open terminals wait up to 45 seconds for the new one.
 - **Files replaced any other way**, such as an app dragged over the old one. The server sees that its own launcher is another file. When a client comes or goes and no reply, command, music, taste build, or music setup would be cut off, it hands its clients to the next server.
+- **The socket is cleaned away**, as macOS does with old files in `/tmp`. The server looks every 4 seconds and makes another. Its clients stay connected.
+- **The state directory is deleted or put back from a copy** while the server runs. The server hands its clients to a new one on the files that are there now.
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
 - **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops. Pictures not sent yet stay in its composer.
 

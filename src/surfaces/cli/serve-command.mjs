@@ -9,7 +9,7 @@ import { openLocalMemoryStore, resolveMoondogMemoryPath } from "../../memory/loc
 import { createListenerServices } from "../../runtime/listener-services.mjs";
 import { MEMORY_IN_USE_EXIT, RUN_VARIABLES, SERVER_OWNS_EXIT, serverPaths } from "../../runtime/server/protocol.mjs";
 import { createRoomHost } from "../../runtime/server/room-host.mjs";
-import { askServer } from "../../runtime/server/runtime-client.mjs";
+import { askServer, stopServer } from "../../runtime/server/runtime-client.mjs";
 import { containErrors, createRuntimeServer } from "../../runtime/server/runtime-server.mjs";
 import { closeInheritedFiles, LAUNCHER } from "../../runtime/server/start-server.mjs";
 import { syncRecentSpotifyListening } from "./room-services.mjs";
@@ -25,7 +25,7 @@ const loadWindow = async () => {
   return { runRoom: runWindowRoom, createPlayer: createWindowPreviewPlayer };
 };
 
-const launcherId = () => statSync(LAUNCHER, { throwIfNoEntry: false })?.ino ?? null;
+const fileId = (file) => statSync(file, { throwIfNoEntry: false })?.ino ?? null;
 const ownerRuns = async ({ owner }) => {
   try { return process.kill(Number(await readFile(owner, "utf8")), 0); }
   catch (error) { return error.code === "EPERM"; }
@@ -46,22 +46,29 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   if (process.platform === "win32") throw new Error("The Moondog server runs on macOS and Linux.");
   const paths = serverPaths(environment);
   if (action) {
-    const answer = await askServer(paths, action === "--stop" ? "server.stop" : "server.status", action === "--stop" ? { now: now === "--now" } : {});
+    // This one waits for the end, and ends a server that no longer answers.
+    if (now) return void output.write(await stopServer(paths, { now: true }) === "none" ? "No Moondog server is running here.\n" : "The Moondog server has stopped, and every open Moondog closed with it.\n");
+    let answer;
+    try { answer = await askServer(paths, action === "--stop" ? "server.stop" : "server.status"); }
+    catch (error) { throw error.code === "server_silent" ? new Error(`${error.message} moondog serve --stop --now ends it.`) : error; }
     if (!answer) output.write("No Moondog server is running here.\n");
-    else if (action === "--stop") output.write(now ? "The Moondog server is stopping, and every open Moondog closes with it.\n" : "The Moondog server stops when its replies end, and every open Moondog closes with it.\n");
+    else if (action === "--stop") output.write("The Moondog server stops when its replies end, and every open Moondog closes with it.\n");
     else output.write(`${JSON.stringify(answer, null, 2)}\n`);
     return;
   }
 
   closeInheritedFiles(environment);
-  const launcher = launcherId();
+  const launcher = fileId(LAUNCHER);
   let memoryStore;
   try { memoryStore = await ownMemory(environment); }
   catch (error) {
     throw error.code === "memory_in_use" ? Object.assign(error, { exitCode: await ownerRuns(paths) ? SERVER_OWNS_EXIT : MEMORY_IN_USE_EXIT }) : error;
   }
   // Written before anything slow, so that a server which finds the memory in use can tell that a server has it.
-  await writeFile(paths.owner, String(process.pid), { mode: 0o600 });
+  const own = () => writeFile(paths.owner, String(process.pid), { mode: 0o600 });
+  await own();
+  const memoryFile = resolveMoondogMemoryPath(environment);
+  const memory = fileId(memoryFile);
   // A model or key belongs to the client that sent it, never to whoever started the server.
   for (const name of RUN_VARIABLES) delete environment[name];
   // Asking the shell takes a while. Until it answers, whoever started the server has a PATH that will do.
@@ -74,22 +81,21 @@ export async function runServeCommand({ args, version, output = process.stdout, 
     const { lyrics } = await services.startRoom();
     const windows = existsSync(WINDOW);
     const rooms = createRoomHost({ services, lyrics, window: windows ? loadWindow : null });
+    // A reply that does not stop is found as interrupted by the next server.
+    const limit = () => setTimeout(() => process.exit(1), INTERRUPT_LIMIT_MS).unref();
     const server = createRuntimeServer({ openRoom: rooms.openRoom, runCommand: rooms.runCommand, busy: services.busy, running: () => rooms.replies.sessions().length,
-      paths, version, idleMs, windows, outdated: () => launcherId() !== launcher, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
+      paths, version, idleMs, windows, outdated: () => fileId(LAUNCHER) !== launcher, displaced: () => fileId(memoryFile) !== memory, onListen: own, onInterrupt: limit, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
     containErrors();
     output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket}\n`);
-    const interrupt = () => {
-      // A reply that does not stop is found as interrupted by the next server.
-      setTimeout(() => process.exit(1), INTERRUPT_LIMIT_MS).unref();
-      void server.stop({ mode: "interrupt" });
-    };
+    const interrupt = () => void server.stop({ mode: "interrupt" });
     process.on("SIGTERM", interrupt);
     process.on("SIGINT", interrupt);
     process.on("SIGHUP", interrupt);
     await server.closed;
   } finally {
     await services.close();
-    await rm(paths.owner, { force: true });
+    // In files put back from a copy, a newer server may have written its own.
+    if (await readFile(paths.owner, "utf8").catch(() => null) === String(process.pid)) await rm(paths.owner, { force: true });
   }
 }

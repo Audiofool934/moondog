@@ -213,7 +213,7 @@ const soundAnalysisFiles = [
   "src/integrations/verified-download.mjs",
   "tests/importers/sound-analysis.test.mjs",
 ];
-export const maximumReleaseEntries = 635 + localMusicFiles.length + soundAnalysisFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 637 + localMusicFiles.length + soundAnalysisFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
@@ -239,7 +239,7 @@ export const requiredReleasePaths = new Set([
   "assets/brand/moondog-logo.svg",
   "assets/brand/moondog-logo-small.svg",
   "assets/brand/moondog-lunar-record/EXPORT_MANIFEST.md",
-  "assets/brand/moondog-lunar-record/moondog-key-visual-1x1.png",
+  "assets/brand/moondog-lunar-record/moondog-key-visual-1x1.webp",
   "contracts/v1/definitions.schema.json",
   "contracts/v2/profile-evidence.schema.json",
   "docs/PRIVATE_TASTEPRINT.md",

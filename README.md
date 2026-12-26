@@ -10,8 +10,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/demo/moondog-desktop-dark.png">
-    <img src="assets/demo/moondog-desktop-light.png" width="1000" alt="Moondog's desktop window: a request for a late train home, the host's answer with three songs, and the player with the cover of Last Tram Home and two songs up next">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/demo/moondog-desktop-dark.webp">
+    <img src="assets/demo/moondog-desktop-light.webp" width="1000" alt="Moondog's desktop window: a request for a late train home, the host's answer with three songs, and the player with the cover of Last Tram Home and two songs up next">
   </picture>
 </p>
 

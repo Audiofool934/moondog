@@ -4,6 +4,7 @@ import path from "node:path";
 import { createApplicationUpdater } from "../../core/application-update.mjs";
 import { runUpdateCommand } from "./update-command.mjs";
 import { MoondogApplication } from "../../core/moondog-application.mjs";
+import { storageProblem } from "../../core/sqlite.mjs";
 import { openLocalMemoryStore } from "../../memory/local-memory-store.mjs";
 import { formatLocalResult, formatDemoResult, helpText, sanitizeTerminalText } from "./format-output.mjs";
 import { runAuthCommand } from "./auth-command.mjs";
@@ -556,7 +557,7 @@ async function main() {
 
 main()
   .catch((error) => {
-    process.stderr.write(`moondog: ${sanitizeTerminalText(error.message)}\n`);
+    process.stderr.write(`moondog: ${sanitizeTerminalText(storageProblem(error) ?? error.message)}\n`);
     process.exitCode = error.exitCode ?? 1;
   })
   .finally(() => {

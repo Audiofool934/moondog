@@ -19,6 +19,7 @@ import {
   listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, sameCompletedRecording, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
 } from "./moondog-suggestions.mjs";
 import { ListenerProfileStore, listenerProfileSchema } from "./listener-profile-store.mjs";
+import { rollBack } from "../core/sqlite.mjs";
 import { isPlainObject, lexicalCompare } from "../core/values.mjs";
 
 const LISTENING_HISTORY_SCHEMA_VERSION = 7;
@@ -1090,7 +1091,7 @@ function repairOnce(database, key, work) {
     if (database.prepare("INSERT OR IGNORE INTO listening_history_repairs (repair_key) VALUES (?)").run(key).changes) work(new Date().toISOString());
     database.exec("COMMIT");
   } catch (error) {
-    database.exec("ROLLBACK");
+    rollBack(database);
     throw error;
   }
 }
@@ -1484,7 +1485,7 @@ class ListeningHistoryStore {
         profile_effects: "updated",
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1577,7 +1578,7 @@ class ListeningHistoryStore {
         profile_effects: "updated",
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1697,7 +1698,7 @@ class ListeningHistoryStore {
       this.#database.exec("COMMIT");
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2189,7 +2190,7 @@ class ListeningHistoryStore {
       this.#database.exec("COMMIT");
       return { total, items };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2543,7 +2544,7 @@ class ListeningHistoryStore {
       }
       this.#database.exec("COMMIT");
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
     this.#ledgerChanges += recorded;

@@ -7345,21 +7345,6 @@ const LIBRARY_SONG = Type.Object({
 }, { additionalProperties: false });
 
 
-// What decides the playback tools and the session section. When it changes, the agent rebuilds both.
-function playbackSurfaceKey(application) {
-  return JSON.stringify([
-    application.playbackService ?? null,
-    application.spotifyReady?.() ?? false,
-    application.spotifyPlaybackReady?.() ?? false,
-    application.musicPreviewReady?.() ?? false,
-    application.neteaseReady?.() ?? false,
-    application.listeningReadable?.() ?? false,
-    application.localGenerationReady?.() ?? false,
-    application.scoreGenerationReady?.() ?? false,
-    application.soundSearchReady?.() ?? false,
-  ]);
-}
-
 // Notes from the host about where this session runs, such as the public website demo.
 function hostNotes(notes) {
   const lines = (Array.isArray(notes) ? notes : [])
@@ -8636,15 +8621,18 @@ export class PiAgentRuntime {
     return structuredClone(this.runtimeStatus);
   }
 
-  // The tools and the session section follow the chosen music service and what can play. The
-  // window's picker, moondog_playback_service and the other surface can change them at any time,
-  // so the agent compares before each model request and each tool call.
-  #buildSurface() {
-    const descriptors = this.application.agentCapabilityDescriptors();
+  // The tools and the session section follow the chosen music service and what is ready. The window's
+  // picker, a tool, an import and the other surface can change them at any time, so the agent
+  // compares before each model request and each tool call.
+  #surfaceKey(descriptors) {
+    return JSON.stringify([this.application.playbackService ?? null, descriptors.map(({ capability_id: id, description }) => [id, description])]);
+  }
+
+  #buildSurface(descriptors = this.application.agentCapabilityDescriptors()) {
     const tools = createAgentTools(this.application, this.runtimeStatus, descriptors, this.toolCallbacks);
     for (const tool of tools) this.offeredTools.add(tool.name);
     return {
-      key: playbackSurfaceKey(this.application),
+      key: this.#surfaceKey(descriptors),
       tools,
       capabilities: new Map(descriptors
         .filter((descriptor) => agentCapabilityAllowed(descriptor) && tools.some((tool) => tool.name === descriptor.tool_name))
@@ -8654,8 +8642,9 @@ export class PiAgentRuntime {
   }
 
   #refreshSurface() {
-    if (playbackSurfaceKey(this.application) === this.surfaceKey) return;
-    const surface = this.#buildSurface();
+    const descriptors = this.application.agentCapabilityDescriptors();
+    if (this.#surfaceKey(descriptors) === this.surfaceKey) return;
+    const surface = this.#buildSurface(descriptors);
     this.surfaceKey = surface.key;
     this.sessionRules = surface.session;
     this.capabilityByToolName = surface.capabilities;
