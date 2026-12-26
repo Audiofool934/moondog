@@ -106,6 +106,7 @@
   --t-reply: 16px;
   --t-song: 16px;
   --t-title: 16px;
+  --t-question: 22px;
 
   /* Corners: the sleeve is nearly square and the record is round. */
   --r-1: 4px;

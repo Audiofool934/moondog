@@ -32,6 +32,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 ## The window
 
 - The first launch asks once, over the empty room, where you listen and which model Moondog uses.
+  In a window 980 points wide or more, with the sidebar closed, it reads as an open sleeve: the record on the left, clear and turning, and the question on the same sheet beside it. The composer and the bar step aside meanwhile, and the last answer sends the record home over the composer. In a narrower window the question is a sheet over the pale room.
   Each step shows the same rows as Settings, under a question and without Settings' other places.
   First come Spotify, Apple Music, and NetEase Music once it is ready, each by its mark; then the model's accounts, with sign-in in the browser or with an API key.
   Choosing a service saves it and moves on; the model step ends once a model can answer, and the core then ends the first run by itself.

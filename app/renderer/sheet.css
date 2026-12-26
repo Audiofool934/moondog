@@ -62,6 +62,25 @@
 .sheet .steps i { width: 5px; height: 5px; border-radius: 50%; background: var(--text-4); transition: background-color var(--enter) var(--soft), transform var(--enter) var(--soft); }
 .sheet .steps i.on { background: var(--text-2); transform: scale(1.4); }
 
+/* Where there is room, the first run is an open sleeve: the record on the left, clear and turning, and the question
+   printed on the same sheet beside it. The answer sends the record home, over the composer. */
+.room.empty .record-frame { transition: translate 700ms var(--out); }
+.window .bar, .room.empty .composer { transition: opacity var(--enter) var(--soft); }
+@media (min-width: 980px) {
+  body:has(> .sheet:not([data-state="closing"]) .asking) .window.no-sidebar {
+    & .bar, & .composer { opacity: 0; }
+    /* Half of the room between the two, and down by half of what the composer takes, to the middle of the window. */
+    & .record-frame { translate: calc(3.5% - 272px) 52px; }
+  }
+  body:has(.window.no-sidebar) .sheet:has(.asking) {
+    &::before { background: none; }
+    & .sheet-card { translate: 244px 0; background: none; box-shadow: none; }
+    & .sheet-card::after { display: none; }
+    & .ask-title { margin-bottom: 20px; font-size: var(--t-question); text-wrap: balance; }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .room.empty .record-frame { transition: none; } }
+
 /* ── Parts ───────────────────────────────────────────────────────────────────────────────── */
 .sheet .group + .group, .sheet .sheet-section > * + .group { margin-top: 28px; }
 .sheet .group-title { margin: 0 0 8px; font-size: var(--t-small); font-weight: 600; line-height: 1.4; color: var(--text-3); }
@@ -109,6 +128,8 @@
 .sheet .choice .check { width: 16px; height: 16px; color: var(--text); stroke-width: 1.7; }
 .sheet .choice .kind { color: var(--text-2); }
 .sheet .choice > .button, .sheet .choice > .inline { flex: none; margin-inline-end: 6px; }
+/* A row that holds a field gives its name the room it needs, and the field the rest. */
+.sheet .choice.static:has(> .inline) { & > .inline { flex: 0 1 auto; min-width: 0; & > input { min-width: 0; } } & .choice-label { white-space: nowrap; } & > .choice-main { flex: 1 0 auto; } }
 .sheet .choice > .check { flex: none; margin: 0 10px 0 4px; }
 /* A provider unfolds its models; they sit under its name, not under its chevron. */
 .sheet .choice .disclose { width: 12px; height: 12px; margin-inline-end: -4px; color: var(--text-4); transition: transform var(--enter) var(--out); }
