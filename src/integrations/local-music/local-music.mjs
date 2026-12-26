@@ -4,7 +4,7 @@
 // and when the listener asks.
 import { createHash, randomUUID } from "node:crypto";
 import { watch as watchDirectory } from "node:fs";
-import { mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { sourceLibraryId } from "../../core/library-store.mjs";
@@ -16,11 +16,11 @@ import { canCut, playableFile } from "./playable-file.mjs";
 import { matchOwnSongs, readPlaylistFile } from "./playlist-file.mjs";
 import { rollBack } from "../../core/sqlite.mjs";
 import { DISC_FOLDER, isAudioFile, loadParser, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
+import { soundOfFile } from "./sound-of-file.mjs";
 
 /** The library's collection of these songs. */
 export const LOCAL_LIBRARY_ID = sourceLibraryId("local");
 const UNKNOWN_ARTIST = "Unknown artist";
-const FINGERPRINT_BYTES = 64 * 1024;
 const READERS = 4;
 const BATCH = 100;
 const CHANGE_SETTLES_MS = 3000;
@@ -32,16 +32,6 @@ const REFUSED = -1;
 const localError = (code, message) => Object.assign(new Error(message), { code });
 const isRefusal = (error) => error?.code === "EPERM" || error?.code === "EACCES";
 const pause = () => new Promise((resolve) => setImmediate(resolve));
-
-// Which file this is, wherever it sits: its size, and what is in its middle, past any tags.
-async function fingerprintOf(file, size) {
-  const handle = await open(file, "r");
-  try {
-    const length = Math.min(FINGERPRINT_BYTES, size);
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, Math.floor((size - length) / 2));
-    return createHash("sha256").update(`${size}:`).update(buffer.subarray(0, bytesRead)).digest("hex");
-  } finally { await handle.close(); }
-}
 
 const imageType = (data) => (data[0] === 0xff && data[1] === 0xd8 ? "jpg" : data[0] === 0x89 && data[1] === 0x50 ? "png"
   : data.length > 12 && Buffer.from(data.buffer, data.byteOffset, 12).toString("latin1").startsWith("RIFF") ? "webp" : null);
@@ -315,7 +305,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
         if (kept.length) {
           for (const row of kept) if (row.missing || row.folder_id !== folder.id) batch.push(() => sql.adopt.run(folder.id, row.track_id));
         } else {
-          const fingerprint = await fingerprintOf(file, info.size).catch(() => null);
+          const fingerprint = await soundOfFile(file, info.size).catch(() => null);
           if (!fingerprint) continue;
           let tags = null;
           let problem = null;

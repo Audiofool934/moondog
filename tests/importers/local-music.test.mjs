@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -52,7 +52,8 @@ function flac(tags, seed) {
 }
 
 async function room(context, options = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), "moondog-local-music-"));
+  // A Mac's temporary folder is reached through a link, and a folder is kept under its real path.
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "moondog-local-music-")));
   const music = path.join(root, "Music");
   await mkdir(path.join(music, "Glass Highway"), { recursive: true });
   const environment = { MOONDOG_STATE_HOME: path.join(root, "state"), PATH: "" };
@@ -140,6 +141,50 @@ test("a song keeps its id when it is renamed, moved, retagged or away for a whil
   await local.scan();
   assert.equal(idOf("Midnight Lines (Live)"), id);
   await rm(away, { force: true });
+});
+
+test("a folder reached through a link is the folder it leads to, and its songs are there once", { skip: process.platform === "win32" }, async (context) => {
+  const { music, album, local, songs, idOf, add } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  const link = `${music}-link`;
+  await symlink(music, link);
+  assert.equal((await add(link)).folder.path, music);
+  const id = idOf("Midnight Lines");
+  assert.equal((await add(music)).already, true);
+  await rm(link);
+  await local.scan();
+  assert.deepEqual([songs(), idOf("Midnight Lines"), local.folders().length], [["Midnight Lines"], id, 1]);
+  assert.equal(local.has(id), true, "the link is not needed again");
+});
+
+test("a file that a tagger rewrote and moved at once is still the same song, under its new names in every playlist", async (context) => {
+  const { music, album, library, local, songs, idOf, add } = await room(context);
+  const tagged = (title, more = []) => [`TITLE=${title}`, "ARTIST=Mara Vale", "ALBUM=Harbour", ...more];
+  const long = "z".repeat(9000);
+  const id3 = (text) => {
+    const words = Buffer.from(`\u0003${text}`);
+    const size = (length) => Buffer.from([length >> 21, (length >> 14) & 127, (length >> 7) & 127, length & 127]);
+    const frame = Buffer.concat([Buffer.from("TIT2"), size(words.length), Buffer.alloc(2), words]);
+    return Buffer.concat([Buffer.from("ID3\u0004\0\0"), size(frame.length), frame]);
+  };
+  // Silence, in frames a parser accepts.
+  const frames = Buffer.concat(Array.from({ length: 60 }, () => Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(413)])));
+  await writeFile(path.join(album, "a.flac"), flac(tagged("Untitled"), 1));
+  await writeFile(path.join(album, "b.wav"), song("Demo"));
+  await writeFile(path.join(album, "c.mp3"), Buffer.concat([id3("Take 3"), frames]));
+  await add();
+  const ids = [idOf("Untitled"), idOf("Demo"), idOf("Take 3")];
+  const { id: playlist } = library.savePlaylist({ name: "Late" });
+  library.addEntries(playlist, library.playlist(LOCAL_LIBRARY_ID).entries.map(({ kind, title, artist_credit, album: name, refs }) => ({ kind, title, artist_credit, album: name, refs })));
+  await mkdir(path.join(music, "Sorted"));
+  await writeFile(path.join(music, "Sorted", "01.flac"), flac(tagged("Low Tide", [`COMMENT=${long}`]), 1));
+  await writeFile(path.join(music, "Sorted", "02.wav"), song("Last Tram", { tags: { ICMT: long } }));
+  await writeFile(path.join(music, "Sorted", "03.mp3"), Buffer.concat([id3("Pier"), frames, Buffer.from("TAG"), Buffer.alloc(125)]));
+  await rm(album, { recursive: true });
+  await local.scan();
+  assert.deepEqual(songs().sort(), ["Last Tram", "Low Tide", "Pier"]);
+  assert.deepEqual([idOf("Low Tide"), idOf("Last Tram"), idOf("Pier")], ids);
+  assert.deepEqual(library.playlist(playlist).entries.map((entry) => entry.title).sort(), ["Last Tram", "Low Tide", "Pier"]);
 });
 
 test("reading the folders again with nothing changed leaves the library alone, and any change reaches it", async (context) => {

@@ -24,6 +24,8 @@ export const MAX_DEPTH = 4;
 export const MAX_ENTRIES = 2000;
 // A whole library read from a service is one collection of its own, far larger than a playlist someone made.
 const MAX_SOURCE_LIBRARY = 50_000;
+// The listener's own files are all theirs to keep, so their limit is only a guard.
+const MAX_LOCAL_LIBRARY = 250_000;
 export const sourceLibraryId = (provider) => `library:${provider}`;
 const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file", "local"]);
 // "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
@@ -911,7 +913,7 @@ class LibraryStore {
     const keyOf = (entry) => JSON.stringify([entry.refs?.[SOURCE_REF[provider]] ?? "", nameKey(entry.title), nameKey(entry.artist_credit), nameKey(entry.album ?? "")]);
     const incoming = new Map();
     let unreadable = 0;
-    for (const song of songs.slice(0, MAX_SOURCE_LIBRARY)) {
+    for (const song of songs.slice(0, provider === "local" ? MAX_LOCAL_LIBRARY : MAX_SOURCE_LIBRARY)) {
       try {
         const entry = normalizeLibraryEntry({ ...song, kind: "song" });
         const key = keyOf(entry);
@@ -969,10 +971,29 @@ class LibraryStore {
       }
       this.#renumberEntries([...order, ...own]);
       this.#touch(playlistId);
+      if (provider === "local") this.#renameFiles(playlistId, incoming.values());
       const leadArtist = artistNamer([...incoming.values()]);
       const albums = new Set([...incoming.values()].filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
       return { playlist_id: playlistId, songs: incoming.size, albums: albums.size, added, removed, kept: keptIds.size, unreadable, complete: complete === true };
     });
+  }
+
+  // The listener's own files are named by their tags, so a file that was tagged anew has its new names in every
+  // playlist it is in. A song that a service named keeps the service's.
+  #renameFiles(playlistId, songs) {
+    const copies = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id != ? AND kind = 'song' AND refs_json LIKE '%\"local_id\"%'").all(playlistId);
+    if (!copies.length) return;
+    const files = new Map();
+    for (const song of songs) files.set(song.refs.local_id, song);
+    const rename = this.#database.prepare("UPDATE library_entries SET title = ?, artist_credit = ?, album = ?, isrc = ?, refs_json = ? WHERE entry_id = ?");
+    for (const row of copies) {
+      const held = JSON.parse(row.refs_json);
+      const file = files.get(held.local_id);
+      if (!file || Object.entries(SOURCE_REF).some(([service, ref]) => service !== "local" && held[ref])) continue;
+      const refs = JSON.stringify(file.refs);
+      if (row.title === file.title && row.artist_credit === file.artist_credit && row.album === file.album && row.isrc === file.isrc && row.refs_json === refs) continue;
+      rename.run(file.title, file.artist_credit, file.album, file.isrc, refs, row.entry_id);
+    }
   }
 
   deletePlaylist(id) {
