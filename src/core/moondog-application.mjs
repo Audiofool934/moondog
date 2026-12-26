@@ -539,7 +539,7 @@ export class MoondogApplication {
 
   /**
    * Reads a long listening history in small steps before a reply or the Taste page needs it. True once it
-   * is read, false when it stopped or is too long to keep, and null with no history to read.
+   * is read, false when it stopped, and null with no history to read.
    */
   async readListeningAhead(options) {
     return await this.domainServices?.readAhead?.(options) ?? null;

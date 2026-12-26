@@ -43,8 +43,6 @@ const UPDATED_EVIDENCE_TABLES = Object.freeze(["import_batches", "profile_import
 // The ones that say nothing about plays, so a Like leaves the day counts as they were.
 const EVIDENCE_WITHOUT_PLAYS = new Set(["taste_events", "spotify_profile_evidence", "profile_import_batches"]);
 
-// The most plays kept in memory between reads. A longer history is read again for each change.
-const KEPT_PLAYS_LIMIT = 500_000;
 // More new plays than this are read together with the rest again.
 const ADDED_PLAYS_LIMIT = 1_000;
 const HASH_CHUNK = 1 << 20;
@@ -2287,7 +2285,7 @@ class ListeningHistoryStore {
       this.#plays = null;
       const plays = kept && this.#addPlays(kept, mark) ? kept : finish(this.#readPlays(subjectId));
       plays.mark = mark;
-      if (plays.rows.length <= KEPT_PLAYS_LIMIT) this.#plays = plays;
+      this.#plays = plays;
       return plays;
     });
   }
@@ -2816,7 +2814,6 @@ class ListeningHistoryStore {
     if (checksReading() && !await this.#coverUnhurried(subject, unhurried)) return false;
     if (this.#plays?.subjectId !== subject) {
       const mark = this.#playsMark();
-      if (mark.events.rows > KEPT_PLAYS_LIMIT) return false;
       const plays = await unhurried(this.#readPlays(subject));
       if (!plays) return false;
       if (this.#plays?.subjectId !== subject) this.#plays = { ...plays, mark };
