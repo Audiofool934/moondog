@@ -169,6 +169,18 @@ test("with Spotify on this computer, files and Spotify songs play in one order, 
   await wait();
   assert.deepEqual([app.songsAfter(), resumed.length], [null, 1]);
 
+  // A conversation that closes, or a window that goes, takes its list with it: nothing starts later.
+  for (const leave of ["close", "leavePlayer"]) {
+    const gone = await stage(here);
+    gone.app.ownsServices = false;
+    await gone.app.playLibrary({ playlistId: gone.id });
+    gone.app[leave]();
+    assert.equal(gone.app.songsAfter(), null);
+    gone.end("ended");
+    await wait();
+    assert.deepEqual(gone.resumed, []);
+  }
+
   // Music on another device stays together there, with Spotify's own copies of the files' songs.
   const away = await stage("Kitchen speaker");
   away.app.spotifyResolveSongs = async () => ({ matched: [] });

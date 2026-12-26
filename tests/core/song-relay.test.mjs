@@ -110,3 +110,38 @@ test("a service that cannot be read is asked again, less and less often, and the
   await run(600_000);
   assert.deepEqual([relay.active, at.reads], [false, 4]);
 });
+
+test("a service that shuffles its songs has each of them heard before the list goes on", async () => {
+  const order = (runs, places, skips = []) => {
+    const each = stage(runs);
+    each.service.state = "playing";
+    each.service.override = () => {
+      const place = Math.floor(each.at.now / 60_000);
+      if (place >= places.length) return { state: "paused", shuffled: true, at: places[0], position_ms: 0, duration_ms: 60_000 };
+      return { state: "playing", shuffled: true, at: skips.includes(place) ? places[place + 1] : places[place], position_ms: each.at.now % 60_000, duration_ms: 60_000 };
+    };
+    return each;
+  };
+  const runs = () => runsOf(song("S1", false), song("S2", false), song("S3", false), song("S4", false), song("Own", true));
+  const shuffled = order(runs(), [0, 3, 1, 2]);
+  await shuffled.run(100_000);
+  assert.deepEqual([shuffled.played, shuffled.relay.ahead().left], [[], 2], "the list's last song is not the end");
+  assert.equal(await shuffled.relay.skip(), false);
+  await shuffled.run(135_000);
+  assert.deepEqual(shuffled.played, []);
+  await shuffled.run(10_000);
+  assert.deepEqual(shuffled.played, ["Own"]);
+
+  const unseen = order(runs(), [0, 3, 1, 2], [1]);
+  await unseen.run(245_000);
+  assert.deepEqual(unseen.played, ["Own"], "a song never seen does not hold the list");
+});
+
+test("a player that answers at once, or fails at once, does not break the list", async () => {
+  for (const play of [() => false, () => { throw new Error("closed"); }]) {
+    const relay = createSongRelay({ runs: runsOf(song("A", true), song("B", false)), read: async () => null, play });
+    relay.localStopped("ended");
+    await settle();
+    assert.equal(relay.active, false);
+  }
+});

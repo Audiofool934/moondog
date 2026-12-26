@@ -1533,6 +1533,13 @@ export class MoondogApplication {
       artists: entry.artist_credit ? [entry.artist_credit] : [], album: entry.album ?? null, image: entry.refs?.artwork_url ?? null, ...(entry.kind === "made" ? { generated: true } : {}) })) } : null;
   }
 
+  /** The player's window or terminal is gone: a playlist that goes between two players ends, and nothing starts here again. */
+  leavePlayer() {
+    this.#endRelay();
+    this.musicPreviewPlayer = null;
+    this.atmosphereStream = null;
+  }
+
   /** Calls the listener each time songsAfter() changes. */
   onSongsAfter(listener) {
     const { listeners } = relayBoardOf(this.musicPreviewPlayer);
@@ -1581,7 +1588,8 @@ export class MoondogApplication {
     if (first === runs.length) return { state: "not_found", playlist: named, not_found: notFound, ...extra };
     signal?.throwIfAborted();
     const playing = runs.slice(first);
-    if (playing.length > 1) this.#relay(playing, service);
+    // The window or terminal may have gone while the first song started.
+    if (playing.length > 1 && !this.closed && this.musicPreviewPlayer) this.#relay(playing, service);
     const count = (local) => playing.filter((run) => run.local === local).reduce((sum, run) => sum + run.songs.length, 0);
     return { state: "playing", player: playing[0].local ? "moondog" : service, playlist: named, playing: count(true) + count(false),
       own_files: count(true), from_service: count(false), whole_songs: true, not_found: notFound, ...extra };
@@ -1591,11 +1599,12 @@ export class MoondogApplication {
     const player = this.musicPreviewPlayer;
     const board = relayBoardOf(player);
     const relay = createSongRelay({ runs,
-      play: (run, { signal }) => (this.closed ? false : this.#playRun(run, service, { signal })),
+      play: async (run, { signal }) => (this.closed ? false : this.#playRun(run, service, { signal })),
       read: (run, options) => this.#readRun(run, service, options),
       onChange: () => { for (const listener of board.listeners) listener(); } });
     board.relay = relay;
     relay.service = service;
+    relay.owner = this;
     const stops = [player.subscribe((event) => { if (event.type === "stopped") relay.localStopped(event.reason); }),
       this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); })];
     relay.signal.addEventListener("abort", () => {
@@ -1653,7 +1662,7 @@ export class MoondogApplication {
       if (!item) return { state: "stopped", at: -1 };
       // Spotify can play another copy of a recording than the one asked for, under the same names.
       const exact = place((song) => song.uri === item.uri);
-      return { state: player.is_playing === true ? "playing" : "paused", position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
+      return { state: player.is_playing === true ? "playing" : "paused", shuffled: player.shuffle_state === true, position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
         at: exact >= 0 ? exact : place(({ entry }) => storedRecordingAgrees(entry, item.name, item.artists ?? [])) };
     }
     const now = await this.neteaseNowPlaying();
@@ -6016,7 +6025,8 @@ export class MoondogApplication {
   }
 
   close() {
-    if (this.ownsServices) this.#endRelay();
+    const { relay } = relayBoardOf(this.musicPreviewPlayer);
+    if (this.ownsServices || relay?.owner === this) relay?.cancel();
     this.closed = true;
     stopPendingMusicPreviews(this.musicPreviewPlayer, this.ownsServices ? null : this);
     for (const naming of this.#naming) naming.abort();

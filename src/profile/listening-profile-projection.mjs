@@ -2683,6 +2683,7 @@ function* analyzeProfile({
           if (system === "youtube_music") return "youtube_music";
           if (system === "lastfm") return "lastfm";
           if (system === "apple_music") return "apple_music";
+          if (system === "local") return "local";
           return "other";
         })
         .filter(Boolean),
