@@ -4,7 +4,7 @@
 // that artist across the record here. The composer stays below.
 import { importSourcePage } from "../../src/surfaces/import-source-history.mjs";
 import { createPressing } from "./pressing.mjs";
-import { make, scrollbar } from "./ui.mjs";
+import { blankRecord, make, scrollbar } from "./ui.mjs";
 
 const KIND_LABELS = { observation: "tasteMeasured", hypothesis: "tasteInterpretation", listener_assertion: "tasteYourChoice" };
 const BUILD_PHASES = { synthesis: "tasteBuildSynthesis", check: "tasteBuildCheck", revision: "tasteBuildRevision", complete: "tasteBuildComplete" };
@@ -214,6 +214,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     else if (data.state !== "ready") {
       if ((!data.importSourceHistory?.total && !data.importSourceHistory?.collectionState) || state.tasteBuild?.reason === "no_evidence") {
         const empty = make("div", "taste-empty");
+        empty.append(blankRecord());
         for (const line of data.lines ?? []) empty.append(make("p", "", line));
         nodes.push(empty);
       }

@@ -1140,7 +1140,6 @@ const STATES = {
     setTimeout(() => { const record = document.querySelector(".pressing canvas"); record?.focus(); for (let i = 0; i < 4; i += 1) record?.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })); }, 400);
   },
   "taste-focus"() { STATES.taste(); return { hover: ".pressing li:nth-child(4) .person" }; },
-  "settings-about"() { STATES.reply(); slash("help"); },
   "settings-offline"() { STATES.offline(); slash("service"); },
   // NetEase Cloud Music chosen and signed in, playing another artist's recording of a song.
   netease() {

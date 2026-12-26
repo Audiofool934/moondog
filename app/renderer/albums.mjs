@@ -2,7 +2,7 @@
 import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
 import { albumSleeves, matchLibraryNames } from "../../src/core/library-names.mjs";
 import { coverUrl, drawCover, menuKey, reconcile } from "./library-parts.mjs";
-import { icon, make, name, setIcon } from "./ui.mjs";
+import { blankRecord, icon, make, name, setIcon } from "./ui.mjs";
 import { primaryModifier } from "./platform.mjs";
 
 function button(style, glyph, action) {
@@ -323,7 +323,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     reset.hidden = !search.value;
     empty.hidden = Boolean(items.length);
     onSearch(picks ? "" : search.value.trim());
-    empty.textContent = search.value ? t()("searchNothing", { query: search.value }) : t()("faceEmpty");
+    empty.replaceChildren(...(search.value ? [t()("searchNothing", { query: search.value })] : [blankRecord(), t()("faceEmpty")]));
     focused = keep ? Math.max(0, items.findIndex((album) => album.id === keep)) : 0;
     layout(at, false);
   }
