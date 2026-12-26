@@ -140,6 +140,27 @@ test("a song keeps its id when it is renamed, moved, retagged or away for a whil
   await rm(away, { force: true });
 });
 
+test("reading the folders again with nothing changed leaves the library alone, and any change reaches it", async (context) => {
+  const { album, library, local, songs, add } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  await add();
+  const save = library.saveSourceLibrary.bind(library);
+  let saves = 0;
+  library.saveSourceLibrary = (...given) => { saves += 1; return save(...given); };
+  await local.scan();
+  assert.equal(saves, 0);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines, again"));
+  await writeFile(path.join(album, "02.wav"), song("Last Tram", { hz: 550 }));
+  await local.scan();
+  assert.deepEqual([saves, songs().sort()], [1, ["Last Tram", "Midnight Lines, again"]]);
+  await rm(path.join(album, "01.wav"));
+  await local.scan();
+  assert.deepEqual([saves, songs()], [2, ["Last Tram"]]);
+  library.deletePlaylist(LOCAL_LIBRARY_ID);
+  await local.scan();
+  assert.deepEqual([saves, songs()], [3, ["Last Tram"]], "a collection taken away while its folder stays comes back");
+});
+
 test("a folder that is not connected keeps its songs in the library but not as playable files", async (context) => {
   const { music, album, local, songs, idOf, add } = await room(context);
   await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
