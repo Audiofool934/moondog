@@ -2,6 +2,7 @@ import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { appleMusicStorefront } from "./storefront.mjs";
 import { appleMusicSongId } from "./song-id.mjs";
 import { catalogNameKey, exactLibrarySong, matchesLibrarySong, normalizedArtistName, normalizedTrackTitle, sameCreditedArtist, storedRecordingAgrees } from "../../core/track-title.mjs";
+import { isPlainObject } from "../../core/values.mjs";
 
 export const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
   "2837a09e-e5f0-5aa5-b271-bb99d8b0de20";
@@ -38,12 +39,6 @@ export class AppleMusicCatalogError extends Error {
 
 function fail(code, message) {
   throw new AppleMusicCatalogError(code, message);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function cleanInputText(value, maximum, code, label) {

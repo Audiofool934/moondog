@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
+import { clippedText } from "../../core/values.mjs";
 
 export const SPOTIFY_RECENT_ACTIVITY_SOURCE = "spotify.recently_played";
 export const SPOTIFY_TRACK_NAMESPACE =
@@ -32,10 +33,6 @@ function cleanText(value, maximum, label) {
     fail(`${label} is invalid`);
   }
   return cleaned;
-}
-
-function clippedText(value, maximum) {
-  return Array.from(value).slice(0, maximum).join("");
 }
 
 function validReleaseDate(value) {

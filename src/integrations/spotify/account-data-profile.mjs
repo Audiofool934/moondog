@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 import { SPOTIFY_TRACK_NAMESPACE } from "./recent-activity.mjs";
+import { hashParts, isPlainObject } from "../../core/values.mjs";
 
 export const SPOTIFY_ACCOUNT_PROFILE_SOURCE =
   "spotify.account_data.music_profile";
@@ -43,12 +43,6 @@ function fail(message, code) {
   throw new SpotifyAccountProfileError(message, code);
 }
 
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function cleanText(value, maximum, label, { optional = false } = {}) {
   if (optional && (value === null || value === undefined || value === "")) {
     return null;
@@ -83,12 +77,6 @@ function requiredArray(value, label, maximum = 100_000) {
     fail(`${label} is invalid.`);
   }
   return value;
-}
-
-function hashParts(...parts) {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(String(part)).update("\0");
-  return hash.digest("hex");
 }
 
 /** One key per logical item, so an export and a live library read describe the same save. */

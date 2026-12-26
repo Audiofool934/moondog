@@ -12,6 +12,7 @@ import {
   isUuid,
   uuidV5,
 } from "./stable-ids.mjs";
+import { lexicalCompare } from "../../core/values.mjs";
 
 const dataFileNames = [
   "track-refs.ndjson",
@@ -27,10 +28,6 @@ function fail(code, message, options) {
 
 function sha256(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
-}
-
-function compareText(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function assertPrivateMode(metadata, kind) {
@@ -262,12 +259,12 @@ export async function listAppleMusicImportBatches(
     );
   }
   batches.sort((left, right) => {
-    const capturedOrder = compareText(
+    const capturedOrder = lexicalCompare(
       left.manifest.source.captured_at,
       right.manifest.source.captured_at,
     );
     if (capturedOrder !== 0) return capturedOrder;
-    return compareText(
+    return lexicalCompare(
       left.manifest.import_batch_id,
       right.manifest.import_batch_id,
     );

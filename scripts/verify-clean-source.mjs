@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 import {
   copyReleaseFiles,
+  run,
   visibleReleasePaths,
 } from "./public-source-tree.mjs";
 
@@ -27,20 +28,6 @@ function npmInvocation(args) {
   return npmExecPath
     ? { command: process.execPath, args: [npmExecPath, ...args] }
     : { command: "npm", args };
-}
-
-function run(command, args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: "inherit",
-      ...options,
-    });
-    child.once("error", reject);
-    child.once("exit", (code, signal) => {
-      if (code === 0) resolve();
-      else reject(new Error(`${command} exited with ${code ?? signal}`));
-    });
-  });
 }
 
 async function runLocal(sourceRoot, manifestPath) {

@@ -2,6 +2,7 @@ import { createAvoidGate, historyAvoidArtists } from "../core/listener-avoids.mj
 import { uuidV5 } from "../core/uuid-v5.mjs";
 import { musicProviderLabel } from "./music-providers.mjs";
 import { rankingTimeCoverage, recordedMeasures } from "./recorded-measures.mjs";
+import { lexicalCompare } from "../core/values.mjs";
 
 export const LISTENING_PROFILE_SCHEMA_VERSION = "listening-profile/1";
 export const LISTENING_PROFILE_EVIDENCE_NAMESPACE =
@@ -70,10 +71,6 @@ function normalizedText(value) {
   let text = folded.get(value);
   if (text === undefined) folded.set(value, text = value.normalize("NFKC").toLocaleLowerCase("und"));
   return text;
-}
-
-function lexicalCompare(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function descendingTimestamp(left, right) {
