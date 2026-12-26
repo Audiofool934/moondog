@@ -174,6 +174,8 @@ The [terminal guide](docs/TERMINAL_GUIDE.md) has every command and key.
 
 Your profile is stored on your computer.
 When you talk, your model gets your messages and the parts of your profile it needs to answer.
+That can include the titles, artists and albums of songs in your library, your own music files among them. The files themselves, and where they are, are not sent.
+While one of your files plays with the player open, Up next can send the model up to 60 of their titles and artists to pick from.
 The profile builder sends it a compact summary of your music evidence when you ask for a build, and again when Moondog refreshes a reading you already have.
 The agent talks only to the services you set up, and to public music catalogs to find songs and similar artists.
 Web search sends the question or the link you give it, and nothing from your profile, history, or files.

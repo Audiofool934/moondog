@@ -1415,8 +1415,15 @@ export class MoondogApplication {
         return file ? asOwnFile(entry, file) : entry;
       });
     }
-    const chosen = entryId && !shuffle ? entries[0] : null;
     const onDevice = (entry) => (entry.kind === "made" ? entry.audio_kept : entry.on_device === true);
+    // The rest wait for the service. A song of it that the listener chose says that the service isn't ready.
+    let waiting = 0;
+    if (!serviceReady && entries.some((entry) => entry.on_device) && (!entryId || onDevice(entries[0]))) {
+      const here = entries.filter((entry) => entry.kind === "made" || onDevice(entry));
+      waiting = entries.length - here.length;
+      entries = here;
+    }
+    const chosen = entryId && !shuffle ? entries[0] : null;
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
     if (selectedMade && !entries[0].audio_kept) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
     // The listener's files and a service's songs play in one order, each where it is, when both are heard here.
@@ -1433,7 +1440,7 @@ export class MoondogApplication {
     const avoided = entries.filter((entry) => entry.kind === "song" && !this.avoidAllows({ title: entry.title, artist_credit: entry.artist_credit }));
     const missingMade = entries.filter((entry) => entry.kind === "made" && !entry.audio_kept).length;
     entries = entries.filter((entry) => !avoided.includes(entry) && (entry.kind === "song" || entry.audio_kept));
-    const extra = avoided.length ? { skipped_avoided_count: avoided.length } : {};
+    const extra = { ...(avoided.length ? { skipped_avoided_count: avoided.length } : {}), ...(waiting ? { needs_service: waiting } : {}) };
     if (!entries.length) return { state: missingMade ? "not_found" : "empty", playlist: named, ...(missingMade ? { not_found: missingMade } : {}), ...extra };
     const songs = entries.filter((entry) => entry.kind === "song");
     const fromService = entries.some((entry) => !onDevice(entry));

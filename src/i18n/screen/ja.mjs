@@ -1246,6 +1246,7 @@ export default {
   "Some songs couldn't be found.": "見つからない曲がありました。",
   "The music service can't be reached right now. Try again in a moment.": "いま音楽サービスに接続できません。少し待ってからもう一度お試しください。",
   "The song you chose couldn't be found, so nothing is playing.": "選んだ曲が見つからなかったため、何も再生していません。",
+  "{count} songs need a connected music service.": "{count} 曲は音楽サービスへの接続が必要です。",
   "{count} songs couldn't be looked up just now.": "いま {count} 曲を検索できませんでした。",
   "Already in {name}.": "すでに「{name}」にあります。",
   "Saved.": "保存しました。",

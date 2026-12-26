@@ -299,9 +299,12 @@ In the desktop app, Settings under Import does the same.
 macOS asks before Moondog reads Downloads, Documents, the Desktop or another drive. A folder it refuses keeps its songs in the library, and System Settings › Privacy & Security › Files & Folders is where to allow it later.
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
+The titles, artists and albums of your files can go to the model you chose, as the rest of your library can: when you talk about your music, and in the desktop app when Up next picks from up to 60 of their titles and artists.
+The files themselves, and where they are, are not sent.
+
 What Moondog plays of your files counts in your listening history once you have one, as plays from Spotify and the Music app do.
 
-A playlist that is all files plays on any service. With Apple Music chosen, files and Apple Music songs play in one queue.
+A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
 When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
 MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
