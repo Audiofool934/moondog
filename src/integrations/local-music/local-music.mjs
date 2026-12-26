@@ -12,7 +12,7 @@ import { lexicalCompare } from "../../core/values.mjs";
 import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
 import { canCut } from "./playable-file.mjs";
-import { DISC_FOLDER, isAudioFile, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
+import { DISC_FOLDER, isAudioFile, loadParser, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
 
 /** The library's collection of these songs. */
 export const LOCAL_LIBRARY_ID = sourceLibraryId("local");
@@ -214,6 +214,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       sql.folderState.run(0, null, folder.id);
       return;
     }
+    if (found.length) await loadParser();
     const sheets = await readSheets(pictures);
     const sound = (row) => `${row.fingerprint}:${row.start_ms}`;
     const known = new Map();
