@@ -12,6 +12,7 @@ import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
 import { mountEngraving } from "./engraving.mjs";
 import { createFullWindow } from "./full-window.mjs";
+import { createAsks } from "./asks.mjs";
 import { createSettings } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
@@ -1265,58 +1266,10 @@ function toggleRecord() {
   else if (foldedByHand) foldRecord(false);
   else toHome();
 }
-// The tonearm plays and pauses, as on a turntable: a click lifts it off the record and the music
-// stops; another sets it down and the music plays. A pointer near it lights it in its own dots, most
-// where the pointer is, and more the closer it comes. A click anywhere else on the record folds it away into the bar. Before anything is said, the
-// record folds nowhere, so only its arm answers a click.
-// With nothing loaded on any player, a click on the arm asks Moondog for a song, as the words
-// "Play something for right now" would, in the conversation that is open. The arm goes down at once
-// and waits on the still record, cued; the record turns when the music plays. While it waits, until a
-// few seconds after a reply that starts no music, it asks nothing more, and then it lifts. A paused
-// song is still loaded, so the arm resumes it instead.
-const CUE_GRACE_MS = 4000;
-let cue = null;
-const armReady = () => {
-  const now = nowPlaying();
-  return now ? can(now, now.playing ? "pausing" : "resuming") : !cueing(now) && state.ready && !state.streaming;
-};
-// While it waits, the arm still keeps its clicks, so another click neither asks again nor folds the
-// record; so does an arm resting on the record On Air is cutting.
-const onArm = (target, event) => (armReady() || Boolean(cue) || Boolean(nowPlaying()?.making)) && target?.hit(event.clientX, event.clientY) === "arm";
-const nearArm = (target, event) => (armReady() ? target?.near(event.clientX, event.clientY) : target?.near(null));
-// The arm rests on the record while the music plays, whatever started or stopped it, while it waits for
-// the song it asked for, and while On Air cuts its next record; the record turns only with the music.
-// Its wait ends when the music plays, so a later pause lifts it at once.
-const armDown = (now) => cueing(now) || Boolean(now?.playing) || Boolean(now?.making);
-function setArm() {
-  if (nowPlaying()) { control("toggle", "record"); return; }
-  if (cueing(null) || !state.ready || state.streaming) return;
-  rest();
-  if (!submitText(t("armPrompt"))) return;
-  if (state.model?.state === "configured") cue = { at: Date.now(), seen: false, ended: 0 };
-  // The arm has nothing more to offer a click until the music plays, so it stops answering the pointer.
-  record?.near(null);
-  fullWindow.rest();
-  renderInspector();
-}
-// Whether a request still waits for what it asked for: the arm for its song, On Air for its stream.
-// It ends once `done`; a reply that ends without it, or none started within 15 seconds, ends it once
-// the grace runs out.
-function waits(ask, done) {
-  clearTimeout(ask.timer);
-  if (done) return false;
-  if (state.streaming) ask.seen = true;
-  else if (ask.seen || Date.now() - ask.at > 15_000) ask.ended ||= Date.now();
-  if (ask.ended && Date.now() - ask.ended >= CUE_GRACE_MS) return false;
-  // The window looks again when the wait could run out; a reply's end looks for itself.
-  if (!state.streaming) ask.timer = setTimeout(renderInspector, (ask.ended ? ask.ended + CUE_GRACE_MS : ask.at + 15_000) - Date.now() + 20);
-  return true;
-}
-// Whether the arm still waits on the record for the song it asked for.
-function cueing(now) {
-  if (cue && !waits(cue, now?.playing)) cue = null;
-  return Boolean(cue);
-}
+// The tonearm plays, pauses and asks for a song, and On Air is Moondog's own channel (asks.mjs).
+const asks = createAsks({ state, t: tr, send, button: $("on-air"), reduced, nowPlaying, can: (...of) => can(...of), control, rest, notice, streamingTurn,
+  submit: (words) => submitText(words), redraw: () => renderInspector(), settle() { record?.near(null); fullWindow.rest(); } });
+const { armDown, onArm, nearArm, setArm } = asks;
 recordFrame.addEventListener("click", (event) => {
   if (event.target.closest("[data-expand], [data-mini-player]")) return;
   // A key on the focused record has no place to point at; it folds.
@@ -1395,7 +1348,7 @@ const fullWindow = createFullWindow({ $, t: tr, store, room: {
   armDown: () => armDown(nowPlaying()),
   colours: () => grooveColours(moodPalette, dark.matches),
   renderProgress: () => renderProgress(nowPlaying()),
-  arm: { under: onArm, near: nearArm, set: () => setArm(), scratch: (target, event) => scratchWith(target, event) },
+  arm: { under: onArm, near: nearArm, set: setArm, scratch: (target, event) => scratchWith(target, event) },
   land: () => { const now = nowPlaying(); return now && songLand.of(songKey(now)); },
   onPoster() {
     const now = nowPlaying(), land = now && songLand.of(songKey(now));
@@ -1580,7 +1533,7 @@ $("form").addEventListener("pointerdown", (event) => {
 function syncMenu() {
   const now = nowPlaying();
   window.moondogApp?.setPlayback?.({ controllable: Boolean(now) && !now.making, streaming: Boolean(state.streaming),
-    onAir: { available: onAirAvailable(), on: Boolean(state.onAir) } });
+    onAir: { available: asks.available(), on: Boolean(state.onAir) } });
 }
 // ── Images on the next message ──
 // Pasted or dropped images wait above the composer and go with the next message. The core routes
@@ -1899,101 +1852,6 @@ $("update").addEventListener("click", () => {
 $("connect").addEventListener("click", () => settings.show("playback"));
 $("connect-player").addEventListener("click", () => settings.show("playback"));
 
-// ── On Air ───────────────────────────────────────────────────────────────────────────────────
-// Moondog's own channel, beside the music in the bar. A click asks for it in the open conversation, in
-// the listener's words, as the arm asks for a song; the agent starts the stream from the listener's
-// taste and the moment. Another click, its key or the menu takes it off the air, and nothing resumes. The
-// mark lights in ink, with no fill of its own, from the click on; while it waits for a record it dips
-// once every few seconds.
-const onAirButton = $("on-air");
-const onAirAvailable = () => state.ready && state.generation?.state === "ready" && state.model?.state === "configured";
-// The click that asked, until the stream appears, or the grace after a reply that started none runs out.
-let onAirAsk = null;
-// The arm's cue that click set, so taking it off the air lifts the arm at once.
-let onAirCue = null;
-function onAirPending() {
-  if (onAirAsk && !waits(onAirAsk, Boolean(state.onAir))) onAirAsk = null;
-  return Boolean(onAirAsk);
-}
-let onAirDrawn = "";
-function renderOnAir() {
-  const phase = state.onAir?.phase ?? (onAirPending() ? "pending" : null);
-  const waiting = phase === "pending" || phase === "starting" || phase === "waiting";
-  // A running stream can always be stopped; a disabled button would get no tooltip, so it hides instead.
-  const hidden = !state.onAir && !onAirAvailable();
-  // The end is an upper bound, so it reads as a clock, never a countdown.
-  const label = !phase ? t("goOnAir") : phase === "waiting" ? t("onAirMaking") : waiting ? t("goingOnAir")
-    : t("onAirUntil", { time: timeOfDay(state.onAir.endsAt, state.locale, { day: false }) });
-  const key = [hidden, phase, label].join("|");
-  if (key !== onAirDrawn) {
-    onAirDrawn = key;
-    onAirButton.hidden = hidden;
-    onAirButton.classList.toggle("lit", Boolean(phase));
-    setIcon(onAirButton, phase ? "on-air-lit" : "on-air");
-    onAirButton.setAttribute("aria-pressed", String(Boolean(state.onAir)));
-    name(onAirButton, label, shortcuts.onAir);
-  }
-  pulse(waiting && !hidden);
-}
-// One 400 ms dip every 5 seconds, added by a timer, so nothing loops on its own; it rests while the
-// window is hidden and never runs with reduced motion.
-const PULSE_MS = 5_000;
-let pulseTimer = 0;
-function pulse(on) {
-  if (on && !document.hidden && !reduced.matches) { pulseTimer ||= setInterval(() => onAirButton.classList.add("pulse"), PULSE_MS); return; }
-  clearInterval(pulseTimer);
-  pulseTimer = 0;
-  onAirButton.classList.remove("pulse");
-}
-onAirButton.addEventListener("animationend", (event) => { if (event.animationName === "on-air-dip") onAirButton.classList.remove("pulse"); });
-document.addEventListener("visibilitychange", renderOnAir);
-function toggleOnAir() {
-  if (state.onAir) { stopOnAir(); return; }
-  // Asked and not on air yet: the request is taken back, with the reply making it.
-  if (onAirPending()) {
-    // Only the reply to the click, in the conversation it was sent in, is stopped.
-    if (state.streaming && state.current === onAirAsk.session) send({ type: "cancel", session: state.current });
-    dropOnAirAsk();
-    liftOnAirCue();
-    renderInspector();
-    return;
-  }
-  if (!onAirAvailable()) return;
-  if (state.streaming) { notice(t("waitForReply")); return; }
-  rest();
-  if (!submitText(t("onAirPrompt"))) return;
-  onAirAsk = { at: Date.now(), seen: false, ended: 0, session: state.current };
-  // With nothing loaded on any player, the arm goes down on the still record too: music is coming.
-  if (!nowPlaying() && state.model?.state === "configured") {
-    cue = onAirCue = { at: Date.now(), seen: false, ended: 0 };
-    record?.near(null);
-    fullWindow.rest();
-  }
-  renderInspector();
-}
-// Off air. A reply still starting the stream stops with it, so its agent never takes the stop for a
-// failure to try again.
-function stopOnAir() {
-  send({ type: "on-air-stop" });
-  if (state.onAir?.phase === "starting" && startingHere()) send({ type: "cancel", session: state.current });
-  dropOnAirAsk();
-  liftOnAirCue();
-  renderInspector();
-}
-// Whether the reply on screen is the one starting the stream; a reply in another conversation may be.
-const startingHere = () => Boolean(streamingTurn(state.streaming)?.activity?.some((call) => call.tool === "moondog_start_stream" && call.state === "running"));
-// The click's wait is over once the stream appears or the listener takes it back, so a stream that
-// ends later never falls back to looking asked for.
-function dropOnAirAsk() {
-  if (onAirAsk) clearTimeout(onAirAsk.timer);
-  onAirAsk = null;
-}
-function liftOnAirCue() {
-  if (cue && cue === onAirCue) { clearTimeout(cue.timer); cue = null; }
-  onAirCue = null;
-}
-onAirButton.addEventListener("click", toggleOnAir);
-
 // ── What is playing ──────────────────────────────────────────────────────────────────────────
 const clock = (ms) => {
   const seconds = Math.max(0, Math.floor((ms ?? 0) / 1000));
@@ -2184,7 +2042,7 @@ let savedRecordings = new Set();
 let displayedKeepRef = null;
 function renderInspector() {
   const now = nowPlaying();
-  renderOnAir();
+  asks.render();
   shelf.syncPlaying(now);
   face.syncPlaying(now);
   const art = $("art");
@@ -2336,7 +2194,7 @@ $("stop-previews").addEventListener("click", () => {
     renderInspector();
     return;
   }
-  if (state.onAir && now?.generated) stopOnAir();
+  if (state.onAir && now?.generated) asks.stop();
   previews.stop();
 });
 
@@ -2674,7 +2532,7 @@ window.moondogApp?.onCommand?.((command) => {
   if (command === "toggle-playback") control("toggle", "menu");
   if (command === "next") control("next", "menu");
   if (command === "previous") control("previous", "menu");
-  if (command === "on-air") toggleOnAir();
+  if (command === "on-air") asks.toggle();
   if (command === "toggle-sidebar") togglePanel("sidebar");
   if (command === "toggle-library") toggleLibrary();
   if (command === "toggle-taste") toggleTaste();
@@ -2867,7 +2725,7 @@ function receive({ data }) {
   if (data.type === "ready" || data.type === "status") {
     if (data.locale && data.locale !== locale) applyLanguage(data.locale);
     for (const key of ["model", "spotify", "spotifyAccount", "playbackService", "netease", "neteaseMessage", "generation", "locales", "firstRun", "onAir"]) if (data[key] !== undefined) state[key] = data[key];
-    if (state.onAir) dropOnAirAsk();
+    if (state.onAir) asks.forget();
     pickers.settled();
     // With Apple Music chosen, the window learns once whether it can play whole songs.
     if (state.playbackService === "apple_music" && !previews.fullStatus()) void previews.check();
@@ -2995,9 +2853,7 @@ function receive({ data }) {
       libraryTurn = libraryRequests.delete(data.key ?? data.queued) ? data.id : null;
       if (!libraryTurn) replyLine.hidden = true;
       state.streaming = data.id;
-      // The reply to the arm's or On Air's request has begun, so its end can lift the arm and the mark.
-      if (cue) cue.seen = true;
-      if (onAirAsk) onAirAsk.seen = true;
+      asks.answered();
       const pending = state.turns.findLastIndex((turn) => turn.pending && (data.key && turn.key ? turn.key === data.key : turn.text === data.text));
       // The bubble keeps the images the listener attached, also on a message that waited in the queue.
       const [sent] = pending >= 0 ? state.turns.splice(pending, 1) : [];
@@ -3039,7 +2895,7 @@ function receive({ data }) {
   // ends by itself goes dark silently; only one that couldn't make its next record says so.
   if (data.type === "on-air") {
     state.onAir = data.onAir ?? null;
-    if (state.onAir) dropOnAirAsk();
+    if (state.onAir) asks.forget();
     if (data.ended === "failed") notice(t("onAirFailed"));
     renderInspector();
   }
