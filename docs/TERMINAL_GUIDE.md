@@ -278,6 +278,20 @@ The TUI reads the configured local profile and never loads fictional listening h
 Profile viewing and correction work without a model or music-service connection.
 Use `/auth` and `/model` only when you want agent conversation.
 
+### Your own music files
+
+`/library add-folder ~/Music/Albums` adds a folder, and every song in it joins the library beside the ones from your music services.
+Its albums, artists and covers come from the files' own tags; a picture named `cover` or `folder` beside them stands in when a file has none.
+They are in a collection called Local music, and any of them can go in Saved or a playlist.
+Moondog only reads the files. It reads a folder again when something in it changes, and a renamed or moved song keeps its place in your playlists.
+
+`/library folders` lists the folders, `/library scan` reads them again now, and `/library remove-folder` takes one out without touching its files.
+A song on a drive that is not connected stays in the library and plays again when the drive is back.
+
+A playlist that is all files plays on any service. With Apple Music chosen, files and Apple Music songs play in one queue.
+With Spotify or NetEase, a playlist that mixes the two plays on that service, which is asked for its own recording of each song.
+MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
+
 ## Language
 
 Moondog replies in English, Simplified and Traditional Chinese, Japanese, Korean, Spanish, French, German, Brazilian Portuguese, and Italian.

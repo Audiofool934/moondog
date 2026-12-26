@@ -104,7 +104,8 @@ async function spotify(application, { signal }) {
 // Moondog's own player: Apple Music songs in the window or the terminal, and the tracks Moondog made.
 const madeBy = (track, forLibrary) => ({ title: track.title, artists: track.generated ? ["Moondog"] : track.artist_credit ? [track.artist_credit] : [],
   ...(track.generated && track.id ? { made_track_id: track.id } : {}),
-  ...(forLibrary && !track.generated && track.catalog_id ? { refs: { apple_music_id: track.catalog_id } } : {}) });
+  ...(track.album ? { album: track.album } : {}),
+  ...(forLibrary && track.local ? { refs: { local_id: track.id, ...(track.artwork_url ? { artwork_url: track.artwork_url } : {}) } } : forLibrary && !track.generated && track.catalog_id ? { refs: { apple_music_id: track.catalog_id } } : {}) });
 function moondogPlayer(application, forLibrary) {
   const now = application.musicPreviewPlayer.nowPlaying();
   if (!now?.song?.title) return { state: "stopped" };
@@ -113,7 +114,7 @@ function moondogPlayer(application, forLibrary) {
   const next = forLibrary === "queue" ? application.musicPreviewPlayer.remaining?.()?.slice(1) ?? now.next : now.next;
   return {
     state: now.state,
-    recording: now.song.generated ? (now.song.id && `moondog:generated:${now.song.id}`) :
+    recording: now.song.generated ? (now.song.id && `moondog:generated:${now.song.id}`) : now.song.local ? `local:${now.song.id}` :
       (now.song.catalog_id && `apple_music:${now.song.catalog_id}`),
     player: "Moondog's own player",
     song: madeBy(now.song, forLibrary),
@@ -169,6 +170,7 @@ export async function readListeningNow(application, { signal, onPlayingRecording
 const entry = (track) => {
   const song = { title: String(track?.title ?? "").trim(), artist_credit: String(track?.artist_credit ?? "").trim() };
   if (track?.generated === true) return { ...song, generated: true, ...(typeof track.id === "string" && track.id ? { id: track.id } : {}) };
+  if (track?.local === true) return { ...song, local: true, id: track.id, ...(track.album ? { album: track.album } : {}), ...(track.artwork_url ? { artwork_url: track.artwork_url } : {}) };
   const id = appleMusicSongId(track);
   return id ? { ...song, catalog_id: id } : song;
 };

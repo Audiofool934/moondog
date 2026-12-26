@@ -1,6 +1,20 @@
 // Screen text in Simplified Chinese.
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "List your music folders": "列出你的音乐文件夹",
+  "Add a folder of your own music files": "添加一个本地音乐文件夹",
+  "Take out a music folder": "移除一个音乐文件夹",
+  "Read your music folders again": "重新读取音乐文件夹",
+  "Your own music files can't be read here.": "这里无法读取你的本地音乐。",
+  "not connected": "未连接",
+  "Choose a music folder to take out": "选择要移除的音乐文件夹",
+  "No music folders yet.": "还没有音乐文件夹。",
+  "Took out {folder}. Its files are untouched.": "已移除 {folder}，里面的文件没有改动。",
+  "Use /library add-folder <folder of music files>.": "请使用 /library add-folder <音乐文件夹>。",
+  "Reading your music files… {read} of {total}": "正在读取你的音乐文件… {read}/{total}",
+  "Your music folders:": "你的音乐文件夹：",
+  "No music folders yet. Add one with `/library add-folder <folder>`.": "还没有音乐文件夹。用 `/library add-folder <文件夹>` 添加一个。",
+  "{count} files couldn't be read": "{count} 个文件无法读取",
   "Type `/library ` and press Tab for more.": "输入 `/library ` 后按 Tab 查看更多操作。",
   "Choose a playlist to play": "选择要播放的歌单",
   "Write a playlist to disk": "将歌单导出为本地文件",

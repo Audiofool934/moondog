@@ -83,6 +83,39 @@ test("a mixed Library request preserves the selected recording and leaves the de
   }
 });
 
+test("songs from the listener's own files play on any service, beside a service's songs, and only ask it when they are gone", async (t) => {
+  const file = (id) => ({ title: `File ${id}`, artist: "Mara Vale", album: "Glass Highway", refs: { local_id: `${id}2345678-1234-4234-8234-123456789abc` } });
+  const fixture = async (playbackService) => {
+    const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+    const player = ownPlayer();
+    const asked = [];
+    const here = new Set(["1", "2"]);
+    const localMusic = { has: (id) => here.has(id?.[0]),
+      track: async (id) => (here.has(id[0]) ? { id, title: "From the tags", artist_credit: "Mara Vale", album: "Glass Highway", duration_ms: 5000, file: `/fictional/${id[0]}.flac`, artwork_url: null } : null) };
+    const app = new MoondogApplication({ libraryStore, playbackService, musicPreviewPlayer: player, localMusic,
+      musicCatalog: { findPreview: async (query) => { asked.push(query.title); return catalog.findPreview(query); } } });
+    t.after(() => app.close());
+    app.quietOtherPlayers = async () => {};
+    app.avoidAllows = () => true;
+    const { id } = libraryStore.savePlaylist({ name: "Mixed", entries: [file("1"), file("2"),
+      { title: "Streamed", artist: "Group", refs: { artwork_url: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" } }, file("3")] });
+    return { app, player, asked, id, entries: libraryStore.playlist(id).entries, libraryStore };
+  };
+  const apple = await fixture("apple_music");
+  const mixed = await apple.app.playLibrary({ playlistId: apple.id });
+  assert.deepEqual([mixed.state, mixed.player, mixed.playing, mixed.not_found], ["playing", "moondog", 4, 0]);
+  assert.deepEqual(apple.player.played[0].map((track) => track.file ?? track.title), ["/fictional/1.flac", "/fictional/2.flac", "Streamed", "File 3"]);
+  assert.deepEqual(apple.asked, ["Streamed", "File 3"], "a file that is here is never looked up");
+  assert.equal((await apple.app.saveToLibrary({})).titles[0], "File 1");
+  assert.equal(apple.libraryStore.playlist("saved").entries[0].refs.local_id, apple.entries[0].refs.local_id, "keeping it keeps the file");
+
+  const spotify = await fixture("spotify");
+  const chosen = await spotify.app.playLibrary({ playlistId: spotify.id, entryId: spotify.entries[1].id });
+  assert.deepEqual([chosen.state, chosen.player, chosen.playing, chosen.whole_songs], ["playing", "moondog", 1, true]);
+  assert.deepEqual(spotify.player.played[0].map((track) => track.file), ["/fictional/2.flac"]);
+  assert.deepEqual(spotify.asked, []);
+});
+
 test("a mixed playlist receipt distinguishes unavailable recordings from rows after the current batch", async t => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const app = new MoondogApplication({ libraryStore, playbackService: "spotify", musicCatalog: catalog,

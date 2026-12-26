@@ -12,6 +12,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { readLoginShellPath } from "../src/core/host.mjs";
 import { resolveMoondogStateDirectory } from "../src/core/state-directory.mjs";
+import { createLocalMedia } from "../src/integrations/local-music/media-request.mjs";
 import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
 import { coverLight, themeChoice, themeLook } from "./themes.mjs";
@@ -44,10 +45,18 @@ if (process.env.MOONDOG_APP_DEBUG_PORT) app.commandLine.appendSwitch("remote-deb
 // holds a path or reads a folder; it answers byte ranges, so the listener can move in a track.
 // moondog-media://generated/<id>/cover.svg is the track's cover, drawn from its receipt (cover.mjs);
 // it allows a cross-origin read, so the window can take its colours as it does any cover's.
+// moondog-media://local/ serves the listener's own songs and their covers the same way (media-request.mjs).
 protocol.registerSchemesAsPrivileged([{ scheme: "moondog-media", privileges: { standard: true, secure: true, stream: true, corsEnabled: true } }]);
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-async function generatedTrack(request) {
+let localMedia = null;
+async function mediaResponse(request) {
   const url = new URL(request.url);
+  if (url.hostname === "local") {
+    localMedia ??= createLocalMedia({ environment: { ...process.env, PATH: await loginShellPath ?? process.env.PATH } });
+    const found = await localMedia.find(request.url).catch(() => null);
+    return found ? serveFile(request, found.file, found.type, found.immutable ? { "Access-Control-Allow-Origin": "*", "Cache-Control": "max-age=31536000, immutable" } : {})
+      : new Response(null, { status: 404 });
+  }
   const cover = /^\/([^/]+)\/cover\.svg$/u.exec(url.pathname);
   if (cover) {
     const svg = url.hostname === "generated" && generatedTrackId.test(cover[1])
@@ -58,6 +67,10 @@ async function generatedTrack(request) {
   const id = url.pathname.slice(1);
   if (url.hostname !== "generated" || !generatedTrackId.test(id)) return new Response(null, { status: 404 });
   const file = path.join(resolveMoondogStateDirectory(), "generated", id, "track.wav");
+  return serveFile(request, file, "audio/wav");
+}
+// A file as the page's players ask for it, whole or by a byte range.
+async function serveFile(request, file, type, headers = {}) {
   let size;
   try {
     const info = await stat(file);
@@ -76,7 +89,7 @@ async function generatedTrack(request) {
   }
   return new Response(Readable.toWeb(createReadStream(file, { start, end })), {
     status: range ? 206 : 200,
-    headers: { "Content-Type": "audio/wav", "Content-Length": String(end - start + 1), "Accept-Ranges": "bytes",
+    headers: { ...headers, "Content-Type": type, "Content-Length": String(end - start + 1), "Accept-Ranges": "bytes",
       ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}) },
   });
 }
@@ -785,7 +798,7 @@ app.on("second-instance", (_event, argv) => {
 app.on("activate", () => window?.show());
 app.whenReady().then(() => {
   if (!primary) return;
-  protocol.handle("moondog-media", generatedTrack);
+  protocol.handle("moondog-media", mediaResponse);
   // Only an installed Moondog answers moondog:// links; a development run would point them at Electron.
   if (app.isPackaged) app.setAsDefaultProtocolClient("moondog");
   locale = windowLocale(app.getPreferredSystemLanguages());

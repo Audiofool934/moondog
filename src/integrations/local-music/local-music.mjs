@@ -1,0 +1,370 @@
+// The listener's own music files. They add a folder; Moondog reads what is in it, keeps an index of it
+// (index-store.mjs), and puts its songs in the library as a collection of their own, where they are songs like any
+// other. The files are only ever read. A folder is read again when the room opens, when something in it changes,
+// and when the listener asks.
+import { createHash, randomUUID } from "node:crypto";
+import { watch as watchDirectory } from "node:fs";
+import { mkdir, open, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { sourceLibraryId } from "../../core/library-store.mjs";
+import { lexicalCompare } from "../../core/values.mjs";
+import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
+import { isAudioFile, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
+
+/** The library's collection of these songs. */
+export const LOCAL_LIBRARY_ID = sourceLibraryId("local");
+const UNKNOWN_ARTIST = "Unknown artist";
+const FINGERPRINT_BYTES = 64 * 1024;
+const READERS = 4;
+const BATCH = 100;
+const CHANGE_SETTLES_MS = 3000;
+const LOOK_AGAIN_MS = 10 * 60_000;
+
+const localError = (code, message) => Object.assign(new Error(message), { code });
+const pause = () => new Promise((resolve) => setImmediate(resolve));
+
+// Which file this is, wherever it sits: its size, and what is in its middle, past any tags.
+async function fingerprintOf(file, size) {
+  const handle = await open(file, "r");
+  try {
+    const length = Math.min(FINGERPRINT_BYTES, size);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, Math.floor((size - length) / 2));
+    return createHash("sha256").update(`${size}:`).update(buffer.subarray(0, bytesRead)).digest("hex");
+  } finally { await handle.close(); }
+}
+
+const imageType = (data) => (data[0] === 0xff && data[1] === 0xd8 ? "jpg" : data[0] === 0x89 && data[1] === 0x50 ? "png"
+  : data.length > 12 && Buffer.from(data.buffer, data.byteOffset, 12).toString("latin1").startsWith("RIFF") ? "webp" : null);
+
+/** Every audio file under a folder, with the folders that could not be opened. Links and hidden files are passed over. */
+async function listAudio(root, signal) {
+  const found = [];
+  const closed = [];
+  const pictures = new Map();
+  const queue = [root];
+  while (queue.length) {
+    signal?.throwIfAborted();
+    const directory = queue.pop();
+    let names;
+    try { names = await readdir(directory, { withFileTypes: true }); }
+    catch { closed.push(directory); continue; }
+    pictures.set(directory, names.filter((each) => each.isFile() && !each.name.startsWith(".")).map((each) => each.name));
+    for (const each of names) {
+      if (each.name.startsWith(".")) continue;
+      const file = path.join(directory, each.name);
+      if (each.isDirectory()) queue.push(file);
+      else if (each.isFile() && isAudioFile(each.name)) found.push(file);
+    }
+  }
+  return { found, closed, pictures };
+}
+
+const inside = (file, directory) => file === directory || file.startsWith(directory.endsWith(path.sep) ? directory : directory + path.sep);
+
+/** The path a listener typed, from where they typed it. */
+function resolveFolder(typed, cwd) {
+  const text = String(typed ?? "").trim();
+  if (!text) throw localError("local_music_folder_missing", "Choose a folder of music.");
+  if (text === "~" || /^~[/\\]/u.test(text)) return path.join(homedir(), text.slice(1));
+  if (path.isAbsolute(text)) return path.resolve(text);
+  if (!cwd) throw localError("local_music_folder_missing", "Give the folder's full path.");
+  return path.resolve(cwd, text);
+}
+
+/**
+ * libraryStore receives the songs. Everything else about them stays in the index.
+ */
+export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date() } = {}) {
+  const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
+  const covers = path.join(localMusicDirectory(environment), "covers");
+  const listeners = new Set();
+  const closing = new AbortController();
+  let scanning = null;
+  let progress = null;
+  let again = false;
+  let watching = null;
+
+  const sql = {
+    folders: database.prepare(`SELECT f.folder_id AS id, f.path, f.available, f.scanned_at,
+      (SELECT COUNT(*) FROM local_tracks t WHERE t.folder_id = f.folder_id AND t.missing = 0 AND t.problem IS NULL) AS songs,
+      (SELECT COUNT(*) FROM local_tracks t WHERE t.folder_id = f.folder_id AND t.missing = 0 AND t.problem IS NOT NULL) AS unreadable
+      FROM local_folders f ORDER BY f.added_at, f.path`),
+    addFolder: database.prepare("INSERT INTO local_folders(folder_id, path, added_at) VALUES (?, ?, ?)"),
+    dropFolder: database.prepare("DELETE FROM local_folders WHERE folder_id = ?"),
+    folderState: database.prepare("UPDATE local_folders SET available = ?, scanned_at = COALESCE(?, scanned_at) WHERE folder_id = ?"),
+    tracks: database.prepare("SELECT track_id, folder_id, path, start_ms, size, modified_ms, fingerprint, missing, problem FROM local_tracks"),
+    adopt: database.prepare("UPDATE local_tracks SET folder_id = ?, missing = 0 WHERE track_id = ?"),
+    missing: database.prepare("UPDATE local_tracks SET missing = 1 WHERE track_id = ?"),
+    leaveFolder: database.prepare("UPDATE local_tracks SET missing = 1 WHERE folder_id = ?"),
+    put: database.prepare(`INSERT INTO local_tracks(track_id, folder_id, path, start_ms, end_ms, size, modified_ms, fingerprint, missing, problem, title, artist, album,
+        album_artist, lead_artist, disc, track, year, genre, isrc, duration_ms, container, codec, lossless, bitrate, sample_rate, bits, cover, added_at)
+      VALUES (?, ?, ?, 0, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(track_id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, size = excluded.size, modified_ms = excluded.modified_ms,
+        fingerprint = excluded.fingerprint, missing = 0, problem = excluded.problem, title = excluded.title, artist = excluded.artist, album = excluded.album,
+        album_artist = excluded.album_artist, lead_artist = excluded.lead_artist, disc = excluded.disc, track = excluded.track, year = excluded.year, genre = excluded.genre, isrc = excluded.isrc,
+        duration_ms = excluded.duration_ms, container = excluded.container, codec = excluded.codec, lossless = excluded.lossless, bitrate = excluded.bitrate,
+        sample_rate = excluded.sample_rate, bits = excluded.bits, cover = excluded.cover
+      ON CONFLICT(path, start_ms) DO NOTHING`),
+    songs: database.prepare(`SELECT t.track_id, t.title, t.artist, t.album, t.album_artist, t.lead_artist, t.disc, t.track, t.isrc, t.duration_ms, t.lossless, t.bitrate, t.sample_rate, t.bits, t.cover, t.path, t.start_ms
+      FROM local_tracks t WHERE t.missing = 0 AND t.problem IS NULL AND t.folder_id IS NOT NULL`),
+    track: database.prepare(`SELECT t.*, f.available FROM local_tracks t LEFT JOIN local_folders f ON f.folder_id = t.folder_id WHERE t.track_id = ?`),
+    here: database.prepare(`SELECT 1 FROM local_tracks t JOIN local_folders f ON f.folder_id = t.folder_id
+      WHERE t.track_id = ? AND t.missing = 0 AND t.problem IS NULL AND f.available = 1`),
+    meta: database.prepare("SELECT value FROM local_meta WHERE name = ?"),
+    setMeta: database.prepare("INSERT INTO local_meta(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value"),
+  };
+  const transaction = (work) => {
+    database.exec("BEGIN IMMEDIATE");
+    try { const result = work(); database.exec("COMMIT"); return result; } catch (error) { database.exec("ROLLBACK"); throw error; }
+  };
+  const now = () => new Date(clock()).toISOString();
+  const notify = () => { for (const listener of listeners) { try { listener(status()); } catch { /* A surface's redraw can't stop a scan. */ } } };
+  const folders = () => sql.folders.all().map((row) => ({ id: row.id, path: row.path, available: row.available === 1, scanned_at: row.scanned_at ?? null,
+    songs: row.songs, unreadable: row.unreadable }));
+
+  function status() {
+    return { scanning: progress ? { ...progress } : null, folders: folders() };
+  }
+
+  async function keepCover(picture) {
+    const data = picture?.data;
+    const type = data && imageType(data);
+    if (!type) return null;
+    const name = `${createHash("sha256").update(data).digest("hex").slice(0, 40)}.${type}`;
+    const file = path.join(covers, name);
+    if (await stat(file).catch(() => null)) return name;
+    await mkdir(covers, { recursive: true, mode: 0o700 });
+    // The terminal and the window can find the same cover at once; each writes its own file and renames it.
+    const draft = `${file}.${randomUUID()}`;
+    await writeFile(draft, data, { mode: 0o600 });
+    await rename(draft, file);
+    return name;
+  }
+
+  async function readFolder(folder, signal) {
+    const root = await stat(folder.path).catch(() => null);
+    // A drive that is not connected says nothing about the songs on it.
+    if (!root?.isDirectory()) { sql.folderState.run(0, null, folder.id); return; }
+    const { found, closed, pictures } = await listAudio(folder.path, signal);
+    if (closed.includes(folder.path)) { sql.folderState.run(0, null, folder.id); return; }
+    const known = new Map();
+    const lost = new Map();
+    for (const row of sql.tracks.all()) {
+      known.set(row.path, row);
+      if (row.missing) lost.set(row.fingerprint, row);
+    }
+    const seen = new Set(found);
+    for (const row of known.values()) {
+      if (row.folder_id === folder.id && !row.missing && !seen.has(row.path)) lost.set(row.fingerprint, row);
+    }
+    progress = { folder: folder.path, read: 0, total: found.length };
+    notify();
+    const folderCovers = new Map();
+    const coverBeside = (directory) => {
+      if (!folderCovers.has(directory)) folderCovers.set(directory, readFolderCover(directory, pictures.get(directory) ?? []).then(keepCover, () => null));
+      return folderCovers.get(directory);
+    };
+    let batch = [];
+    const flush = () => {
+      if (!batch.length) return;
+      const rows = batch;
+      batch = [];
+      transaction(() => { for (const write of rows) write(); });
+      notify();
+    };
+    let next = 0;
+    const readers = Array.from({ length: READERS }, async () => {
+      while (next < found.length) {
+        signal.throwIfAborted();
+        const file = found[next++];
+        const info = await stat(file).catch(() => null);
+        progress.read += 1;
+        if (!info) continue;
+        const modified = Math.round(info.mtimeMs);
+        const before = known.get(file);
+        if (before && before.size === info.size && before.modified_ms === modified) {
+          if (before.missing || before.folder_id !== folder.id) batch.push(() => sql.adopt.run(folder.id, before.track_id));
+        } else {
+          const fingerprint = await fingerprintOf(file, info.size).catch(() => null);
+          if (!fingerprint) continue;
+          // A new path with a lost song's sound is that song, moved or renamed.
+          const moved = before ? null : lost.get(fingerprint);
+          if (moved) lost.delete(fingerprint);
+          let tags = null;
+          let problem = null;
+          try { tags = await readTags(file); }
+          catch (error) { problem = String(error?.message ?? error).slice(0, 300); }
+          const cover = tags ? await keepCover(tags.cover) ?? await coverBeside(path.dirname(file)) : null;
+          const id = before?.track_id ?? moved?.track_id ?? randomUUID();
+          const t = tags ?? namesFromFile(file);
+          batch.push(() => sql.put.run(id, folder.id, file, info.size, modified, fingerprint, problem, t.title ?? null, t.artist ?? null, t.album ?? null,
+            t.album_artist ?? null, t.lead_artist ?? null, t.disc ?? null, t.track ?? null, t.year ?? null, t.genre ?? null, t.isrc ?? null, t.duration_ms ?? null, t.container ?? null,
+            t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, cover, now()));
+        }
+        if (batch.length >= BATCH) { flush(); await pause(); }
+      }
+    });
+    await Promise.all(readers);
+    flush();
+    // What is still lost was deleted or taken elsewhere, unless its folder could not be opened this time.
+    transaction(() => {
+      for (const row of lost.values()) {
+        if (row.folder_id === folder.id && !row.missing && !closed.some((directory) => inside(row.path, directory))) sql.missing.run(row.track_id);
+      }
+      for (const row of known.values()) {
+        if (row.folder_id === folder.id && !row.missing && !seen.has(row.path) && !lost.has(row.fingerprint)) {
+          // Two copies shared one sound: the row that did not move is gone too.
+          const current = sql.track.get(row.track_id);
+          if (current?.path === row.path && !closed.some((directory) => inside(row.path, directory))) sql.missing.run(row.track_id);
+        }
+      }
+      sql.folderState.run(1, now(), folder.id);
+    });
+  }
+
+  // The same song kept twice, as an MP3 beside a FLAC, is one song in the library: the better file stands for both.
+  const quality = (row) => [row.lossless, row.bits ?? 0, row.sample_rate ?? 0, row.bitrate ?? 0];
+  const better = (a, b) => { const x = quality(a), y = quality(b); const at = x.findIndex((value, index) => value !== y[index]); return at < 0 ? a.path < b.path : x[at] > y[at]; };
+  function songsForLibrary() {
+    const chosen = new Map();
+    for (const row of sql.songs.all()) {
+      const key = JSON.stringify([row.title, row.artist, row.album, row.disc, row.track].map((value) => String(value ?? "").normalize("NFKC").toLowerCase()));
+      const same = chosen.get(key) ?? [];
+      const twin = row.album ? same.findIndex((other) => Math.abs((other.duration_ms ?? 0) - (row.duration_ms ?? 0)) < 3000) : -1;
+      if (twin < 0) same.push(row); else if (better(row, same[twin])) same[twin] = row;
+      chosen.set(key, same);
+    }
+    const order = (row) => [row.album_artist ?? row.lead_artist ?? row.artist ?? "", row.album ?? "", String(row.disc ?? 0).padStart(4, "0"), String(row.track ?? 0).padStart(5, "0"), row.path];
+    return [...chosen.values()].flat().map((row) => ({ row, by: order(row) }))
+      .sort((a, b) => { const at = a.by.findIndex((value, index) => value !== b.by[index]); return at < 0 ? 0 : lexicalCompare(a.by[at], b.by[at]); })
+      .map(({ row }) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, album: row.album, isrc: row.isrc,
+        refs: { local_id: row.track_id, ...(row.album_artist ? { album_artist: row.album_artist } : {}), ...(row.lead_artist ? { lead_artist: row.lead_artist } : {}), ...(row.cover ? { artwork_url: `moondog-media://local/cover/${row.cover}` } : {}) } }));
+  }
+  function fillLibrary() {
+    if (!libraryStore) return;
+    const songs = songsForLibrary();
+    const signature = createHash("sha256").update(JSON.stringify(songs)).digest("hex");
+    const held = libraryStore.hasPlaylist(LOCAL_LIBRARY_ID);
+    if (!songs.length && !folders().length) {
+      if (held) libraryStore.deletePlaylist(LOCAL_LIBRARY_ID);
+      return;
+    }
+    if (held && sql.meta.get("library")?.value === signature) return;
+    libraryStore.saveSourceLibrary("local", songs, { name: "Local music" });
+    sql.setMeta.run("library", signature);
+  }
+
+  /** Reads every folder, or joins the reading under way, which then goes around once more. */
+  function scan() {
+    if (scanning) { again = true; return scanning; }
+    scanning = (async () => {
+      try {
+        do {
+          again = false;
+          for (const folder of folders()) await readFolder(folder, closing.signal);
+          closing.signal.throwIfAborted();
+          fillLibrary();
+        } while (again);
+      } finally {
+        scanning = null;
+        progress = null;
+        if (!closing.signal.aborted) notify();
+      }
+      return status();
+    })();
+    return scanning;
+  }
+  const scanSoon = () => { scan().catch(() => {}); };
+
+  /** Adds a folder and starts reading it. Resolves once the folder is accepted; scan() tells when it is read. */
+  async function addFolder(typed, { cwd } = {}) {
+    const wanted = resolveFolder(typed, cwd);
+    const directory = await realpath(wanted).catch(() => null);
+    if (!directory || !(await stat(directory)).isDirectory()) throw localError("local_music_folder_missing", "That folder can't be found.");
+    if (directory === path.parse(directory).root || directory === await realpath(homedir()).catch(() => null)) {
+      throw localError("local_music_folder_too_wide", "Choose the folder your music is in, not the whole disk or home folder.");
+    }
+    try { await readdir(directory); } catch { throw localError("local_music_folder_closed", "Moondog isn't allowed to read that folder."); }
+    const existing = folders();
+    const holds = existing.find((folder) => inside(directory, folder.path));
+    if (holds) { scanSoon(); return { folder: holds, already: true }; }
+    const id = randomUUID();
+    transaction(() => {
+      sql.addFolder.run(id, directory, now());
+      // A wider folder takes over the ones already added inside it, with their songs.
+      for (const folder of existing) if (inside(folder.path, directory)) sql.dropFolder.run(folder.id);
+    });
+    rewatch();
+    notify();
+    scanSoon();
+    return { folder: folders().find((folder) => folder.id === id), already: false };
+  }
+
+  /** Forgets a folder. Its files stay as they are, and its songs leave the local collection. */
+  async function removeFolder(id) {
+    await scanning?.catch(() => {});
+    const folder = folders().find((each) => each.id === id);
+    if (!folder) throw localError("local_music_folder_missing", "That folder isn't one of the music folders.");
+    transaction(() => { sql.leaveFolder.run(id); sql.dropFolder.run(id); });
+    rewatch();
+    fillLibrary();
+    notify();
+    return { folder };
+  }
+
+  /** The song's file and what plays it, or null when it is not on this computer now. */
+  async function track(id) {
+    const row = sql.track.get(String(id ?? ""));
+    if (!row || row.missing || row.problem || !row.available) return null;
+    const info = await stat(row.path).catch(() => null);
+    if (!info?.isFile()) return null;
+    return { id: row.track_id, file: row.path, start_ms: row.start_ms, end_ms: row.end_ms ?? null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
+      album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
+  }
+
+  // A change in a folder is read a few seconds after the last one, so an album being copied is read once.
+  function rewatch() {
+    if (!watching) return;
+    for (const each of watching.watchers) each.close();
+    watching.watchers = [];
+    for (const folder of folders()) {
+      try {
+        const each = watchDirectory(folder.path, { recursive: true, persistent: false }, () => {
+          clearTimeout(watching?.settle);
+          if (watching) { watching.settle = setTimeout(scanSoon, CHANGE_SETTLES_MS); watching.settle.unref?.(); }
+        });
+        each.on("error", () => each.close());
+        watching.watchers.push(each);
+      } catch { /* A folder that can't be watched is still read on the timer. */ }
+    }
+  }
+  /** Reads the folders now and keeps the library in step with them while the room is open. */
+  function watch() {
+    if (watching || closing.signal.aborted) return;
+    watching = { watchers: [], settle: null, timer: setInterval(scanSoon, LOOK_AGAIN_MS) };
+    watching.timer.unref?.();
+    rewatch();
+    scanSoon();
+  }
+
+  return {
+    status, folders, addFolder, removeFolder, scan, watch, track,
+    /** Whether a song's file was here at the last reading. track() looks at the file itself. */
+    has: (id) => Boolean(id && sql.here.get(id)),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    async close() {
+      if (closing.signal.aborted) return;
+      closing.abort();
+      if (watching) {
+        clearInterval(watching.timer);
+        clearTimeout(watching.settle);
+        for (const each of watching.watchers) each.close();
+        watching = null;
+      }
+      await scanning?.catch(() => {});
+      listeners.clear();
+      database.close();
+    },
+  };
+}

@@ -1,6 +1,20 @@
 // Screen text in Brazilian Portuguese (informal você).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "List your music folders": "Ver suas pastas de música",
+  "Add a folder of your own music files": "Adicionar uma pasta com seus arquivos de música",
+  "Take out a music folder": "Remover uma pasta de música",
+  "Read your music folders again": "Ler suas pastas de música de novo",
+  "Your own music files can't be read here.": "Não é possível ler seus arquivos de música aqui.",
+  "not connected": "desconectada",
+  "Choose a music folder to take out": "Escolha a pasta de música para remover",
+  "No music folders yet.": "Ainda não há pastas de música.",
+  "Took out {folder}. Its files are untouched.": "Removi {folder}. Os arquivos continuam intactos.",
+  "Use /library add-folder <folder of music files>.": "Use /library add-folder <pasta com arquivos de música>.",
+  "Reading your music files… {read} of {total}": "Lendo seus arquivos de música… {read} de {total}",
+  "Your music folders:": "Suas pastas de música:",
+  "No music folders yet. Add one with `/library add-folder <folder>`.": "Ainda não há pastas de música. Adicione uma com `/library add-folder <pasta>`.",
+  "{count} files couldn't be read": { one: "Não foi possível ler {count} arquivo", other: "Não foi possível ler {count} arquivos" },
   "Type `/library ` and press Tab for more.": "Digite `/library ` e aperte Tab para ver mais.",
   "Choose a playlist to play": "Escolha a playlist que quer tocar",
   "Write a playlist to disk": "Salvar uma playlist no disco",
