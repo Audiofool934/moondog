@@ -88,6 +88,33 @@ test("a Library message grounds the model in the exact album across an agent res
   assert.deepEqual(pages[1].artists.map((item) => item.name), ["Mara Hale"]);
 });
 
+test("the host finds the listener's own files by name and plays the ones it picks", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const own = (title, id) => ({ title, artist_credit: "Mara Vale", album: "Glass Highway", refs: { local_id: `${id}2345678-1234-4234-8234-123456789abc` } });
+  libraryStore.saveSourceLibrary("local", [own("Midnight Lines", 1), own("Last Tram", 2)], { name: "Local music" });
+  const played = [];
+  const app = new MoondogApplication({ libraryStore, localMusic: { has: () => true } });
+  app.playLibrary = async (request) => { played.push(request); return { state: "playing", player: "moondog", playlist: { id: null, name: "Last Tram - Mara Vale" }, playing: 1, not_found: 0 }; };
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  let found, page;
+  const details = (context) => context.messages.findLast((message) => message.role === "toolResult").details;
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "songs", query: "mara tram" })]),
+    (context) => { found = details(context); return fauxAssistantMessage([fauxToolCall("moondog_collection_list", { playlist_id: "library:local" })]); },
+    (context) => { page = details(context); return fauxAssistantMessage([fauxToolCall("moondog_collection_play", { song_ids: [found.songs[0].id, "s2"] })]); },
+    () => fauxAssistantMessage([fauxText("Last Tram, from your own files.")]),
+  ]);
+  await runtime.prompt("Play Last Tram from my local files.");
+  assert.deepEqual(found.songs, [{ id: "s1", title: "Last Tram", artist: "Mara Vale", on_device: true, album: "Glass Highway" }]);
+  assert.deepEqual(page.playlist.entries.map((entry) => [entry.id, entry.title]), [["s2", "Midnight Lines"], ["s1", "Last Tram"]]);
+  const idOf = (title) => libraryStore.playlist("library:local").entries.find((entry) => entry.title === title).id;
+  assert.deepEqual(played[0].songIds, [idOf("Last Tram"), idOf("Midnight Lines")]);
+});
+
 test("visible record picks can deliver their introduction with the selection, using ids local to that turn", async t => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   libraryStore.savePlaylist({ name: "Dusk", entries: ["Evening", "Morning"].map(album =>

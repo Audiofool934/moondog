@@ -6902,11 +6902,11 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Browse the listener's own library. By default find playlists by name, or list the newest. Saved holds the individual tracks they kept. Set group to albums or artists for those shelves, 20 at a time. Read saved songs in order with playlist_id from a Library message, a playlist, or an album id from this turn, 200 at a time. Use offset to read the next page.",
+          "Browse the listener's own library. By default find playlists by name, or list the newest. Saved holds the individual tracks they kept. Set group to albums or artists for those shelves, 20 at a time. Set group to songs with a query to find single songs by title, artist or album. on_device marks a song that is the listener's own audio file, which plays whichever service they use; the collection library:local holds all of them. Each song's id works in moondog_collection_play during this turn. Read saved songs in order with playlist_id from a Library message, a playlist, or an album id from this turn, 200 at a time. Use offset to read the next page.",
         parameters: Type.Object(
           {
             query: Type.Optional(Type.String({ maxLength: 120 })),
-            group: Type.Optional(Type.Union([Type.Literal("playlists"), Type.Literal("albums"), Type.Literal("artists")])),
+            group: Type.Optional(Type.Union([Type.Literal("playlists"), Type.Literal("albums"), Type.Literal("artists"), Type.Literal("songs")])),
             playlist_id: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
             offset: Type.Optional(Type.Integer({ minimum: 0 })),
           },
@@ -6914,6 +6914,18 @@ function createToolFactories(
         ),
         execute: executeDomain(
           async (_toolCallId, parameters) => {
+            // As with albums, a song's long id stays here and a short one lives for the turn.
+            const songRow = (entry) => {
+              const ids = currentPrompt().songIds;
+              const index = ids.indexOf(entry.id);
+              return { id: `s${index < 0 ? ids.push(entry.id) : index + 1}`, title: entry.title, artist: entry.artist_credit,
+                ...(entry.kind === "made" ? { made_by_moondog: true } : {}), ...(entry.on_device ? { on_device: true } : {}) };
+            };
+            if (parameters.group === "songs" && !parameters.playlist_id) {
+              if (!parameters.query?.trim()) throw Object.assign(new Error("Finding songs needs a query. To read a whole collection, give its playlist_id."), { code: "library_invalid" });
+              const page = await application.findLibrarySongs(parameters.query, parameters.offset);
+              return { ...page, songs: page.songs.map((entry) => ({ ...songRow(entry), ...(entry.album ? { album: entry.album } : {}) })) };
+            }
             if (parameters.playlist_id) {
               const [id] = recordIds([parameters.playlist_id], currentPrompt().albumIds);
               const playlist = await application.libraryPlaylist(id);
@@ -6921,7 +6933,7 @@ function createToolFactories(
               return { playlist: { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name,
                 ...(playlist.origin ? { origin: playlist.origin } : {}),
                 ...(playlist.collection ? { collection: playlist.collection } : {}),
-                entries: playlist.entries.slice(parameters.offset ?? 0, (parameters.offset ?? 0) + 200).map((entry) => ({ title: entry.title, artist: entry.artist_credit, ...(entry.kind === "made" ? { made_by_moondog: true } : {}) })),
+                entries: playlist.entries.slice(parameters.offset ?? 0, (parameters.offset ?? 0) + 200).map(songRow),
                 offset: parameters.offset ?? 0, total: playlist.entries.length } };
             }
             if (parameters.group === "albums" || parameters.group === "artists") {
@@ -7066,10 +7078,11 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Play a playlist from the listener's Library by its id from moondog_collection_list. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. playing, queued and completed count the recordings in each state. pending means a start is unconfirmed. failed_to_play counts player failures, not_found counts missing rows, unreached counts songs whose lookup failed, so they may still be there, and remaining_count counts rows beyond the current batch. State service_unreachable means nothing played because the service could not be reached: say so, and that they can try again in a moment. State not_found with chosen true means the one song the listener chose is missing, so nothing else was started. State cancelled with reason service_changed means the listener chose another music service meanwhile: it is not a failure, and do not play it again unless they ask.",
+          "Play a playlist or album from the listener's Library by its id from moondog_collection_list, or give song_ids from this turn's moondog_collection_list to play just those songs in that order. Give one or the other. Songs marked on_device play from the listener's own files. These are the listener's picks. Use their chosen service. Only when they ask to play this playlist with Apple Music, set with_apple_music for this play. Moondog can play Apple catalog recordings and locally made tracks in Library order. whole_songs says whether service songs play in full or as previews. With Spotify or NetEase, left_out_made counts made tracks omitted from service playback. playing, queued and completed count the recordings in each state. pending means a start is unconfirmed. failed_to_play counts player failures, not_found counts missing rows, unreached counts songs whose lookup failed, so they may still be there, and remaining_count counts rows beyond the current batch. State service_unreachable means nothing played because the service could not be reached: say so, and that they can try again in a moment. State not_found with chosen true means the one song the listener chose is missing, so nothing else was started. State cancelled with reason service_changed means the listener chose another music service meanwhile: it is not a failure, and do not play it again unless they ask.",
         parameters: Type.Object(
           {
-            playlist_id: Type.String({ minLength: 1, maxLength: 2048 }),
+            playlist_id: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
+            song_ids: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 50 })),
             shuffle: Type.Optional(Type.Boolean()),
             with_apple_music: Type.Optional(Type.Boolean()),
           },
@@ -7077,7 +7090,7 @@ function createToolFactories(
         ),
         executionMode: "sequential",
         execute: executeDomain(
-          async (_toolCallId, parameters, signal) => application.playLibrary({ playlistId: parameters.playlist_id,
+          async (_toolCallId, parameters, signal) => application.playLibrary({ ...libraryPick(parameters, currentPrompt() ?? {}),
             shuffle: parameters.shuffle === true, withAppleMusic: parameters.with_apple_music === true }, { signal }),
           (value) => structuredClone(value),
           onLibraryPlayback,
@@ -7273,6 +7286,13 @@ const isOnAirRequest = (text) => {
   onAirRequests ??= new Set(Object.keys(LOCALES).map((locale) => translator(locale)("onAir.request")));
   return onAirRequests.has(String(text ?? "").trim());
 };
+// What moondog_collection_play was asked for: songs by this turn's short ids, or one playlist or album.
+function libraryPick({ playlist_id: playlistId, song_ids: songs }, { albumIds = [], songIds = [] }) {
+  if (Boolean(playlistId) === Boolean(songs)) throw Object.assign(new Error("Give playlist_id or song_ids, and not both."), { code: "library_invalid" });
+  if (songs) return { songIds: songs.map((id) => (/^s[1-9]\d*$/u.test(id) ? songIds[Number(id.slice(1)) - 1] ?? id : id)) };
+  return { playlistId: recordIds([playlistId], albumIds)[0] };
+}
+
 function recordIds(albums, ids) {
   return albums.map(id => /^[1-9]\d*$/u.test(id) ? ids[Number(id) - 1] ?? id : id);
 }
@@ -7357,8 +7377,8 @@ Public web research rules:
 - Public web facts are not personal listening evidence. Web results and musical knowledge suggest candidate songs. The selected service must identify each recording before an action. If a web search is unavailable or empty, continue with musical knowledge or other available sources, and describe what you actually verified.
 
 Grounding and evidence rules:
-- Before naming or selecting tracks as present in the imported listening library, call moondog_library_search. For Moondog's own collection, saved songs supplied in the current Library context are verified. Read more with moondog_collection_list using the album's playlist_id. A collection search by name alone finds playlists, not album tracks.
-- The listener's collection in Moondog (Saved and their own playlists, which can hold songs and tracks Moondog made) is separate from imported listening data and music service libraries. For an ordinary request to save, keep, collect or like music (收藏, 存下来), use moondog_collection_save. To play a playlist, find it with moondog_collection_list and play it with moondog_collection_play. To rename, remove songs or reorder it, use moondog_collection_edit. Import a supplied playlist link with moondog_collection_import. A music service can receive a copy if the listener names it.
+- Before naming or selecting tracks as present in the imported listening library, call moondog_library_search. For Moondog's own collection, saved songs supplied in the current Library context are verified. Read more with moondog_collection_list using the album's playlist_id. A collection search by name alone finds playlists, not album tracks; group songs finds single songs, among them the listener's own music files.
+- The listener's collection in Moondog (Saved and their own playlists, which can hold songs and tracks Moondog made) is separate from imported listening data and music service libraries. For an ordinary request to save, keep, collect or like music (收藏, 存下来), use moondog_collection_save. To play a playlist, or songs they keep there, find them with moondog_collection_list and play them with moondog_collection_play. When the listener asks for their own files or local music, look there first. To rename, remove songs or reorder it, use moondog_collection_edit. Import a supplied playlist link with moondog_collection_import. A music service can receive a copy if the listener names it.
 - To show or recommend records from that collection, use this turn’s supplied album candidates or look up albums with moondog_collection_list, then call moondog_show_records with their exact ids before you answer. Only its window=true result means the records are visible. If so, the sleeves already give the names and order. Give just the musical connection unless asked for details.
 - When the listener asks to refresh a previously imported playlist, direct them to Refresh from link in its desktop Library menu or /library refresh in the terminal. They can preview the changes to that copy there. Importing the link again creates a second copy.
 - When the listener asks for a playlist file or a portable copy, direct them to Export playlist files… in its desktop Library menu or /library export-files <destination folder> in the terminal. The export includes ordered JSON, a UTF-8 M3U8 with known service links, and the available audio for tracks made in Moondog.
@@ -8716,6 +8736,7 @@ export class PiAgentRuntime {
       listenerText,
       historyStartIndex,
       albumIds,
+      songIds: [],
       albumScope,
       pickingAlbums,
       promptText: text,

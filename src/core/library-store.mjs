@@ -576,6 +576,13 @@ class LibraryStore {
       ...(row.playlist_id === SAVED_PLAYLIST_ID ? { saved: true } : {}), ...(exports.length ? { exports } : {}), entries };
   }
 
+  /** The entries with these ids, in the order asked for, wherever they are kept. One no longer kept is left out. */
+  entries(ids) {
+    this.#open();
+    const read = this.#database.prepare("SELECT * FROM library_entries WHERE entry_id = ?");
+    return ids.map((id) => read.get(String(id))).filter(Boolean).map(entryOf);
+  }
+
   // What the library holds, read again only when it changed here or in another window: a long one takes
   // a while to read, and the wall, an album, a search and a conversation each ask for it.
   #holdings() {

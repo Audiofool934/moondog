@@ -109,6 +109,15 @@ test("songs from the listener's own files play on any service, beside a service'
   assert.equal((await apple.app.saveToLibrary({})).titles[0], "File 1");
   assert.equal(apple.libraryStore.playlist("saved").entries[0].refs.local_id, apple.entries[0].refs.local_id, "keeping it keeps the file");
 
+  // Songs picked one by one: found by name, played in the order given, and only what is still kept.
+  const picks = await fixture("spotify");
+  const { songs, total } = await picks.app.findLibrarySongs("glass highway file");
+  assert.deepEqual([total, songs.map((song) => [song.title, song.on_device === true])], [3, [["File 1", true], ["File 2", true], ["File 3", false]]]);
+  const picked = await picks.app.playLibrary({ songIds: [songs[1].id, songs[0].id, "gone"] });
+  assert.deepEqual([picked.state, picked.player, picked.playing, picked.playlist], ["playing", "moondog", 2, { id: null, name: "File 2 - Mara Vale, File 1 - Mara Vale" }]);
+  assert.deepEqual(picks.player.played[0].map((track) => track.file), ["/fictional/2.flac", "/fictional/1.flac"]);
+  assert.deepEqual(await picks.app.playLibrary({ songIds: ["gone"] }), { state: "not_found", chosen: true, playlist: { id: null, name: "" }, not_found: 1 });
+
   const spotify = await fixture("spotify");
   const chosen = await spotify.app.playLibrary({ playlistId: spotify.id, entryId: spotify.entries[1].id });
   assert.deepEqual([chosen.state, chosen.player, chosen.playing, chosen.whole_songs], ["playing", "moondog", 1, true]);
