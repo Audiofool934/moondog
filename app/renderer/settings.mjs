@@ -84,7 +84,8 @@ const INVITE_ERRORS ={ invite_invalid: "inviteInvalid", invite_revoked: "inviteR
 // Window keys on the left, player keys on the right.
 const SHORTCUTS = [[shortcuts.new, "newConversation"], [shortcuts.settings, "settings"], [shortcuts.stop, "stopReply"], ["/", "commands"], [shortcuts.sidebar, "conversations"],
   [shortcuts.library, "library"], [shortcuts.taste, "taste"],
-  [shortcuts.player, "player"], [shortcuts.record, "record"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"]];
+  [shortcuts.player, "player"], [shortcuts.record, "record"], [shortcuts.play, "playPause"], [shortcuts.next, "nextSong"], [shortcuts.previous, "previousSong"], [shortcuts.onAir, "onAir"],
+  [shortcuts.zoomIn, "menuZoomIn"], [shortcuts.zoomOut, "menuZoomOut"], [shortcuts.zoomNone, "menuZoomNone"]];
 const warn = (what, message) => { if (message) console.warn(`[moondog] ${what}: ${message}`); };
 
 // Each control carries a key, so the focus comes back to it when the section redraws. A button

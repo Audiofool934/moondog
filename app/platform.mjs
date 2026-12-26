@@ -30,9 +30,21 @@ export async function savePicture({ dialog, window, write, picture }) {
   return true;
 }
 
-export function windowChrome(platform) {
+// How large the window draws itself, words and all. View › Zoom In goes one step up.
+export const ZOOMS = [0.9, 1, 1.1, 1.25, 1.5];
+export const zoomOf = (value) => (ZOOMS.includes(value) ? value : 1);
+export const zoomStep = (zoom, by) => ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoomOf(zoom)) + by))];
+/** The smallest window at a zoom: the page keeps the room it has at its own size, as far as the screen allows. */
+export const smallestWindow = ({ width, height }, zoom, area) => ({
+  width: Math.min(Math.round(width * Math.max(1, zoom)), area?.width ?? Infinity),
+  height: Math.min(Math.round(height * Math.max(1, zoom)), area?.height ?? Infinity),
+});
+/** The traffic lights stay in the middle of the page's bar, which grows with the zoom. */
+export const lightsAt = (zoom) => ({ x: Math.round(18 * zoom), y: Math.round(22 * zoom) - 7 });
+
+export function windowChrome(platform, zoom = 1) {
   return platform === "darwin"
-    ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 15 } }
+    ? { titleBarStyle: "hiddenInset", trafficLightPosition: lightsAt(zoom) }
     : { autoHideMenuBar: true };
 }
 
@@ -53,13 +65,14 @@ export function accelerators(platform) {
     next: mac ? "Ctrl+Cmd+Right" : "Alt+Shift+Right",
     previous: mac ? "Ctrl+Cmd+Left" : "Alt+Shift+Left",
     onAir: mac ? "Ctrl+Cmd+O" : "Alt+Shift+O",
+    zoomIn: "CmdOrCtrl+Plus", zoomOut: "CmdOrCtrl+-", zoomNone: "CmdOrCtrl+0",
   };
 }
 
 // How a key reads in the window: macOS's symbols in its own order, and the others spelled out.
 export function keyLabel(accelerator, platform) {
   const parts = accelerator.split("+");
-  const key = { Right: "→", Left: "←" }[parts.at(-1)] ?? parts.at(-1);
+  const key = { Right: "→", Left: "←", Plus: "+", "-": "−" }[parts.at(-1)] ?? parts.at(-1);
   const has = (...names) => parts.slice(0, -1).some((part) => names.includes(part));
   if (platform === "darwin") return `${has("Ctrl") ? "⌃" : ""}${has("Alt") ? "⌥" : ""}${has("Shift") ? "⇧" : ""}${has("Cmd", "CmdOrCtrl") ? "⌘" : ""}${key}`;
   return [...(has("Ctrl", "CmdOrCtrl") ? ["Ctrl"] : []), ...(has("Alt") ? ["Alt"] : []), ...(has("Shift") ? ["Shift"] : []), key].join("+");

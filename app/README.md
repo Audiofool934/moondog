@@ -292,6 +292,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat window is typed in all the time.
   `⌃⌘P` plays or pauses, and `⌃⌘→` and `⌃⌘←` skip, from the Playback menu; the media keys work too. `⌃⌘O` goes on or off the air.
   `⌥⌘S` and `⌥⌘P` show or hide the conversations and the player; a narrow window folds them on its own. `⌥⌘L` turns the room between the conversation and the library. `⌥⌘R` folds or opens the record. `⌥⌘T` opens or closes your taste.
+  `⌘+`, `⌘−` and `⌘0`, from the View menu, draw the whole window larger, smaller or at its own size, and the next start keeps it. The smallest window grows with it.
   On Windows and Linux, Control replaces Command in editing shortcuts, in New, Settings and Stop, and in selecting or deleting several rows.
   There, Ctrl+Shift+S, Ctrl+Shift+P, Ctrl+Shift+R and Ctrl+Shift+T show or hide the conversations, the player, the record and your taste, and Ctrl+Shift+L turns the room to the library and back.
   Alt+Shift+P plays or pauses, and Alt+Shift+Right and Alt+Shift+Left skip.
