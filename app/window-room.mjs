@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
-import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
+import { formatImportReceipt, formatLocalResult, problemReportText } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
@@ -20,6 +20,7 @@ import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { createListenerRuntime } from "../src/runtime/listener-runtime.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
+import { noteProblem } from "../src/core/recent-problems.mjs";
 
 // Every Spotify read counts against the listener's app quota, and a used-up quota blocks player reads
 // for hours. The window's clock runs on its own between reads, so a showing window reads just after
@@ -1224,6 +1225,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     sendStatus();
     send({ type: "branched", session: sessionOf(slot) });
   }
+  function problemReport() {
+    send({ type: "problem-report", text: problemReportText(base.problemReport(current.runtime.publicStatus?.() ?? null)) });
+  }
   function memories() {
     const summary = base.memorySummary?.({ limit: 100 });
     send({ type: "memories", state: summary?.state ?? "unavailable", memories: (summary?.memories ?? []).map((memory) => ({
@@ -1847,6 +1851,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     devices: () => devices(),
     transfer: (data) => transfer(data.ref),
     memories: () => memories(),
+    "problem-report": () => problemReport(),
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
@@ -1999,6 +2004,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         if (data.type === "quit") return void await stop();
         await handlers[data.type]?.(data);
       } catch (error) {
+        noteProblem(data.type, error);
         // A message that could not be saved, as on a full disk, goes back to the composer whole.
         const { session, key, text, images, libraryRef, profileSeed } = data;
         send({ type: "notice", code: data.type, message: errorText(error), ...(data.type === "prompt" && session ? { session, text,

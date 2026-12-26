@@ -5,6 +5,7 @@ import { chmod, lstat, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import { coded, readMessages, secureDirectory, SERVER_PROTOCOL, writeMessage } from "./protocol.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 export const IDLE_EXIT_MS = 60_000;
 // A client this far behind has stopped reading. It is let go, and opens its room again when it is back.
@@ -24,6 +25,7 @@ const RUNAWAY_MS = 10_000;
 export function containErrors({ output = process.stderr, exit = () => process.exit(1), target = process } = {}) {
   let recent = [];
   const contain = (error) => {
+    noteProblem("server", error);
     const now = Date.now();
     output.write(`${new Date(now).toISOString()} A stray error in the Moondog server: ${error?.stack ?? String(error)}\n`);
     recent = [...recent.filter((at) => now - at < RUNAWAY_MS), now];

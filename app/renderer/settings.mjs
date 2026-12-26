@@ -194,7 +194,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     const next = sections.includes(name) ? name : "general";
     const wasOpen = isOpen;
     const moved = next !== section;
-    if (moved) { data.error = null; scroller.scrollTop = 0; }
+    if (moved) { data.error = null; data.report = null; scroller.scrollTop = 0; }
     section = next;
     clearTimeout(closing);
     delete sheet.dataset.state;
@@ -1585,7 +1585,27 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       pair.append(term, make("dd", "", say(label)));
       keys.append(pair);
     }
-    return [group(null, title, link(SITE.replace("https://", ""), SITE)), updatesGroup(), group(say("shortcuts"), keys)].filter(Boolean);
+    return [group(null, title, link(SITE.replace("https://", ""), SITE)), updatesGroup(), reportGroup(), group(say("shortcuts"), keys)].filter(Boolean);
+  }
+
+  // What a problem report needs, shown whole before anything is copied.
+  function reportGroup() {
+    if (!data.report) return group(say("reportProblem"), button(say("makeReport"), "button small", () => send({ type: "problem-report" }), "make-report"));
+    const text = make("pre", "report", data.report);
+    text.tabIndex = 0;
+    text.setAttribute("aria-label", say("reportProblem"));
+    const copy = button(say(data.copied === "report" ? "copied" : "copyReport"), "button small", async () => {
+      try { await navigator.clipboard.writeText(data.report); } catch (error) {
+        warn("copy", error?.message);
+        getSelection()?.selectAllChildren(text);
+        return;
+      }
+      data.copied = "report";
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => { data.copied = null; render(); }, 1600);
+      render();
+    }, "copy-report");
+    return group(say("reportProblem"), note(say("reportNote")), text, copy);
   }
 
   // Updates: stable or beta, and a check that answers here. The window's update button and the
@@ -1742,6 +1762,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       data.devicesLoading = false;
       warn("devices", message.error);
     }
+    if (message.type === "problem-report") data.report = message.text;
     if (message.type === "memories") data.memories = message.memories ?? [];
     if (message.type === "music-folders") data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
     if (message.type === "netease-checked") data.neteaseCheck = "done";
