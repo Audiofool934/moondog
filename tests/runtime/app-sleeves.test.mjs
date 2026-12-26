@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { sleevePrint } from "../../app/renderer/sleeves.mjs";
+import { PICTURES, sleevePrint, sleeveShape } from "../../app/renderer/sleeves.mjs";
 
 const TITLES = Array.from({ length: 400 }, (_, index) => `${["Paper Rooms", "Night Signals", "深夜散步", "Tin Roof"][index % 4]} ${index}`);
 
@@ -25,5 +25,15 @@ test("a printed sleeve is a closed path of real numbers, for a title in any scri
   for (const title of ["", "X", "فرقة القمر", "🌕", "雨后的站台（2019 现场版）", "A".repeat(2000)]) {
     const { path } = sleevePrint(title);
     assert.match(path, /^(?:M[-\d. L]+Z)+$/u, title);
+  }
+});
+
+test("the full window's Sleeve scene can draw every print the wall can", () => {
+  // The scene's shader holds 25 numbers and knows the pictures by their place in this order.
+  assert.deepEqual([...PICTURES].sort(), [...new Set(TITLES.map((title) => sleevePrint(title).kind))].sort());
+  for (const title of [...TITLES, ""]) {
+    const { kind, numbers } = sleeveShape(title);
+    assert.equal(kind, sleevePrint(title).kind);
+    assert.ok(numbers.length <= 25 && numbers.every(Number.isFinite), `${kind} has ${numbers.length} numbers`);
   }
 });

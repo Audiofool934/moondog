@@ -1389,6 +1389,7 @@ const songLand = createSongLand({ onEnough: () => fullWindow.turn(), song() {
 const fullWindow = createFullWindow({ $, t: tr, store, room: {
   record: () => record,
   recordAway: () => recordButton.classList.contains("away"),
+  album: () => { const now = nowPlaying(); return now?.album || now?.title || ""; },
   playing: () => Boolean(nowPlaying()?.playing),
   armDown: () => armDown(nowPlaying()),
   colours: () => grooveColours(moodPalette, dark.matches),
