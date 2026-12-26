@@ -640,18 +640,19 @@ const doctorLabels = {
   "spotify.connected_action_scopes": N_("Spotify permissions"),
 };
 
-const SERVER = { running: "running", not_in_use: "not in use here", off: "off" };
+const SERVER = { running: "running", not_in_use: "not in use here", not_running: "not running", cut_off: "not running, and the last one ended without closing", off: "off" };
+const ago = (minutes) => (minutes < 120 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} hours` : `${Math.round(minutes / 1440)} days`);
 
 /** The report as plain lines, in English for whoever reads it. */
 export function problemReportText(report) {
   return [
     `Moondog ${report.version}`,
     `System: ${report.system}, Node ${report.node}`,
-    `Server: ${SERVER[report.server]}, this process open for ${report.running_minutes} min`,
+    `Server: ${SERVER[report.server]}${report.running_minutes === null ? "" : `, this process open for ${ago(report.running_minutes)}`}`,
     `Model: ${report.model}`,
     `Music service: ${report.music_service}`,
-    ...(report.problems.length ? ["Recent errors:", ...report.problems.map(({ minutes_ago: ago, area, code, count }) => `  ${ago} min ago, ${area}: ${code}${count > 1 ? ` (${count} times)` : ""}`)]
-      : ["Recent errors: none since it opened"]),
+    ...(report.problems.length ? ["Recent errors:", ...report.problems.map(({ minutes_ago: minutes, area, code, count }) => `  ${ago(minutes)} ago, ${area}: ${code}${count > 1 ? ` (${count} times)` : ""}`)]
+      : ["Recent errors: none"]),
     ...(report.log ? [`Log: ${report.log}`] : []),
   ].join("\n");
 }
