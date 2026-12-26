@@ -177,7 +177,7 @@ const listeningEvaluationFiles = [
   "tests/runtime/listening-relationship.test.mjs",
   "tests/runtime/listening-session.test.mjs",
 ];
-export const maximumReleaseEntries = 616 + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 622 + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

@@ -803,11 +803,14 @@ export class LocalMemoryStore {
   #clock;
   #closed = false;
   #processId;
+  #writerIsAlive;
 
-  constructor(database, { clock = () => new Date(), processId = process.pid } = {}) {
+  constructor(database, { clock = () => new Date(), processId = process.pid, exclusive = false } = {}) {
     this.#database = database;
     this.#clock = clock;
     this.#processId = processId;
+    // No other process can be writing while this one owns the file, whatever a reused process ID says.
+    this.#writerIsAlive = exclusive ? () => false : writerIsAlive;
   }
 
   #assertOpen() {
@@ -819,7 +822,7 @@ export class LocalMemoryStore {
     const row = this.#database.prepare(`SELECT e.entry_id, e.user_text, e.assistant_text, w.pid
       FROM conversation_entries e JOIN conversation_writers w ON w.entry_id = e.entry_id
       WHERE e.session_id = ? AND e.outcome = 'running' AND w.pid != ?`).all(sessionId, this.#processId)
-      .find((candidate) => writerIsAlive(candidate.pid));
+      .find((candidate) => this.#writerIsAlive(candidate.pid));
     return row ? { entry_id: row.entry_id, user_text: row.user_text, assistant_text: row.assistant_text } : null;
   }
 
@@ -1752,7 +1755,7 @@ export class LocalMemoryStore {
       const writers = this.#database.prepare(`SELECT e.entry_id, e.assistant_text, w.pid FROM conversation_writers w
         JOIN conversation_entries e USING (entry_id) WHERE w.session_id = ? AND w.pid != ? AND e.outcome = 'running'`).all(sessionId, this.#processId);
       for (const { entry_id, assistant_text, pid } of writers) {
-        if (writerIsAlive(pid)) continue;
+        if (this.#writerIsAlive(pid)) continue;
         this.#database.prepare("UPDATE conversation_entries SET outcome = 'interrupted', assistant_text = ? WHERE entry_id = ?")
           .run(unfinishedConversationReply(assistant_text), entry_id);
         this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entry_id);
@@ -1816,7 +1819,7 @@ export class LocalMemoryStore {
       const left = this.#database.prepare(`SELECT run_id, pid FROM session_inputs WHERE session_id = ? AND pid != ?
         AND state IN ('queued', 'held', 'starting') AND kind IN (${kinds.map(() => "?").join(", ")})`).all(sessionId, this.#processId, ...kinds);
       const adopt = this.#database.prepare("UPDATE session_inputs SET pid = ?, state = 'held' WHERE run_id = ?");
-      for (const { run_id, pid } of left) if (!writerIsAlive(pid)) adopt.run(this.#processId, run_id);
+      for (const { run_id, pid } of left) if (!this.#writerIsAlive(pid)) adopt.run(this.#processId, run_id);
       if (commands) {
         const saved = this.#database.prepare("SELECT queued_json FROM conversation_branches WHERE session_id = ?").get(sessionId).queued_json;
         for (const text of JSON.parse(saved)) {
@@ -2746,6 +2749,8 @@ export async function openLocalMemoryStore({
   databasePath = defaultMoondogMemoryPath,
   clock,
   processId,
+  // Owns the file until it closes or its process ends: every other connection is refused, whatever its version.
+  exclusive = false,
 } = {}) {
   const parent = path.dirname(path.resolve(databasePath));
   await mkdir(parent, { recursive: true, mode: 0o700 });
@@ -2754,8 +2759,12 @@ export async function openLocalMemoryStore({
   const DatabaseSync = await databaseConstructor();
   const database = new DatabaseSync(path.resolve(databasePath));
   try {
-    database.exec("PRAGMA busy_timeout = 5000");
+    // An owner that is refused hears so at once.
+    database.exec(`PRAGMA busy_timeout = ${exclusive ? 0 : 5000}`);
+    if (exclusive) database.exec("PRAGMA locking_mode = EXCLUSIVE");
     database.exec("PRAGMA journal_mode = WAL");
+    // Exclusive mode keeps the first write lock, so take one now.
+    if (exclusive) database.exec("BEGIN IMMEDIATE; COMMIT");
     database.exec("PRAGMA foreign_keys = ON");
     database.exec("PRAGMA trusted_schema = OFF");
     const currentVersion = database.prepare("PRAGMA user_version").get()
@@ -2770,9 +2779,13 @@ export async function openLocalMemoryStore({
     if (process.platform !== "win32") {
       await chmod(path.resolve(databasePath), 0o600);
     }
-    return new LocalMemoryStore(database, { clock, processId });
+    return new LocalMemoryStore(database, { clock, processId, exclusive });
   } catch (error) {
     database.close();
+    // SQLITE_BUSY and SQLITE_LOCKED, with any extended code.
+    if (exclusive && [5, 6].includes(error?.errcode & 0xff)) {
+      throw Object.assign(new Error("Another Moondog is using this state directory."), { code: "memory_in_use" });
+    }
     throw error;
   }
 }
