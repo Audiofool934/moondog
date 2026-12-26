@@ -1310,8 +1310,12 @@ export class AppleProjectionDomainServices {
     return readImportSourceHistory({ ...options, listeningHistoryStore: this.#listeningHistoryStore, subjectId: this.#subjectId });
   }
 
+  profileState() {
+    return "ready";
+  }
+
   async readAhead(options) {
-    return await this.#listeningHistoryStore?.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? false;
+    return await this.#listeningHistoryStore?.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? null;
   }
 
   recentAttention() {

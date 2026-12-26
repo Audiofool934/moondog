@@ -58,6 +58,8 @@ const playlistEntries = (found) => found.tracks.map((track) => ({
   ...(track.album ? { album: track.album } : {}), ...(track.isrc ? { isrc: track.isrc } : {}),
 }));
 const playlistSource = ({ provider, id, url, cover }) => ({ provider, id, url, ...(cover ? { cover } : {}) });
+// How long a reply waits for a long history to be read before it goes on with the reading as saved.
+const REPLY_PATIENCE_MS = 300;
 const TITLE_LANGUAGE_TIMEOUT_MS = 10_000;
 
 // Whether a record's name is written in a language. A short name gives the word-based guess little to
@@ -486,7 +488,7 @@ export class MoondogApplication {
       const choices = getChoices();
       return { state: "missing", total_claims: 0, claims: [], next_offset: null, ...(choices ? { listener_choices: choices } : {}) };
     }
-    await this.readListeningAhead();
+    if (!input?.unchecked) await this.readListeningAhead();
     return readListenerProfile({
       store: this.domainServices.getListenerProfileStore(),
       getInput: readingThrough => this.getProfileBuildContext(readingThrough).input,
@@ -506,9 +508,28 @@ export class MoondogApplication {
     }
   }
 
-  /** Reads a long listening history in small steps before a reply or the Taste page needs it. */
+  /**
+   * Reads a long listening history in small steps before a reply or the Taste page needs it. True once it
+   * is read, false when it stopped or is too long to keep, and null with no history to read.
+   */
   async readListeningAhead(options) {
-    return await this.domainServices?.readAhead?.(options) ?? false;
+    return await this.domainServices?.readAhead?.(options) ?? null;
+  }
+
+  /**
+   * The profile's state and the saved reading, for a reply. A reply doesn't wait for a long history: past
+   * a moment, it gets the reading as saved, marked as not checked yet, and the read goes on behind it.
+   */
+  async replyProfile({ patienceMs = REPLY_PATIENCE_MS } = {}) {
+    let timer;
+    const read = this.readListeningAhead().catch(() => null);
+    const outcome = await Promise.race([read, new Promise((resolve) => { timer = setTimeout(resolve, patienceMs, false); })]);
+    clearTimeout(timer);
+    if (outcome !== false) {
+      const [profile, reading] = await Promise.all([this.profileStatus(), this.getListenerProfile()]);
+      return { state: profile.state, reading };
+    }
+    return { state: this.domainServices.profileState(), reading: await this.getListenerProfile({ unchecked: true }) };
   }
 
   // The room's background rebuild, on a slow cadence. A build asked for in another

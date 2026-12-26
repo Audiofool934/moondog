@@ -2783,6 +2783,10 @@ class ListeningHistoryStore {
         if (done) return value;
       }
     };
+    // Every reply says what the history covers, and none waits for the rest.
+    this.listeningCoverage({ subjectId: subject });
+    await nextTurn();
+    if (stopped()) return false;
     if (this.#plays?.subjectId !== subject) {
       const mark = this.#playsMark();
       if (mark.events.rows > KEPT_PLAYS_LIMIT) return false;
@@ -2796,10 +2800,6 @@ class ListeningHistoryStore {
       this.#projection = { version: `${subject}:${this.listeningDataVersion()}`, value };
     }
     const projection = this.#projection.value;
-    // Every reply also says what the history covers.
-    this.listeningCoverage({ subjectId: subject });
-    await nextTurn();
-    if (stopped()) return false;
     // Without a saved reading there is nothing to check against the history.
     const through = this.#readingThrough(subject);
     if (!through) return true;

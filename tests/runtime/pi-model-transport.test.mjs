@@ -92,6 +92,7 @@ function applicationFixture({ spotify = false } = {}) {
     memoryStatus: () => ({ state: "not_persistent" }),
     sourceStatus: async () => ({ state: "missing", latest: null }),
     profileStatus: async () => ({ state: "not_materialized" }),
+    replyProfile: async () => ({ state: "not_materialized" }),
     spotifyReady: () => spotify,
     agentCapabilityDescriptors: () => spotify
       ? listAgentCapabilityDescriptors({ spotifyReady: true }).filter((item) => item.capability_id === "spotify.player.control")

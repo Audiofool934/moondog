@@ -8005,10 +8005,9 @@ function productContext(application, query, now, { runtime, source }) {
 
 async function trustedContextSnapshot(application, runtimeStatus, query, now) {
   try {
-    const [source, profile, listenerModel] = await Promise.all([
+    const [source, { state: profileState, reading: listenerModel }] = await Promise.all([
       application.sourceStatus(),
-      application.profileStatus(),
-      application.getListenerProfile?.(),
+      application.replyProfile(),
     ]);
     const memory = application.memoryStatus();
     const memoryContext = application.memoryContext?.(query) ?? {
@@ -8031,7 +8030,7 @@ async function trustedContextSnapshot(application, runtimeStatus, query, now) {
           complete_listening_history: false,
         },
       }),
-      profile: { state: profile.state },
+      profile: { state: profileState },
       listening_coverage: application.listeningCoverage?.() ?? null,
       recent_attention: application.recentAttention?.() ?? null,
       listener_model: compactListenerProfile(listenerModel),
