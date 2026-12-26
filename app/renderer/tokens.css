@@ -90,7 +90,9 @@
   --scrim: color-mix(in srgb, var(--canvas) 80%, transparent);
 
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Noto Sans", "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", sans-serif;
-  --serif: "New York", ui-serif, "Songti SC", "Songti TC", "Hiragino Mincho ProN", "AppleMyungjo", Georgia, serif;
+  /* Names the window finds on a Mac: it knows neither New York nor ui-serif. Charter's weight and size sit beside
+     Songti's; the faces after it give each other script its own. */
+  --serif: Charter, "Songti SC", "Songti TC", "Hiragino Mincho ProN", "AppleMyungjo", Georgia, serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
 
   /* Type: UI text is small and steady; Moondog's replies are the one place that reads like a page. */

@@ -224,7 +224,8 @@ export function printPoster(canvas, { title, line = "", rows = [], bands, made =
   let y = 1046 - (heading.lines.length - 1) * 14;
   ctx.fillStyle = css(ink);
   for (const words of heading.lines) { ctx.fillText(words, EDGE - heading.size * 0.04, y); y += heading.size * 1.12; }
-  y += 30 - heading.size * 1.12;
+  // The line under it stands clear of the tail of a "g", however large the name is set.
+  y += 25 + heading.size * 0.24 - heading.size * 1.12;
   if (line) { ctx.font = `400 16px ${sans}`; ctx.fillStyle = css(ink, 0.62); ctx.fillText(fitted(ctx, line, room), EDGE, y); }
 
   // As many columns as the names need, so a short list keeps its lines long.
