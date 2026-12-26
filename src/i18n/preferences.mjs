@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { writePrivateJson } from "../core/state-directory.mjs";
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
 import { normalizeLocale, systemLocale } from "./index.mjs";
 
@@ -22,9 +23,7 @@ export async function readLanguagePreference(environment = process.env) {
 export async function writeLanguagePreference(locale, environment = process.env) {
   const language = normalizeLocale(locale);
   if (!language) throw new Error(`Unsupported language: ${locale}`);
-  const file = resolveLanguagePreferenceFile(environment);
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, `${JSON.stringify({ version: 1, language }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(resolveLanguagePreferenceFile(environment), { version: 1, language });
   return language;
 }
 

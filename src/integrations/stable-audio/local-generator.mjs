@@ -10,7 +10,7 @@ import { access, appendFile, chmod, constants, mkdir, open, readdir, readFile, r
 import { availableParallelism, homedir } from "node:os";
 import path from "node:path";
 
-import { resolveMoondogStateDirectory, watchSharedFile } from "../../core/state-directory.mjs";
+import { resolveMoondogStateDirectory, watchSharedFile, writePrivateJson } from "../../core/state-directory.mjs";
 import { streamVariation } from "../../profile/taste-compiler.mjs";
 import { resolveMoondogAuthFile } from "../../runtime/pi/persistent-credential-store.mjs";
 import { readLoudness } from "./cover.mjs";
@@ -155,9 +155,7 @@ export async function writeGenerationSettings({ enabled, path: folder, source, m
     ...(managed ? { source: "managed" } : {}),
     model: chosen,
   };
-  const file = resolveGenerationSettingsFile(environment);
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, `${JSON.stringify(document, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(resolveGenerationSettingsFile(environment), document);
   return readGenerationSettings(environment, { platform, arch });
 }
 

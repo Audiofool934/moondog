@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { statSync, unwatchFile, watchFile } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 
 /** The one directory that holds a listener's private Moondog state. */
 export function resolveMoondogStateDirectory(environment = process.env) {
@@ -17,6 +20,28 @@ export function resolveMoondogStateDirectory(environment = process.env) {
     return path.join(path.resolve(xdgState), "moondog");
   }
   return path.join(homedir(), ".local", "state", "moondog");
+}
+
+/**
+ * Saves a small private file whole. Another Moondog may read it at any moment, and the disk may be full,
+ * so the old file stays until the new one is complete.
+ */
+export async function writePrivateJson(file, value) {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx", flush: true });
+    for (let attempt = 1; ; attempt += 1) {
+      try { await rename(temporary, file); break; }
+      catch (error) {
+        // Windows refuses to replace a file while another process reads it.
+        if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error.code) || attempt === 10) throw error;
+        await wait(20 * attempt);
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 /**
