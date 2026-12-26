@@ -1,0 +1,117 @@
+// Starts the local server as its own process, so that it outlives the client that needed it. On a Mac
+// with the app installed, launchd starts the app's own program: macOS gives permission to read the Music
+// app to the app that a process belongs to.
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, constants, openSync } from "node:fs";
+import { readFile, stat, truncate, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { RUN_VARIABLES, secureDirectory, SERVER_PROTOCOL } from "./protocol.mjs";
+
+const LAUNCHER = fileURLToPath(new URL("../../../scripts/moondog.mjs", import.meta.url));
+const MAX_LOG_BYTES = 1024 * 1024;
+const ARGUMENTS = ["--disable-warning=ExperimentalWarning"];
+
+/** What a server inherits: the caller's environment without its model, its keys, or its terminal. */
+export function serverEnvironment({ state, config }, environment = process.env) {
+  const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => !RUN_VARIABLES.includes(name) && !["TERM", "COLUMNS", "LINES", "NODE_OPTIONS"].includes(name)));
+  return { ...kept, MOONDOG_STATE_HOME: state, MOONDOG_CONFIG_HOME: config };
+}
+
+/** The Mac app whose server this client can talk to. outdated: one is installed, but speaks another protocol. */
+export async function findMacApp({ applications = [path.join(os.homedir(), "Applications"), "/Applications"] } = {}) {
+  let outdated = false;
+  for (const directory of applications) {
+    const app = path.join(directory, "Moondog.app");
+    const resources = path.join(app, "Contents", "Resources");
+    const program = path.join(app, "Contents", "MacOS", "Moondog");
+    if (!await stat(program).catch(() => null)) continue;
+    const source = await readFile(path.join(resources, "src/runtime/server/protocol.mjs"), "utf8").catch(() => "");
+    if (Number(/^export const SERVER_PROTOCOL = (\d+);$/mu.exec(source)?.[1]) === SERVER_PROTOCOL) {
+      return { program, launcher: path.join(resources, "scripts/moondog.mjs"), outdated: false };
+    }
+    outdated = true;
+  }
+  return outdated ? { outdated } : null;
+}
+
+const xml = (value) => String(value).replace(/[&<>]/gu, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[character]);
+/** A launchd job that runs once: not at login, and not again when it ends. */
+export function launchdJob({ label, program, launcher, paths, environment }) {
+  // This is written to a file, so only settings Moondog knows go in, and no keys.
+  const settings = Object.fromEntries(Object.entries(serverEnvironment(paths, environment))
+    .filter(([name]) => name === "PATH" || name === "MOONDOG_STATE_HOME" || name === "MOONDOG_CONFIG_HOME" || (/^MOONDOG_/u.test(name) && !/KEY|TOKEN|SECRET/u.test(name))));
+  const pair = (name, value) => `    <key>${xml(name)}</key>\n    <string>${xml(value)}</string>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${xml(label)}</string>
+  <key>ProgramArguments</key>
+  <array>
+${[program, ...ARGUMENTS, launcher, "serve"].map((value) => `    <string>${xml(value)}</string>\n`).join("")}  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+${pair("ELECTRON_RUN_AS_NODE", "1")}${Object.entries(settings).map(([name, value]) => pair(name, value)).join("")}  </dict>
+  <key>StandardOutPath</key>
+  <string>${xml(paths.log)}</string>
+  <key>StandardErrorPath</key>
+  <string>${xml(paths.log)}</string>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+`;
+}
+
+const launchctl = (args) => new Promise((resolve, reject) => {
+  execFile("/bin/launchctl", args, { timeout: 10_000 }, (error) => (error ? reject(error) : resolve()));
+});
+async function startWithLaunchd(app, paths, environment, run) {
+  const label = `ai.audiofool.moondog.server.${createHash("sha256").update(`${paths.state}\0${paths.config}`).digest("hex").slice(0, 12)}`;
+  const domain = `gui/${process.getuid()}`;
+  const file = path.join(paths.state, "server.plist");
+  const job = launchdJob({ label, ...app, paths, environment });
+  const same = await readFile(file, "utf8").catch(() => null) === job;
+  // The same job may be there from an earlier start, or from another client starting now. Kickstart
+  // leaves one that runs alone.
+  if (same && await run(["kickstart", `${domain}/${label}`]).then(() => true, () => false)) return;
+  if (!same) {
+    await run(["bootout", `${domain}/${label}`]).catch(() => {});
+    await writeFile(file, job, { mode: 0o600 });
+  }
+  await run(["bootstrap", domain, file]).catch(() => {});
+  await run(["kickstart", `${domain}/${label}`]);
+}
+
+/**
+ * Starts a server and returns { by, exited }: exited settles with its exit code when this process can
+ * know it. The caller then waits for the socket.
+ */
+export async function startServer({ paths, environment = process.env, platform = process.platform, applications, run = launchctl } = {}) {
+  await secureDirectory(paths.state, { create: true });
+  if ((await stat(paths.log).catch(() => null))?.size > MAX_LOG_BYTES) await truncate(paths.log);
+  const inApp = Boolean(process.versions.electron);
+  const app = platform === "darwin" && !inApp ? await findMacApp({ applications }) : null;
+  if (app && !app.outdated) {
+    await startWithLaunchd(app, paths, environment, run);
+    // launchd keeps the exit code, so ask again after a while. Starting one that runs does nothing.
+    return { by: "app", exited: new Promise((resolve) => { setTimeout(resolve, 3_000).unref(); }) };
+  }
+  const log = openSync(paths.log, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
+  try {
+    const child = spawn(process.execPath, [...ARGUMENTS, LAUNCHER, "serve"], {
+      cwd: paths.state, detached: true, stdio: ["ignore", log, log],
+      env: { ...serverEnvironment(paths, environment), ...(inApp ? { ELECTRON_RUN_AS_NODE: "1" } : {}) },
+    });
+    const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", () => resolve(1)); });
+    child.unref();
+    return { by: "node", outdatedApp: Boolean(app?.outdated), exited };
+  } finally {
+    closeSync(log);
+  }
+}

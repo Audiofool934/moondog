@@ -4,13 +4,13 @@
 // keeps going when the window hides.
 import { app, autoUpdater as squirrel, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, nativeTheme, protocol, screen, shell, utilityProcess } from "electron";
 import electronUpdater from "electron-updater";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { readLoginShellPath } from "../src/core/host.mjs";
 import { resolveMoondogStateDirectory } from "../src/core/state-directory.mjs";
 import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
@@ -87,10 +87,7 @@ let locale = "en";
 
 // Opened from Finder or the Dock, the app gets a minimal PATH, and the core couldn't find
 // programs such as codex for web research. The packaged app gives it the PATH a login shell sets.
-const loginShellPath = !needsLoginShell(process.platform, app.isPackaged) ? Promise.resolve(null) : new Promise((resolve) => {
-  execFile(os.userInfo().shell || "/bin/zsh", ["-lc", 'printf "\\n__MOONDOG_PATH__%s\\n" "$PATH"'], { timeout: 3000 },
-    (_error, stdout) => resolve(String(stdout ?? "").match(/__MOONDOG_PATH__(.+)/u)?.[1] ?? null));
-});
+const loginShellPath = needsLoginShell(process.platform, app.isPackaged) ? readLoginShellPath() : Promise.resolve(null);
 
 function coreEnvironment(shellPath) {
   const environment = { ...process.env };
