@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "plugins": [],
+  "rules": { "no-undef": "error" },
+  "env": { "builtin": true, "node": true },
+  "ignorePatterns": ["**/vendor/**", "**/dist/**"],
+  "overrides": [
+    {
+      "files": ["app/renderer/**", "app/check-*.mjs", "app/*preload.cjs", "site/**"],
+      "env": { "browser": true },
+      "globals": {
+        "close": "off", "event": "off", "external": "off", "find": "off", "focus": "off", "history": "off", "length": "off",
+        "name": "off", "open": "off", "origin": "off", "parent": "off", "print": "off", "scroll": "off", "self": "off", "status": "off", "stop": "off", "top": "off"
+      }
+    }
+  ]
+}
