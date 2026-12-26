@@ -29,6 +29,8 @@ Full Apple Music songs and Music app control remain macOS-only; Windows and Linu
 
 The public history starts with a new Git history that excludes internal planning documents, imported data, local databases, credentials, generated runs, and private verification output.
 `npm run verify:release-tree` checks the tracked tree and every blob reachable from branches, tags, and remotes against a path allowlist and content markers such as user paths, keys, and tokens.
+A pull request's run on GitHub reads only that pull request's history and its base branch, so another branch's unmerged work can't fail it.
+A push to `main`, a release and a run by hand read every branch, tag and remote.
 This is a bounded publication check, not a security audit.
 
 ## Checks
