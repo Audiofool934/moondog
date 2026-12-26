@@ -113,7 +113,8 @@ test("the desktop window has no accent color: every color written in its style s
 
 test("the project page plays the desktop app's own window and room rather than a copy", () => {
   assert.match(source("site/window/window.mjs"), /import "\.\.\/\.\.\/app\/renderer\/renderer\.mjs";/u);
-  assert.match(source("site/window/host.mjs"), /import \{ runWindowRoom \} from "\.\.\/\.\.\/app\/window-room\.mjs";/u);
+  assert.match(source("site/window/host.mjs"), /import \{[^}]*\bopenSceneRoom\b[^}]*\} from "\.\/agent\.mjs";/u);
+  assert.match(source("site/window/agent.mjs"), /import \{ runWindowRoom \} from "\.\.\/\.\.\/app\/window-room\.mjs";/u);
   const appModules = new Set(readdirSync(path.join(root, "app/renderer")).filter(name => name.endsWith(".mjs")));
   const copies = sourceFiles("site").filter(file => !file.startsWith("site/shims/") && appModules.has(path.basename(file)));
   assert.deepEqual(copies, [], "site/ holds a module named like one of the app's renderer modules");

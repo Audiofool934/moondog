@@ -10,6 +10,7 @@ import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
 import { scratchMark } from "./mark.mjs";
 import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
+import { mountEngraving } from "./engraving.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
@@ -1324,8 +1325,7 @@ function stopHanding() {
   handing = 0;
 }
 
-// The record alone: the window holds only the record, drawn large in the same mosaic, over the
-// cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
+// The record alone: the window holds only the record, engraved (engraving.mjs), over the cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
 // window. A pin keeps the window above the others and locks it on the record: clicks and Esc leave it
 // there until the pin is clicked again. The pin shows while the pointer is over the window.
 const immersive = $("immersive");
@@ -1361,10 +1361,12 @@ function showImmersed(on) {
   if (on) {
     record?.turn(false);
     if (!deep) {
-      deep = mountRecord($("immersive-record"), { across: 160 });
+      deep = mountEngraving($("immersive-record")) ?? mountRecord($("immersive-record"), { across: 160 });
+      renderProgress(nowPlaying());
       deep.needle(armDown(nowPlaying()), true);
     }
     deep.tint(grooveColours(moodPalette, dark.matches), true);
+    deep.open?.();
     immersive.classList.add("hovered");
     immersive.focus({ preventScroll: true });
   } else {
@@ -1420,7 +1422,9 @@ function renderEmpty(empty) {
   room.classList.toggle("empty", empty);
   layout.classList.toggle("talking", !empty);
   if (!record) {
-    record = mountRecord($("record"));
+    // Half the frames of the full window: the record above the words turns for hours, and its rim moves little in each.
+    record = mountEngraving($("record"), { fps: 30 }) ?? mountRecord($("record"));
+    record.open?.();
     record.tint(grooveColours(moodPalette, dark.matches), true);
     record.needle(Boolean(nowPlaying()?.playing), true);
   }
@@ -2276,13 +2280,16 @@ dark.addEventListener("change", paintMood);
 
 let seeking = null;
 let drawnSong = "";
+// How far into the song the music is, or where a hand on the line or the record has taken it.
+const songPlace = (now) => Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
 function renderProgress(now, { jump = false } = {}) {
   const progress = $("progress");
   set(progress, "hidden", !now?.durationMs);
+  for (const each of [record, deep]) each?.along?.(now?.durationMs ? songPlace(now) : 0);
   if (!now?.durationMs) return;
   const track = $("track");
   track.classList.toggle("seekable", can(now, "seeking"));
-  const fraction = Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
+  const fraction = songPlace(now);
   const song = `${now.title}|${now.durationMs}|${now.local ? "w" : "s"}`;
   if (song !== drawnSong || !track.classList.contains("seekable")) delete track.dataset.time;
   const still = jump || seeking || song !== drawnSong || !now.playing;

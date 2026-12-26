@@ -40,15 +40,20 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Spotify's account and NetEase's setup stay in Settings › Playback.
   The terminal shares the first run (`first-run.json` beside `playback.json`), so one finished or skipped there closes it here within a few seconds, and it never comes back on either side.
   Settings opened while it asks takes the sheet, and the first run returns when Settings closes.
-- Before anything is said, the lunar record stands alone over the composer, drawn as dots from the terminal's own record.
+- Before anything is said, the lunar record stands alone over the composer: the brand's key visual as a living engraving, drawn at the screen's own resolution at any size.
+  Its one groove winds in from the rim. It takes the cover's colours, swells and thins with the moon's surface, and bends round the craters as they ride by; the light on the vinyl stays still.
+  One turn of the groove shows in ink: its head is the song's place, running in from the rim as the song goes.
+  The dog is a mosaic of bars. With Move with the music on (Settings › Appearance), sound enters at the earcup: the bars thicken with the loudness, and an attack sends a ring out through them. Without it, a slow swell passes through while music plays.
+  It draws at most thirty frames a second here and sixty in the full window, and none while nothing moves.
+  Where the window has no WebGL it draws the terminal's own record in dots instead, and on a screen too slow for smooth motion the engraving turns in eight steps a second.
   It turns while music plays and rests when it stops, coming up to speed and running down like a platter.
   Its tonearm rests on it while music plays and swings off when the music stops; a click on the arm pauses, and another plays.
-  A pointer near the arm lights it in its own dots without moving it: the arm's dots fill out as the pointer comes closer, and swell most around the pointer, so the light follows it along the arm.
+  A pointer near the arm lights it without moving it: the arm darkens as the pointer comes closer, most around the pointer, so the light follows it along the arm.
   With nothing loaded on any player, a click on the arm asks Moondog for a song, as the words "Play something for right now" would in the open conversation; the arm goes down at once and waits on the still record, and the record turns when the music starts. A reply that starts no music lifts the arm a few seconds after it ends. A paused song is still loaded, so the arm resumes it.
   The wheel over the record scratches it: the record turns with the wheel, the song's place shows just above it and on the player's progress line, and the music goes there once the wheel rests, in one seek.
   A slow wheel moves finely; a quick one covers more of the song.
   A turn of the wheel belongs to what it starts on until the wheel rests. Above the words, the record takes it only from a pointer put on the disc or its arm; a record that grew or moved under a still pointer, its square's empty corners, and a song that can't move leave the wheel to the words.
-  Its grooves take the three colours of the cover that is playing, from the rim inward, and drift into the next song's; the dog and the arm stay in ink.
+  The groove takes the three colours of the cover that is playing, from the rim inward, and drifts into the next song's; the dog and the arm stay in ink.
 - In a conversation the record stays above the words, and the conversation runs between it and the composer.
   It is full size at home, where the latest exchange starts: the newest message just under the record, or the end of the words when everything after that message fits.
   Moving away from home, up into history or down a long reply, shrinks it as you scroll, to half its size and no smaller.
@@ -56,7 +61,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Shrinking and growing follow the hand at once.
   A glide (the round button, a request mark) takes it straight from its size where the glide starts to its size where the glide ends.
   The room above the first words is what the record takes at the top of the conversation, so it changes when the conversation does, never while you scroll, and the words never move under your hand.
-  Its dots are drawn at the size the window shows, on the screen's pixels, so a smaller record never shimmers with moiré.
+  Its lines are drawn at the size the window shows, on the screen's pixels, so a smaller record never shimmers with moiré.
   A click on the record, or `⌥⌘R`, folds it up into the title bar, where it fades away; nothing of it stays there.
   `⌥⌘R` again, or the conversation half of the switch while the conversation shows, opens it and returns home under it.
   Where the bar has no room between its controls, the title gives way first, then the mark.
