@@ -1,3 +1,4 @@
+import { statSync, unwatchFile, watchFile } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -16,4 +17,28 @@ export function resolveMoondogStateDirectory(environment = process.env) {
     return path.join(path.resolve(xdgState), "moondog");
   }
   return path.join(homedir(), ".local", "state", "moondog");
+}
+
+/**
+ * Calls onChange when a file the terminal and the window share is saved, created or removed. Returns the stop.
+ * watchFile alone misses a save that lands before its own first look at the file, so the file is
+ * compared once more, one interval later, with what it was when the watch began.
+ */
+export function watchSharedFile(file, { interval = 2000, onChange }) {
+  const stampOf = (stat) => (stat?.mtimeMs ? `${stat.mtimeMs}:${stat.size}` : "missing");
+  const look = () => stampOf(statSync(file, { throwIfNoEntry: false }));
+  let seen = look();
+  const notice = (stamp) => {
+    if (stamp === seen) return;
+    seen = stamp;
+    onChange();
+  };
+  const listener = (now) => notice(stampOf(now));
+  watchFile(file, { interval, persistent: false }, listener);
+  const secondLook = setTimeout(() => notice(look()), interval);
+  secondLook.unref();
+  return () => {
+    clearTimeout(secondLook);
+    unwatchFile(file, listener);
+  };
 }

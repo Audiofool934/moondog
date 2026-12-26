@@ -6,12 +6,11 @@
 // install (setup.mjs) downloads only when the listener asks, from the pinned official sources.
 import { spawn } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
-import { unwatchFile, watchFile } from "node:fs";
 import { access, appendFile, chmod, constants, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir } from "node:os";
 import path from "node:path";
 
-import { resolveMoondogStateDirectory } from "../../core/state-directory.mjs";
+import { resolveMoondogStateDirectory, watchSharedFile } from "../../core/state-directory.mjs";
 import { streamVariation } from "../../profile/taste-compiler.mjs";
 import { resolveMoondogAuthFile } from "../../runtime/pi/persistent-credential-store.mjs";
 import { readLoudness } from "./cover.mjs";
@@ -536,9 +535,7 @@ export function createLocalGenerator({
     // side is checked again on the other; listeners hear it through subscribe.
     watch({ interval = 2000 } = {}) {
       const file = resolveGenerationSettingsFile(environment);
-      const listener = () => { void check().catch(() => {}); };
-      watchFile(file, { interval, persistent: false }, listener);
-      return () => unwatchFile(file, listener);
+      return watchSharedFile(file, { interval, onChange: () => { void check().catch(() => {}); } });
     },
     sweep,
     /** The WAV of one generated track, or null when there is none. */

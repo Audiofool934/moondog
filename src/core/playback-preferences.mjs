@@ -1,8 +1,8 @@
-import { unwatchFile, watchFile } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
+import { watchSharedFile } from "./state-directory.mjs";
 
 // The music service that plays songs. Apple Music plays whole songs or 30-second previews;
 // NetEase Cloud Music plays through its own ncm-cli, for listeners in mainland China.
@@ -86,9 +86,7 @@ export function watchPlaybackPreference(selection, { environment = process.env, 
     selection.set(saved);
     onChange?.(saved);
   };
-  const listener = () => { void follow().catch(() => {}); };
-  watchFile(file, { interval, persistent: false }, listener);
-  return () => unwatchFile(file, listener);
+  return watchSharedFile(file, { interval, onChange: () => { void follow().catch(() => {}); } });
 }
 
 /** The saved choice, or Spotify. */
