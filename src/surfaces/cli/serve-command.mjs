@@ -2,6 +2,7 @@
 // stays in the foreground.
 import { existsSync, statSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { setTimeout as wait } from "node:timers/promises";
 
 import { readLoginShellPath } from "../../core/host.mjs";
@@ -87,7 +88,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
       paths, version, idleMs, windows, outdated: () => fileId(LAUNCHER) !== launcher, displaced: () => fileId(memoryFile) !== memory, onListen: own, onInterrupt: limit, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
     containErrors();
-    output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket}\n`);
+    output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket.replace(homedir(), "~")}\n`);
     const interrupt = () => void server.stop({ mode: "interrupt" });
     process.on("SIGTERM", interrupt);
     process.on("SIGINT", interrupt);

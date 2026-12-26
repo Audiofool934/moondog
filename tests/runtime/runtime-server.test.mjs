@@ -467,7 +467,8 @@ test("a room that fails after its client has gone ends no other room, and errors
   const client = () => { const made = createRuntimeClient({ environment, version: "0.4.0", start: async () => assert.fail("the server is there") }); t.after(() => made.close()); return made; };
   const staying = await client().openRoom({}, { onMessage: (message) => heard.push(message) });
   (await client().openRoom({}, { onMessage() {} })).close();
-  await until(() => /late timer/u.test(log) && /late answer/u.test(log));
+  await until(() => log.match(/A stray error in the Moondog server: Error\n {4}at /gu)?.length === 2);
+  assert.doesNotMatch(log, /late timer|late answer/u, "a message can quote the listener");
   staying.send("still here");
   await until(() => heard.includes("still here"));
   assert.equal(child.exitCode, null);
