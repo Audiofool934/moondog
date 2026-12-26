@@ -848,6 +848,7 @@ export default {
   "Can't reach the model. Trying again ({attempt}/{max})...": "连不上模型。正在重试（{attempt}/{max}）...",
   "Response interrupted. What already happened is shown.": "回复中断。已显示已经完成的部分。",
   "Part of your request may already be done, so check before you ask again.": "你的请求可能已经完成了一部分，再问之前请先看一下。",
+  "Couldn't reach the model. Check your connection or proxy settings.": "无法连接到模型。请检查网络或代理设置。",
   "The connection to the model dropped.": "与模型的连接断开了。",
   "Moondog doesn't know this invite code. Check it and enter it again.": "Moondog 不认识这个邀请码。请检查后重新输入。",
   "This invite code is no longer active.": "这个邀请码已停用。",

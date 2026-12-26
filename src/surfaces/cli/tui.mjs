@@ -3474,7 +3474,8 @@ export async function runMoondogTui({
       failedIn = { session: sessionId() };
       const connectionFailed = error.code === "model_connection_failed";
       const errorText = connectionFailed
-        ? `${sanitizeTerminalText(error.message)}\n\n${error.toolsExecuted
+        ? `${streamedText.length > 0 || error.toolsExecuted ? tr("The connection to the model dropped.")
+          : tr("Couldn't reach the model. Check your connection or proxy settings.")}\n\n${error.toolsExecuted
           ? tr("Something already ran before the connection dropped. Check what happened before you ask again.")
           : tr("Press ↑ to bring your message back, then Enter to try again.")}`
         : tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) });

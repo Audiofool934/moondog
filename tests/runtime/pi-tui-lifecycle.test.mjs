@@ -1712,10 +1712,11 @@ for (const toolsExecuted of [false, true]) {
     terminal.send("Tell me about this song.");
     terminal.send("\r");
     await failedPrompt;
-    await waitFor(() => terminal.output.includes("ECONNRESET"));
+    const reason = toolsExecuted ? /The connection to the model\s+dropped\./u : /Couldn't reach the model\./u;
+    await waitFor(() => reason.test(stripVTControlCharacters(terminal.output)));
     const output = stripVTControlCharacters(terminal.output);
     assert.match(output, /Trying again \(1\/2\)/u);
-    assert.doesNotMatch(output, /Something went wrong:|The model couldn't answer/u);
+    assert.doesNotMatch(output, /ECONNRESET|Something went wrong:|The model couldn't answer/u);
     assert.equal(prompts.length, 1);
     if (toolsExecuted) {
       assert.match(output, /Check what happened/u);
@@ -2534,7 +2535,8 @@ test("a reply whose connection breaks keeps its words in the terminal, and holds
   await waitFor(() => screen().includes("1 queued"));
   cut.resolve();
   await waitFor(() => screen().includes("waiting messages go after the next reply"));
-  for (const words of ["Two candidates so far.", "ECONNRESET", "And after that?"]) assert.ok(screen().includes(words), words);
+  for (const words of ["Two candidates so far.", "The connection to the model dropped.", "And after that?"]) assert.ok(screen().includes(words), words);
+  assert.ok(!screen().includes("ECONNRESET"));
   assert.deepEqual(prompts, ["What now?"]);
   terminal.send("\u001b[A");
   terminal.send("\r");
