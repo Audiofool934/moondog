@@ -25,6 +25,8 @@ const READERS = 4;
 const BATCH = 100;
 const CHANGE_SETTLES_MS = 3000;
 const LOOK_AGAIN_MS = 10 * 60_000;
+// Nothing says when a drive is taken away or comes back, so each folder's own place is looked at this often.
+const DRIVES_MS = 4000;
 const OPENS_SLOWLY_MS = 2000;
 // While a folder is read for a long time its songs join the library after this long, then each time that doubles.
 const FIRST_SONGS_MS = 5000;
@@ -144,7 +146,7 @@ function resolveFolder(typed, cwd) {
  * libraryStore receives the songs. Everything else about them stays in the index.
  */
 export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date(),
-  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, home = homedir() } = {}) {
+  platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, drivesMs = DRIVES_MS, home = homedir() } = {}) {
   const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
   const covers = path.join(localMusicDirectory(environment), "covers");
   const listeners = new Set();
@@ -528,9 +530,12 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   /** The song's file and what plays it, or null when it is not on this computer now. part is for a song that has to be cut out of it. */
   async function track(id) {
     const row = sql.track.get(String(id ?? ""));
-    if (!row || row.missing || row.problem || row.available !== 1) return null;
+    if (!row || row.missing || row.problem || ![1, AWAY].includes(row.available)) return null;
     const info = await stat(row.path).catch(() => null);
-    if (!info?.isFile()) return null;
+    const here = info?.isFile() === true;
+    // The drive went or came back since the last reading.
+    if (here !== (row.available === 1)) scanSoon();
+    if (!here) return null;
     const { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } = row;
     return { id: track_id, file: whole, part: start_ms > 0 || end_ms !== null ? { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } : null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
       album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
@@ -602,11 +607,32 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       } catch { /* A folder that can't be watched is still read on the timer. */ }
     }
   }
+  // What is at each folder's path, a drive or the place it is connected to, by folder id.
+  const places = new Map();
+  let looking = false;
+  async function lookForDrives() {
+    if (looking) return;
+    looking = true;
+    try {
+      let changed = false;
+      for (const { id, path: directory } of folders()) {
+        const info = await stat(directory).catch(() => null);
+        if (closing.signal.aborted) return;
+        const place = info ? `${info.dev}:${info.ino}` : null;
+        if (places.has(id) && places.get(id) !== place) changed = true;
+        places.set(id, place);
+      }
+      // A watcher ends with the drive it was watching.
+      if (changed) { rewatch(); scanSoon(); }
+    } finally { looking = false; }
+  }
   /** Reads the folders now and keeps the library in step with them while the room is open. */
   function watch() {
     if (watching || closing.signal.aborted) return;
-    watching = { watchers: [], settle: null, timer: setInterval(scanSoon, LOOK_AGAIN_MS) };
+    watching = { watchers: [], settle: null, timer: setInterval(scanSoon, LOOK_AGAIN_MS), drives: setInterval(() => void lookForDrives().catch(() => {}), drivesMs) };
     watching.timer.unref?.();
+    watching.drives.unref?.();
+    void lookForDrives().catch(() => {});
     rewatch();
     scanSoon();
   }
@@ -621,6 +647,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       closing.abort();
       if (watching) {
         clearInterval(watching.timer);
+        clearInterval(watching.drives);
         clearTimeout(watching.settle);
         for (const each of watching.watchers) each.close();
         watching = null;

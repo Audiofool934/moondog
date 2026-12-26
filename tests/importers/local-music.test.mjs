@@ -257,6 +257,31 @@ test("a folder that is not connected keeps its songs in the library but not as p
   assert.equal(local.has(id), true);
 });
 
+test("a drive that goes or comes back is noticed within moments, and a song on it plays at once", { timeout: 10_000 }, async (context) => {
+  const { music, album, local, idOf, add } = await room(context, { drivesMs: 30 });
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  await add();
+  const id = idOf("Midnight Lines");
+  const until = async (here) => { while (local.has(id) !== here) await new Promise((resolve) => { setTimeout(resolve, 10); }); };
+  // Playing looks at the file itself, whatever the last reading said.
+  await rename(music, `${music}-ejected`);
+  assert.equal(await local.track(id), null);
+  await until(false);
+  await rename(`${music}-ejected`, music);
+  assert.ok(await local.track(id), "it plays although the folder has not been read again");
+  await until(true);
+  local.watch();
+  await local.scan();
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  // The place a drive is connected to can stay behind, empty.
+  await rename(music, `${music}-ejected`);
+  await mkdir(music);
+  await until(false);
+  await rm(music, { recursive: true });
+  await rename(`${music}-ejected`, music);
+  await until(true);
+});
+
 test("taking a folder out removes its songs from the collection and touches no file; adding it back restores their ids", async (context) => {
   const { music, album, library, local, idOf, add } = await room(context);
   const file = path.join(album, "01.wav");
