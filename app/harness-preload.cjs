@@ -1013,6 +1013,11 @@ const STATES = {
     STATES.reply(); slash("model");
     setTimeout(() => document.querySelector('[data-key="endpoint:edit:endpoint-home"]')?.click(), 200);
   },
+  // Saved: the form shows its working mark, and the stand-in core then refuses it with what to fix.
+  "settings-endpoint-refused"() {
+    STATES["settings-endpoint"]();
+    setTimeout(() => document.querySelector("form.endpoint")?.requestSubmit(), 400);
+  },
   "settings-playback"() { STATES.reply(); slash("service"); },
   // Music generation beside the music services: on, with the pointer on its row; off with the install
   // found; and not found, its row opened to the folder and Check again.

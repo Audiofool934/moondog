@@ -190,11 +190,6 @@
 .sheet .icon-choice:focus-visible { border-radius: 16px; outline-offset: 0; }
 
 /* ── Places ──────────────────────────────────────────────────────────────────────────────── */
-/* Model: what answers now, large enough to read at a glance. */
-.sheet .now-name { font-size: var(--t-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--text); overflow-wrap: anywhere; }
-.sheet .now-name.none { color: var(--text-3); }
-.sheet .now-provider { min-height: 17px; margin-top: 2px; font-size: var(--t-small); line-height: 1.4; color: var(--text-3); }
-
 /* A sign-in in progress: the one place that sits on a tone, since it waits on the listener. */
 .sheet .auth { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 16px 16px; border-radius: var(--r-3); background: var(--hover); }
 .sheet .auth > .inline, .sheet .auth > .choices { align-self: stretch; }
@@ -220,7 +215,6 @@
 .sheet .working { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: var(--t-ui); color: var(--text); font-variant-numeric: tabular-nums; }
 .sheet .working .button { margin-inline-start: auto; }
 .sheet .preview-title { margin: 0; font-size: var(--t-title); font-weight: 600; line-height: 1.35; color: var(--text); }
-.sheet .preview-notice { margin-top: 3px; font-size: var(--t-small); line-height: 1.5; color: var(--text-3); }
 .sheet .facts { display: grid; gap: 6px; margin: 18px 0 0; padding: 0; list-style: none; font-size: var(--t-ui); line-height: 1.5; color: var(--text-2);
   font-variant-numeric: tabular-nums; }
 .sheet .facts li { overflow-wrap: anywhere; }

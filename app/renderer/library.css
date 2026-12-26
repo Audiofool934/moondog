@@ -159,8 +159,7 @@
 .face-songs .shelf-go { color: var(--text); }
 .face-songs .shelf-bars i { background: var(--text); }
 @container (min-width: 700px) { .face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1.1fr) minmax(0, 1fr); } }
-.face-note, .face-empty { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
-.face-empty { margin-top: 6px; }
+.face-note { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
 
 /* The switch between the room's two faces holds the middle of the bar alone; a folded record fades out under it. */
 .flip { display: flex; gap: 2px; pointer-events: auto; animation: rise var(--enter) var(--out) both; }

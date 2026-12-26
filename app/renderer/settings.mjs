@@ -1000,7 +1000,8 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       remove.disabled = shown.busy;
       actions.append(remove);
     }
-    if (shown.busy) actions.append(turning());
+    // As the import's mark does, this one keeps the offset it started with, so a redraw keeps it moving.
+    if (shown.busy) actions.append(scratchMark(shown.offset));
     form.append(field("endpointName", say("endpointName"), "DeepSeek"), field("endpointUrl", say("endpointUrl"), "https://api.deepseek.com"), formatRow,
       field("endpointKey", say("endpointKey"), say(shown.keySaved ? "keyKept" : "keyOptional"), true),
       field("endpointModels", say("endpointModels"), say("modelsAsk")));
@@ -1012,6 +1013,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       event.preventDefault();
       if (save.disabled) return;
       shown.busy = true;
+      shown.offset = Math.round(performance.now() % SCRATCH_MS);
       shown.error = null;
       send({ type: "endpoint-save", endpoint: { ...(shown.id ? { id: shown.id } : {}), name: data.drafts.endpointName.trim(), baseUrl: data.drafts.endpointUrl.trim(),
         format: shown.format, key: data.drafts.endpointKey.trim(), models: data.drafts.endpointModels } });
