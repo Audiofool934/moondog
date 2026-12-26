@@ -547,3 +547,45 @@ test("a 429 is asked again only when the provider asks for a short wait", async 
   assert.equal(result.text, "Answered after the short wait.");
   assert.deepEqual(fixture.waits, [2000]);
 });
+
+test("a connection that died while the computer slept is given up, and asked again when no answer had begun", async (t) => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  // The first two requests are never finished, as when the other end is gone: one before its answer, one within it.
+  let asked = 0;
+  const server = createServer((request, response) => {
+    asked += 1;
+    if (asked === 1) return;
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write("half");
+    if (asked > 2) response.end(" and whole");
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const watchers = new Set();
+  const wake = () => { for (const watcher of [...watchers]) watcher(); };
+  const ask = createModelFetch({ provider: "openai", wakeSilenceMs: 60, wait: async () => {},
+    watch: (onWake) => { watchers.add(onWake); return () => watchers.delete(onWake); } });
+  const url = `http://127.0.0.1:${server.address().port}/`;
+
+  const first = ask(url, { method: "POST", body: "{}" });
+  while (asked < 1) await delay(5);
+  await delay(120);
+  assert.equal(asked, 1, "silence without a wake is left alone");
+  wake();
+  const response = await first;
+  assert.equal(asked, 2);
+  assert.equal(response.url, url);
+  const reader = response.body.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), "half");
+  const rest = reader.read();
+  wake();
+  await assert.rejects(rest, { code: "ECONNRESET" });
+  assert.equal(watchers.size, 0);
+
+  const third = await ask(url, { method: "POST", body: "{}" });
+  wake();
+  assert.equal(await third.text(), "half and whole");
+  await delay(100);
+  assert.equal(watchers.size, 0, "a finished reply is no longer watched");
+});

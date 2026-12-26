@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { watchForWake } from "../../core/host.mjs";
 import { isMoondogProvider, moondogRefusal } from "./moondog-model.mjs";
 
 const maximumRetries = 2;
@@ -111,6 +112,47 @@ async function retryDelay(milliseconds, signal) {
   await delay(milliseconds, undefined, { signal });
 }
 
+// A connection can die while the computer sleeps, and nothing says so after it wakes: the reply would stay silent
+// for minutes. One that says nothing for this long after a wake is given up like any other lost connection.
+const WAKE_SILENCE_MS = 20_000;
+// What arrives right after a wake may have been received before the sleep, so it doesn't prove the connection.
+const WAKE_LEFTOVERS_MS = 2_000;
+
+function wakeGuard(signal, { watch, silenceMs }) {
+  const lost = new AbortController();
+  let late = null;
+  let wokeAt = 0;
+  const arm = () => {
+    clearTimeout(late);
+    late = setTimeout(() => lost.abort(Object.assign(new Error("The connection was lost while the computer slept."), { code: "ECONNRESET" })), silenceMs);
+  };
+  const stopWatching = watch(() => { wokeAt = performance.now(); arm(); });
+  const end = () => { clearTimeout(late); stopWatching(); };
+  return {
+    signal: signal ? AbortSignal.any([signal, lost.signal]) : lost.signal,
+    end,
+    /** The same response, whose body tells the guard what arrives. */
+    follow(response) {
+      if (!response.ok || !(response.body instanceof ReadableStream)) { end(); return response; }
+      const reader = response.body.getReader();
+      const body = new ReadableStream({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) { end(); controller.close(); return; }
+            if (late && performance.now() - wokeAt < WAKE_LEFTOVERS_MS) arm();
+            else { clearTimeout(late); late = null; }
+            controller.enqueue(value);
+          } catch (error) { end(); controller.error(error); }
+        },
+        cancel(reason) { end(); return reader.cancel(reason); },
+      }, { highWaterMark: 0 });
+      const followed = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+      return Object.defineProperty(followed, "url", { value: response.url });
+    },
+  };
+}
+
 /** Recover rejected model HTTP fetches, and overloaded answers, before a stream exists. */
 export function createModelFetch({
   provider,
@@ -119,6 +161,8 @@ export function createModelFetch({
   onRetry,
   onFailure,
   onRefusal,
+  watch = watchForWake,
+  wakeSilenceMs = WAKE_SILENCE_MS,
 } = {}) {
   return async (input, init) => {
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -128,8 +172,9 @@ export function createModelFetch({
     let attempt = 0;
     for (;;) {
       signal?.throwIfAborted();
+      const guard = wakeGuard(signal, { watch, silenceMs: wakeSilenceMs });
       try {
-        const response = await fetchImpl(input, init);
+        const response = guard.follow(await fetchImpl(input, { ...init, signal: guard.signal }));
         // A provider that is overloaded answers before it produces anything, so the same request
         // is sent again after a short wait. Other status codes and body errors stay Pi's.
         const retryAfter = overloadRetryDelay(response, overloadAttempts);
@@ -148,6 +193,7 @@ export function createModelFetch({
         }
         return response;
       } catch (cause) {
+        guard.end();
         if (signal?.aborted || cause?.name === "AbortError") throw cause;
         const failure = connectionFailure(cause);
         if (!failure) throw cause;
