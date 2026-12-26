@@ -22,93 +22,16 @@ const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-// Each language adds about 30 KB packed (conversation and screen catalogs).
-const maximumPackedBytes = 2_600_000;
-// The Apache-2.0 LICENSE file adds one entry and about 11 KB; the Spotify
-// library import adds one more entry and about 20 KB; the language module
-// adds five entries and about 35 KB, mostly message catalogs. Screen text
-// catalogs add about 100 KB and one entry per language; Japanese and
-// Portuguese add four entries and about 250 KB. The terminal preview player
-// adds one entry and about 15 KB. The Last.fm import adds two entries and
-// about 40 KB. The seasons chart and the desktop app's hooks add one entry and
-// about 5 KB. The shared check for unrecorded listening measures adds one
-// entry and about 1 KB. Replies in Traditional Chinese, Korean, French,
-// German and Italian add five entries and about 60 KB. The local tool trace
-// adds one entry and about 2 KB. Web search through DeepSeek and Brave adds
-// four entries and about 33 KB. The desktop window's model settings and
-// playback preference add two entries and about 27 KB. The terminal's first
-// run page adds one entry and about 7 KB. Learned practices add about 20 KB across
-// the memory store, reflection worker, agent runtime and CLI (2026-12-02).
-// Library references, terminal shelf browsing and queuing a selected recording add about 17 KB.
-// Linked playlist refresh also includes the source readers and the terminal's translated previews.
-// Portable playlist files add the offline writer and terminal export instructions.
-// The conversation moment includes scoped listener quotes and count-only playback actions.
-// The shared player binds full-song observations to accepted Apple Music queue entries.
-// Fitting the profile dossier to a reported small context adds about 7 KB.
-// A marked macOS helper can complete a public Apple Music playlist import.
-// Mixed Library playback adds terminal messages and checks for the selected recording.
-// Import history adds a paged reader, a shared presenter, a small translation catalog, and the Apple save-date reader.
-// Local file imports retain the inspected data in a cancellable worker.
-// The terminal, window and Tasteprint share the dated listening period.
-// Import previews compare retained history and describe the result in each supported language.
-// An explicit playback stop also cancels Apple Music lookups across conversations.
-// Collection-only profiles show library coverage in the terminal and both offline reports.
-// The NetEase player measures listening progress for each accepted queue entry.
-// Spotify and Music app observations use measured position changes and a corroborating transition.
-// The terminal's selected-service controls include translated command responses.
-// The host and Taste share eligible play counts, dated profile evidence and account-scoped Spotify ranks.
-// Playback follow-ups retain accepted actions, distinguish loading and recognize completed recordings.
-// Saved Taste drafts retain the listener's words and identify the chosen recording after restart.
-// Named NetEase requests resolve recordings before handing off playback.
-// Follow-up turns retain playback outcomes and the accepted recording credits.
-// Library drafts keep their selected playlist or folder across clients.
-// ListenBrainz imports preserve occurrence identity and reconcile verified older records.
-// Taste keeps distinct playlist evidence and dates. Import previews explain excluded media in each language.
-// Both clients load the full choice list for review. The private report retains song credits and source signals.
-// Saved readings keep dated evidence and enough build state for both clients to resume an interrupted check.
-// The host matches recording credits and listener replays, and both profile searches share named choice lookup.
-// The terminal verifies decoder playback and shares the recording receipt with the host and Library.
-// Terminal drafts survive conversation switches and conflicting edits. Taste choices verify their recording.
-// Taste includes unrated Apple songs, and Library saves and artwork lookups preserve recording identity.
-// Apple XML imports recognize marked non-music rows and verify the original bytes of older mixed snapshots.
-// The Library's listening room: the scene rules, the host's groups, and the two tools that change and point.
-// The host reads the current song before it changes playback in answer to a comment about that song.
-// Album selections and recommendations share the library's edition and recording matches.
-// The rooms a local server hosts, and the terminal's side of them, add about 33 KB (2026-12-26).
-// The day's fixes to the library, the taste build and the local server add about 10 KB between them (2026-12-26).
-const maximumUnpackedBytes = 6_010_000;
-// Endpoints, the model menu's list and the terminal's endpoint command add three
-// entries and about 20 KB. Local music generation and its taste compiler add two
-// entries and about 30 KB. The Stability AI Community License copy and the NOTICE
-// file its attribution terms require add two entries and about 12 KB (2026-10-30).
-// The listener's library store adds one entry and about 20 KB (2026-11-03).
-// Reading playlist links into the library adds one entry and about 6 KB (2026-11-04).
-// Model roles and the terminal's /model roles command add two entries and about 9 KB (2026-11-04).
-// Image input, routed to a model that sees or the vision model, adds one entry and about 8 KB (2026-11-04).
-// The portable ZIP reader and the shared host helpers add two entries for the Windows desktop.
-// The host's picks for Up next add one entry (2026-11-13).
-// Moondog's own model and the terminal's invite command add two entries and about 12 KB (2026-11-14).
-// Moondog's own web search adds one entry and about 4 KB (2026-11-21).
-// Writing a track as a score adds five entries and about 1.2 MB, nearly all of it the bundled DAWN SDK
-// renderer (src/integrations/score/vendor) with its MIT license copy (2026-11-21).
-// Keeping Music app plays in the listening history adds one entry and about 8 KB (2026-11-29).
-// The play follower it shares with the outcomes of Moondog's picks adds one entry and about 3 KB (2026-11-29).
-// The terminal host and the desktop share one Library name matcher.
-// Three shared core modules track and validate the listening moment.
-// The runtime selects playback instructions from one service rule module.
-// The catalog and both sides of the desktop audio bridge share the Apple song ID reader.
-// Each NetEase queue entry owns its playback observations.
-// The two clients share helpers for the track or Library location in a saved draft.
-// The listening room's scene rules and the music map's two modules add three.
-// The runtime the terminal and the desktop share, and the services under it, add two entries (2026-12-25).
-// The local server, its client and the serve command add five entries and about 50 KB (2026-12-26).
-// The rooms a local server hosts, and the terminal's side of them, add nine (2026-12-26).
-// Reading the listener's own music files adds five entries and about 40 KB (2026-12-26).
-// Handing a playlist between the files and a music service adds one (2026-12-26).
-// Splitting an album kept as one file by its CUE sheet adds two (2026-12-26).
-// Keeping plays of those files in the listening history adds one (2026-12-26).
-// What the stores do after a failed write, such as on a full disk, adds one (2026-12-26).
-const maximumEntries = 233;
+// The package was 1.63 MB packed, 5.99 MB unpacked and 233 files on 2026-12-26, all of it in use. These
+// ceilings leave about a tenth above that, so that pull requests which each pass also pass together. They
+// catch bulk accidents, such as a build folder; the paths and the size of each file are checked below. When
+// the package comes near one, first look for what it no longer needs, then raise it by about a tenth.
+const maximumPackedBytes = 1_800_000;
+const maximumUnpackedBytes = 6_600_000;
+const maximumEntries = 260;
+// The largest file of Moondog's own was 462 KB. The bundled score renderer is 1.17 MB.
+const maximumFileBytes = 600_000;
+const largeFiles = new Map([["src/integrations/score/vendor/dawn-sdk.mjs", 1_300_000]]);
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",
@@ -241,15 +164,13 @@ function isAllowedPackagePath(filePath) {
 function validatePackManifest(pack) {
   assert(pack && typeof pack === "object", "npm pack returned no package record.");
   assert(pack.name === "@audiofool/moondog", "npm pack returned the wrong package name.");
-  assert(Number.isInteger(pack.size) && pack.size <= maximumPackedBytes, "The packed Moondog package is unexpectedly large.");
-  assert(
-    Number.isInteger(pack.unpackedSize) && pack.unpackedSize <= maximumUnpackedBytes,
-    "The unpacked Moondog package is unexpectedly large.",
-  );
-  assert(
-    Number.isInteger(pack.entryCount) && pack.entryCount <= maximumEntries,
-    "The Moondog package contains too many files.",
-  );
+  for (const [value, maximum, name] of [
+    [pack.size, maximumPackedBytes, "packed bytes"],
+    [pack.unpackedSize, maximumUnpackedBytes, "unpacked bytes"],
+    [pack.entryCount, maximumEntries, "files"],
+  ]) {
+    assert(Number.isInteger(value) && value <= maximum, `The Moondog package has ${value} ${name}, over its limit of ${maximum} in scripts/verify-package.mjs.`);
+  }
   assert(Array.isArray(pack.files), "npm pack returned no file manifest.");
 
   const paths = pack.files.map((file) => file?.path);
@@ -258,7 +179,9 @@ function validatePackManifest(pack) {
   for (const requiredPath of requiredPackagePaths) {
     assert(paths.includes(requiredPath), `The Moondog package is missing ${requiredPath}.`);
   }
-  for (const filePath of paths) {
+  for (const { path: filePath, size } of pack.files) {
+    const maximum = largeFiles.get(filePath) ?? maximumFileBytes;
+    assert(Number.isInteger(size) && size <= maximum, `${filePath} has ${size} bytes, over the limit of ${maximum} for one file in the Moondog package.`);
     assert(isAllowedPackagePath(filePath), `The Moondog package unexpectedly contains ${filePath}.`);
     assert(!filePath.includes(".."), `The Moondog package contains an unsafe path: ${filePath}.`);
     assert(!forbiddenReleaseExtensions.has(path.extname(filePath).toLocaleLowerCase("en-US")), `The Moondog package contains a forbidden file type: ${filePath}.`);
