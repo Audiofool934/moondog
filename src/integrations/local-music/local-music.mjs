@@ -356,7 +356,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    status, folders, addFolder, removeFolder, removeAll, scan, watch, track,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

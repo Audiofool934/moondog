@@ -12,7 +12,6 @@ import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
-import { LOCAL_LIBRARY_ID } from "../src/integrations/local-music/local-music.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
@@ -1416,7 +1415,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "library-playlist-delete": async (data) => {
       const id = String(data.id ?? "");
       // The collection of local music is read from its folders, so it goes when they do.
-      if (id === LOCAL_LIBRARY_ID && localMusic?.folders().length) await localMusic.removeAll();
+      if (id === localMusic?.libraryId && localMusic.folders().length) await localMusic.removeAll();
       else library.deletePlaylist(id);
     },
     "music-folders": () => sendMusicFolders(),
