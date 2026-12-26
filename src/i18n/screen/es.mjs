@@ -596,6 +596,7 @@ export default {
   "enter queues the next one · ctrl+c cancel": "enter pone en cola el siguiente · ctrl+c cancelar",
   "enter queues the next one · waiting for command": "enter pone en cola el siguiente · esperando al comando",
   "enter queues the next one · answering in another window": "enter pone en cola el siguiente · respondiendo en otra ventana",
+  "The reply goes on. Open Moondog again to read it.": "La respuesta sigue en marcha. Vuelve a abrir Moondog para verla.",
   "Answering in another Moondog window...": "Respondiendo en otra ventana de Moondog...",
   "↑↓ choose · tab/enter complete · esc dismiss": "↑↓ elegir · tab/enter completar · esc descartar",
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab explorar · ctrl+p comandos       enter enviar · shift+enter nueva línea",

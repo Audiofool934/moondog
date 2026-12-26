@@ -8766,6 +8766,7 @@ export class PiAgentRuntime {
       modelConnectionFailure: null,
       modelRefusal: null,
       abortRequested: false,
+      abortUnasked: false,
       // Stops a restatement in another language when the listener cancels the turn.
       restatement: new AbortController(),
       presentationFailure: false,
@@ -9185,7 +9186,7 @@ export class PiAgentRuntime {
         } else if (!textWasRendered && abortedText) {
           callbacks.onTextDelta?.(abortedText);
         }
-        conversationOutcome = { status: 'aborted', text: abortedText };
+        conversationOutcome = { status: 'aborted', text: promptState.abortUnasked ? unfinishedConversationReply(abortedText) : abortedText };
         keepUnfinishedTurn();
         historyFinalized = true;
         return {
@@ -9394,10 +9395,12 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
     } finally { clearTimeout(timer); this.rewindInFlight = false; }
   }
 
-  abort() {
+  /** unasked: Moondog is closing and the listener did not stop the reply, so the saved text says that it is unfinished. */
+  abort({ unasked = false } = {}) {
     // A vision model may still be describing the message's images.
     this.imageAbort?.abort();
     if (this.activePromptState) {
+      if (!this.activePromptState.abortRequested) this.activePromptState.abortUnasked = unasked;
       this.activePromptState.abortRequested = true;
       this.activePromptState.restatement?.abort();
     }

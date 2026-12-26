@@ -20,6 +20,8 @@ import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
 import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
+import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
+import { openServerCore, prepareServer, stopServerForUpdate } from "./server-core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const isMac = process.platform === "darwin";
@@ -105,10 +107,12 @@ const loginShellPath = needsLoginShell(process.platform, app.isPackaged) ? readL
 // Asking the shell can take longer than everything else at launch, so the core starts with the PATH it
 // gave last time, and hears of a different one when the shell answers.
 const shellPathFile = () => path.join(app.getPath("userData"), "shell-path.json");
+function lastShellPath() {
+  try { return JSON.parse(readFileSync(shellPathFile(), "utf8")); } catch { return null; /* The first launch waits for the shell. */ }
+}
 async function startingShellPath() {
   if (!needsLoginShell(process.platform, app.isPackaged)) return null;
-  let last = null;
-  try { last = JSON.parse(readFileSync(shellPathFile(), "utf8")); } catch { /* The first launch waits for the shell. */ }
+  const last = lastShellPath();
   const now = loginShellPath.then((found) => {
     if (found && found !== last) {
       try { writeFileSync(shellPathFile(), JSON.stringify(found)); } catch { /* The next launch waits again. */ }
@@ -198,7 +202,10 @@ const updates = createUpdates({
   onRestart: () => { quitting = true; },
   beforeInstall: async () => {
     quitting = true;
-    try { await shutdownCore(); } catch (error) { quitting = false; throw error; }
+    try {
+      await shutdownCore();
+      if (servesWindow) await stopServerForUpdate(process.env);
+    } catch (error) { quitting = false; throw error; }
   },
   // macOS installs through Squirrel after the app quits. Windows and Linux install once the core has
   // stopped, and quit.
@@ -293,13 +300,43 @@ function buildMenu() {
   app.dock?.setMenu(dockMenu);
 }
 
-// The core starts while the page loads, since each takes about as long. The page gets its end of the
-// port once it is there, and what the core sent before then waits in the port.
+// Whether the window's room runs in the server the terminal shares, instead of a process of its own.
+const servesWindow = usesServer(process.env) && process.env.MOONDOG_APP_SIMULATED !== "1";
+const appVersion = () => JSON.parse(readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+// Starting the server takes longer than the window, so it does not wait for Electron to be ready.
+let serverClient;
+if (servesWindow && primary && (lastShellPath() || !needsLoginShell(process.platform, app.isPackaged))) {
+  locale = windowLocale(app.getPreferredSystemLanguages());
+  serverClient = prepareServer({ version: appVersion(), environment: coreEnvironment(lastShellPath()) });
+}
+/** Gives the page a port to its room and returns the room's end. The page gets it once it is there, and what the room sent before then waits. */
+function connectPage(pageReady) {
+  const { port1, port2 } = new MessageChannelMain();
+  void pageReady.then(() => window?.webContents.postMessage("room", null, [port1]));
+  return port2;
+}
+const reloadPage = () => new Promise((resolve) => { window.webContents.once("did-finish-load", resolve); window.webContents.reload(); });
+
+// The core starts while the page loads, since each takes about as long.
 async function openCore(pageReady) {
   const shellPath = await startingShellPath();
   // A quit in the moments the login shell takes needs no core.
   if (quitting || !window) return;
-  const { port1, port2 } = new MessageChannelMain();
+  if (servesWindow) {
+    core = openServerCore({ version: appVersion(), environment: coreEnvironment(shellPath), client: serverClient,
+      connectPage: ({ again }) => connectPage(again ? reloadPage() : pageReady) });
+    watchCore(core, (error) => error?.message, (error) => {
+      if (!runsWithoutServer(error)) return false;
+      // Such as beside an older terminal, which keeps its own memory open. This app joins it as before the server.
+      process.stderr.write(`${error.message}\n`);
+      if (window) forkCore(shellPath, connectPage(pageReady.then(reloadPage)));
+      return true;
+    });
+    return;
+  }
+  forkCore(shellPath, connectPage(pageReady));
+}
+function forkCore(shellPath, port) {
   let errors = "";
   const debugPort = Number(process.env.MOONDOG_APP_DEBUG_PORT);
   // Development can run the window on a simulated Spotify (core-sim.mjs, not packaged).
@@ -312,24 +349,25 @@ async function openCore(pageReady) {
     execArgv: debugPort ? [`--inspect=127.0.0.1:${debugPort + 1}`] : [],
   });
   core.stdout.on("data", (chunk) => process.stdout.write(chunk));
-  core.on("message", (message) => {
-    if (message?.type === "library-export-files-result" && !quitting && window) {
-      void dialog.showMessageBox(window, playlistExportResult(message, windowStrings(locale)));
-    }
-  });
   core.stderr.on("data", (chunk) => {
     process.stderr.write(chunk);
     errors = `${errors}${chunk}`.slice(-4000);
   });
-  core.once("exit", (code) => {
+  watchCore(core, () => errors.trim());
+  core.postMessage({ type: "port" }, [port]);
+}
+function watchCore(running, reason, replaced = () => false) {
+  running.on("message", (message) => {
+    if (message?.type === "library-export-files-result" && !quitting && window) {
+      void dialog.showMessageBox(window, playlistExportResult(message, windowStrings(locale)));
+    }
+  });
+  running.once("exit", (code, error) => {
     core = null;
-    if (quitting) return;
-    if (code) dialog.showErrorBox("Moondog stopped", errors.trim() || `The core process exited with code ${code}.`);
+    if (quitting || replaced(error)) return;
+    if (code) dialog.showErrorBox("Moondog stopped", reason(error) || `The core process exited with code ${code}.`);
     app.quit();
   });
-  core.postMessage({ type: "port" }, [port2]);
-  await pageReady;
-  window?.webContents.postMessage("room", null, [port1]);
 }
 
 // The window opens where it was, if that place is still on a screen.

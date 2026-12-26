@@ -117,7 +117,7 @@ function previewImpact(preview, locale) {
 
 /** Acquisition guidance and file review; all effects belong to the host. */
 export class HistoryImportView {
-  constructor({ tui, getTheme, getRows, profileReady = false, onAction, getText = () => screenTranslator("en"), getLocale = () => getText().locale }) {
+  constructor({ tui, getTheme, getRows, profileReady = false, onAction, cwd = process.cwd(), getText = () => screenTranslator("en"), getLocale = () => getText().locale }) {
     this.getTheme = getTheme;
     this.getText = getText;
     this.getLocale = getLocale;
@@ -139,7 +139,7 @@ export class HistoryImportView {
     this.editor = new FreshCompletionEditor(tui, {
       borderColor: (text) => this.getTheme().faint(text), selectList,
     }, { paddingX: 1, autocompleteMaxVisible: 3 });
-    const completion = new CombinedAutocompleteProvider([], process.cwd(), null);
+    const completion = new CombinedAutocompleteProvider([], cwd, null);
     // This editor contains one path, so absolute paths are not slash commands.
     // A temporary quote also lets Pi complete a literal path containing spaces.
     const quotedInput = (lines, line, column) => {

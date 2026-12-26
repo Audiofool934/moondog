@@ -18,10 +18,11 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
  * selectionOf(sessionId): the model chosen for a conversation, or null for the default.
  * gate(): a promise while every new reply has to wait, such as while an import is saved, or null.
  * beforeStart(slot, input, { waited }): false when an accepted message can no longer be sent.
+ * replies: from createReplyDirectory, when other clients in this process may follow and stop what runs here.
  * commands: whether this client also queues slash commands. autoStart: false when the client starts waiting messages itself.
  */
 export function createListenerRuntime({ application, agent, openConversation, rebuildAgent, selectionOf = () => null, gate = () => null,
-  beforeStart = () => true, commands = false, autoStart = true, maxSessions = 4, now = Date.now }) {
+  beforeStart = () => true, replies = null, commands = false, autoStart = true, maxSessions = 4, now = Date.now }) {
   const newSlot = (opened) => ({ application: opened.application, runtime: opened.runtime, close: opened.close ?? null,
     selection: null, environment: null, nextEnvironment: null, stale: null, rebuilding: null, turn: null, live: null, waiting: false, usedAt: now() });
   const slots = [newSlot({ application, runtime: agent })];
@@ -344,21 +345,24 @@ export function createListenerRuntime({ application, agent, openConversation, re
     let error = null;
     let failed = false;
     let unsubscribe = () => {};
+    let shared = null;
+    const report = (type, data) => { emit(type, sessionId, { runId, ...data }); shared?.report(type, data); };
     try {
       if (move(slot, input, "starting") === false) throw coded("input_not_waiting", "This message was already sent or taken back.");
       emit("run.started", sessionId, { runId, input, slot, waited });
+      shared = replies?.add({ runId, sessionId, live, owner: slots, cancel: () => cancel({ runId }) }) ?? null;
       if (!sameEnvironment(slot.environment, input.environment)) throw coded("model_unavailable", "Couldn't set up the model this message was sent with.");
       unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
         if (event.type === "tool_execution_start") {
           const call = { call: event.toolCallId, tool: event.toolName, args: event.args ?? {}, state: "running" };
           live.activity.push(call);
-          emit("run.activity", sessionId, { runId, ...call });
+          report("run.activity", call);
         }
         if (event.type === "tool_execution_end") {
           const state = event.isError ? "failed" : "done";
           const call = live.activity.find((entry) => entry.call === event.toolCallId);
           if (call) call.state = state;
-          emit("run.activity", sessionId, { runId, call: event.toolCallId, tool: event.toolName, state });
+          report("run.activity", { call: event.toolCallId, tool: event.toolName, state });
         }
       }) ?? (() => {});
       result = await slot.runtime.prompt(text, {
@@ -368,8 +372,8 @@ export function createListenerRuntime({ application, agent, openConversation, re
         // The conversation keeps the words with each image's stand-in or description, so the saved
         // turn matches this live one by that text.
         onImagesReady: ({ text: kept }) => { live.user = kept; },
-        onTextDelta: (delta) => { live.text += delta; emit("run.text", sessionId, { runId, append: delta }); },
-        onTextReplace: (replacement) => { live.text = replacement; emit("run.text", sessionId, { runId, replace: replacement }); },
+        onTextDelta: (delta) => { live.text += delta; report("run.text", { append: delta }); },
+        onTextReplace: (replacement) => { live.text = replacement; report("run.text", { replace: replacement }); },
         onModelRetry: ({ attempt, maxRetries }) => emit("run.retry", sessionId, { runId, attempt, maxRetries }),
         onToolStart: (tool) => emit("run.tool", sessionId, { runId, stage: "start", tool }),
         onToolUpdate: (tool) => emit("run.tool", sessionId, { runId, stage: "update", tool }),
@@ -390,6 +394,7 @@ export function createListenerRuntime({ application, agent, openConversation, re
     emit("run.ended", sessionId, { runId, input, slot, live, result, error });
     const pending = slot.application.pendingApproval?.() ?? null;
     if (JSON.stringify(pending) !== approval) emit("approval.changed", sessionId, { approval: pending });
+    shared?.end();
     settled.resolve();
     // A model or service change made while this ran applies now.
     if (slot.stale) await rebuild(slot, slot.stale.selection ?? null).catch(() => {});
@@ -431,7 +436,7 @@ export function createListenerRuntime({ application, agent, openConversation, re
     closed = true;
     const running = slots.filter((slot) => slot.turn);
     const settling = running.map((slot) => slot.turn.settled);
-    if (mode === "interrupt") for (const slot of running) slot.runtime.abort?.();
+    if (mode === "interrupt") for (const slot of running) slot.runtime.abort?.({ unasked: true });
     await Promise.allSettled(settling);
   }
 

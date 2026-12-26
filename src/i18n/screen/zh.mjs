@@ -596,6 +596,7 @@ export default {
   "enter queues the next one · ctrl+c cancel": "enter 把下一条加入等待 · ctrl+c 取消",
   "enter queues the next one · waiting for command": "enter 把下一条加入等待 · 等待命令完成",
   "enter queues the next one · answering in another window": "enter 把下一条加入等待 · 正在另一个窗口里回复",
+  "The reply goes on. Open Moondog again to read it.": "回复会继续完成。再次打开 Moondog 就能看到。",
   "Answering in another Moondog window...": "正在另一个 Moondog 窗口里回复...",
   "↑↓ choose · tab/enter complete · esc dismiss": "↑↓ 选择 · tab/enter 补全 · esc 关闭",
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab 浏览 · ctrl+p 命令       enter 发送 · shift+enter 换行",

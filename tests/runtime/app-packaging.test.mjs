@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { desktopConfig, desktopTarget } from "../../app/pack-config.mjs";
 
 // A platform must carry its own dependencies and helper. Merely retargeting Electron on a Mac
@@ -31,4 +34,20 @@ test("only macOS carries MusicKit and all desktop packages carry the shared plat
       assert.match(config.mac.extendInfo[`NS${place}UsageDescription`], /music folders you add/u);
     }
   }
+});
+
+test("the package carries every file of its own that the app loads", async () => {
+  const app = fileURLToPath(new URL("../../app/", import.meta.url));
+  const { files } = desktopConfig({ root: "/fixture", version: "0.3.0", buildNumber: "1", output: "/fixture/out", target: desktopTarget("linux", "x64") });
+  const waiting = ["main.mjs", "core-process.mjs"];
+  const loaded = new Set();
+  for (const file of waiting) {
+    if (loaded.has(file)) continue;
+    loaded.add(file);
+    const source = await readFile(path.join(app, file), "utf8");
+    // Whatever is outside app/ travels with Moondog's own package.
+    for (const [, name] of source.matchAll(/(?:from\s+|import\(\s*|^import\s+)"\.\/([^"]+)"/gmu)) waiting.push(name);
+  }
+  assert.ok(loaded.size > 5, "the imports were read");
+  assert.deepEqual([...loaded].filter((file) => !files.includes(file)), []);
 });

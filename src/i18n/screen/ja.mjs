@@ -596,6 +596,7 @@ export default {
   "enter queues the next one · ctrl+c cancel": "enter で次を待ちに入れる · ctrl+c キャンセル",
   "enter queues the next one · waiting for command": "enter で次を待ちに入れる · コマンドの完了待ち",
   "enter queues the next one · answering in another window": "enter で次を待ちに入れる · 別のウィンドウで返信中",
+  "The reply goes on. Open Moondog again to read it.": "返信はこのまま続きます。Moondog をもう一度開くと読めます。",
   "Answering in another Moondog window...": "別の Moondog ウィンドウで返信中...",
   "↑↓ choose · tab/enter complete · esc dismiss": "↑↓ 選択 · tab/enter 補完 · esc 閉じる",
   "tab explore · ctrl+p commands       enter send · shift+enter newline": "tab 探索 · ctrl+p コマンド       enter 送信 · shift+enter 改行",
