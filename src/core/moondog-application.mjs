@@ -339,6 +339,7 @@ export class MoondogApplication {
   // Keep the listener's click order even when recordings take different times to resolve.
   #libraryAppends = Promise.resolve();
   #requestedProfileBuilds = 0;
+  #profileBuilds = new Set();
 
   constructor({
     importsRoot = resolveAppleMusicImportsRoot(),
@@ -515,6 +516,12 @@ export class MoondogApplication {
 
   /** Whether a build the listener asked for is under way. */
   get buildingProfile() { return this.#requestedProfileBuilds > 0; }
+  /** The builds under way, the background one included. Each writes to the store it began with until it ends. */
+  get profileBuilds() { return [...this.#profileBuilds]; }
+  async #keepBuild(build) {
+    this.#profileBuilds.add(build);
+    try { return await build; } finally { this.#profileBuilds.delete(build); }
+  }
 
   async buildListenerProfile(options = {}) {
     // A build the listener asks for replaces a background one, resuming its saved draft.
@@ -522,7 +529,7 @@ export class MoondogApplication {
     this.backgroundProfileBuild?.abort();
     try {
       const { runListenerProfileBuild } = await import("../profile/listener-profile-worker.mjs");
-      return await runListenerProfileBuild({ ...options, application: this });
+      return await this.#keepBuild(runListenerProfileBuild({ ...options, application: this }));
     } finally {
       this.#requestedProfileBuilds--;
     }
@@ -568,7 +575,7 @@ export class MoondogApplication {
     this.backgroundProfileBuild = controller;
     try {
       const { refreshListenerProfileIfDue } = await import("../profile/listener-profile-worker.mjs");
-      return await refreshListenerProfileIfDue({ ...options, signal: controller.signal, application: this });
+      return await this.#keepBuild(refreshListenerProfileIfDue({ ...options, signal: controller.signal, application: this }));
     } finally {
       signal?.removeEventListener("abort", stop);
       if (this.backgroundProfileBuild === controller) this.backgroundProfileBuild = null;

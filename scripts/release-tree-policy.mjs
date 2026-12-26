@@ -197,7 +197,7 @@ const localMusicFiles = [
   "tests/importers/local-music.test.mjs",
   "tests/importers/playlist-file.test.mjs",
 ];
-export const maximumReleaseEntries = 637 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 638 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

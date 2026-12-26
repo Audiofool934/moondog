@@ -12,11 +12,13 @@ const RESTART_WINDOW_MS = 60_000;
 // The time an update takes to replace the app. Terminals wait this long for the new one's server.
 const UPDATE_MS = 45_000;
 
-/** A client whose server starts at once, before there is a window to draw. */
-export function prepareServer({ version, environment }) {
-  const client = createRuntimeClient({ environment, client: "desktop", version });
+/** A client whose server starts at once, before there is a window to draw. whileWaiting(tell): who hears why the server is slow. */
+export function prepareServer({ version, environment, ...options }) {
+  let why = null;
+  let tell = null;
+  const client = createRuntimeClient({ ...options, environment, client: "desktop", version, onWaiting: (reason) => { why = reason; tell?.(reason); } });
   client.prepare();
-  return client;
+  return Object.assign(client, { whileWaiting(next) { tell = next; if (!next) why = null; else if (why) next(why); } });
 }
 
 /**
@@ -47,6 +49,8 @@ export function openServerCore({ version, environment, connectPage, createClient
       const early = [];
       port.on("message", ({ data }) => { if (mine) mine.send({ port: data }); else early.push(data); });
       port.start();
+      // The page is there already, and says why it stays empty.
+      client.whileWaiting?.((why) => port.postMessage({ type: "notice", code: `server_${why}` }));
       mine = await client.openRoom({ kind: "desktop", environment: clientEnvironment(environment), resume }, {
         startAfter,
         onLost: () => resolve({}),
@@ -57,6 +61,7 @@ export function openServerCore({ version, environment, connectPage, createClient
           else if (message.host) core.emit("message", message.host);
         },
       });
+      client.whileWaiting?.(null);
       for (const data of early.splice(0)) mine.send({ port: data });
       room = mine;
       for (const message of waiting.splice(0)) mine.send({ host: message });

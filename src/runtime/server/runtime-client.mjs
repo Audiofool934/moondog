@@ -4,7 +4,7 @@ import { lstat } from "node:fs/promises";
 import { createConnection } from "node:net";
 
 import { coded, elapsed, MEMORY_IN_USE_EXIT, readMessages, secureDirectory, SERVER_OWNS_EXIT, SERVER_PROTOCOL, serverPaths, writeMessage } from "./protocol.mjs";
-import { endSilentServer, startServer } from "./start-server.mjs";
+import { endSilentServer, startServer, watchForWork } from "./start-server.mjs";
 
 // How long the clients of a replaced server leave starting the next one to the client that replaced it.
 const HANDOVER_MS = 5_000;
@@ -12,7 +12,7 @@ const HANDOVER_MS = 5_000;
 const REFUSED_MS = 1_500;
 // One that ends with an error this often is not going to start.
 const START_ATTEMPTS = 3;
-// A server says hello between two pieces of its work. One that takes this long has stopped working.
+// A server that neither answers nor does any work for this long has stopped.
 const SILENT_MS = 15_000;
 // A server that ends once its replies have. The listener hears why nothing opens, and past the limit the
 // replies are stopped and saved, because one whose model never answers would keep Moondog closed.
@@ -54,13 +54,21 @@ export async function connectToServer(paths, { onRoom = () => {}, onLost = () =>
     } else waiting?.resolve(message.result);
   } });
   return {
-    // within: how long an answer may take before the server counts as silent.
+    // within: how long the server may be silent without doing any work.
     request: (method, params = {}, { within = null } = {}) => new Promise((resolve, reject) => {
       if (lost) return reject(coded("connection_lost", "The connection to the Moondog server was lost."));
       const id = ++next;
-      // In two halves, because a computer that wakes up finds one timer long past, before anyone could answer.
-      const silent = () => { pending.delete(id); reject(coded("server_silent", "The Moondog server does not answer.")); lose(); };
-      let late = within && setTimeout(() => { late = setTimeout(silent, within / 2); }, within / 2);
+      // Looked at three times, which also keeps a computer that wakes up from taking the time asleep for silence.
+      const idleFor = within && watchForWork(paths);
+      const look = async () => {
+        const idle = await idleFor();
+        if (!pending.has(id)) return;
+        if (idle < 2) { late = setTimeout(look, within / 3); return; }
+        pending.delete(id);
+        reject(coded("server_silent", "The Moondog server does not answer."));
+        lose();
+      };
+      let late = within && setTimeout(look, within / 3);
       const settled = (settle) => (value) => { clearTimeout(late); settle(value); };
       pending.set(id, { resolve: settled(resolve), reject: settled(reject) });
       writeMessage(socket, { id, method, params });

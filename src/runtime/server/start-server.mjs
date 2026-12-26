@@ -16,6 +16,8 @@ export const LAUNCHER = fileURLToPath(new URL("../../../scripts/moondog.mjs", im
 const MAX_LOG_BYTES = 1024 * 1024;
 // After this, a job that has not ended is started again, which does nothing to one that runs.
 const JOB_WAIT_MS = 3_000;
+// No single step takes a server this long. One still at work has lost its way.
+const WORK_LIMIT_MS = 5 * 60_000;
 // Set for a server that Electron started on Linux: what it has to close.
 const INHERITED = "MOONDOG_INHERITED_FILES";
 const ARGUMENTS = ["--disable-warning=ExperimentalWarning"];
@@ -167,15 +169,39 @@ export async function startServer({ paths, environment = process.env, platform =
   }
 }
 
+const processField = (pid, field) => new Promise((resolve) => {
+  execFile("ps", ["-ww", "-o", `${field}=`, "-p", String(pid)], (_error, stdout) => resolve(String(stdout ?? "").trim()));
+});
+const ownerOf = async ({ owner }) => {
+  const pid = Number(await readFile(owner, "utf8").catch(() => ""));
+  return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+};
+
+/**
+ * Tells a server that is busy with one long step, such as saving a large import, from one that has stopped.
+ * Neither answers, but only the first uses the processor. Each call says how many calls in a row, after
+ * the first, found no work.
+ */
+export function watchForWork(paths) {
+  const since = elapsed();
+  let last = null;
+  let idle = -1;
+  return async () => {
+    const pid = await ownerOf(paths);
+    const used = pid ? await processField(pid, "time") : "";
+    idle = used && used !== last && last !== null && elapsed() - since < WORK_LIMIT_MS ? 0 : idle + 1;
+    last = used;
+    return idle;
+  };
+}
+
 /**
  * Ends a server that has stopped answering, so that the next one can start. What its replies had written is
  * saved up to a moment before. True once it is gone. A process that isn't a Moondog server is left alone.
  */
-export async function endSilentServer({ owner }) {
-  const pid = Number(await readFile(owner, "utf8").catch(() => ""));
-  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
-  const command = await new Promise((resolve) => { execFile("ps", ["-ww", "-o", "command=", "-p", String(pid)], (_error, stdout) => resolve(String(stdout ?? "").trim())); });
-  if (!/moondog\.mjs serve$/u.test(command)) return false;
+export async function endSilentServer(paths) {
+  const pid = await ownerOf(paths);
+  if (!pid || !/moondog\.mjs serve$/u.test(await processField(pid, "command"))) return false;
   try { process.kill(pid, "SIGKILL"); } catch { /* It has just ended. */ }
   for (let tries = 0; tries < 100; tries += 1) {
     try { process.kill(pid, 0); } catch { return true; }

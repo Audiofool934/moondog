@@ -214,7 +214,7 @@ The framing, `hello`, `server.status`, and `server.stop` stay the same in every 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
 - **A server that is ending:** a client that arrives meanwhile says what it waits for. After a minute it has the replies stopped and saved, because one whose model never answers would keep Moondog closed.
-- **A server that does not answer** within 15 seconds has stopped working. The client ends that process, after checking that it is a Moondog server, and starts another.
+- **A server that does not answer** and uses no processor time for 15 seconds has stopped. The client ends that process, after checking that it is a Moondog server, and starts another. One that is busy, such as with saving a very large import, is waited for, up to 5 minutes. The terminal and the window both say what they wait for.
 
 A room that drains takes no new messages.
 The desktop puts such a message back in the composer, with its pictures and its place in the Library, and they are still there in the next server.

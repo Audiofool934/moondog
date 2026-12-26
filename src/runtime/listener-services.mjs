@@ -275,6 +275,29 @@ async function openPlaying({ host, previewPlayer, libraryStore, localPlays, gene
 }
 
 /**
+ * Gives the main application and those on its forks the domain services an import made. The old ones close
+ * once no taste build writes to them, in any window or terminal: a build goes on with what it began from, and
+ * its reading then shows as older than the import. retired holds the ones still open, as functions that close them.
+ */
+export function swapDomainServices(applications, next, retired = new Set()) {
+  const [main] = applications;
+  const old = applications.map((each) => each.domainServices);
+  const builds = applications.flatMap((each) => each.profileBuilds);
+  for (const each of applications) {
+    each.domainServices = each === main ? next.domainServices : next.domainServices?.fork?.() ?? null;
+    each.domainServicesError = next.domainServicesError;
+  }
+  // The main one closes last, after every fork over it.
+  const closeOld = () => {
+    if (!retired.delete(closeOld)) return;
+    for (const services of old.reverse()) services?.close?.();
+  };
+  retired.add(closeOld);
+  if (builds.length) void Promise.allSettled(builds).then(closeOld);
+  else closeOld();
+}
+
+/**
  * Builds everything one Moondog process shares between its conversations: the stores, the music services,
  * the players and the main application. A room also gets a player and reads the Music app; a one-shot
  * command does not. A server has no player of its own: it keeps what is shared, and openClient() adds each
@@ -364,20 +387,9 @@ export async function createListenerServices({ room = false, server = false, hos
       }
     },
   });
-  // An import replaces the domain services under the main application and every open
-  // conversation. The old ones close last, once every fork over them has been replaced.
-  const replaceDomainServices = (next) => {
-    const previous = application.domainServices;
-    application.domainServices = next.domainServices;
-    application.domainServicesError = next.domainServicesError;
-    for (const { application: conversation } of conversations) {
-      const fork = conversation.domainServices;
-      conversation.domainServices = next.domainServices?.fork?.() ?? null;
-      conversation.domainServicesError = next.domainServicesError;
-      fork?.close?.();
-    }
-    previous?.close?.();
-  };
+  // Those an import replaced that a taste build still writes to.
+  const retired = new Set();
+  const replaceDomainServices = (next) => swapDomainServices([application, ...[...conversations].map((conversation) => conversation.application)], next, retired);
   const setSpotifyConnection = (connection, options) => {
     application.setSpotifyConnection(connection, options);
     for (const conversation of conversations) conversation.application.setSpotifyConnection(connection, options);
@@ -512,6 +524,7 @@ export async function createListenerServices({ room = false, server = false, hos
     // Conversations close first: their domain services are forks of the main application's.
     for (const conversation of conversations) conversation.close();
     application.close();
+    for (const closeOld of retired) closeOld();
   }
 
   return { application, webResearch, previewPlayer, localGenerator: playing.localGenerator, generationSetup, modelSettings, toolTrace, memoryStore,
