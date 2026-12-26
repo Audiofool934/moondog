@@ -83,7 +83,8 @@ export function namesFromFolders(file, root) {
 }
 
 let parser = null;
-const loadParser = () => (parser ??= import("music-metadata"));
+/** Loaded with the first folder. When it can't be, the reading stops, rather than calling every file broken. */
+export const loadParser = () => (parser ??= import("music-metadata"));
 
 /**
  * Reads one file, under the folder root the listener added. Throws when it is not audio that can be understood.

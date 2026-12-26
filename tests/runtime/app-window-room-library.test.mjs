@@ -203,6 +203,8 @@ test("Up next shows what another player takes over, and not what Spotify would g
 });
 
 test("the window adds a folder of music, hears it read, and deleting the collection forgets the folder", { timeout: 15_000 }, async t => {
+  // Without this package no song is ever read; a checkout from before it was added needs npm install.
+  await import("music-metadata");
   const root = await mkdtemp(path.join(tmpdir(), "moondog-window-folder-"));
   const music = path.join(root, "Music");
   await mkdir(music);
