@@ -147,10 +147,12 @@ function spotifyResolutionError(code, message) {
 const serviceChangedError = () => spotifyResolutionError("playback_service_changed",
   "The listener chose another music service before this was sent to Spotify, so it was not sent. Do not send it again unless they ask.");
 
+const songAway = () => Object.assign(new Error("That song's file isn't here right now."), { code: "local_music_song_away" });
 // Why a Library play starts nothing, or null when it can start: the song the listener chose is missing, or every
 // song is. A song an Avoid holds back is not missing, and one whose lookup failed may be there.
 function missingPlay(chosen, { list, found, avoidedFound, unreached }) {
   const wanted = chosen && chosen === list[0] && !found[0] && !avoidedFound.includes(chosen.id);
+  if (wanted && chosen.refs?.local_id) throw songAway();
   if (wanted && !unreached.includes(chosen.id)) return { state: "not_found", chosen: true };
   if (wanted || (unreached.length && !found.some(Boolean))) return { state: "service_unreachable" };
   return found.some(Boolean) ? null : { state: "not_found" };
@@ -1420,6 +1422,8 @@ export class MoondogApplication {
     const start = entryId ? playlist.entries.findIndex((entry) => entry.id === entryId) : 0;
     if (start < 0) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
     let entries = playlist.entries.slice(start);
+    // The drive with the chosen song can have gone, or come back, since the folders were last read.
+    if (entryId && entries[0].refs?.local_id && this.localMusic) entries[0] = { ...entries[0], on_device: Boolean(await this.localMusic.track(entries[0].refs.local_id)) };
     const serviceReady = service === "apple_music" || (service === "spotify" ? this.spotifyPlaybackReady() : service === "netease" && this.neteaseReady());
     if (!serviceReady) {
       // With no service to play them, songs the listener also has as files play from those.
@@ -1438,7 +1442,7 @@ export class MoondogApplication {
     }
     // A file on a drive that is not connected is not a song that waits for a music service.
     if (!serviceReady && entryId && !waiting && entries[0].refs?.local_id && !entries[0].refs.spotify_uri && !entries[0].refs.netease_id && !onDevice(entries[0])) {
-      throw Object.assign(new Error("That song's file isn't here right now."), { code: "local_music_song_away" });
+      throw songAway();
     }
     const chosen = entryId && !shuffle ? entries[0] : null;
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
