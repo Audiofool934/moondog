@@ -172,6 +172,11 @@ export async function startServer({ paths, environment = process.env, platform =
 const processField = (pid, field) => new Promise((resolve) => {
   execFile("ps", ["-ww", "-o", `${field}=`, "-p", String(pid)], (_error, stdout) => resolve(String(stdout ?? "").trim()));
 });
+// Linux's ps counts whole seconds, which on a crowded computer pass between two looks at a busy server.
+const processorTime = async (pid) => {
+  const line = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => null);
+  return line ? line.slice(line.lastIndexOf(")") + 2).split(" ").slice(11, 13).join(" ") : processField(pid, "time");
+};
 const ownerOf = async ({ owner }) => {
   const pid = Number(await readFile(owner, "utf8").catch(() => ""));
   return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
@@ -188,7 +193,7 @@ export function watchForWork(paths) {
   let idle = -1;
   return async () => {
     const pid = await ownerOf(paths);
-    const used = pid ? await processField(pid, "time") : "";
+    const used = pid ? await processorTime(pid) : "";
     idle = used && used !== last && last !== null && elapsed() - since < WORK_LIMIT_MS ? 0 : idle + 1;
     last = used;
     return idle;
