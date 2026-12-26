@@ -455,8 +455,7 @@ export async function createListenerServices({ room = false, server = false, hos
    * language or a provider key: it stays in memory, and applies to nobody else. previewPlayer plays in
    * the client. close() ends its conversations and its player, and leaves the rest open.
    */
-  async function openClient({ host = null, previewPlayer: player = null, environment: sent = {} }) {
-    const environment = { ...process.env, ...sent };
+  async function openClient({ host = null, previewPlayer: player = null, environment = process.env }) {
     const settings = createModelSettings({ environment });
     const client = { application: null, environment, modelSettings: settings, modelSwitch: createModelSwitch({ list: () => settings.list() }),
       memoryStore: memoryStore.view(), webResearch: await createWebResearch({ environment }),
@@ -466,12 +465,22 @@ export async function createListenerServices({ room = false, server = false, hos
     const own = { client, application: client.application, close() { conversations.delete(own); client.application.close(); } };
     conversations.add(own);
     clients.add(client);
+    // The client's screen and player are gone. A reply still running goes on, and can start no music.
+    let detached = null;
+    const detach = () => detached ??= (async () => {
+      clients.delete(client);
+      const closing = client.playing.close();
+      for (const conversation of conversations) {
+        if (conversation.client === client) Object.assign(conversation.application, { musicPreviewPlayer: null, atmosphereStream: null });
+      }
+      await closing;
+    })();
     return { application: client.application, webResearch: client.webResearch, previewPlayer: player, localGenerator: client.playing.localGenerator,
       generationSetup, modelSettings: settings, toolTrace, environment, lyrics,
       createAgent: agentsOf(client), openConversation: conversationsOf(client), replaceDomainServices, setSpotifyConnection,
+      detach,
       async close() {
-        clients.delete(client);
-        await client.playing.close();
+        await detach();
         for (const conversation of [...conversations]) if (conversation.client === client) conversation.close();
         client.webResearch.close?.();
         client.memoryStore.close();

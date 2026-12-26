@@ -77,12 +77,12 @@ const errorText = (error) => String(error?.message ?? error ?? "").slice(0, 400)
 // latest, and how many tracks it made.
 const onAirOf = (view) => (view ? { phase: view.phase, startedAt: view.started_at, endsAt: view.ends_at, tracks: view.tracks_made } : null);
 
-export function runWindowRoom(services, { port, hostPort = null, send, quit = null, focus = null }) {
+export function runWindowRoom(services, { port, hostPort = null, send, quit = null, interrupt = null, focus = null, resume = null }) {
   const { application: base, rebuildRuntime, saveRuntimeSelection, toolTrace = null, openConversation, modelSettings, saveLanguage, savePlaybackService,
-    prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation } = services;
+    prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation, replies = null } = services;
   // The conversations, their agents and the messages waiting behind a reply. Slot 0 is the core's own
   // application and agent. The core closes every conversation after the room ends.
-  const runtime = createListenerRuntime({ application: base, agent: services.runtime, openConversation, rebuildAgent: rebuildRuntime, maxSessions: MAX_SLOTS,
+  const runtime = createListenerRuntime({ application: base, agent: services.runtime, openConversation, rebuildAgent: rebuildRuntime, maxSessions: MAX_SLOTS, replies,
     selectionOf: (session) => picks.get(session) ?? null, gate: () => saving, beforeStart });
   const { slots, sessionOf, slotFor, settle } = runtime;
   let current = slots[0];
@@ -116,12 +116,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The saved list and folders the window last got, so a look that finds nothing new sends nothing.
   let shown = null;
   let draftListTimer = null;
+  // Also those another client of this process answers.
+  const runningSessions = () => [...new Set([...slots.filter((slot) => slot.turn).map(sessionOf), ...replies?.sessions() ?? []])];
   const sendSessions = () => {
     const saved = sessions();
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     send({ type: "sessions", sessions: listed(saved), folders: folderList, current: sessionOf(current),
-      running: slots.filter((slot) => slot.turn).map(sessionOf) });
+      running: runningSessions() });
   };
   // The last save of a draft wins, from the window or the terminal. The window numbers its saves, and
   // a draft sent to it carries the last number the room had, so a draft saved elsewhere cannot replace
@@ -217,17 +219,39 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (slot.turn) return;
     const session = sessionOf(slot);
     const reply = slot.application.replyElsewhere?.() ?? null;
+    // One in this process is followed as it happens, ahead of what is saved.
+    const near = reply && replies?.get(reply.entry_id)?.live;
     if (reply && remote?.session === session && remote.live.id === reply.entry_id) {
-      if (reply.assistant_text !== remote.live.text) {
+      if (!near && reply.assistant_text !== remote.live.text) {
         remote.live.text = reply.assistant_text;
         send({ type: "text", session, id: reply.entry_id, replace: reply.assistant_text });
       }
       return;
     }
     const ended = remote !== null;
-    remote = reply ? { session, live: { id: reply.entry_id, user: reply.user_text, text: reply.assistant_text, activity: [] } } : null;
+    remote = reply ? { session, live: { id: reply.entry_id, user: reply.user_text, text: near?.text ?? reply.assistant_text, activity: structuredClone(near?.activity ?? []) } } : null;
     if (reply || ended || JSON.stringify([session, transcript(slot)]) !== drawn) sendSession(slot);
   }
+
+  // Another client of this process: its reply shows here word by word, and what waited for it goes once it ends.
+  const unfollowReplies = replies?.subscribe(({ type, sessionId: session, runId: id, owner, append, replace, ...step }) => {
+    if (closed || owner === slots) return;
+    if (type === "run.started" || type === "run.ended") {
+      lookForChanges();
+      return sendSessions();
+    }
+    if (session !== sessionOf(current)) return;
+    // The first word finds it; that look already draws the word.
+    if (remote?.live.id !== id) return showReplyElsewhere();
+    if (type === "run.text") {
+      remote.live.text = replace ?? remote.live.text + append;
+      send({ type: "text", session, id, ...(replace === undefined ? { delta: append } : { replace }) });
+    } else if (type === "run.activity") {
+      const known = remote.live.activity.find((entry) => entry.call === step.call);
+      if (known) known.state = step.state; else remote.live.activity.push({ ...step });
+      send({ type: "activity", session, id, ...step });
+    }
+  });
 
   // A running turn is kept live in its slot; the saved entry for it is still "running", so the
   // transcript leaves it out and the window draws the live version instead. A reply running in the
@@ -1551,7 +1575,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         ...(taken.missingImages.length ? { imagesLost: true } : {}),
         ...(taken.extras.profileSeed ? { profileSeed: taken.extras.profileSeed } : {}), ...(taken.extras.libraryRef ? { libraryRef: taken.extras.libraryRef } : {}) });
     },
-    cancel: () => { if (current.turn) runtime.cancel({ runId: current.turn.id }); },
+    cancel: () => { if (current.turn) runtime.cancel({ runId: current.turn.id }); else if (remote?.session === sessionOf(current)) replies?.cancel(remote.live.id); },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
     edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
@@ -1841,6 +1865,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryPlay?.abort();
       hostPort?.off("message", hostRequest);
       exportStop.abort();
+      unfollowReplies?.();
       unsubscribePlayback?.();
       unsubscribeLanguage?.();
       unsubscribeModelSwitch?.();
@@ -1854,7 +1879,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
       clearTimeout(draftListTimer);
-      const settling = runtime.close({ mode: "interrupt" });
+      // A window that only leaves lets its replies end, and nobody waits for it.
+      const leaving = quit?.reason === "leave";
+      const settling = runtime.close({ mode: leaving && !interrupt?.aborted ? "drain" : "interrupt" });
+      interrupt?.addEventListener("abort", () => void runtime.close({ mode: "interrupt" }), { once: true });
       signIn?.controller.abort();
       if (writingImport) {
         const finishing = () => hostPort?.postMessage?.({ type: "finishing-import" });
@@ -1864,7 +1892,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       await closeImport();
       await Promise.all([endingBuild, playlistTasteImport]);
-      await Promise.race([settling, new Promise((done) => setTimeout(done, 2000))]);
+      await (leaving ? settling : Promise.race([settling, new Promise((done) => setTimeout(done, 2000))]));
       await Promise.allSettled(exports);
       resolve({});
     })();
@@ -1897,15 +1925,19 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       for (const [session, selection] of Object.entries(saved ?? {})) if (!picks.has(session)) picks.set(session, selection);
     }, () => {});
     // Each launch opens a new conversation, as the terminal does; earlier ones wait in the sidebar.
-    base.startNewSession?.("app_start");
-    slots[0].runtime.reset?.();
+    // One whose server ended opens the conversation it had.
+    let resumed = false;
+    if (resume) try { base.resumeSession(resume); resumed = true; } catch { /* It was deleted, or never held a message. */ }
+    if (resumed) slots[0].runtime.restoreSession?.(); else { base.startNewSession?.("app_start"); slots[0].runtime.reset?.(); }
     const saved = sessions();
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     drawn = JSON.stringify([sessionOf(current), transcript(current)]);
     const session = sessionOf(current), pending = composerOf(current);
     observeComposer(session, pending);
-    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: session, pending, running: [], transcript: [] });
+    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: session, pending, running: runningSessions(), transcript: transcript(current) });
+    if (resumed || replies) lookForChanges();
+    if (resumed) sendSession(current);
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
     void base.refreshLibraryCovers?.().catch(() => {});

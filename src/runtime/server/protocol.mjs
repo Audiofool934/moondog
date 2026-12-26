@@ -11,13 +11,13 @@ import { resolveMoondogStateDirectory } from "../../core/state-directory.mjs";
 import { resolveMoondogAuthFile } from "../pi/persistent-credential-store.mjs";
 
 // A terminal reads this line in the installed Mac app before it starts that app's server, so keep its form.
-export const SERVER_PROTOCOL = 1;
+export const SERVER_PROTOCOL = 2;
 // One request, with its images.
 export const MAX_LINE_BYTES = 64 * 1024 * 1024;
 // macOS allows 103 bytes and Linux 107.
 const MAX_SOCKET_PATH = 103;
 
-// The model and keys a client may send with a message. They belong to the terminal they were set in, so
+// The model and keys a client may send with its room. They belong to the terminal they were set in, so
 // the server never takes its own.
 export const RUN_VARIABLES = Object.freeze(["MOONDOG_PROVIDER", "MOONDOG_MODEL", "MOONDOG_EFFORT",
   "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
@@ -29,10 +29,13 @@ export const MEMORY_IN_USE_EXIT = 75;
 
 export const coded = (code, message, details) => Object.assign(new Error(message), { code }, details);
 
-/** The run variables set in an environment, or null when there are none. */
-export function runEnvironment(environment = process.env) {
-  const set = RUN_VARIABLES.filter((name) => environment[name]?.trim()).map((name) => [name, environment[name]]);
-  return set.length ? Object.fromEntries(set) : null;
+/**
+ * Whether this client uses the server. MOONDOG_SERVER=off keeps the application in the client, as before the
+ * server, for one release.
+ */
+export function usesServer(environment = process.env, platform = process.platform) {
+  const choice = environment.MOONDOG_SERVER?.trim().toLowerCase();
+  return platform !== "win32" && ["1", "on"].includes(choice);
 }
 
 const real = (directory) => {
@@ -51,17 +54,6 @@ export function serverPaths(environment = process.env) {
     socket = path.join(socketDirectory, `${createHash("sha256").update(`${state}\0${config}`).digest("hex").slice(0, 24)}.sock`);
   }
   return { state, config, socketDirectory, socket, log: path.join(state, "server.log") };
-}
-
-/** Until the clients move to the server, it leaves the listener's real profile alone. */
-export function assertIsolated(environment = process.env) {
-  const { state, config } = serverPaths(environment);
-  const { XDG_STATE_HOME, XDG_CONFIG_HOME } = environment;
-  for (const defaults of [serverPaths({}), serverPaths({ XDG_STATE_HOME, XDG_CONFIG_HOME })]) {
-    if ([defaults.state, defaults.config].some((directory) => directory === state || directory === config)) {
-      throw coded("server_default_profile", "The Moondog server is not ready for your own profile yet. Set MOONDOG_STATE_HOME and MOONDOG_CONFIG_HOME to other directories to try it.");
-    }
-  }
 }
 
 /** Refuses a socket directory that someone else owns or can open. */

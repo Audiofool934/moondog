@@ -1,20 +1,18 @@
-// A client of the local server. It starts the server when there is none, comes back when the connection
-// is lost, opens its conversations again, and sends once more what was never answered.
-import { randomUUID } from "node:crypto";
-import { EventEmitter } from "node:events";
+// A client of the local server. It starts the server when there is none and opens one room on it. When the
+// connection is lost it says so, and the next room it opens starts another server if it has to.
+import { lstat } from "node:fs/promises";
 import { createConnection } from "node:net";
 
-import { coded, MEMORY_IN_USE_EXIT, readMessages, runEnvironment, secureDirectory, SERVER_PROTOCOL, serverPaths, writeMessage } from "./protocol.mjs";
+import { coded, MEMORY_IN_USE_EXIT, readMessages, secureDirectory, SERVER_PROTOCOL, serverPaths, writeMessage } from "./protocol.mjs";
 import { startServer } from "./start-server.mjs";
 
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // Nothing answers at the socket: no server, or one that has just ended.
 const ABSENT = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "connection_lost", "server_stopping", "server_replaced"]);
-// Sending these twice does no more than sending them once.
-const REPEATABLE = new Set(["session.open", "session.submit", "session.resume", "session.close", "run.cancel", "server.status"]);
 
 /** One connection. request() rejects with the server's code, or connection_lost. */
-export async function connectToServer(paths, { onEvent = () => {}, onLost = () => {} } = {}) {
+export async function connectToServer(paths, { onRoom = () => {}, onLost = () => {} } = {}) {
+  await lstat(paths.socket);
   await secureDirectory(paths.socketDirectory);
   const socket = createConnection(paths.socket);
   await new Promise((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
@@ -32,7 +30,7 @@ export async function connectToServer(paths, { onEvent = () => {}, onLost = () =
   socket.on("error", lose);
   socket.on("close", lose);
   readMessages(socket, { onError: lose, maximum: Infinity, onMessage: (message) => {
-    if (message.event) return onEvent(message);
+    if (Object.hasOwn(message, "room")) return onRoom(message.room);
     const waiting = pending.get(message.id);
     pending.delete(message.id);
     if (message.error) {
@@ -47,87 +45,60 @@ export async function connectToServer(paths, { onEvent = () => {}, onLost = () =
       pending.set(id, { resolve, reject });
       writeMessage(socket, { id, method, params });
     }),
+    send: (message) => { if (!lost) writeMessage(socket, { room: message }); },
     close: () => socket.end(),
     get lost() { return lost; },
   };
 }
 
 /**
- * client: "terminal" or "desktop". version, locale: this client's own.
- * onOlderServer({ version, running }): asked when an older server still answers; "stop" ends its replies,
- * anything else waits for them.
- * Emits "event" with { event, sessionId, seq, data }, "opened" with a snapshot after a reconnect, and
- * "error" when the server can't be reached again.
+ * client: "terminal" or "desktop". version: this client's own. onOlderServer({ version, running }): asked
+ * when a server that has to make way still answers; "stop" ends its replies, anything else waits for them.
  */
-export function createRuntimeClient({ environment = process.env, client = "terminal", version, locale = null, start = startServer,
-  startTimeout = 10_000, onOlderServer = async () => "wait" } = {}) {
+export function createRuntimeClient({ environment = process.env, client = "terminal", version, start = startServer, startTimeout = 10_000,
+  onOlderServer = async () => "wait" } = {}) {
   const paths = serverPaths(environment);
-  const events = new EventEmitter();
-  const following = new Set();
-  let connection = null;
-  let connecting = null;
+  const links = new Set();
   let closed = false;
 
-  const lostBy = (mine) => () => {
-    if (connection !== mine.current) return;
-    connection = null;
-    if (!closed && following.size) void reopen();
-  };
-  async function reopen() {
-    try {
-      await connected();
-    } catch (error) {
-      if (!closed && events.listenerCount("error")) events.emit("error", error);
-    }
+  // An older server makes way for this client's own. A newer one stays, and this client has to be updated.
+  async function replace(link, { version: theirs }) {
+    const { running } = await link.request("server.status");
+    const now = running > 0 && await onOlderServer({ version: theirs, running }) === "stop";
+    await link.request("server.stop", { now, restart: true });
+    while (!link.lost) await wait(50);
+    throw coded("server_replaced", "The older Moondog server has stopped.");
   }
-  async function follow(link, sessionId) {
-    const snapshot = await link.request("session.open", { sessionId });
-    events.emit("opened", snapshot);
-  }
-  async function greet() {
-    const mine = { current: null };
-    const link = await connectToServer(paths, { onLost: lostBy(mine), onEvent: (message) => {
-      if (message.event === "session.resync") return void follow(link, message.sessionId).catch(() => {});
-      events.emit("event", message);
-    } });
+  async function greet(handlers) {
+    const link = await connectToServer(paths, handlers);
     try {
-      const server = await link.request("hello", { protocol: SERVER_PROTOCOL, version, client, locale, state: paths.state, config: paths.config });
-      return { link, mine, server };
+      let server;
+      try { server = await link.request("hello", { protocol: SERVER_PROTOCOL, version, client, state: paths.state, config: paths.config }); }
+      catch (error) {
+        if (error.code !== "protocol_mismatch") throw error;
+        if (!(error.protocol < SERVER_PROTOCOL)) {
+          throw coded("client_outdated", `Moondog ${error.version} is already running, and this is Moondog ${version}. Update this one with moondog update, or close the other.`);
+        }
+        await replace(link, error);
+      }
+      // The window and the server it draws are one version: what passes between them is not a protocol.
+      if (client === "desktop" && (!server.windows || server.version !== version)) await replace(link, server);
+      links.add(link);
+      return link;
     } catch (error) {
-      try { if (error.code === "protocol_mismatch") await replace(link, error); }
-      finally { link.close(); }
+      link.close();
       throw error;
     }
   }
-  // An older server makes way for this client's own. A newer one stays, and this client has to be updated.
-  async function replace(link, { protocol, version: theirs }) {
-    if (!(protocol < SERVER_PROTOCOL)) {
-      throw coded("client_outdated", `Moondog ${theirs} is already running, and this is Moondog ${version}. Update this one with moondog update, or close the other.`);
-    }
-    const { running } = await link.request("server.status");
-    const now = running > 0 && await onOlderServer({ version: theirs, running }) === "stop";
-    await link.request("server.stop", { now });
-    await new Promise((resolve) => { const look = setInterval(() => { if (link.lost) { clearInterval(look); resolve(); } }, 50); });
-    throw coded("server_replaced", "The older Moondog server has stopped.");
-  }
-  async function establish() {
+  async function connect(handlers = {}) {
     let deadline = Date.now() + startTimeout;
     let starting = null;
     let refused = false;
     let failure = null;
     for (;;) {
       if (closed) throw coded("client_closed", "This client has closed.");
-      try {
-        const { link, mine, server } = await greet();
-        // What was open is open again before anything unanswered is sent.
-        for (const id of [...following]) {
-          await follow(link, id).catch((error) => { if (error.code !== "session_not_found") throw error; following.delete(id); });
-        }
-        if (link.lost) continue;
-        mine.current = link;
-        connection = link;
-        return { connection: link, server };
-      } catch (error) {
+      try { return await greet(handlers); }
+      catch (error) {
         if (!ABSENT.has(error.code)) throw error;
         // Waiting for an older server to finish its replies is not part of starting one.
         if (error.code === "server_replaced") deadline = Date.now() + startTimeout;
@@ -147,36 +118,61 @@ export function createRuntimeClient({ environment = process.env, client = "termi
       await wait(50 + Math.random() * 100);
     }
   }
-  const connected = () => (connection ? Promise.resolve({ connection }) : connecting ??= establish().finally(() => { connecting = null; }));
+  const release = (link) => { links.delete(link); link.close(); };
 
-  async function request(method, params) {
-    for (;;) {
-      const { connection: link } = await connected();
-      try { return await link.request(method, params); }
-      catch (error) {
-        const gone = error.code === "connection_lost" || error.code === "server_stopping";
-        if (!gone || closed || !REPEATABLE.has(method)) throw error;
-        if (error.code === "server_stopping") await wait(100);
-      }
-    }
-  }
-  const keys = runEnvironment(environment);
   return {
-    on: (name, listener) => { events.on(name, listener); return () => events.off(name, listener); },
-    connect: async () => (await connected()).server ?? null,
-    /** The conversation last open, the one with this ID, or with fresh a new one. Its events follow. */
-    open: async ({ sessionId = null, fresh = false } = {}) => {
-      const snapshot = await request("session.open", { sessionId, fresh });
-      following.add(snapshot.sessionId);
-      return snapshot;
+    /** Opens this client's room. onLost: the server went away; what was saved is there when it opens again. */
+    async openRoom(params, { onMessage, onLost = () => {} }) {
+      for (;;) {
+        let open = false;
+        const link = await connect({ onRoom: onMessage, onLost: () => { links.delete(link); if (open) onLost(); } });
+        try {
+          await link.request("room.open", params);
+          open = true;
+          if (link.lost) queueMicrotask(onLost);
+          return { send: link.send, close: () => { open = false; release(link); } };
+        } catch (error) {
+          release(link);
+          // A server that was already on its way out.
+          if (!["connection_lost", "server_stopping"].includes(error.code)) throw error;
+          await wait(100);
+        }
+      }
     },
-    submit: ({ sessionId, input, commandId = randomUUID() }) => request("session.submit", { sessionId, commandId, input, ...(keys ? { environment: keys } : {}) }),
-    resume: (sessionId) => request("session.resume", { sessionId }),
-    leave: (sessionId) => { following.delete(sessionId); return request("session.close", { sessionId }); },
-    cancel: (runId) => request("run.cancel", { runId }),
-    withdraw: async (runId) => (await request("run.withdraw", { runId })).input,
-    status: () => request("server.status", {}),
-    stop: ({ now = false } = {}) => request("server.stop", { now }),
-    close() { closed = true; connection?.close(); connection = null; },
+    /** Runs a one-shot command in the server. Null when none is running, unless start is true. */
+    async command(params, { start: mayStart = false } = {}) {
+      let link;
+      try { link = mayStart ? await connect() : await greet({}); }
+      catch (error) { if (!mayStart && ABSENT.has(error.code)) return null; throw error; }
+      try { return await link.request("command.run", params); } finally { release(link); }
+    },
+    close() { closed = true; for (const link of [...links]) release(link); },
   };
+}
+
+/** Asks a running server something every version answers. Null when none is running. */
+export async function askServer(paths, method, params = {}) {
+  let link;
+  try { link = await connectToServer(paths); }
+  catch (error) { if (ABSENT.has(error.code)) return null; throw error; }
+  try { return await link.request(method, params); } finally { link.close(); }
+}
+
+/**
+ * Stops a running server and waits for it to be gone. "none": there was none. "busy": it has a client or a
+ * reply, and now is false; it is left alone.
+ */
+export async function stopServer(paths, { now = false, restart = false } = {}) {
+  let link;
+  try { link = await connectToServer(paths); }
+  catch (error) { if (ABSENT.has(error.code)) return "none"; throw error; }
+  try {
+    if (!now) {
+      const { clients, busy } = await link.request("server.status");
+      if (clients > 0 || busy) return "busy";
+    }
+    await link.request("server.stop", { now, restart });
+    while (!link.lost) await wait(50);
+    return "stopped";
+  } finally { link.close(); }
 }

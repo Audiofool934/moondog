@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import path from "node:path";
+
 import { createApplicationUpdater } from "../src/core/application-update.mjs";
 import { runUpdateCommand } from "../src/surfaces/cli/update-command.mjs";
 import { MoondogApplication } from "../src/core/moondog-application.mjs";
@@ -14,6 +16,10 @@ import { runProfileCommand } from "../src/surfaces/cli/profile-command.mjs";
 import { runListenerProfileCommand, savedProfileActions } from "../src/surfaces/cli/listener-profile-command.mjs";
 import { createWebResearch } from "../src/integrations/web/web-research.mjs";
 import { runServeCommand } from "../src/surfaces/cli/serve-command.mjs";
+import { serverPaths, usesServer } from "../src/runtime/server/protocol.mjs";
+import { createRuntimeClient, stopServer } from "../src/runtime/server/runtime-client.mjs";
+import { clientEnvironment } from "../src/runtime/server/client-environment.mjs";
+import { runTerminalClient } from "../src/surfaces/cli/terminal-client.mjs";
 import { runWebCommand } from "../src/surfaces/cli/web-command.mjs";
 import { runListenBrainzCommand } from "../src/surfaces/cli/listenbrainz-command.mjs";
 import { openListeningHistoryStore } from "../src/profile/listening-history-store.mjs";
@@ -117,6 +123,12 @@ async function runListenBrainzSurface(options) {
   }
 }
 
+// A server that nobody uses holds the files an update or a reset replaces. One in use stays, and the update
+// or the reset then says that Moondog is open.
+async function releaseIdleServer() {
+  if (process.platform !== "win32") await stopServer(serverPaths());
+}
+
 async function main() {
   const updater = createApplicationUpdater();
   const argv = process.argv.slice(2);
@@ -130,6 +142,7 @@ async function main() {
     process.once("SIGINT", abort);
     process.once("SIGTERM", abort);
     try {
+      if (!args.includes("--check")) await releaseIdleServer();
       const result = await runUpdateCommand({ args, updater, signal: controller.signal,
         onProgress: text => process.stdout.write(`${sanitizeTerminalText(text)}\n`) });
       process.stdout.write(`${sanitizeTerminalText(result.text)}\n`);
@@ -253,6 +266,7 @@ async function main() {
         "Usage: moondog data <inspect|export|reset> --scope <listening|apple|profile>.",
       );
     }
+    if (options.rest[0] === "reset") await releaseIdleServer();
     await runDataCommand({
       args: options.rest,
       json: options.json,
@@ -490,6 +504,21 @@ async function main() {
   }
 
   if (options.command && !isSharedCommand(options)) throw new Error(`Unknown command: ${options.command}`);
+  // The server holds the memory these commands read, so a running one answers them. A question starts one.
+  const served = usesServer();
+  const connect = async () => createRuntimeClient({ version: await updater.version() });
+  if (options.command && process.platform !== "win32") {
+    const client = await connect();
+    try {
+      const answer = await client.command({ options: { ...options, output: options.output && path.resolve(options.output) },
+        environment: clientEnvironment() }, { start: served && options.command === "ask" });
+      if (answer) {
+        process.stdout.write(answer.output);
+        process.exitCode = answer.exitCode;
+        return;
+      }
+    } finally { client.close(); }
+  }
   if (needsOnlyMemory(options)) {
     const application = new MoondogApplication({ memoryStore: await openLocalMemoryStore() });
     try { process.exitCode = await runMemoryCommand({ options, application }); } finally { application.close(); }
@@ -503,6 +532,18 @@ async function main() {
     throw new Error(
       "The listening room needs an interactive terminal. For a quick check without one, try moondog status.",
     );
+  }
+  if (served && !options.command && !host) {
+    const client = await connect();
+    let end;
+    try {
+      end = await runTerminalClient({ client, environment: clientEnvironment(),
+        checkUpdates: (options) => updater.startupCheck(options),
+        runUpdate: (args, options) => runUpdateCommand({ args, updater, deferInstall: true, ...options }) });
+    } finally { client.close(); }
+    process.exitCode = end.exitCode;
+    if (end.request?.update) await installUpdate(["--channel", end.request.update.channel]);
+    return;
   }
   const services = await createListenerServices({ room: !options.command, host, syncRecentPlays: syncRecentSpotifyListening });
   let exitRequest;

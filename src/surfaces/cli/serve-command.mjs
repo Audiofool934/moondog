@@ -1,20 +1,27 @@
-// moondog serve: the local server that the desktop and the terminal will share. Clients start it; run by
-// hand it stays in the foreground.
+// moondog serve: the local server that the desktop and the terminal share. Clients start it; run by hand it
+// stays in the foreground.
+import { existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 
 import { readLoginShellPath } from "../../core/host.mjs";
 import { openLocalMemoryStore, resolveMoondogMemoryPath } from "../../memory/local-memory-store.mjs";
-import { createListenerRuntime } from "../../runtime/listener-runtime.mjs";
 import { createListenerServices } from "../../runtime/listener-services.mjs";
-import { watchRuntimeSettings } from "../../runtime/pi/runtime-settings.mjs";
-import { assertIsolated, MEMORY_IN_USE_EXIT, RUN_VARIABLES, serverPaths } from "../../runtime/server/protocol.mjs";
-import { connectToServer } from "../../runtime/server/runtime-client.mjs";
+import { MEMORY_IN_USE_EXIT, RUN_VARIABLES, serverPaths } from "../../runtime/server/protocol.mjs";
+import { createRoomHost } from "../../runtime/server/room-host.mjs";
+import { askServer } from "../../runtime/server/runtime-client.mjs";
 import { createRuntimeServer } from "../../runtime/server/runtime-server.mjs";
+import { syncRecentSpotifyListening } from "./room-services.mjs";
 
 const USAGE = "Usage: moondog serve [--status | --stop [--now]].";
 // Two servers that start together can each refuse the other, so a refusal is tried again for a moment.
 const OWNER_ATTEMPTS = 10;
 const INTERRUPT_LIMIT_MS = 5_000;
+// The desktop app ships beside this code. The npm package has no window to draw.
+const WINDOW = new URL("../../../app/window-room.mjs", import.meta.url);
+const loadWindow = async () => {
+  const [{ runWindowRoom }, { createWindowPreviewPlayer }] = await Promise.all([import(WINDOW.href), import(new URL("preview-player.mjs", WINDOW).href)]);
+  return { runRoom: runWindowRoom, createPlayer: createWindowPreviewPlayer };
+};
 
 async function ownMemory(environment) {
   for (let attempt = 1; ; attempt += 1) {
@@ -26,24 +33,13 @@ async function ownMemory(environment) {
   }
 }
 
-async function ask(paths, method, params) {
-  let connection;
-  try { connection = await connectToServer(paths); }
-  catch (error) {
-    if (["ENOENT", "ECONNREFUSED"].includes(error.code)) return null;
-    throw error;
-  }
-  try { return await connection.request(method, params); } finally { connection.close(); }
-}
-
 export async function runServeCommand({ args, version, output = process.stdout, environment = process.env, idleMs }) {
   const [action, now, ...extra] = args;
   if (extra.length || ![undefined, "--status", "--stop"].includes(action) || (now !== undefined && (action !== "--stop" || now !== "--now"))) throw new Error(USAGE);
   if (process.platform === "win32") throw new Error("The Moondog server runs on macOS and Linux.");
-  assertIsolated(environment);
   const paths = serverPaths(environment);
   if (action) {
-    const answer = await ask(paths, action === "--stop" ? "server.stop" : "server.status", action === "--stop" ? { now: now === "--now" } : {});
+    const answer = await askServer(paths, action === "--stop" ? "server.stop" : "server.status", action === "--stop" ? { now: now === "--now" } : {});
     if (!answer) output.write("No Moondog server is running here.\n");
     else if (action === "--stop") output.write(now ? "The Moondog server is stopping.\n" : "The Moondog server stops when its replies end.\n");
     else output.write(`${JSON.stringify(answer, null, 2)}\n`);
@@ -61,25 +57,14 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   if (shellPath) environment.PATH = shellPath;
 
   let services;
-  try { services = await createListenerServices({ memoryStore }); }
+  try { services = await createListenerServices({ server: true, memoryStore, syncRecentPlays: syncRecentSpotifyListening }); }
   catch (error) { memoryStore.close(); throw error; }
-  let server;
-  let unwatch = () => {};
   try {
-    const { application, createAgent, openConversation } = services;
-    const runtime = createListenerRuntime({ application, agent: await createAgent(), openConversation,
-      rebuildAgent: (selection, target = application, sent = null) => createAgent(target, { ...(selection ? { selection } : {}), environment: sent }),
-      // Replies follow the language of the client that sent the message, unless the listener asked for one in words.
-      beforeStart: (slot, { context }) => {
-        if (context?.locale && !slot.application.replyLanguagePin) slot.application.locale = context.locale;
-        return true;
-      } });
-    // A default model or a sign-in saved by a client.
-    unwatch = watchRuntimeSettings({ environment, onChange: () => void services.webResearch.refresh().catch(() => {}).then(() => {
-      for (const slot of runtime.slots) void runtime.select(slot, null).catch(() => {});
-    }) });
-    server = createRuntimeServer({ runtime, paths, version, idleMs,
-      settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
+    const { lyrics } = await services.startRoom();
+    const windows = existsSync(WINDOW);
+    const rooms = createRoomHost({ services, lyrics, window: windows ? loadWindow : null });
+    const server = createRuntimeServer({ openRoom: rooms.openRoom, runCommand: rooms.runCommand, running: () => rooms.replies.sessions().length,
+      paths, version, idleMs, windows, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
     output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket}\n`);
     const interrupt = () => {
@@ -92,7 +77,6 @@ export async function runServeCommand({ args, version, output = process.stdout, 
     process.on("SIGHUP", interrupt);
     await server.closed;
   } finally {
-    unwatch();
     await services.close();
   }
 }
