@@ -43,7 +43,7 @@ export async function findMacApp({ applications = [path.join(os.homedir(), "Appl
 }
 
 const xml = (value) => String(value).replace(/[&<>]/gu, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[character]);
-/** A launchd job that runs once: not at login, and not again when it ends. */
+/** A launchd job that runs once: not at login, and not again when it ends. launchd would wait 10 seconds between two starts. */
 export function launchdJob({ label, program, launcher, paths, environment }) {
   // This is written to a file, so only settings Moondog knows go in, and no keys.
   const settings = Object.fromEntries(Object.entries(serverEnvironment(paths, environment))
@@ -65,6 +65,8 @@ ${pair("ELECTRON_RUN_AS_NODE", "1")}${Object.entries(settings).map(([name, value
   <string>${xml(paths.log)}</string>
   <key>StandardErrorPath</key>
   <string>${xml(paths.log)}</string>
+  <key>ThrottleInterval</key>
+  <integer>1</integer>
   <key>ProcessType</key>
   <string>Interactive</string>
 </dict>

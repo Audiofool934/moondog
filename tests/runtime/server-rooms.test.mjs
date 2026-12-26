@@ -15,7 +15,7 @@ import { saveEndpoint } from "../../src/runtime/pi/custom-endpoints.mjs";
 import { writePiRuntimeSelection } from "../../src/runtime/pi/runtime-settings.mjs";
 import { clientEnvironment } from "../../src/runtime/server/client-environment.mjs";
 import { serverPaths } from "../../src/runtime/server/protocol.mjs";
-import { askServer, createRuntimeClient } from "../../src/runtime/server/runtime-client.mjs";
+import { askServer, createRuntimeClient, stopServer } from "../../src/runtime/server/runtime-client.mjs";
 import { startServer } from "../../src/runtime/server/start-server.mjs";
 import { runTerminalClient } from "../../src/surfaces/cli/terminal-client.mjs";
 
@@ -111,8 +111,10 @@ function terminal(found, options = {}) {
 // The desktop's page, without the window around it.
 function desktop(found) {
   const pages = [];
-  const core = openServerCore({ version: JSON.parse(spawnSync(process.execPath, ["-p", "JSON.stringify(require('./package.json'))"], { cwd: root, encoding: "utf8" }).stdout).version,
-    environment: found.environment, createClient: ({ environment: _environment, ...options }) => found.client(options),
+  const version = JSON.parse(spawnSync(process.execPath, ["-p", "JSON.stringify(require('./package.json'))"], { cwd: root, encoding: "utf8" }).stdout).version;
+  const client = found.client({ client: "desktop", version });
+  client.prepare();
+  const core = openServerCore({ version, environment: found.environment, client,
     connectPage: async ({ again }) => {
       const { port1, port2 } = new MessageChannel();
       const page = { again, seen: [], send: (message) => port1.postMessage(message), close: () => port1.close() };
@@ -228,6 +230,15 @@ test("after the server is killed mid-reply both clients come back to the convers
   next.say("The second half.");
   next.end();
   await window.saw(({ type, transcript }) => type === "session" && JSON.stringify(transcript).includes("The second half."));
+  // An update stops the server the same way, and the reply it cut off says so.
+  await one.ask("And the cover?");
+  (await until(() => found.model.open.find(({ prompt }) => prompt.includes("And the cover?")))).say("A blue");
+  await until(() => window.text().endsWith("A blue"));
+  one.view.clear();
+  assert.equal(await stopServer(found.paths, { now: true, restart: 200 }), "stopped");
+  await until(() => window.pages.length === 3 && one.view.starts === 3, "both open again after the update");
+  assert.match(JSON.stringify((await window.saw(({ type }) => type === "ready")).transcript), /A blue\\n\\nThis turn did not finish/u);
+  await one.shows("This turn did not finish");
 });
 
 test("each terminal keeps its own colours, model and keys", posix, async (t) => {

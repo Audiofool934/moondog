@@ -436,7 +436,7 @@ export function createListenerRuntime({ application, agent, openConversation, re
     closed = true;
     const running = slots.filter((slot) => slot.turn);
     const settling = running.map((slot) => slot.turn.settled);
-    if (mode === "interrupt") for (const slot of running) slot.runtime.abort?.();
+    if (mode === "interrupt") for (const slot of running) slot.runtime.abort?.({ unasked: true });
     await Promise.allSettled(settling);
   }
 

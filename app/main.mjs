@@ -21,7 +21,7 @@ import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResu
 import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
 import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
-import { openServerCore, stopServerForUpdate } from "./server-core.mjs";
+import { openServerCore, prepareServer, stopServerForUpdate } from "./server-core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const isMac = process.platform === "darwin";
@@ -107,10 +107,12 @@ const loginShellPath = needsLoginShell(process.platform, app.isPackaged) ? readL
 // Asking the shell can take longer than everything else at launch, so the core starts with the PATH it
 // gave last time, and hears of a different one when the shell answers.
 const shellPathFile = () => path.join(app.getPath("userData"), "shell-path.json");
+function lastShellPath() {
+  try { return JSON.parse(readFileSync(shellPathFile(), "utf8")); } catch { return null; /* The first launch waits for the shell. */ }
+}
 async function startingShellPath() {
   if (!needsLoginShell(process.platform, app.isPackaged)) return null;
-  let last = null;
-  try { last = JSON.parse(readFileSync(shellPathFile(), "utf8")); } catch { /* The first launch waits for the shell. */ }
+  const last = lastShellPath();
   const now = loginShellPath.then((found) => {
     if (found && found !== last) {
       try { writeFileSync(shellPathFile(), JSON.stringify(found)); } catch { /* The next launch waits again. */ }
@@ -300,6 +302,13 @@ function buildMenu() {
 
 // Whether the window's room runs in the server the terminal shares, instead of a process of its own.
 const servesWindow = usesServer(process.env) && process.env.MOONDOG_APP_SIMULATED !== "1";
+const appVersion = () => JSON.parse(readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+// Starting the server takes longer than the window, so it does not wait for Electron to be ready.
+let serverClient;
+if (servesWindow && primary && (lastShellPath() || !needsLoginShell(process.platform, app.isPackaged))) {
+  locale = windowLocale(app.getPreferredSystemLanguages());
+  serverClient = prepareServer({ version: appVersion(), environment: coreEnvironment(lastShellPath()) });
+}
 /** Gives the page a port to its room and returns the room's end. The page gets it once it is there, and what the room sent before then waits. */
 function connectPage(pageReady) {
   const { port1, port2 } = new MessageChannelMain();
@@ -314,8 +323,7 @@ async function openCore(pageReady) {
   // A quit in the moments the login shell takes needs no core.
   if (quitting || !window) return;
   if (servesWindow) {
-    const { version } = JSON.parse(readFileSync(path.join(here, "..", "package.json"), "utf8"));
-    core = openServerCore({ version, environment: coreEnvironment(shellPath),
+    core = openServerCore({ version: appVersion(), environment: coreEnvironment(shellPath), client: serverClient,
       connectPage: ({ again }) => connectPage(again ? reloadPage() : pageReady) });
     watchCore(core, (error) => error?.message, (error) => {
       if (!runsWithoutServer(error)) return false;

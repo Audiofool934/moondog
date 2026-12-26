@@ -12,14 +12,20 @@ const RESTART_WINDOW_MS = 60_000;
 // The time an update takes to replace the app. Terminals wait this long for the new one's server.
 const UPDATE_MS = 45_000;
 
+/** A client whose server starts at once, before there is a window to draw. */
+export function prepareServer({ version, environment }) {
+  const client = createRuntimeClient({ environment, client: "desktop", version });
+  client.prepare();
+  return client;
+}
+
 /**
  * version: this app's. environment: what the core process would get. connectPage(): gives the page a new port
  * and resolves with this side of it; it loads the page again for every server after the first, because the
- * page's state belongs to the room it was drawn from.
+ * page's state belongs to the room it was drawn from. client: from prepareServer, to use the server it started.
  */
-export function openServerCore({ version, environment, connectPage, createClient = createRuntimeClient }) {
+export function openServerCore({ version, environment, connectPage, createClient = createRuntimeClient, client = createClient({ environment, client: "desktop", version }) }) {
   const core = new EventEmitter();
-  const client = createClient({ environment, client: "desktop", version });
   let room = null;
   let ended = false;
   const waiting = [];

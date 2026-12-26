@@ -136,25 +136,39 @@ export function createRuntimeClient({ environment = process.env, client = "termi
   }
   const release = (link) => { links.delete(link); link.close(); };
 
+  // A connection made before there is a room to open.
+  let early = null;
+
   return {
+    /** Connects, starting a server if there is none, so that the first room opens sooner. Its failure is that room's. */
+    prepare() {
+      early ??= connect();
+      early.catch(() => {});
+    },
     /** Opens this client's room. onLost: the server went away; what was saved is there when it opens again. */
     async openRoom(params, { onMessage, onLost = () => {}, startAfter = 0 }) {
-      for (;;) {
-        let open = false;
-        // An attempt that never got as far as this one's room can also lose its connection.
-        const link = await connect({ onRoom: onMessage, onLost: () => { if (open) onLost(); } }, startAfter);
-        try {
-          await link.request("room.open", params);
-          open = true;
-          if (link.lost) queueMicrotask(onLost);
-          return { send: link.send, close: () => { open = false; release(link); } };
-        } catch (error) {
-          release(link);
-          // A server that was already on its way out.
-          if (!["connection_lost", "server_stopping"].includes(error.code)) throw error;
-          await wait(100);
+      // Held until the room is there, so that the server sees a client all along.
+      const held = early;
+      early = null;
+      const first = await held;
+      try {
+        for (;;) {
+          let open = false;
+          // An attempt that never got as far as this one's room can also lose its connection.
+          const link = await connect({ onRoom: onMessage, onLost: () => { if (open) onLost(); } }, startAfter);
+          try {
+            await link.request("room.open", params);
+            open = true;
+            if (link.lost) queueMicrotask(onLost);
+            return { send: link.send, close: () => { open = false; release(link); } };
+          } catch (error) {
+            release(link);
+            // A server that was already on its way out.
+            if (!["connection_lost", "server_stopping"].includes(error.code)) throw error;
+            await wait(100);
+          }
         }
-      }
+      } finally { if (first) release(first); }
     },
     /** Runs a one-shot command in the server. Null when none is running, unless start is true. */
     async command(params, { start: mayStart = false } = {}) {

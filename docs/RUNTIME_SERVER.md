@@ -363,7 +363,7 @@ The desktop's are reached over the client's connection, by the same [player brid
 
 - **Quit** lets go of the room. A running reply goes on, and the terminal says so. Another window or terminal can stop it.
 - **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop, and so does `data reset`. One with a client or a reply is left alone, and the update is refused as before.
-- **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. Open terminals wait up to 45 seconds for the new one.
+- **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. A reply this cuts off is saved with a note that it did not finish. Open terminals wait up to 45 seconds for the new one.
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
 - **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops.
 
