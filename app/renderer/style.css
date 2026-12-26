@@ -73,6 +73,19 @@
 .lightbox[hidden] { display: none; }
 .window:has(> .lightbox:not([hidden])) :is(.you-image, .attachment-open) img { visibility: hidden; }
 .lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-3); box-shadow: var(--edge); }
+/* A poster (poster.mjs) over the window, on a veil of the ground, with its papers and Save under it. */
+.poster { position: fixed; inset: 0; z-index: 40; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; gap: 20px; padding: 44px 32px 24px;
+  background: color-mix(in srgb, var(--canvas) 92%, transparent); -webkit-app-region: no-drag; }
+.poster[hidden] { display: none; }
+.poster-sheet { max-width: 100%; height: 100%; min-height: 0; object-fit: contain; aspect-ratio: 1000 / 1414; box-shadow: var(--edge); animation: poster-in 420ms var(--out) both; }
+@keyframes poster-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .poster-sheet { animation: none; } }
+.poster-bar { display: flex; align-items: center; gap: 10px; }
+.poster-paper { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line-2); outline-offset: 2px; }
+.poster-paper.light { background: #F7F6F2; }
+.poster-paper.dark { background: #141413; }
+.poster-paper[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--line-2), 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--text); }
+.poster-bar .button { margin-inline-start: 10px; }
 .you-images img { max-width: 180px; max-height: 180px; border-radius: var(--r-4) var(--r-4) var(--r-1) var(--r-4); box-shadow: var(--edge); display: block; }
 /* Copy, Edit on your own messages and Branch on replies sit just under a message while the pointer is
    on it. They take no room of their own, so the conversation never shifts when they appear. */

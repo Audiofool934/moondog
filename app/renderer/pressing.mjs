@@ -43,7 +43,7 @@ function fit(from, to) {
   if (fits.length) return fits.sort((a, b) => Math.abs(a[1] - 10) - Math.abs(b[1] - 10))[0][0];
   return turnsOf("year", from, to).length > 14 ? "year" : "week";
 }
-export function createPressing({ t, locale }) {
+export function createPressing({ t, locale, onPoster = null }) {
   const say = (key, params) => t()(key, params);
   const root = make("section", "pressing");
   const deck = make("div", "pressing-deck");
@@ -51,6 +51,9 @@ export function createPressing({ t, locale }) {
   const crumbs = make("nav", "pressing-crumbs");
   const presets = make("div", "pressing-presets");
   range.append(crumbs, presets);
+  const poster = make("button", "", "");
+  poster.type = "button";
+  poster.addEventListener("click", () => onPoster?.(print()));
   const platter = make("div", "pressing-platter");
   const canvas = make("canvas");
   canvas.tabIndex = 0;
@@ -428,9 +431,22 @@ export function createPressing({ t, locale }) {
         repress(() => { stack = [whole]; setRange(next, at); });
       });
       return button;
-    }));
+    }), ...(onPoster ? [poster] : []));
+    poster.textContent = say("poster");
     hint.textContent = say("tastePressHint");
     canvas.setAttribute("aria-label", say("tastePressAll"));
+  }
+
+  // What the record shows now, for a poster: each turn's plays, and the song of the year or the artist played most in it.
+  function print() {
+    const sum = (plays) => plays.reduce((x, y) => x + y, 0);
+    const mark = (start) => (shown.unit === "month" ? date(start, { month: "short" }) : shown.unit === "week" ? date(start, { day: "numeric", month: "short" }) : turnName(shown.unit, start));
+    const turns = shown.turns.map((turn, k) => {
+      const song = shown.unit === "year" ? songs.get(ymd(turn.start)[0]) : null;
+      const [top] = artists.map((artist, a) => [artist.name, turnPlays(a, k)]).sort((x, y) => y[1] - x[1]);
+      return { mark: mark(turn.start), plays: [...shown.all[k]], ...(song ? { title: song.title, by: song.artist } : top?.[1] ? { title: top[0], by: playsText(top[1]) } : {}) };
+    });
+    return { title: rangeName({ ...shown, name: shown.preset ? null : shown.name }), line: playsText(sum(turns.map((turn) => sum(turn.plays)))), turns, loud: shown.loud };
   }
 
   // The liner notes beside the record follow the turn under the stylus.

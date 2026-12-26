@@ -24,6 +24,7 @@ import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
 import { createRecordPicks } from "./record-picks.mjs";
 import { createTaste } from "./taste.mjs";
+import { createPoster } from "./poster.mjs";
 import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
@@ -123,7 +124,9 @@ const sidebar = createSidebar({ root: $("sessions"), state, send, t: tr, open: (
 const library = createLibrary({ root: $("library"), state, send, t: tr, open: (id) => openPlaylist(id), store, menuPoint: (event) => menuPoint(event),
   onBusy: (value) => { views.setBusy("library", value); face.setBusy(value); },
   onExport: (playlist) => exportPlaylist(playlist) });
+const poster = createPoster({ root: $("poster"), t: tr, locale: () => state.locale, dark: () => dark.matches, notice });
 const shelf = createShelf({ root: $("shelf"), state, send, t: tr, menuPoint: (event) => menuPoint(event), onClose: () => closePlaylist(), open: (id) => openPlaylist(id),
+  onPoster: (what) => void poster.playlist(what),
   onExport: (playlist) => exportPlaylist(playlist) });
 const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint: (event) => menuPoint(event), open: (id) => openPlaylist(id),
   onLocationChange: () => renderPlaceholder(),
@@ -150,7 +153,7 @@ const face = createFace({ root: $("face"), state, send, t: tr, store, menuPoint:
   onRelease: () => dismissRecords(),
   onReadLink: (link, folderId) => library.readLink(link, folderId),
   onExport: (playlist) => exportPlaylist(playlist) });
-const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(),
+const taste = createTaste({ root: $("taste"), state, send, t: tr, onClose: () => closeTaste(), onPoster: (what) => poster.history(what),
   onChooseModel: () => settings.show("model") });
 // The taste view in the sidebar: a row unfolded there opens the page and lights that artist across its record.
 const tasteList = createTasteList({ root: $("taste-list"), state, send, t: tr, onAsk: askFromTaste,
