@@ -810,7 +810,7 @@ test("exporting Saved can read a retained recording even when the host has no pl
   t.after(() => application.close());
   libraryStore.addEntries("saved", [{ kind: "made", id: MADE, title: "Tide glass" }]);
   const result = await application.exportLibraryFiles({ playlistId: "saved", directory: folder, savedName: "Favoris" });
-  assert.deepEqual([result.entries, result.madeCopied, result.missingAudio], [1, 1, 0]);
+  assert.deepEqual([result.entries, result.audioCopied, result.missingAudio], [1, 1, 0]);
   const playlist = JSON.parse(await readFile(path.join(result.directory, "playlist.json"), "utf8"));
   assert.deepEqual([playlist.name, playlist.entries[0].title], ["Favoris", "Tide glass"]);
   assert.deepEqual(await readFile(path.join(result.directory, playlist.entries[0].audio)), wav);

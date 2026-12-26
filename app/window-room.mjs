@@ -1471,6 +1471,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "music-folder-added", name: path.basename(folder.path) });
     },
     "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },
+    "playlist-file-import": async (data) => {
+      const imported = await base.importPlaylistFile({ file: String(data.path ?? ""), ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
+      if (!closed) send({ type: "library-imported", ...imported });
+    },
     "library-entries-remove": (data) => library.removeEntries(String(data.playlistId ?? ""), idsOf(data)),
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.

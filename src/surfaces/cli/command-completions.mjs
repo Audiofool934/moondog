@@ -64,7 +64,7 @@ const libraryChoices = choices([
   ["play", N_("Play a playlist by name")],
   ["play-mix", N_("Play a mix with its made tracks")],
   ["save", N_("Keep the song playing now")],
-  ["import", N_("Copy a playlist from a link")],
+  ["import", N_("Copy a playlist from a link or file")],
   ["export", N_("Send a playlist to Spotify")],
   ["export-files", N_("Write a playlist to disk")],
   ["refresh", N_("Refresh a linked playlist")],

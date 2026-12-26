@@ -11,7 +11,8 @@ import { sourceLibraryId } from "../../core/library-store.mjs";
 import { lexicalCompare } from "../../core/values.mjs";
 import { filesInSheet, parseCueSheet, songsInFile } from "./cue-sheet.mjs";
 import { localMusicDirectory, localMusicIndexPath, openLocalMusicIndex } from "./index-store.mjs";
-import { canCut } from "./playable-file.mjs";
+import { canCut, playableFile } from "./playable-file.mjs";
+import { matchOwnSongs, readPlaylistFile } from "./playlist-file.mjs";
 import { DISC_FOLDER, isAudioFile, loadParser, namesFromFile, readFolderCover, readTags } from "./read-tags.mjs";
 
 /** The library's collection of these songs. */
@@ -365,28 +366,33 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   // The same song kept twice, as an MP3 beside a FLAC, is one song in the library: the better file stands for both.
   const quality = (row) => [row.lossless, row.bits ?? 0, row.sample_rate ?? 0, row.bitrate ?? 0];
   const better = (a, b) => { const x = quality(a), y = quality(b); const at = x.findIndex((value, index) => value !== y[index]); return at < 0 ? a.path < b.path : x[at] > y[at]; };
-  function songsForLibrary() {
+  function chosenSongs() {
     const chosen = new Map();
     for (const row of withAlbumArtists(sql.songs.all())) {
       const key = JSON.stringify([row.title, row.artist, row.album, row.disc, row.track].map((value) => String(value ?? "").normalize("NFKC").toLowerCase()));
       const same = chosen.get(key) ?? [];
-      const twin = row.album ? same.findIndex((other) => Math.abs((other.duration_ms ?? 0) - (row.duration_ms ?? 0)) < 3000) : -1;
-      if (twin < 0) same.push(row); else if (better(row, same[twin])) same[twin] = row;
+      const twin = row.album ? same.findIndex(({ row: other }) => Math.abs((other.duration_ms ?? 0) - (row.duration_ms ?? 0)) < 3000) : -1;
+      if (twin < 0) same.push({ row, files: [row.path] });
+      else {
+        same[twin].files.push(row.path);
+        if (better(row, same[twin].row)) same[twin].row = row;
+      }
       chosen.set(key, same);
     }
     const order = (row) => [row.album_artist ?? row.lead_artist ?? row.artist ?? "", row.album ?? "", String(row.disc ?? 0).padStart(4, "0"), String(row.track ?? 0).padStart(5, "0"), row.path];
-    return [...chosen.values()].flat().map((row) => ({ row, by: order(row) }))
+    return [...chosen.values()].flat().map((song) => ({ song, by: order(song.row) }))
       .sort((a, b) => { const at = a.by.findIndex((value, index) => value !== b.by[index]); return at < 0 ? 0 : lexicalCompare(a.by[at], b.by[at]); })
-      .map(({ row }) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, album: row.album, isrc: row.isrc,
-        refs: { local_id: row.track_id, ...(row.album_artist ? { album_artist: row.album_artist } : {}), ...(row.lead_artist ? { lead_artist: row.lead_artist } : {}), ...(row.cover ? { artwork_url: `moondog-media://local/cover/${row.cover}` } : {}) } }));
+      .map(({ song }) => song);
   }
+  const librarySong = (row) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, album: row.album, isrc: row.isrc,
+    refs: { local_id: row.track_id, ...(row.album_artist ? { album_artist: row.album_artist } : {}), ...(row.lead_artist ? { lead_artist: row.lead_artist } : {}), ...(row.cover ? { artwork_url: `moondog-media://local/cover/${row.cover}` } : {}) } });
   function fillLibrary() {
     if (!libraryStore) return;
     const held = libraryStore.hasPlaylist(LOCAL_LIBRARY_ID);
     // Read before the songs: a change that lands while they are read is met by the next scan.
     const version = sql.meta.get("songs_version")?.value ?? "";
     if (held && folders().length && sql.meta.get("library_version")?.value === version) return;
-    const songs = songsForLibrary();
+    const songs = chosenSongs().map(({ row }) => librarySong(row));
     const signature = createHash("sha256").update(JSON.stringify(songs)).digest("hex");
     if (!songs.length && !folders().length) {
       if (held) libraryStore.deletePlaylist(LOCAL_LIBRARY_ID);
@@ -480,6 +486,29 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
   }
 
+  /** A file with just this song in it, to copy: its own, or one cut out of an album's. Null when it is not here. */
+  async function songFile(id) {
+    const found = await track(id);
+    return found?.part ? (await playableFile(found.part, { environment }))?.file ?? null : found?.file ?? null;
+  }
+
+  /**
+   * A playlist file's name and songs, in its order, as library entries. A song that is one of the listener's own files is
+   * that song; one that is not here keeps its name, so a music service can play it. unknown counts what nothing names.
+   */
+  async function readPlaylist(typed, { cwd } = {}) {
+    const { name, items } = await readPlaylistFile(resolveFolder(typed, cwd));
+    // Songs still being read could be the ones it lists.
+    await scanning?.catch(() => {});
+    closing.signal.throwIfAborted();
+    const own = chosenSongs().map(({ row, files }) => ({ title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST, duration_ms: row.duration_ms, files, row }));
+    const matches = matchOwnSongs(items, own);
+    // A link that is not to a song is a radio station or a web page.
+    const songs = items.map((item, at) => matches[at]?.map(({ row }) => librarySong(row))
+      ?? (item.title && item.artist && (item.file || item.refs) ? [{ title: item.title, artist_credit: item.artist, refs: item.refs ?? {} }] : []));
+    return { name, songs: songs.flat(), unknown: songs.filter((found) => !found.length).length };
+  }
+
   /** The song as the listening history keeps it, or null when nobody is known to have made it. */
   function describe(id) {
     const row = sql.track.get(String(id ?? ""));
@@ -514,7 +543,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe, songFile, readPlaylist,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { openLibraryStore } from "../../src/core/library-store.mjs";
+import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createLocalMusic, LOCAL_LIBRARY_ID } from "../../src/integrations/local-music/local-music.mjs";
 import { createLocalMedia } from "../../src/integrations/local-music/media-request.mjs";
 import { filesInSheet, parseCueSheet } from "../../src/integrations/local-music/cue-sheet.mjs";
@@ -379,4 +380,27 @@ test("names come back from GBK read as Latin-1, and from file names", () => {
   assert.deepEqual(namesFromFile("/x/03 - Mara Vale - Midnight Lines.flac"), { title: "Midnight Lines", artist: "Mara Vale", track: 3 });
   assert.deepEqual(namesFromFile("/x/99 Luftballons.mp3"), { title: "Luftballons", artist: null, track: 99 });
   assert.deepEqual(namesFromFile("/x/1979.mp3"), { title: "1979", artist: null, track: null });
+});
+
+test("a playlist file becomes a playlist of the listener's own songs and named ones, and goes out again with their audio", async (context) => {
+  const { album, music, library, local, idOf, add } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  await writeFile(path.join(album, "02.wav"), song("Last Tram", { hz: 550 }));
+  await add();
+  const file = path.join(music, "Night.m3u8");
+  await writeFile(file, "#EXTM3U\n/elsewhere/Glass Highway/02.wav\n#EXTINF:180,Lake Choir - Waves\n/elsewhere/Waves.mp3\nGlass Highway/01.wav\nnobody knows.mp3\n");
+  const application = new MoondogApplication({ libraryStore: library, localMusic: local });
+  const imported = await application.importPlaylistFile({ file: "Night.m3u8" }, { cwd: music });
+  assert.deepEqual([imported.playlist.name, imported.added, imported.on_device, imported.left_out], ["Night", 3, 2, 1]);
+  const { entries } = library.playlist(imported.playlist.id);
+  assert.deepEqual(entries.map((entry) => [entry.title, entry.refs?.local_id ?? null]), [["Last Tram", idOf("Last Tram")], ["Waves", null], ["Midnight Lines", idOf("Midnight Lines")]]);
+
+  const out = await application.exportLibraryFiles({ playlistId: imported.playlist.id, directory: path.dirname(music) });
+  assert.deepEqual([out.entries, out.audioCopied, out.unlinkedSongs], [3, 2, 1]);
+  assert.deepEqual(await readFile(path.join(out.directory, "audio", "001 - Mara Vale - Last Tram.wav")), await readFile(path.join(album, "02.wav")));
+  const m3u = await readFile(path.join(out.directory, "playlist.m3u8"), "utf8");
+  assert.match(m3u, /^#EXTINF:-1,Mara Vale - Last Tram\naudio\/001 - Mara Vale - Last Tram\.wav$/mu);
+  assert.equal(m3u.includes(music), false);
+  await writeFile(file, "nobody knows.mp3\n");
+  await assert.rejects(application.importPlaylistFile({ file }), { code: "playlist_file_empty" });
 });

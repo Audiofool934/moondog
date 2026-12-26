@@ -1,7 +1,6 @@
-import { createWriteStream } from "node:fs";
-import { mkdir, open, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 import { matchesLibrarySong } from "./track-title.mjs";
 
 const oneLine = (value) => typeof value === "string"
@@ -42,20 +41,16 @@ function catalogLinks(entry, storefront) {
   return links;
 }
 
-async function copyAudio(source, destination, signal) {
+async function copyAudio(source, destination) {
   if (!source) return false;
-  let input;
-  try { input = await open(source, "r"); }
+  // On a disk that can share a file's bytes between copies, as a Mac's can, the copy takes no room.
+  try { await copyFile(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE); }
   catch (error) {
     if (error.code === "ENOENT") return false; // Its audio was removed after the Library checked it.
     throw error;
   }
-  try {
-    await pipeline(input.createReadStream(), createWriteStream(destination, { flags: "wx", mode: 0o600 }), { signal });
-    return true;
-  } finally {
-    await input.close();
-  }
+  await chmod(destination, 0o600);
+  return true;
 }
 
 async function newExportFolder(directory, name, signal) {
@@ -72,8 +67,11 @@ async function newExportFolder(directory, name, signal) {
   }
 }
 
-/** A movable folder containing the ordered playlist and the made tracks whose audio is still here. */
-export async function writePortablePlaylist({ playlist, directory, trackFile, signal }) {
+/**
+ * A movable folder containing the ordered playlist, and a copy of the audio that is on this computer: the made tracks
+ * (trackFile) and the listener's own files (songFile). Any other song is listed by its link.
+ */
+export async function writePortablePlaylist({ playlist, directory, trackFile, songFile, signal }) {
   const name = oneLine(playlist?.name);
   if (!name || !Array.isArray(playlist.entries)) throw new TypeError("Choose a Library playlist to export.");
   if (typeof directory !== "string" || !directory.trim()) throw new TypeError("Choose a directory for the playlist.");
@@ -84,7 +82,16 @@ export async function writePortablePlaylist({ playlist, directory, trackFile, si
     const entries = [];
     const files = new Map();
     const lines = ["#EXTM3U", `#PLAYLIST:${name}`, "# Catalog links open song pages on their music services."];
-    let catalogLinked = 0, madeCopied = 0, missingAudio = 0, unlinkedSongs = 0;
+    let catalogLinked = 0, audioCopied = 0, missingAudio = 0, unlinkedSongs = 0;
+    // Each file is copied once, however often the playlist holds it.
+    const audioOf = async (id, title, find) => {
+      if (!files.has(id)) {
+        const source = await find?.(id) ?? null;
+        const audio = `audio/${String(entries.length + 1).padStart(3, "0")} - ${fileLabel(title)}${path.extname(source ?? "").toLowerCase()}`;
+        files.set(id, await copyAudio(source, path.join(output, audio)) ? audio : null);
+      }
+      return files.get(id);
+    };
     for (const entry of playlist.entries) {
       signal?.throwIfAborted();
       const title = oneLine(entry.title);
@@ -92,23 +99,19 @@ export async function writePortablePlaylist({ playlist, directory, trackFile, si
       const label = [artist, title].filter(Boolean).join(" - ");
       let location;
       if (entry.kind === "made") {
-        if (!files.has(entry.made_id)) {
-          const source = entry.made_id ? await trackFile?.(entry.made_id) : null;
-          const number = String(entries.length + 1).padStart(3, "0");
-          const audio = `audio/${number} - ${fileLabel(title)}.wav`;
-          files.set(entry.made_id, await copyAudio(source, path.join(output, audio), signal) ? audio : null);
-        }
-        location = files.get(entry.made_id);
+        location = entry.made_id ? await audioOf(entry.made_id, title, trackFile) : null;
         entries.push({ kind: "made", title, artist_credit: artist, audio: location });
-        if (location) madeCopied++;
+        if (location) audioCopied++;
         else { missingAudio++; lines.push(`# Audio unavailable: ${label}`); }
       } else {
         const links = catalogLinks(entry, playlist.storefront);
         const album = oneLine(entry.album);
         const isrc = typeof entry.isrc === "string" && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/u.test(entry.isrc) ? entry.isrc : null;
-        entries.push({ kind: "song", title, artist_credit: artist, ...(album && { album }), ...(isrc && { isrc }), links });
-        location = Object.hasOwn(links, playlist.origin) ? links[playlist.origin] : Object.values(links)[0];
+        const audio = entry.refs?.local_id ? await audioOf(entry.refs.local_id, label, songFile) : null;
+        entries.push({ kind: "song", title, artist_credit: artist, ...(album && { album }), ...(isrc && { isrc }), links, ...(audio && { audio }) });
+        location = audio ? null : Object.hasOwn(links, playlist.origin) ? links[playlist.origin] : Object.values(links)[0];
         if (location) catalogLinked++;
+        else if (audio) { audioCopied++; location = audio; }
         else { unlinkedSongs++; lines.push(`# No catalog link: ${label}`); }
       }
       if (location) lines.push(`#EXTINF:-1,${label}`, location);
@@ -117,7 +120,7 @@ export async function writePortablePlaylist({ playlist, directory, trackFile, si
     await writeFile(path.join(output, "playlist.m3u8"), lines.join("\n") + "\n", options);
     await writeFile(path.join(output, "playlist.json"), JSON.stringify({ version: 1, name, entries }, null, 2) + "\n", options);
     signal?.throwIfAborted();
-    return { directory: output, entries: entries.length, catalogLinked, madeCopied, missingAudio, unlinkedSongs };
+    return { directory: output, entries: entries.length, catalogLinked, audioCopied, missingAudio, unlinkedSongs };
   } catch (error) {
     await rm(output, { recursive: true, force: true });
     throw error;
