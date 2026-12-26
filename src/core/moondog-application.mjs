@@ -5795,6 +5795,8 @@ export class MoondogApplication {
   // Host-only personalization; lyric text is not injected into model context.
   async getLyricSeeds() {
     if (!this.profileServicesReady()) return { subjectId: null, tracks: [] };
+    // The terminal asks as it opens, so a long history is read in small steps while it draws and takes typing.
+    await this.readListeningAhead({ checkReading: false });
     return this.requireProfileServices().getLyricSeeds?.() ?? { subjectId: null, tracks: [] };
   }
 
