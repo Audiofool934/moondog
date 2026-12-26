@@ -17,6 +17,28 @@ export function icon(name, className = "icon") {
   svg.append(use);
   return svg;
 }
+/**
+ * A record with nothing on it yet, as one engraved groove: an empty page's picture, and, `cutting`, the record On Air
+ * is making, whose groove is drawn in from the rim.
+ */
+export function blankRecord({ cutting = false } = {}) {
+  const element = (tag, attributes) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    return node;
+  };
+  const turns = 19, points = [];
+  for (let i = 0; i <= turns * 72; i += 1) {
+    const r = 93 - 58 * i / (turns * 72), angle = i / 72 * Math.PI * 2 - Math.PI / 4;
+    points.push(`${(100 + r * Math.cos(angle)).toFixed(2)} ${(100 + r * Math.sin(angle)).toFixed(2)}`);
+  }
+  const groove = { d: `M${points.join("L")}`, pathLength: 1 };
+  const svg = element("svg", { class: `blank-record${cutting ? " cutting" : ""}`, viewBox: "0 0 200 200", "aria-hidden": "true" });
+  svg.append(element("circle", { cx: 100, cy: 100, r: 97 }), element("path", groove));
+  if (cutting) svg.append(element("path", { ...groove, class: "cut" }));
+  svg.append(element("circle", { cx: 100, cy: 100, r: 30 }), element("circle", { cx: 100, cy: 100, r: 1.6, class: "spindle" }));
+  return svg;
+}
 export const setIcon = (node, name) => node.querySelector("use")?.setAttribute("href", `#i-${name}`);
 
 // An icon button says what it does in its tooltip and to a screen reader; the words never sit on screen.

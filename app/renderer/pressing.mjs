@@ -295,7 +295,7 @@ export function createPressing({ t, locale }) {
       for (let line = 0; line < lines; line += 1) {
         const across = (line + 0.5) / lines - 0.5, body = 1 - (across * 2) ** 2 * 0.5;
         const r = (i) => (RIM - (k + i / S) * BAND) * R - across * lines * pitch;
-        const half = (i) => (HAIR + (pitch * 0.92 - HAIR) * level[i - from] * body) / 2;
+        const half = (i) => (HAIR + (pitch * 0.74 - HAIR) * level[i - from] * body) / 2;
         for (let i = from; i <= to; i += 1) { const at = r(i) + half(i); path.lineTo(sin[i] * at, cos[i] * at); }
         for (let i = to; i >= from; i -= 1) { const at = r(i) - half(i); path.lineTo(sin[i] * at, cos[i] * at); }
         path.closePath();

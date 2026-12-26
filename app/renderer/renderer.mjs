@@ -26,7 +26,7 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, setIcon, tooltips } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
 import "./style.css";
@@ -2517,6 +2517,10 @@ function renderInspector() {
   showCover(art, now?.image ?? null, "cover");
   set($("blank"), "hidden", Boolean(now));
   art.classList.toggle("unplayed", !now);
+  // On air with the next record still being made, its groove is cut where its cover will be.
+  const blank = art.querySelector(".blank-record");
+  if (now?.making && !blank) art.append(blankRecord({ cutting: true }));
+  else if (!now?.making) blank?.remove();
   const limitedUntil = state.playbackService === "spotify" && state.spotifyLimitedUntil > Date.now() ? state.spotifyLimitedUntil : null;
   // With nothing playing and nothing to say, the player folds; a song starting never opens it.
   if (idle !== (!now && !limitedUntil)) {
