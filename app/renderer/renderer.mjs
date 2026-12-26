@@ -76,7 +76,14 @@ const outbox = [];
 const send = (message) => (port ? port.postMessage(message) : outbox.push(message));
 const previews = createPreviews({ send, onChange: () => renderInspector() });
 let savedSessionRows = [];
-const photos = createPhotoDrafts({ watch: (session, kept) => send({ type: "photo-draft", session, kept }), changed: active => {
+// The conversations with unsent photos. The photos end with the window, so their conversation says so the next time it shows.
+const unsentPhotos = new Set((() => { try { return JSON.parse(store.get("unsent-photos") ?? "[]"); } catch { return []; } })());
+function markUnsentPhotos(session, kept) {
+  if (unsentPhotos.has(session) === kept) return;
+  if (kept) unsentPhotos.add(session); else unsentPhotos.delete(session);
+  store.set("unsent-photos", JSON.stringify([...unsentPhotos]));
+}
+const photos = createPhotoDrafts({ watch: (session, kept) => { markUnsentPhotos(session, kept); send({ type: "photo-draft", session, kept }); }, changed: active => {
   if (active) { renderAttachments(); renderComposer(); }
   renderSessions();
 } });
@@ -89,8 +96,14 @@ function takeKeptPhotos({ sessions = [], current }) {
     sessionStorage.removeItem(PHOTOS_KEPT);
     // A conversation that never held a message is a new one after the reload.
     const known = new Set([current, ...sessions.map(({ id }) => id)]);
+    for (const session of unsentPhotos) if (!known.has(session)) markUnsentPhotos(session, false);
     for (const { session, images } of kept) photos.restore(known.has(session) ? session : current, images);
   } catch { /* They are attached again by hand. */ }
+}
+function noticeLostPhotos() {
+  if (photos.busy || !unsentPhotos.has(composerSession)) return;
+  markUnsentPhotos(composerSession, false);
+  notice(t("noticeImagesLost"));
 }
 window.addEventListener("pagehide", () => {
   const kept = photos.save();
@@ -3312,7 +3325,7 @@ function receive({ data }) {
     renderSessions();
     renderConversation({ redraw: true });
     syncMenu();
-    if (data.type === "session") renderInspector();
+    if (data.type === "session") { renderInspector(); if (state.ready) noticeLostPhotos(); }
     // A session that only reloads, as after a saved draft, leaves the focus where the listener is.
     if (!settings.open && !(changed ? document.activeElement?.matches?.(".taste-search") : focusHeld())) input.focus();
   }
@@ -3320,6 +3333,7 @@ function receive({ data }) {
     state.ready = true;
     saveDraft();
     takeKeptPhotos(data);
+    noticeLostPhotos();
     // A message typed while the core started can be sent now, and On Air can be asked for.
     renderComposer();
     renderInspector();

@@ -48,7 +48,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   if (action) {
     const answer = await askServer(paths, action === "--stop" ? "server.stop" : "server.status", action === "--stop" ? { now: now === "--now" } : {});
     if (!answer) output.write("No Moondog server is running here.\n");
-    else if (action === "--stop") output.write(now ? "The Moondog server is stopping.\n" : "The Moondog server stops when its replies end.\n");
+    else if (action === "--stop") output.write(now ? "The Moondog server is stopping, and every open Moondog closes with it.\n" : "The Moondog server stops when its replies end, and every open Moondog closes with it.\n");
     else output.write(`${JSON.stringify(answer, null, 2)}\n`);
     return;
   }

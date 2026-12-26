@@ -1680,7 +1680,7 @@ You can branch from it or send a follow-up.
 On macOS and Linux, the terminal and the desktop app share one background server on your computer.
 It starts when you open either one, and stops a minute after the last one closes and its replies end.
 You can quit while a reply is being written: it goes on, and the other window can show it or stop it.
-`moondog serve --stop` stops the server once its replies end; add `--now` to interrupt a reply that is still running.
+`moondog serve --stop` stops the server once its replies end, and closes the desktop app and every terminal that use it; add `--now` to interrupt a reply that is still running.
 Set `MOONDOG_SERVER=off` to keep a terminal or the app on its own, as before. This setting stays for one release.
 
 If a conversation has only queued messages left, it still appears in `/resume`.
