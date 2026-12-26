@@ -16,7 +16,7 @@ import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -165,6 +165,8 @@ function applyLanguage(next) {
   state.locale = next;
   t = windowStrings(locale);
   document.documentElement.lang = languageTag(locale);
+  if (state.library) state.library.playlists = state.library.playlists.map((playlist) => localName(playlist, t));
+  if (state.shelf?.playlist) state.shelf.playlist = localName(state.shelf.playlist, t);
   renderPlaceholder();
   name($("library-add"), t("libraryAdd"), "@");
   name($("toggle-sidebar"), t("sidebarName"), shortcuts.sidebar);
@@ -498,7 +500,8 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   playlist_link_missing: "noticePlaylistLink", playlist_link_unsupported: "noticePlaylistLink", playlist_unavailable: "noticePlaylistUnavailable",
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
   playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
-  playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked" };
+  playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked",
+  local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -2204,11 +2207,15 @@ function nowPlaying() {
   }
   // local: it plays in the window (whole songs or previews); preview: it is a 30-second preview.
   // A track Moondog made is its own record, never a preview.
-  if (preview && (preview.playing || !now?.playing)) return { ...preview, local: true, preview: !preview.full && !preview.generated && !preview.file };
+  if (preview && (preview.playing || !now?.playing)) {
+    return { ...preview, local: true, preview: !preview.full && !preview.generated && !preview.file, next: [...(preview.next ?? []), ...songsAfter()] };
+  }
   if (!now) return null;
   const progressMs = now.playing ? now.progressMs + (Date.now() - now.observedAt) : now.progressMs;
-  return { ...now, progressMs: now.durationMs ? Math.min(progressMs, now.durationMs) : progressMs, next: state.player.next ?? [] };
+  return { ...now, progressMs: now.durationMs ? Math.min(progressMs, now.durationMs) : progressMs, next: [...(state.player.next ?? []), ...songsAfter()] };
 }
+// The part of a playlist that another player takes over later. Its songs show in Up next and wait for their turn.
+const songsAfter = () => (state.player?.after ?? []).map((track) => ({ ...track, artists: track.artists ?? [], later: true }));
 const can = (now, action) => Boolean(now) && !now.making && (now.local || !(now.disallows ?? []).includes(action));
 const spotifyLimited = (at) => t("spotifyLimited", { time: timeOfDay(at, state.locale) });
 const DEVICE_ICONS = { computer: "laptop", smartphone: "phone", tablet: "phone", speaker: "speaker", tv: "tv", castvideo: "tv", castaudio: "speaker", avr: "speaker", stb: "tv" };
@@ -2339,23 +2346,23 @@ function queueItem(track, at) {
   play.append(icon("play", "icon fill"));
   name(play, t("playNow"));
   play.addEventListener("click", (event) => { if (event.detail <= 1) jumpTo(at); });
-  item.append(words, play);
+  item.append(words, ...(track.later ? [] : [play]));
   return item;
 }
 // A song in Up next plays at once: in the window by its place in the queue, elsewhere by how many skips reach it.
 // Only queues Moondog keeps can let one go; Spotify's and the Music app's can't, so they never offer it.
 const canJump = (now) => Boolean(now) && !now.making && (now.local || can(now, "skipping_next"));
-const canRemove = (now, track) => Boolean(now) && !now.making && (now.local ? !(state.onAir && track?.generated) : now.service === "netease");
+const canRemove = (now, track) => Boolean(now) && !now.making && !track?.later && (now.local ? !(state.onAir && track?.generated) : now.service === "netease");
 function jumpTo(at) {
   const now = nowPlaying();
   const track = now?.next?.[at];
-  if (!track || !canJump(now)) return;
+  if (!track || track.later || !canJump(now)) return;
   if (now.local) { previews.jump(track.position); return; }
   if (!Number.isInteger(track.ahead)) return;
   send({ type: "control", action: "jump", ahead: track.ahead, via: "queue" });
   // The song shows at once; the next read from the player confirms it.
   const rest = state.player.next.slice(at + 1).map((each) => (Number.isInteger(each.ahead) ? { ...each, ahead: each.ahead - track.ahead } : each));
-  state.player = { now: { ...state.player.now, ...track, playing: true, progressMs: 0, observedAt: Date.now() }, next: rest };
+  state.player = { now: { ...state.player.now, ...track, playing: true, progressMs: 0, observedAt: Date.now() }, next: rest, after: state.player.after };
   renderInspector();
   renderProgress(nowPlaying(), { jump: true });
 }
@@ -2389,7 +2396,7 @@ $("queue").addEventListener("contextmenu", async (event) => {
   const now = nowPlaying();
   const track = now?.next?.[at];
   if (!track) return;
-  const chosen = await menu([{ id: "play", label: t("playNow"), enabled: canJump(now) },
+  const chosen = await menu([{ id: "play", label: t("playNow"), enabled: canJump(now) && !track.later },
     ...(canRemove(now, track) ? [{ id: "remove", label: t("removeFromQueue") }] : [])], event);
   if (chosen === "play") jumpTo(at);
   if (chosen === "remove") removeAt(at);
@@ -2652,7 +2659,7 @@ function control(action, via = "button") {
     // Next shows the song that comes next at once; previous restarts the song, as Spotify does after its first seconds.
     const [upcoming, ...rest] = state.player.next ?? [];
     if (action === "next" && upcoming) {
-      state.player = { now: { ...playing, ...upcoming, playing: true, progressMs: 0, ...at }, next: rest };
+      state.player = { now: { ...playing, ...upcoming, playing: true, progressMs: 0, ...at }, next: rest, after: state.player.after };
     } else if (action === "previous" && now.progressMs > 3000) state.player.now = { ...playing, progressMs: 0, ...at };
     else return;
   }
@@ -2975,8 +2982,10 @@ window.addEventListener("drop", (event) => {
   hideDrops();
   if (onlyImages(event.dataTransfer.files)) { void attachImages(event.dataTransfer.files); return; }
   const file = event.dataTransfer.files[0];
+  const folder = event.dataTransfer.items[0]?.webkitGetAsEntry?.()?.isDirectory === true;
   const path = file ? window.moondogApp?.pathForFile?.(file) : null;
-  if (path) { send({ type: "import-file", path }); settings.show("library"); }
+  // A folder dropped is one of music.
+  if (path) { send({ type: folder ? "music-folder-add" : "import-file", path }); settings.show("library"); }
 });
 
 // Keys: typing anywhere goes to the composer. No plain key plays, pauses or skips, because a chat
@@ -3037,7 +3046,7 @@ function streamingTurn(id) {
 }
 const onScreen = (data) => !data.session || data.session === state.current;
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "notice", "netease-checked", "generation-checked", "generation-setup"]);
+const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "music-folders", "notice", "netease-checked", "generation-checked", "generation-setup"]);
 function receive({ data }) {
   if (!data?.type) return;
   if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
@@ -3083,7 +3092,7 @@ function receive({ data }) {
     else if (data.state === "failed") notice(t("noticeAddToUpNextFailed"));
   }
   if (data.type === "library") {
-    state.library = { folders: data.folders ?? [], playlists: data.playlists ?? [] };
+    state.library = { folders: data.folders ?? [], playlists: (data.playlists ?? []).map((playlist) => localName(playlist, t)) };
     if (Array.isArray(data.savedRecordings)) savedRecordings = new Set(data.savedRecordings);
     // A message's @ names are drawn from the library, which comes after the conversation at launch.
     if (!state.libraryReady) {
@@ -3127,8 +3136,9 @@ function receive({ data }) {
   if (data.type === "library-playlist" && state.shelf?.id === data.id) {
     // A playlist deleted here, in the terminal or by Moondog closes, and the conversation comes back.
     if (!data.playlist) closePlaylist();
-    else { state.shelf.playlist = data.playlist; shelf.render(); renderPlaceholder(); }
+    else { state.shelf.playlist = localName(data.playlist, t); shelf.render(); renderPlaceholder(); }
   }
+  if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
   if (data.type === "library-made" && data.id) openPlaylist(data.id);
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
   // starts checked; one a service or someone else made starts unchecked.
@@ -3416,7 +3426,7 @@ function receive({ data }) {
       const expected = before.progressMs + (now.observedAt - before.observedAt);
       if (now.progressMs < expected && expected - now.progressMs < 1500) now = { ...now, progressMs: before.progressMs, observedAt: before.observedAt };
     }
-    state.player = { now, next: data.next ?? [] };
+    state.player = { now, next: data.next ?? [], after: data.after ?? [] };
     let learned = false;
     for (const track of [data.now, ...(data.next ?? [])]) {
       if (track?.image && covers.get(track.title) !== track.image) { covers.set(track.title, track.image); learned = true; }

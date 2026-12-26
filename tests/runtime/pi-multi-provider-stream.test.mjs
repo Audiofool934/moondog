@@ -65,6 +65,7 @@ function productionToolApplication() {
     memoryStatus: () => ({ state: "not_persistent" }),
     sourceStatus: async () => ({ state: "missing", latest: null }),
     profileStatus: async () => ({ state: "not_materialized" }),
+    replyProfile: async () => ({ state: "not_materialized" }),
     spotifyReady: () => true,
     beginPrompt() {},
     endPrompt() {},

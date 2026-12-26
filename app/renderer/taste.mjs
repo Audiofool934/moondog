@@ -210,7 +210,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     const reportFocused = active?.dataset.key === "taste:report";
     const nodes = [head(data)];
     if (data?.importSourceHistory) { imports.update(data.importSourceHistory); nodes.push(imports.node); }
-    if (!data) nodes.push(make("p", "taste-note", say("loading")));
+    if (!data || data.state === "reading") nodes.push(make("p", "taste-note", say("loading")));
     else if (data.state !== "ready") {
       if ((!data.importSourceHistory?.total && !data.importSourceHistory?.collectionState) || state.tasteBuild?.reason === "no_evidence") {
         const empty = make("div", "taste-empty");

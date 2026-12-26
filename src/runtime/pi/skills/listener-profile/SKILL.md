@@ -10,6 +10,7 @@ For fresh investigation or explanations beyond the saved reading, start with `mo
 A stale saved profile reflects earlier evidence and must not be used as current taste.
 A stale reading marked `previous_reading` is shown only as background: `listener_choices` and `choices_since_reading` are current and win wherever they differ from it.
 A reading marked `current_through`, or stale with `newer_listening_only`, gained only new plays since it was built: it still holds as taste up to its last listening date, and newer listening comes from the history, not from the reading.
+A reading marked `unchecked` is the saved one while a long history is still being read: use it as background, and let `listener_choices` win.
 Current explicit choices always override inferred interests; historical listening does not make an avoided subject eligible for recommendations.
 Report the actual source counts, date ranges, exclusions, and missing sources before describing taste.
 A Spotify account connection's recent plays cannot represent a lifetime archive.

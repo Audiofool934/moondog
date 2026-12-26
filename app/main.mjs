@@ -526,6 +526,10 @@ ipcMain.handle("choose-file", async (_event, { title, filterName } = {}) => {
     filters: [{ name: String(filterName ?? "Listening history"), extensions: ["zip", "json", "xml", "csv"] }] });
   return canceled ? null : filePaths[0] ?? null;
 });
+ipcMain.handle("choose-folder", async (_event, { title } = {}) => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: String(title ?? ""), message: String(title ?? ""), properties: ["openDirectory"] });
+  return canceled ? null : filePaths[0] ?? null;
+});
 ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
   const t = windowStrings(locale);
   try { await choosePlaylistExport({ dialog, window, core, playlistId, t }); }

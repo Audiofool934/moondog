@@ -4,6 +4,7 @@
 // Several conversations can answer at once, each in its own slot; settings, sign-in,
 // devices and imports go through the same services the terminal uses.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
 import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
@@ -559,6 +560,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     last = { playing, at: now, progressMs: player?.progress_ms ?? null, durationMs: item?.duration_ms ?? null };
   }
+  // A playlist that goes between Moondog's player and a service: what the other one plays afterwards belongs to Up
+  // next too. A service at the end of its part lists songs of its own choosing, which will not play.
+  function withSongsAfter(read) {
+    const after = base.songsAfter?.();
+    if (!after) return read;
+    const own = !after.local && read.now?.service !== "apple_music";
+    return { ...read, ...(own ? { next: (read.next ?? []).slice(0, after.left) } : {}), after: after.songs.slice(0, 8) };
+  }
   // One read at a time; a request while one runs reads again right after it.
   let again = false;
   // A refresh after something that can change up next (a tool, a control) reads the queue too.
@@ -566,7 +575,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (closed) return;
     if (queue) queueStale = true;
     if (polling) { again = true; return polling; }
-    polling = readPlayer({ chosen: chosen || queue }).then(send, (error) => send({ type: "player", spotify: "error", message: errorText(error), now: null, next: [] }))
+    polling = readPlayer({ chosen: chosen || queue }).then((read) => send(withSongsAfter(read)), (error) => send({ type: "player", spotify: "error", message: errorText(error), now: null, next: [] }))
       .finally(() => {
         polling = null;
         // Each read sets the next one, so a skip, a pause or a new song moves the time of that read.
@@ -616,6 +625,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       else if (action === "remove") service.remove({ ahead });
       else if (action === "jump" && netease) await service.jump({ ahead });
       else if (action === "jump") for (let skip = 0; skip < ahead; skip += 1) await service.next({});
+      else if (action === "next" && !musicApp && await base.skipToNextRun?.()) return;
       else if (action === "resume" && !musicApp && !netease) await service.resume({}, { onPlaybackStarted: base.spotifyPlaybackStarted });
       else await service[action]({});
     };
@@ -1213,6 +1223,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // view model, so the two say the same thing in the same words. The saved reading comes beside it. The window
   // asks again each time the page opens and after anything that can change it: a reply, an import, a choice.
   let tasteSequence = 0;
+  let tasteShown = false;
   let buildState = { state: "idle" };
   let activeBuild = null;
   let playlistTasteImport = null;
@@ -1268,13 +1279,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const show = (page) => {
       if (closed || sequence !== tasteSequence) return false;
       send({ type: "taste", ...page, build: buildState });
+      tasteShown ||= page.state === "ready";
       return true;
     };
     const tr = screenTranslator(base.locale);
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
     const importSourceHistory = await base.importSourceHistory?.();
     if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
-    // A long history is read in small steps, so the rest of the window is answered meanwhile.
+    // A long history takes a while to read. Until a first full page, the saved reading is shown meanwhile.
+    if (!tasteShown && await base.listeningReadSoon?.() === false) {
+      show({ state: "reading", lines: [], reading: await savedReading(tr, { unchecked: true }), importSourceHistory });
+    }
     await base.readListeningAhead?.();
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
     const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
@@ -1293,9 +1308,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       ask: tr("Find me 3 songs to go to from here, and tell me why each one.") });
   }
   // The reading a connected model wrote with /profile build: its summary and the findings /profile saved shows.
-  async function savedReading(tr) {
+  async function savedReading(tr, input = { includeBuildStatus: true }) {
     if (base.profileBuildReady?.() !== true) return null;
-    const value = await base.getListenerProfile?.({ includeBuildStatus: true });
+    const value = await base.getListenerProfile?.(input);
     const resumeBuildId = value?.resumable_build?.build_id;
     const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
     const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
@@ -1389,6 +1404,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     clearTimeout(libraryTimer);
     libraryTimer = setTimeout(() => { void sendLibrary().catch(() => {}); }, 40);
   };
+  const unsubscribeSongsAfter = base.onSongsAfter?.(() => { if (!closed) void refreshPlayer({ queue: true }); }) ?? null;
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
@@ -1400,6 +1416,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (!first) librarySoon();
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
+  // The listener's folders of music and how far reading them has come. A scan reports often, so the window hears a few times a second.
+  const localMusic = base.localMusic ?? null;
+  let foldersTimer = null;
+  const sendMusicFolders = () => { if (localMusic && !closed) send({ type: "music-folders", ...localMusic.status() }); };
+  const unsubscribeFolders = localMusic?.subscribe(() => {
+    foldersTimer ??= setTimeout(() => { foldersTimer = null; sendMusicFolders(); }, 250);
+  }) ?? null;
   const libraryNotice = (error, action) => send({ type: "notice",
     code: action === "library-refresh" && error?.code === "playlist_preview_gone" ? "playlist_refresh_stale" : error?.code ?? "library_failed",
     message: errorText(error) });
@@ -1428,7 +1451,19 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (!data.id) send({ type: "library-made", id: saved.id });
     },
     // The open playlist's next read finds it gone and closes it in the window.
-    "library-playlist-delete": (data) => { library.deletePlaylist(String(data.id ?? "")); },
+    "library-playlist-delete": async (data) => {
+      const id = String(data.id ?? "");
+      // The collection of local music is read from its folders, so it goes when they do.
+      if (id === localMusic?.libraryId && localMusic.folders().length) await localMusic.removeAll();
+      else library.deletePlaylist(id);
+    },
+    "music-folders": () => sendMusicFolders(),
+    "music-folder-add": async (data) => {
+      if (!localMusic) throw Object.assign(new Error("Local music isn't available."), { code: "library_not_ready" });
+      const { folder } = await localMusic.addFolder(String(data.path ?? ""));
+      send({ type: "music-folder-added", name: path.basename(folder.path) });
+    },
+    "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },
     "library-entries-remove": (data) => library.removeEntries(String(data.playlistId ?? ""), idsOf(data)),
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.
@@ -1877,6 +1912,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unwatchFirstRun?.();
       unsubscribeStream?.();
       unsubscribeLibrary?.();
+      unsubscribeFolders?.();
+      unsubscribeSongsAfter?.();
+      clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
@@ -1942,6 +1980,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (resumed) sendSession(current);
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
+    sendMusicFolders();
     void base.refreshLibraryCovers?.().catch(() => {});
     void refreshFirstRun();
     void refreshPlayer();

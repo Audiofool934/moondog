@@ -160,7 +160,8 @@ export async function readListeningNow(application, { signal, onPlayingRecording
   const active = activeListening(sources, application.playbackService);
   if (active?.state === "playing" && active.recording) onPlayingRecording?.(active.service, active.recording);
   const ordered = active ? [active, ...sources.filter((source) => source !== active)] : sources;
-  return { active: active?.service ?? null, sources: ordered.map(({ recording, ...source }) => source) };
+  const after = active?.state === "playing" || active?.state === "paused" ? application.songsAfter?.()?.songs ?? [] : [];
+  return { active: active?.service ?? null, ...(after.length ? { after_on_another_player: after.slice(0, 10).map(songOf) } : {}), sources: ordered.map(({ recording, ...source }) => source) };
 }
 
 // What Moondog's own player plays: the queue it was sent last, and where in it the player's own
