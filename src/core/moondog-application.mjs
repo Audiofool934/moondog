@@ -483,6 +483,7 @@ export class MoondogApplication {
       const choices = getChoices();
       return { state: "missing", total_claims: 0, claims: [], next_offset: null, ...(choices ? { listener_choices: choices } : {}) };
     }
+    await this.readListeningAhead();
     return readListenerProfile({
       store: this.domainServices.getListenerProfileStore(),
       getInput: readingThrough => this.getProfileBuildContext(readingThrough).input,
@@ -2549,6 +2550,8 @@ export class MoondogApplication {
       this.profileServicesReady() &&
       typeof this.domainServices.profileStatus === "function"
     ) {
+      // The status counts every play, so a long history is read in small steps first.
+      await this.readListeningAhead();
       return this.domainServices.profileStatus();
     }
     const source = await this.sourceStatus();
