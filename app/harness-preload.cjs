@@ -315,6 +315,7 @@ const coverOf = (playlist) => {
 const REAL = (() => { try { return process.env.MOONDOG_HARNESS_LIBRARY ? JSON.parse(require("node:fs").readFileSync(process.env.MOONDOG_HARNESS_LIBRARY, "utf8")).filter((each) => each.cover) : null; } catch { return null; } })();
 // With a real library the record that plays is one of its own, so its sleeve shows in the room.
 if (REAL?.length) { const playing = TRACKS.find((track) => track.album === "Kind of Blue"); const pick = REAL.find((each) => /kind of blue/iu.test(each.name)) ?? REAL[0]; if (playing) { playing.album = pick.name; playing.artists = [pick.artist]; } }
+let coverless = false;
 function sendLibrary() {
   if (libraryEmpty) {
     send({ type: "library", folders: [], savedRecordings: [], playlists: [{ id: "saved", folderId: null, name: "Saved", origin: "listener", saved: true, position: -1, count: 0, made: 0, cover: null, updatedAt: "2026-11-02T21:00:00.000Z" }] });
@@ -397,7 +398,7 @@ function collection() {
     const id = `album:${fold(name)}|${fold(artist)}`;
     if (!artists.has(`artist:${fold(artist)}`)) artists.set(`artist:${fold(artist)}`, { id: `artist:${fold(artist)}`, name: artist, count: 0, cover: null });
     artists.get(`artist:${fold(artist)}`).count += 9;
-    if (!albums.has(id)) albums.set(id, { id, name, artist, count: 9, cover: { artwork_url: cover([`hsl(${hue} 34% 16%)`, `hsl(${(hue + 28) % 360} 38% 38%)`, `hsl(${(hue + 190) % 360} 60% 82%)`], SHAPES[at % SHAPES.length]) } });
+    if (!albums.has(id)) albums.set(id, { id, name, artist, count: coverless ? 1 + at % 14 : 9, cover: coverless && at % 3 ? null : { artwork_url: cover([`hsl(${hue} 34% 16%)`, `hsl(${(hue + 28) % 360} 38% 38%)`, `hsl(${(hue + 190) % 360} 60% 82%)`], SHAPES[at % SHAPES.length]) } });
   }
   const made = entries.filter((entry) => entry.kind === "made");
   const byName = (a, b) => a.name.localeCompare(b.name);
@@ -786,6 +787,8 @@ const STATES = {
   "library-face-album"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "album:kind of blue|miles davis" }), 400)); },
   "library-face-artist"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "artist:miles davis" }), 400)); },
   "library-face-made"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "made" }), 400)); },
+  // Files of the listener's own often carry no picture: most of the wall is drawn from the songs it holds.
+  "library-albums-coverless"() { coverless = true; sendLibrary(); STATES["library-albums"](); },
   "library-albums"() {
     STATES["library-face"](() => {
       if (handsOn) {
