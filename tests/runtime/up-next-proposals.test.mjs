@@ -213,3 +213,20 @@ test("Apple Up next honors an avoided guest in the catalog credit both before an
   assert.deepEqual(queued, ["Quiet Porch", "Quiet Porch"]);
   assert.deepEqual(history(), [0, 0, 1]);
 });
+
+test("while a file plays, Up next offers the listener's own songs on any service, and adds them as files", async t => {
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const own = { title: "Last Tram", artist_credit: "Mara Vale", refs: { local_id: id, artwork_url: `moondog-media://local/cover/${"a".repeat(40)}.jpg` } };
+  const added = [];
+  const app = new MoondogApplication({ playbackService: "spotify", musicPreviewPlayer: { enqueue: async (track) => { added.push(track); return true; } },
+    localMusic: { some: () => [{ title: "Last Tram", artist: "Mara Vale" }], find: ({ title }) => (title === own.title ? own : null), has: () => true,
+      track: async () => ({ id, file: "/fictional/tram.flac", part: null, duration_ms: 5000, album: null, artwork_url: null }) } });
+  t.after(() => app.close());
+  let asked;
+  const picks = await app.upNextProposals({ where: "moondog", playing: { title: "Pier", artists: ["Mara Vale"] } },
+    { choose: async context => { asked = context; return [{ title: "Not Here", artist: "Jon Oak" }, { title: "Last Tram", artist: "Mara Vale" }]; } });
+  assert.deepEqual([asked.own.length, asked.ownOnly], [1, true]);
+  assert.deepEqual(picks.map(({ title, artists, image }) => [title, artists, image]), [["Last Tram", ["Mara Vale"], own.refs.artwork_url]]);
+  assert.deepEqual(await app.queueUpNextProposal(picks[0].ref), { state: "queued" });
+  assert.deepEqual([added[0].local, added[0].file, added[0].id], [true, "/fictional/tram.flac", id]);
+});
