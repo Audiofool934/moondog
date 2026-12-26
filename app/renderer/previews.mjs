@@ -50,7 +50,12 @@ function drawnCover(address) {
 const coverOf = (media) => (media ? `${media}/cover.svg` : null);
 
 // Decode a track the same way whether it starts a playlist or joins one already playing.
-function readTrack(track, albumArt, wholeSongs, keepSentPosition) {
+function readTrack(track, ...rest) {
+  const read = readSong(track, ...rest);
+  if (read && typeof track.entry_id === "string") read.entryId = track.entry_id;
+  return read;
+}
+function readSong(track, albumArt, wholeSongs, keepSentPosition) {
   const title = String(track?.title ?? "");
   if (!title) return null;
   if (track.generated === true) {
@@ -374,7 +379,7 @@ export function createPreviews({ send, onChange }) {
   const fullState = () => full.state?.song ?? null;
   // The next eight songs that still play, each with its place in the queue for jumping to it or taking it out.
   const upNext = () => queue.map((item, position) => ({ item, position })).slice(index + 1).filter(({ item }) => !item.removed).slice(0, 8)
-    .map(({ item, position }) => ({ title: item.title, artists: item.artist_credit ? [item.artist_credit] : [], image: item.image, position,
+    .map(({ item, position }) => ({ title: item.title, artists: item.artist_credit ? [item.artist_credit] : [], image: item.image, album: item.album ?? null, position,
       ...(item.generated ? { generated: true } : {}) }));
   const fullPlaying = () => full.state?.status === "playing";
 
@@ -527,12 +532,12 @@ export function createPreviews({ send, onChange }) {
         const song = fullState();
         const playing = fullPlaying();
         const progressMs = (full.state?.positionMs ?? 0) + (playing ? Date.now() - full.observedAt : 0);
-        return { title: song?.title ?? track.title, artists: [song?.artist ?? track.artist_credit].filter(Boolean), keepRef: track.keepRef,
+        return { title: song?.title ?? track.title, artists: [song?.artist ?? track.artist_credit].filter(Boolean), keepRef: track.keepRef, entryId: track.entryId,
           image: artwork(song?.artwork) ?? track.image, link: allowed(song?.link, "music.apple.com") ?? track.catalog_url, album: song?.album ?? null, full: true,
           playing, progressMs: song?.durationMs ? Math.min(progressMs, song.durationMs) : progressMs, durationMs: song?.durationMs ?? null,
           next: upNext() };
       }
-      return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url, keepRef: track.keepRef,
+      return { title: track.title, artists: track.artist_credit ? [track.artist_credit] : [], image: track.image, link: track.catalog_url, keepRef: track.keepRef, entryId: track.entryId,
         ...(track.generated ? { generated: true } : {}), ...(track.local ? { file: true, album: track.album } : {}),
         playing: audioPlaying && !audio.paused, progressMs: Math.round((audio.currentTime || 0) * 1000),
         durationMs: Math.round((Number.isFinite(audio.duration) ? audio.duration : track.duration_seconds ?? 30) * 1000),

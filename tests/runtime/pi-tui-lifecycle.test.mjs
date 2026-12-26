@@ -2696,6 +2696,30 @@ test("home artwork and lyrics animate, pause during interaction, and stop with m
   assert.equal(terminal.stopCount, 1);
 });
 
+test("the home record rests when nobody is at the terminal, and turns again when someone is", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  const running = runMoondogTui({ application: fakeApplication(), runtime: fakeRuntime(), terminal, signalTarget, homeRestMs: 600,
+    environment: { TERM: "xterm-256color", COLORTERM: "truecolor", MOONDOG_ART: "braille", MOONDOG_MOTION: "on" } });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  const rests = async () => {
+    for (const deadline = performance.now() + 10_000; ;) {
+      const drawn = terminal.output;
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      if (drawn === terminal.output) return;
+      assert.ok(performance.now() < deadline, "the record must come to rest");
+    }
+  };
+  await waitForStart(terminal);
+  await waitFor(() => terminal.output.length > 0);
+  await rests();
+  terminal.output = "";
+  // The terminal says that it has the focus again.
+  terminal.send("\x1b[I");
+  await waitFor(() => new Set(terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? []).size >= 2, 10_000);
+  await rests();
+});
+
 test('Alt+R rewinds in place before a selected message and sends only after editing, and /branch keeps an original', async context => {
   const f = await createSavedConversationFixture(context);
   await f.launch();

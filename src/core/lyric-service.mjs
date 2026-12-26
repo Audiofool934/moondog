@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { createLrclibProvider } from "../integrations/lyrics/lrclib.mjs";
+import { signalWithin } from "./host.mjs";
 import { openLyricLibrary } from "./lyric-library.mjs";
 
 /** Background enrichment; rendering and model prompts never fetch lyrics. */
@@ -12,7 +13,7 @@ export async function createLyricService({ environment = process.env, library, p
     async refresh({ tracks }, { signal, onUpdate = () => {} } = {}) {
       if (environment.MOONDOG_LYRICS === "off") return lastRefresh = { state: "offline", fetched: 0 };
       if (store.retryAt() > now()) return lastRefresh = { state: "deferred", fetched: 0 };
-      const boundedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
+      const boundedSignal = signalWithin(30_000, signal);
       lastRefresh = { state: "refreshing", fetched: 0 };
       try {
         for (const track of tracks) {

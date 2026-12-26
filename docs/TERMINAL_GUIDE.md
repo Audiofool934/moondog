@@ -195,6 +195,7 @@ Auto uses the terminal's `COLORFGBG` hint when available and otherwise selects c
 The character logo animates on the idle home screen: lunar marks rotate around the record, a small highlight follows the groove, and the needle contact pulses.
 The 64-frame loop lasts eight seconds, while the dog silhouette and wordmark stay still.
 The animation clock stops during typing, navigation, menus, and conversation, then resumes on the idle home screen.
+After five minutes without a key, the pointer or the terminal's focus the record rests, and it turns again as soon as you are back.
 Minimal layouts can still scroll the lyric when there is room to display it.
 `MOONDOG_MOTION=off` or `/motion off` disables animation.
 `NO_COLOR` preserves monochrome character art, and `TERM=dumb` selects ASCII without styling or animation.

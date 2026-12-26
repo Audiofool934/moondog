@@ -1,5 +1,6 @@
 import { MoondogApplication } from "../core/moondog-application.mjs";
 import { openLocalMemoryStore } from "../memory/local-memory-store.mjs";
+import { followTimeZone } from "../core/host.mjs";
 import { openLibraryStore } from "../core/library-store.mjs";
 import { openAppleProjectionDomainServices, resolveAppleMusicSubjectId } from "../core/apple-projection-domain-services.mjs";
 import { readAppleMusicSourceStatus } from "../core/apple-library-source-status.mjs";
@@ -409,9 +410,11 @@ export async function createListenerServices({ room = false, server = false, hos
   const createAgent = agentsOf(main);
 
   let lyrics = null;
+  let unfollowTimeZone = null;
   let listeningUpkeep = null;
   /** What only a room needs: lyrics, the Music app's plays, and the background upkeep. */
   async function startRoom() {
+    unfollowTimeZone = followTimeZone();
     lyrics = await createLyricService().catch(() => null);
     musicAppListening?.watch();
     localMusic?.watch();
@@ -501,6 +504,7 @@ export async function createListenerServices({ room = false, server = false, hos
       clients.delete(client);
       for (const conversation of conversations) if (conversation.client === client) conversation.application.leavePlayer();
       await client.playing.close();
+      player?.close?.();
     })();
     return { application: client.application, webResearch: client.webResearch, previewPlayer: player, localGenerator: client.playing.localGenerator,
       generationSetup, modelSettings: settings, toolTrace, environment, lyrics,
@@ -521,6 +525,7 @@ export async function createListenerServices({ room = false, server = false, hos
   async function close() {
     closing = true;
     unwatchPlayback();
+    unfollowTimeZone?.();
     // A download or uv run this process owns would keep it alive after the room closes; it stops and
     // resumes next time. One owned by the other window or terminal runs on.
     await generationSetup?.close?.();
