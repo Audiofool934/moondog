@@ -334,6 +334,9 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
   pointer-events: none; animation: drop-in 160ms var(--out) both; }
 @keyframes drop-in { from { opacity: 0; } }
 .drop .icon { width: 44px; height: 44px; color: var(--mark); stroke-width: 1.2; }
+.drop:not(.images) > .icon, .drop.images > .blank-record { display: none; }
+.drop .blank-record { width: min(240px, 36vmin); }
+.drop .blank-record circle:first-child { fill: var(--canvas); }
 .drop[hidden] { display: none; }
 .drop p { margin: 0; font-family: var(--serif); font-size: 22px; color: var(--text); }
 

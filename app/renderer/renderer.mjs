@@ -2987,7 +2987,9 @@ window.addEventListener("dragenter", (event) => {
   dragDepth += 1;
   const images = onlyImages(event.dataTransfer.items ?? []);
   $("drop-hint").textContent = t(images ? "dropToAttach" : "dropToImport");
-  setIcon($("drop"), images ? "plus" : "record");
+  // Music goes onto a bare record; an image goes with the message.
+  $("drop").classList.toggle("images", images);
+  if (!$("drop").querySelector(".blank-record")) $("drop").prepend(blankRecord());
   $("drop").hidden = false;
 });
 window.addEventListener("dragleave", (event) => { if (!hasFiles(event)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) hideDrops(); });
