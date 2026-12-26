@@ -8,6 +8,10 @@
 /* ── The conversation ─────────────────────────────────────────────────────────────────────── */
 .room { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .room > .frame { flex: 1; }
+/* The veil moves with every step of a scroll. Not inherited, it restyles the scroller alone and not every
+   word of a long conversation; the one place inside that reads it asks for it. */
+@property --veil { syntax: "*"; inherits: false; }
+.column:has(> .editing), .you.editing, .you .edit { --veil: inherit; }
 .scroll { --veil: var(--bar); position: relative; height: 100%; overflow-y: auto; scrollbar-width: none; padding: 0 44px; overflow-anchor: none; overscroll-behavior: contain;
   /* Words fade under the bar, or under the record above them, and above the composer, into whatever light is behind them. */
   mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--veil) - 14px), #000 calc(var(--veil) + 14px), #000 calc(100% - 22px), transparent); }
