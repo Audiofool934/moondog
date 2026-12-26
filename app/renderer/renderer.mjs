@@ -18,7 +18,7 @@ import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { confirmPlaylistRefresh, coverUrl, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
