@@ -160,10 +160,11 @@ export function createPreviews({ send, onChange }) {
   // match; playing passes over it. The song after a position, or the one before it, that still plays.
   const following = (from) => { let at = from + 1; while (at < queue.length && queue[at].removed) at += 1; return at; };
   const preceding = (from) => { let at = from - 1; while (at > 0 && queue[at].removed) at -= 1; return Math.max(0, at); };
-  const report = (type) => {
+  // "stopped" says why: "ended" when the list ran out or was skipped past, so what follows on another player can start.
+  const report = (type, reason) => {
     const track = current();
     if (id === null || !track) return;
-    send({ type: "preview-event", id, event: { type,
+    send({ type: "preview-event", id, event: { type, ...(reason ? { reason } : {}),
       ...(type === "playing" ? { startedAs: track.generated ? "made" : track.local ? "full_song" : mode === "full" ? "full_song" : "preview" } : {}),
       track: track.generated ? { title: track.title, artist_credit: "", generated: true, id: track.generated_id }
       : track.local ? { title: track.title, artist_credit: track.artist_credit, local: true, id: track.local_id }
@@ -184,7 +185,7 @@ export function createPreviews({ send, onChange }) {
     current().observeOutcome = false;
     if (!current().preview_url) {
       report("failed");
-      return following(index) < queue.length ? playAt(following(index)) : stop();
+      return following(index) < queue.length ? playAt(following(index)) : finish();
     }
     // Events already queued by the previous file belong to its occurrence, even if the same
     // URL is requested again. Give the next file its own element before retiring the old one.
@@ -253,11 +254,11 @@ export function createPreviews({ send, onChange }) {
     load(index);
   };
   // After the helper's run, the queue goes on with the made track after it, or ends.
-  const afterRun = () => (following(run.end - 1) < queue.length ? playAt(following(run.end - 1)) : stop());
-  const stop = (notify = true) => {
+  const afterRun = () => (following(run.end - 1) < queue.length ? playAt(following(run.end - 1)) : finish());
+  const stop = (notify = true, reason = null) => {
     if (!queue.length) return;
     hearing = null;
-    if (notify) report("stopped");
+    if (notify) report("stopped", reason);
     queue = [];
     id = null;
     if (mode === "full") void bridge?.({ type: "stop" });
@@ -271,6 +272,8 @@ export function createPreviews({ send, onChange }) {
     if (session) { session.metadata = null; session.playbackState = "none"; }
     onChange();
   };
+
+  const finish = () => stop(true, "ended");
 
   function observeAudio(element) {
     const on = (type, handler) => element.addEventListener(type, () => {
@@ -288,13 +291,13 @@ export function createPreviews({ send, onChange }) {
     on("timeupdate", onChange);
     on("ended", () => {
       if (current()?.generated) report("finished");
-      return following(index) < queue.length ? playAt(following(index)) : stop();
+      return following(index) < queue.length ? playAt(following(index)) : finish();
     });
     on("error", () => {
       report("failed");
       // Three consecutive load failures end this queue.
       if (++failures < 3 && following(index) < queue.length) playAt(following(index));
-      else stop();
+      else finish();
     });
   }
   function helperExited() {
@@ -334,7 +337,7 @@ export function createPreviews({ send, onChange }) {
     full.observedAt = Date.now();
     if (Number.isInteger(message.index)) index = Math.max(run.start, Math.min(run.end - 1, run.start + message.index));
     // The helper reached a song taken out after its run was loaded: the queue goes on past it.
-    if (queue[index]?.removed) { following(index) < queue.length ? playAt(following(index)) : stop(); return; }
+    if (queue[index]?.removed) { following(index) < queue.length ? playAt(following(index)) : finish(); return; }
     const key = `${message.status}|${index}`;
     if (key !== full.reported) {
       full.reported = key;
@@ -447,7 +450,7 @@ export function createPreviews({ send, onChange }) {
         // a song taken out after the run was loaded is passed over.
         if (index + 1 >= run.end || queue[index + 1].removed) {
           finishHearing("skip");
-          return following(index) < queue.length ? playAt(following(index)) : stop();
+          return following(index) < queue.length ? playAt(following(index)) : finish();
         }
         const play = hearing;
         if (play) play.skipRequested = true;
@@ -456,7 +459,7 @@ export function createPreviews({ send, onChange }) {
       if (following(index) < queue.length) return playAt(following(index));
       // A made track skipped past the end of its queue: Moondog's stream moves on once its next track is made.
       if (current()?.generated) report("skipped");
-      stop();
+      finish();
     },
     stop() { stop(); },
     seek(ms) {

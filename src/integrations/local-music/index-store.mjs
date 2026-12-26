@@ -70,6 +70,12 @@ const schema = `
     PRIMARY KEY (track_id, analyzer, version)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS local_meta (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;
+  -- Counts every change to a song, in the change's own transaction, so a scan that changed nothing is known at once.
+  INSERT INTO local_meta(name, value) VALUES ('songs_version', '0') ON CONFLICT(name) DO NOTHING;
+  CREATE TRIGGER IF NOT EXISTS local_track_added AFTER INSERT ON local_tracks
+    BEGIN UPDATE local_meta SET value = CAST(value AS INTEGER) + 1 WHERE name = 'songs_version'; END;
+  CREATE TRIGGER IF NOT EXISTS local_track_changed AFTER UPDATE ON local_tracks
+    BEGIN UPDATE local_meta SET value = CAST(value AS INTEGER) + 1 WHERE name = 'songs_version'; END;
 `;
 
 export async function openLocalMusicIndex({ databasePath = localMusicIndexPath(), readOnly = false } = {}) {

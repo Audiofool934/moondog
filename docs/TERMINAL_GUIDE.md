@@ -290,7 +290,8 @@ In the desktop app, Settings under Import does the same.
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
 A playlist that is all files plays on any service. With Apple Music chosen, files and Apple Music songs play in one queue.
-With Spotify or NetEase, a playlist that mixes the two plays on that service, which is asked for its own recording of each song.
+With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
+When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
 MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
 
 ## Language

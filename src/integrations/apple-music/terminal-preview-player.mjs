@@ -275,7 +275,7 @@ export async function createTerminalPreviewPlayer({
         }));
         if (queue === current) {
           queue = null;
-          emit({ type: "stopped" });
+          emit({ type: "stopped", reason: "ended" });
         }
       }
     })();

@@ -243,16 +243,21 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
   function fillLibrary() {
     if (!libraryStore) return;
+    const held = libraryStore.hasPlaylist(LOCAL_LIBRARY_ID);
+    // Read before the songs: a change that lands while they are read is met by the next scan.
+    const version = sql.meta.get("songs_version")?.value ?? "";
+    if (held && folders().length && sql.meta.get("library_version")?.value === version) return;
     const songs = songsForLibrary();
     const signature = createHash("sha256").update(JSON.stringify(songs)).digest("hex");
-    const held = libraryStore.hasPlaylist(LOCAL_LIBRARY_ID);
     if (!songs.length && !folders().length) {
       if (held) libraryStore.deletePlaylist(LOCAL_LIBRARY_ID);
       return;
     }
-    if (held && sql.meta.get("library")?.value === signature) return;
-    libraryStore.saveSourceLibrary("local", songs, { name: "Local music" });
-    sql.setMeta.run("library", signature);
+    if (!held || sql.meta.get("library")?.value !== signature) {
+      libraryStore.saveSourceLibrary("local", songs, { name: "Local music" });
+      sql.setMeta.run("library", signature);
+    }
+    sql.setMeta.run("library_version", version);
   }
 
   /** Reads every folder, or joins the reading under way, which then goes around once more. */

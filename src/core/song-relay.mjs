@@ -1,0 +1,149 @@
+// A playlist can hold songs from the listener's own files beside songs only a music service has, and no one player
+// takes both. A relay plays such a list in order all the same: each run of neighbouring songs goes to the player
+// that has them, and when it ends the next run starts on the other. Moondog's own player says when it is done;
+// a service is read around the time its last song should end. Whatever else starts playing ends the relay.
+
+const START_GRACE_MS = 15_000;
+const LOOK_MS = 60_000;
+const AFTER_END_MS = 400;
+// How far from its expected time an end still reads as the song's own end, and not as the listener choosing.
+const EARLY_MS = 6_000;
+const LATE_MS = 60_000;
+const RETRY_MS = 20_000;
+const MAX_MISSES = 4;
+// A list left paused this long is no longer waited for.
+const PAUSED_MS = 60 * 60_000;
+
+/** Neighbouring songs that play in the same place, as runs in the list's order. */
+export function relayRuns(songs, isLocal) {
+  const runs = [];
+  for (const song of songs) {
+    const local = isLocal(song);
+    if (runs.at(-1)?.local === local) runs.at(-1).songs.push(song); else runs.push({ local, songs: [song] });
+  }
+  return runs;
+}
+
+/**
+ * read(run, { signal, index }) answers what the service plays: { state: "playing" | "paused" | "stopped", at, position_ms, duration_ms },
+ * where `at` is the song's place in the run it was asked about, or -1 for a song that is not in it.
+ * play(run, { signal }) starts a run and answers whether anything of it plays.
+ */
+export function createSongRelay({ runs, read, play, onChange = () => {}, clock = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  const ended = new AbortController();
+  const { signal } = ended;
+  let current = 0;
+  let index = 0;
+  let endsAt = null;
+  let seen = false;
+  let startedAt = clock();
+  let pausedAt = null;
+  let misses = 0;
+  let handing = false;
+  let looking = false;
+  let timer = null;
+
+  const change = () => { try { onChange(); } catch { /* A surface's redraw can't stop the music. */ } };
+  function cancel() {
+    if (signal.aborted) return;
+    clearTimer(timer);
+    ended.abort();
+    change();
+  }
+  function lookIn(ms) {
+    clearTimer(timer);
+    if (signal.aborted) return;
+    timer = setTimer(() => { void look(); }, Math.max(500, ms));
+    timer?.unref?.();
+  }
+  function begin() {
+    index = 0;
+    endsAt = null;
+    seen = false;
+    pausedAt = null;
+    misses = 0;
+    startedAt = clock();
+    if (!runs[current].local) lookIn(3_000);
+    change();
+  }
+  async function advance() {
+    if (signal.aborted || handing) return false;
+    handing = true;
+    clearTimer(timer);
+    try {
+      while (current + 1 < runs.length) {
+        current += 1;
+        const started = await play(runs[current], { signal }).catch(() => false);
+        if (signal.aborted) return false;
+        if (started) { begin(); return true; }
+      }
+    } finally { handing = false; }
+    cancel();
+    return false;
+  }
+
+  async function look() {
+    if (signal.aborted || handing || looking || runs[current].local) return;
+    looking = true;
+    const run = current;
+    let now;
+    try { now = await read(runs[run], { signal, index }); } catch { now = null; } finally { looking = false; }
+    if (signal.aborted || handing || run !== current) return;
+    if (!now) {
+      misses += 1;
+      if (misses >= MAX_MISSES) cancel(); else lookIn(RETRY_MS * misses);
+      return;
+    }
+    misses = 0;
+    const time = clock();
+    const onLast = index === runs[run].songs.length - 1;
+    const due = endsAt !== null && time >= endsAt - EARLY_MS && time <= endsAt + LATE_MS;
+    // The service names the last song still, stopped at its start or its end, or has gone on to something of its own.
+    const over = now.state === "stopped" || now.at !== index || (now.state === "paused" && (now.position_ms < 1_000 || now.position_ms >= (now.duration_ms ?? Infinity) - 1_000));
+    if (seen && onLast && due && over) { await advance(); return; }
+    if (now.state === "stopped" || now.at < 0) {
+      // A service takes a moment to report a start. After that, a song from elsewhere is the listener's own choice.
+      if (!seen && time - startedAt < START_GRACE_MS) lookIn(2_000); else cancel();
+      return;
+    }
+    const moved = now.at !== index || !seen;
+    seen = true;
+    index = now.at;
+    if (now.state === "paused") {
+      pausedAt ??= time;
+      endsAt = null;
+      if (time - pausedAt > PAUSED_MS) cancel(); else lookIn(LOOK_MS / 2);
+      if (moved) change();
+      return;
+    }
+    pausedAt = null;
+    const left = Number.isFinite(now.duration_ms) ? Math.max(0, now.duration_ms - (now.position_ms ?? 0)) : null;
+    endsAt = left === null ? null : time + left;
+    // Only the end of the run needs to be met on time. Before it, a look a minute keeps the place.
+    lookIn(left === null ? RETRY_MS : index === runs[run].songs.length - 1 ? Math.min(LOOK_MS, left + AFTER_END_MS) : Math.min(LOOK_MS, left + 2_000));
+    if (moved) change();
+  }
+
+  begin();
+  return {
+    signal, cancel,
+    get active() { return !signal.aborted; },
+    get handing() { return handing; },
+    /** Moondog's own player stopped. Only the end of its list, not a Stop, hands over. */
+    localStopped(reason) {
+      if (signal.aborted || handing || !runs[current].local) return;
+      if (reason === "ended") void advance(); else cancel();
+    },
+    /** A skip past the last song of a service's run starts the next run. Answers false when the service should skip. */
+    async skip() {
+      if (signal.aborted || handing || runs[current].local || !seen || index !== runs[current].songs.length - 1 || current + 1 >= runs.length) return false;
+      return advance();
+    },
+    /** What follows the run that plays: how many of its own songs are left on a service, and the songs of later runs. */
+    ahead() {
+      if (signal.aborted) return null;
+      return { local: runs[current].local, left: runs[current].songs.length - 1 - index, songs: runs.slice(current + 1).flatMap((run) => run.songs) };
+    },
+    look,
+  };
+}
