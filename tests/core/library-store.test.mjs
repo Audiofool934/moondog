@@ -158,6 +158,47 @@ test("the library reads by album, artist, made track and search across its playl
   library.close();
 });
 
+test("a long source library written in parts ends as it does in one write, whatever else is written meanwhile", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-library-parts-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const songs = (names) => names.map((title, index) => ({ title, artist_credit: "Mara Vale", album: "Harbour", refs: { local_id: `id-${title}-${index % 2}` } }));
+  const before = songs(["A", "B", "C", "D"]);
+  const after = songs(["D", "E", "A", "F", "C"]);
+  const options = { name: "Local music", partMs: -1 };
+  const titles = (library) => library.playlist("library:local").entries.map((entry) => [entry.title, entry.added_by]);
+  const start = async (name) => {
+    const databasePath = path.join(root, name);
+    const library = await openLibraryStore({ databasePath });
+    library.saveSourceLibrary("local", before, options);
+    library.addEntries("library:local", [{ title: "Mine", artist_credit: "Jon Oak" }]);
+    return { library, databasePath };
+  };
+  const { library: whole } = await start("whole.sqlite");
+  whole.saveSourceLibrary("local", after, options);
+  assert.deepEqual(titles(whole).map(([title]) => title), ["D", "E", "A", "F", "C", "Mine"]);
+
+  const { library: parted } = await start("parted.sqlite");
+  let heard = 0;
+  let waits = 0;
+  parted.subscribe(() => { heard += 1; });
+  await parted.fillSourceLibrary("local", after, options, async () => { waits += 1; });
+  assert.deepEqual(titles(parted), titles(whole));
+  assert.ok(waits > 10, `it waited ${waits} times`);
+  assert.equal(heard, 1, "surfaces hear of it once");
+
+  // Another Moondog reads the same folder at the same moment.
+  const { library: first, databasePath } = await start("both.sqlite");
+  const second = await openLibraryStore({ databasePath });
+  let at = 0;
+  await first.fillSourceLibrary("local", after, options, async () => { at += 1; if (at === 9) second.saveSourceLibrary("local", after, options); });
+  assert.deepEqual(titles(first), titles(whole), "no song is there twice");
+  // The collection goes away partway.
+  at = 0;
+  await first.fillSourceLibrary("local", before, options, async () => { at += 1; if (at === 3) first.deletePlaylist("library:local"); });
+  assert.deepEqual(titles(first).map(([title]) => title), ["A", "B", "C", "D"]);
+  for (const library of [whole, parted, first, second]) library.close();
+});
+
 test("a service's whole library is a collection of its own, apart from Saved, and a second reading brings it up to date", async () => {
   const library = await openLibraryStore({ databasePath: ":memory:" });
   library.addEntries(SAVED_PLAYLIST_ID, [{ title: "Hand Saved", artist_credit: "Listener Pick" }]);

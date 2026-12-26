@@ -225,9 +225,9 @@ test("reading the folders again with nothing changed leaves the library alone, a
   const { album, library, local, songs, add } = await room(context);
   await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
   await add();
-  const save = library.saveSourceLibrary.bind(library);
+  const save = library.fillSourceLibrary.bind(library);
   let saves = 0;
-  library.saveSourceLibrary = (...given) => { saves += 1; return save(...given); };
+  library.fillSourceLibrary = (...given) => { saves += 1; return save(...given); };
   await local.scan();
   assert.equal(saves, 0);
   await writeFile(path.join(album, "01.wav"), song("Midnight Lines, again"));
