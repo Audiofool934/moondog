@@ -241,6 +241,30 @@ test("after the server is killed mid-reply both clients come back to the convers
   await one.shows("This turn did not finish");
 });
 
+test("a terminal whose server froze goes on in the one that replaced it", posix, async (t) => {
+  const found = await profile(t);
+  const one = terminal(found);
+  await one.ready();
+  await one.ask("Name a label");
+  const first = await until(() => found.model.open[0]);
+  first.say("A fictional one.");
+  first.end();
+  await one.shows("A fictional one.");
+  const { pid } = await found.status();
+  process.kill(pid, "SIGSTOP");
+  one.view.clear();
+  const { exitCode } = await found.client({ silentMs: 500 }).command({ options: { command: "status", rest: [] }, environment: {} }, { start: true });
+  assert.equal(exitCode, 0);
+  await until(() => one.view.starts === 2, "the terminal opens again");
+  await one.shows("A fictional one.");
+  assert.notEqual((await found.status()).pid, pid);
+  await one.ask("And another");
+  const second = await until(() => found.model.open.find(({ prompt }) => prompt.includes("And another")));
+  second.say("A second one.");
+  second.end();
+  await one.shows("A second one.");
+});
+
 test("a message sent to a window whose server is about to restart comes back, with its picture and place", posix, async (t) => {
   const found = await profile(t);
   const window = desktop(found);

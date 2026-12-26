@@ -10,7 +10,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { RUN_VARIABLES, secureDirectory, SERVER_PROTOCOL } from "./protocol.mjs";
+import { elapsed, RUN_VARIABLES, secureDirectory, SERVER_PROTOCOL } from "./protocol.mjs";
 
 export const LAUNCHER = fileURLToPath(new URL("../../../scripts/moondog.mjs", import.meta.url));
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -112,7 +112,7 @@ async function jobState(run, target) {
 }
 /** Settles with the exit code of a run after the first `before`, or with nothing after a while, so that the caller asks again. */
 async function jobExit(run, target, before) {
-  for (const until = Date.now() + JOB_WAIT_MS; Date.now() < until;) {
+  for (const until = elapsed() + JOB_WAIT_MS; elapsed() < until;) {
     await wait(250, undefined, { ref: false });
     const { runs, running, code } = await jobState(run, target);
     if (runs > before && !running && code !== null) return code;
@@ -148,7 +148,9 @@ export async function startServer({ paths, environment = process.env, platform =
   const inApp = Boolean(process.versions.electron);
   const app = platform === "darwin" && !inApp ? await findMacApp({ applications }) : null;
   if (app && !app.outdated) {
-    return { by: "app", ...await startWithLaunchd(app, paths, environment, run) };
+    // launchd has no place for the job without a desktop login, such as over SSH.
+    const started = await startWithLaunchd(app, paths, environment, run).catch(() => null);
+    if (started) return { by: "app", ...started };
   }
   const log = openSync(paths.log, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
   try {
@@ -163,4 +165,21 @@ export async function startServer({ paths, environment = process.env, platform =
   } finally {
     closeSync(log);
   }
+}
+
+/**
+ * Ends a server that has stopped answering, so that the next one can start. What its replies had written is
+ * saved up to a moment before. True once it is gone. A process that isn't a Moondog server is left alone.
+ */
+export async function endSilentServer({ owner }) {
+  const pid = Number(await readFile(owner, "utf8").catch(() => ""));
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+  const command = await new Promise((resolve) => { execFile("ps", ["-ww", "-o", "command=", "-p", String(pid)], (_error, stdout) => resolve(String(stdout ?? "").trim())); });
+  if (!/moondog\.mjs serve$/u.test(command)) return false;
+  try { process.kill(pid, "SIGKILL"); } catch { /* It has just ended. */ }
+  for (let tries = 0; tries < 100; tries += 1) {
+    try { process.kill(pid, 0); } catch { return true; }
+    await wait(50);
+  }
+  return false;
 }

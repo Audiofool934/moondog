@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { rollBack } from "../core/sqlite.mjs";
 import { restoreListeningMoment } from "../core/listening-moment.mjs";
 
 export const MOONDOG_MEMORY_SCHEMA_VERSION = 3;
@@ -1468,7 +1469,7 @@ class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return { session_id: id, ...next };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   listConversationFolders() {
@@ -1497,7 +1498,7 @@ class LocalMemoryStore {
       const row = this.#database.prepare("SELECT folder_id, name, position, created_at FROM conversation_folders WHERE folder_id = ?").get(id);
       this.#database.exec("COMMIT");
       return { ...row };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Deleting a folder keeps its conversations; they return to the unfiled list.
@@ -1511,7 +1512,7 @@ class LocalMemoryStore {
       const deleted = this.#database.prepare("DELETE FROM conversation_folders WHERE folder_id = ?").run(id).changes === 1;
       this.#database.exec("COMMIT");
       return { deleted, folder_id: id, unfiled };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   #archiveSkillsWithoutRemainingEvidence(episodePredicate, values, timestamp) {
@@ -1574,7 +1575,7 @@ class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return { deleted: true, session_id: id, reparented };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   resumeSession(sessionId, { routeKey = "local:main" } = {}) {
@@ -1615,7 +1616,7 @@ class LocalMemoryStore {
         started_at: session.started_at,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1648,7 +1649,7 @@ class LocalMemoryStore {
         started_at: timestamp,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1750,7 +1751,7 @@ class LocalMemoryStore {
         memory_results: memoryResults,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1768,7 +1769,7 @@ class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return results;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1844,7 +1845,7 @@ class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return earlier ? { runId: earlier.run_id, state: earlier.state, duplicate: true } : { runId, state: "queued", duplicate: false };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   #insertSessionInput({ runId, sessionId, commandId, text, kind, extrasJson = "{}", state }) {
@@ -1878,7 +1879,7 @@ class LocalMemoryStore {
         AND state IN ('queued', 'held') AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY position`).all(sessionId, this.#processId, ...kinds);
       this.#database.exec("COMMIT");
       return rows.map((row) => ({ runId: row.run_id, commandId: row.command_id, kind: row.kind, held: row.state === "held", text: row.text, extras: JSON.parse(row.extras_json) }));
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Moves this process's message on: "starting" before its agent runs, "queued" when it goes back to the
@@ -1918,7 +1919,7 @@ class LocalMemoryStore {
         .run(sessionId, listenerText, sessionId, libraryRef ?? null);
       this.#database.exec("COMMIT");
       return entryId;
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   #saveListeningMoment(sessionId, entryId, status, snapshot, now) {
@@ -1954,7 +1955,7 @@ class LocalMemoryStore {
       if (snapshot) this.#saveListeningMoment(sessionId, entryId, status, snapshot, now);
       else if (status === "completed") this.#database.prepare("DELETE FROM conversation_listening_moments WHERE entry_id = ?").run(entryId);
       this.#database.exec("COMMIT");
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   readListeningMoment(sessionId, now = this.#clock()) {
@@ -1990,7 +1991,7 @@ class LocalMemoryStore {
     this.#assertOpen();
     this.#database.exec("BEGIN IMMEDIATE");
     try { this.#ensureConversation(sessionId); this.#database.exec("COMMIT"); }
-    catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    catch (error) { rollBack(this.#database); throw error; }
     const bounded = Math.max(1, Math.min(Math.trunc(Number(limit)) || 200, 500));
     return this.#database.prepare(`SELECT entry_id, user_text, assistant_text, outcome, transient, created_at, ref
       FROM conversation_entries LEFT JOIN conversation_library_refs USING (entry_id)
@@ -2031,7 +2032,7 @@ class LocalMemoryStore {
       return { draft: row.draft, queued: [...waiting.map(({ text }) => text), ...JSON.parse(row.queued_json)],
         ...(row.ref ? { libraryLocation: { ref: row.ref, label: row.label } } : {}),
         ...(row.subject_id ? { profileSeed: { subjectId: row.subject_id, entityType: "track", label: row.title, artistCredit: row.artist } } : {}) };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Edit, in place: the selected message and everything after it leave the conversation, and the
@@ -2071,7 +2072,7 @@ class LocalMemoryStore {
       this.#database.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(selected.user_text, sessionId);
       this.#database.exec("COMMIT");
       return { session_id: sessionId, draft: selected.user_text };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Branch: a new conversation that goes on from a reply, with a copy of everything up to it. The
@@ -2114,7 +2115,7 @@ class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return { session_id: nextId, route_key: route, started_at: createdAt, parent_session_id: sessionId };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   prepareRemember({
@@ -2197,7 +2198,7 @@ class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2215,7 +2216,7 @@ class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2229,7 +2230,7 @@ class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return publicEpisode(row);
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2358,7 +2359,7 @@ class LocalMemoryStore {
         })),
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2511,7 +2512,7 @@ class LocalMemoryStore {
         learned_skills: learnedSkills,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }

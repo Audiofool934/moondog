@@ -19,6 +19,7 @@ import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { AppleMusicImportError } from "./parse-plist.mjs";
 import { listAppleMusicImportBatches } from "./read-batch.mjs";
 import { promoteAppleMusicImportBatches } from "./projection-records.mjs";
+import { rollBack } from "../../core/sqlite.mjs";
 import { isUuid } from "./stable-ids.mjs";
 
 export const APPLE_SQLITE_PROJECTION_VERSION = 1;
@@ -636,7 +637,7 @@ export async function rebuildAppleMusicSqliteProjection({
       }
     } catch (cause) {
       try {
-        database.exec("ROLLBACK");
+        rollBack(database);
       } catch {
         // The original failure remains authoritative.
       }
