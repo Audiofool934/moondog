@@ -162,7 +162,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         art.classList.add("mosaic");
         for (const url of props.covers.slice(0, 4)) { const cell = make("span"); drawCover(cell, url); art.append(cell); }
       } else drawCover(art, props.covers[0], props.glyph);
-    } else drawCover(art, props.cover, props.glyph, { songs: props.songs ?? null });
+    } else drawCover(art, props.cover, props.glyph, { songs: props.songs ?? null, name: props.key });
     const words = make("span", "tile-words");
     const title = make("strong", "", props.title);
     words.append(title);

@@ -255,7 +255,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     // With no picture the sleeve shows a band for each song, so it is drawn again as songs come and go.
     if ((first ?? songs) !== shownArt) {
       shownArt = first ?? songs;
-      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs });
+      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs, name: current.id });
       pulled = null;
     }
     // Its record stands half out of the sleeve, a band for each song. An artist's round picture has none.
@@ -266,7 +266,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       had?.remove();
       if (bands) {
         const record = make("span", `shelf-record${had ? " out" : ""}`);
-        record.append(songBands(bands));
+        record.append(songBands(bands, current.id));
         art.prepend(record);
       }
     }

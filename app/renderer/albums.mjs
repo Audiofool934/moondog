@@ -150,7 +150,7 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
     const item = make("div", "album-item");
     item.dataset.album = album.id;
     const art = make("span", "album-art");
-    drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null });
+    drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id });
     const words = make("span", "album-caption");
     words.append(make("strong", "", album.name), make("span", "", album.artist));
     const enter = button("album-open", "", (event) => {

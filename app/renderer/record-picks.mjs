@@ -52,7 +52,7 @@ export function createRecordPicks({ state, send, t, menu, open, show }) {
       button.type = "button";
       name(button, [album.name, album.artist].filter(Boolean).join(" · "));
       const art = make("span", "tile-art");
-      drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null });
+      drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id });
       const words = make("span", "pick-words");
       words.append(make("strong", "", album.name), make("span", "", album.artist));
       button.append(art, words);
