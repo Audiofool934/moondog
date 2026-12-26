@@ -10,17 +10,21 @@
 //           of fifths, and an attack runs out through them.
 //   Signal  A radio mast on a hill, on the air. A ring leaves its tip for each moment of the music and carries it out:
 //           thick where that moment's notes lay round the circle of fifths. The moon crosses the sky once in a song.
+//   Sleeve  The playing album's own print (sleeves.mjs), over the whole window and alive: each of its eight pictures
+//           answers the notes in its own way. It is inked line by line as the song goes.
 //
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
 
-export const SCENES = Object.freeze(["hills", "stars", "signal"]);
+export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve"]);
 const FPS = 30;
 // The most pixels a scene draws; a larger window is drawn a little softer rather than at more cost.
 const MOST = 3_600_000;
 const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
+// The most numbers a printed sleeve has.
+const NUMBERS = 25;
 const ROWS = 46;
 const COLUMNS = 256;
 // How far the land reaches either side of the middle, in the units its shape is made in.
@@ -267,6 +271,95 @@ void main() {
   paint = vec4(colour * a, a);
 }`;
 
+// The print of the playing album (sleeves.mjs) over the whole window, cut finer. What each picture is made of answers the
+// notes: ridges and towers rise, rays and arches fill, dots grow, water runs higher.
+const SLEEVE = `${HEAD}
+uniform float notes[12];
+uniform float hears;
+uniform int picture, upright;
+// An attack comes whole in one frame, so what it makes larger or darker grows with swell, which takes a few to rise.
+uniform float swell;
+uniform float n[${NUMBERS}];
+out vec4 paint;
+float note(float at) {
+  at = fract(at) * 12.;
+  int i = int(at) % 12;
+  return hears * mix(notes[i], notes[(i + 1) % 12], smoothstep(0., 1., fract(at))) * (.4 + .6 * level);
+}
+float past(float edge, float at) { return smoothstep(-.006, .006, at - edge); }
+float front(float d) { return hears * swell * exp(-pow((d - (1. - pulse) * 1.1) / .1, 2.)); }
+float moved(vec2 p) {
+  float wide = n[2], tall = n[3] * (1. + .7 * hears * level) / 26.;
+  return tall * sin(p.x * wide + n[0] + p.y * 3. + clock * .4) + tall * .4 * sin(p.x * wide * 2.1 + n[1] - clock * .23);
+}
+float ink_(vec2 p) {
+  if (picture == 0) {
+    vec2 v = (p - vec2(n[0], n[1])) / n[2];
+    float d = length(v), lit = n[3] + song * 6.28319;
+    float sky = .1 + .12 * smoothstep(.55, 1., p.y) + .8 * note(atan(v.x, -v.y) / 6.28319) * exp(-max(0., d - 1.) * 1.1) + .4 * front(d * .4 - .3);
+    return mix(.62 + .38 * dot(v, vec2(cos(lit), sin(lit))), sky, past(1., d));
+  }
+  if (picture == 1) {
+    float t = mix(.9, .07, past(n[10] * (1. + .3 * hears * swell), length(p - vec2(n[9], .22))));
+    for (int at = 0; at < 3; at++) {
+      float k = n[at * 3 + 2], slide = clock * .035 * float(at + 1);
+      float ridge = .42 + float(at) * .19 + .09 * sin((p.x + slide) * k + n[at * 3]) + .035 * sin((p.x + slide) * k * 2.7 + n[at * 3 + 1]) - .3 * note(p.x * .5 + float(at) * .31);
+      t = mix(t, at == 0 ? .34 : at == 1 ? .62 : .95, past(ridge, p.y));
+    }
+    return t;
+  }
+  if (picture == 2) {
+    float a = length(p - vec2(n[0], n[1])), b = length(p - vec2(n[2], n[3])), high = .25 * mix(1., .55 + .9 * level, hears);
+    return .5 + high * (cos(a * n[4] - clock * 1.1) + cos(b * n[4] - clock * .9)) + .35 * (front(a) + front(b)) + .3 * (note(a) - .3 * hears);
+  }
+  if (picture == 3) return .1 + .75 * smoothstep(-1., 1., sin(p.x * n[2] * .5 + n[1] + p.y * 5. + clock * .3)) * mix(1., .6, hears) + .5 * note(p.y * .8 + p.x * .2);
+  if (picture == 4) {
+    float at = p.x * n[0], i = floor(at), wide = n[0];
+    int stands = int(mod(i, wide));
+    float top = mix(n[1 + stands], .84 - .06 * hash(i) - .72 * note((i + .5) / 12.) , hears);
+    // The gap between two towers is narrower than a line, and keeps their sides apart.
+    return mix(.08, n[13 + stands], past(top, p.y) * smoothstep(0., .06, min(fract(at), 1. - fract(at))));
+  }
+  if (picture == 5) {
+    vec2 v = p - vec2(n[0], n[1]);
+    float d = length(v), r = n[3] * (1. + .2 * hears * swell), around = atan(-v.y, v.x) / 3.14159;
+    float beam = sin((around * n[2] + clock * .12) * 3.14159);
+    float t = mix(.06, .55 + .4 * note(around * .5) + .3 * front(d) - .15 * hears, smoothstep(-.12, .12, beam));
+    t = mix(.9, t, past(r + .045, d));
+    t = mix(.04, t, past(r, d));
+    return mix(t, .8 - .25 * smoothstep(0., .4, p.y - n[1]), past(n[1], p.y));
+  }
+  if (picture == 6) {
+    float spring = n[1] - .42, d = p.y < spring ? length(p - vec2(n[0], spring)) : abs(p.x - n[0]);
+    float at = d / n[2] - clock * .16, band = floor(at * .5);
+    float t = mix(.1, .85 * (1. - .45 * hears) + .6 * note(band / 12.), smoothstep(-.12, .12, -sin(at * 3.14159)));
+    return mix(t + .3 * front(d), .06, past(n[1], p.y));
+  }
+  vec2 cell = floor(p * n[0]), v = fract(p * n[0]) - .5;
+  float far = length((cell + .5) / n[0] - vec2(n[1], n[2])), own = hash(cell + 7.);
+  float r = (.45 - .3 * min(1., far)) * mix(1. + .08 * sin(clock * .8 + own * 6.3), .55 + .1 * swell, hears) + .5 * note(own);
+  return mix(.92, .08, smoothstep(-.03, .03, length(v) - min(r, .47)));
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x - size.x * .5, size.y * .5 - gl_FragCoord.y) / size.y + .5;
+  float pitch = 11. * unit / size.y;
+  float across = upright == 1 ? p.x : p.y, along = upright == 1 ? p.y : p.x;
+  float level_ = across;
+  // Lines that wander: the level this point lies on is found by going back and forth a few times.
+  if (picture == 3) for (int i = 0; i < 4; i++) level_ = across - moved(vec2(along, level_));
+  float at = level_ / pitch, middle = (floor(at) + .5) * pitch;
+  float steep = max(length(vec2(dFdx(level_), dFdy(level_))) * size.y, .3);
+  float t = clamp(ink_(upright == 1 ? vec2(middle, along) : vec2(along, middle)), 0., 1.);
+  // The song: the sheet is inked from its top, or its left, as far as the song has come.
+  float place = upright == 1 ? (middle - .5) * size.y / size.x + .5 : middle;
+  float inked = song > 0. ? mix(.5, 1., smoothstep(-.02, .02, song - place)) : 1.;
+  float gap = pitch * size.y / steep;
+  float a = line(abs(fract(at) - .5) * gap, gap * (.05 + .4 * t)) * inked * .92;
+  float reach = length(p - .5);
+  a *= smoothstep(0., .25, open * 1.5 - reach);
+  paint = vec4(tint(clamp(1.1 - reach * 1.2, 0., 1.)) * a, a);
+}`;
+
 function program(gl, vertex, fragment) {
   const made = gl.createProgram();
   for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -334,8 +427,11 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   let drawnAlong = 0;
   let heard = null;
   let hears = 0;
+  let rise = 0;
+  let swell = 0;      // an attack, a few frames in coming
   let carries = 0;
   let opened = -Infinity;
+  let print = null;
   let rings = { from: null, to: null, start: 0 };
 
   const slotOf = (row) => ((row % ROWS) + ROWS) % ROWS;
@@ -370,7 +466,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   }
 
   function build() {
-    programs = { sky: program(gl, FLAT, SKY), land: program(gl, LAND, LINE), night: program(gl, FLAT, NIGHT), air: program(gl, FLAT, AIR) };
+    programs = { sky: program(gl, FLAT, SKY), land: program(gl, LAND, LINE), night: program(gl, FLAT, NIGHT), air: program(gl, FLAT, AIR), sleeve: program(gl, FLAT, SLEEVE) };
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -418,6 +514,15 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       const places = use(programs.night);
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    } else if (scene === "sleeve") {
+      const places = use(programs.sleeve);
+      gl.uniform1f(places.hears, hears);
+      gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
+      gl.uniform1f(places.swell, Math.min(1, swell * 1.7));
+      gl.uniform1i(places.picture, print?.picture ?? 0);
+      gl.uniform1i(places.upright, print?.upright ? 1 : 0);
+      gl.uniform1fv(places.n, Array.from({ length: NUMBERS }, (_, at) => print?.numbers[at] ?? 0));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "signal") {
       const places = use(programs.air);
@@ -472,6 +577,9 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       send();
     }
     hears = ease(hears, heard ? 1 : 0, 300);
+    // Two steps after one another, so it starts gently too.
+    rise = ease(rise, heard?.pulse ?? 0, 60);
+    swell = ease(swell, rise, 60);
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
     if (scene === "hills") raise(lapse);
     if (draw(now) || heard) moving = true;
@@ -518,6 +626,13 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       wake();
     },
     show(name) { if (SCENES.includes(name)) scene = name; wake(); },
+    /** What the Sleeve scene shows: { picture, upright, numbers }, as an album's title chooses them. */
+    sleeve(next) {
+      if (JSON.stringify(next) === JSON.stringify(print)) return;
+      print = next;
+      if (scene === "sleeve") opened = performance.now();
+      wake();
+    },
     open() { opened = performance.now(); wake(); },
     tint(colours, instant = false) {
       const next = colours?.length ? colours.slice(0, 3) : null;
