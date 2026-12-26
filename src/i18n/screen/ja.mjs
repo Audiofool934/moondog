@@ -848,6 +848,7 @@ export default {
   "Can't reach the model. Trying again ({attempt}/{max})...": "モデルに接続できません。再試行しています（{attempt}/{max}）...",
   "Response interrupted. What already happened is shown.": "返事が中断されました。すでに行われたことを表示しています。",
   "Part of your request may already be done, so check before you ask again.": "リクエストの一部はすでに実行されている可能性があります。もう一度頼む前に確認してください。",
+  "Couldn't reach the model. Check your connection or proxy settings.": "モデルに接続できませんでした。ネットワークまたはプロキシの設定を確認してください。",
   "The connection to the model dropped.": "モデルとの接続が切れました。",
   "Moondog doesn't know this invite code. Check it and enter it again.": "この招待コードは Moondog に登録されていません。確認してもう一度入力してください。",
   "This invite code is no longer active.": "この招待コードは現在使えません。",
