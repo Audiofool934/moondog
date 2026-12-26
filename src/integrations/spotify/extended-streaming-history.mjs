@@ -24,7 +24,8 @@ const SPOTIFY_EXTENDED_HISTORY_LIMITS = Object.freeze({
   maximumArchiveBytes: 512 * 1024 * 1024,
   maximumHistoryMembers: 100,
   maximumMemberBytes: 64 * 1024 * 1024,
-  maximumTotalJsonBytes: 256 * 1024 * 1024,
+  // One file is read at a time. A play with every field Spotify writes takes 700 to 1,000 bytes, so this holds the most plays with room to spare.
+  maximumTotalJsonBytes: 768 * 1024 * 1024,
   maximumRecords: 500_000,
 });
 
@@ -91,6 +92,17 @@ function nullableBoolean(value, label, index) {
 
 function standardOccurredAt(occurredAt) {
   return `${occurredAt.slice(0, 16)}:00.000Z`;
+}
+
+// What normalizedMusicRows reads. The rest, such as the device and the network address, is let go with its file.
+const usedFieldNames = ["ts", "ms_played", "master_metadata_track_name", "master_metadata_album_artist_name", "master_metadata_album_album_name",
+  "spotify_track_uri", "episode_name", "episode_show_name", "spotify_episode_uri", "audiobook_title", "audiobook_uri", "audiobook_chapter_uri",
+  "audiobook_chapter_title", "reason_start", "reason_end", "shuffle", "skipped", "offline", "incognito_mode"];
+function usedFields(record) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return record;
+  const used = {};
+  for (const name of usedFieldNames) if (record[name] !== undefined) used[name] = record[name];
+  return used;
 }
 
 function normalizedMusicRows(records, capturedAt) {
@@ -515,7 +527,7 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
       if (records.length + parsed.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
         fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
       }
-      for (const record of parsed) records.push(record);
+      for (const record of parsed) records.push(usedFields(record));
       onProgress?.({ stage: "files", count: index + 1, total: members.length });
     }
     archiveSha256 = await archive.digest(file);

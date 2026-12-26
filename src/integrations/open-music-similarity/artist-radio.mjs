@@ -1,3 +1,4 @@
+import { signalWithin } from "../../core/host.mjs";
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { MOONDOG_USER_AGENT } from "../user-agent.mjs";
 import { isPlainObject, normalizeForMatch } from "../../core/values.mjs";
@@ -219,7 +220,7 @@ export function createWikidataArtistResolver({
           accept: "application/json",
           "user-agent": agent,
         },
-        signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs)]),
+        signal: signalWithin(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs, signal),
       });
       return await responseJson(response, "Wikidata", "wikidata");
     } catch (error) {
@@ -464,7 +465,7 @@ export function createListenBrainzArtistRadioClient({
           accept: "application/json",
           "user-agent": agent,
         },
-        signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs)]),
+        signal: signalWithin(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs, signal),
       });
       const resetIn = headerInteger(response, "x-ratelimit-reset-in");
       const retryAfter = headerInteger(response, "retry-after") ?? resetIn;

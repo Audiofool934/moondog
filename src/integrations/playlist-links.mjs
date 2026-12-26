@@ -1,6 +1,7 @@
 // Playlist links the listener pastes into the library: Spotify, Apple Music, NetEase Music and QQ Music.
 // Each link is read for its name and songs only; nothing signs in to a service it doesn't already have,
 // and nothing but the official hosts is ever fetched.
+import { signalWithin } from "../core/host.mjs";
 import { fetchPublicPlaylist } from "./public-playlists.mjs";
 
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
@@ -33,7 +34,7 @@ export function parsePlaylistLink(text) {
 async function applePage(url, id, fetchImpl, signal) {
   let response;
   try {
-    response = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(20_000), ...(signal ? [signal] : [])]),
+    response = await fetchImpl(url, { redirect: "follow", signal: signalWithin(20_000, signal),
       headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Moondog playlist import)", "Accept-Language": "en" } });
   } catch (error) {
     if (signal?.aborted) throw error;

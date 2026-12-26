@@ -11,6 +11,7 @@ import { availableParallelism, homedir } from "node:os";
 import path from "node:path";
 
 import { resolveMoondogStateDirectory, watchSharedFile, writePrivateJson } from "../../core/state-directory.mjs";
+import { signalWithin } from "../../core/host.mjs";
 import { streamVariation } from "../../profile/taste-compiler.mjs";
 import { resolveMoondogAuthFile } from "../../runtime/pi/persistent-credential-store.mjs";
 import { readLoudness } from "./cover.mjs";
@@ -739,7 +740,7 @@ export function createAtmosphereStream({ generator, player, now = Date.now, keep
   // fails, is slow, or repeats a name this stream gave keeps the numbered name.
   const nameFor = async (ending, variation, numbered) => {
     if (typeof ending.nameTrack !== "function") return numbered;
-    const timeout = AbortSignal.timeout(NAMING_TIMEOUT_MS);
+    const timeout = signalWithin(NAMING_TIMEOUT_MS);
     try {
       const name = await Promise.race([
         ending.nameTrack({

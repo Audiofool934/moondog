@@ -310,7 +310,14 @@ export function createListenerRuntime({ application, agent, openConversation, re
       }
     }
     slot.waiting = false;
-    if (!beforeStart(slot, input, { waited })) {
+    let ready;
+    try { ready = beforeStart(slot, input, { waited }); }
+    catch (error) {
+      // The client gets the error and still has the message, so it isn't kept here as well.
+      if (!waited) drop(slot, input);
+      throw error;
+    }
+    if (!ready) {
       drop(slot, input);
       return null;
     }
