@@ -167,7 +167,7 @@ const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css",
 // Moving with the music adds the helper's listening, the window's motion and its test.
 const motionFiles = ["app/native/listen.swift", "app/renderer/music-motion.mjs", "tests/runtime/app-music-motion.test.mjs"];
 // The engraved record adds its drawing and the test that it keeps to the logo's shapes.
-const engravingFiles = ["app/renderer/engraving.mjs", "app/renderer/scenes.mjs", "app/renderer/full-window.mjs", "app/renderer/up-next.mjs", "app/renderer/poster.mjs", "app/renderer/song-land.mjs", "app/renderer/moon.mjs", "tests/runtime/app-poster.test.mjs", "tests/runtime/app-song-land.test.mjs", "tests/runtime/app-moon.test.mjs", "tests/core/logo-plate.test.mjs"];
+const engravingFiles = ["app/renderer/engraving.mjs", "app/renderer/scenes.mjs", "app/renderer/full-window.mjs", "app/renderer/up-next.mjs", "app/renderer/pickers.mjs", "app/renderer/pictures.mjs", "app/renderer/poster.mjs", "app/renderer/song-land.mjs", "app/renderer/moon.mjs", "tests/runtime/app-pickers.test.mjs", "tests/runtime/app-poster.test.mjs", "tests/runtime/app-song-land.test.mjs", "tests/runtime/app-moon.test.mjs", "tests/core/logo-plate.test.mjs"];
 // The listening evaluation adds its guide, two scripts, the session and visit runners, the simulated host and their tests.
 const listeningEvaluationFiles = [
   "docs/LISTENING_EVAL.md",

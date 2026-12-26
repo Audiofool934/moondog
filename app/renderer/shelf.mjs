@@ -8,7 +8,7 @@ import { ENTRY_DRAG } from "./library.mjs";
 import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
-import { icon, make, name, songBands, travel } from "./ui.mjs";
+import { icon, make, name, set, songBands, travel } from "./ui.mjs";
 
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {}, onPoster = null }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
@@ -289,7 +289,6 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       cameFrom = null;
     }
   }
-  const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
   return {
     render,
     /** Where the sleeve stands now, for the page that shows it next. */
