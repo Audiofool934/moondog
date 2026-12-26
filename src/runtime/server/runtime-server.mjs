@@ -10,6 +10,26 @@ export const IDLE_EXIT_MS = 60_000;
 // A client this far behind has stopped reading. It is let go, and opens its room again when it is back.
 export const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
 const HELLO_MS = 10_000;
+// This many stray errors in this time are no longer one room's mistake.
+const RUNAWAY_ERRORS = 50;
+const RUNAWAY_MS = 10_000;
+
+/**
+ * Keeps the server going when something in it fails and nobody waits for it, such as an answer that comes
+ * after its room has closed. Every room is in this process, so ending it would end them all. The log gets
+ * the error. If they keep coming, the process ends, and the clients open their rooms in the next one.
+ */
+export function containErrors({ output = process.stderr, exit = () => process.exit(1), target = process } = {}) {
+  let recent = [];
+  const contain = (error) => {
+    const now = Date.now();
+    output.write(`${new Date(now).toISOString()} A stray error in the Moondog server: ${error?.stack ?? String(error)}\n`);
+    recent = [...recent.filter((at) => now - at < RUNAWAY_MS), now];
+    if (recent.length >= RUNAWAY_ERRORS) exit();
+  };
+  target.on("uncaughtException", contain);
+  target.on("unhandledRejection", contain);
+}
 
 /**
  * openRoom(params, { send, client }) returns { receive(message), leave(), interrupt(), ended }: ended settles

@@ -10,7 +10,7 @@ import { createListenerServices } from "../../runtime/listener-services.mjs";
 import { MEMORY_IN_USE_EXIT, RUN_VARIABLES, SERVER_OWNS_EXIT, serverPaths } from "../../runtime/server/protocol.mjs";
 import { createRoomHost } from "../../runtime/server/room-host.mjs";
 import { askServer } from "../../runtime/server/runtime-client.mjs";
-import { createRuntimeServer } from "../../runtime/server/runtime-server.mjs";
+import { containErrors, createRuntimeServer } from "../../runtime/server/runtime-server.mjs";
 import { syncRecentSpotifyListening } from "./room-services.mjs";
 
 const USAGE = "Usage: moondog serve [--status | --stop [--now]].";
@@ -73,6 +73,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
     const server = createRuntimeServer({ openRoom: rooms.openRoom, runCommand: rooms.runCommand, running: () => rooms.replies.sessions().length,
       paths, version, idleMs, windows, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
+    containErrors();
     output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket}\n`);
     const interrupt = () => {
       // A reply that does not stop is found as interrupted by the next server.

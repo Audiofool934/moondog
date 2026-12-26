@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
@@ -270,6 +271,38 @@ test("a server that cannot start is given up soon, and the client can do without
   // Something else at the socket's place.
   await mkdir(path.join(paths.socket, "taken"), { recursive: true });
   await assert.rejects(client.openRoom({}, { onMessage() {} }), { code: "server_unavailable" });
+});
+
+test("a room that fails after its client has gone ends no other room, and errors without end do end the server", posix, async (t) => {
+  const { environment, paths } = await directories(t);
+  const at = (file) => JSON.stringify(new URL(`../../src/runtime/server/${file}`, import.meta.url).href);
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { containErrors, createRuntimeServer } from ${at("runtime-server.mjs")};
+    import { serverPaths } from ${at("protocol.mjs")};
+    const server = createRuntimeServer({ paths: serverPaths(process.env), version: "0.4.0", runCommand: async () => ({}),
+      openRoom: async (params, { send }) => {
+        const { promise: ended, resolve } = Promise.withResolvers();
+        return { ended, interrupt: resolve, leave() { resolve(); setTimeout(() => { throw new Error("late timer"); }, 20); setTimeout(async () => { throw new Error("late answer"); }, 20); },
+          receive(message) { if (message === "flood") setInterval(() => { throw new Error("again"); }, 1); send(message); } };
+      } });
+    await server.listen();
+    containErrors();
+    process.stdout.write("ready");
+  `], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => child.kill("SIGKILL"));
+  let log = "";
+  child.stderr.on("data", (chunk) => { log += chunk; });
+  await once(child.stdout, "data");
+  const heard = [];
+  const client = () => { const made = createRuntimeClient({ environment, version: "0.4.0", start: async () => assert.fail("the server is there") }); t.after(() => made.close()); return made; };
+  const staying = await client().openRoom({}, { onMessage: (message) => heard.push(message) });
+  (await client().openRoom({}, { onMessage() {} })).close();
+  await until(() => /late timer/u.test(log) && /late answer/u.test(log));
+  staying.send("still here");
+  await until(() => heard.includes("still here"));
+  assert.equal(child.exitCode, null);
+  staying.send("flood");
+  assert.deepEqual(await once(child, "exit"), [1, null]);
 });
 
 test("a client replaces an older server and leaves a newer one alone", posix, async (t) => {

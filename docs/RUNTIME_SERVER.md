@@ -309,6 +309,9 @@ Instead the rooms themselves run in the server, unchanged, and the clients only 
 So there is one version of each feature, new ones work in both modes, and the fallback is the same room in the client's own process.
 A terminal also opens faster, because it loads almost nothing itself.
 
+An error that nothing in the server waits for, such as an answer that comes after its room closed, goes to the log and ends nobody's room.
+Fifty of them in ten seconds end the server, and the clients open their rooms in the next one.
+
 Each room keeps its own conversations, agents, player, and view of the memory store.
 A [directory of running replies](../src/runtime/reply-directory.mjs) lets a room follow a reply another one asked for, word by word, and stop it.
 
@@ -328,6 +331,7 @@ So no lock file, process ID check, or schema change is needed to keep old and ne
 It works the same on macOS.
 
 When an older Moondog is open, a new client runs without the server beside it, as before.
+With `MOONDOG_SERVER=off`, a client first stops a server that nobody uses. One in use stays, and the client says so and ends.
 A client also runs that way when no server starts, so a fault in the server never leaves the listener without Moondog.
 This cannot open the memory twice, because the lock still refuses whichever comes second.
 Under `launchd`, the client reads from `launchctl print` whether the server found the memory in use.
