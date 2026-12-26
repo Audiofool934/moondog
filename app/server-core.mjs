@@ -12,13 +12,19 @@ const RESTART_WINDOW_MS = 60_000;
 // The time an update takes to replace the app. Terminals wait this long for the new one's server.
 const UPDATE_MS = 45_000;
 
-/** A client whose server starts at once, before there is a window to draw. whileWaiting(tell): who hears why the server is slow. */
-export function prepareServer({ version, environment, ...options }) {
+// The window's client. whileWaiting(tell): who hears why the server is slow.
+function windowClient({ createClient = createRuntimeClient, ...options }) {
   let why = null;
   let tell = null;
-  const client = createRuntimeClient({ ...options, environment, client: "desktop", version, onWaiting: (reason) => { why = reason; tell?.(reason); } });
-  client.prepare();
+  const client = createClient({ ...options, client: "desktop", onWaiting: (reason) => { why = reason; tell?.(reason); } });
   return Object.assign(client, { whileWaiting(next) { tell = next; if (!next) why = null; else if (why) next(why); } });
+}
+
+/** A client whose server starts at once, before there is a window to draw. */
+export function prepareServer(options) {
+  const client = windowClient(options);
+  client.prepare();
+  return client;
 }
 
 /**
@@ -26,7 +32,7 @@ export function prepareServer({ version, environment, ...options }) {
  * and resolves with this side of it; it loads the page again for every server after the first, because the
  * page's state belongs to the room it was drawn from. client: from prepareServer, to use the server it started.
  */
-export function openServerCore({ version, environment, connectPage, createClient = createRuntimeClient, client = createClient({ environment, client: "desktop", version }) }) {
+export function openServerCore({ version, environment, connectPage, createClient, client = windowClient({ environment, version, createClient }) }) {
   const core = new EventEmitter();
   let room = null;
   let ended = false;
@@ -50,7 +56,7 @@ export function openServerCore({ version, environment, connectPage, createClient
       port.on("message", ({ data }) => { if (mine) mine.send({ port: data }); else early.push(data); });
       port.start();
       // The page is there already, and says why it stays empty.
-      client.whileWaiting?.((why) => port.postMessage({ type: "notice", code: `server_${why}` }));
+      client.whileWaiting((why) => port.postMessage({ type: "notice", code: `server_${why}` }));
       mine = await client.openRoom({ kind: "desktop", environment: clientEnvironment(environment), resume }, {
         startAfter,
         onLost: () => resolve({}),
@@ -61,7 +67,7 @@ export function openServerCore({ version, environment, connectPage, createClient
           else if (message.host) core.emit("message", message.host);
         },
       });
-      client.whileWaiting?.(null);
+      client.whileWaiting(null);
       for (const data of early.splice(0)) mine.send({ port: data });
       room = mine;
       for (const message of waiting.splice(0)) mine.send({ host: message });

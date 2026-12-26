@@ -60,6 +60,7 @@ const IMPORT_ERRORS = {
   history_import_zip_unreadable: "importZipUnreadable",
   history_import_zip_changed: "importZipChanged",
   history_import_json_unsupported: "importJsonUnsupported",
+  history_import_too_long: "importTooLong",
 };
 const LASTFM_ACCESS = new Set(["lastfm_key_missing", "lastfm_key_invalid"]);
 // Notices about a settings action, shown in the sheet when the renderer passes them on: where they

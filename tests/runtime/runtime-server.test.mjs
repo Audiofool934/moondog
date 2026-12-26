@@ -372,19 +372,27 @@ setTimeout(() => { for (const until = Date.now() + 7_000; Date.now() < until;); 
   assert.deepEqual([busy.exitCode, busy.signalCode], [null, null]);
 });
 
-test("the window says why it waits, also when the wait began before there was a page", posix, async (t) => {
+test("the window says why it waits, also when the wait began before there was a page, and on a first launch", posix, async (t) => {
   const { environment, paths, rooms, client } = await served(t);
   await client().openRoom({}, { onMessage() {} });
   await askServer(paths, "server.stop");
-  let pageThere = null;
-  const page = [];
-  const waiting = prepareServer({ version: "0.0.0-test", environment, start: async () => ({ exited: new Promise(() => {}) }) });
-  const core = openServerCore({ version: "0.0.0-test", environment, client: waiting,
-    connectPage: () => new Promise((resolve) => { pageThere = () => resolve(Object.assign(new EventEmitter(), { start() {}, postMessage: (message) => page.push(message), close() {} })); }) });
-  t.after(() => core.kill());
-  pageThere();
-  await until(() => page.length === 1);
-  assert.deepEqual(page, [{ type: "notice", code: "server_ending" }]);
+  const start = async () => ({ exited: new Promise(() => {}) });
+  const opened = (options) => {
+    const shown = { page: [], ready: null };
+    const core = openServerCore({ version: "0.0.0-test", environment, ...options, connectPage: () => new Promise((resolve) => {
+      shown.ready = () => resolve(Object.assign(new EventEmitter(), { start() {}, postMessage: (message) => shown.page.push(message), close() {} }));
+    }) });
+    t.after(() => core.kill());
+    return shown;
+  };
+  const early = opened({ client: prepareServer({ version: "0.0.0-test", environment, start }) });
+  // A first launch waits for the login shell, so nothing was prepared.
+  const first = opened({ createClient: (options) => createRuntimeClient({ ...options, start }) });
+  for (const shown of [early, first]) {
+    shown.ready();
+    await until(() => shown.page.length === 1);
+    assert.deepEqual(shown.page, [{ type: "notice", code: "server_ending" }]);
+  }
   rooms[0].end();
 });
 
