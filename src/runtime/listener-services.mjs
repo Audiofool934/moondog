@@ -230,11 +230,11 @@ function watchMusicAppForStream(stream, { musicApp, interval = STREAM_MUSIC_APP_
 /**
  * Builds everything one Moondog process shares between its conversations: the stores, the music services,
  * the players and the main application. A room also gets a player and reads the Music app; a one-shot
- * command does not. close() ends all of it, in the order the parts depend on each other.
+ * command does not. A memoryStore opened by the caller is used and closed with the rest. close() ends all of it, in the order the parts depend on each other.
  */
-export async function createListenerServices({ room = false, host = null, syncRecentPlays = async () => null } = {}) {
+export async function createListenerServices({ room = false, host = null, syncRecentPlays = async () => null, memoryStore: ownedStore = null } = {}) {
   const domainState = await loadDomainServices();
-  const memoryStore = await openLocalMemoryStore();
+  const memoryStore = ownedStore ?? await openLocalMemoryStore();
   // The listener's library: Saved, their playlists and folders, on one file the terminal and the window share.
   // A library that can't open leaves the rest of Moondog working, without it.
   const libraryStore = await openLibraryStore().catch(() => null);
@@ -345,7 +345,8 @@ export async function createListenerServices({ room = false, host = null, syncRe
   };
   // The command keeps a local trace of the agent's tool calls in the state directory.
   const toolTrace = createToolTrace(process.env);
-  const createAgent = (target = application, options = {}) => createConfiguredRuntime(target, process.env, { ...options, toolTrace });
+  const createAgent = (target = application, { environment = null, ...options } = {}) =>
+    createConfiguredRuntime(target, environment ? { ...process.env, ...environment } : process.env, { ...options, toolTrace });
 
   let lyrics = null;
   let listeningUpkeep = null;

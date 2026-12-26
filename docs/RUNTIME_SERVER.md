@@ -1,6 +1,6 @@
 # Moondog runtime and server: phases 1 to 3
 
-**Build spec** · Phase 1 is implemented · Phases 2 and 3 are not started, and starting them is not agreed
+**Build spec** · Phases 1 and 2 are implemented · Phase 3 is not started, and starting it is not agreed
 
 Links to line numbers point at [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839), the code this was written against.
 
@@ -142,28 +142,44 @@ Phase 1 stands on its own if phases 2 and 3 are never built.
 
 ## Phase 2: a server, on isolated state only
 
+**Implemented**, except for the Mac results listed [below](#mac-checks).
+The desktop and the terminal do not use it yet. That is phase 3.
+
+| File | What it does |
+| --- | --- |
+| [`protocol.mjs`](../src/runtime/server/protocol.mjs) | Where client and server meet, framing, and the variables a client may send |
+| [`runtime-server.mjs`](../src/runtime/server/runtime-server.mjs) | Carries requests and events between clients and one listener runtime |
+| [`runtime-client.mjs`](../src/runtime/server/runtime-client.mjs) | Connects, starts a server when there is none, and recovers from a lost connection |
+| [`start-server.mjs`](../src/runtime/server/start-server.mjs) | Starts the server as its own process, or through `launchd` with the Mac app |
+| [`serve-command.mjs`](../src/surfaces/cli/serve-command.mjs) | `moondog serve` |
+
 ### Process
 
 `scripts/moondog.mjs serve` starts the runtime and listens.
-Clients start it on demand, detached from themselves, with its output going to a log file in the state directory.
-Until phase 3 it refuses the default state directory, so it cannot touch a real profile.
+Clients start it on demand, detached from themselves, with its output going to `server.log` in the state directory.
+Until phase 3 it refuses the default state and config directories, so it cannot touch a real profile. Set both `MOONDOG_STATE_HOME` and `MOONDOG_CONFIG_HOME` to try it.
 
 One server serves one pair of state and config directories.
 It exits 60 seconds after the last client leaves, once no run is active and no approval is pending.
-`moondog serve --stop` drains it, and `--stop --now` interrupts it.
+`moondog serve --stop` drains it, `--stop --now` interrupts it, and `--status` describes it.
+A client that is still open starts a server again after a stop, so anything that must keep it stopped has to close the clients first.
+
+The server has no player and runs no background upkeep in this phase.
 
 ### Startup
 
 1. The client connects to the socket. If that works, it is done.
 2. Otherwise it starts a server and retries for up to 10 seconds. On a Mac, see [who starts it](#who-starts-the-server-on-a-mac).
-3. The server takes ownership of `memory.sqlite`. If it cannot, it exits, and the client keeps trying the socket.
+3. The server takes ownership of `memory.sqlite`. If it cannot, it exits with code 75, and the client keeps trying the socket.
 4. Only the owner removes a leftover socket file and listens.
 
 Two clients that launch together may start two servers. One wins step 3 and both clients reach it.
+If nobody can own the directory because an older Moondog is open, the client says so.
 
 The socket is `server.sock` in the state directory, which must be mode `0700`.
 Socket paths are limited to about [103 bytes on macOS and 107 on Linux](https://nodejs.org/api/net.html#identifying-paths-for-ipc-connections).
-A longer path uses a private per-user directory under the system's temporary directory, named by a hash of the two directories.
+A longer path uses `/tmp/moondog-<user ID>`, named by a hash of the two directories. It is not `TMPDIR`, which can differ between a terminal and an app.
+Both sides refuse a socket directory that belongs to someone else or is open to others.
 The file permissions are the access check: any process running as the same user can connect, and can already read the same files.
 
 ### Protocol
@@ -171,7 +187,7 @@ The file permissions are the access check: any process running as the same user 
 One JSON object per line, in both directions.
 
 ```json
-{ "id": 1, "method": "hello", "params": { "protocol": 1, "version": "0.4.0", "client": "terminal", "locale": "en" } }
+{ "id": 1, "method": "hello", "params": { "protocol": 1, "version": "0.4.0", "client": "terminal", "locale": "en", "state": "/…/state", "config": "/…/config" } }
 { "id": 2, "method": "session.submit", "params": { "commandId": "c7", "sessionId": "s2", "input": { "text": "Find an album for tonight." } } }
 { "id": 2, "result": { "runId": "r9", "state": "queued" } }
 { "event": "run.text", "sessionId": "s2", "seq": 41, "data": { "runId": "r9", "append": "Try " } }
@@ -179,18 +195,21 @@ One JSON object per line, in both directions.
 
 | Kind | Phase 2 surface |
 | --- | --- |
-| Requests | `hello`, `session.open`, `session.submit`, `session.resume`, `run.cancel`, `run.withdraw`, `session.close` |
-| Events | `run.queued`, `run.started`, `run.text`, `run.activity`, `run.ended`, `inputs.changed`, `approval.changed`, `approval.expired`, `session.resync` |
+| Requests | `hello`, `session.open`, `session.submit`, `session.resume`, `session.close`, `run.cancel`, `run.withdraw`, `server.status`, `server.stop` |
+| Events | `run.started`, `run.text`, `run.activity`, `run.retry`, `run.ended`, `inputs.changed`, `input.returned`, `session.named`, `approval.changed`, `approval.expired`, `session.resync` |
 
-- `session.open` answers with the snapshot and subscribes in one step, so no event falls between them.
+- `session.open` answers with the snapshot and subscribes in one step, so no event falls between them. Without an ID it opens the conversation last open, and with `fresh` a new one.
+- A conversation does not keep its place in the server. Each request opens it again if another took the place, so a client never has to know.
+- `submit` answers `running`, `queued`, `held`, or `ended`. The last two are for a command sent again.
 - Text events carry either `append` or `replace`, as the window's do now.
-- A client more than 1 MB behind loses its backlog and gets `session.resync`, and opens the session again. A slow client never slows a run.
+- A client more than 1 MB behind hears nothing more until it catches up. It then gets `session.resync`, and opens the session again. A slow client never slows a run.
 - Requests are limited to 64 MB, which leaves room for images.
-- After a lost connection the client reconnects, opens its session, and sends any unanswered `submit` again with the same `commandId`.
+- After a lost connection the client reconnects, opens its sessions, and sends any unanswered `submit` again with the same `commandId`. It does not repeat `run.withdraw`, whose answer carries the message.
 
 ### Versions
 
 `hello` with a different protocol number is refused, with both versions in the answer.
+The framing, `hello`, `server.status`, and `server.stop` stay the same in every protocol, so any client can replace any server.
 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
@@ -204,10 +223,16 @@ With a shared server, the first client to start would decide for the other. So:
 | --- | --- |
 | State and config directories | Part of the server's identity. A different pair is a different server. |
 | `PATH` | Read from the login shell by the server, as the desktop does now. |
-| Language, region, terminal features | Sent by each client in `hello`, never taken from the server's own environment. |
+| Reply language | Sent by each client in `hello` and used for the messages it sends, unless the listener asked for a language in words. |
+| Region, terminal features | Not sent yet. Phase 3 needs them. |
 | `MOONDOG_PROVIDER`, `MOONDOG_MODEL`, `MOONDOG_EFFORT` | Sent with each `submit` and used for that run only. |
 | Provider keys set as environment variables | Sent with each `submit`, held in memory for that run, and never saved or logged. |
-| Other `MOONDOG_*` settings | Read once at server start. `moondog doctor` shows the server's values. |
+| Other `MOONDOG_*` settings | Read once at server start. `serve --status` lists their names, without values. |
+
+The server deletes the model and key variables from its own environment before it builds anything.
+A message with its own model or keys gets an agent built with them, and that agent goes when no reply needs it.
+After a crash a held message no longer has them, and uses the saved model.
+Web research is shared by every conversation, so in a server it uses saved sign-ins and not a key from a terminal's environment. Phase 3 has to change that or say so.
 
 ### Mac checks
 
@@ -224,11 +249,11 @@ The check used a stand-in script, not a server, with the installed and signed 0.
 A permission given to Terminal would probably not carry over once Terminal quits. That is inferred, not tested.
 
 Not tested: the real server, Music while it is playing, a Mac that never gave permission, files replaced during an app update, and logging out.
-The first real server build has to cover these.
+The first real server build has to cover these. They still need results, and macOS has been updated since the checks above.
 
 ### Who starts the server on a Mac
 
-Decided on 2026-12-26, before any of it was built.
+Decided on 2026-12-26. Starting through `launchd` is built and tested with a stand-in for `launchctl`, not yet on a Mac. Passing Music app reads from a client is not built, because no client uses the server yet.
 
 | Installed | What starts the server | Who reads the Music app |
 | --- | --- | --- |
@@ -244,13 +269,14 @@ It fits the rest of this spec with these rules:
 - **Music without a reader.** In the npm row, Music app plays are not recorded once the terminal client has left. If the desktop joins a server that npm started, the desktop reads Music while it is open.
 - **Updating.** A server from the app does not block `moondog update`, which looks only at its own install. The desktop update has to stop it, including when the terminal started it.
 
-**Done when**, against a temporary state directory:
+[Tests](../tests/runtime/runtime-server.test.mjs) with real server processes, temporary state, and a made-up model cover:
 
 - Twenty simultaneous client starts give one server, and every client connects.
 - Killing the server mid-reply and reconnecting shows the saved text once, marked interrupted, with waiting inputs held.
 - Dropping the connection after `submit` and before its answer makes one run.
 - A client that stops reading does not delay another client's text.
-- The untested Mac cases above have a written result.
+
+Still to do: a written result for the untested Mac cases above.
 
 ## Phase 3: the real profile
 
@@ -337,7 +363,7 @@ The server reaches them over the client's connection, with the same calls as the
 ## Owner decisions
 
 The project owner decided these on 2026-12-26.
-They settle how phases 2 and 3 work, not whether to start them.
+They settle how phases 2 and 3 work, not whether to start them. Starting phase 2 was agreed later that day.
 
 1. **Quitting lets a running reply finish in the background.** Moondog stays alive for a short time after Quit and keeps using the model. Stop still stops the reply.
 2. **Provider keys from a terminal's environment go to the server with each message.** They are held in memory for that run, and never saved or logged.
