@@ -32,7 +32,7 @@ export function createProblemReport({ server = false, environment = process.env,
     const custom = runtime?.provider ? isEndpointProvider(runtime.provider) : false;
     // A command run by itself, such as moondog doctor with nothing open, looks at what the last Moondog left.
     const open = keepsProblems();
-    const problems = open ? recentProblems() : [...recentProblems(), ...readProblems(problemsFile(environment))].sort((a, b) => b.at - a.at).slice(0, 20);
+    const problems = open ? recentProblems() : [...recentProblems(), ...readProblems(problemsFile(environment)).reverse()].sort((a, b) => b.at - a.at).slice(0, 20);
     return {
       version,
       system: `${process.platform} ${os.release()} ${process.arch}`,

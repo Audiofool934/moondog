@@ -99,6 +99,10 @@ test("the last errors are there after Moondog has closed", async (t) => {
     assert.match(problemReportText(report(Date.now() + 5 * 3_600_000)), /Server: not running, and the last one ended without closing\n[\s\S]* {2}5 hours ago, model: ECONNRESET\n {2}5 hours ago, tool: before_opening\n/u);
   }
   assert.deepEqual(report().problems.slice(0, 2).map(({ code }) => code), ["ECONNRESET", "before_opening"]);
+  // Two in one millisecond keep their order, the later one first.
+  const at = Date.now() + 1000;
+  await writeFile(file, JSON.stringify([{ at, area: "tool", code: "earlier", count: 1 }, { at, area: "tool", code: "later", count: 1 }]));
+  assert.deepEqual(report().problems.slice(0, 2).map(({ code }) => code), ["later", "earlier"]);
   // The next one goes on from there, and a file that makes no sense counts as empty.
   keepProblems(file);
   noteProblem("tool", "after_opening");
