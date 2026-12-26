@@ -184,6 +184,7 @@ const localMusicFiles = [
   "src/core/song-relay.mjs",
   "app/renderer/drops.mjs",
   "src/integrations/local-music/cue-sheet.mjs",
+  "src/integrations/local-music/drives.mjs",
   "src/integrations/local-music/index-store.mjs",
   "src/integrations/local-music/local-listening.mjs",
   "src/integrations/local-music/local-music.mjs",

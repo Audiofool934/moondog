@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { connectedDrives, mountOf, volumeOf } from "../../src/integrations/local-music/drives.mjs";
 import { createLocalMusic, LOCAL_LIBRARY_ID } from "../../src/integrations/local-music/local-music.mjs";
 import { createLocalMedia } from "../../src/integrations/local-music/media-request.mjs";
 import { filesInSheet, parseCueSheet } from "../../src/integrations/local-music/cue-sheet.mjs";
@@ -257,12 +258,16 @@ test("a folder that is not connected keeps its songs in the library but not as p
   assert.equal(local.has(id), true);
 });
 
+const soon = (milliseconds) => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
+
 test("a drive that goes or comes back is noticed within moments, and a song on it plays at once", { timeout: 10_000 }, async (context) => {
-  const { music, album, local, idOf, add } = await room(context, { drivesMs: 30 });
+  let connected = true;
+  const looks = [];
+  const { music, album, local, idOf, add } = await room(context, { drivesMs: 20, drives: async () => (folder) => { looks.push(folder); return connected ? "1" : "2"; } });
   await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
   await add();
   const id = idOf("Midnight Lines");
-  const until = async (here) => { while (local.has(id) !== here) await new Promise((resolve) => { setTimeout(resolve, 10); }); };
+  const until = async (here) => { while (local.has(id) !== here) await soon(10); };
   // Playing looks at the file itself, whatever the last reading said.
   await rename(music, `${music}-ejected`);
   assert.equal(await local.track(id), null);
@@ -272,14 +277,48 @@ test("a drive that goes or comes back is noticed within moments, and a song on i
   await until(true);
   local.watch();
   await local.scan();
-  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  while (looks.length < 2) await soon(10);
+  assert.equal(looks[0], music);
   // The place a drive is connected to can stay behind, empty.
   await rename(music, `${music}-ejected`);
   await mkdir(music);
+  connected = false;
   await until(false);
   await rm(music, { recursive: true });
   await rename(`${music}-ejected`, music);
+  connected = true;
   await until(true);
+});
+
+test("a network drive that stops answering holds up one look at a file, however many songs on it are played", { timeout: 10_000 }, async (context) => {
+  let answer = null;
+  let open = 0;
+  const { album, local, idOf, add } = await room(context, { answersMs: 30, lookAt: (file) => {
+    if (!answer) return stat(file);
+    open += 1;
+    return answer.promise.then(() => stat(file));
+  } });
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  await add();
+  const id = idOf("Midnight Lines");
+  answer = Promise.withResolvers();
+  assert.deepEqual(await Promise.all([local.track(id), local.track(id), local.track(id)]), [null, null, null]);
+  assert.equal(await local.track(id), null);
+  assert.equal(open, 1);
+  assert.equal(local.has(id), true, "no answer is not a missing file, and nothing is read again for it");
+  answer.resolve();
+  assert.ok(await local.track(id), "it plays once the drive answers");
+});
+
+test("a folder's drive is found in the system's own list, without a look at the drive", async () => {
+  assert.equal(volumeOf("/Volumes/Night Drive/Music"), "Night Drive");
+  assert.equal(volumeOf("/Music"), null);
+  const mounts = ["22 1 8:1 / / rw - ext4 /dev/a rw", "31 22 8:17 / /media/mara/Night\\040Drive rw - ext4 /dev/b rw", "35 22 8:33 / /media/mara/Night rw - ext4 /dev/c rw"];
+  assert.equal(mountOf("/media/mara/Night Drive/Music", mounts.join("\n")), "31 /media/mara/Night Drive");
+  assert.equal(mountOf("/media/mara/Night Drive/Music", `${mounts[0]}\n`), "22 /");
+  assert.equal(mountOf("/media/mara/Nightfall", mounts.join("\n")), "22 /");
+  if (process.platform === "linux") assert.match((await connectedDrives())(tmpdir()), /^\d+ \//u);
+  assert.equal(await connectedDrives("win32"), null);
 });
 
 test("taking a folder out removes its songs from the collection and touches no file; adding it back restores their ids", async (context) => {
