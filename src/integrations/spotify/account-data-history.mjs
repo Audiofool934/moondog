@@ -174,7 +174,7 @@ function normalizedMusicRows(records, capturedAt) {
     fail("Spotify music history records are invalid.");
   }
   if (records.length > SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS.maximumRecords) {
-    fail("Spotify music history contains too many records.");
+    fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
   }
   const capturedMilliseconds = Date.parse(capturedAt);
   const rows = [];
@@ -499,7 +499,7 @@ export async function readSpotifyAccountDataHistoryArchive({
         fail(`Spotify music history segment ${member.index} is not an array.`);
       }
       if (records.length + parsed.length > SPOTIFY_ACCOUNT_DATA_HISTORY_LIMITS.maximumRecords) {
-        fail("Spotify music history contains too many records.");
+        fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
       }
       for (const record of parsed) records.push(record);
       onProgress?.({ stage: "files", count: ++count, total });

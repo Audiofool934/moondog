@@ -161,7 +161,7 @@ function extractedListens(document) {
 function normalizedRows(records, capturedAt, { allowServerMappings }) {
   if (!Array.isArray(records)) fail("ListenBrainz listen records are invalid.");
   if (records.length > LISTENBRAINZ_HISTORY_LIMITS.maximumRecords) {
-    fail("ListenBrainz JSON contains too many records.");
+    fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
   }
   const capturedMilliseconds = Date.parse(capturedAt);
   const readRow = (record, index) => {

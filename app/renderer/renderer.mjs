@@ -525,14 +525,15 @@ function openSession(id) {
 
 // Notices are short and go away on their own.
 let noticeTimer = 0;
-function notice(text) {
+// lasts: until the next one, or until something takes it away.
+function notice(text, { lasts = false } = {}) {
   const node = $("notice");
   node.textContent = text;
   node.hidden = !text;
   clearTimeout(noticeTimer);
-  if (text) noticeTimer = setTimeout(() => { node.hidden = true; }, 5000);
+  if (text && !lasts) noticeTimer = setTimeout(() => { node.hidden = true; }, 5000);
 }
-const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModelUnknown", waiting_for_import: "noticeWaitingForImport", message_busy: "noticeMessageBusy",
+const NOTICES = { server_ending: "noticeServerEnding", server_silent: "noticeServerSilent", too_many_running: "noticeTooMany", model_unknown: "noticeModelUnknown", waiting_for_import: "noticeWaitingForImport", message_busy: "noticeMessageBusy",
   message_session_changed: "noticeSendRoomChanged",
   delete_running: "noticeDeleteRunning", delete_open_elsewhere: "noticeDeleteElsewhere", delete_failed: "noticeDeleteFailed", transfer_failed: "noticeTransferFailed",
   rewind_busy: "waitForReply", rewind_failed: "noticeFailed",
@@ -3034,7 +3035,7 @@ function receive({ data }) {
     if (data.message) console.warn(`[moondog] ${data.code}: ${data.message}`);
     // A refused switch leaves the open conversation marked as open.
     if (data.code === "too_many_running") renderSessions();
-    notice(t(NOTICES[data.code] ?? "noticeFailed"));
+    notice(t(NOTICES[data.code] ?? "noticeFailed"), { lasts: !state.ready && /^server_/u.test(data.code) });
   }
   if (data.type === "ready" || data.type === "status") {
     if (data.locale && data.locale !== locale) applyLanguage(data.locale);
@@ -3102,6 +3103,7 @@ function receive({ data }) {
   }
   if (data.type === "ready") {
     state.ready = true;
+    notice("");
     saveDraft();
     takeKeptPhotos(data);
     noticeLostPhotos();

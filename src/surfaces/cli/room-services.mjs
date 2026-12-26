@@ -89,6 +89,11 @@ async function openImportHelp(destination) {
  */
 export function createRoomServices({ services, runtime, host = null, updater, lyrics }) {
   const { application, webResearch, previewPlayer, localGenerator, generationSetup, modelSettings, toolTrace, environment, openConversation, replaceDomainServices } = services;
+  // The history is read in pages here, so that showing the profile next does not hold up every other client.
+  const openImported = async () => {
+    replaceDomainServices(await loadDomainServices());
+    await application.readListeningAhead({ checkReading: false }).catch(() => null);
+  };
   return {
     application,
     runtime,
@@ -143,7 +148,7 @@ export function createRoomServices({ services, runtime, host = null, updater, ly
     },
     refreshImportedData: async (receipt) => {
       if (receipt?.provider === "apple-music-library") await refreshAppleLibraryImport();
-      replaceDomainServices(await loadDomainServices());
+      await openImported();
     },
     // The window also rebuilds the agent of each conversation it opened. Only a new default is saved;
     // a model chosen for one conversation is built without touching settings.json.
@@ -230,7 +235,7 @@ export function createRoomServices({ services, runtime, host = null, updater, ly
         resolutionCache: await spotifyResolutionCacheIfConfigured(),
       });
       if (["import-history", "sync-recent"].includes(args[0])) {
-        replaceDomainServices(await loadDomainServices());
+        await openImported();
       }
       const connection = await loadSpotifyConnection();
       const sameAuthorization = !["login", "logout", "configure"].includes(args[0]);

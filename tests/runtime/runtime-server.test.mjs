@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { openServerCore } from "../../app/server-core.mjs";
+import { openServerCore, prepareServer } from "../../app/server-core.mjs";
 import { runTerminalClient } from "../../src/surfaces/cli/terminal-client.mjs";
 import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { supportedPiProviderIds } from "../../src/runtime/pi/provider-registry.mjs";
@@ -349,6 +349,51 @@ test("a client waits for a server that is finishing its replies, says so, and do
   assert.equal(rooms[0].interrupted, 1, "a reply whose model never answers is stopped in the end");
   (await opened).close();
   await next.stop();
+});
+
+test("a server in the middle of one long step, such as saving a large import, is waited for", posix, async (t) => {
+  const { root, environment, paths } = await directories(t);
+  const file = path.join(root, "moondog.mjs");
+  await writeFile(file, `import { writeFileSync } from "node:fs";
+import { createRuntimeServer } from ${JSON.stringify(new URL("../../src/runtime/server/runtime-server.mjs", import.meta.url).href)};
+const paths = ${JSON.stringify(paths)};
+await createRuntimeServer({ paths, version: "0.0.0-test", runCommand: async () => ({}), openRoom: async () => ({ ended: Promise.resolve(), receive() {}, leave() {}, interrupt() {} }) }).listen();
+writeFileSync(paths.owner, String(process.pid));
+console.log("ready");
+setTimeout(() => { for (const until = Date.now() + 7_000; Date.now() < until;); }, 50);
+`);
+  const busy = spawn(process.execPath, [file, "serve"], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => busy.kill("SIGKILL"));
+  await once(busy.stdout, "data");
+  await pause(100);
+  const client = createRuntimeClient({ environment, version: "0.0.0-test", silentMs: 3_600, start: async () => assert.fail("the busy one is kept") });
+  t.after(() => client.close());
+  await client.openRoom({}, { onMessage() {} });
+  assert.deepEqual([busy.exitCode, busy.signalCode], [null, null]);
+});
+
+test("the window says why it waits, also when the wait began before there was a page, and on a first launch", posix, async (t) => {
+  const { environment, paths, rooms, client } = await served(t);
+  await client().openRoom({}, { onMessage() {} });
+  await askServer(paths, "server.stop");
+  const start = async () => ({ exited: new Promise(() => {}) });
+  const opened = (options) => {
+    const shown = { page: [], ready: null };
+    const core = openServerCore({ version: "0.0.0-test", environment, ...options, connectPage: () => new Promise((resolve) => {
+      shown.ready = () => resolve(Object.assign(new EventEmitter(), { start() {}, postMessage: (message) => shown.page.push(message), close() {} }));
+    }) });
+    t.after(() => core.kill());
+    return shown;
+  };
+  const early = opened({ client: prepareServer({ version: "0.0.0-test", environment, start }) });
+  // A first launch waits for the login shell, so nothing was prepared.
+  const first = opened({ createClient: (options) => createRuntimeClient({ ...options, start }) });
+  for (const shown of [early, first]) {
+    shown.ready();
+    await until(() => shown.page.length === 1);
+    assert.deepEqual(shown.page, [{ type: "notice", code: "server_ending" }]);
+  }
+  rooms[0].end();
 });
 
 test("a server that stopped answering is ended and replaced, and another program is left alone", posix, async (t) => {
