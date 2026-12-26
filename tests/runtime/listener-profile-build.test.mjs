@@ -264,6 +264,18 @@ test("a build writes, checks and saves a reading with a smaller interest, surviv
   assert.equal(said.listener_assertions, undefined);
   assert.deepEqual(said.listener_choices.items.map(({ stance, name }) => [stance, name]), [["avoid", "Smaller artist"]]);
 
+  // The terminal asks for lyric seeds as it opens, and draws while a long history is read in steps.
+  const steps = [];
+  const { domainServices } = state.application;
+  const { getLyricSeeds } = domainServices;
+  state.application.readListeningAhead = async (options) => { await new Promise(setImmediate); steps.push(["read", options]); return true; };
+  domainServices.getLyricSeeds = function () { steps.push(["seeds"]); return getLyricSeeds.call(this); };
+  const seeds = await state.application.getLyricSeeds();
+  state.application.readListeningAhead = readListeningAhead;
+  domainServices.getLyricSeeds = getLyricSeeds;
+  assert.deepEqual(steps, [["read", { checkReading: false }], ["seeds"]]);
+  assert.equal(seeds.subjectId, subjectId);
+
   let output = "";
   await runListenerProfileCommand({ application: state.application, args: ["saved"], output: { write: text => { output += text; } } });
   assert.match(output, /saved listening profile · v2/u);
