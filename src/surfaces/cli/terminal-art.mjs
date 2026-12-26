@@ -134,7 +134,7 @@ function drawing(columns, rows, cellAspect) {
     }
   }
 
-  function polygon(points, ink, hatch = false) {
+  function polygon(points, ink, mosaic = false) {
     const xs = points.map(([x]) => x);
     const ys = points.map(([, y]) => y);
     // The scan goes row by row, so the outline is walked once a row and not once a dot.
@@ -148,8 +148,8 @@ function drawing(columns, rows, cellAspect) {
     };
     scan(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys),
       (x, y, dx, dy) => inside(x, y, dy)
-        // The hatch runs diagonally, two dots on and two off, like an engraving's.
-        && (!hatch || (dx + dy) % 4 < 2), ink);
+        // The dog is the key visual's mosaic: bars three dots high and five wide, a dot apart.
+        && (!mosaic || (dy % 4 < 3 && dx % 6 < 5)), ink);
   }
 
   const paintLayer = (value) => { layer = value; };
