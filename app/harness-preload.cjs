@@ -673,6 +673,10 @@ const TASTE_HISTORY = (() => {
 })();
 function tastePage() {
   if (taste.empty) return { type: "taste", state: "empty", lines: ["Nothing to look at yet.", "Import your history or library and it will show up here."] };
+  const page = readTaste();
+  return taste.waiting ? { type: "taste", state: "reading", lines: [], reading: page.reading } : page;
+}
+function readTaste() {
   const subjects = TASTE_SUBJECTS.map((subject) => {
     const stance = taste.choices.get(subject.key) ?? null;
     const said = stance === "like" ? "You said: I like this · 2026-10-12" : stance === "avoid" ? "You said: keep this out · 2026-10-20" : null;
@@ -1149,6 +1153,8 @@ const STATES = {
     setTimeout(() => document.querySelector('[data-key="subject:track:lanterns on the water|juniper & vale"]')?.click(), 250);
     setTimeout(() => document.querySelector('[data-key="why:track:lanterns on the water|juniper & vale"]')?.click(), 450);
   },
+  // A long history still being read: the saved reading stands, the record is being cut.
+  "taste-reading"() { taste.waiting = true; STATES.taste(); },
   "taste-no-reading"() { taste.reading = false; STATES.taste(); },
   "taste-empty"() { taste.empty = true; STATES.taste(); },
   "taste-short"() { taste.from = "2026-04-06"; STATES.taste(); },

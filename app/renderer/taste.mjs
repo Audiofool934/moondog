@@ -76,6 +76,7 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
   // The record of the listener's history, built once so its needle and range stay while the page redraws.
   const pressing = createPressing({ t, locale: () => state.locale });
   const imports = importHistory({ state, send });
+  const waiting = make("div", "taste-empty taste-waiting");
   const readingHeading = make("h2", "taste-heading");
   readingHeading.tabIndex = -1;
   const controls = make("div");
@@ -210,7 +211,12 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     const reportFocused = active?.dataset.key === "taste:report";
     const nodes = [head(data)];
     if (data?.importSourceHistory) { imports.update(data.importSourceHistory); nodes.push(imports.node); }
-    if (!data || data.state === "reading") nodes.push(make("p", "taste-note", say("loading")));
+    if (!data || data.state === "reading") {
+      // A long history takes a few seconds to read. A record being cut stands where theirs will.
+      if (!waiting.firstChild) waiting.append(blankRecord({ cutting: true }), make("p", ""));
+      waiting.lastChild.textContent = say("loading");
+      nodes.push(waiting);
+    }
     else if (data.state !== "ready") {
       if ((!data.importSourceHistory?.total && !data.importSourceHistory?.collectionState) || state.tasteBuild?.reason === "no_evidence") {
         const empty = make("div", "taste-empty");
