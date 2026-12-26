@@ -1510,6 +1510,14 @@ test("a history read ahead in steps gives the answers a direct read gives, and a
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
   assert.equal(await shared.readAhead({ subjectId, signal: AbortSignal.abort() }), true, "a history already read needs no other read");
   assert.deepEqual(answers(shared), latest);
+  // Counts leave out checking the saved reading, unless someone who wants it joins.
+  const counting = await open();
+  assert.equal(await counting.readAhead({ subjectId, checkReading: false }), true);
+  assert.equal(await counting.readAhead({ subjectId, signal: AbortSignal.abort() }), false, "the saved reading is still to check");
+  assert.deepEqual(answers(counting), latest);
+  const joined = await open();
+  assert.deepEqual(await Promise.all([joined.readAhead({ subjectId, checkReading: false }), joined.readAhead({ subjectId })]), [true, true]);
+  assert.equal(await joined.readAhead({ subjectId, signal: AbortSignal.abort() }), true, "the shared read checked the saved reading");
   const closing = await open();
   const last = closing.readAhead({ subjectId });
   closing.close();
