@@ -331,6 +331,8 @@ When an older Moondog is open, a new client runs without the server beside it, a
 A client also runs that way when no server starts, so a fault in the server never leaves the listener without Moondog.
 This cannot open the memory twice, because the lock still refuses whichever comes second.
 Under `launchd`, the client reads from `launchctl print` whether the server found the memory in use.
+A server writes its process ID to `server.pid` as soon as it has the memory.
+One that is refused looks there, so its exit code says whether to wait for another server (76) or to open beside an older Moondog (75).
 When the server is running, an older client is refused. Its message cannot be improved, so the release notes have to explain it.
 
 A beta.12 profile was moved to the server and back: every row was unchanged, new ones were added, and beta.12 opened it afterwards.
