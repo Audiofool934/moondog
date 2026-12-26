@@ -364,6 +364,8 @@ export function albumBrowser({ state, t, store, open, actions, onNew, onSearch, 
 
   function update(albums) {
     const incoming = state.pointed?.records;
+    // The scroll event that records the place comes a frame late, so a change while the wall scrolls would take it back.
+    if (!stage.hidden && pane.clientWidth) position = pane.scrollTop / pitch * columns;
     stage.hidden = false;
     if (source === albums && incoming === picks && locale === state.locale) {
       tray.hidden = !chosen.length;

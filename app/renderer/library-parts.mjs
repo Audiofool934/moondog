@@ -18,6 +18,22 @@ export function reconcile(parent, wanted) {
   while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
 }
 
+/** Draws a long run of tiles a part at a time: `step` at first, and as many again whenever the last one comes near the view. */
+export function inParts({ scroller, step, draw }) {
+  let shown = step;
+  const end = new IntersectionObserver((seen) => {
+    if (!seen.some((each) => each.isIntersecting)) return;
+    shown += step;
+    draw();
+  }, { root: scroller, rootMargin: "0px 0px 800px" });
+  return {
+    reset() { shown = step; },
+    part: (all) => all.slice(0, shown),
+    /** Waits for `last`, the last tile drawn, unless the whole of `all` is; with no tile it waits for nothing. */
+    watch(last, all) { end.disconnect(); if (last && all.length > shown) end.observe(last); },
+  };
+}
+
 // ── Covers ─────────────────────────────────────────────────────────────────────────────────
 const madeCover = (id) => `moondog-media://generated/${id}/cover.svg`;
 // A playlist's cover: its own or the first song's artwork, or the first made track's drawn cover.

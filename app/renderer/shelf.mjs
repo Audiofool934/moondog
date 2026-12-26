@@ -6,6 +6,7 @@
 import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
 import { albumTitle, coverUrl, drawCover, entryCover, libraryActions, playingFinder, reconcile, songRow } from "./library-parts.mjs";
+import { createArtistAlbums } from "./artist-albums.mjs";
 import { discButton } from "./disc.mjs";
 import { createLongList } from "./long-list.mjs";
 import { primaryModifier } from "./platform.mjs";
@@ -18,7 +19,9 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const back = make("button", "tool shelf-back");
   back.type = "button";
   back.append(icon("chevron", "icon chevron back"));
-  back.addEventListener("click", () => onClose());
+  // An album opened from its artist's page goes back there; every other page goes back to the library.
+  const leave = () => { const from = state.shelf?.from; if (from) open(from.id); else onClose(); };
+  back.addEventListener("click", leave);
   const head = make("header", "shelf-head");
   const art = make("div", "shelf-art");
   const meta = make("div", "shelf-meta");
@@ -65,7 +68,13 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   head.append(art, meta);
   const list = make("ol", "shelf-tracks");
   const empty = make("p", "shelf-empty");
-  scroller.append(back, head, list, empty);
+  const records = createArtistAlbums({ scroller, state, t, actions, below: () => firstRow()?.focus(), open: (id) => {
+    const { id: artist, name: called } = playlist();
+    open(id);
+    if (state.shelf?.id === id) state.shelf.from = { id: artist, name: called };
+  } });
+  const songsHead = make("h2", "face-head shelf-songs");
+  scroller.append(back, head, records.section, songsHead, list, empty);
   root.append(scroller);
 
   const rows = new Map();
@@ -88,7 +97,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   more.addEventListener("click", (event) => void playlistMenu(event));
   title.addEventListener("dblclick", () => { if (playlist() && !playlist().saved && !gathered()) rename(); });
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !renaming && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    if (event.key === "Escape" && !renaming && !event.defaultPrevented) { event.preventDefault(); leave(); }
   });
 
   // Play and shuffle stand beside the menu, so it holds only the rest; a gathered playlist has no rest.
@@ -252,12 +261,16 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     for (const [id, row] of rows) row.item.classList.toggle("selected", selected.has(id));
   }
 
+  const firstRow = () => list.querySelector(".shelf-open");
+
   function render() {
     const current = playlist();
     root.hidden = !state.shelf?.id || state.face !== "library" || Boolean(state.taste);
     // Until the playlist arrives, the page doesn't show the one it held before.
     root.classList.toggle("opening", !current);
-    name(back, t()("backToLibrary"));
+    name(back, state.shelf?.from?.name ?? t()("backToLibrary"));
+    songsHead.hidden = !records.render(root.hidden ? null : current);
+    songsHead.textContent = t()("faceSongs");
     if (!current) {
       rows.clear();
       list.replaceChildren();
