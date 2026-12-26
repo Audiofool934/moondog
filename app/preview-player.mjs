@@ -41,6 +41,12 @@ export function createWindowPreviewPlayer(port) {
   };
   // The same recordings can start a Library playlist or be appended to an existing queue.
   const playable = (track) => {
+    const song = playableSong(track);
+    // Its row in the playlist it plays from.
+    if (song && typeof track.entry_id === "string") song.entry_id = track.entry_id;
+    return song;
+  };
+  const playableSong = (track) => {
     const title = String(track?.title ?? "").trim();
     if (!title) return null;
     if (track.generated === true) {

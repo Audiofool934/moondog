@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.mjs";
 import { albumSleeves } from "../../src/core/library-names.mjs";
-import { isAway } from "../../app/renderer/library-parts.mjs";
+import { isAway, playingFinder } from "../../app/renderer/library-parts.mjs";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createPlayerNow, readListeningNow } from "../../src/core/listening-now.mjs";
@@ -156,6 +156,7 @@ test("with Spotify on this computer, files and Spotify songs play in one order, 
   const receipt = await app.playLibrary({ playlistId: id });
   assert.deepEqual([receipt.state, receipt.player, receipt.playing, receipt.own_files, receipt.from_service, receipt.not_found], ["playing", "moondog", 4, 2, 2, 0]);
   assert.deepEqual(player.played.map((tracks) => tracks.map((track) => track.file)), [["/fictional/1.flac"]]);
+  assert.equal(player.played[0][0].entry_id, libraryStore.playlist(id).entries[0].id);
   assert.deepEqual(app.songsAfter().songs.map((song) => song.title), ["Two", "Three", "Four"]);
   end("ended");
   await wait();
@@ -1221,4 +1222,28 @@ test("a song kept from a service plays from the listener's own file when the ser
   const saved = await apart.app.saveToLibrary({ songs: [{ title: "Two", artist: "Group" }, { title: "One", artist: "Group" }], playlistName: "Named" });
   const named = await apart.app.libraryPlaylist(saved.playlist.id);
   assert.deepEqual(named.entries.map((entry) => entry.on_device === true), [true, false], "a song named for a playlist is the listener's file of it");
+});
+
+test("a list marks the row that plays: the recording first, then the album, and the name only as a last resort", () => {
+  const one = "12345678-1234-4234-8234-123456789abc", other = "87654321-1234-4234-8234-123456789abc";
+  const song = (id, refs, album = "Tidewater", title = "Beach Scene") => ({ id, kind: "song", title, artist_credit: "Mara Vale", album, refs });
+  const marked = (entries, now) => [...playingFinder()(entries, { title: "Beach Scene", artists: ["Mara Vale"], ...now })];
+  const files = [song("a", { local_id: one }), song("b", { local_id: other }), song("c", { local_id: one })];
+  assert.deepEqual(marked(files, { keepRef: `local_id:${other}` }), ["b"], "two files with one name are two songs");
+  assert.deepEqual(marked(files, { keepRef: `local_id:${one}` }), ["a", "c"], "a song listed twice, when nothing says which row");
+  assert.deepEqual(marked(files, { keepRef: `local_id:${one}`, entryId: "c" }), ["c"]);
+  assert.deepEqual(marked(files.slice(1, 2), { keepRef: `local_id:${one}` }), []);
+
+  const service = [song("a", { spotify_uri: "spotify:track:one" }), song("b", { spotify_uri: "spotify:track:two" }, "Live")];
+  assert.deepEqual(marked(service, { keepRef: "spotify_uri:spotify:track:two", album: "Live" }), ["b"]);
+  assert.deepEqual(marked(service, { keepRef: "spotify_uri:spotify:track:copy", album: "Tidewater" }), ["a"], "Spotify plays its own copy under another id");
+  assert.deepEqual(marked(service, { keepRef: "spotify_uri:spotify:track:three", album: "Elsewhere" }), []);
+  assert.deepEqual(marked([...service, files[0]], { keepRef: `local_id:${one}`, album: "Tidewater" }), [files[0].id]);
+  const named = [song("a", {}), song("b", {}, "Live"), song("c", {}, null)];
+  assert.deepEqual(marked(named, { album: "live" }), ["b"]);
+  assert.deepEqual(marked(named.slice(2), { album: "Live" }), ["c"]);
+  assert.deepEqual(marked(named, { title: "Another" }), []);
+  assert.deepEqual([...playingFinder()(named, null)], []);
+  const made = [{ id: "m", kind: "made", made_id: one, title: "Beach Scene" }, { id: "n", kind: "made", made_id: other, title: "Beach Scene" }];
+  assert.deepEqual(marked([...made, named[0]], { artists: [], generated: true, keepRef: `made:${other}` }), ["n"]);
 });
