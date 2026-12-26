@@ -1307,8 +1307,14 @@ export async function runMoondogTui({
     const music = application.localMusic;
     if (!music) throw new Error(tr("Your own music files can't be read here."));
     const songs = (count) => tr.n(count, "{count} song", "{count} songs");
-    const list = () => music.folders().map((folder, index) => `${index + 1}. ${safeInlineText(folder.path)} · ${folder.available ? songs(folder.songs) : tr("not connected")}${
+    const list = () => music.folders().map((folder, index) => `${index + 1}. ${safeInlineText(folder.path)} · ${folder.refused ? tr("Moondog may not read it") : folder.available ? songs(folder.songs) : tr("not connected")}${
       folder.unreadable ? ` · ${tr.n(folder.unreadable, "{count} file couldn't be read", "{count} files couldn't be read")}` : ""}`);
+    const allowAccess = () => tr("Allow Moondog, or the terminal it runs in, under System Settings › Privacy & Security › Files & Folders, then try again.");
+    const sayWaiting = ({ waiting }) => {
+      if (waiting && !cleanedUp) setFooter(process.platform === "darwin"
+        ? tr("Waiting to open {folder}. macOS may be asking you to let Moondog read it.", { folder: safeInlineText(path.basename(waiting)) })
+        : tr("Waiting to open {folder}…", { folder: safeInlineText(path.basename(waiting)) }));
+    };
     if (action === "remove-folder") {
       const folders = music.folders();
       const items = folders.map((folder) => ({ value: folder.id, label: folder.path, description: songs(folder.songs) }));
@@ -1324,16 +1330,22 @@ export async function runMoondogTui({
       const quoted = /^["']/u.test(words) ? parseTuiArguments(words) : null;
       const folder = quoted?.length === 1 ? quoted[0] : words.replace(/\\(?=[ ()'&])/gu, "");
       if (!folder) throw new Error(tr("Use /library add-folder <folder of music files>."));
-      await music.addFolder(folder, { cwd: process.cwd() });
+      const stop = music.subscribe(sayWaiting);
+      try { await music.addFolder(folder, { cwd: process.cwd() }); }
+      catch (error) { throw error?.code === "local_music_folder_refused" ? new Error(`${tr("macOS isn't letting Moondog read that folder.")} ${allowAccess()}`) : error; }
+      finally { stop(); }
     }
     if (action !== "folders") {
-      const stop = music.subscribe(({ scanning }) => {
+      const stop = music.subscribe((status) => {
+        const { scanning } = status;
+        sayWaiting(status);
         if (scanning && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
       });
       try { await music.scan(); } finally { stop(); }
       if (cleanedUp) return;
     }
     const lines = list();
+    if (process.platform === "darwin" && music.folders().some((folder) => folder.refused)) lines.push("", allowAccess());
     addMoondogMessage(lines.length ? [tr("Your music folders:"), "", ...lines].join("\n") : tr("No music folders yet. Add one with `/library add-folder <folder>`."));
     setFooter(tr("Ready."), success);
   };

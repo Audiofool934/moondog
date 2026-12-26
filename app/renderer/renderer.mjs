@@ -508,7 +508,7 @@ const NOTICES = { too_many_running: "noticeTooMany", model_unknown: "noticeModel
   spotify_playlist_unavailable: "noticePlaylistUnavailable", playlist_unreachable: "noticePlaylistUnreachable", playlist_empty: "noticePlaylistUnavailable",
   playlist_too_large: "noticePlaylistFull", playlist_preview_gone: "noticePlaylistLink",
   playlist_refresh_stale: "noticeRefreshStale", playlist_not_linked: "noticeNotLinked",
-  local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed" };
+  local_music_folder_missing: "noticeMusicFolderMissing", local_music_folder_too_wide: "noticeMusicFolderWide", local_music_folder_closed: "noticeMusicFolderClosed", local_music_folder_refused: "noticeMusicFolderRefused" };
 
 // ── The conversation ─────────────────────────────────────────────────────────────────────────
 const KINDS = [
@@ -3147,6 +3147,7 @@ function receive({ data }) {
     if (!data.playlist) closePlaylist();
     else { state.shelf.playlist = localName(data.playlist, t); shelf.render(); renderPlaceholder(); }
   }
+  if (data.type === "music-folder-waiting") notice(t(isMac ? "musicFolderAsking" : "musicFolderWaiting", { name: data.name }));
   if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
   if (data.type === "library-made" && data.id) openPlaylist(data.id);
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made

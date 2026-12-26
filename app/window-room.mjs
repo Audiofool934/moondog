@@ -1436,7 +1436,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "music-folders": () => sendMusicFolders(),
     "music-folder-add": async (data) => {
       if (!localMusic) throw Object.assign(new Error("Local music isn't available."), { code: "library_not_ready" });
-      const { folder } = await localMusic.addFolder(String(data.path ?? ""));
+      // The listener may have left Settings, where a folder slow to open is shown as waiting.
+      let told = false;
+      const stop = localMusic.subscribe(({ waiting }) => {
+        if (waiting && !told) { told = true; send({ type: "music-folder-waiting", name: path.basename(waiting) }); }
+      });
+      const { folder } = await localMusic.addFolder(String(data.path ?? "")).finally(stop);
       send({ type: "music-folder-added", name: path.basename(folder.path) });
     },
     "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },

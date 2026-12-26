@@ -291,6 +291,7 @@ Moondog only reads the files. It reads a folder again when something in it chang
 
 `/library folders` lists the folders, `/library scan` reads them again now, and `/library remove-folder` takes one out without touching its files.
 In the desktop app, Settings under Import does the same.
+macOS asks before Moondog reads Downloads, Documents, the Desktop or another drive. A folder it refuses keeps its songs in the library, and System Settings › Privacy & Security › Files & Folders is where to allow it later.
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
 What Moondog plays of your files counts in your listening history once you have one, as plays from Spotify and the Music app do.
