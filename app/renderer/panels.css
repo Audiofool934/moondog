@@ -402,6 +402,7 @@
 .next li.proposal img, .next li.proposal .thumb { opacity: 0.5; filter: grayscale(0.6); box-shadow: none; }
 .next li.proposal:is(:hover, :focus-visible) strong { color: var(--text); }
 .next li.proposal:is(:hover, :focus-visible) :is(img, .thumb) { opacity: 1; filter: none; }
+.next li.further span { grid-column: 2; color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* The record On Air is cutting: a bare record in the second tone and its words, quieter than a record that exists. */
 .next li.making strong { font-weight: 400; color: var(--text-3); }
 .next li.making .thumb { display: grid; place-items: center; background: var(--press); box-shadow: none; }
