@@ -12,7 +12,8 @@ export async function openTerminalRoom() {
   try {
     const updater = createApplicationUpdater();
     await updater.assertNotUpdating();
-    client = createRuntimeClient({ version: await updater.version() });
+    client = createRuntimeClient({ version: await updater.version(),
+      onRefused: () => process.stderr.write("Another Moondog is open without the server. Opening beside it.\n") });
     const { request, exitCode } = await runTerminalClient({ client, environment: clientEnvironment(),
       checkUpdates: (options) => updater.startupCheck(options),
       runUpdate: (args, options) => runUpdateCommand({ args, updater, deferInstall: true, ...options }) });
@@ -23,7 +24,7 @@ export async function openTerminalRoom() {
     const words = String(error.message).replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ");
     // Such as beside an older app, which keeps its own memory open. This terminal joins it as before the server.
     if (runsWithoutServer(error)) {
-      process.stderr.write(error.code === "memory_in_use" ? "Another Moondog is open without the server. Opening beside it.\n" : `moondog: ${words} This terminal runs without it.\n`);
+      if (error.code !== "memory_in_use") process.stderr.write(`moondog: ${words} This terminal runs without it.\n`);
       return [];
     }
     process.stderr.write(`moondog: ${words}\n`);

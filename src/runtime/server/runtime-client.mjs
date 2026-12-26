@@ -62,9 +62,10 @@ export async function connectToServer(paths, { onRoom = () => {}, onLost = () =>
 /**
  * client: "terminal" or "desktop". version: this client's own. onOlderServer({ version, running }): asked
  * when a server that has to make way still answers; "stop" ends its replies, anything else waits for them.
+ * onRefused(): a Moondog without a server has the memory. Unless a server turns up after all, memory_in_use follows.
  */
 export function createRuntimeClient({ environment = process.env, client = "terminal", version, start = startServer, startTimeout = 10_000,
-  onOlderServer = async () => "wait" } = {}) {
+  onOlderServer = async () => "wait", onRefused = () => {} } = {}) {
   const paths = serverPaths(environment);
   const links = new Set();
   let closed = false;
@@ -130,6 +131,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
             if (code === SERVER_OWNS_EXIT && refused) { refused = false; deadline = Date.now() + startTimeout; }
             if (code !== MEMORY_IN_USE_EXIT || refused) return;
             refused = true;
+            onRefused();
             deadline = Math.min(deadline, Date.now() + REFUSED_MS);
           });
         } catch (error) { failure = error; mine.ended = true; }
