@@ -317,6 +317,23 @@ test("Library row requests append in click order across catalog lookups, preserv
   assert.deepEqual(ledger, []);
 });
 
+test("a song far down a very long playlist joins Up next behind everything already queued", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const player = createPlayerNow();
+  player.queued(Array.from({ length: 50 }, (_, index) => ({ title: `Queued ${index}` })));
+  player.observe({ type: "playing", position: 1 });
+  const app = new MoondogApplication({ libraryStore, playbackService: "spotify",
+    musicPreviewPlayer: { enqueue(track) { player.appended(track); return true; } },
+    localMusic: { has: () => true, track: async (id) => ({ id, duration_ms: 5000, file: `/fictional/${id}.flac` }) } });
+  t.after(() => app.close());
+  libraryStore.saveSourceLibrary("local", Array.from({ length: 5_000 }, (_, index) =>
+    ({ title: `Song ${index}`, artist: "Moon Band", album: `Record ${index % 40}`, refs: { local_id: `${String(index).padStart(8, "0")}-1234-4234-8234-123456789abc` } })), { name: "Local music" });
+  const entry = libraryStore.playlist("library:local").entries.find((song) => song.title === "Song 4851");
+  assert.deepEqual(await app.queueLibraryEntry({ playlistId: "library:local", entryId: entry.id, where: "moondog" }), { state: "queued" });
+  const queue = player.remaining();
+  assert.deepEqual([queue.length, queue.at(-1).title], [51, "Song 4851"], "it waits at the end, past the few songs Up next shows");
+});
+
 test("Spotify Library appends target the current device and use the exact saved URI even for a paused track", async (t) => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const writes = [];
@@ -1150,6 +1167,7 @@ test("a service chosen while a Library playlist is looked up stops that play, bu
 
 test("a song kept from a service plays from the listener's own file when the service can't play it whole", async (t) => {
   const id = "12345678-1234-4234-8234-123456789abc";
+  const gone = "87654321-1234-4234-8234-123456789abc";
   const find = ({ title }) => (title === "Two" ? { title, artist_credit: "Group", refs: { local_id: id } } : null);
   const stage = async (options) => {
     const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
@@ -1184,10 +1202,20 @@ test("a song kept from a service plays from the listener's own file when the ser
   assert.equal(isAway(away), true);
   await assert.rejects(apart.app.playLibrary({ playlistId: apart.id, entryId: away.id }), { code: "local_music_song_away" });
   apart.app.localMusic.track = track;
+  const back = await apart.app.playLibrary({ playlistId: apart.id });
+  assert.deepEqual([back.needs_service, back.files_away, files(apart).length], [1, undefined, 2], "every song on a drive that came back plays, and none of them needs a service");
   assert.equal((await apart.app.playLibrary({ playlistId: apart.id, entryId: away.id })).state, "playing", "its drive came back since the last reading");
   apart.app.localMusic.has = () => true;
   apart.app.localMusic.track = async () => null;
   await assert.rejects(apart.app.playLibrary({ playlistId: apart.id, entryId: away.id }), { code: "local_music_song_away" }, "its drive went since the last reading");
+  apart.app.localMusic.has = (file) => file !== gone;
+  apart.app.localMusic.track = async (file) => (file === gone ? null : track(file));
+  apart.app.libraryStore.addEntries(apart.id, [{ kind: "song", title: "Elsewhere", artist: "Group", refs: { local_id: gone } }]);
+  const some = await apart.app.playLibrary({ playlistId: apart.id });
+  assert.deepEqual([some.state, some.needs_service, some.files_away], ["playing", 1, 1], "a file that is away is counted as that");
+  const only = apart.app.libraryStore.savePlaylist({ name: "Only", entries: [{ title: "Elsewhere", artist: "Group", refs: { local_id: gone } }] });
+  await assert.rejects(apart.app.playLibrary({ playlistId: only.id }), { code: "local_music_song_away" });
+  apart.app.localMusic.has = () => true;
   apart.app.localMusic.track = track;
   assert.equal(isAway((await apart.app.libraryPlaylist(apart.id)).entries.at(-1)), false);
   const saved = await apart.app.saveToLibrary({ songs: [{ title: "Two", artist: "Group" }, { title: "One", artist: "Group" }], playlistName: "Named" });

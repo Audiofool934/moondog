@@ -934,8 +934,7 @@ export class MoondogApplication {
   // One playlist with its entries; a made track says whether its audio is still on this Mac, and a song from the
   // listener's own files says when its file is here (on_device).
   async libraryPlaylist(id) {
-    if (isCollectionId(id)) await this.requireLibrary().readAhead();
-    const playlist = this.requireLibrary().playlist(id);
+    const playlist = await this.requireLibrary().readPlaylist(id);
     if (!playlist) return null;
     await this.#markOnDevice(playlist.entries);
     this.#findCovers(playlist.entries);
@@ -1422,8 +1421,14 @@ export class MoondogApplication {
     const start = entryId ? playlist.entries.findIndex((entry) => entry.id === entryId) : 0;
     if (start < 0) return { state: "not_found", chosen: true, playlist: named, not_found: 1 };
     let entries = playlist.entries.slice(start);
-    // The drive with the chosen song can have gone, or come back, since the folders were last read.
-    if (entryId && entries[0].refs?.local_id && this.localMusic) entries[0] = { ...entries[0], on_device: Boolean(await this.localMusic.track(entries[0].refs.local_id)) };
+    // A drive can have gone, or come back, since the folders were last read: the chosen song's file is looked at, and
+    // those of the first songs that count as away.
+    const looked = entries.filter((entry, at) => entry.refs?.local_id && (!entry.on_device || (entryId && at === 0))).slice(0, 50);
+    if (looked.length && this.localMusic) {
+      const here = new Map(await mapLimited(looked, 6, async (entry) => [entry.id, Boolean(await this.localMusic.track(entry.refs.local_id))]));
+      signal?.throwIfAborted();
+      entries = entries.map((entry) => (here.has(entry.id) ? { ...entry, on_device: here.get(entry.id) } : entry));
+    }
     const serviceReady = service === "apple_music" || (service === "spotify" ? this.spotifyPlaybackReady() : service === "netease" && this.neteaseReady());
     if (!serviceReady) {
       // With no service to play them, songs the listener also has as files play from those.
@@ -1433,16 +1438,17 @@ export class MoondogApplication {
       });
     }
     const onDevice = (entry) => (entry.kind === "made" ? entry.audio_kept : entry.on_device === true);
+    // A file on a drive that is not connected is not a song that waits for a music service.
+    const fileAway = (entry) => Boolean(entry.refs?.local_id && !entry.on_device && !entry.refs.spotify_uri && !entry.refs.netease_id);
+    if (!serviceReady && (entryId ? fileAway(entries[0]) : entries.length && entries.every(fileAway))) throw songAway();
     // The rest wait for the service. A song of it that the listener chose says that the service isn't ready.
     let waiting = 0;
+    let filesAway = 0;
     if (!serviceReady && entries.some((entry) => entry.on_device) && (!entryId || onDevice(entries[0]))) {
       const here = entries.filter((entry) => entry.kind === "made" || onDevice(entry));
-      waiting = entries.length - here.length;
+      filesAway = entries.filter(fileAway).length;
+      waiting = entries.length - here.length - filesAway;
       entries = here;
-    }
-    // A file on a drive that is not connected is not a song that waits for a music service.
-    if (!serviceReady && entryId && !waiting && entries[0].refs?.local_id && !entries[0].refs.spotify_uri && !entries[0].refs.netease_id && !onDevice(entries[0])) {
-      throw songAway();
     }
     const chosen = entryId && !shuffle ? entries[0] : null;
     const selectedMade = Boolean(entryId) && entries[0]?.kind === "made";
@@ -1461,7 +1467,7 @@ export class MoondogApplication {
     const avoided = entries.filter((entry) => entry.kind === "song" && !this.avoidAllows({ title: entry.title, artist_credit: entry.artist_credit }));
     const missingMade = entries.filter((entry) => entry.kind === "made" && !entry.audio_kept).length;
     entries = entries.filter((entry) => !avoided.includes(entry) && (entry.kind === "song" || entry.audio_kept));
-    const extra = { ...(avoided.length ? { skipped_avoided_count: avoided.length } : {}), ...(waiting ? { needs_service: waiting } : {}) };
+    const extra = { ...(avoided.length ? { skipped_avoided_count: avoided.length } : {}), ...(waiting ? { needs_service: waiting } : {}), ...(filesAway ? { files_away: filesAway } : {}) };
     if (!entries.length) return { state: missingMade ? "not_found" : "empty", playlist: named, ...(missingMade ? { not_found: missingMade } : {}), ...extra };
     const songs = entries.filter((entry) => entry.kind === "song");
     const fromService = entries.some((entry) => !onDevice(entry));
@@ -2856,9 +2862,9 @@ export class MoondogApplication {
 
   // The listener's own plays a day at a time, with the most played artists' and Moondog's own kept
   // apart, for the window's taste record. Host-only; never a model tool.
-  listeningDays() {
+  async listeningDays() {
     if (!this.profileServicesReady()) return null;
-    return this.domainServices?.listeningDays?.() ?? null;
+    return await this.domainServices?.listeningDays?.() ?? null;
   }
 
   async refreshSpotifyTopArtists({ signal } = {}) {

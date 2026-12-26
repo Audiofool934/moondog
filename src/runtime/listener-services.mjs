@@ -108,7 +108,7 @@ export async function loadDomainServices() {
 
   if (
     subjectId &&
-    listeningHistoryStore.subjectDataStatus({ subjectId }).state === "ready"
+    listeningHistoryStore.subjectDataState({ subjectId }) === "ready"
   ) {
     return {
       domainServices: createListeningProfileDomainServices({

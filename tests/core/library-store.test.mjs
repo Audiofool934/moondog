@@ -358,9 +358,20 @@ test("a large library is read in short parts, and a song kept meanwhile is in it
   assert.equal(library.playlist("artist:someone new").entries[0].title, "Kept meanwhile");
   assert.equal(library.playlist("album:album 7|artist 7").entries.length, 3);
 
+  // One long playlist too: a write while it is read is in what it gives.
+  const long = "library:apple_music";
+  const opened = library.readPlaylist(long);
+  const [{ id: gone }] = library.playlist(long).entries;
+  library.removeEntries(long, [gone]);
+  const entries = (await opened).entries;
+  assert.equal(entries.length, 5999);
+  assert.deepEqual(entries, library.playlist(long).entries);
+  assert.equal((await library.readPlaylist("artist:someone new")).entries.length, 1);
+  assert.equal(await library.readPlaylist("nowhere"), null);
+
   // A write gives a new collection, and closing ends a read.
   library.savePlaylist({ name: "Mix", entries: [{ title: "Another", artist: "Someone New" }] });
-  assert.equal(library.collection().songs, 6002);
+  assert.equal(library.collection().songs, 6001);
   library.savePlaylist({ name: "Empty" });
   const cut = library.readAhead();
   library.close();
