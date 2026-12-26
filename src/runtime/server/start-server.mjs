@@ -7,18 +7,22 @@ import { closeSync, constants, openSync } from "node:fs";
 import { readFile, stat, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { RUN_VARIABLES, secureDirectory, SERVER_PROTOCOL } from "./protocol.mjs";
 
 const LAUNCHER = fileURLToPath(new URL("../../../scripts/moondog.mjs", import.meta.url));
 const MAX_LOG_BYTES = 1024 * 1024;
+// After this, a job that has not ended is started again, which does nothing to one that runs.
+const JOB_WAIT_MS = 3_000;
 const ARGUMENTS = ["--disable-warning=ExperimentalWarning"];
 
 /** What a server inherits: the caller's environment without its model, its keys, or its terminal. */
 export function serverEnvironment({ state, config }, environment = process.env) {
-  const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => !RUN_VARIABLES.includes(name) && !["TERM", "COLUMNS", "LINES", "NODE_OPTIONS"].includes(name)));
-  return { ...kept, MOONDOG_STATE_HOME: state, MOONDOG_CONFIG_HOME: config };
+  const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => !RUN_VARIABLES.includes(name) && !["TERM", "COLUMNS", "LINES", "NODE_OPTIONS", "MOONDOG_CODE_CACHE"].includes(name)));
+  // Node keeps the compiled form of the server's files here, so only its first start compiles them.
+  return { ...kept, NODE_COMPILE_CACHE: path.join(state, "server-cache"), MOONDOG_STATE_HOME: state, MOONDOG_CONFIG_HOME: config };
 }
 
 /** The Mac app whose server this client can talk to. outdated: one is installed, but speaks another protocol. */
@@ -39,11 +43,11 @@ export async function findMacApp({ applications = [path.join(os.homedir(), "Appl
 }
 
 const xml = (value) => String(value).replace(/[&<>]/gu, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[character]);
-/** A launchd job that runs once: not at login, and not again when it ends. */
+/** A launchd job that runs once: not at login, and not again when it ends. launchd would wait 10 seconds between two starts. */
 export function launchdJob({ label, program, launcher, paths, environment }) {
   // This is written to a file, so only settings Moondog knows go in, and no keys.
   const settings = Object.fromEntries(Object.entries(serverEnvironment(paths, environment))
-    .filter(([name]) => name === "PATH" || name === "MOONDOG_STATE_HOME" || name === "MOONDOG_CONFIG_HOME" || (/^MOONDOG_/u.test(name) && !/KEY|TOKEN|SECRET/u.test(name))));
+    .filter(([name]) => name === "PATH" || name === "NODE_COMPILE_CACHE" || name === "MOONDOG_STATE_HOME" || name === "MOONDOG_CONFIG_HOME" || (/^MOONDOG_/u.test(name) && !/KEY|TOKEN|SECRET/u.test(name))));
   const pair = (name, value) => `    <key>${xml(name)}</key>\n    <string>${xml(value)}</string>\n`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -61,6 +65,8 @@ ${pair("ELECTRON_RUN_AS_NODE", "1")}${Object.entries(settings).map(([name, value
   <string>${xml(paths.log)}</string>
   <key>StandardErrorPath</key>
   <string>${xml(paths.log)}</string>
+  <key>ThrottleInterval</key>
+  <integer>1</integer>
   <key>ProcessType</key>
   <string>Interactive</string>
 </dict>
@@ -69,23 +75,41 @@ ${pair("ELECTRON_RUN_AS_NODE", "1")}${Object.entries(settings).map(([name, value
 }
 
 const launchctl = (args) => new Promise((resolve, reject) => {
-  execFile("/bin/launchctl", args, { timeout: 10_000 }, (error) => (error ? reject(error) : resolve()));
+  execFile("/bin/launchctl", args, { timeout: 10_000 }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 });
+// How often launchd has run the job, and how the last run ended. Its words are not a promised format, so
+// whoever asks has to manage without an answer.
+async function jobState(run, target) {
+  const text = String(await run(["print", target]).catch(() => ""));
+  const number = (name) => { const found = new RegExp(`^\\s*${name} = (\\d+)`, "mu").exec(text); return found ? Number(found[1]) : null; };
+  return { runs: number("runs") ?? 0, running: /^\s*state = running$/mu.test(text), code: number("last exit code") };
+}
+/** Settles with the exit code of a run after the first `before`, or with nothing after a while, so that the caller asks again. */
+async function jobExit(run, target, before) {
+  for (const until = Date.now() + JOB_WAIT_MS; Date.now() < until;) {
+    await wait(250, undefined, { ref: false });
+    const { runs, running, code } = await jobState(run, target);
+    if (runs > before && !running && code !== null) return code;
+  }
+}
 async function startWithLaunchd(app, paths, environment, run) {
   const label = `ai.audiofool.moondog.server.${createHash("sha256").update(`${paths.state}\0${paths.config}`).digest("hex").slice(0, 12)}`;
   const domain = `gui/${process.getuid()}`;
+  const target = `${domain}/${label}`;
   const file = path.join(paths.state, "server.plist");
   const job = launchdJob({ label, ...app, paths, environment });
   const same = await readFile(file, "utf8").catch(() => null) === job;
   // The same job may be there from an earlier start, or from another client starting now. Kickstart
   // leaves one that runs alone.
-  if (same && await run(["kickstart", `${domain}/${label}`]).then(() => true, () => false)) return;
+  const { runs } = same ? await jobState(run, target) : { runs: 0 };
+  if (same && await run(["kickstart", target]).then(() => true, () => false)) return { exited: jobExit(run, target, runs) };
   if (!same) {
-    await run(["bootout", `${domain}/${label}`]).catch(() => {});
+    await run(["bootout", target]).catch(() => {});
     await writeFile(file, job, { mode: 0o600 });
   }
   await run(["bootstrap", domain, file]).catch(() => {});
-  await run(["kickstart", `${domain}/${label}`]);
+  await run(["kickstart", target]);
+  return { exited: jobExit(run, target, 0) };
 }
 
 /**
@@ -98,9 +122,7 @@ export async function startServer({ paths, environment = process.env, platform =
   const inApp = Boolean(process.versions.electron);
   const app = platform === "darwin" && !inApp ? await findMacApp({ applications }) : null;
   if (app && !app.outdated) {
-    await startWithLaunchd(app, paths, environment, run);
-    // launchd keeps the exit code, so ask again after a while. Starting one that runs does nothing.
-    return { by: "app", exited: new Promise((resolve) => { setTimeout(resolve, 3_000).unref(); }) };
+    return { by: "app", ...await startWithLaunchd(app, paths, environment, run) };
   }
   const log = openSync(paths.log, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
   try {

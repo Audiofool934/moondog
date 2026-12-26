@@ -192,7 +192,7 @@ const localMusicFiles = [
   "tests/core/song-relay.test.mjs",
   "tests/importers/local-music.test.mjs",
 ];
-export const maximumReleaseEntries = 622 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 634 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 

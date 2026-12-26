@@ -15,6 +15,9 @@ export function unfinishedConversationReply(partial) {
 // How long a finished message still answers a retry of the same command.
 const SESSION_INPUT_RETRY_MS = 24 * 60 * 60 * 1000;
 
+// Who writes in a store its process owns: larger than any process ID, and never one an earlier owner left behind.
+const writerId = () => 2 ** 40 + Math.floor(Math.random() * 2 ** 40);
+
 function writerIsAlive(pid) {
   try { process.kill(pid, 0); return true; }
   catch (error) { return error.code !== "ESRCH"; }
@@ -804,17 +807,60 @@ class LocalMemoryStore {
   #closed = false;
   #processId;
   #writerIsAlive;
+  // What the views of one owned database share: who is open, and whose writes came last. Null without views.
+  #shared = null;
+  #ownChanges = 0;
+  #owner = false;
 
-  constructor(database, { clock = () => new Date(), processId = process.pid, exclusive = false } = {}) {
+  constructor(database, { clock = () => new Date(), processId = process.pid, shared = null } = {}) {
     this.#database = database;
     this.#clock = clock;
     this.#processId = processId;
+    this.#shared = shared;
+    shared?.writers.add(processId);
     // No other process can be writing while this one owns the file, whatever a reused process ID says.
-    this.#writerIsAlive = exclusive ? () => false : writerIsAlive;
+    this.#writerIsAlive = shared ? (id) => shared.writers.has(id) : writerIsAlive;
   }
 
   #assertOpen() {
-    if (this.#closed) throw new Error("Memory store is closed");
+    if (this.#closed || this.#shared?.open === false) throw new Error("Memory store is closed");
+    if (this.#shared && this.#shared.last !== this) this.#countChanges();
+  }
+
+  #totalChanges() {
+    return this.#database.prepare("SELECT total_changes() AS n").get().n;
+  }
+
+  // Every method runs to its end before another view's can begin, so what changed since the last count is
+  // the last view's own.
+  #countChanges() {
+    const shared = this.#shared;
+    const total = this.#totalChanges();
+    const made = total - shared.counted;
+    shared.counted = total;
+    shared.changes += made;
+    shared.last.#ownChanges += made;
+    shared.last = this;
+  }
+
+  /** Lets this store be shared through view(). Its connection holds the file, so no other process writes to it. */
+  own() {
+    this.#processId = writerId();
+    this.#owner = true;
+    this.#shared = { open: true, writers: new Set([this.#processId]), changes: 0, counted: this.#totalChanges(), last: this };
+    this.#writerIsAlive = (id) => this.#shared.writers.has(id);
+    return this;
+  }
+
+  /**
+   * The same store for one client among several in the process that owns it. To each other, views are what
+   * separate processes are: one's running reply is "elsewhere" for the rest, and only the others' writes
+   * move its dataVersion(). Closing a view leaves the store open.
+   */
+  view() {
+    this.#assertOpen();
+    if (!this.#shared) throw new Error("Only a store that owns its file has views");
+    return new LocalMemoryStore(this.#database, { clock: this.#clock, processId: writerId(), shared: this.#shared });
   }
 
   // The reply another running Moondog process is writing in this conversation, if any.
@@ -2732,15 +2778,21 @@ class LocalMemoryStore {
   }
 
   // SQLite's count of commits made by other connections, such as another Moondog window or terminal.
-  // It changes when they write; this connection's own writes leave it alone.
+  // It changes when they write; this connection's own writes leave it alone. A view counts the other views'.
   dataVersion() {
     this.#assertOpen();
+    if (this.#shared) return this.#shared.changes - this.#ownChanges;
     return this.#database.prepare("PRAGMA data_version").get().data_version;
   }
 
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    if (this.#shared) {
+      this.#shared.writers.delete(this.#processId);
+      if (!this.#owner) return;
+      this.#shared.open = false;
+    }
     this.#database.close();
   }
 }
@@ -2779,11 +2831,12 @@ export async function openLocalMemoryStore({
     if (process.platform !== "win32") {
       await chmod(path.resolve(databasePath), 0o600);
     }
-    return new LocalMemoryStore(database, { clock, processId, exclusive });
+    const store = new LocalMemoryStore(database, { clock, processId });
+    return exclusive ? store.own() : store;
   } catch (error) {
     database.close();
     // SQLITE_BUSY and SQLITE_LOCKED, with any extended code.
-    if (exclusive && [5, 6].includes(error?.errcode & 0xff)) {
+    if ([5, 6].includes(error?.errcode & 0xff)) {
       throw Object.assign(new Error("Another Moondog is using this state directory."), { code: "memory_in_use" });
     }
     throw error;
