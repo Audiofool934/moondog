@@ -849,6 +849,8 @@ export default {
   "Response interrupted. What already happened is shown.": "Resposta interrompida. O que já aconteceu está abaixo.",
   "Part of your request may already be done, so check before you ask again.": "Parte do seu pedido talvez já tenha sido feita. Confira antes de pedir de novo.",
   "Couldn't reach the model. Check your connection or proxy settings.": "Não foi possível conectar ao modelo. Verifique sua conexão ou as configurações de proxy.",
+  "If something goes wrong": "Se algo der errado",
+  "Copy this into your report. It has no messages, songs or keys, and Moondog sends it nowhere.": "Copie isto no seu relato. Não inclui mensagens, músicas nem chaves, e o Moondog não envia isto a lugar nenhum.",
   "The connection to the model dropped.": "A conexão com o modelo caiu.",
   "Moondog doesn't know this invite code. Check it and enter it again.": "O Moondog não conhece este código de convite. Confira e digite de novo.",
   "This invite code is no longer active.": "Este código de convite não está mais ativo.",

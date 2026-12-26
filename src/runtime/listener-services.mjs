@@ -30,6 +30,7 @@ import { createMusicAppPlayer } from "../integrations/apple-music/music-app.mjs"
 import { createOpenMusicSimilarity, createWikidataArtistResolver } from "../integrations/open-music-similarity/artist-radio.mjs";
 import { createLanguageSelection, resolveListenerLocale, writeLanguagePreference } from "../i18n/preferences.mjs";
 import { createModelSwitch } from "./pi/model-switch.mjs";
+import { createProblemReport } from "./problem-report.mjs";
 import { createPlaybackSelection, resolvePlaybackService, watchPlaybackPreference, writePlaybackPreference } from "../core/playback-preferences.mjs";
 
 // A playlist imported into the library adds its songs to the listener's taste evidence, as a kept playlist, the
@@ -374,10 +375,11 @@ export async function createListenerServices({ room = false, server = false, hos
     webResearch: client.webResearch, memoryStore: client.memoryStore, musicCatalog, musicPreviewPlayer: client.playing.previewPlayer, neteasePlayer,
     localGenerator: client.playing.localGenerator, atmosphereStream: client.playing.atmosphereStream, musicSimilarity, artistIdentityResolver,
     appleCatalogPlaylistReader: readCatalogPlaylist,
-    spotifyTopArtists, musicApp, libraryStore, localMusic,
+    spotifyTopArtists, musicApp, libraryStore, localMusic, problemReport,
     // A playlist that shapes the taste reloads the profile services at once, so the evidence counts in this session.
     playlistTaste: async (found) => { const receipt = await addPlaylistToTaste(found); replaceDomainServices(await loadDomainServices()); return receipt; },
   });
+  const problemReport = createProblemReport({ server });
   const application = main.application = new MoondogApplication(applicationOptions({
     ...domainState, spotifyConnection, locale: await resolveListenerLocale(), playbackService,
   }));

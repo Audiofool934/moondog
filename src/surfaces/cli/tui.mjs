@@ -64,6 +64,7 @@ import {
   paintBrandLine,
   setBrandText,
 } from "./brand-components.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 // What making a track says in the footer, stage by stage (src/integrations/stable-audio).
 const generationStages = { starting: N_("warming up"), reading: N_("reading your taste"), composing: N_("composing"),
@@ -3473,6 +3474,7 @@ export async function runMoondogTui({
       if (cleanedUp) return;
       failedIn = { session: sessionId() };
       const connectionFailed = error.code === "model_connection_failed";
+      if (!connectionFailed) noteProblem("reply", error);
       const errorText = connectionFailed
         ? `${streamedText.length > 0 || error.toolsExecuted ? tr("The connection to the model dropped.")
           : tr("Couldn't reach the model. Check your connection or proxy settings.")}\n\n${error.toolsExecuted

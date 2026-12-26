@@ -640,6 +640,22 @@ const doctorLabels = {
   "spotify.connected_action_scopes": N_("Spotify permissions"),
 };
 
+const SERVER = { running: "running", not_in_use: "not in use here", off: "off" };
+
+/** The report as plain lines, in English for whoever reads it. */
+export function problemReportText(report) {
+  return [
+    `Moondog ${report.version}`,
+    `System: ${report.system}, Node ${report.node}`,
+    `Server: ${SERVER[report.server]}, this process open for ${report.running_minutes} min`,
+    `Model: ${report.model}`,
+    `Music service: ${report.music_service}`,
+    ...(report.problems.length ? ["Recent errors:", ...report.problems.map(({ minutes_ago: ago, area, code, count }) => `  ${ago} min ago, ${area}: ${code}${count > 1 ? ` (${count} times)` : ""}`)]
+      : ["Recent errors: none since it opened"]),
+    ...(report.log ? [`Log: ${report.log}`] : []),
+  ].join("\n");
+}
+
 function formatDoctor(value, tr) {
   const rows = [];
   for (const check of value.checks) {
@@ -662,6 +678,8 @@ function formatDoctor(value, tr) {
     "",
     ...rows.map((row) => row ?? `- ${tr("No library yet")}\n  ${tr("Type `/import` in `moondog` to bring in your listening from Spotify, Apple Music, Last.fm or a playlist link.")}\n  ${
       tr("To try it first, `moondog demo-history --output <absolute-file.zip>` makes a fictional Spotify history to import.")}`),
+    ...(value.report ? ["", `## ${tr("If something goes wrong")}`, "",
+      tr("Copy this into your report. It has no messages, songs or keys, and Moondog sends it nowhere."), "", "```", problemReportText(value.report), "```"] : []),
   ].join("\n");
 }
 

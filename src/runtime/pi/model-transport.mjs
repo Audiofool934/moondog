@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { watchForWake } from "../../core/host.mjs";
 import { isMoondogProvider, moondogRefusal } from "./moondog-model.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 const maximumRetries = 2;
 const retryableCodes = new Set([
@@ -183,6 +184,7 @@ export function createModelFetch({
     let attempt = 0;
     const lostConnection = (cause) => {
       const error = createModelConnectionError({ provider, cause });
+      noteProblem("model", connectionFailure(cause)?.code ?? error);
       onFailure?.(error);
       return error;
     };
@@ -203,6 +205,7 @@ export function createModelFetch({
           await wait(retryAfter, signal);
           continue;
         }
+        if (response.status >= 400) noteProblem("model", `HTTP_${response.status}`);
         // Moondog's gateway says why it refused, such as a used-up daily allowance. Pi still gets
         // the response; the reason travels beside it so each surface can say it in its own words.
         if (onRefusal && isMoondogProvider(provider)) {

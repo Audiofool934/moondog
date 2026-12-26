@@ -35,6 +35,7 @@ import {
   isModelConnectionFailure,
   safeProviderErrorMessage,
 } from "./model-transport.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 const maximumToolResultBytes = 32 * 1024;
 const maximumNestedProfileItems = 6;
@@ -3053,6 +3054,7 @@ function projectPlaylistPlan(value) {
 function safeDomainFailure(error) {
   // A tool stopped with its reply (the listener pressed stop, or sent the next message) did not fail.
   const cancelled = error?.name === "AbortError" || error?.code === "ABORT_ERR";
+  if (!cancelled) noteProblem("tool", error);
   const code =
     typeof error?.code === "string" && /^[a-z][a-z0-9_]{1,63}$/u.test(error.code)
       ? error.code

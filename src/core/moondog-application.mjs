@@ -367,6 +367,8 @@ export class MoondogApplication {
     localMusic = null,
     // Adds an imported playlist's songs to the listener's taste evidence: async ({ provider, id, url, name, tracks }) => receipt.
     playlistTaste = null,
+    // What a listener can paste into a problem report (src/runtime/problem-report.mjs).
+    problemReport = null,
     agentHostNotes = [],
     artistIdentityResolver = null,
     webResearch = null,
@@ -432,6 +434,7 @@ export class MoondogApplication {
     this.libraryStore = libraryStore;
     this.localMusic = localMusic;
     this.playlistTaste = playlistTaste;
+    this.problemReport = (runtime = null) => problemReport?.({ runtime, playbackService: this.playbackService }) ?? null;
     // Playlists read from links and waiting for the listener's yes, by token, newest last.
     this.pendingPlaylistPreviews = new Map();
     // Hosts can tell the agent where it runs; the terminal passes none.
@@ -6190,6 +6193,7 @@ export class MoondogApplication {
     // A new install has imported nothing yet. That is a state to explain, not a failed check.
     const noLibrary = !this.profileServicesReady() && source.state === "missing" &&
       [null, "projection_subject_unavailable"].includes(this.domainServicesError);
+    const report = this.problemReport(runtime);
     const similarityReady = this.musicSimilarityReady();
     const similarityWaits = noLibrary && !similarityReady && this.musicSimilarity !== null;
     const checks = [
@@ -6270,6 +6274,7 @@ export class MoondogApplication {
         .every((check) => check.ok),
       ...(noLibrary ? { library: "none" } : {}),
       checks,
+      ...(report ? { report } : {}),
     };
   }
 

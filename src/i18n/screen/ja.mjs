@@ -849,6 +849,8 @@ export default {
   "Response interrupted. What already happened is shown.": "返事が中断されました。すでに行われたことを表示しています。",
   "Part of your request may already be done, so check before you ask again.": "リクエストの一部はすでに実行されている可能性があります。もう一度頼む前に確認してください。",
   "Couldn't reach the model. Check your connection or proxy settings.": "モデルに接続できませんでした。ネットワークまたはプロキシの設定を確認してください。",
+  "If something goes wrong": "うまく動かないとき",
+  "Copy this into your report. It has no messages, songs or keys, and Moondog sends it nowhere.": "この内容を報告に貼り付けてください。メッセージ、曲、キーは含まれず、Moondog がどこかへ送ることもありません。",
   "The connection to the model dropped.": "モデルとの接続が切れました。",
   "Moondog doesn't know this invite code. Check it and enter it again.": "この招待コードは Moondog に登録されていません。確認してもう一度入力してください。",
   "This invite code is no longer active.": "この招待コードは現在使えません。",
