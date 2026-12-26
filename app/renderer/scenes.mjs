@@ -28,7 +28,7 @@ const ROW_MS = 700;
 // The mast sends a ring this often, and keeps the notes of this many, enough to cross a large window.
 const RING_MS = 460;
 const RINGS = 256;
-const HEARD = 13;
+const HEARD = 14;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
@@ -197,8 +197,8 @@ void main() {
 // A radio mast on its hill. What it sends spreads from its tip in rings, a ring for each moment.
 const AIR = `${HEAD}${HILL}
 precision highp sampler2D;
-uniform sampler2D sent;   // a row for each ring: the twelve notes in fifths, then the attack
-uniform float place, hears;
+uniform sampler2D sent;   // a row for each ring: the twelve notes in fifths, the attack, and how far it left with the music
+uniform float place;
 uniform int born;
 out vec4 paint;
 float heard(int slot, float around) {
@@ -228,9 +228,9 @@ void main() {
   float quiet = .5 + .5 * sin(row * .55 + noise(v / max(r, 1.) * 1.6 + vec2(row * .11, 7.)) * 5.);
   float half_ = pitch * mix(.05, .2, quiet * quiet);
   int back = born - int(row);
-  if (hears > 0. && back >= 0 && back < ${RINGS}) {
+  if (back >= 0 && back < ${RINGS}) {
     int slot = (int(row) % ${RINGS} + ${RINGS}) % ${RINGS};
-    half_ = mix(half_, pitch * (.045 + .3 * heard(slot, around) + .16 * texelFetch(sent, ivec2(12, slot), 0).r), hears);
+    half_ = mix(half_, pitch * (.045 + .3 * heard(slot, around) + .16 * texelFetch(sent, ivec2(12, slot), 0).r), texelFetch(sent, ivec2(13, slot), 0).r);
   }
   float reach = r / length(size) * 1.6;
   float a = line(away, min(half_, pitch * .42)) * mix(1., .3, smoothstep(.1, 1., reach)) * smoothstep(1.2, 2.2, age);
@@ -328,6 +328,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   let drawnAlong = 0;
   let heard = null;
   let hears = 0;
+  let carries = 0;
   let opened = -Infinity;
   let rings = { from: null, to: null, start: 0 };
 
@@ -351,13 +352,15 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     }
   }
 
-  // The ring leaving the tip takes the loudest of each note while it leaves, and is then what it was.
+  // The ring leaving the tip takes the loudest of each note while it leaves, and is then what it was. The rings
+  // sent before the music began keep their quiet width; the first few with it swell towards their own.
   function send() {
     const slot = sentBorn % RINGS * HEARD;
     if (heard) {
       for (let at = 0; at < 12; at += 1) sent[slot + at] = Math.max(sent[slot + at], heard.chroma[FIFTHS[at]] ** 2 * (0.35 + 0.65 * heard.level));
       sent[slot + 12] = Math.max(sent[slot + 12], heard.pulse);
     }
+    sent[slot + 13] = carries;
   }
 
   function build() {
@@ -411,7 +414,6 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "signal") {
       const places = use(programs.air);
-      gl.uniform1f(places.hears, hears);
       gl.uniform1f(places.place, sentPlace);
       gl.uniform1i(places.born, sentBorn);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEARD, RINGS, 0, gl.RED, gl.FLOAT, sent);
@@ -459,6 +461,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       while (place >= born + 1) { born += 1; lay(born); }
       sentPlace += lapse / RING_MS * speed;
       while (sentPlace >= sentBorn + 1) { sentBorn += 1; sent.fill(0, sentBorn % RINGS * HEARD, (sentBorn % RINGS + 1) * HEARD); }
+      carries = ease(carries, heard ? 1 : 0, 1500);
       send();
     }
     hears = ease(hears, heard ? 1 : 0, 300);
