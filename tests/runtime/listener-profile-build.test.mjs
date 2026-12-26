@@ -249,6 +249,21 @@ test("a build writes, checks and saves a reading with a smaller interest, surviv
   assert.ok(next.revision.listener_assertions.some(claim => claim.kind === "listener_assertion" && claim.stance === "avoid" && /Smaller artist/u.test(claim.statement)));
   assert.equal((await state.application.getListenerProfile({ revisionId: built.revision.revision_id })).state, "stale");
 
+  // A reply waits a moment for a long history, then goes on with the reading as saved and says it is unchecked.
+  const { state: profileState } = await state.application.profileStatus();
+  assert.deepEqual(await state.application.replyProfile(), { state: profileState, reading: await state.application.getListenerProfile() });
+  const { readListeningAhead } = state.application;
+  state.application.readListeningAhead = () => new Promise(() => {});
+  const early = await state.application.replyProfile({ patienceMs: 1 });
+  state.application.readListeningAhead = readListeningAhead;
+  assert.equal(early.state, profileState);
+  const said = compactListenerProfile(early.reading);
+  assert.equal(said.state, "unchecked");
+  assert.equal(said.summary, next.revision.summary);
+  assert.match(said.note, /still being read/u);
+  assert.equal(said.listener_assertions, undefined);
+  assert.deepEqual(said.listener_choices.items.map(({ stance, name }) => [stance, name]), [["avoid", "Smaller artist"]]);
+
   let output = "";
   await runListenerProfileCommand({ application: state.application, args: ["saved"], output: { write: text => { output += text; } } });
   assert.match(output, /saved listening profile · v2/u);

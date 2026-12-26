@@ -509,8 +509,13 @@ class ListeningProfileDomainServices {
     return readImportSourceHistory({ ...options, listeningHistoryStore: this.#store, subjectId: this.#subjectId });
   }
 
+  // What profileStatus() calls the state, without counting every play.
+  profileState() {
+    return this.#store.subjectDataStatus({ subjectId: this.#subjectId }).state;
+  }
+
   async readAhead(options) {
-    return await this.#store.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? false;
+    return await this.#store.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? null;
   }
 
   recentAttention() {
