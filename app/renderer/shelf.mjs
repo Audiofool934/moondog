@@ -255,7 +255,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     // With no picture the sleeve shows a band for each song, so it is drawn again as songs come and go.
     if ((first ?? songs) !== shownArt) {
       shownArt = first ?? songs;
-      drawCover(art, first, current.saved ? "saved" : "playlist", { songs });
+      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs });
       pulled = null;
     }
     // Its record stands half out of the sleeve, a band for each song. An artist's round picture has none.
