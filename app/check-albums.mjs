@@ -300,4 +300,21 @@ find("[data-face] .album-pane").scrollTop = 0;
 push((list) => { list.unshift({ ...list[0], id: "album:joined", name: "\u0000 Joined", cover: null }); });
 await waitFor(() => find('[data-album="album:joined"]'), "The new album is not on the wall");
 check(all(".joining").map((item) => item.dataset.album).join() === "album:joined", "Only the new album should be printed onto the wall");
+// A cover is read at once, though its print hides it, and the print begins when the picture is there.
+const covered = collectionNow.albums.find((album) => album.cover);
+push((list) => { list.unshift({ ...covered, id: "album:covered", name: "\u0000 Covered" }); });
+await waitFor(() => find('[data-album="album:covered"]'), "The album with a cover is not on the wall");
+const coveredItem = find('[data-album="album:covered"]');
+const picture = coveredItem.querySelector(".album-art img");
+check(picture.loading === "eager" && coveredItem.matches(".joining") && (picture.complete || coveredItem.matches(".awaiting")), "The print did not wait for its cover");
+await waitFor(() => picture.complete && !coveredItem.matches(".awaiting"), "The print did not begin when its cover was there");
+// A folder's albums can come after the word that it has been read, and are printed all the same.
+const before = structuredClone(collectionNow.albums);
+push((list) => { list.length = 0; });
+await waitFor(() => !albums().length, "The wall did not empty");
+send({ type: "music-folder-added", name: "Records" });
+send({ type: "music-folders", folders: [], scanning: null });
+push((list) => { list.push(...before); });
+await waitFor(() => albums().length, "The folder's albums are not on the wall");
+check(all(".joining").length === albums().length && albums().length, "The albums of a folder just read were not printed");
 return { mounted: albums().length, returned: true, sampled: whole.albumCandidates.length };
