@@ -25,6 +25,7 @@ import { createFace } from "./face.mjs";
 import { createRecordPicks } from "./record-picks.mjs";
 import { createTaste } from "./taste.mjs";
 import { createPoster } from "./poster.mjs";
+import { createSongLand } from "./song-land.mjs";
 import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
@@ -1370,6 +1371,12 @@ function stopHanding() {
 }
 
 // The record or a scene alone in the window, and the mini player (full-window.mjs).
+const songKey = (now) => `${now.title}|${now.artists.join(", ")}`;
+// The land of the song playing, kept while the window hears it, for the poster the full window prints (song-land.mjs).
+const songLand = createSongLand({ onEnough: () => fullWindow.turn(), song() {
+  const now = nowPlaying();
+  return now?.playing && !now.preview && now.durationMs ? { key: songKey(now), at: Math.min(1, now.progressMs / now.durationMs) } : null;
+} });
 const fullWindow = createFullWindow({ $, t: tr, store, room: {
   record: () => record,
   recordAway: () => recordButton.classList.contains("away"),
@@ -1378,6 +1385,11 @@ const fullWindow = createFullWindow({ $, t: tr, store, room: {
   colours: () => grooveColours(moodPalette, dark.matches),
   renderProgress: () => renderProgress(nowPlaying()),
   arm: { under: onArm, near: nearArm, set: () => setArm(), scratch: (target, event) => scratchWith(target, event) },
+  land: () => { const now = nowPlaying(); return now && songLand.of(songKey(now)); },
+  onPoster() {
+    const now = nowPlaying(), land = now && songLand.of(songKey(now));
+    if (land) poster.song({ title: now.title, line: now.generated ? t("madeByMoondog") : now.artists.join(", "), land, palette: moodPalette });
+  },
   onLeave() {
     // Reconcile the conversation once, at the final width, rather than lay it out behind each live resize.
     renderPanels();
