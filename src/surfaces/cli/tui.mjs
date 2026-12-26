@@ -374,6 +374,8 @@ export async function runMoondogTui({
   let activeSubmission = null;
   let rewindPending = false;
   let queuePaused = false;
+  // A message the desktop queued with images, which were lost when it closed, stays until it is taken back.
+  const imagesLost = (input) => input.missingImages.length > 0;
   const queuedLineCount = () => waiting().length === 0
     ? 0
     : Math.min(waiting().length, 4) + (waiting().length > 4 ? 1 : 0);
@@ -577,15 +579,16 @@ export async function runMoondogTui({
       if (downloadRows()) lines.push(paintBrandLine(downloadLine(width), width, theme));
       if (waiting().length) {
         const hidden = Math.max(0, waiting().length - 4);
-        const shown = waiting().slice(-4).map((input) => input.text);
+        const shown = waiting().slice(-4);
         const firstNumber = waiting().length - shown.length + 1;
         if (hidden) lines.push(paintBrandLine(theme.faint(`  ${tr.n(hidden, "{count} more queued", "{count} more queued")}`), width, theme));
-        shown.forEach((text, index) => {
+        shown.forEach((input, index) => {
           const number = String(firstNumber + index);
           const prefix = `  ${number}  `;
-          const message = text.replace(/\s+/gu, " ").trim();
+          const message = sanitizeTerminalText(input.text || input.missingImages.join(", ")).replace(/\s+/gu, " ").trim();
+          const lost = imagesLost(input) ? ` · ${tr("images missing")}` : "";
           lines.push(paintBrandLine(
-            theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix)), "…")),
+            theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix) - visibleWidth(lost)), "…")) + theme.text(lost),
             width,
             theme,
           ));
@@ -3158,6 +3161,7 @@ export async function runMoondogTui({
   const settleQueue = () => {
     if (busy || cleanedUp || !releaseQueue || waiting().length === 0) return;
     const next = room.next(sessionId());
+    if (!next) return;
     void editor.onSubmit(next.text, { fromQueue: next });
   };
   // Draws the reply under way. The model names a new conversation after its first reply; the header shows
@@ -3670,7 +3674,9 @@ export async function runMoondogTui({
       }
     }
     if ((busy || queuePaused) && !editor.isShowingAutocomplete() && matchesKey(data, "up") && !editor.getText() && waiting().length) {
-      editor.setText(room.withdraw(waiting().at(-1))?.text ?? "");
+      const taken = room.withdraw(waiting().at(-1));
+      editor.setText(taken?.text ?? "");
+      if (taken && imagesLost(taken)) setFooter(tr("This message's images were lost when Moondog closed. Add their file paths before you send it."), warning);
       tui.requestRender();
       return { consume: true };
     }

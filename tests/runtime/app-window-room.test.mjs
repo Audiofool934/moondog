@@ -376,6 +376,23 @@ test("after a reply that failed the waiting messages stay, and go on after the n
   }
 });
 
+test("a waiting message whose images were lost says so in the window, and when it is taken back", async () => {
+  const base = application("A");
+  base.takeOverInputs = () => [{ runId: "r1", commandId: "k1", kind: "message", text: "What is this sleeve?", extras: { imageNames: ["sleeve.png"] } },
+    { runId: "r2", commandId: "k2", kind: "message", text: "Then something slower", extras: {} }];
+  const harness = await openRoom({ application: base });
+  try {
+    await harness.post({ type: "open", id: "B" });
+    assert.deepEqual(harness.messages.findLast((message) => message.type === "session").queued,
+      [{ id: "k1", text: "What is this sleeve?", images: ["sleeve.png"], imagesLost: true }, { id: "k2", text: "Then something slower", images: [] }]);
+    await harness.post({ type: "unqueue", id: "k1", back: true });
+    assert.deepEqual(harness.messages.findLast((message) => message.type === "unqueued"),
+      { type: "unqueued", session: "B", id: "k1", text: "What is this sleeve?", imagesLost: true });
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("a waiting message can be dropped or taken back, the queue stays with its conversation, and a full one gives the message back", async () => {
   const held = gatedRuntime();
   const harness = await openRoom({ runtime: held });

@@ -239,12 +239,14 @@ export function createListenerRuntime({ application, agent, openConversation, re
     taken.add(accepted.runId);
     return { runId: accepted.runId, done: run(slot, accepted) };
   }
-  /** Takes the next waiting message out for a client that starts them itself. */
+  // A message whose images were lost with an earlier process waits to be taken back, and holds up no other.
+  const sendable = (input) => !input.missingImages.length;
+  /** Takes the next message that can be sent out of the queue, for a client that starts them itself. */
   function next(sessionId) {
-    const [input, ...rest] = waitingOf(sessionId);
+    const input = waitingOf(sessionId).find(sendable);
     if (!input) return null;
     taken.add(input.runId);
-    setWaiting(sessionId, rest);
+    setWaiting(sessionId, waitingOf(sessionId).filter((item) => item !== input));
     return input;
   }
   /** Puts back a message taken with next() that could not be sent. */
@@ -262,8 +264,7 @@ export function createListenerRuntime({ application, agent, openConversation, re
     if (closed || !autoStart || slot.turn || slot.waiting || elsewhere(slot)) return;
     const sessionId = sessionOf(slot);
     if (!attached(sessionId)) return;
-    // A message whose images were lost with an earlier process waits to be taken back, and holds up no other.
-    const input = waitingOf(sessionId).find((item) => !item.missingImages.length);
+    const input = waitingOf(sessionId).find(sendable);
     if (!input) return;
     setWaiting(sessionId, waitingOf(sessionId).filter((item) => item !== input));
     void start(slot, input, { waited: true });
@@ -382,7 +383,7 @@ export function createListenerRuntime({ application, agent, openConversation, re
     const slot = slotFor(sessionId);
     return { sessionId, seq: sequenceOf(sessionId), live: slot?.live ? structuredClone(slot.live) : null,
       waiting: waitingOf(sessionId).map(({ runId, commandId, kind, text, images, missingImages, held }) => ({ runId, commandId, kind, text, held,
-        images: images.length ? images.map(imageName) : missingImages })),
+        images: images.length ? images.map(imageName) : missingImages, imagesLost: missingImages.length > 0 })),
       approval: slot?.application.pendingApproval?.() ?? null };
   }
   /** Follows one conversation, or every one without a sessionId. Returns how to stop, which leaves replies running. */

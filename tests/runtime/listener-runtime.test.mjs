@@ -155,8 +155,8 @@ test("after a crash the reply is interrupted and the waiting messages are held i
   const [entry] = after.application.conversationEntries();
   assert.equal(entry.outcome, "interrupted");
   assert.match(entry.assistant_text, /^Half/u);
-  assert.deepEqual(after.runtime.snapshot({ sessionId: before.session }).waiting.map(({ text, held, images }) => [text, held, images]),
-    [["Two", true, []], ["", true, ["sleeve.png"]], ["Four", true, []]]);
+  assert.deepEqual(after.runtime.snapshot({ sessionId: before.session }).waiting.map(({ text, held, images, imagesLost }) => [text, held, images, imagesLost]),
+    [["Two", true, [], false], ["", true, ["sleeve.png"], true], ["Four", true, [], false]]);
   await tick();
   assert.equal(after.agent.calls.length, 0, "nothing is sent until the listener acts");
 
@@ -169,6 +169,9 @@ test("after a crash the reply is interrupted and the waiting messages are held i
   after.agent.calls[1].end();
   await tick();
   assert.equal(after.agent.calls.length, 2);
+  assert.equal(after.runtime.next(before.session), null, "a client that starts messages itself does not get it either");
+  const [lost] = after.runtime.waitingOf(before.session);
+  assert.deepEqual(after.runtime.withdraw(lost).missingImages, ["sleeve.png"]);
 });
 
 test("a message another live process holds stays with it, and one message is never sent by both", async (t) => {

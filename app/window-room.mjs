@@ -97,7 +97,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const photoSessions = new Set();
   // The window gets each waiting message's words and its images' names; the runtime keeps the images. The
   // window knows a message by the key it sent it with.
-  const queuedShown = (session) => runtime.snapshot({ sessionId: session }).waiting.map(({ commandId, text, images }) => ({ id: commandId, text, images }));
+  const queuedShown = (session) => runtime.snapshot({ sessionId: session }).waiting
+    .map(({ commandId, text, images, imagesLost }) => ({ id: commandId, text, images, ...(imagesLost ? { imagesLost } : {}) }));
   const sendQueued = (session) => send({ type: "queued", session, items: queuedShown(session) });
   const sessions = () => (base.listSavedSessions?.({ limit: SESSION_LIMIT }) ?? []).map((session) => ({
     id: session.session_id, title: String(session.title ?? "").replace(/\s+/gu, " ").trim(),
@@ -1547,6 +1548,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const taken = waiting && runtime.withdraw(waiting);
       if (!taken) sendQueued(session);
       if (taken && data.back === true) send({ type: "unqueued", session, id: taken.commandId, text: taken.text,
+        ...(taken.missingImages.length ? { imagesLost: true } : {}),
         ...(taken.extras.profileSeed ? { profileSeed: taken.extras.profileSeed } : {}), ...(taken.extras.libraryRef ? { libraryRef: taken.extras.libraryRef } : {}) });
     },
     cancel: () => { if (current.turn) runtime.cancel({ runId: current.turn.id }); },

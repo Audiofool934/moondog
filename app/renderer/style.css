@@ -200,6 +200,7 @@
 .queued-words { flex: 1; min-width: 0; height: 100%; text-align: start; font-size: var(--t-small); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color var(--quick) var(--soft); }
 .queued-message:hover .queued-words, .queued-words:focus-visible { color: var(--text); transition: none; }
+.queued-lost { flex: none; font-size: var(--t-small); color: var(--text-2); }
 .queued-remove { flex: none; width: 28px; height: 22px; border-radius: var(--r-2); display: grid; place-items: center; color: var(--mark); opacity: 0;
   transition: opacity var(--quick) var(--soft), background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .queued-remove .icon { width: 12px; height: 12px; }

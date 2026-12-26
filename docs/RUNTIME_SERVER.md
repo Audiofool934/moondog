@@ -93,7 +93,7 @@ queued | held -> starting -> started
 - `submit` commits the row before it answers. The same `commandId` with the same input returns the first answer. With a different input it is refused. Clients use random IDs.
 - `kind` separates messages from the terminal's slash commands. The desktop has none, so it leaves those rows for the terminal.
 - `extras_json` holds the Library reference, album picks, and profile seed that the desktop queue carries today.
-- Image bytes stay in memory. After a crash an input that had images waits to be taken back, holds up no other input, and keeps the images' names.
+- Image bytes stay in memory. After a crash an input that had images waits to be taken back, holds up no other input, and keeps the images' names. Both clients mark it, and say so again when it is taken back.
 - A run first claims its row as `starting`. The row becomes `started` in the same transaction that creates the conversation entry, and only if it is still `starting`. Two processes cannot both send it.
 - `pid` names the process holding the input, as `conversation_writers` does for replies. When that process is gone, its unsent inputs become held under the process that opens the session.
 - Rows that are `started` or `withdrawn` are deleted after 24 hours, which is the retry window.
@@ -131,9 +131,10 @@ Cross-process polling and `conversation_writers` stay, because two processes sti
 - A crash with one active run and two waiting inputs recovers as `interrupted` with both inputs held, in order.
 - An approval survives an attempt to unload its session, and either client can confirm it.
 
-Three limits remain:
+Four limits remain:
 
 - The terminal still has one place for a conversation, so opening another one there drops a pending approval.
+- After a crash the desktop does not say that a conversation's waiting messages are paused, or mark that conversation in the list. The terminal says so in the conversation.
 - When an approval is dropped, neither client says so yet, as in beta.12.
 - Going back to beta.12 works, but that version does not show messages saved here. They return after updating again.
 
