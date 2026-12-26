@@ -277,6 +277,8 @@ const SLEEVE = `${HEAD}
 uniform float notes[12];
 uniform float hears;
 uniform int picture, upright;
+// An attack comes whole in one frame, so what it makes larger or darker grows with swell, which takes a few to rise.
+uniform float swell;
 uniform float n[${NUMBERS}];
 out vec4 paint;
 float note(float at) {
@@ -285,7 +287,7 @@ float note(float at) {
   return hears * mix(notes[i], notes[(i + 1) % 12], smoothstep(0., 1., fract(at))) * (.4 + .6 * level);
 }
 float past(float edge, float at) { return smoothstep(-.006, .006, at - edge); }
-float front(float d) { return hears * pulse * exp(-pow((d - (1. - pulse) * 1.1) / .1, 2.)); }
+float front(float d) { return hears * swell * exp(-pow((d - (1. - pulse) * 1.1) / .1, 2.)); }
 float moved(vec2 p) {
   float wide = n[2], tall = n[3] * (1. + .7 * hears * level) / 26.;
   return tall * sin(p.x * wide + n[0] + p.y * 3. + clock * .4) + tall * .4 * sin(p.x * wide * 2.1 + n[1] - clock * .23);
@@ -298,7 +300,7 @@ float ink_(vec2 p) {
     return mix(.62 + .38 * dot(v, vec2(cos(lit), sin(lit))), sky, past(1., d));
   }
   if (picture == 1) {
-    float t = mix(.9, .07, past(n[10] * (1. + .3 * hears * pulse), length(p - vec2(n[9], .22))));
+    float t = mix(.9, .07, past(n[10] * (1. + .3 * hears * swell), length(p - vec2(n[9], .22))));
     for (int at = 0; at < 3; at++) {
       float k = n[at * 3 + 2], slide = clock * .035 * float(at + 1);
       float ridge = .42 + float(at) * .19 + .09 * sin((p.x + slide) * k + n[at * 3]) + .035 * sin((p.x + slide) * k * 2.7 + n[at * 3 + 1]) - .3 * note(p.x * .5 + float(at) * .31);
@@ -320,7 +322,7 @@ float ink_(vec2 p) {
   }
   if (picture == 5) {
     vec2 v = p - vec2(n[0], n[1]);
-    float d = length(v), r = n[3] * (1. + .2 * hears * pulse), around = atan(-v.y, v.x) / 3.14159;
+    float d = length(v), r = n[3] * (1. + .2 * hears * swell), around = atan(-v.y, v.x) / 3.14159;
     float beam = sin((around * n[2] + clock * .12) * 3.14159);
     float t = mix(.06, .55 + .4 * note(around * .5) + .3 * front(d) - .15 * hears, smoothstep(-.12, .12, beam));
     t = mix(.9, t, past(r + .045, d));
@@ -335,7 +337,7 @@ float ink_(vec2 p) {
   }
   vec2 cell = floor(p * n[0]), v = fract(p * n[0]) - .5;
   float far = length((cell + .5) / n[0] - vec2(n[1], n[2])), own = hash(cell + 7.);
-  float r = (.45 - .3 * min(1., far)) * mix(1. + .08 * sin(clock * .8 + own * 6.3), .55 + .1 * pulse, hears) + .5 * note(own);
+  float r = (.45 - .3 * min(1., far)) * mix(1. + .08 * sin(clock * .8 + own * 6.3), .55 + .1 * swell, hears) + .5 * note(own);
   return mix(.92, .08, smoothstep(-.03, .03, length(v) - min(r, .47)));
 }
 void main() {
@@ -425,6 +427,8 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   let drawnAlong = 0;
   let heard = null;
   let hears = 0;
+  let rise = 0;
+  let swell = 0;      // an attack, a few frames in coming
   let carries = 0;
   let opened = -Infinity;
   let print = null;
@@ -515,6 +519,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       const places = use(programs.sleeve);
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
+      gl.uniform1f(places.swell, Math.min(1, swell * 1.7));
       gl.uniform1i(places.picture, print?.picture ?? 0);
       gl.uniform1i(places.upright, print?.upright ? 1 : 0);
       gl.uniform1fv(places.n, Array.from({ length: NUMBERS }, (_, at) => print?.numbers[at] ?? 0));
@@ -572,6 +577,9 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       send();
     }
     hears = ease(hears, heard ? 1 : 0, 300);
+    // Two steps after one another, so it starts gently too.
+    rise = ease(rise, heard?.pulse ?? 0, 60);
+    swell = ease(swell, rise, 60);
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
     if (scene === "hills") raise(lapse);
     if (draw(now) || heard) moving = true;
