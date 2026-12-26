@@ -1513,10 +1513,7 @@ export class MoondogApplication {
           if (!["invalid_search_query", "invalid_spotify_songs"].includes(error?.code)) unreached.push(entry.id);
           return { matched: [] };
         });
-      // A match reaches the model without its URI; the host keeps it under the match's reference.
-      const ref = matched[0]?.item_ref_id;
-      const known = ref ? this.spotifyHostReadItems().find((item) => item.item_ref_id === ref) : null;
-      const uri = typeof known?.uri === "string" ? known.uri : typeof matched[0]?.uri === "string" ? matched[0].uri : null;
+      const { known, uri } = this.#hostSpotifyMatch(matched[0]);
       if (!uri) return null;
       const title = known?.name ?? matched[0]?.name;
       const artists = known?.artists ?? matched[0]?.artists ?? [];
@@ -1652,9 +1649,7 @@ export class MoondogApplication {
     }
     if (where === "spotify") {
       const { matched } = await this.spotifyResolveSongs([{ title, artist }], { signal });
-      const ref = matched[0]?.item_ref_id;
-      const known = ref ? this.spotifyHostReadItems().find((item) => item.item_ref_id === ref) : null;
-      const uri = typeof known?.uri === "string" ? known.uri : typeof matched[0]?.uri === "string" ? matched[0].uri : null;
+      const { known, uri } = this.#hostSpotifyMatch(matched[0]);
       if (!uri) return null;
       return { title: known?.name ?? matched[0].name ?? title, artists: known?.artists ?? matched[0].artists ?? [artist], image: known?.image ?? null, uri };
     }
@@ -1704,6 +1699,14 @@ export class MoondogApplication {
     const endedStream = await this.#endStream("replaced");
     const named = await this.#titleInSettingLanguage(compiled, nameRecord, signal);
     const made = await this.localGenerator.generate({ prompt, seconds, title: named, receipt }, { signal, onProgress });
+    await this.#playMade(made, { endedStream, signal });
+    return { state: "playing", track: { id: made.id, title: made.title, seconds: made.duration_seconds, seed: made.seed },
+      prompt, shaped_by: compiled.descriptors, sources: tasteSources(compiled.descriptors), left_out: compiled.dropped,
+      ...(compiled.bpm ? { bpm: compiled.bpm } : {}), elapsed_ms: made.elapsed_ms };
+  }
+
+  // Starts a finished track in Moondog's own player.
+  async #playMade(made, { endedStream, signal }) {
     // A reply stopped as the track finished keeps the track, but plays nothing over what is on now.
     await this.quietOtherPlayers("apple_music", { signal });
     // The terminal plays the file itself; the window asks for it by id and never sees the path.
@@ -1714,9 +1717,6 @@ export class MoondogApplication {
     if (endedStream) this.localGenerator.discard?.();
     this.musicPreviewPlayer.playGenerated({ id: made.id, title: made.title, seconds: made.duration_seconds, file });
     this.#noteGeneratedPlay(made);
-    return { state: "playing", track: { id: made.id, title: made.title, seconds: made.duration_seconds, seed: made.seed },
-      prompt, shaped_by: compiled.descriptors, sources: tasteSources(compiled.descriptors), left_out: compiled.dropped,
-      ...(compiled.bpm ? { bpm: compiled.bpm } : {}), elapsed_ms: made.elapsed_ms };
   }
 
   // Writes one instrumental track as a score and plays it in Moondog's own player: how Moondog
@@ -1739,16 +1739,18 @@ export class MoondogApplication {
     const named = await this.#titleInSettingLanguage(compiled, nameRecord, signal);
     const made = await this.localGenerator.compose({ score: built.score, sheet: structuredClone(sheet), summary: built.summary, prompt, title: named, receipt },
       { signal, onProgress });
-    await this.quietOtherPlayers("apple_music", { signal });
-    const file = await this.localGenerator.trackFile(made.id);
-    // A reply stopped while the track was written keeps the track but plays nothing.
-    if (signal?.aborted) throw Object.assign(new Error("The track was made but not played, because the reply was stopped."), { code: "generation_stopped" });
-    if (endedStream) this.localGenerator.discard?.();
-    this.musicPreviewPlayer.playGenerated({ id: made.id, title: made.title, seconds: made.duration_seconds, file });
-    this.#noteGeneratedPlay(made);
+    await this.#playMade(made, { endedStream, signal });
     return { state: "playing", written_as_score: true, track: { id: made.id, title: made.title, seconds: made.duration_seconds },
       prompt, score: built.summary, score_notes: built.notes, shaped_by: compiled.descriptors, sources: tasteSources(compiled.descriptors),
       left_out: compiled.dropped, bpm: Math.round(built.summary.tempo), elapsed_ms: made.elapsed_ms };
+  }
+
+  // A match reaches the model without its URI; the host keeps it under the match's reference.
+  #hostSpotifyMatch(match) {
+    const ref = match?.item_ref_id;
+    const known = ref ? this.spotifyHostReadItems().find((item) => item.item_ref_id === ref) : null;
+    const uri = typeof known?.uri === "string" ? known.uri : typeof match?.uri === "string" ? match.uri : null;
+    return { known, uri };
   }
 
   // The taste compiled for a track or a stream, and what its receipts keep of why.
@@ -5361,50 +5363,9 @@ export class MoondogApplication {
     transaction.listeningWebCalls = (transaction.listeningWebCalls ?? 0) + 1;
   }
 
-  toolsStatus() {
+  // What is ready now, for the listener's tool list and the agent's alike.
+  #capabilityReadiness() {
     return {
-      registry_version:
-        "a3-s3-open-similarity+a4-s4+rediscovery+historical-returns+time-capsule+back-to-back/1",
-      capabilities: listCapabilities({
-        profileExplorationReady: this.profileExplorationReady(),
-        profileBuildReady: this.profileBuildReady(),
-        domainServicesReady: this.domainServicesReady(),
-        profileServicesReady: this.profileServicesReady(),
-        playlistServicesReady: this.playlistServicesReady(),
-        rediscoveryReady: this.rediscoveryServicesReady(),
-        historicalReturnReady: this.historicalReturnServicesReady(),
-        timeCapsuleReady: this.timeCapsuleServicesReady(),
-        backToBackReady: this.backToBackServicesReady(),
-        memoryReady: this.memoryStore !== null,
-        spotifyReady: this.spotifyReady(),
-        musicCatalogReady: this.musicCatalogReady(),
-        musicDiscoveryReady: this.musicDiscoveryReady(),
-        musicSimilarityReady: this.musicSimilarityReady(),
-        ...this.webLookupOptions(),
-      musicPreviewReady: this.musicPreviewReady(),
-      tasteChoicesReady: this.tasteChoicesReady(),
-      localGenerationReady: this.localGenerationReady(),
-      scoreGenerationReady: this.scoreGenerationReady(),
-      }).map(capability => capability.state === "enabled" && this.#playbackServiceExcludes(capability.id)
-        ? { ...capability, state: "blocked", blocked_by: capability.id === "listening.now" ? "no_readable_player" : capability.id === "music_app.control" ? "no_music_app" : capability.id === "playback.service" ? "no_playback_service"
-          : neteaseCapabilities.has(capability.id) ? "netease_not_ready" : capability.id.startsWith("music.generate.stream") ? "stream_not_ready"
-          : "playback_service_not_spotify" } : capability),
-    };
-  }
-
-  // With another music service chosen, Spotify does not play or queue anything; NetEase's
-  // tools exist only while it plays. What the listener plays is read wherever it can be.
-  #playbackServiceExcludes(capabilityId) {
-    if (capabilityId.startsWith("music.generate.stream")) return !this.streamReady();
-    if (capabilityId === "listening.now") return !this.listeningReadable();
-    if (capabilityId === "music_app.control") return this.musicApp?.available !== true;
-    if (capabilityId === "playback.service") return !this.playbackStatus().services.some((entry) => entry.available);
-    if (neteaseCapabilities.has(capabilityId)) return !this.neteaseReady();
-    return this.playbackService !== "spotify" && spotifyPlaybackCapabilities.has(capabilityId);
-  }
-
-  agentCapabilityDescriptors() {
-    return listAgentCapabilityDescriptors({
       profileExplorationReady: this.profileExplorationReady(),
       profileBuildReady: this.profileBuildReady(),
       domainServicesReady: this.domainServicesReady(),
@@ -5424,7 +5385,33 @@ export class MoondogApplication {
       tasteChoicesReady: this.tasteChoicesReady(),
       localGenerationReady: this.localGenerationReady(),
       scoreGenerationReady: this.scoreGenerationReady(),
-    }).filter(descriptor => !this.#playbackServiceExcludes(descriptor.capability_id) &&
+    };
+  }
+
+  toolsStatus() {
+    return {
+      registry_version:
+        "a3-s3-open-similarity+a4-s4+rediscovery+historical-returns+time-capsule+back-to-back/1",
+      capabilities: listCapabilities(this.#capabilityReadiness()).map(capability => capability.state === "enabled" && this.#playbackServiceExcludes(capability.id)
+        ? { ...capability, state: "blocked", blocked_by: capability.id === "listening.now" ? "no_readable_player" : capability.id === "music_app.control" ? "no_music_app" : capability.id === "playback.service" ? "no_playback_service"
+          : neteaseCapabilities.has(capability.id) ? "netease_not_ready" : capability.id.startsWith("music.generate.stream") ? "stream_not_ready"
+          : "playback_service_not_spotify" } : capability),
+    };
+  }
+
+  // With another music service chosen, Spotify does not play or queue anything; NetEase's
+  // tools exist only while it plays. What the listener plays is read wherever it can be.
+  #playbackServiceExcludes(capabilityId) {
+    if (capabilityId.startsWith("music.generate.stream")) return !this.streamReady();
+    if (capabilityId === "listening.now") return !this.listeningReadable();
+    if (capabilityId === "music_app.control") return this.musicApp?.available !== true;
+    if (capabilityId === "playback.service") return !this.playbackStatus().services.some((entry) => entry.available);
+    if (neteaseCapabilities.has(capabilityId)) return !this.neteaseReady();
+    return this.playbackService !== "spotify" && spotifyPlaybackCapabilities.has(capabilityId);
+  }
+
+  agentCapabilityDescriptors() {
+    return listAgentCapabilityDescriptors(this.#capabilityReadiness()).filter(descriptor => !this.#playbackServiceExcludes(descriptor.capability_id) &&
       (this.libraryReady() || !descriptor.capability_id.startsWith("collection.")));
   }
 
@@ -5480,9 +5467,8 @@ export class MoondogApplication {
     return structuredClone(this.pendingSpotifyPlaylist?.discoverySources ?? []);
   }
 
-  async searchMusicCatalog(input) {
-    const { catalog, domainServices } = this.requireMusicDiscovery();
-    const result = await catalog.searchTracks(input);
+  // Public catalog results become a candidate set for this prompt, without songs the listener asked to leave out as known.
+  #externalCandidates(domainServices, result) {
     if (result.state !== "resolved" || result.tracks.length === 0) {
       return {
         ...result,
@@ -5510,6 +5496,12 @@ export class MoondogApplication {
     };
   }
 
+  async searchMusicCatalog(input) {
+    const { catalog, domainServices } = this.requireMusicDiscovery();
+    const result = await catalog.searchTracks(input);
+    return this.#externalCandidates(domainServices, result);
+  }
+
   async discoverSimilarMusic({ seedTrackRefId, mode, limit } = {}) {
     const { similarity, domainServices } = this.requireMusicSimilarity();
     const seedTrack = this.promptProfileSeed?.track_ref_id === seedTrackRefId
@@ -5527,33 +5519,7 @@ export class MoondogApplication {
       release: seedTrack.release,
       ...result.seed,
     };
-    if (result.state !== "resolved" || result.tracks.length === 0) {
-      return {
-        ...result,
-        seed,
-        candidate_set_id: null,
-        candidate_scope: "external_catalog",
-        excluded_library_matches: 0,
-        expires_on: "prompt_end",
-      };
-    }
-    const registered = domainServices.registerExternalCandidateSet({
-      tracks: result.tracks,
-      source: result.source,
-      excludeKnown: unheardRequested(this.pendingPlaylistPromptTransaction?.userText),
-    });
-    if (registered.result_count > 0) {
-      this.recordPromptDiscoverySource(registered.source);
-    }
-    return {
-      ...result,
-      ...registered,
-      seed,
-      state:
-        registered.result_count > 0
-          ? "resolved"
-          : "not_found_after_library_filter",
-    };
+    return this.#externalCandidates(domainServices, { ...result, seed });
   }
 
   async searchLibrary(input) {
