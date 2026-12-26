@@ -197,7 +197,7 @@ const localMusicFiles = [
   "tests/importers/local-music.test.mjs",
   "tests/importers/playlist-file.test.mjs",
 ];
-export const maximumReleaseEntries = 634 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
+export const maximumReleaseEntries = 635 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
 export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
 
@@ -210,6 +210,7 @@ export const requiredReleasePaths = new Set([
   ".github/ISSUE_TEMPLATE/product-idea.yml",
   ".github/workflows/ci.yml",
   ".gitignore",
+  ".oxlintrc.json",
   "AGENTS.md",
   "CONTRIBUTING.md",
   "LICENSE",
@@ -272,6 +273,17 @@ export const requiredIgnoredPaths = [
   "profile.sqlite3",
   "app/signing.p8",
 ];
+
+/**
+ * The history to check, as arguments for git rev-list. GitHub's run for a pull request reads what the pull
+ * request would put on its base branch and that branch itself, so another branch's unmerged work can't fail
+ * it. Every other run, such as a release, a push to main or one by hand, reads every branch, tag and remote.
+ */
+export function historyRevisions(environment = process.env) {
+  if (environment.GITHUB_EVENT_NAME !== "pull_request") return ["HEAD", "--branches", "--tags", "--remotes"];
+  if (!environment.GITHUB_BASE_REF) throw new Error("A pull request's run does not name its base branch");
+  return ["HEAD", `refs/remotes/origin/${environment.GITHUB_BASE_REF}`];
+}
 
 export function validateReleasePath(relativePath) {
   const issues = [];
