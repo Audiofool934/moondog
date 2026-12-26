@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
+import { closeSync, fstatSync, openSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ import { clientEnvironment, environmentFor, readClientEnvironment } from "../../
 import { RUN_VARIABLES, runsWithoutServer, secureDirectory, SERVER_PROTOCOL, serverPaths, usesServer } from "../../src/runtime/server/protocol.mjs";
 import { askServer, connectToServer, createRuntimeClient, stopServer } from "../../src/runtime/server/runtime-client.mjs";
 import { createRuntimeServer } from "../../src/runtime/server/runtime-server.mjs";
-import { findMacApp, launchdJob, serverEnvironment, startServer } from "../../src/runtime/server/start-server.mjs";
+import { closeInheritedFiles, findMacApp, launchdJob, serverEnvironment, startServer } from "../../src/runtime/server/start-server.mjs";
 
 const posix = { skip: process.platform === "win32", timeout: 20_000 };
 
@@ -271,6 +272,51 @@ test("a server that cannot start is given up soon, and the client can do without
   // Something else at the socket's place.
   await mkdir(path.join(paths.socket, "taken"), { recursive: true });
   await assert.rejects(client.openRoom({}, { onMessage() {} }), { code: "server_unavailable" });
+});
+
+test("a server whose files are gone lets its reply end, then leaves the clients to the next one", posix, async (t) => {
+  const { environment, paths } = await directories(t);
+  let gone = false;
+  let running = 1;
+  const make = () => createRuntimeServer({ paths, version: "0.4.0", runCommand: async () => ({}), outdated: () => gone, running: () => running,
+    openRoom: async (_params, { send }) => {
+      const { promise: ended, resolve } = Promise.withResolvers();
+      return { ended, receive: send, interrupt: resolve, leave(restart) { send({ type: "exit", restart }); resolve(); } };
+    } });
+  const server = make();
+  await server.listen();
+  t.after(() => server.stop({ mode: "interrupt" }));
+  const heard = [];
+  let next = null;
+  const client = () => { const made = createRuntimeClient({ environment, version: "0.4.0", start: async () => {
+    next ??= make();
+    gone = false;
+    await next.listen();
+    return { exited: new Promise(() => {}) };
+  } }); t.after(() => made.close()); return made; };
+  t.after(() => next?.stop({ mode: "interrupt" }));
+  await client().openRoom({}, { onMessage: (message) => heard.push(message) });
+  gone = true;
+  await client().openRoom({}, { onMessage() {} });
+  assert.equal(next, null, "a reply is running, so it still takes clients");
+  running = 0;
+  await client().openRoom({}, { onMessage() {} });
+  assert.ok(next, "the last one is in another server");
+  assert.deepEqual(heard, [{ type: "exit", restart: 0 }]);
+});
+
+test("a server closes what it inherited from Electron, and nothing else", { skip: process.platform !== "linux" }, async (t) => {
+  const { paths } = await directories(t);
+  await mkdir(paths.state, { recursive: true });
+  const file = path.join(paths.state, "window");
+  await writeFile(file, "");
+  const [passed, other] = [openSync(file), openSync(file)];
+  t.after(() => closeSync(other));
+  const environment = { MOONDOG_INHERITED_FILES: JSON.stringify([[passed, file], [other, "socket:[1]"], [9_999, file]]) };
+  closeInheritedFiles(environment);
+  assert.throws(() => fstatSync(passed), { code: "EBADF" });
+  assert.ok(fstatSync(other).isFile());
+  assert.deepEqual(environment, {});
 });
 
 test("a room that fails after its client has gone ends no other room, and errors without end do end the server", posix, async (t) => {

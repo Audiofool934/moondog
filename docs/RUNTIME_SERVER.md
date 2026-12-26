@@ -159,6 +159,7 @@ This section describes the server as phase 3 left it.
 
 `scripts/moondog.mjs serve` starts the runtime and listens.
 Clients start it on demand, detached from themselves, with its output going to `server.log` in the state directory.
+On Linux it first closes the window's sockets and storage, which Electron passes on to what it starts. Otherwise the app could not open again beside its own server.
 
 One server serves one pair of state and config directories.
 It exits 60 seconds after the last client leaves, once no room is left. A room whose client left stays until its reply ends.
@@ -380,6 +381,7 @@ The desktop's are reached over the client's connection, by the same [player brid
 - **Quit** lets go of the room. A running reply goes on, and the terminal says so. Another window or terminal can stop it.
 - **`moondog update`** [refuses](https://github.com/Audiofool934/moondog/blob/8b43839/src/core/application-update.mjs#L202) while another Moondog process from that install is running, which would include the server. It first asks an idle server to stop, and so does `data reset`. One with a client or a reply is left alone, and the update is refused as before.
 - **A desktop update** replaces the files that any server from the app runs from, even one the terminal started. The app interrupts and stops that server before it installs. A reply this cuts off is saved with a note that it did not finish. Open terminals wait up to 45 seconds for the new one.
+- **Files replaced any other way**, such as an app dragged over the old one. The server sees that its own launcher is another file. Once no reply runs and a client comes or goes, it hands its clients to the next server.
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
 - **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops.
 
@@ -393,7 +395,7 @@ The desktop's are reached over the client's connection, by the same [player brid
 
 Still to do:
 
-- Try a real update install and a signed build on a Mac.
+- Try a real update install and a signed build on a Mac. On Linux, an AppImage was updated from a local feed while a terminal's reply ran: the terminal came back to its conversation in the new version's server, with the text saved and marked unfinished.
 - Pass Music app reads from a terminal to a server that npm started. Until then such a server asks macOS for its own permission.
 - One release after it became the default, remove the fallback, cross-process polling, and `conversation_writers`.
 

@@ -36,8 +36,9 @@ export function containErrors({ output = process.stderr, exit = () => process.ex
  * once its last reply is saved. runCommand(params) returns a one-shot command's answer. busy(): whether
  * anything else would be lost if the process ended. paths: from serverPaths. settings: the names of the
  * settings the server started with, for its status. windows: whether this server can draw the desktop's room.
+ * outdated(): whether the files this server runs from are gone or replaced.
  */
-export function createRuntimeServer({ openRoom, runCommand, busy = () => false, running = () => 0, paths, version, settings = [], windows = false,
+export function createRuntimeServer({ openRoom, runCommand, busy = () => false, running = () => 0, paths, version, settings = [], windows = false, outdated = () => false,
   onClose = async () => {}, idleMs = IDLE_EXIT_MS, maxBacklog = MAX_BACKLOG_BYTES }) {
   const clients = new Set();
   const sockets = new Set();
@@ -48,8 +49,16 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
   let stopping = null;
   const occupied = () => rooms.size > 0 || working > 0 || busy();
 
+  // Without its files a server can't load what it has not needed yet, and macOS takes back its permission to
+  // read Music. Once no reply runs, it leaves the clients to the next one.
+  function makeWay() {
+    if (!outdated() || running() > 0 || working > 0) return false;
+    void stop({ restart: 0 });
+    return true;
+  }
   function watchIdle() {
     clearTimeout(idleTimer);
+    if (!stopping && makeWay()) return;
     if (clients.size || stopping) return;
     // A room whose client left stays until its reply ends, and gets another turn of the clock.
     idleTimer = setTimeout(() => { if (occupied()) watchIdle(); else void stop(); }, idleMs);
@@ -93,6 +102,7 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
       throw coded("protocol_mismatch", `This Moondog server is version ${version}, and the client is version ${String(theirs)}.`, { protocol: SERVER_PROTOCOL, version });
     }
     if (state !== paths.state || config !== paths.config) throw coded("different_directories", "A Moondog server with another config directory is using this state directory.");
+    if (makeWay()) throw coded("server_stopping", "The Moondog server is stopping.");
     client.kind = kind === "desktop" ? "desktop" : "terminal";
     client.greeted = true;
     clearTimeout(client.helloTimer);

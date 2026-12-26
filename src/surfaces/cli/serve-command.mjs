@@ -1,6 +1,6 @@
 // moondog serve: the local server that the desktop and the terminal share. Clients start it; run by hand it
 // stays in the foreground.
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -11,6 +11,7 @@ import { MEMORY_IN_USE_EXIT, RUN_VARIABLES, SERVER_OWNS_EXIT, serverPaths } from
 import { createRoomHost } from "../../runtime/server/room-host.mjs";
 import { askServer } from "../../runtime/server/runtime-client.mjs";
 import { containErrors, createRuntimeServer } from "../../runtime/server/runtime-server.mjs";
+import { closeInheritedFiles, LAUNCHER } from "../../runtime/server/start-server.mjs";
 import { syncRecentSpotifyListening } from "./room-services.mjs";
 
 const USAGE = "Usage: moondog serve [--status | --stop [--now]].";
@@ -24,6 +25,7 @@ const loadWindow = async () => {
   return { runRoom: runWindowRoom, createPlayer: createWindowPreviewPlayer };
 };
 
+const launcherId = () => statSync(LAUNCHER, { throwIfNoEntry: false })?.ino ?? null;
 const ownerRuns = async ({ owner }) => {
   try { return process.kill(Number(await readFile(owner, "utf8")), 0); }
   catch (error) { return error.code === "EPERM"; }
@@ -51,6 +53,8 @@ export async function runServeCommand({ args, version, output = process.stdout, 
     return;
   }
 
+  closeInheritedFiles(environment);
+  const launcher = launcherId();
   let memoryStore;
   try { memoryStore = await ownMemory(environment); }
   catch (error) {
@@ -71,7 +75,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
     const windows = existsSync(WINDOW);
     const rooms = createRoomHost({ services, lyrics, window: windows ? loadWindow : null });
     const server = createRuntimeServer({ openRoom: rooms.openRoom, runCommand: rooms.runCommand, running: () => rooms.replies.sessions().length,
-      paths, version, idleMs, windows, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
+      paths, version, idleMs, windows, outdated: () => launcherId() !== launcher, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
     containErrors();
     output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket}\n`);
