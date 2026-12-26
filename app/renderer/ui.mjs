@@ -267,3 +267,14 @@ export function travel(sleeve, from) {
   ], { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
   animation.onfinish = animation.oncancel = () => sleeve.classList.remove("travelling");
 }
+
+// A small cover that can't load gives way to a plain sleeve, never a broken-image mark.
+export function thumb(src, lazy = false) {
+  if (!src) return make("span", "thumb");
+  const image = make("img");
+  image.alt = "";
+  if (lazy) image.loading = "lazy";
+  image.addEventListener("error", () => image.replaceWith(make("span", "thumb")), { once: true });
+  image.src = src;
+  return image;
+}

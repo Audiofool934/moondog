@@ -76,6 +76,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - A poster is one engraved sheet to keep, printed from a playlist or album (its page's menu, Make a poster…) or from the listening on the Taste page's record (Poster, beside its range).
   A playlist's record has a band for each song from the rim in, in the colour of its cover, with a width and a swell of the song's own that are the same on every print. A history's bands swell with the plays, and its rows name each year's song, or the artist played most in each part of a shorter range.
   It prints on light or dark paper and saves as an A4 PNG at 300 dots an inch, only where the save dialog says. It is drawn in the window and sent nowhere.
+- A song can be printed too, as the land it made. With Settings › Appearance › Move with the music on, the window keeps how loud each moment was and which notes sounded;
+  once a quarter of the song has been heard, the full window offers its poster. Each line is a moment, the first at the back, risen where its notes lie, and level where nothing was heard.
+  It is kept for the last six songs, only in the window's memory, and never leaves the Mac unless you save the picture (`song-land.mjs`).
 - Conversations on the left are the terminal's conversations, in both directions: one started here shows up in `/resume`, and the other way round.
   While the window shows, a conversation or folder saved in the terminal appears within about two seconds; the core asks SQLite whether another process wrote to the memory store, so nothing is sent when nothing changed.
   The window and the terminal show the same conversation: the one either opened last, with `/new`, `/resume`, `/branch`, Branch, the sidebar or a launch.

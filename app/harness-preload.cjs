@@ -1471,6 +1471,8 @@ window.__harness = {
   },
   state: null,
   send,
+  // What the app's listening sends while music plays, for checks of what moves with it.
+  hear,
   player,
   collection,
   tastePage,
