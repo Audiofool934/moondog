@@ -7,6 +7,8 @@ import { icon, make, name, thumb } from "./ui.mjs";
  */
 export function createUpNext({ list, panel, state, send, t, menu, previews, room }) {
   let drawnQueue = "";
+  // The last queued song, played from its row, leaves no row to focus; the next one to come takes the focus then.
+  let owed = false;
 
   function queueItem(track, at) {
     const item = make("li");
@@ -187,7 +189,9 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
       const rows = [...list.querySelectorAll(QUEUE_ROWS)];
       const to = at >= 0 ? rows[Math.min(at, rows.length - 1)] : rows[0];
       for (const each of rows) each.tabIndex = each === to ? 0 : -1;
-      if (at >= 0) to?.focus();
+      const waiting = at >= 0 || (owed && document.activeElement === document.body);
+      if (waiting) to?.focus();
+      owed = waiting && !to;
     }
   }
 
