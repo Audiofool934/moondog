@@ -142,7 +142,7 @@ Phase 1 stands on its own if phases 2 and 3 are never built.
 
 ## Phase 2: a server, on isolated state only
 
-**Implemented**, except for the Mac results listed [below](#mac-checks).
+**Implemented**, and [checked on a Mac](#mac-checks).
 The desktop and the terminal do not use it yet. That is phase 3.
 
 | File | What it does |
@@ -248,12 +248,26 @@ The check used a stand-in script, not a server, with the installed and signed 0.
 
 A permission given to Terminal would probably not carry over once Terminal quits. That is inferred, not tested.
 
-Not tested: the real server, Music while it is playing, a Mac that never gave permission, files replaced during an app update, and logging out.
-The first real server build has to cover these. They still need results, and macOS has been updated since the checks above.
+The real server was checked on 2026-12-26, on macOS 27.3.1 with Apple silicon.
+It ran from an unsigned packaged app, with temporary state and a made-up model.
+
+| Question | Result |
+| --- | --- |
+| Does `launchd` start the app's server? | Yes. Its parent is `launchd`. Four made-up keys in the terminal reached no file, and the job file is private. |
+| Does a reply outlive its terminal? | Yes. The terminal was hung up mid-reply. The reply was saved whole, a new client read it, and the server left 60 seconds after the last client did. |
+| Can the server read the Music app? | Yes, with Music stopped. Nothing was playing, so paused and playing songs were not seen. |
+| Does the server survive its files being replaced? | Replies and new connections do. Reading Music does not: once the old files are deleted, macOS refuses it until the server restarts. |
+| Does a newer client replace the server? | Yes, after its reply ended. The older client was then told to update. |
+
+So the desktop has to stop the server before it installs an update.
+An app replaced by hand leaves a server that says Music is not allowed until it restarts, although the permission is on.
+After the server ends, its stopped `launchd` job stays until the next logout, and its job file stays in the state directory.
+
+Not tested: Music while it is paused or playing, a Mac that never gave permission, logging out, and a signed build of the server.
 
 ### Who starts the server on a Mac
 
-Decided on 2026-12-26. Starting through `launchd` is built and tested with a stand-in for `launchctl`, not yet on a Mac. Passing Music app reads from a client is not built, because no client uses the server yet.
+Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac. Passing Music app reads from a client is not built, because no client uses the server yet.
 
 | Installed | What starts the server | Who reads the Music app |
 | --- | --- | --- |
@@ -275,8 +289,6 @@ It fits the rest of this spec with these rules:
 - Killing the server mid-reply and reconnecting shows the saved text once, marked interrupted, with waiting inputs held.
 - Dropping the connection after `submit` and before its answer makes one run.
 - A client that stops reading does not delay another client's text.
-
-Still to do: a written result for the untested Mac cases above.
 
 ## Phase 3: the real profile
 

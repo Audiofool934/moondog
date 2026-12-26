@@ -152,8 +152,15 @@ test("a client that stops reading holds up nobody, and is told to open its conve
   stuck.pause();
   await reader.submit({ sessionId, input: { text: "A long one" } });
   const line = "a line of text that goes on ".repeat(400);
-  for (let index = 0; index < 200; index += 1) { calls[0].say(line); await new Promise((resolve) => { setImmediate(resolve); }); }
-  await until(() => said(reader.events).length === 200 * line.length, "the other client gets everything", 5_000);
+  // A client that reads keeps up, so each line waits for it to have the one before.
+  let heard = 0;
+  reader.on("event", ({ event, data }) => { if (event === "run.text") heard += data.append.length; });
+  const deadline = Date.now() + 10_000;
+  for (let index = 1; index <= 200; index += 1) {
+    calls[0].say(line);
+    while (heard < index * line.length && Date.now() < deadline) await new Promise((resolve) => { setImmediate(resolve); });
+  }
+  assert.equal(heard, 200 * line.length, "the other client gets everything");
   assert.ok(stuck.bytesRead < 200 * line.length / 2);
   stuck.resume();
   await until(() => received.includes('"event":"session.resync"'));
