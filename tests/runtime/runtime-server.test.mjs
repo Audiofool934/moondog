@@ -197,10 +197,10 @@ test("the socket is private, and a long path moves to a private directory", posi
   await secureDirectory(paths.state);
 });
 
-test("the server never starts with a model, a key or a terminal, and a client uses it only when asked", posix, async (t) => {
+test("the server never starts with a model, a key or a terminal, and a client uses it unless told not to", posix, async (t) => {
   const { environment } = await directories(t);
-  assert.deepEqual([usesServer({}, "darwin"), usesServer({ MOONDOG_SERVER: "on" }, "darwin"), usesServer({ MOONDOG_SERVER: "off" }, "darwin"), usesServer({ MOONDOG_SERVER: "1" }, "win32")],
-    [false, true, false, false]);
+  assert.deepEqual([usesServer({}, "darwin"), usesServer({ MOONDOG_SERVER: "off" }, "darwin"), usesServer({ MOONDOG_SERVER: "0" }, "linux"), usesServer({ MOONDOG_SERVER: "1" }, "win32")],
+    [true, false, false, false]);
   const sent = serverEnvironment({ state: "/s", config: "/c" }, { ...environment, OPENAI_API_KEY: "fictional", MOONDOG_MODEL: "m", MOONDOG_LYRICS: "off", TERM: "xterm" });
   assert.deepEqual([sent.OPENAI_API_KEY, sent.MOONDOG_MODEL, sent.TERM, sent.MOONDOG_LYRICS, sent.MOONDOG_STATE_HOME], [undefined, undefined, undefined, "off", "/s"]);
   // Every variable a provider asks for has to be one a client can send.

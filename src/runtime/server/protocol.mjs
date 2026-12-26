@@ -30,12 +30,12 @@ export const MEMORY_IN_USE_EXIT = 75;
 export const coded = (code, message, details) => Object.assign(new Error(message), { code }, details);
 
 /**
- * Whether this client uses the server. MOONDOG_SERVER=off keeps the application in the client, as before the
- * server, for one release.
+ * Whether this client uses the server. For one release, MOONDOG_SERVER=off keeps the application in the
+ * client, as before.
  */
 export function usesServer(environment = process.env, platform = process.platform) {
   const choice = environment.MOONDOG_SERVER?.trim().toLowerCase();
-  return platform !== "win32" && ["1", "on"].includes(choice);
+  return platform !== "win32" && !["0", "off"].includes(choice);
 }
 
 // No server can be had: another Moondog keeps the memory open, or none starts. The client then runs on its own.

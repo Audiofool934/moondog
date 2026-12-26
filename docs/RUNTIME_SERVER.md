@@ -1,6 +1,6 @@
 # Moondog runtime and server: phases 1 to 3
 
-**Build spec** · Phases 1 to 3 are implemented · Phase 3 is off until `MOONDOG_SERVER=on`
+**Build spec** · Phases 1 to 3 are implemented · `MOONDOG_SERVER=off` turns the server off for one release
 
 Links to line numbers point at [0.4.0-beta.12](https://github.com/Audiofool934/moondog/tree/8b43839), the code this was written against.
 
@@ -260,11 +260,21 @@ So the desktop has to stop the server before it installs an update.
 An app replaced by hand leaves a server that says Music is not allowed until it restarts, although the permission is on.
 After the server ends, its stopped `launchd` job stays until the next logout, and its job file stays in the state directory.
 
-Not tested: Music while it is paused or playing, a Mac that never gave permission, logging out, and a signed build of the server.
+The two clients on the server were checked the same day, with the same kind of app:
+
+| Question | Result |
+| --- | --- |
+| Do both clients share a reply? | Yes. It grew in both, at most one word apart, and each could stop the other's. |
+| Does quitting leave the reply running? | Yes. The app was gone in about a second and the reply was saved whole. |
+| Do they come back after the server is killed? | Yes, three times out of three, in 1.4 to 4.9 seconds, with the text once and nothing asked again. |
+| Do previews and local files play? | Yes, a preview in the app, and a local song in the app and in the terminal. |
+| Does the server read a protected folder, such as Downloads? | macOS asks in Moondog's name. The app kept answering while the question waited. |
+
+Not tested: Music while it is paused or playing, a Mac that never gave permission, logging out, a real update install, and a signed build of the server.
 
 ### Who starts the server on a Mac
 
-Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac. Passing Music app reads from a client is not built, because no client uses the server yet.
+Decided on 2026-12-26. Starting through `launchd` is built and checked on a Mac. Passing Music app reads from a client is not built.
 
 | Installed | What starts the server | Who reads the Music app |
 | --- | --- | --- |
@@ -284,9 +294,9 @@ It fits the rest of this spec with these rules:
 
 ## Phase 3: the real profile
 
-**Implemented** for macOS and Linux, and off by default.
-`MOONDOG_SERVER=on` turns it on, for a terminal and for the desktop separately.
-It becomes the default after it has been tried on a Mac.
+**Implemented** for macOS and Linux, and on by default.
+For one release, `MOONDOG_SERVER=off` keeps a terminal or the desktop on its own, as before.
+Windows does not use the server yet.
 
 ### The rooms move, not the calls
 
@@ -377,9 +387,9 @@ The desktop's are reached over the client's connection, by the same [player brid
 
 Still to do:
 
-- Try the desktop, an update, and playback on a Mac, with and without the npm version.
+- Try a real update install and a signed build on a Mac.
 - Pass Music app reads from a terminal to a server that npm started. Until then such a server asks macOS for its own permission.
-- Turn it on by default. One release later, remove the fallback, cross-process polling, and `conversation_writers`.
+- One release after it became the default, remove the fallback, cross-process polling, and `conversation_writers`.
 
 ## Owner decisions
 

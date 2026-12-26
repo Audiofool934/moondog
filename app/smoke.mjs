@@ -201,6 +201,10 @@ try {
     else { try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already closed. */ } }
     await exit.catch(() => {});
   }
+  // The app leaves its server for a minute, in case it opens again.
+  if (process.platform !== "win32") await promisify(execFile)(process.execPath, [path.join(here, "..", "scripts", "moondog.mjs"), "serve", "--stop", "--now"], {
+    env: { ...hostEnvironment, MOONDOG_CONFIG_HOME: path.join(isolated, "config"), MOONDOG_STATE_HOME: path.join(isolated, "state") },
+  }).catch((error) => { log += `\n${error.message}`; });
   await writeFile(path.join(out, `${process.platform}.log`), log).catch(() => {});
   await rm(isolated, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
