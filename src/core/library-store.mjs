@@ -26,6 +26,8 @@ export const MAX_ENTRIES = 2000;
 const MAX_SOURCE_LIBRARY = 50_000;
 // The listener's own files are all theirs to keep, so their limit is only a guard.
 const MAX_LOCAL_LIBRARY = 250_000;
+// How long one part of a long write may take.
+const PART_MS = 15;
 export const sourceLibraryId = (provider) => `library:${provider}`;
 const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file", "local"]);
 // "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
@@ -462,14 +464,15 @@ class LibraryStore {
 
   #now() { return new Date(this.#clock()).toISOString(); }
   #open() { if (this.#closed) throw libraryError("library_closed", "The library is closed."); }
+  // This connection's own writes leave its data version alone, so its surfaces hear of them here.
+  #announce() { for (const listener of this.#listeners) { try { listener(); } catch { /* A surface's redraw can't undo the write. */ } } }
   #transaction(work, notify = true) {
     this.#open();
     this.#database.exec("BEGIN IMMEDIATE");
     try {
       const result = work();
       this.#database.exec("COMMIT");
-      // This connection's own writes leave its data version alone, so its surfaces hear of them here.
-      if (notify) for (const listener of this.#listeners) { try { listener(); } catch { /* A surface's redraw can't undo the write. */ } }
+      if (notify) this.#announce();
       return result;
     } catch (error) {
       rollBack(this.#database);
@@ -907,9 +910,54 @@ class LibraryStore {
    * the collection to what the service holds now: a song still there keeps its entry, a new one is added, one
    * that left is removed. A song the listener put in the collection themselves stays.
    */
-  saveSourceLibrary(provider, songs, { name, complete = true } = {}) {
+  saveSourceLibrary(provider, songs, options) {
+    const { incoming, ...result } = this.#transaction(() => {
+      const work = this.#sourceLibrary(provider, songs, options);
+      for (;;) { const { done, value } = work.next(); if (done) return value; }
+    });
+    const leadArtist = artistNamer(incoming);
+    const albums = new Set(incoming.filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
+    return { ...result, albums: albums.size };
+  }
+
+  /**
+   * The same, for a library large enough that one write would hold every window up: it is written in short parts,
+   * with a wait between them, and the library's surfaces hear of it at the end. When something else writes to the
+   * library meanwhile, the rest is written at once, from what is there then.
+   */
+  async fillSourceLibrary(provider, songs, options, wait) {
+    const work = this.#sourceLibrary(provider, songs, options);
+    const playlist = this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?");
+    let version = null;
+    for (;;) {
+      const part = this.#transaction(() => {
+        if (version !== null && (this.dataVersion() !== version || !playlist.get(sourceLibraryId(provider)))) return null;
+        version = this.dataVersion();
+        return work.next();
+      }, false);
+      if (!part) { this.saveSourceLibrary(provider, songs, options); return; }
+      if (part.done) break;
+      await wait();
+    }
+    this.#announce();
+  }
+
+  // Yields every few milliseconds, where what is written so far can stand on its own.
+  *#sourceLibrary(provider, songs, { name, complete = true, partMs = PART_MS } = {}) {
     if (!Object.hasOwn(SOURCE_REF, provider)) throw libraryError("library_invalid", "That service has no library to keep.");
     if (!Array.isArray(songs)) throw libraryError("library_invalid", "The source must supply a list of songs.");
+    let since = performance.now();
+    const due = () => performance.now() - since > partMs;
+    const playlistId = sourceLibraryId(provider);
+    const at = this.#now();
+    const source = JSON.stringify({ provider, kind: "library", read_at: at });
+    if (this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(playlistId)) {
+      this.#database.prepare("UPDATE library_playlists SET source_json = ? WHERE playlist_id = ?").run(source, playlistId);
+    } else {
+      this.#database.prepare(`INSERT INTO library_playlists(playlist_id, folder_id, name, origin, source_json, position, created_at, updated_at)
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`).run(playlistId, cleanText(name, 120, "Playlist name"), provider, source, 1e9, at, at);
+      this.#place({ id: playlistId, kind: "playlist" }, null, null);
+    }
     const keyOf = (entry) => JSON.stringify([entry.refs?.[SOURCE_REF[provider]] ?? "", nameKey(entry.title), nameKey(entry.artist_credit), nameKey(entry.album ?? "")]);
     const incoming = new Map();
     let unreadable = 0;
@@ -922,60 +970,57 @@ class LibraryStore {
         if (error.code !== "library_invalid") throw error;
         unreadable += 1;
       }
+      if (due()) { yield; since = performance.now(); }
     }
-    return this.#transaction(() => {
-      const playlistId = sourceLibraryId(provider);
-      const at = this.#now();
-      const source = JSON.stringify({ provider, kind: "library", read_at: at });
-      if (this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(playlistId)) {
-        this.#database.prepare("UPDATE library_playlists SET source_json = ? WHERE playlist_id = ?").run(source, playlistId);
-      } else {
-        this.#database.prepare(`INSERT INTO library_playlists(playlist_id, folder_id, name, origin, source_json, position, created_at, updated_at)
-          VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`).run(playlistId, cleanText(name, 120, "Playlist name"), provider, source, 1e9, at, at);
-        this.#place({ id: playlistId, kind: "playlist" }, null, null);
-      }
-      const rows = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? ORDER BY position").all(playlistId);
-      const held = new Map();
-      const own = [];
-      for (const row of rows) {
-        if (row.added_by !== "source") { own.push(row.entry_id); continue; }
+    const held = new Map();
+    const own = [];
+    const rows = [];
+    const page = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? AND (position, entry_id) > (?, ?) ORDER BY position, entry_id LIMIT 500");
+    for (let last = { position: -1, entry_id: "" }; last;) {
+      const some = page.all(playlistId, last.position, last.entry_id);
+      for (const row of some) {
+        rows.push(row);
+        if (row.added_by !== "source") { own.push(row); continue; }
         const key = keyOf(entryOf(row));
         if (!held.has(key)) held.set(key, row);
       }
-      const keptIds = new Set();
-      const update = this.#database.prepare("UPDATE library_entries SET album = ?, refs_json = ? WHERE entry_id = ?");
-      const insert = this.#database.prepare(`INSERT INTO library_entries(entry_id, playlist_id, position, kind, title, artist_credit, album, isrc, made_id, refs_json, added_by, added_at)
-        VALUES (?, ?, ?, 'song', ?, ?, ?, ?, NULL, ?, 'source', ?)`);
-      const order = [];
-      let added = 0;
-      for (const [key, entry] of incoming) {
-        const row = held.get(key);
-        if (row) {
-          const refs = JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...entry.refs });
-          if (refs !== row.refs_json) update.run(entry.album, refs, row.entry_id);
-          keptIds.add(row.entry_id);
-          order.push(row.entry_id);
-        } else {
-          const entryId = randomUUID();
-          insert.run(entryId, playlistId, 1e9, entry.title, entry.artist_credit, entry.album, entry.isrc, JSON.stringify(entry.refs), at);
-          order.push(entryId);
-          added += 1;
-        }
+      last = some.at(-1);
+      if (due()) { yield; since = performance.now(); }
+    }
+    const kept = new Set();
+    const update = this.#database.prepare("UPDATE library_entries SET album = ?, refs_json = ? WHERE entry_id = ?");
+    const move = this.#database.prepare("UPDATE library_entries SET position = ? WHERE entry_id = ?");
+    const insert = this.#database.prepare(`INSERT INTO library_entries(entry_id, playlist_id, position, kind, title, artist_credit, album, isrc, made_id, refs_json, added_by, added_at)
+      VALUES (?, ?, ?, 'song', ?, ?, ?, ?, NULL, ?, 'source', ?)`);
+    let position = 0;
+    const place = (row) => { if (row.position !== position) move.run(position, row.entry_id); position += 1; };
+    let added = 0;
+    for (const [key, entry] of incoming) {
+      const row = held.get(key);
+      if (row) {
+        const refs = JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...entry.refs });
+        if (refs !== row.refs_json) update.run(entry.album, refs, row.entry_id);
+        kept.add(row.entry_id);
+        place(row);
+      } else {
+        insert.run(randomUUID(), playlistId, position, entry.title, entry.artist_credit, entry.album, entry.isrc, JSON.stringify(entry.refs), at);
+        position += 1;
+        added += 1;
       }
-      // A reading that did not reach the end says nothing about the songs it did not reach; they stay.
-      let removed = 0;
-      const remove = this.#database.prepare("DELETE FROM library_entries WHERE entry_id = ?");
-      for (const row of rows) {
-        if (row.added_by !== "source" || keptIds.has(row.entry_id)) continue;
-        if (complete) { remove.run(row.entry_id); removed += 1; } else order.push(row.entry_id);
-      }
-      this.#renumberEntries([...order, ...own]);
-      this.#touch(playlistId);
-      if (provider === "local") this.#renameFiles(playlistId, incoming.values());
-      const leadArtist = artistNamer([...incoming.values()]);
-      const albums = new Set([...incoming.values()].filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
-      return { playlist_id: playlistId, songs: incoming.size, albums: albums.size, added, removed, kept: keptIds.size, unreadable, complete: complete === true };
-    });
+      if (due()) { yield; since = performance.now(); }
+    }
+    // A reading that did not reach the end says nothing about the songs it did not reach; they stay.
+    let removed = 0;
+    const remove = this.#database.prepare("DELETE FROM library_entries WHERE entry_id = ?");
+    for (const row of rows) {
+      if (row.added_by !== "source" || kept.has(row.entry_id)) continue;
+      if (complete) { remove.run(row.entry_id); removed += 1; } else place(row);
+      if (due()) { yield; since = performance.now(); }
+    }
+    for (const row of own) place(row);
+    this.#touch(playlistId);
+    if (provider === "local") this.#renameFiles(playlistId, incoming.values());
+    return { incoming: [...incoming.values()], playlist_id: playlistId, songs: incoming.size, added, removed, kept: kept.size, unreadable, complete: complete === true };
   }
 
   // The listener's own files are named by their tags, so a file that was tagged anew has its new names in every
