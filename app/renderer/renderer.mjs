@@ -1359,10 +1359,13 @@ function immerse(on, { small = false } = {}) {
   mini = on && small;
   window.moondogApp?.setImmersive?.(on, small);
   if (resizing) {
-    miniSwitch = setTimeout(() => { miniSwitch = 0; showImmersed(on); }, MINI_FADE);
-  } else showImmersed(on);
+    miniSwitch = setTimeout(() => { miniSwitch = 0; showImmersed(on, true); }, MINI_FADE);
+  } else showImmersed(on, false);
 }
-function showImmersed(on) {
+function showImmersed(on, resized) {
+  // The record grows out of its place above the words and goes back to it, unless the window itself changes size.
+  const passes = !resized && !recordButton.classList.contains("away");
+  const from = passes ? $(on ? "record" : "immersive-record").getBoundingClientRect() : null;
   immersive.hidden = !on;
   layout.classList.toggle("immersed", on);
   pinChange += 1;
@@ -1379,6 +1382,7 @@ function showImmersed(on) {
     deep.open?.();
     immersive.classList.add("hovered");
     immersive.focus({ preventScroll: true });
+    travel($("immersive-record"), from);
   } else {
     immersive.classList.remove("hovered");
     // Reconcile the conversation once, at the final width, rather than lay it out behind each live resize.
@@ -1386,6 +1390,7 @@ function showImmersed(on) {
     renderInspector();
     placeSoon();
     input.focus({ preventScroll: true });
+    if (from) requestAnimationFrame(() => { if (!immersed()) travel($("record"), from); });
   }
   deep?.turn(on && Boolean(nowPlaying()?.playing));
 }
@@ -2550,6 +2555,9 @@ function renderInspector() {
   set($("blank"), "textContent", limitedUntil ? spotifyLimited(limitedUntil) : t("nothingPlaying"));
   set($("song"), "textContent", now?.title ?? "");
   set($("artist"), "textContent", now ? (now.generated ? t("madeByMoondog") : now.artists.join(", ")) : "");
+  const [title, credit] = $("immersive-now").children;
+  set(title, "textContent", $("song").textContent);
+  set(credit, "textContent", $("artist").textContent);
   set($("now-album"), "textContent", now?.album ?? "");
   const keep = $("keep");
   displayedKeepRef = now?.keepRef ?? null;
@@ -2979,7 +2987,9 @@ window.addEventListener("dragenter", (event) => {
   dragDepth += 1;
   const images = onlyImages(event.dataTransfer.items ?? []);
   $("drop-hint").textContent = t(images ? "dropToAttach" : "dropToImport");
-  setIcon($("drop"), images ? "plus" : "record");
+  // Music goes onto a bare record; an image goes with the message.
+  $("drop").classList.toggle("images", images);
+  if (!$("drop").querySelector(".blank-record")) $("drop").prepend(blankRecord());
   $("drop").hidden = false;
 });
 window.addEventListener("dragleave", (event) => { if (!hasFiles(event)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) hideDrops(); });
