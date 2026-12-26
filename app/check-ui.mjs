@@ -241,6 +241,25 @@ if (harness.state?.startsWith("on-air")) {
   }
 }
 
+// A window left open past midnight files its conversations under the right day once it is looked at again.
+if (harness.state === "reply") {
+  const words = () => $("sessions").textContent;
+  const drawn = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await drawn();
+  const before = words();
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [RealDate.now() + 86_400_000])); }
+  };
+  window.dispatchEvent(new Event("focus"));
+  await drawn();
+  const after = words();
+  globalThis.Date = RealDate;
+  window.dispatchEvent(new Event("focus"));
+  await drawn();
+  assert(before !== after && words() === before, "The conversations move to their new day when the window is looked at after midnight");
+}
+
 // Messages sent while a reply runs: they wait above the composer in order, Enter adds one without
 // stopping the reply, Up or a click takes one back to be changed, the mark drops one, and the next goes
 // when the reply ends. MOONDOG_HARNESS_STATES=queued

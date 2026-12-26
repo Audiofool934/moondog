@@ -239,7 +239,13 @@ function applyLanguage(next) {
 }
 
 // Conversations
+// The list groups conversations by day, so a window left open overnight draws it again when it is next looked at.
+let sessionsDay = null;
+const newDay = () => { if (!document.hidden && sessionsDay !== null && sessionsDay !== new Date().toDateString()) renderSessions(); };
+document.addEventListener("visibilitychange", newDay);
+window.addEventListener("focus", newDay);
 function renderSessions() {
+  sessionsDay = new Date().toDateString();
   state.sessions = photos.rows(savedSessionRows);
   sidebar.render();
   renderTitle();
