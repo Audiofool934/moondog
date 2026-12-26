@@ -545,7 +545,9 @@ ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
     if (window && !quitting) await dialog.showMessageBox(window, playlistExportResult({ error: String(error?.message ?? error) }, t));
   }
 });
-ipcMain.handle("save-picture", (_event, picture) => savePicture({ dialog, window, write: writeFile, picture }));
+ipcMain.handle("save-picture", (_event, picture) => savePicture({ dialog, window, picture,
+  // An app told to quit under the open dialog gets an answer nobody gave.
+  write: async (...file) => { if (!quitting) await writeFile(...file); } }));
 ipcMain.handle("version", () => app.getVersion());
 ipcMain.handle("appearance", () => appearance);
 // The page asks once, before it draws, so the window never shows another theme first.
