@@ -202,6 +202,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   An album without a cover shows a printed sleeve, one of eight pictures cut from its title, so it looks the same everywhere.
   A playlist without one shows a drawn record, with a band for each song up to twelve.
   A cover travels to its page as you open it and back as you leave, and the page shows its record partly out of the sleeve.
+  An artist's page shows their albums above their songs: one row, or all of them from its heading. An album opened there goes back there.
   The back arrow inside a folder takes you up one level.
   Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
   Drag the slider beside search to resize covers in the grid and list.

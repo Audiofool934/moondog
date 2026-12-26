@@ -330,14 +330,17 @@ $("flip").addEventListener("click", (event) => {
 });
 // The sleeve a playlist, album or artist has on the library's top level.
 const sleeveOnFace = (id) => $("face").querySelector(`:is(.tile[data-key="${CSS.escape(id)}"] .tile-art, .album-item[data-album="${CSS.escape(id)}"] .album-art)`);
+// The one it has in the row of albums on its artist's page, when that is the page in view.
+const sleeveOnShelf = (id) => (state.shelf ? $("shelf").querySelector(`.tile[data-key="${CSS.escape(id)}"] .tile-art`) : null);
 // A playlist, album or artist opens on the library face, which turns round first when the conversation shows.
 function openPlaylist(id) {
   if (state.shelf?.id === id && state.face === "library" && !state.taste) { shelf.focus(); return; }
   endLibraryReply();
   if (state.taste) closeTaste({ quiet: true });
   if (state.shelf?.id !== id) {
+    const from = state.face === "library" ? (sleeveOnShelf(id) ?? sleeveOnFace(id))?.getBoundingClientRect() : null;
     state.shelf = { id, playlist: null };
-    shelf.reset(state.face === "library" ? sleeveOnFace(id)?.getBoundingClientRect() : null);
+    shelf.reset(from);
     send({ type: "library-open", id });
   }
   if (state.face !== "library") void flip("library");
@@ -2744,7 +2747,7 @@ function receive({ data }) {
   }
   if (data.type === "library-collection") {
     state.collection = data;
-    if (state.shelf?.playlist?.collection === "album") shelf.render();
+    if (["album", "artist"].includes(state.shelf?.playlist?.collection)) shelf.render();
     face.render();
     renderPlaceholder();
     if (state.turns.some((turn) => turn.records?.length)) renderSoon();
