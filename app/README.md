@@ -43,7 +43,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Before anything is said, the lunar record stands alone over the composer: the brand's key visual as a living engraving, drawn at the screen's own resolution at any size.
   Its one groove winds in from the rim. It takes the cover's colours, swells and thins with the moon's surface, and bends round the craters as they ride by; the light on the vinyl stays still.
   One turn of the groove shows in ink: its head is the song's place, running in from the rim as the song goes.
-  The dog is a mosaic of bars. With Move with the music on (Settings › Appearance), sound enters at the earcup: the bars thicken with the loudness, and an attack sends a ring out through them. Without it, a slow swell passes through while music plays.
+  The dog is a mosaic of bars. With Move with the music on (Settings › Appearance), sound enters at the earcup: the bars thicken with the loudness, and an attack sends a ring out through them. The grooves show the harmony: the twelve notes stand round the record a fifth apart, from C at the top, and the grooves swell where the music's notes are, so a chord stands as petals, a change of key turns them, and drums alone leave it even. Without it, a slow swell passes through while music plays.
   It draws at most thirty frames a second here and sixty in the full window, and none while nothing moves.
   Where the window has no WebGL it draws the terminal's own record in dots instead, and on a screen too slow for smooth motion the engraving turns in eight steps a second.
   It turns while music plays and rests when it stops, coming up to speed and running down like a platter.

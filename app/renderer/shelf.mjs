@@ -8,7 +8,7 @@ import { ENTRY_DRAG } from "./library.mjs";
 import { coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
 import { discButton } from "./disc.mjs";
 import { primaryModifier } from "./platform.mjs";
-import { icon, make, name } from "./ui.mjs";
+import { icon, make, name, songBands, travel } from "./ui.mjs";
 
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
@@ -69,6 +69,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const sources = new Map();
   const selected = new Set();
   let shownArt = undefined;
+  let pulled = null;
+  let cameFrom = null;
   let renaming = false;
   const playlist = () => state.shelf?.playlist ?? null;
   // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
@@ -214,6 +216,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   function render() {
     const current = playlist();
     root.hidden = !state.shelf?.id || state.face !== "library" || Boolean(state.taste);
+    // Until the playlist arrives, the page doesn't show the one it held before.
+    root.classList.toggle("opening", !current);
     name(back, t()("backToLibrary"));
     if (!current) {
       rows.clear();
@@ -248,9 +252,23 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     art.classList.toggle("round", current.collection === "artist");
     art.classList.toggle("album-art", current.collection === "album");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
-    if (first !== shownArt) {
-      shownArt = first;
-      drawCover(art, first, current.saved ? "saved" : "record");
+    // With no picture the sleeve shows a band for each song, so it is drawn again as songs come and go.
+    if ((first ?? songs) !== shownArt) {
+      shownArt = first ?? songs;
+      drawCover(art, first, current.saved ? "saved" : "playlist", { songs });
+      pulled = null;
+    }
+    // Its record stands half out of the sleeve, a band for each song. An artist's round picture has none.
+    const bands = first && songs && current.collection !== "artist" ? Math.min(12, songs) : 0;
+    if (bands !== pulled) {
+      pulled = bands;
+      const had = art.querySelector(".shelf-record");
+      had?.remove();
+      if (bands) {
+        const record = make("span", `shelf-record${had ? " out" : ""}`);
+        record.append(songBands(bands));
+        art.prepend(record);
+      }
     }
     // Where the album name would repeat, show where the listener kept the song.
     sources.clear();
@@ -266,11 +284,18 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     empty.hidden = Boolean(songs);
     paint();
     turnIfPlaying();
+    if (cameFrom && !root.hidden) {
+      travel(art, cameFrom);
+      cameFrom = null;
+    }
   }
   const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
   return {
     render,
-    reset() {
+    /** Where the sleeve stands now, for the page that shows it next. */
+    get place() { return playlist() && !root.hidden ? art.getBoundingClientRect() : null; },
+    reset(from = null) {
+      cameFrom = from;
       editions.hidden = true;
       selected.clear(); shownArt = undefined; scroller.scrollTop = 0;
     },

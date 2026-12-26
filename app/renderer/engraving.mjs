@@ -7,7 +7,8 @@
 //              the light on the vinyl stays where the lamp is.
 //   The dog    The key visual's mosaic of bars. Sound enters at the earcup: with Move with the music on, the bars
 //              thicken with the loudness and each attack sends a ring out from the ear. Without it a slow swell,
-//              tied to the record's turn, passes through them while music plays.
+//              tied to the record's turn, passes through them while music plays. The grooves answer too: they swell
+//              where the music's notes lie round the circle of fifths, and an attack runs out through them.
 //   The song   Where the needle is: one turn of the groove in ink, its head running round from the needle and in from
 //              the rim as the song goes, its tail fading where the needle has been.
 //
@@ -42,6 +43,8 @@ const OPEN_MS = 900;
 const SLOW_MS = 45;
 const STEP_MS = 125;
 const LATE = 24;
+// The pitch classes in fifths from C.
+const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
 // The arm's swing off the record, about its pivot.
 const LIFTED = -28 / 180 * Math.PI;
 // As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond. The arm's own ends are never out of reach, however small the record.
@@ -58,6 +61,7 @@ precision highp float;
 uniform float side, turn, pitch, dark, depth, open, idle, hears, song;
 uniform vec3 ink, rings[3];
 uniform vec3 sound;   // level, pulse, a clock in seconds
+uniform float notes[12]; // the twelve pitch classes in fifths, from C at the top
 uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
 uniform vec2 swing;   // the arm's turn, as cosine and sine
@@ -142,6 +146,16 @@ void main() {
     float light = clamp(.5 + (sea - .5) * 1.5 + relief * .42 + fan * .5, 0., 1.);
     float tone = mix(1. - light, light, dark);
     float half_ = pitch * mix(.055, .34, tone * tone * .55 + tone * .45);
+    // The harmony: each pitch class has its place round the record, a fifth from the next, and the grooves swell where
+    // the music's notes are. A chord stands as petals, a change of key turns them, and drums alone leave the record
+    // even. An attack runs out through the grooves from the label.
+    if (hears > 0.) {
+      float hour = fract(atan(p.x, -p.y) / 6.28319) * 12.;
+      int note = int(hour) % 12;
+      float petal = mix(notes[note], notes[(note + 1) % 12], smoothstep(0., 1., fract(hour)));
+      float front = (r - mix(1.04, INNER, sound.y)) / .07;
+      half_ = mix(half_, half_ * .5 + pitch * (.27 * petal * (.4 + .6 * sound.x) + .16 * sound.y * exp(-front * front)), hears);
+    }
     // It starts from nothing under the rim, and its last turns thin out before the label.
     half_ *= smoothstep(.7, 1.15, along) * smoothstep(INNER, INNER + .11, r);
     // The turn the needle is in: how long ago, in turns, it was here.
@@ -423,6 +437,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
     gl.uniform3fv(places.ink, share(colour.ink));
     gl.uniform3fv(places.rings, colours.flatMap(share));
     gl.uniform3f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0, now / 1000 % 1000);
+    gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
     gl.uniform2f(places.tile, tile[0], tile[1]);
     gl.uniform3f(places.near, near.x, near.y, near.p);
     gl.uniform2f(places.swing, Math.cos(swing), Math.sin(swing));
@@ -449,7 +464,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
   const unlook = onLook(() => { if (!size) return; resize(); });
   const unhear = sound.draw((values) => {
     const on = !values.quiet || values.level > 0 || values.pulse > 0;
-    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse } : null;
+    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
     if (size && canvas.clientWidth) paint();
   });
   const wake = () => { if (!document.hidden && size) paint(); };

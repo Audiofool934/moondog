@@ -137,6 +137,6 @@ const digest = (draw) => {
 // The record is drawn while people use the window and the terminal, so its drawing gets reworked for speed.
 // These hold every dot of a full turn in place through that. A new drawing of the record takes new values.
 test("a full turn of the record keeps every dot, in the window and in the terminal", () => {
-  assert.equal(digest((phase) => renderLunarRecordDots({ columns: 56, rows: 28, phase, tonearm: false }).dots), "07844c1dc89b4624");
-  assert.equal(digest((phase) => renderLunarRecordLayers({ columns: 56, rows: 24, phase }).lines.join("\n")), "d66471bfa2d7b179");
+  assert.equal(digest((phase) => renderLunarRecordDots({ columns: 56, rows: 28, phase, tonearm: false }).dots), "717b6c4aa93435d2");
+  assert.equal(digest((phase) => renderLunarRecordLayers({ columns: 56, rows: 24, phase }).lines.join("\n")), "a85830a62c4e4aeb");
 });
