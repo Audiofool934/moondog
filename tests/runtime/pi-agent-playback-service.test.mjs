@@ -99,6 +99,21 @@ test("the listener can switch from Spotify to Apple Music and hear the selection
   assert.equal(f.application.playbackService, "apple_music");
 });
 
+test("listening history that arrives while the conversation is open brings its tools to the next reply", async (t) => {
+  const f = fixture(t);
+  assert.ok(!tools(f.runtime).includes("moondog_library_search"));
+  // Another window's import, or the first Spotify sync, puts the services under every open conversation.
+  f.application.domainServices = new Proxy({}, { get: (_target, name) => (name === "then" ? undefined : () => true) });
+  f.faux.setResponses([
+    (context) => {
+      assert.ok(declared(context).includes("moondog_library_search"));
+      return fauxAssistantMessage([fauxText("ok")]);
+    },
+  ]);
+  assert.equal((await f.runtime.prompt("What do I have by Scorpions?")).text, "ok");
+  assert.ok(tools(f.runtime).includes("moondog_profile_summary"));
+});
+
 test("a service chosen in the picker between replies reaches the agent's next reply without a rebuild", async (t) => {
   const f = fixture(t, { service: "apple_music" });
   const changed = await f.application.selectPlaybackService("spotify", { strict: false });
