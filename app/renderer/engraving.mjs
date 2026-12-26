@@ -1,0 +1,505 @@
+// The record that fills the window: the key visual (assets/brand/moondog-lunar-record) as a living print. Its lines
+// are drawn by a shader at the screen's own resolution, so they stay fine at any size and turn as smoothly as the
+// display. The record above the words stays the terminal's field of dots (record.mjs).
+//
+//   The moon   One groove after another, each swelling and thinning with the moon's surface under it, as an
+//              engraver's line does. The grooves bend round the craters, which ride the record as it turns, while
+//              the light on the vinyl stays where the lamp is.
+//   The dog    The key visual's mosaic of bars. Sound enters at the earcup: with Move with the music on, the bars
+//              thicken with the loudness and each attack sends a ring out from the ear. Without it a slow swell,
+//              tied to the record's turn, passes through them while music plays.
+//   The song   Where the needle is: one turn of the groove in ink, its head running round from the needle and in from
+//              the rim as the song goes, its tail fading where the needle has been.
+//
+// Colour is the cover's, in the grooves alone; the dog and the arm stay in ink.
+import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
+import { look, onLook } from "./halftone.mjs";
+import { motion } from "./music-motion.mjs";
+
+const TAU = Math.PI * 2;
+// The disc's place in the canvas's square, as shares of its side: the same as the dotted record's, so the
+// two are one record seen near and far, with room at the upper right for the arm.
+const PLACE = { x: 0.4627, y: 0.5187, radius: 0.4149 };
+const PLATE = logoPlate();
+const { record: RECORD } = PLATE;
+const unit = ([x, y]) => [(x - RECORD.cx) / RECORD.rim, (y - RECORD.cy) / RECORD.rim];
+const PIVOT = unit(PLATE.arm.pivot);
+const STYLUS = unit(PLATE.arm.stylus);
+const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
+// The arm is drawn once, in this box of the record's unit coordinates, and turned about its pivot.
+const ARM_BOX = { x: 0.62, y: -1.2, side: 0.84 };
+// One turn takes eight seconds, as the dotted record's does.
+const TURN_MS = 8000;
+// The platter comes up to speed and runs down like one, each over about this long.
+const SPIN_UP_MS = 420;
+const SPIN_DOWN_MS = 620;
+const HELD_MS = 220;
+const SWING_MS = 560;
+const DRIFT_MS = 2400;
+const OPEN_MS = 900;
+// Frames come no faster than sixty a second. A screen that keeps falling behind SLOW_MS a frame turns the record in
+// the dotted record's steps instead, as sharp as before and at a fraction of the work.
+const FRAME_MS = 1000 / 60 - 3;
+const SLOW_MS = 45;
+const STEP_MS = 125;
+const LATE = 24;
+// The arm's swing off the record, about its pivot.
+const LIFTED = -28 / 180 * Math.PI;
+// As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond.
+const REACH = 0.46;
+const NEAR_PX = 36;
+const NEAR_MS = 90;
+
+const VERTEX = `#version 300 es
+in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
+
+const FRAGMENT = `#version 300 es
+precision highp float;
+uniform float side, turn, pitch, dark, depth, open, idle, hears, song;
+uniform vec3 ink, rings[3];
+uniform vec4 sound;   // level, pulse, a clock in seconds, the coarse mosaic's step
+uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
+uniform vec2 swing;   // the arm's turn, as cosine and sine
+uniform sampler2D plate, arm;
+out vec4 paint;
+const vec2 PLACE = vec2(${PLACE.x}, ${PLACE.y});
+const float RADIUS = ${PLACE.radius};
+const float RIM = ${RECORD.rim.toFixed(3)};
+const vec2 PIVOT = vec2(${PIVOT.map((n) => n.toFixed(5)).join(", ")});
+const vec2 CUP = vec2(${PLATE.cup.cx.toFixed(1)}, ${PLATE.cup.cy.toFixed(1)});
+const vec3 CRATERS[${PLATE.craters.length}] = vec3[](${PLATE.craters.map(({ cx, cy, r }) => `vec3(${[...unit([cx, cy]), r / RECORD.rim].map((n) => n.toFixed(5)).join(", ")})`).join(", ")});
+const float INNER = ${(RECORD.inner / RECORD.rim).toFixed(4)};
+const float NEEDLE = ${Math.atan2(STYLUS[1], STYLUS[0]).toFixed(4)};
+
+float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// The share of a pixel a line of this half width covers, at this distance from its middle.
+float covered(float away, float half_, float pixel) { return clamp((half_ - away) / pixel + .5, 0., 1.); }
+// A ring about a crater, whole or in dashes: its radius, half width, and its dash and gap along the ring.
+float ringed(float d, float angle, float r, float half_, float pixel, float dash, float gap) {
+  float along = gap > 0. ? covered(abs(fract(angle * r / (dash + gap)) - .5) * (dash + gap), dash * .5, pixel) : 1.;
+  return covered(abs(d - r), half_, pixel) * along;
+}
+
+void main() {
+  float pixel = 1. / (side * RADIUS);
+  vec2 at = vec2(gl_FragCoord.x, side - gl_FragCoord.y) / side;
+  vec2 p = (at - PLACE) / RADIUS;
+  float r = length(p);
+  vec4 shape = texture(plate, at);            // red the dog, green where the grooves stop, blue the earcup
+
+  // The arm, turned back to where it was drawn.
+  vec2 q = p - PIVOT;
+  q = vec2(q.x * swing.x + q.y * swing.y, q.y * swing.x - q.x * swing.y) + PIVOT;
+  vec2 cell = (q - vec2(${ARM_BOX.x}, ${ARM_BOX.y})) / ${ARM_BOX.side};
+  vec2 needle = all(greaterThan(cell, vec2(0))) && all(lessThan(cell, vec2(1))) ? texture(arm, cell).rg : vec2(0);
+
+  float grooves = 0., played = 0.;
+  if (r < 1.02 && shape.g < .999) {
+    float c = cos(turn), s = sin(turn);
+    vec2 m = vec2(p.x * c + p.y * s, p.y * c - p.x * s);   // the same place on the turning moon
+    float line = .0033, bend = 0., clear = 1., relief = 0.;
+    for (int i = 0; i < CRATERS.length(); i++) {
+      vec3 crater = CRATERS[i];
+      vec2 v = m - crater.xy;
+      float d = length(v), size = crater.z;
+      float edge = size * 1.24;
+      if (d > size * 4.) continue;
+      // The grooves run round a crater: pushed out on its rim side, in on its other.
+      float outward = dot(v, normalize(crater.xy)) / max(d, 1e-4);
+      bend += outward * size * .4 * exp(-d * d / (edge * edge * 1.7)) * smoothstep(0., edge, d);
+      clear *= smoothstep(edge - pixel, edge + pixel, d);
+      // A bright wall away from the lamp and a dark one toward it, in the room's light, not the moon's.
+      vec2 w = vec2(v.x * c - v.y * s, v.y * c + v.x * s) / max(d, 1e-4);
+      relief += dot(w, vec2(.6, .8)) * exp(-pow((d - edge * 1.35) / (size * .55), 2.));
+      if (d < edge) {
+        float angle = atan(v.y, v.x) + 3.1416;
+        float wide = size > .06 ? 1. : 0.;
+        grooves = max(grooves, ringed(d, angle, size * .27, line * .5, pixel, size * 1.2, size * .5));
+        grooves = max(grooves, ringed(d, angle, size * .46, line * .62, pixel, 1., 0.));
+        grooves = max(grooves, ringed(d, angle, size * mix(1., .72, wide), line * .5, pixel, size * .5, size * .12));
+        grooves = max(grooves, wide * ringed(d, angle, size, line * .42, pixel, size * .28, size * .1));
+      }
+    }
+    // Which groove this is, counted from the rim, and how far from its middle.
+    // The rim stays round, however near it a crater rides.
+    float count = (1. - r + bend * smoothstep(0., .12, 1. - r)) / pitch;
+    float index = floor(count + .5);
+    float away = abs(count - index) * pitch;
+    // The moon's seas and plains, and the lamp's two fans of light on the vinyl, uneven from groove to groove.
+    float sea = noise(m * 2.6 + 7.) * .62 + noise(m * 6.1 + 3.) * .38;
+    float grain = hash(vec2(index, 4.));
+    float fan = pow(abs(cos(atan(p.y, p.x) + .86 + (grain - .5) * .16)), 14.);
+    float light = clamp(.5 + (sea - .5) * 1.5 + relief * .42 + fan * .5, 0., 1.);
+    float tone = mix(1. - light, light, dark);
+    float half_ = pitch * mix(.055, .34, tone * tone * .55 + tone * .45);
+    // The rim is one even line, and the last grooves thin out before the label.
+    half_ = mix(half_, .0026, step(index, .5));
+    half_ *= smoothstep(INNER, INNER + .11, r);
+    // The turn the needle is in: how long ago, in turns, it was here.
+    float since = song - index - fract((atan(p.y, p.x) - NEEDLE) / 6.28319);
+    float here = song > 0. && since > 0. ? pow(max(0., 1. - since), .7) : 0.;
+    half_ = mix(half_, max(half_, pitch * .24), here);
+    float drawn = step(-.5, index) * step(INNER, r);
+    // Under a pixel a line keeps its width and gives up strength instead, so it never breaks.
+    float thin = min(1., half_ * 2. / pixel);
+    float groove = covered(away, max(half_, pixel * .5), pixel) * thin * drawn * clear;
+    grooves = max(grooves, groove);
+    played = here * groove;
+    // Opening, the record is cut from the rim inward.
+    grooves *= smoothstep(0., .12, open * 1.4 - (1. - r) * 1.6);
+    grooves *= (1. - shape.g) * (1. - needle.y);
+  }
+
+  // The dog's bars, each thickened by what reaches it from the ear.
+  float dog = 0.;
+  if (shape.r > .001) {
+    vec2 plot = p * RIM + 512.;
+    // Whole rows of pixels, so every bar is as sharp as the next.
+    vec2 step_ = vec2(18.2, max(3., floor(8.3 / (RIM * pixel) + .5)) * RIM * pixel) * sound.w;
+    vec2 bar = (floor(plot / step_) + .5) * step_;
+    float from = distance(bar, CUP);
+    float swell = idle * .5 * (.5 + .5 * sin(from / 46. - turn * 9.));
+    float level = sound.x * (.5 + .5 * sin(from / 44. - sound.z * 7.));
+    float ring = sound.y * exp(-pow((from - (1. - sound.y) * 420.) / 46., 2.));
+    float full = clamp(mix(.52 + .2 * swell, .2 + .74 * level + .6 * ring, hears), .12, .92);
+    full *= smoothstep(0., .35, open * 1.5 - from / 620.);
+    float scale = RIM * pixel;
+    vec2 off = abs(plot - bar);
+    float mosaic = covered(off.x, step_.x * .4, scale) * covered(off.y, step_.y * .5 * full, scale);
+    dog = shape.r * mix(mosaic, smoothstep(0., .4, open), shape.b);
+  }
+
+  float lit = near.z * (.55 + .45 * exp(-dot(p - near.xy, p - near.xy) / .012));
+  float held = needle.x * mix(.84, 1., lit);
+
+  vec3 tint = r > .78 ? mix(rings[1], rings[0], smoothstep(.78, .98, r)) : mix(rings[2], rings[1], smoothstep(.52, .78, r));
+  float a = grooves * depth;
+  vec3 colour = mix(tint, ink, played * .9) * a;
+  float over = max(dog * .93, held);
+  colour = colour * (1. - over) + ink * over;
+  paint = vec4(colour, a * (1. - over) + over);
+}`;
+
+function compile(gl) {
+  const program = gl.createProgram();
+  for (const [kind, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+    const shader = gl.createShader(kind);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(shader));
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(program));
+  return program;
+}
+
+// The parts that keep their shape, drawn once a size as masks, one to a colour channel.
+function mask(side, scale, x, y, draw) {
+  const canvas = new OffscreenCanvas(side, side);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, side, side);
+  context.setTransform(scale, 0, 0, scale, x, y);
+  context.lineJoin = "round";
+  const pass = (colour, mode = "lighter") => { context.globalCompositeOperation = mode; context.fillStyle = colour; context.strokeStyle = colour; };
+  draw(context, pass);
+  return canvas;
+}
+function dogMask(side) {
+  const scale = side * PLACE.radius / RECORD.rim;
+  const { cup, gap, halo } = PLATE;
+  return mask(side, scale, side * PLACE.x - RECORD.cx * scale, side * PLACE.y - RECORD.cy * scale, (context, pass) => {
+    const circle = (r) => { context.beginPath(); context.arc(cup.cx, cup.cy, r, 0, TAU); };
+    const whole = new Path2D(`${PLATE.head}${PLATE.band}`);
+    pass("#f00");
+    context.fill(whole);
+    circle(cup.r); context.fill();
+    // The gaps between head, band and earcup, and the earcup's own rings, cut from the dog alone.
+    pass("#0ff", "multiply");
+    context.lineWidth = gap;
+    circle(cup.r + gap / 2); context.stroke();
+    context.stroke(new Path2D(PLATE.bandGap));
+    context.lineWidth = 3.2;
+    for (const r of cup.rings) { circle(r); context.stroke(); }
+    pass("#0f0");
+    context.lineWidth = halo * 2;
+    context.fill(whole); context.stroke(whole);
+    circle(cup.r + halo); context.fill();
+    pass("#00f");
+    circle(cup.r + gap / 2); context.fill();
+  });
+}
+function armMask(side) {
+  const scale = side / (ARM_BOX.side * RECORD.rim);
+  const { parts, liftEnd, screw, holes } = PLATE.arm;
+  return mask(side, scale, -(RECORD.cx + ARM_BOX.x * RECORD.rim) * scale, -(RECORD.cy + ARM_BOX.y * RECORD.rim) * scale, (context, pass) => {
+    const whole = new Path2D(parts.join(""));
+    const circle = ([x, y], r) => { context.beginPath(); context.arc(x, y, r, 0, TAU); };
+    pass("#f00");
+    context.fill(whole);
+    circle(liftEnd, 4.25); context.fill();
+    pass("#0ff", "multiply");
+    context.lineWidth = 1.8;
+    circle(screw, 7.5); context.stroke();
+    for (const hole of holes) { circle(hole, 5.5); context.fill(); }
+    pass("#0f0");
+    context.lineWidth = PLATE.halo * 2;
+    context.fill(whole); context.stroke(whole);
+  });
+}
+
+/**
+ * Draws the engraved record into `canvas`, sized by its CSS box, with the controls mountRecord returns, and two of
+ * its own: along(fraction) says how far into the song the needle is, and open() cuts the record afresh as it
+ * comes into view. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
+ */
+export function mountEngraving(canvas, { sound = motion } = {}) {
+  const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
+  if (!gl) return null;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let program = null;
+  let places = {};
+  let size = 0;
+  let pixels = 0;
+  let colour = { ink: [0, 0, 0], dark: false, coverLight: 1 };
+  let raf = 0;
+  let last = 0;
+  let settle = 0;
+  let stopped = false;
+  let angle = 0;
+  let speed = 0;
+  let turning = false;
+  let heldUntil = 0;
+  // The needle: on the record or off it, how far into the song it is, and its swing as drawn.
+  let down = true;
+  let along = 0;
+  let swing = 0;
+  let swingTo = null;
+  let rings = { from: null, to: null, start: 0 };
+  let opened = -Infinity;
+  let pointer = null;
+  let near = { p: 0, x: 0, y: 0 };
+  // Heard: the music's own motion, while Move with the music is on. Idle: the swell that stands in for it.
+  let heard = null;
+  let idle = 0;
+  let hears = 0;
+  let late = 0;
+  let timer = 0;
+
+  function build() {
+    program = compile(gl);
+    gl.useProgram(program);
+    places = {};
+    for (let index = 0; index < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); index += 1) {
+      const { name } = gl.getActiveUniform(program, index);
+      places[name.replace("[0]", "")] = gl.getUniformLocation(program, name);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const slot = gl.getAttribLocation(program, "at");
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, 2, gl.FLOAT, false, 0, 0);
+    ["plate", "arm"].forEach((name, index) => {
+      gl.activeTexture(gl.TEXTURE0 + index);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+      gl.uniform1i(places[name], index);
+    });
+  }
+  function press() {
+    [dogMask(pixels), armMask(Math.ceil(2 * pixels * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
+      gl.activeTexture(gl.TEXTURE0 + index);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, art);
+    });
+  }
+
+  // The grooves' three colours, from the rim inward: the cover's as strongly as the album colour setting holds them, or ink.
+  function held(colours) {
+    const strength = colours ? Math.min(1, colour.coverLight) : 0;
+    return Array.from({ length: 3 }, (_, index) => colour.ink.map((value, channel) => (colours ? value + (colours[index][channel] - value) * strength : value)));
+  }
+  function blend(now) {
+    const k = reduced.matches ? 1 : Math.min(1, (now - rings.start) / DRIFT_MS);
+    const eased = k * k * (3 - 2 * k);
+    const to = held(rings.to);
+    return { colours: rings.from ? to.map((each, index) => each.map((value, channel) => rings.from[index][channel] + (value - rings.from[index][channel]) * eased)) : to, done: k >= 1 || !rings.from };
+  }
+
+  // Where a point in the window falls on the record, as record.mjs measures it.
+  function measure(x, y) {
+    if (!size) return null;
+    const box = canvas.getBoundingClientRect();
+    if (!box.width) return null;
+    const one = box.width * PLACE.radius;
+    const nx = ((x - box.left) / box.width - PLACE.x) / PLACE.radius;
+    const ny = ((y - box.top) / box.height - PLACE.y) / PLACE.radius;
+    const [cosine, sine] = [Math.cos(swing), Math.sin(swing)];
+    const [dx, dy] = [MIDDLE[0] - PIVOT[0], MIDDLE[1] - PIVOT[1]];
+    return { nx, ny, one, gap: Math.hypot(nx - PIVOT[0] - dx * cosine + dy * sine, ny - PIVOT[1] - dx * sine - dy * cosine) };
+  }
+  const resting = () => (down ? 0 : LIFTED);
+
+  function step(now) {
+    raf = 0;
+    if (stopped || !size) return;
+    // Out of sight, nothing is drawn until something asks again.
+    if (!canvas.clientWidth) { last = 0; return; }
+    if (last && now - last < FRAME_MS) { paint(); return; }
+    if (last && late < LATE) late = now - last > SLOW_MS ? late + 1 : Math.max(0, late - 1);
+    const lapse = last ? Math.min(200, now - last) : 16;
+    last = now;
+    // What moves asks for the next frame; when nothing does, the drawing rests.
+    let moving = false;
+    const ease = (value, to, ms, enough = 0.002) => {
+      const next = reduced.matches || Math.abs(to - value) < enough ? to : to + (value - to) * Math.exp(-lapse / ms);
+      if (next !== to) moving = true;
+      return next;
+    };
+    speed = reduced.matches ? 0 : ease(speed, turning ? 1 : 0, turning ? SPIN_UP_MS : SPIN_DOWN_MS, 0.01);
+    if (speed) { moving = true; if (now >= heldUntil) angle = (angle + lapse / TURN_MS * TAU * speed) % (TAU * 8); }
+    if (swingTo) {
+      const k = Math.min(1, (now - swingTo.start) / SWING_MS);
+      const eased = k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2;
+      swing = swingTo.from + (resting() - swingTo.from) * eased;
+      if (k >= 1) swingTo = null; else moving = true;
+    }
+    const at = pointer && measure(pointer.x, pointer.y);
+    if (at) { near.x = at.nx; near.y = at.ny; }
+    near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - REACH) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
+    idle = ease(idle, turning && !heard && !reduced.matches ? 1 : 0, 700);
+    hears = ease(hears, heard ? 1 : 0, 300);
+    const opening = reduced.matches ? 1 : Math.min(1, (now - opened) / OPEN_MS);
+    const { colours, done } = blend(now);
+    if (opening < 1 || !done || heard) moving = true;
+    draw(now, opening, colours);
+    if (!moving || document.hidden) last = 0;
+    else if (late < LATE) paint();
+    else timer = setTimeout(() => { timer = 0; paint(); }, STEP_MS);
+  }
+  const paint = () => { if (!raf && !timer && !stopped) raf = requestAnimationFrame(step); };
+
+  function draw(now, opening, colours) {
+    if (gl.isContextLost()) return;
+    gl.viewport(0, 0, pixels, pixels);
+    const share = (list) => list.map((value) => value / 255);
+    const radius = pixels * PLACE.radius;
+    // Twice the logo's grooves where the screen has room for them, so a large record is a finer print, not a larger one.
+    const groove = RECORD.pitch / RECORD.rim;
+    const pitch = radius * groove / 2 >= 6.4 ? groove / 2 : groove;
+    gl.uniform1f(places.pitch, pitch);
+    // The song runs over the grooves that show, and leaves the thin last ones to its end.
+    gl.uniform1f(places.song, along && 0.6 + along * (0.9 - RECORD.inner / RECORD.rim) / pitch);
+    gl.uniform1f(places.side, pixels);
+    gl.uniform1f(places.turn, angle);
+    gl.uniform1f(places.dark, colour.dark ? 1 : 0);
+    gl.uniform1f(places.depth, rings.to && colour.coverLight > 0 ? 0.95 : 0.72);
+    gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
+    gl.uniform1f(places.idle, idle);
+    gl.uniform1f(places.hears, hears);
+    gl.uniform3fv(places.ink, share(colour.ink));
+    gl.uniform3fv(places.rings, colours.flatMap(share));
+    // A mosaic too fine for the screen takes bars twice the size.
+    gl.uniform4f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0, now / 1000 % 1000, radius * 8.3 / RECORD.rim < 3.6 ? 2 : 1);
+    gl.uniform3f(places.near, near.x, near.y, near.p);
+    gl.uniform2f(places.swing, Math.cos(swing), Math.sin(swing));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function resize() {
+    const next = Math.floor(Math.min(canvas.clientWidth, canvas.clientHeight));
+    if (!next || stopped) return;
+    const wanted = Math.min(4096, Math.round(next * (devicePixelRatio || 1)));
+    size = next;
+    if (wanted !== pixels) {
+      pixels = wanted;
+      canvas.width = canvas.height = pixels;
+      press();
+    }
+    read();
+    step(performance.now());
+  }
+  const read = () => { const { ink, dark, coverLight } = look(); colour = { ink, dark, coverLight }; };
+  // While the window is being resized the last drawing scales with its box; it is drawn again once the size settles.
+  const observer = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(resize, size ? 140 : 0); });
+  const unlook = onLook(() => { if (!size) return; resize(); });
+  const unhear = sound.draw((values) => {
+    const on = !values.quiet || values.level > 0 || values.pulse > 0;
+    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse } : null;
+    if (size && canvas.clientWidth) paint();
+  });
+  const wake = () => { if (!document.hidden && size) paint(); };
+  // A lost context comes back empty: the program and the masks are made again.
+  const lost = (event) => event.preventDefault();
+  const restored = () => { build(); pixels = 0; resize(); };
+  build();
+  observer.observe(canvas);
+  document.addEventListener("visibilitychange", wake);
+  reduced.addEventListener("change", wake);
+  canvas.addEventListener("webglcontextlost", lost);
+  canvas.addEventListener("webglcontextrestored", restored);
+  resize();
+
+  return {
+    turn(on) { turning = Boolean(on); wake(); },
+    needle(on, instant = false) {
+      on = Boolean(on);
+      if (on === down && !instant) return;
+      down = on;
+      swingTo = instant || reduced.matches ? null : { from: swing, start: performance.now() };
+      if (!swingTo) swing = resting();
+      wake();
+    },
+    along(fraction) {
+      const next = Math.min(1, Math.max(0, Number(fraction) || 0));
+      if (next === along) return;
+      along = next;
+      wake();
+    },
+    open() { opened = performance.now(); wake(); },
+    near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; wake(); },
+    spin(distance) {
+      if (!size || !distance) return;
+      angle += distance / (size * PLACE.radius);
+      heldUntil = performance.now() + HELD_MS;
+      wake();
+    },
+    shown() {},
+    hit(x, y) {
+      const at = measure(x, y);
+      if (!at) return null;
+      return at.gap <= REACH ? "arm" : Math.hypot(at.nx, at.ny) <= 1.04 ? "disc" : null;
+    },
+    place() {
+      if (!size) return null;
+      const box = canvas.getBoundingClientRect();
+      return { x: box.left + box.width * PLACE.x, y: box.top + box.height * PLACE.y, radius: box.width * PLACE.radius };
+    },
+    tint(colours, instant = false) {
+      const next = colours?.length ? colours.slice(0, 3) : null;
+      if (JSON.stringify(next) === JSON.stringify(rings.to)) return;
+      const now = performance.now();
+      rings = { from: instant ? null : blend(now).colours, to: next, start: now };
+      wake();
+    },
+    stop() {
+      stopped = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      clearTimeout(settle);
+      observer.disconnect();
+      unlook();
+      unhear();
+      document.removeEventListener("visibilitychange", wake);
+      reduced.removeEventListener("change", wake);
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restored);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    },
+  };
+}

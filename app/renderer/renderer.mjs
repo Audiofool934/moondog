@@ -10,6 +10,7 @@ import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
 import { scratchMark } from "./mark.mjs";
 import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
+import { mountEngraving } from "./engraving.mjs";
 import { createSettings, EFFORTS } from "./settings.mjs";
 import { createSidebar } from "./sidebar.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
@@ -1324,8 +1325,7 @@ function stopHanding() {
   handing = 0;
 }
 
-// The record alone: the window holds only the record, drawn large in the same mosaic, over the
-// cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
+// The record alone: the window holds only the record, engraved (engraving.mjs), over the cover's light. A click anywhere else, or Esc, brings the conversation back, and a drag moves the
 // window. A pin keeps the window above the others and locks it on the record: clicks and Esc leave it
 // there until the pin is clicked again. The pin shows while the pointer is over the window.
 const immersive = $("immersive");
@@ -1361,10 +1361,12 @@ function showImmersed(on) {
   if (on) {
     record?.turn(false);
     if (!deep) {
-      deep = mountRecord($("immersive-record"), { across: 160 });
+      deep = mountEngraving($("immersive-record")) ?? mountRecord($("immersive-record"), { across: 160 });
+      renderProgress(nowPlaying());
       deep.needle(armDown(nowPlaying()), true);
     }
     deep.tint(grooveColours(moodPalette, dark.matches), true);
+    deep.open?.();
     immersive.classList.add("hovered");
     immersive.focus({ preventScroll: true });
   } else {
@@ -2279,7 +2281,7 @@ let drawnSong = "";
 function renderProgress(now, { jump = false } = {}) {
   const progress = $("progress");
   set(progress, "hidden", !now?.durationMs);
-  if (!now?.durationMs) return;
+  if (!now?.durationMs) { deep?.along?.(0); return; }
   const track = $("track");
   track.classList.toggle("seekable", can(now, "seeking"));
   const fraction = Math.min(1, Math.max(0, seeking ? seeking.fraction : now.progressMs / now.durationMs));
@@ -2289,6 +2291,7 @@ function renderProgress(now, { jump = false } = {}) {
   drawnSong = song;
   track.classList.toggle("still", Boolean(still));
   track.style.setProperty("--f", fraction.toFixed(4));
+  deep?.along?.(fraction);
   set($("elapsed"), "textContent", clock(fraction * now.durationMs));
   set($("duration"), "textContent", clock(now.durationMs));
   track.setAttribute("aria-valuemax", String(Math.round(now.durationMs / 1000)));
