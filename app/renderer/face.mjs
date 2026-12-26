@@ -399,6 +399,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
 
   return {
     render,
+    scanned: browser.scanned,
     release() { render(); onLocationChange(); },
     tray: browser.tray,
     setPickWaiting: browser.setWaiting,

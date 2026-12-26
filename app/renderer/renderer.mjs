@@ -123,7 +123,8 @@ const playerDisc = discButton($("toggle"), { size: 46, glyph: "pause", fill: tru
 const settings = createSettings({ state, send, t: tr,
   appleMusic: { status: () => previews.fullStatus(), check: (command) => previews.check(command) }, onHide: () => firstRun.update() });
 // The one-time first run asks for a music service, then a model, in the Settings sheet (first-run.mjs).
-const firstRun = createFirstRun({ settings, send, read: () => ({ run: state.firstRun, modelReady: state.model?.state === "configured" }) });
+const firstRun = createFirstRun({ settings, send, read: () => ({ run: state.firstRun, modelReady: state.model?.state === "configured" }),
+  onOwnMusic: () => flip("library") });
 const sidebar = createSidebar({ root: $("sessions"), state, send, t: tr, open: (id) => openSession(id), store, menuPoint: (event) => menuPoint(event) });
 const library = createLibrary({ root: $("library"), state, send, t: tr, open: (id) => openPlaylist(id), store, menuPoint: (event) => menuPoint(event),
   onBusy: (value) => { views.setBusy("library", value); face.setBusy(value); },
@@ -1723,7 +1724,7 @@ function submitText(text, images = [], libraryRef = null, { composer = false, ta
   if (state.taste) closeTaste({ quiet: true });
   if (!fromLibrary && state.face !== "conversation") void flip("conversation", { focus: false });
   if (state.model?.state !== "configured") {
-    if (composer) { settings.show("model"); return false; }
+    if (composer) { settings.show("model", { why: "modelNeeded" }); return false; }
     state.turns.push({ role: "user", text, libraryRef, ...imagesFor(images) }, { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
     renderConversation();
     return true;
@@ -2700,7 +2701,7 @@ function streamingTurn(id) {
 }
 const onScreen = (data) => !data.session || data.session === state.current;
 const SIGN_IN_ERRORS = { connect_while_answering: "waitForReply", sign_in_busy: "signInBusy" };
-const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "problem-report", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "music-folders", "notice", "netease-checked", "generation-checked", "generation-setup"]);
+const SETTINGS_MESSAGES = new Set(["models", "provider-models", "model-list", "model-roles", "endpoint", "invite", "devices", "memories", "problem-report", "auth-prompt", "auth-prompt-closed", "auth-event", "sign-in", "import", "apple-library", "music-folders", "music-folder-added", "music-folder-waiting", "notice", "netease-checked", "generation-checked", "generation-setup"]);
 function receive({ data }) {
   if (!data?.type) return;
   if (["preview", "preview-control", "preview-enqueue", "preview-capability"].includes(data.type)) { previews.receive(data); renderInspector(); return; }
@@ -2787,6 +2788,9 @@ function receive({ data }) {
     else { state.shelf.playlist = localName(data.playlist, t); shelf.render(); renderPlaceholder(); }
   }
   if (data.type === "music-folder-waiting") notice(t(isMac ? "musicFolderAsking" : "musicFolderWaiting", { name: data.name }));
+  if (data.type === "music-folders") { state.musicScan = data.scanning ?? null; face.scanned(); }
+  // Until the core says how far it is, the folder just taken counts as being read.
+  if (data.type === "music-folder-added") { state.musicScan ??= { read: 0, total: 0 }; face.scanned(); }
   if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
   if (data.type === "library-made" && data.id) openPlaylist(data.id);
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
@@ -2947,7 +2951,7 @@ function receive({ data }) {
             { role: "assistant", text: t("offline"), failed: true, offline: true, local: true });
           renderConversation();
         }
-        settings.show("model");
+        settings.show("model", { why: "modelNeeded" });
       } else if (waiting.composer && input.value === waiting.original && !photos.busy) submit({ stop: false });
       else submitText(waiting.text, [], waiting.libraryRef);
     }

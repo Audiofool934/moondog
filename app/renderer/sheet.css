@@ -55,6 +55,9 @@
 .sheet-card.asking .sheet-scroll { height: auto; max-height: calc(100vh - 80px); padding: 28px 32px; }
 /* The question keeps clear of the close button; the rows below it run under the button's column. */
 .sheet .ask-title { margin: 0 0 14px; padding-inline-end: 32px; font-size: var(--t-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--text); }
+.sheet .ask-title:has(+ .ask-taken) { margin-bottom: 4px; }
+.sheet .ask-taken { margin: 0 0 16px; }
+.sheet .sheet-section > .ask-taken + .group { margin-top: 0; }
 .sheet .choice .mark { flex: none; width: 18px; height: 18px; color: var(--text-2); }
 .sheet .sheet-section > .ask-title + .group { margin-top: 0; }
 /* Where the first run is: a dot for each step, the one on screen larger and darker. */
@@ -78,6 +81,7 @@
     & .sheet-card { translate: 244px 0; background: none; box-shadow: none; }
     & .sheet-card::after { display: none; }
     & .ask-title { margin-bottom: 20px; font-size: var(--t-question); text-wrap: balance; }
+    & .ask-title:has(+ .ask-taken) { margin-bottom: 8px; }
   }
 }
 @media (prefers-reduced-motion: reduce) { .room.empty .record-frame { transition: none; } }
