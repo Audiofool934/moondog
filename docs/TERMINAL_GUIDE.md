@@ -293,6 +293,8 @@ Moondog only reads the files. It reads a folder again when something in it chang
 In the desktop app, Settings under Import does the same.
 A song on a drive that is not connected stays in the library and plays again when the drive is back.
 
+What Moondog plays of your files counts in your listening history once you have one, as plays from Spotify and the Music app do.
+
 A playlist that is all files plays on any service. With Apple Music chosen, files and Apple Music songs play in one queue.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
 When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.

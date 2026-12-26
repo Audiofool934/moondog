@@ -14,6 +14,7 @@ import { openSpotifyResolutionCache } from "../integrations/spotify/resolution-c
 import { readSpotifyConfiguration } from "../integrations/spotify/settings.mjs";
 import { openListeningHistoryStore } from "../profile/listening-history-store.mjs";
 import { createMusicAppListening, projectMusicAppPlays } from "../integrations/apple-music/music-app-listening.mjs";
+import { createLocalListening, projectLocalPlays } from "../integrations/local-music/local-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../profile/music-import-bundle.mjs";
 import { createLocalMusic } from "../integrations/local-music/local-music.mjs";
 import { createLyricService } from "../core/lyric-service.mjs";
@@ -167,15 +168,15 @@ export async function loadSpotifyConnection() {
   }
 }
 
-// Stores finished Music app plays in an existing history. Like Spotify's recent plays, they never
+// Stores finished plays of the Music app, or of the listener's own files, in an existing history. Like Spotify's recent plays, they never
 // start one: a listener who has imported nothing yet still chooses when to begin.
-async function recordMusicAppPlays(plays) {
+async function recordRoomPlays(plays, project) {
   const store = await openListeningHistoryStore();
   try {
     const appleSubjectId = await optionalAppleMusicSubjectId();
     const subjectId = store.localSubjectId(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {});
     if (!subjectId) return null;
-    return store.ingest(projectMusicAppPlays({ subjectId, plays }));
+    return store.ingest(project({ subjectId, plays }));
   } finally {
     store.close();
   }
@@ -261,11 +262,14 @@ export async function createListenerServices({ room = false, host = null, syncRe
   const neteasePlayer = createNeteasePlayer();
   const playbackService = await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
-  let musicAppWrites = Promise.resolve();
+  let playWrites = Promise.resolve();
+  const keepPlay = (project) => (play) => { playWrites = playWrites.then(() => recordRoomPlays([play], project)).catch(() => null); };
+  const localListening = localMusic && previewPlayer
+    ? createLocalListening({ player: previewPlayer, describe: localMusic.describe, record: keepPlay(projectLocalPlays) }) : null;
   if (room && musicApp.available) {
     musicAppListening = createMusicAppListening({
       read: () => musicApp.nowPlaying(),
-      record: (play) => { musicAppWrites = musicAppWrites.then(() => recordMusicAppPlays([play])).catch(() => null); },
+      record: keepPlay(projectMusicAppPlays),
       // A listener who chose Apple Music has the room read the Music app from the start.
       allowed: playbackService === "apple_music",
     });
@@ -439,7 +443,8 @@ export async function createListenerServices({ room = false, host = null, syncRe
     atmosphereStream?.stop("closed");
     listeningUpkeep?.stop();
     musicAppListening?.stop();
-    await musicAppWrites;
+    localListening?.stop();
+    await playWrites;
     lyrics?.close();
     await localMusic?.close();
     // Conversations close first: their domain services are forks of the main application's.

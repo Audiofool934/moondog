@@ -247,7 +247,7 @@ function describeTrack(track, source) {
 }
 
 const readExtensions = [
-  "spotify.incognito_mode", "spotify.skipped", "apple_music.skipped", "spotify.reason_start",
+  "spotify.incognito_mode", "spotify.skipped", "apple_music.skipped", "local.skipped", "spotify.reason_start",
   "spotify.reason_end", "spotify.shuffle", "spotify.offline",
 ];
 
@@ -825,7 +825,8 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
     const skipped =
       event?.event_type === "play_skipped" ||
       event?.extensions?.["spotify.skipped"] === true ||
-      event?.extensions?.["apple_music.skipped"] === true;
+      event?.extensions?.["apple_music.skipped"] === true ||
+      event?.extensions?.["local.skipped"] === true;
     eligible.push({
       event,
       track: row.track,
@@ -837,10 +838,11 @@ function* aggregateEvents(subjectId, eventRows, explanations) {
       timed: hasPlayedDuration,
       skipped,
       // Spotify's extended history says whether a play was skipped, not for every play, and
-      // the Music app plays Moondog kept say it for each.
+      // the Music app and local file plays Moondog kept say it for each.
       skipKnown:
         skipped || typeof event?.extensions?.["spotify.skipped"] === "boolean" ||
-        typeof event?.extensions?.["apple_music.skipped"] === "boolean",
+        typeof event?.extensions?.["apple_music.skipped"] === "boolean" ||
+        typeof event?.extensions?.["local.skipped"] === "boolean",
     });
   }
   const earliest = eligible.reduce(

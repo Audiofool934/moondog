@@ -443,6 +443,14 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
   }
 
+  /** The song as the listening history keeps it, or null when nobody is known to have made it. */
+  function describe(id) {
+    const row = sql.track.get(String(id ?? ""));
+    if (!row?.title || !row.artist) return null;
+    const rest = row.lead_artist && row.artist.startsWith(`${row.lead_artist}, `) ? row.artist.slice(row.lead_artist.length + 2).split(", ") : null;
+    return { id: row.track_id, title: row.title, artists: rest ? [row.lead_artist, ...rest] : [row.artist], album: row.album ?? null, duration_ms: row.duration_ms ?? null };
+  }
+
   // A change in a folder is read a few seconds after the last one, so an album being copied is read once.
   function rewatch() {
     if (!watching) return;
@@ -469,7 +477,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
