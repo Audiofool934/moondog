@@ -262,13 +262,14 @@ export function projectedPlay(event, shared) {
     return shared.get(key);
   };
   const { source_kind, captured_at, external_ref } = event.provenance ?? {};
+  const extensions = {};
+  for (const key of readExtensions) if (event.extensions?.[key] !== undefined) extensions[key] = event.extensions[key];
   return {
     listening_event_id: event.listening_event_id,
-    event_type: once(event.event_type),
+    event_type: event.event_type,
     occurred_at: event.occurred_at,
     played_ms: event.played_ms,
-    extensions: once(Object.fromEntries(readExtensions
-      .filter((key) => event.extensions?.[key] !== undefined).map((key) => [key, event.extensions[key]]))),
+    extensions: once(extensions),
     provenance: once({ source_kind, captured_at,
       external_ref: { system: external_ref?.system, entity_type: external_ref?.entity_type } }),
   };
@@ -796,7 +797,7 @@ function aggregateMonthlyActivity(subjectId, eventAnalysis, explanations) {
   };
 }
 
-function aggregateEvents(subjectId, eventRows, explanations) {
+function* aggregateEvents(subjectId, eventRows, explanations) {
   const eligible = [];
   const moondogStarted = [];
   let incognitoEventsExcluded = 0;
@@ -1036,13 +1037,16 @@ function aggregateEvents(subjectId, eventRows, explanations) {
     return { artists, tracks, rankedArtists, rankedTracks, measurement: { plays: rows.length, timed } };
   }
 
+  yield;
   const lifetime = aggregate(eligible, "lifetime");
+  yield;
   const recent = aggregate(
     recentCutoff
       ? eligible.filter((row) => row.event.occurred_at >= recentCutoff)
       : [],
     "recent",
   );
+  yield;
   const { historyArc, rankedYears } = aggregateHistoryArc(eligible);
   // Spotify's details repeat across plays, so each set of them is read once, with its plays.
   const details = new Map();
@@ -2497,16 +2501,26 @@ export function projectListeningProfile({ maxItems = 10, ...input } = {}) {
  * a summary of one size from it, so one pass through the plays serves every size.
  */
 export function analyzeListeningProfile(input) {
+  const steps = listeningProfileSteps(input);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+/** The same work with a stop after each part of it, for a caller that answers others in between. */
+export function* listeningProfileSteps(input) {
   try {
-    return analyzeProfile(input);
+    return yield* analyzeProfile(input);
   } finally {
+    // These only save work, so another analysis that ran between the steps may clear them too.
     folded.clear();
     describedTracks.clear();
     calendarMonths.clear();
   }
 }
 
-function analyzeProfile({
+function* analyzeProfile({
   subjectId,
   eventRows = [],
   profileEvidence = [],
@@ -2525,17 +2539,20 @@ function analyzeProfile({
   }
   const normalizedSubjectId = subjectId.toLowerCase();
   const explanations = new Map();
-  const events = aggregateEvents(normalizedSubjectId, eventRows, explanations);
+  const events = yield* aggregateEvents(normalizedSubjectId, eventRows, explanations);
+  yield;
   const monthlyActivity = aggregateMonthlyActivity(
     normalizedSubjectId,
     events,
     explanations,
   );
+  yield;
   const listeningSeasons = aggregateListeningSeasons(
     normalizedSubjectId,
     events,
     explanations,
   );
+  yield;
   const deduplicatedEvidence = deduplicateProfileEvidence(profileEvidence);
   const evidence = evidenceGroups(
     deduplicatedEvidence,
@@ -2547,6 +2564,7 @@ function analyzeProfile({
     tasteEvents,
     explanations,
   );
+  yield;
   const rediscovery = rediscoveryTracks(
     normalizedSubjectId,
     events,
@@ -2554,6 +2572,7 @@ function analyzeProfile({
     direct,
     explanations,
   );
+  yield;
   const historicalReturns = historicalReturnTracks(
     normalizedSubjectId,
     events,
@@ -2566,6 +2585,7 @@ function analyzeProfile({
     evidence,
     direct,
   );
+  yield;
   const relationships = artistRelationships(
     normalizedSubjectId,
     events,
@@ -2576,16 +2596,19 @@ function analyzeProfile({
     events,
     explanations,
   );
+  yield;
   const releases = releaseDepth(
     normalizedSubjectId,
     events,
     explanations,
   );
+  yield;
   const sessions = listeningSessionSummary(
     normalizedSubjectId,
     events,
     explanations,
   );
+  yield;
   const backToBack = backToBackTracks(
     normalizedSubjectId,
     events,

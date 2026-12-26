@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -13,7 +14,7 @@ import {
   createListenerCorrection,
   createListenerCorrectionRetraction,
 } from "./listener-corrections.mjs";
-import { analyzeListeningProfile, projectedPlay } from "./listening-profile-projection.mjs";
+import { listeningProfileSteps, projectedPlay } from "./listening-profile-projection.mjs";
 import {
   listeningFamiliarity, markMoondogStartedPlays, mixSlot, PLAYLIST_SAVE_ACTION, sameCompletedRecording, suggestionEntry, suggestionIdentities, SUGGESTION_WINDOW,
 } from "./moondog-suggestions.mjs";
@@ -47,6 +48,16 @@ const KEPT_PLAYS_LIMIT = 500_000;
 const ADDED_PLAYS_LIMIT = 1_000;
 const HASH_CHUNK = 1 << 20;
 const HASHED_PLAYS = 2_000;
+// The long reads below go a page of plays at a time, so a reading ahead of need can stop between pages.
+const READ_PLAYS = 2_000;
+
+// Goes through a paged read in one go, for a caller that needs its answer now.
+function finish(steps) {
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
 
 // Where a play belongs in the order the projection reads plays in: by time, then ID.
 function playPosition(rows, occurredAt, id) {
@@ -1315,18 +1326,13 @@ export class ListeningHistoryStore {
     const normalized = subjectId.toLowerCase();
     const effectiveListeningEvents = this.#plays?.subjectId === normalized ? this.#effectivePlays(normalized).rows.length : this.#database
       .prepare(
-        `SELECT COUNT(*) AS count FROM listening_events e
-        WHERE e.subject_id = ?
-          AND NOT EXISTS (
-            SELECT 1 FROM listening_event_supersessions s
-            WHERE s.superseded_event_id = e.listening_event_id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM listening_event_mirrors m
-            WHERE m.mirror_event_id = e.listening_event_id
-          )`,
+        // Few plays are left out, so counting those takes far less than asking about each play.
+        `SELECT (SELECT COUNT(*) FROM listening_events WHERE subject_id = :subject) -
+          (SELECT COUNT(*) FROM listening_events WHERE +subject_id = :subject AND listening_event_id IN (
+            SELECT superseded_event_id FROM listening_event_supersessions
+            UNION SELECT mirror_event_id FROM listening_event_mirrors)) AS count`,
       )
-      .get(normalized).count;
+      .get({ subject: normalized }).count;
     const profileEvidence = this.#database
       .prepare(
         `SELECT COUNT(*) AS count FROM spotify_profile_evidence
@@ -2253,7 +2259,7 @@ export class ListeningHistoryStore {
       const mark = this.#playsMark();
       const kept = this.#plays?.subjectId === subjectId ? this.#plays : null;
       this.#plays = null;
-      const plays = kept && this.#addPlays(kept, mark) ? kept : this.#readPlays(subjectId);
+      const plays = kept && this.#addPlays(kept, mark) ? kept : finish(this.#readPlays(subjectId));
       plays.mark = mark;
       if (plays.rows.length <= KEPT_PLAYS_LIMIT) this.#plays = plays;
       return plays;
@@ -2301,7 +2307,7 @@ export class ListeningHistoryStore {
     return true;
   }
 
-  #readPlays(subjectId) {
+  * #readPlays(subjectId) {
     const linkCandidates = this.#database
       .prepare(
         `SELECT
@@ -2372,14 +2378,17 @@ export class ListeningHistoryStore {
     }
     const plays = { subjectId, exactTrackLinks, ambiguousTrackSources, tracks: new Map(), shared: new Map(), changedFrom: Infinity, hashed: null,
       readTrack: this.#database.prepare("SELECT record_json FROM track_refs WHERE track_ref_id = ? AND revision = ?") };
-    const stored = this.#database
+    const page = this.#database
       .prepare(
         `SELECT
           e.track_ref_id,
           e.track_ref_revision,
+          e.occurred_at,
+          e.listening_event_id AS id,
           e.record_json AS event_json
         FROM listening_events e
         WHERE e.subject_id = ?
+          AND (e.occurred_at, e.listening_event_id) > (?, ?)
           AND NOT EXISTS (
             SELECT 1 FROM listening_event_supersessions s
             WHERE s.superseded_event_id = e.listening_event_id
@@ -2388,14 +2397,22 @@ export class ListeningHistoryStore {
             SELECT 1 FROM listening_event_mirrors m
             WHERE m.mirror_event_id = e.listening_event_id
           )
-        ORDER BY e.occurred_at, e.listening_event_id`,
-      )
-      .all(subjectId);
-    plays.rows = stored.map((row) => this.#playRow(plays, row));
+        ORDER BY e.occurred_at, e.listening_event_id
+        LIMIT ${READ_PLAYS}`,
+      );
+    plays.rows = [];
+    for (let last = { occurred_at: "", id: "" }; ;) {
+      const stored = page.all(subjectId, last.occurred_at, last.id);
+      for (const row of stored) plays.rows.push(this.#playRow(plays, row));
+      if (stored.length < READ_PLAYS) break;
+      last = stored.at(-1);
+      yield;
+    }
     return plays;
   }
 
-  #profileProjection({ subjectId, readingThrough }) {
+  * #profileProjection(subjectId) {
+    let digests = null;
     const plays = this.#effectivePlays(subjectId);
     const profileEvidence = this.#database
       .prepare(
@@ -2414,7 +2431,7 @@ export class ListeningHistoryStore {
       .all(subjectId)
       .map((row) => JSON.parse(row.record_json));
     const { rows, adopted } = markMoondogStartedPlays(plays.rows, this.#suggestionsForMatching());
-    const projected = analyzeListeningProfile({
+    const projected = yield* listeningProfileSteps({
       subjectId,
       eventRows: rows,
       profileEvidence,
@@ -2422,9 +2439,18 @@ export class ListeningHistoryStore {
       adoptedSuggestionIds: adopted,
     });
     const { summary } = projected.view(1);
+    const hashed = (cutoffs) => this.#historyDigests(plays, rows, cutoffs, profileEvidence, tasteEvents);
     return {
       ...projected, summary, adoptedSuggestionIds: adopted,
-      historyDigests: this.#historyDigests(plays, rows, [readingThrough, summary.coverage.latest_played_at], profileEvidence, tasteEvents),
+      // Only a saved reading is checked against these, and they read every stored play again, so they
+      // wait until one is. The projection is dropped once a play changes, before they could be stale.
+      * historyDigests(readingThrough) {
+        const latest = summary.coverage.latest_played_at;
+        if (![readingThrough, latest].filter(Boolean).every((date) => digests?.[date])) {
+          digests = yield* hashed([readingThrough, latest]);
+        }
+        return digests;
+      },
     };
   }
 
@@ -2432,7 +2458,7 @@ export class ListeningHistoryStore {
   // Plays are ordered by timestamp and ID, so all saved cutoffs share one pass through the history,
   // and plays that only came later continue the last pass. Saved readings hold these digests, so
   // each row is hashed as { event, track, ... } with the stored records written out in full.
-  #historyDigests(plays, rows, cutoffs, profileEvidence, tasteEvents) {
+  * #historyDigests(plays, rows, cutoffs, profileEvidence, tasteEvents) {
     const dates = [...new Set(cutoffs.filter(Boolean))].sort();
     if (!dates.length) return {};
     let digest = createHash("sha256");
@@ -2449,14 +2475,22 @@ export class ListeningHistoryStore {
       dates.every((date) => date > last.through || last.digests[date]);
     let index = continues ? last.count : 0;
     if (continues) digest = last.digest.copy();
+    // The stored records in the same order as the rows, a page at a time.
+    const page = this.#database.prepare(`SELECT listening_event_id AS id, record_json FROM listening_events
+      WHERE subject_id = ? AND (occurred_at, listening_event_id) > (?, ?) ORDER BY occurred_at, listening_event_id LIMIT ${READ_PLAYS}`);
+    const readPage = () => {
+      const { event } = rows[index - 1] ?? {};
+      return new Map(page.all(plays.subjectId, event?.occurred_at ?? "", event?.listening_event_id ?? "").map((row) => [row.id, row.record_json]));
+    };
     const readEvent = this.#database.prepare("SELECT record_json FROM listening_events WHERE listening_event_id = ?");
     const tracks = new Map();
-    const written = ({ event, track, ...extra }) => {
+    const written = ({ event, track, ...extra }, records) => {
       if (!tracks.has(track)) tracks.set(track, JSON.stringify(track));
       const rest = JSON.stringify(extra).slice(1, -1);
-      return `{"event":${readEvent.get(event.listening_event_id).record_json},"track":${tracks.get(track)}${rest && `,${rest}`}}\n`;
+      return `{"event":${records.get(event.listening_event_id) ?? readEvent.get(event.listening_event_id).record_json},"track":${tracks.get(track)}${rest && `,${rest}`}}\n`;
     };
     const digests = {};
+    let records = new Map();
     for (const through of dates) {
       if (continues && last.digests[through]) {
         digests[through] = last.digests[through];
@@ -2464,7 +2498,11 @@ export class ListeningHistoryStore {
       }
       let text = "";
       while (index < rows.length && rows[index].event.occurred_at <= through) {
-        text += written(rows[index++]);
+        if (!records.has(rows[index].event.listening_event_id)) {
+          if (records.size) yield;
+          records = readPage();
+        }
+        text += written(rows[index++], records);
         if (text.length > HASH_CHUNK) { digest.update(text); text = ""; }
       }
       digests[through] = digest.update(text).copy().digest("hex");
@@ -2614,21 +2652,17 @@ export class ListeningHistoryStore {
 
   // One projection serves the status, the Avoids, the catalog, the mix, the suggestion history and
   // every size of summary until the listening data changes. Callers copy what they return.
-  #sharedProjection(subjectId, readingThrough) {
+  #sharedProjection(subjectId) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) {
       throw new TypeError("A valid listening profile subject ID is required");
     }
     const subject = subjectId.toLowerCase();
     const version = `${subject}:${this.listeningDataVersion()}`;
-    const digests = this.#projection?.value.historyDigests;
-    if (this.#projection?.version !== version || (readingThrough && !digests?.[readingThrough])) {
-      // Status and the mix may open the current reading's source data before the host asks for it.
-      const cutoff = readingThrough ?? this.#database.prepare(`SELECT json_extract(record_json, '$.coverage.coverage.latest_played_at') AS through
-        FROM listener_profile_revisions WHERE subject_id = ? ORDER BY sequence DESC LIMIT 1`).get(subject)?.through ?? null;
+    if (this.#projection?.version !== version) {
       // Let the previous one go first, so a long history is not held twice.
       this.#projection = null;
-      this.#projection = { version, value: this.#profileProjection({ subjectId: subject, readingThrough: cutoff }) };
+      this.#projection = { version, value: finish(this.#profileProjection(subject)) };
     }
     return this.#projection.value;
   }
@@ -2708,8 +2742,52 @@ export class ListeningHistoryStore {
     return structuredClone(this.#summary(subjectId, maxItems));
   }
 
+  // The last play the saved reading covers. Its digest shares one pass through the history with the latest play's.
+  #readingThrough(subjectId, asked = null) {
+    return asked ?? this.#database.prepare(`SELECT json_extract(record_json, '$.coverage.coverage.latest_played_at') AS through
+      FROM listener_profile_revisions WHERE subject_id = ? ORDER BY sequence DESC LIMIT 1`).get(subjectId)?.through ?? null;
+  }
+
+  /**
+   * Reads a long history before anyone asks about it, with a pause after each page of plays, so whatever
+   * comes meanwhile is answered between them. Anything written meanwhile ends it, and the next question
+   * then reads what is left, as it would have without this.
+   */
+  async readAhead({ subjectId, signal } = {}) {
+    if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
+    const subject = subjectId.toLowerCase();
+    if (this.#closed) return false;
+    const version = this.profileDataVersion();
+    const stopped = () => this.#closed || signal?.aborted === true || this.profileDataVersion() !== version;
+    const unhurried = async (steps) => {
+      for (;;) {
+        const { done, value } = steps.next();
+        await nextTurn();
+        if (stopped()) return null;
+        if (done) return value;
+      }
+    };
+    if (this.#plays?.subjectId !== subject) {
+      const mark = this.#playsMark();
+      if (mark.events.rows > KEPT_PLAYS_LIMIT) return false;
+      const plays = await unhurried(this.#readPlays(subject));
+      if (!plays) return false;
+      if (this.#plays?.subjectId !== subject) this.#plays = { ...plays, mark };
+    }
+    if (this.#projection?.version !== `${subject}:${this.listeningDataVersion()}`) {
+      const value = await unhurried(this.#profileProjection(subject));
+      if (!value) return false;
+      this.#projection = { version: `${subject}:${this.listeningDataVersion()}`, value };
+    }
+    const projection = this.#projection.value;
+    // Without a saved reading there is nothing to check against the history.
+    const through = this.#readingThrough(subject);
+    if (!through) return true;
+    return Boolean(await unhurried(projection.historyDigests(through)) && await unhurried(this.#storedPlaysDigest(subject)));
+  }
+
   profileCatalog({ subjectId, readingThrough } = {}) {
-    const projected = this.#sharedProjection(subjectId, readingThrough);
+    const projected = this.#sharedProjection(subjectId);
     const normalizedSubjectId = subjectId.toLowerCase();
     const imports = this.#database.prepare(`SELECT source_format AS format, data_scope AS scope,
       SUM(input_records) AS input_records, MIN(earliest_occurred_at) AS earliest,
@@ -2723,7 +2801,7 @@ export class ListeningHistoryStore {
         stored_listening_events: stored,
         superseded_listening_events: stored - projected.summary.coverage.effective_listening_events },
       sources: imports,
-      ...(readingThrough !== undefined ? { historyDigests: projected.historyDigests } : {}),
+      ...(readingThrough !== undefined ? { historyDigests: finish(projected.historyDigests(this.#readingThrough(normalizedSubjectId, readingThrough))) } : {}),
       rankingWindows: projected.rankingWindows,
       context: {
         reference_date: projected.summary.listening_behavior.context.reference_date,
@@ -2785,40 +2863,31 @@ export class ListeningHistoryStore {
     if (this.#listeningDays?.version === version) return structuredClone(this.#listeningDays.value);
     const suggestions = this.#suggestionsForMatching();
     const since = suggestions.length ? new Date(Date.parse(suggestions[0].requested_at) - SUGGESTION_WINDOW.beforeMs).toISOString() : null;
-    const started = !since ? [] : markMoondogStartedPlays(this.#database.prepare(`SELECT
-      e.listening_event_id, e.record_json AS event_json, t.record_json AS track_json FROM listening_events e
-      JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
-      WHERE ${attentionEvents} AND e.occurred_at >= ?`)
-      .all(subject, since).map((row) => ({ id: row.listening_event_id, event: JSON.parse(row.event_json), track: JSON.parse(row.track_json) })),
-    suggestions).rows.filter((row) => row.moondog_suggestion_id).map((row) => row.id);
-    const own = `${attentionEvents} AND e.listening_event_id NOT IN (SELECT value FROM json_each(?))`;
-    const left = JSON.stringify(started);
-    const pairs = (rows) => rows.map((row) => [row.day, row.plays]);
-    const days = this.#database.prepare(`SELECT date(e.occurred_at, 'localtime') AS day, COUNT(*) AS plays
-      FROM listening_events e WHERE ${own} GROUP BY day ORDER BY day`).all(subject, left);
-    let value = null;
-    if (days.length) {
-      const credited = `FROM listening_events e
-        JOIN track_refs t ON t.track_ref_id = e.track_ref_id AND t.revision = e.track_ref_revision
-        JOIN json_each(t.record_json, '$.artist_credits') a
-        WHERE ${own} AND json_extract(a.value, '$.name') IS NOT NULL`;
-      const top = artists === 0 ? [] : this.#database.prepare(`SELECT json_extract(a.value, '$.name') AS name, COUNT(*) AS plays
-        ${credited} GROUP BY name ORDER BY plays DESC, name LIMIT ?`).all(subject, left, artists);
-      const byArtist = new Map(top.map((row) => [row.name, []]));
-      if (top.length) {
-        for (const row of this.#database.prepare(`SELECT json_extract(a.value, '$.name') AS name,
-          date(e.occurred_at, 'localtime') AS day, COUNT(*) AS plays
-          ${credited} AND json_extract(a.value, '$.name') IN (SELECT value FROM json_each(?))
-          GROUP BY name, day ORDER BY day`).iterate(subject, left, JSON.stringify(top.map((artist) => artist.name)))) {
-          byArtist.get(row.name)?.push([row.day, row.plays]);
-        }
+    // The projection keeps these plays, in time order, so the page that asks for both reads them once.
+    const plays = this.#effectivePlays(subject).rows.filter(({ event }) => event.extensions["spotify.incognito_mode"] !== true);
+    const first = since ? playPosition(plays, since, "") : plays.length;
+    const rows = [...plays.slice(0, first), ...markMoondogStartedPlays(plays.slice(first), suggestions).rows];
+    const days = new Map();
+    const moondog = new Map();
+    const credits = new Map();
+    const count = (counts, day) => counts.set(day, (counts.get(day) ?? 0) + 1);
+    for (const { event, track, moondog_suggestion_id: started } of rows) {
+      const day = localDate(new Date(event.occurred_at));
+      if (started) { count(moondog, day); continue; }
+      count(days, day);
+      for (const { name } of track.artist_credits ?? []) {
+        if (typeof name !== "string") continue;
+        let credit = credits.get(name);
+        if (!credit) credits.set(name, credit = { name, plays: 0, days: new Map() });
+        credit.plays += 1;
+        count(credit.days, day);
       }
-      const moondog = started.length ? this.#database.prepare(`SELECT date(occurred_at, 'localtime') AS day, COUNT(*) AS plays
-        FROM listening_events WHERE listening_event_id IN (SELECT value FROM json_each(?)) GROUP BY day ORDER BY day`).all(left) : [];
-      value = { first_day: days[0].day, last_day: days.at(-1).day, days: pairs(days),
-        artists: top.map((artist) => ({ name: artist.name, plays: artist.plays, days: byArtist.get(artist.name) })),
-        moondog_days: pairs(moondog) };
     }
+    const listed = [...days];
+    const value = !listed.length ? null : { first_day: listed[0][0], last_day: listed.at(-1)[0], days: listed,
+      artists: [...credits.values()].sort((left, right) => right.plays - left.plays || (left.name < right.name ? -1 : 1)).slice(0, artists)
+        .map((credit) => ({ ...credit, days: [...credit.days] })),
+      moondog_days: [...moondog] };
     this.#listeningDays = { version, value };
     return structuredClone(value);
   }
@@ -2925,7 +2994,7 @@ export class ListeningHistoryStore {
   profileEvidenceRevision({ subjectId } = {}) {
     if (this.#closed) throw new Error("Listening history store is closed");
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
-    const digest = this.#storedPlaysDigest(subjectId.toLowerCase());
+    const digest = this.#readTogether(() => finish(this.#storedPlaysDigest(subjectId.toLowerCase())));
     // Build artifacts never feed back into source evidence. Hash locally; raw
     // events, source identifiers and private import metadata do not go to Pi.
     const queries = [
@@ -2959,34 +3028,33 @@ export class ListeningHistoryStore {
   // The first part of the revision: every stored play in ID order. It is most of the work and a new
   // play's ID can fall anywhere, so points along the way are kept and the hash goes on from the
   // last one before it. The text hashed is what every saved reading's digest was made from.
-  #storedPlaysDigest(subjectId) {
-    return this.#readTogether(() => {
-      const mark = this.#playsMark();
-      const kept = this.#storedPlays;
-      let points = [];
-      if (kept?.subjectId === subjectId && this.#playsOnlyAdded(kept.mark, mark)) {
-        const { first } = this.#database.prepare("SELECT MIN(listening_event_id) AS first FROM listening_events WHERE rowid > ? AND +subject_id = ?")
-          .get(kept.mark.events.last ?? 0, subjectId);
-        points = first === null ? kept.points : kept.points.filter((point) => point.id < first);
-      }
-      const digest = points.at(-1)?.digest.copy() ??
-        createHash("sha256").update("SELECT record_json FROM listening_events WHERE subject_id = ? ORDER BY listening_event_id").update("\0");
-      // The unary plus has SQLite walk the ID index instead of sorting every record. Its text is what
-      // JSON.stringify({ record_json }) and a zero byte write, joined there to save a call for each row.
-      // Node 22.19 reads a text only up to its first zero byte, so a line break, which JSON never
-      // holds unescaped, stands in for it until here.
-      const next = this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(id) AS id, group_concat(written, '') AS text FROM (
-        SELECT listening_event_id AS id, '{"record_json":' || json_quote(record_json) || '}' || char(10) AS written FROM listening_events
-        WHERE +subject_id = ? AND listening_event_id > ? ORDER BY listening_event_id LIMIT ${HASHED_PLAYS})`);
-      for (;;) {
-        const { rows, id, text } = next.get(subjectId, points.at(-1)?.id ?? "");
-        if (!rows) break;
-        digest.update(text.replaceAll("\n", "\0"));
-        points = [...points, { id, digest: digest.copy() }];
-      }
-      this.#storedPlays = { subjectId, mark, points };
-      return digest;
-    });
+  * #storedPlaysDigest(subjectId) {
+    const mark = this.#playsMark();
+    const kept = this.#storedPlays;
+    let points = [];
+    if (kept?.subjectId === subjectId && this.#playsOnlyAdded(kept.mark, mark)) {
+      const { first } = this.#database.prepare("SELECT MIN(listening_event_id) AS first FROM listening_events WHERE rowid > ? AND +subject_id = ?")
+        .get(kept.mark.events.last ?? 0, subjectId);
+      points = first === null ? kept.points : kept.points.filter((point) => point.id < first);
+    }
+    const digest = points.at(-1)?.digest.copy() ??
+      createHash("sha256").update("SELECT record_json FROM listening_events WHERE subject_id = ? ORDER BY listening_event_id").update("\0");
+    // The unary plus has SQLite walk the ID index instead of sorting every record. Its text is what
+    // JSON.stringify({ record_json }) and a zero byte write, joined there to save a call for each row.
+    // Node 22.19 reads a text only up to its first zero byte, so a line break, which JSON never
+    // holds unescaped, stands in for it until here.
+    const next = this.#database.prepare(`SELECT COUNT(*) AS rows, MAX(id) AS id, group_concat(written, '') AS text FROM (
+      SELECT listening_event_id AS id, '{"record_json":' || json_quote(record_json) || '}' || char(10) AS written FROM listening_events
+      WHERE +subject_id = ? AND listening_event_id > ? ORDER BY listening_event_id LIMIT ${HASHED_PLAYS})`);
+    for (;;) {
+      const { rows, id, text } = next.get(subjectId, points.at(-1)?.id ?? "");
+      if (!rows) break;
+      digest.update(text.replaceAll("\n", "\0"));
+      points = [...points, { id, digest: digest.copy() }];
+      yield;
+    }
+    this.#storedPlays = { subjectId, mark, points };
+    return digest;
   }
 
   // Resolve a history selection in its original listener scope. Older plans retained its

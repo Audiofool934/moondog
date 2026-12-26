@@ -425,7 +425,8 @@ export class ListeningProfileDomainServices {
   #store;
   #subjectId;
   #candidateSets = new Map();
-  #profileBuildInput;
+  // A fork reads the same evidence, so the build input is made once for all of them.
+  #profileBuild = { version: null, input: null };
   #avoids = {};
   #status = {};
   #ownsStore = true;
@@ -455,6 +456,7 @@ export class ListeningProfileDomainServices {
       subjectId: this.#subjectId,
     });
     fork.#ownsStore = false;
+    fork.#profileBuild = this.#profileBuild;
     return fork;
   }
 
@@ -505,6 +507,10 @@ export class ListeningProfileDomainServices {
 
   importSourceHistory(options) {
     return readImportSourceHistory({ ...options, listeningHistoryStore: this.#store, subjectId: this.#subjectId });
+  }
+
+  async readAhead(options) {
+    return await this.#store.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? false;
   }
 
   recentAttention() {
@@ -720,14 +726,15 @@ export class ListeningProfileDomainServices {
 
   getProfileBuildContext(readingThrough = null) {
     const version = listeningVersion(this.#store);
-    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
-      this.#profileBuildInput = { version, input: createListenerProfileInput({
+    if (!this.#profileBuild.input || this.#profileBuild.version !== version ||
+      (readingThrough && !this.#profileBuild.input.historyDigests[readingThrough])) {
+      Object.assign(this.#profileBuild, { version, input: createListenerProfileInput({
         subjectId: this.#subjectId,
         evidenceRevision: this.#store.profileEvidenceRevision({ subjectId: this.#subjectId }),
         listening: this.#store.profileCatalog({ subjectId: this.#subjectId, readingThrough }),
-      }) };
+      }) });
     }
-    return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
+    return { store: this.getListenerProfileStore(), input: this.#profileBuild.input };
   }
 
   async getRediscoveryCandidates(argumentsValue) {

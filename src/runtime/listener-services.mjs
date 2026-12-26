@@ -363,6 +363,7 @@ export async function createListenerServices({ room = false, host = null, syncRe
           // Open domain services read new plays as they land; only a first history needs opening.
           if (synced?.inserted_events > 0 && !application.domainServices) replaceDomainServices(await loadDomainServices());
         }
+        await application.readListeningAhead({ signal }).catch(() => null);
         await application.refreshSpotifyTopArtists({ signal }).catch(() => null);
         signal.throwIfAborted();
         // Completed conversations become durable memory a batch at a time, before the longer rebuild.
