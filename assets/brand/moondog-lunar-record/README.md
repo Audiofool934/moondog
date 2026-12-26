@@ -9,7 +9,7 @@ The poster is no longer in the tree; Git history keeps it at commit `d0f9e0d`.
 
 ## Assets
 
-- [`moondog-key-visual-1x1.png`](moondog-key-visual-1x1.png) is the centered square picture without a wordmark.
+- [`moondog-key-visual-1x1.webp`](moondog-key-visual-1x1.webp) is the centered square picture without a wordmark.
   It was named `moondog-logo-1x1.png` until 2026-10-27.
 - [`EXPORT_MANIFEST.md`](EXPORT_MANIFEST.md) records dimensions, checksums, and export provenance.
 
