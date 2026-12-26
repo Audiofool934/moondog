@@ -1389,6 +1389,7 @@ const songLand = createSongLand({ onEnough: () => fullWindow.turn(), song() {
 const fullWindow = createFullWindow({ $, t: tr, store, room: {
   record: () => record,
   recordAway: () => recordButton.classList.contains("away"),
+  album: () => { const now = nowPlaying(); return now?.album || now?.title || ""; },
   playing: () => Boolean(nowPlaying()?.playing),
   armDown: () => armDown(nowPlaying()),
   colours: () => grooveColours(moodPalette, dark.matches),
@@ -2013,11 +2014,11 @@ function nowPlaying() {
   // local: it plays in the window (whole songs or previews); preview: it is a 30-second preview.
   // A track Moondog made is its own record, never a preview.
   if (preview && (preview.playing || !now?.playing)) {
-    return { ...preview, local: true, preview: !preview.full && !preview.generated && !preview.file, next: [...(preview.next ?? []), ...songsAfter()] };
+    return { ...preview, local: true, preview: !preview.full && !preview.generated && !preview.file, next: [...(preview.next ?? []), ...songsAfter()], further: (preview.further ?? 0) + (state.player?.afterFurther ?? 0) };
   }
   if (!now) return null;
   const progressMs = now.playing ? now.progressMs + (Date.now() - now.observedAt) : now.progressMs;
-  return { ...now, progressMs: now.durationMs ? Math.min(progressMs, now.durationMs) : progressMs, next: [...(state.player.next ?? []), ...songsAfter()] };
+  return { ...now, progressMs: now.durationMs ? Math.min(progressMs, now.durationMs) : progressMs, next: [...(state.player.next ?? []), ...songsAfter()], further: (state.player.further ?? 0) + (state.player.afterFurther ?? 0) };
 }
 // The part of a playlist that another player takes over later. Its songs show in Up next and wait for their turn.
 const songsAfter = () => (state.player?.after ?? []).map((track) => ({ ...track, artists: track.artists ?? [], later: true }));
@@ -2310,7 +2311,7 @@ function control(action, via = "button") {
     // Next shows the song that comes next at once; previous restarts the song, as Spotify does after its first seconds.
     const [upcoming, ...rest] = state.player.next ?? [];
     if (action === "next" && upcoming) {
-      state.player = { now: { ...playing, ...upcoming, playing: true, progressMs: 0, ...at }, next: rest, after: state.player.after };
+      state.player = { ...state.player, now: { ...playing, ...upcoming, playing: true, progressMs: 0, ...at }, next: rest };
     } else if (action === "previous" && now.progressMs > 3000) state.player.now = { ...playing, progressMs: 0, ...at };
     else return;
   }
@@ -3080,7 +3081,7 @@ function receive({ data }) {
       const expected = before.progressMs + (now.observedAt - before.observedAt);
       if (now.progressMs < expected && expected - now.progressMs < 1500) now = { ...now, progressMs: before.progressMs, observedAt: before.observedAt };
     }
-    state.player = { now, next: data.next ?? [], after: data.after ?? [] };
+    state.player = { now, next: data.next ?? [], after: data.after ?? [], further: data.further ?? 0, afterFurther: data.afterFurther ?? 0 };
     let learned = false;
     for (const track of [data.now, ...(data.next ?? [])]) {
       if (track?.image && covers.get(track.title) !== track.image) { covers.set(track.title, track.image); learned = true; }

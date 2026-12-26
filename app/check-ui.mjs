@@ -638,8 +638,11 @@ if (scenePicked() !== "record") {
   assert(scenePicked() === "hills" && !$("scene").hidden && $("immersive-record").hidden, "The right arrow should bring the hills in the record's place");
   document.querySelector('[data-scene-button="stars"]').click();
   assert(scenePicked() === "stars" && localStorage.getItem("moondog.room.scene") === "stars", "A scene's button should show it and keep the choice");
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-  assert(scenePicked() === "record" && $("scene").hidden && !$("immersive-record").hidden, "The scenes should come round to the record again");
+  for (const next of ["signal", "sleeve", "record"]) {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    assert(scenePicked() === next, `The right arrow should bring ${next} next`);
+  }
+  assert($("scene").hidden && !$("immersive-record").hidden, "The scenes should come round to the record again");
 }
 const pin = $("pin");
 const appearance = () => [pin.querySelector("use").getAttribute("href"), getComputedStyle(pin.querySelector("svg")).transform].join("|");

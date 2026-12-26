@@ -58,6 +58,10 @@ export function upNext(queue, current) {
   return queue.filter((item, index) => !uri(item) || (uri(item) !== uri(current) && uri(item) !== uri(queue[index - 1])));
 }
 
+// Up next shows this many songs, and `further` says how many wait after them where the whole queue is known. Spotify lists
+// 20 at most, filled up with songs of its own choosing, and the Music app a part of its playlist, so theirs is left out.
+const UP_NEXT_SHOWN = 8;
+const further = (total) => (total > UP_NEXT_SHOWN ? { further: total - UP_NEXT_SHOWN } : {});
 const upNextAhead = (queue, current) => {
   const shown = new Set(upNext(queue, current));
   return queue.flatMap((entry, at) => (shown.has(entry) ? [{ entry, ahead: at + 1 }] : []));
@@ -432,7 +436,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       now: now.song ? { ...track(now.song), service: "netease", keepRef: rememberKeepSong(keepRecordings, now.song, "netease_id", recording),
         canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
         device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() } : null,
-      next: now.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })) };
+      next: now.next.slice(0, UP_NEXT_SHOWN).map((song, at) => ({ ...track(song), ahead: at + 1 })), ...further(now.next.length) };
   }
   // While Spotify has asked Moondog to wait, the window reads nothing from it and says until when.
   let spotifyLimitedUntil = 0;
@@ -483,7 +487,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         // What Spotify won't do right now, such as skip on a free account, so the window can say so before a press fails.
         disallows: player.disallowed_actions ?? [], observedAt: Date.now() } : null,
       // Each with how many skips reach it, counting the repeats of the playing song that the list leaves out.
-      next: upNextAhead(queue?.queue ?? [], item).slice(0, 8).map(({ entry, ahead }) => ({ ...trackOf(entry), ahead })) };
+      next: upNextAhead(queue?.queue ?? [], item).slice(0, UP_NEXT_SHOWN).map(({ entry, ahead }) => ({ ...trackOf(entry), ahead })) };
   }
   // The Music app on this Mac, which the listener plays themselves. A new song reads its cover and,
   // without shuffle, the songs after it in its playlist.
@@ -518,7 +522,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return {
       now: { ...song, keepRef: rememberKeepSong(keepRecordings, song, "music_app_persistent_id", persistentId), service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
         device: "Apple Music", deviceType: "computer", repeat: now.repeat, shuffle: now.shuffle, disallows: [], observedAt: Date.now() },
-      next: musicAppSong.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })),
+      next: musicAppSong.next.slice(0, UP_NEXT_SHOWN).map((song, at) => ({ ...track(song), ahead: at + 1 })),
     };
   }
   // What the window shows: a song that plays wins over a paused one; between the two players, the
@@ -571,7 +575,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const after = base.songsAfter?.();
     if (!after) return read;
     const own = !after.local && read.now?.service !== "apple_music";
-    return { ...read, ...(own ? { next: (read.next ?? []).slice(0, after.left) } : {}), after: after.songs.slice(0, 8) };
+    const next = own ? (read.next ?? []).slice(0, after.left) : read.next;
+    const past = after.songs.length - UP_NEXT_SHOWN;
+    // Its part is `left` songs long, so what waits past the ones shown is known for any service.
+    return { ...read, ...(own ? { next, further: after.left - next.length } : {}), after: after.songs.slice(0, UP_NEXT_SHOWN), ...(past > 0 ? { afterFurther: past } : {}) };
   }
   // One read at a time; a request while one runs reads again right after it.
   let again = false;

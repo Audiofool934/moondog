@@ -334,7 +334,7 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 .immersive-now span { font-size: var(--t-small); color: var(--text-2); }
 .immersive.hovered .immersive-now { opacity: 1; transition-duration: 160ms; }
 @media (max-height: 559px), (max-aspect-ratio: 1/1) and (max-width: 419px) { .immersive-now { display: none; } }
-/* Hills and Stars (scenes.mjs) fill the window, and what plays stands on a small plate over them. */
+/* The scenes (scenes.mjs) fill the window, and what plays stands on a small plate over them. */
 .immersive .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
 .immersive .record[hidden], .immersive .scene[hidden] { display: none; }
 .scene:not([hidden]) + .immersive-now { inset-inline: 0; margin: 0 auto; width: fit-content; max-width: calc(100% - 80px); padding: 7px 16px 8px; border-radius: var(--r-2); background: var(--canvas); }

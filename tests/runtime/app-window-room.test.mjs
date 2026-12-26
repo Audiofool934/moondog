@@ -1410,6 +1410,29 @@ test("a check that ends after the room closed neither reads its conversation nor
   assert.equal(read, 0);
 });
 
+test("Up next counts the songs that wait past the ones it shows", async () => {
+  const desk = application("A");
+  let count = 20;
+  desk.playbackService = "netease";
+  desk.neteaseReady = () => true;
+  desk.neteasePlayer = { status: () => ({ state: "ready" }), async nowPlaying() {
+    return { state: "playing", song: { id: "1", title: "Here", artists: ["N"], duration_ms: 200_000 }, position_ms: 0,
+      next: Array.from({ length: count }, (_, at) => ({ id: String(at + 2), title: `Song ${at}`, artists: ["N"] })) };
+  }, async next() {} };
+  const harness = await openRoom({ application: desk });
+  try {
+    await tick();
+    const shown = () => { const { next, further } = harness.messages.findLast((message) => message.type === "player"); return [next.length, further]; };
+    assert.deepEqual(shown(), [8, 12]);
+    count = 8;
+    await harness.post({ type: "control", action: "next" });
+    await tick();
+    assert.deepEqual(shown(), [8, undefined]);
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("transport presses reach NetEase one at a time, and the window's stop ends NetEase only", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const calls = [];

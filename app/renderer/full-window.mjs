@@ -9,15 +9,16 @@
 import { mountEngraving } from "./engraving.mjs";
 import { mountRecord } from "./record.mjs";
 import { mountScenes, SCENES } from "./scenes.mjs";
+import { PICTURES, sleeveShape } from "./sleeves.mjs";
 import { name, setIcon, travel } from "./ui.mjs";
 
 const MINI_FADE = 120;
 const VIEWS = ["record", ...SCENES];
-const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal" };
+const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve" };
 
 /**
  * `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
- * it is folded; `playing()`, `armDown()` and `colours()` now; `renderProgress()`, which places the song; `arm`, how a
+ * it is folded; `album()`, the title of the album playing, or of the song when it names none; `playing()`, `armDown()` and `colours()` now; `renderProgress()`, which places the song; `arm`, how a
  * record answers the pointer; `land()`, the land the song has made so far, if enough of it was heard, and `onPoster()`,
  * which prints it; and `onLeave()`, which lays the conversation out again.
  */
@@ -82,6 +83,13 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     const playing = on() && room.playing();
     deep?.turn(playing && view === "record");
     scenes?.turn(playing && view !== "record");
+    wearSleeve();
+  }
+
+  function wearSleeve() {
+    if (!scenes || view !== "sleeve") return;
+    const { kind, upright, numbers } = sleeveShape(room.album());
+    scenes.sleeve({ picture: PICTURES.indexOf(kind), upright, numbers });
   }
 
   // The choice between the record and the scenes is kept; the mini player is always the record.
@@ -107,6 +115,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.sceneButton === view));
     if (!scene) return;
     scenes.tint(room.colours(), true);
+    wearSleeve();
     scenes.show(view);
     scenes.open();
   }
