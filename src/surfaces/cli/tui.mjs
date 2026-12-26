@@ -104,6 +104,7 @@ class ListeningRoom extends TuiAltScreen {
   }
 
   handleViewportInput(data) {
+    this.onInput?.();
     if (this.passViewportKeys()) return undefined;
     return super.handleViewportInput(data);
   }
@@ -291,6 +292,8 @@ export async function runMoondogTui({
   leave = null,
   // A saved conversation to open instead of a new one.
   resume = null,
+  // How long the home screen's record turns without a key, the pointer or the terminal's focus.
+  homeRestMs = 5 * 60_000,
   cwd = process.cwd(),
   environment = process.env,
 }) {
@@ -427,6 +430,7 @@ export async function runMoondogTui({
   let workStartedAt = 0;
   let indicator = null;
   let homeMotion = null;
+  let lastInput = performance.now();
   let lyricController = null;
   let lyricTask = Promise.resolve();
   let homeLyric = null;
@@ -524,7 +528,8 @@ export async function runMoondogTui({
   const renderHeader = () => { header.invalidate(); tui.requestRender(); };
   const synchronizeHomeMotion = () => {
     const shouldRun = startAttempted && !cleanedUp && motionEnabled && !theme.plain &&
-      !busy && !profileView && !importView && !firstRunView && homeVisible && !homeFocused && !tui.hasOverlay() && !editor.getText() && sleeve.canAnimate;
+      !busy && !profileView && !importView && !firstRunView && homeVisible && !homeFocused && !tui.hasOverlay() && !editor.getText() && sleeve.canAnimate &&
+      performance.now() - lastInput < homeRestMs;
     if (!shouldRun) {
       clearInterval(homeMotion);
       homeMotion = null;
@@ -532,6 +537,11 @@ export async function runMoondogTui({
       homeMotion = setInterval(() => { sleeve.advance(); tui.requestRender(); }, LOGO_MOTION_INTERVAL_MS);
       homeMotion.unref?.();
     }
+  };
+  // A terminal left open for days draws nothing until someone is back at it.
+  tui.onInput = () => {
+    lastInput = performance.now();
+    if (!homeMotion && homeVisible) synchronizeHomeMotion();
   };
   const conversation = new BrandSurface(transcript, getTheme);
   const transcriptPane = {

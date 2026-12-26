@@ -7,6 +7,7 @@ import { access, constants, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { signalWithin } from "../../core/host.mjs";
 import { createPlayerNow } from "../../core/listening-now.mjs";
 import { playableFile } from "../local-music/playable-file.mjs";
 
@@ -148,7 +149,7 @@ export async function createTerminalPreviewPlayer({
     signal.throwIfAborted();
     folder ??= mkdtempSync(path.join(temporaryRoot, "moondog-previews-"));
     const file = path.join(folder, `${(files += 1)}.m4a`);
-    const response = await fetchImpl(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(downloadTimeoutMs)]) });
+    const response = await fetchImpl(url, { signal: signalWithin(downloadTimeoutMs, signal) });
     if (!response.ok || !response.body) throw new Error(`Apple Music answered ${response.status}`);
     const chunks = [];
     let size = 0;

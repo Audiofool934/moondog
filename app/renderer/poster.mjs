@@ -5,6 +5,7 @@ import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { entryCover } from "./library-parts.mjs";
 import { coverPalette, grooveColours } from "./mood.mjs";
 import { moonPhase, sunlit } from "./moon.mjs";
+import { chance } from "./sleeves.mjs";
 import { printLand } from "./song-land.mjs";
 import { make } from "./ui.mjs";
 
@@ -18,16 +19,6 @@ const BAR = Object.freeze({ x: 15.4, y: 8.6, wide: 0.8, high: 0.6 });
 const LINES = 66;
 // The most rows of names a sheet holds; the last then counts the rest.
 const ROWS = 14, COLUMNS = 3;
-
-/** A number from 0 to 1 that is always the same for the same words, and unlike the next one's. */
-export function chance(words) {
-  let seed = 2166136261;
-  for (const letter of words) seed = Math.imul(seed ^ letter.codePointAt(0), 16777619);
-  return () => {
-    seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 1;
-    return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * The record's lines from the rim in, each { band, at }: which band it belongs to and how far through it, or null for

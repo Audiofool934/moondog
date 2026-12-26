@@ -5,6 +5,7 @@
 // shorter one is a skip. Each is stored when the next song starts or the music stops.
 import { createHash } from "node:crypto";
 
+import { within } from "../../core/host.mjs";
 import { createPlayFollower } from "../../core/play-follower.mjs";
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 
@@ -95,7 +96,7 @@ export function createMusicAppListening({ read, record, now = Date.now, watchMs 
     watch() {
       if (timer) return;
       timer = setTimer(() => {
-        if (!allowed || now() - lastRead < watchMs - 1_000) return;
+        if (!allowed || within(lastRead, watchMs - 1_000, now())) return;
         read().then((answer) => observe(answer), () => {});
       }, watchMs);
       timer?.unref?.();

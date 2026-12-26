@@ -7,6 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { signalWithin } from "../../core/host.mjs";
+
 const execute = promisify(execFile);
 const packageRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const maxOutput = 4 * 1024 * 1024;
@@ -70,7 +72,7 @@ export function createCatalogPlaylistReader({
     if (platform !== "darwin" || environment.MOONDOG_SYSTEM_MUSIC === "off" ||
         typeof id !== "string" || !/^pl\.[A-Za-z0-9.-]{6,80}$/u.test(id) ||
         typeof storefront !== "string" || !/^[a-z]{2}$/u.test(storefront)) return null;
-    const deadline = AbortSignal.timeout(timeoutMs);
+    const deadline = signalWithin(timeoutMs);
     const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const options = { signal: bounded, encoding: "utf8", killSignal: "SIGKILL" };
     for (const { contents, external } of bundles(root, applications)) {

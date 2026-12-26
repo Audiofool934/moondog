@@ -941,6 +941,15 @@ const STATES = {
     send({ type: "turn", state: "error", id: "f1", connection: true, session: "s1" });
     player({ playing: false });
   },
+  // The connection broke in the middle of a reply, with a message waiting behind it.
+  dropped() {
+    ready({ transcript: [{ role: "user", text: "Play something new" }] });
+    send({ type: "turn", state: "start", id: "f2", text: "What should I hear before the last train?", session: "s1" });
+    send({ type: "text", id: "f2", session: "s1", delta: "Two candidates so far. The first is a record you have never played," });
+    send({ type: "queued", session: "s1", items: [{ id: "q1", text: "Keep it instrumental if you can", images: [] }] });
+    send({ type: "turn", state: "error", id: "f2", connection: true, session: "s1" });
+    player({ playing: false });
+  },
   // A Like or Avoid said in chat: the host's own line under the reply, and the save step while it runs.
   "taste-choice"() {
     ready({ transcript: conversation([["Never play The Paper Comets again", "Understood. Staying with the quiet side tonight: *Pink Moon*, then Bill Evans.\n\nSaved: I'll keep The Paper Comets out of what I play and suggest. Tell me any time to change it."]]),

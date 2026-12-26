@@ -30,9 +30,10 @@ import { createTasteList } from "./taste-list.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../src/core/profile-discovery-draft.mjs";
 import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
-import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, smallRecord, thumb, tooltips, travel } from "./ui.mjs";
+import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
+import { printedSleeve, thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
 import { createLightbox, readImage } from "./pictures.mjs";
 import { createUpNext } from "./up-next.mjs";
@@ -237,7 +238,13 @@ function applyLanguage(next) {
 }
 
 // Conversations
+// The list groups conversations by day, so a window left open overnight draws it again when it is next looked at.
+let sessionsDay = null;
+const newDay = () => { if (!document.hidden && sessionsDay !== null && sessionsDay !== new Date().toDateString()) renderSessions(); };
+document.addEventListener("visibilitychange", newDay);
+window.addEventListener("focus", newDay);
 function renderSessions() {
+  sessionsDay = new Date().toDateString();
   state.sessions = photos.rows(savedSessionRows);
   sidebar.render();
   renderTitle();
@@ -717,7 +724,7 @@ function drawStatus(node, turn) {
 }
 // A reply updates in place: the words redraw as they arrive, the status changes only when it changes.
 function drawReply(node, turn, index) {
-  const className = `turn reply${turn.streaming ? " streaming" : ""}${turn.failed ? " failed" : ""}${turn.local ? " local" : ""}`;
+  const className = `turn reply${turn.streaming ? " streaming" : ""}${turn.failed && !turn.kept ? " failed" : ""}${turn.local ? " local" : ""}`;
   if (node.className.replace(" arrive", "") !== className) node.className = `${className}${node.classList.contains("arrive") ? " arrive" : ""}`;
   const parts = node.parts ??= { memo: { blocks: [], nodes: [] } };
   drawStatus(node, turn);
@@ -1745,10 +1752,16 @@ function takeBack(id) {
   input.focus();
   if (composerEmpty()) send({ type: "unqueue", session: composerSession, id, back: true });
 }
-function renderQueued() {
+// After a reply that failed, the waiting messages stay until one ends well. The next one starts at once after any
+// other, so the line that says so comes only when nothing has started for a moment.
+let pausedTimer = null;
+const queuePaused = () => !state.streaming && state.queued.some((item) => !item.imagesLost);
+function renderQueued({ paused = false } = {}) {
+  clearTimeout(pausedTimer);
+  if (!paused && queuePaused()) pausedTimer = setTimeout(() => { if (queuePaused()) renderQueued({ paused: true }); }, 1000);
   const list = $("queued-messages");
   list.hidden = !state.queued.length;
-  list.replaceChildren(...state.queued.map((item) => {
+  list.replaceChildren(...(paused ? [make("p", "queued-paused", t("queuePaused"))] : []), ...state.queued.map((item) => {
     const row = make("div", "queued-message");
     const words = make("button", "queued-words");
     words.type = "button";
@@ -1767,7 +1780,7 @@ function renderQueued() {
 }
 // `stop` is the send button's press: while a reply runs the button stops it. Enter never stops a reply.
 function submit({ stop = true } = {}) {
-  if (state.streaming && stop) { send({ type: "cancel" }); return; }
+  if (state.streaming && stop) { send({ type: "cancel", session: state.current }); return; }
   if (photos.reading) return;
   const text = input.value.trim();
   const attachments = photos.images;
@@ -1804,7 +1817,7 @@ input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit({ stop: false }); }
   // Up in an empty composer takes the last waiting message back.
   if (event.key === "ArrowUp" && state.queued.length && composerEmpty() && !event.isComposing) { event.preventDefault(); takeBack(state.queued.at(-1).id); }
-  if (event.key === "Escape" && state.streaming) { event.preventDefault(); send({ type: "cancel" }); }
+  if (event.key === "Escape" && state.streaming) { event.preventDefault(); send({ type: "cancel", session: state.current }); }
   else if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste && !input.value) { event.preventDefault(); closePlaylist(); }
   else if (event.key === "Escape" && state.taste && !input.value) { event.preventDefault(); closeTaste(); }
   // The conversation scrolls from the composer, so reading back never needs the mouse.
@@ -1934,7 +1947,7 @@ function toggleOnAir() {
   // Asked and not on air yet: the request is taken back, with the reply making it.
   if (onAirPending()) {
     // Only the reply to the click, in the conversation it was sent in, is stopped.
-    if (state.streaming && state.current === onAirAsk.session) send({ type: "cancel" });
+    if (state.streaming && state.current === onAirAsk.session) send({ type: "cancel", session: state.current });
     dropOnAirAsk();
     liftOnAirCue();
     renderInspector();
@@ -1957,7 +1970,7 @@ function toggleOnAir() {
 // failure to try again.
 function stopOnAir() {
   send({ type: "on-air-stop" });
-  if (state.onAir?.phase === "starting" && startingHere()) send({ type: "cancel" });
+  if (state.onAir?.phase === "starting" && startingHere()) send({ type: "cancel", session: state.current });
   dropOnAirAsk();
   liftOnAirCue();
   renderInspector();
@@ -2111,8 +2124,13 @@ function tick() {
 }
 document.addEventListener("visibilitychange", tick);
 // Under the cover lies the song's record, for a song with no picture or one whose picture can't load.
-drawCover($("art-record"), null, "record", { songs: 1 });
-$("mini-record").append(smallRecord());
+let bareAlbum = null;
+function showBareSleeve(album) {
+  if (album === bareAlbum) return;
+  bareAlbum = album;
+  drawCover($("art-record"), null, "record", { songs: 1, album });
+  drawCover($("mini-record"), null, null, { album, small: true });
+}
 // Up next, with the songs queued and the host's picks after them (up-next.mjs).
 const upNext = createUpNext({ list: $("queue"), panel: $("next-panel"), state, send, t: tr, menu: (items, event) => menu(items, event), previews, room: {
   now: nowPlaying,
@@ -2165,6 +2183,7 @@ function renderInspector() {
   shelf.syncPlaying(now);
   face.syncPlaying(now);
   const art = $("art");
+  showBareSleeve(now?.album ?? "");
   showCover(art, now?.image ?? null, "cover");
   set($("blank"), "hidden", Boolean(now));
   art.classList.toggle("unplayed", !now);
@@ -2633,7 +2652,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.taste && event.target.matches?.(".taste-search")) { closeTaste(); return; }
   if (event.target === input || event.target.closest?.("input, textarea")) return;
   if (event.key === " " && event.target.closest?.("button, a, select, [role=button]")) return;
-  if (event.key === "Escape" && state.streaming) { send({ type: "cancel" }); return; }
+  if (event.key === "Escape" && state.streaming) { send({ type: "cancel", session: state.current }); return; }
   if (event.key === "Escape" && state.face === "conversation" && !state.taste && paragraphCopy()) { markParagraph(null); return; }
   if (event.key === "Escape" && state.shelf && state.face === "library" && !state.taste) { closePlaylist(); return; }
   if (event.key === "Escape" && state.taste) { closeTaste(); return; }
@@ -2645,7 +2664,7 @@ window.moondogApp?.onCommand?.((command) => {
   // A command that shows the conversation, a panel or Settings first brings the window back from the record alone.
   if (fullWindow.on && ["new", "settings", "toggle-sidebar", "toggle-library", "toggle-taste", "toggle-inspector", "toggle-record"].includes(command)) fullWindow.leave();
   if (command === "new") openSession(null);
-  if (command === "stop" && state.streaming) send({ type: "cancel" });
+  if (command === "stop" && state.streaming) send({ type: "cancel", session: state.current });
   if (command === "settings") settings.show();
   if (command === "toggle-playback") control("toggle", "menu");
   if (command === "next") control("next", "menu");
@@ -2825,8 +2844,8 @@ function receive({ data }) {
         renderComposer();
       }
     }
-    // A message the full queue did not take had no bubble; its words go back as well.
-    else if (data.code === "message_busy" && data.text && onScreen(data)) {
+    // A message sent during a reply that could not wait had no bubble; its words go back as well.
+    else if ((data.code === "message_busy" || data.code === "prompt") && data.text && onScreen(data)) {
       input.value = [data.text, input.value].filter(Boolean).join("\n");
       returnedLocation = data.libraryRef ? { ref: data.libraryRef, label: headerOf(data.text).slice(1) } : null;
       saveDraft(data.profileSeed);
@@ -2993,7 +3012,10 @@ function receive({ data }) {
           const reason = data.connection ? "unreachable" : MODEL_REFUSALS[data.code];
           if (reason) turn.text += `\n\n${t(reason)}`;
         } else {
-          turn.text = data.connection ? t("unreachable") : t(MODEL_REFUSALS[data.code] ?? "noticeFailed");
+          // The words already read stay, with why they end there. After a tool ran they may claim what did not happen.
+          turn.kept = Boolean(turn.text.trim()) && !data.toolsExecuted;
+          const reason = t(data.connection ? turn.kept ? "connectionDropped" : "unreachable" : MODEL_REFUSALS[data.code] ?? "noticeFailed");
+          turn.text = turn.kept ? `${turn.text}\n\n${reason}` : reason;
           turn.failed = true;
         }
         if (data.message) console.warn(`[moondog] turn failed: ${data.message}`);
@@ -3001,6 +3023,7 @@ function receive({ data }) {
       }
       if (state.streaming === data.id) state.streaming = null;
     }
+    renderQueued();
     renderConversation();
     renderInspector();
   }

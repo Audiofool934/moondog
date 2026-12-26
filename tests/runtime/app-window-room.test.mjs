@@ -394,6 +394,28 @@ test("a waiting message whose images were lost says so in the window, and when i
   }
 });
 
+test("a message that can't be saved comes back whole, and Stop reaches the conversation it was pressed in", async () => {
+  const held = gatedRuntime();
+  const base = application("A");
+  const harness = await openRoom({ runtime: held, application: base });
+  try {
+    harness.post({ type: "prompt", session: "A", text: "first" });
+    await tick();
+    base.acceptInput = () => { throw Object.assign(new Error("There is no space left."), { code: "storage_full" }); };
+    await harness.post({ type: "prompt", session: "A", text: "second", key: "k2" });
+    assert.deepEqual(harness.messages.at(-1), { type: "notice", code: "prompt", message: "There is no space left.", session: "A", text: "second" });
+    await harness.post({ type: "prompt", session: "A", text: "@Saved\nWhich?", key: "k3", images: [{}], libraryRef: "library:saved" });
+    assert.deepEqual(harness.messages.at(-1), { type: "notice", code: "prompt", message: "There is no space left.", session: "A", text: "@Saved\nWhich?", key: "k3", libraryRef: "library:saved" });
+    await harness.post({ type: "open", id: "B" });
+    await harness.post({ type: "cancel", session: "B" });
+    assert.equal(held.calls[0].done, false);
+    await harness.post({ type: "cancel", session: "A" });
+    assert.equal(held.calls[0].done, true);
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("a waiting message can be dropped or taken back, the queue stays with its conversation, and a full one gives the message back", async () => {
   const held = gatedRuntime();
   const harness = await openRoom({ runtime: held });
