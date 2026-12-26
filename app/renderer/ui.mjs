@@ -26,14 +26,24 @@ const element = (tag, attributes) => {
  * A playlist's record, for a sleeve with no picture: a band of grooves for each song, up to twelve, as the gaps on
  * an album's side show its songs. With no songs the grooves run unbroken.
  */
-export function songBands(songs) {
+export function songBands(songs, name = "") {
   const svg = element("svg", { class: "song-bands", viewBox: "0 0 200 200", "aria-hidden": "true" });
   const bands = Math.min(12, Math.max(1, songs)), outer = 88, inner = 38, gap = bands > 1 ? 3.6 : 0;
-  const width = (outer - inner - gap * (bands - 1)) / bands, lines = Math.max(2, Math.round(width / 3.4));
   const ring = (r, name) => svg.append(element("circle", { cx: 100, cy: 100, r: r.toFixed(2), ...(name && { class: name }) }));
+  // Songs differ in length, and so do their bands: the name gives each record its own, the same every time.
+  let seed = 2166136261;
+  for (const letter of name) seed = Math.imul(seed ^ letter.codePointAt(0), 16777619);
+  const shares = Array.from({ length: bands }, () => {
+    seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 1;
+    return name ? 0.55 + ((seed >>> 8) % 1000) / 1000 : 1;
+  });
+  const room = (outer - inner - gap * (bands - 1)) / shares.reduce((sum, share) => sum + share, 0);
   ring(92, "edge");
-  for (let band = 0; band < bands; band += 1) {
-    for (let line = 0; line < lines; line += 1) ring(outer - band * (width + gap) - line * (width / Math.max(1, lines - 1)), songs ? "" : "bare");
+  let r = outer;
+  for (const share of shares) {
+    const width = share * room, lines = Math.max(2, Math.round(width / 3.4));
+    for (let line = 0; line < lines; line += 1) ring(r - line * (width / (lines - 1)), songs ? "" : "bare");
+    r -= width + gap;
   }
   ring(32, "edge");
   return svg;

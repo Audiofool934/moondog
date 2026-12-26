@@ -31,8 +31,8 @@ export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.ma
  * cover the window has already read and shows this instant: it is not put off. `songs` is how many a large sleeve
  * holds: with no picture it shows their record about the glyph.
  */
-export function drawCover(holder, url, glyph = null, { now = false, songs = null } = {}) {
-  const blank = () => { holder.replaceChildren(...(glyph && songs !== null ? [songBands(songs)] : []), ...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
+export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "" } = {}) {
+  const blank = () => { holder.replaceChildren(...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
   if (!url) { blank(); return; }
   const image = make("img");
   image.alt = "";
