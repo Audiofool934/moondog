@@ -1666,7 +1666,7 @@ export class MoondogApplication {
   async #localTrack(entry) {
     const found = entry.kind === "song" && entry.refs?.local_id ? await this.localMusic?.track(entry.refs.local_id) : null;
     return found ? { local: true, id: found.id, title: entry.title, artist_credit: entry.artist_credit, album: entry.album ?? found.album,
-      artwork_url: entry.refs.artwork_url ?? found.artwork_url, seconds: found.duration_ms / 1000, file: found.file } : null;
+      artwork_url: entry.refs.artwork_url ?? found.artwork_url, seconds: found.duration_ms / 1000, file: found.file, part: found.part } : null;
   }
 
   /** Add the selected row to the player that already holds the queue. This is the listener's own pick. */

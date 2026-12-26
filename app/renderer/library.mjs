@@ -7,7 +7,7 @@ import { primaryModifier } from "./platform.mjs";
 import { drawCover, coverUrl, libraryActions, menuKey, nameField as typedName, reconcile } from "./library-parts.mjs";
 import { icon, make } from "./ui.mjs";
 
-export const NODE_DRAG = "application/x-moondog-library-node";
+const NODE_DRAG = "application/x-moondog-library-node";
 export const ENTRY_DRAG = "application/x-moondog-library-entries";
 
 export function createLibrary({ root, state, send, t, open, store, menuPoint, onBusy = () => {}, onExport = () => {} }) {

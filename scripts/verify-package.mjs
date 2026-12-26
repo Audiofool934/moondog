@@ -103,7 +103,8 @@ const maximumUnpackedBytes = 5_920_000;
 // The rooms a local server hosts, and the terminal's side of them, add nine (2026-12-26).
 // Reading the listener's own music files adds five entries and about 40 KB (2026-12-26).
 // Handing a playlist between the files and a music service adds one (2026-12-26).
-const maximumEntries = 227;
+// Splitting an album kept as one file by its CUE sheet adds two (2026-12-26).
+const maximumEntries = 229;
 const packageOnlyPrivateSentinelPattern = new RegExp(
   ["PRIVATE", "(?:IP|PLATFORM)", "SENTINEL"].join("_"),
   "u",

@@ -48,47 +48,77 @@ const clean = (value) => {
   const text = repairedText(value);
   return typeof text === "string" && text ? text : null;
 };
+// What rippers and players write when they do not know.
+const PLACEHOLDER = /^<?(?:unknown(?: (?:artist|album|title))?|未知(?:艺术家|艺人|歌手|专辑|標題|标题)?|untitled album|no (?:artist|title))>?$/iu;
+const said = (value) => { const text = clean(value); return text && !PLACEHOLDER.test(text) ? text : null; };
 const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
 
 /** A name for a file without tags: "03 - Mara Vale - Midnight Lines.flac" gives its number, artist and title. */
 export function namesFromFile(file) {
   const base = path.basename(file, path.extname(file)).replace(/_/gu, " ").replace(/\s+/gu, " ").trim();
   const numbered = /^(\d{1,3})(?:\s*[-.、]\s*|\s+)(?=\S)(.+)$/u.exec(base);
-  const track = numbered ? Number(numbered[1]) : null;
+  const track = numbered ? Number(numbered[1]) : /^\d{1,2}$/u.test(base) ? Number(base) : null;
   const rest = numbered ? numbered[2] : base;
   const parted = /^(.+?)\s+[-–—]\s+(.+)$/u.exec(rest);
   return { title: (parted ? parted[2] : rest) || base, artist: parted ? parted[1] : null, track: whole(track) };
+}
+
+/** A folder that holds one disc of an album. */
+export const DISC_FOLDER = /^(?:cd|dis[ck]|disque|碟|第)[\s_.-]*(\d{1,2})(?:$|[\s_.張张碟-])/iu;
+
+/**
+ * What the folders around a song say when its tags do not: "Mara Vale - 1998 - Harbour/CD 2/03 Pier.mp3" gives the
+ * album, its artist and the disc. root is the folder the listener added, whose own name says nothing.
+ */
+export function namesFromFolders(file, root) {
+  const folders = path.relative(root, path.dirname(file)).split(path.sep).filter(Boolean);
+  const disc = DISC_FOLDER.exec(folders.at(-1) ?? "");
+  if (disc) folders.pop();
+  const year = String.raw`(?:19|20)\d{2}`;
+  const name = (folders.at(-1) ?? "").replace(/_/gu, " ").replace(/\s*[[(](?:flac|mp3|ape|wav|m4a|alac|aac|\d+\s*k(?:bps)?|\d+bit)[^\])]*[\])]/giu, "")
+    // A year is taken off only when it is set apart, so "Live 1998" keeps its own.
+    .replace(new RegExp(String.raw`^(?:[[(]${year}[\])]|${year}\s*[-–—.])\s*`, "u"), "").replace(new RegExp(String.raw`\s*(?:[[(]${year}[\])]|[-–—]\s*${year})$`, "u"), "").trim();
+  const parted = new RegExp(String.raw`^(.+?)\s+[-–—]\s+(?:[[(]?${year}[\])]?\s+[-–—]\s+)?(.+)$`, "u").exec(name);
+  return { album: (parted ? parted[2] : name) || null, artist: parted ? parted[1] : null, disc: disc ? whole(Number(disc[1])) : null };
 }
 
 let parser = null;
 const loadParser = () => (parser ??= import("music-metadata"));
 
 /**
- * Reads one file. Throws when it is not audio that can be understood. cover is the picture inside it:
- * { data, type }, or null.
+ * Reads one file, under the folder root the listener added. Throws when it is not audio that can be understood.
+ * cover is the picture inside it, { data, type }, or null, and cue the text of a CUE sheet kept inside it, or null.
  */
-export async function readTags(file) {
+export async function readTags(file, { root = path.dirname(file) } = {}) {
   const { parseFile, selectCover } = await loadParser();
-  const { common, format } = await parseFile(file, { id3v23Separator: "" });
+  const { common, format, native } = await parseFile(file, { id3v23Separator: "" });
   let seconds = format.duration;
   // Some files carry no length in their header, so it has to be counted.
   if (!(seconds > 0)) seconds = (await parseFile(file, { duration: true, estimateDuration: true, skipCovers: true })).format.duration;
   if (!(seconds > 0) || format.hasAudio === false) throw Object.assign(new Error("This file has no sound to play."), { code: "local_music_unreadable" });
   const named = namesFromFile(file);
+  const around = namesFromFolders(file, root);
   const picture = selectCover(common.picture);
   // A tag can name each artist on its own; the first is who the song goes by, and the credit names them all.
-  const artists = [...new Set((common.artists?.length ? common.artists : [common.artist]).map(clean).filter(Boolean))];
-  const albumArtist = clean(common.albumArtist) ?? (common.compilation ? "Various Artists" : null);
-  const title = clean(common.title);
+  const artists = [...new Set((common.artists?.length ? common.artists : [common.artist]).map(said).filter(Boolean))];
+  const albumArtist = said(common.albumArtist) ?? (common.compilation ? "Various Artists" : null);
+  const title = said(common.title);
+  const track = whole(common.trackNumber) ?? named.track;
+  // A numbered song sits in an album's folder; one without a number may be in a folder of anything.
+  const tagged = said(common.album);
+  // Discs tagged "Harbour (Disc 1)" and "Harbour (Disc 2)" are one album.
+  const disc = tagged && /^(.*\S)\s*[([](?:cd|dis[ck])\s*(\d{1,2})[)\]]$/iu.exec(tagged);
+  const album = disc ? disc[1] : tagged ?? (track ? around.album : null);
+  const cue = Object.values(native ?? {}).flat().find((tag) => /^(?:TXXX:)?cuesheet$/iu.test(tag.id) && typeof tag.value === "string")?.value ?? null;
   return {
     // A title from the tags with no artist keeps the title; the file name may still say who it is by.
     title: title ?? named.title,
-    artist: artists.join(", ") || (albumArtist ?? named.artist),
+    artist: artists.join(", ") || (albumArtist ?? named.artist ?? (track ? around.artist : null)),
     lead_artist: artists.length > 1 ? artists[0] : null,
-    album: clean(common.album),
+    album,
     album_artist: albumArtist,
-    disc: whole(common.discNumber),
-    track: whole(common.trackNumber) ?? named.track,
+    disc: disc ? Number(disc[2]) : whole(common.discNumber) ?? around.disc,
+    track,
     year: whole(common.year),
     genre: clean(common.genres?.[0]),
     isrc: clean(common.isrcs?.[0])?.replace(/[\s-]/gu, "").toUpperCase() ?? null,
@@ -99,6 +129,7 @@ export async function readTags(file) {
     bitrate: Number.isFinite(format.bitrate) ? Math.round(format.bitrate) : null,
     sample_rate: whole(format.sampleRate),
     bits: whole(format.bitsPerSample),
+    cue,
     cover: picture?.data?.length && picture.data.length <= LARGEST_COVER ? { data: picture.data, type: picture.format } : null,
   };
 }

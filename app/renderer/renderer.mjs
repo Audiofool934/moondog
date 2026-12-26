@@ -2470,10 +2470,12 @@ function addProposal(ref) {
   send({ type: "up-next-queue", ref });
   renderInspector();
 }
-// The record On Air is cutting, after what is queued: a blank sleeve, quieter than a real one.
+// The record On Air is cutting, after what is queued: a bare record, quieter than a real sleeve.
 function cuttingItem() {
   const item = make("li", "making");
-  item.append(thumb(null));
+  const sleeve = thumb(null);
+  sleeve.append(icon("record"));
+  item.append(sleeve);
   const words = make("div");
   words.append(make("strong", "", t("makingNext")));
   item.append(words);

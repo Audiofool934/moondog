@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { createPlayerNow } from "../../core/listening-now.mjs";
+import { playableFile } from "../local-music/playable-file.mjs";
 
 // Players that play one file without a window and exit at its end, in order of preference.
 // None of them may read or write the terminal: the listening room owns it.
@@ -62,7 +63,7 @@ const shownTrack = ({ title, artist_credit, catalog_url, generated, local, id, a
   : local ? { title, artist_credit, local: true, id, album, artwork_url } : { title, artist_credit, catalog_url });
 const absoluteFile = (file) => (typeof file === "string" && path.isAbsolute(file) ? file : null);
 const localTrack = (track) => ({ title: String(track.title ?? "").trim(), artist_credit: String(track.artist_credit ?? "").trim(), local: true,
-  id: String(track.id ?? ""), album: track.album ?? null, artwork_url: track.artwork_url ?? null, file: absoluteFile(track.file) });
+  id: String(track.id ?? ""), album: track.album ?? null, artwork_url: track.artwork_url ?? null, file: absoluteFile(track.file), part: track.part ?? null });
 
 // The same addresses the website's player accepts.
 const https = (value, allowed) => {
@@ -232,13 +233,24 @@ export async function createTerminalPreviewPlayer({
       }
       return downloads.get(index);
     };
+    // A song kept inside a longer file is cut out of it first, and the copy stays for the next time.
+    const cuts = new Map();
+    const cutPart = (index) => {
+      if (!cuts.has(index)) {
+        const own = new AbortController();
+        const given = new Promise((resolve) => { AbortSignal.any([controller.signal, own.signal]).addEventListener("abort", () => resolve(null), { once: true }); });
+        cuts.set(index, { ready: false, abort: () => own.abort(), skipped: () => own.signal.aborted,
+          file: Promise.race([playableFile(tracks[index].part, { environment }).then((found) => found?.file ?? null, () => null), given]) });
+      }
+      return cuts.get(index);
+    };
     void (async () => {
       try {
         for (let index = 0; index < tracks.length; index += 1) {
           const { generated } = tracks[index];
           const song = { track: shownTrack(tracks[index]), position: index + 1, count: tracks.length };
           // Audio already on this computer plays from where it is and outlives the queue.
-          const pending = tracks[index].file
+          const pending = tracks[index].part ? cutPart(index) : tracks[index].file
             ? { ready: true, file: Promise.resolve(tracks[index].file), abort: () => {}, skipped: () => false }
             : fetchFile(index);
           // Even a prefetched or local file waits for its player process to start.
@@ -249,7 +261,8 @@ export async function createTerminalPreviewPlayer({
           current.skipDownload = null;
           if (controller.signal.aborted) break;
           // The next preview downloads while this one plays.
-          if (index + 1 < tracks.length && !tracks[index + 1].file) void fetchFile(index + 1);
+          if (tracks[index + 1]?.part) cutPart(index + 1);
+          else if (index + 1 < tracks.length && !tracks[index + 1].file) void fetchFile(index + 1);
           if (!file) {
             // An error, a timeout, or an oversized file; a listener's /skip is not a failure.
             if (!pending.skipped()) emit({ type: "failed", reason: "download", ...song });

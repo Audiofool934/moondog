@@ -3,7 +3,8 @@
 //
 // A song is a file, or a part of one: start_ms and end_ms are for an album kept as a single file. Its id outlives a
 // rename, a move and new tags, so playlists and analysis keep pointing at it. A song whose file is gone stays here,
-// marked missing, and comes back under the same id when the file does.
+// marked missing, and comes back under the same id when the file does. cue says which CUE sheet a file was read with;
+// see local-music.mjs.
 //
 // local_analysis holds what an analyzer found out about a song's sound, one row per analyzer and version. Nothing
 // else depends on it, so it can be emptied and made again.
@@ -52,6 +53,7 @@ const schema = `
     sample_rate INTEGER,
     bits INTEGER,
     cover TEXT,
+    cue TEXT,
     added_at TEXT NOT NULL,
     UNIQUE (path, start_ms)
   ) STRICT;
@@ -90,6 +92,7 @@ export async function openLocalMusicIndex({ databasePath = localMusicIndexPath()
     if (version > SCHEMA_VERSION) throw Object.assign(new Error("The local music index was written by a newer Moondog."), { code: "local_music_newer" });
     database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF");
     database.exec(schema);
+    if (!database.prepare("SELECT 1 FROM pragma_table_info('local_tracks') WHERE name = 'cue'").get()) database.exec("ALTER TABLE local_tracks ADD COLUMN cue TEXT");
     if (version < SCHEMA_VERSION) database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     if (process.platform !== "win32") chmodSync(file, 0o600);
     return database;
