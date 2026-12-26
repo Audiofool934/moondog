@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { resolveListeningHistoryPath } from "../profile/listening-history-store.mjs";
 import { lyricTrackKey } from "./lyric-profile.mjs";
 
-export function resolveLyricLibraryPath(environment = process.env) {
+function resolveLyricLibraryPath(environment = process.env) {
   return path.join(path.dirname(resolveListeningHistoryPath(environment)), "lyrics.sqlite");
 }
 

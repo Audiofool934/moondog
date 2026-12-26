@@ -5,8 +5,8 @@ import path from "node:path";
 
 import { isPlainObject } from "../../core/values.mjs";
 
-export const SPOTIFY_RESOLUTION_CACHE_SCHEMA_VERSION = 1;
-export const SPOTIFY_RESOLUTION_CACHE_KEY_VERSION = 2;
+const SPOTIFY_RESOLUTION_CACHE_SCHEMA_VERSION = 1;
+const SPOTIFY_RESOLUTION_CACHE_KEY_VERSION = 2;
 
 export function resolveSpotifyResolutionCachePath(environment = process.env) {
   const configuredState = environment.MOONDOG_STATE_HOME?.trim();
@@ -46,7 +46,7 @@ export function resolveSpotifyResolutionCachePath(environment = process.env) {
   );
 }
 
-export const defaultSpotifyResolutionCachePath =
+const defaultSpotifyResolutionCachePath =
   resolveSpotifyResolutionCachePath();
 
 const schema = `
@@ -138,7 +138,7 @@ function rowToEntry(row) {
   return entry;
 }
 
-export class SpotifyResolutionCache {
+class SpotifyResolutionCache {
   #database;
   #closed = false;
 

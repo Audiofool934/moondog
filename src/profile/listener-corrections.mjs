@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import { isUuid, uuidV5 } from "../core/uuid-v5.mjs";
 
-export const LISTENER_CORRECTION_SCHEMA_VERSION = 1;
-export const LISTENER_CORRECTION_ENTITY_NAMESPACE =
+const LISTENER_CORRECTION_SCHEMA_VERSION = 1;
+const LISTENER_CORRECTION_ENTITY_NAMESPACE =
   "6bcb265e-ce6d-5ab9-8471-7d6b40c95ba6";
-export const LISTENER_CORRECTION_ENTITY_TYPES = Object.freeze([
+const LISTENER_CORRECTION_ENTITY_TYPES = Object.freeze([
   "artist",
   "track",
 ]);
-export const LISTENER_CORRECTION_STANCES = Object.freeze([
+const LISTENER_CORRECTION_STANCES = Object.freeze([
   "like",
   "avoid",
 ]);

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { avoidKey } from "../core/listener-avoids.mjs";
 import { rankingTimeCoverage, recordedShare } from "./recorded-measures.mjs";
 
-export const LISTENER_PROFILE_ANALYSIS_VERSION = "listener-profile/2";
+const LISTENER_PROFILE_ANALYSIS_VERSION = "listener-profile/2";
 // Bump this whenever the same stored data can give a different input digest or dossier. An older
 // Moondog leaves a reading with a higher synthesis number to the version that wrote it.
 export const LISTENER_PROFILE_SYNTHESIS_VERSION = "listener-synthesis/6";
@@ -92,7 +92,7 @@ function sectionSemantics(section, time, rows) {
   return common;
 }
 
-export function stableJson(value) {
+function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.keys(value).sort()
     .filter(key => value[key] !== undefined).map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
@@ -364,7 +364,7 @@ function validateClaim(input, raw) {
 }
 
 /** Direct choices come from the listener's own records, never from the model. */
-export function listenerAssertionClaims(input) {
+function listenerAssertionClaims(input) {
   return [...input.evidence.values()].filter(entry => LISTENER_SECTIONS.has(entry.section)).map(({ reference_id, section, data }) => {
     const stance = section === "listener_avoids" ? "avoid" : "like";
     const direct = Boolean(data.correction_id);

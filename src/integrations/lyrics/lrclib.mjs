@@ -3,7 +3,7 @@ import { MOONDOG_USER_AGENT as userAgent } from "../user-agent.mjs";
 
 const origin = "https://lrclib.net";
 
-export class LyricsProviderError extends Error {
+class LyricsProviderError extends Error {
   constructor(message, retryAfterMs = 60_000) {
     super(message);
     this.name = "LyricsProviderError";

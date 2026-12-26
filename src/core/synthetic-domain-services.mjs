@@ -18,7 +18,7 @@ export const SYNTHETIC_DOMAIN_LIMITS = Object.freeze({
   longTextLengthMax: 500,
 });
 
-export const LIBRARY_SEARCH_FILTER_VALUES = Object.freeze({
+const LIBRARY_SEARCH_FILTER_VALUES = Object.freeze({
   familiarity: Object.freeze(["low", "medium", "high", "unknown"]),
   preferenceSignals: Object.freeze(["loved", "favorited", "rated"]),
 });
@@ -897,7 +897,7 @@ function createDefaultFixture(subjectId) {
   };
 }
 
-export class SyntheticDomainServices {
+class SyntheticDomainServices {
   #subjectId;
   #tracks;
   #tracksById;

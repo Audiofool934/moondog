@@ -4,10 +4,10 @@ import { appleMusicSongId } from "./song-id.mjs";
 import { catalogNameKey, exactLibrarySong, matchesLibrarySong, normalizedArtistName, normalizedTrackTitle, sameCreditedArtist, storedRecordingAgrees } from "../../core/track-title.mjs";
 import { isPlainObject } from "../../core/values.mjs";
 
-export const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
+const APPLE_MUSIC_CATALOG_TRACK_NAMESPACE =
   "2837a09e-e5f0-5aa5-b271-bb99d8b0de20";
 
-export const APPLE_MUSIC_CATALOG_LIMITS = Object.freeze({
+const APPLE_MUSIC_CATALOG_LIMITS = Object.freeze({
   artistNameLengthMax: 256,
   releaseHintLengthMax: 512,
   discoveryQueryLengthMax: 256,

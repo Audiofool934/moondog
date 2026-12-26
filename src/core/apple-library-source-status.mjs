@@ -4,7 +4,7 @@ import path from "node:path";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 import { readAppleImportSaveTime } from "../importers/apple-music-library/save-time.mjs";
 
-export function defaultAppleMusicImportsRootFor(environment = process.env) {
+function defaultAppleMusicImportsRootFor(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "apple-music-library", "imports");
 }
 

@@ -6,7 +6,7 @@
 import { appleMusicSongId } from "../integrations/apple-music/song-id.mjs";
 import { foldedWords } from "./track-title.mjs";
 
-export const LISTENING_ORDER = Object.freeze(["moondog", "apple_music", "spotify", "netease"]);
+const LISTENING_ORDER = Object.freeze(["moondog", "apple_music", "spotify", "netease"]);
 
 // Only a complete request to replay this recording. A condition, negation or request for another
 // version leaves the choice with the host. These words alone never identify the recording.

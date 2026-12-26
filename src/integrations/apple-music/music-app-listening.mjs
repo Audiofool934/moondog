@@ -9,12 +9,12 @@ import { createPlayFollower } from "../../core/play-follower.mjs";
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 
 export { COUNTED_PLAY_MS } from "../../core/play-follower.mjs";
-export const MUSIC_APP_LISTENING_SOURCE = "apple_music.music_app";
+const MUSIC_APP_LISTENING_SOURCE = "apple_music.music_app";
 const TRACK_NAMESPACE = "5c4f693a-f35c-40e6-a9f6-653067b014c7";
 const EVENT_NAMESPACE = "4943e59e-6f5f-4e47-a055-d233a687eae8";
 
 // The room reads the Music app itself this often when nothing else has.
-export const MUSIC_APP_WATCH_MS = 20_000;
+const MUSIC_APP_WATCH_MS = 20_000;
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const clip = (value, maximum) => Array.from(String(value).replace(/\s+/gu, " ").trim()).slice(0, maximum).join("");
