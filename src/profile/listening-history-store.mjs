@@ -1286,6 +1286,8 @@ class ListeningHistoryStore {
   #maxMirrorPairs;
   #closed = false;
   #snapshot = null;
+  #ahead = null;
+  #readAheadOf = null;
   #projection = null;
   #coverageSources = null;
   #coverageCounts = null;
@@ -2751,14 +2753,28 @@ class ListeningHistoryStore {
   /**
    * Reads a long history before anyone asks about it, with a pause after each page of plays, so whatever
    * comes meanwhile is answered between them. Anything written meanwhile ends it, and the next question
-   * then reads what is left, as it would have without this.
+   * then reads what is left, as it would have without this. Callers that come while it runs share the one
+   * read, which goes on as long as any of them still wants it.
    */
   async readAhead({ subjectId, signal } = {}) {
     if (!isUuid(subjectId)) throw new TypeError("A valid profile subject is required");
     const subject = subjectId.toLowerCase();
     if (this.#closed) return false;
     const version = this.profileDataVersion();
-    const stopped = () => this.#closed || signal?.aborted === true || this.profileDataVersion() !== version;
+    const key = `${subject}:${version}:${this.#readingThrough(subject)}`;
+    if (this.#readAheadOf === key) return true;
+    if (this.#ahead?.key !== key) {
+      const ahead = { key, signals: [signal] };
+      ahead.done = this.#readUnhurried(subject, () => this.#closed || this.profileDataVersion() !== version ||
+        ahead.signals.every((each) => each?.aborted === true))
+        .then((finished) => { if (finished) this.#readAheadOf = key; return finished; })
+        .finally(() => { if (this.#ahead === ahead) this.#ahead = null; });
+      this.#ahead = ahead;
+    } else this.#ahead.signals.push(signal);
+    return await this.#ahead.done;
+  }
+
+  async #readUnhurried(subject, stopped) {
     const unhurried = async (steps) => {
       for (;;) {
         const { done, value } = steps.next();
@@ -2780,6 +2796,10 @@ class ListeningHistoryStore {
       this.#projection = { version: `${subject}:${this.listeningDataVersion()}`, value };
     }
     const projection = this.#projection.value;
+    // Every reply also says what the history covers.
+    this.listeningCoverage({ subjectId: subject });
+    await nextTurn();
+    if (stopped()) return false;
     // Without a saved reading there is nothing to check against the history.
     const through = this.#readingThrough(subject);
     if (!through) return true;
