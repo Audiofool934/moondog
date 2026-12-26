@@ -75,6 +75,7 @@ const exactContentPatterns = [
 const exactAllowedPaths = new Set([
   ".env.example",
   ".gitignore",
+  ".oxlintrc.json",
   "AGENTS.md",
   "CONTRIBUTING.md",
   "LICENSE",
