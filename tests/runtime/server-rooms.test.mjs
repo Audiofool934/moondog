@@ -9,7 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { openServerCore } from "../../app/server-core.mjs";
+import { openServerCore, prepareServer } from "../../app/server-core.mjs";
 import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
 import { saveEndpoint } from "../../src/runtime/pi/custom-endpoints.mjs";
 import { writePiRuntimeSelection } from "../../src/runtime/pi/runtime-settings.mjs";
@@ -64,7 +64,7 @@ async function profile(t) {
   const servers = [];
   const clients = [];
   const start = async (options) => { const started = await startServer({ ...options, platform: "linux" }); servers.push(started.exited); return started; };
-  const client = (options = {}) => { const made = createRuntimeClient({ environment, version: "0.0.0-test", start, startTimeout: 30_000, ...options }); clients.push(made); return made; };
+  const client = ({ make = createRuntimeClient, ...options } = {}) => { const made = make({ environment, version: "0.0.0-test", start, startTimeout: 30_000, ...options }); clients.push(made); return made; };
   const run = (...args) => spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", launcher, ...args], { env: environment, encoding: "utf8" });
   t.after(async () => {
     // Left open, a client would start the server again. A server that lost the race may still be starting, and
@@ -112,8 +112,7 @@ function terminal(found, options = {}) {
 function desktop(found) {
   const pages = [];
   const version = JSON.parse(spawnSync(process.execPath, ["-p", "JSON.stringify(require('./package.json'))"], { cwd: root, encoding: "utf8" }).stdout).version;
-  const client = found.client({ client: "desktop", version });
-  client.prepare();
+  const client = found.client({ make: prepareServer, version });
   const core = openServerCore({ version, environment: found.environment, client,
     connectPage: async ({ again }) => {
       const { port1, port2 } = new MessageChannel();
