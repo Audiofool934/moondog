@@ -4,6 +4,7 @@
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { entryCover } from "./library-parts.mjs";
 import { coverPalette, grooveColours } from "./mood.mjs";
+import { moonPhase, sunlit } from "./moon.mjs";
 import { printLand } from "./song-land.mjs";
 import { make } from "./ui.mjs";
 
@@ -209,10 +210,10 @@ function record(canvas, ctx, scale, { bands, ink, dark }) {
   }
 }
 
-// The land a song made, under a moon engraved in level lines, the light on the side it sinks to.
+// The land a song made, under the moon of the night it is printed, engraved in level lines.
 function landscape(ctx, scale, { land, colours, ink, ground, dark }) {
   onPage(ctx, scale);
-  const moon = { x: 676, y: 232, r: 84 }, gap = 6.6;
+  const moon = { x: 676, y: 232, r: 84 }, gap = 6.6, phase = moonPhase();
   const shade = chance("moon"), seas = Array.from({ length: 7 }, () => ({ x: (shade() - 0.5) * 1.3, y: (shade() - 0.5) * 1.3, r: 0.2 + shade() * 0.3 }));
   ctx.fillStyle = css(ink);
   for (let y = -moon.r + gap / 2; y < moon.r; y += gap) {
@@ -220,8 +221,8 @@ function landscape(ctx, scale, { land, colours, ink, ground, dark }) {
     const half = (x) => {
       const [u, v] = [x / moon.r, y / moon.r];
       const sea = Math.min(1, seas.reduce((sum, each) => sum + Math.exp(-(((u - each.x) ** 2 + (v - each.y) ** 2) / each.r ** 2) * 2.2), 0));
-      const dim = Math.min(1, Math.max(0, 0.42 + u * 0.36 + v * 0.3 + (sea - 0.5) * 0.5));
-      return gap * (0.05 + 0.36 * (dark ? 1 - dim : dim));
+      const light = Math.min(1, Math.max(0, 0.72 - u * 0.12 - v * 0.14 - (sea - 0.5) * 0.6)) * (0.1 + 0.9 * sunlit(u, v, phase));
+      return gap * (0.05 + 0.36 * (dark ? light : 1 - light));
     };
     ctx.beginPath();
     for (let step = 0; step <= steps; step += 1) { const x = -wide + 2 * wide * step / steps; ctx[step ? "lineTo" : "moveTo"](moon.x + x, moon.y + y - half(x)); }
