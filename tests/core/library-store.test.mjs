@@ -199,6 +199,20 @@ test("a long source library written in parts ends as it does in one write, whate
   for (const library of [whole, parted, first, second]) library.close();
 });
 
+test("a file tagged anew only in capitals, accents or punctuation takes its new names, and keeps its entry", async () => {
+  const library = await openLibraryStore({ databasePath: ":memory:" });
+  const read = (names, more = {}) => {
+    library.saveSourceLibrary("local", names.map(([title, artist_credit, album], index) => ({ title, artist_credit, album, refs: { local_id: `file-${index}` }, ...more })), { name: "Local music" });
+    return library.playlist("library:local").entries;
+  };
+  const before = read([["HELLO", "Beyonce", "Nights"], ["What", "Mara Vale", "deja vu"]], { isrc: "USAAA0000001" });
+  const names = [["Hello", "Beyoncé", "Nights"], ["What?", "Mara Vale", "Déjà vu"]];
+  const after = read(names);
+  assert.deepEqual(after.map((entry) => [entry.title, entry.artist_credit, entry.album]), names);
+  assert.deepEqual(after.map((entry) => [entry.id, entry.isrc]), before.map((entry) => [entry.id, "USAAA0000001"]));
+  library.close();
+});
+
 test("a service's whole library is a collection of its own, apart from Saved, and a second reading brings it up to date", async () => {
   const library = await openLibraryStore({ databasePath: ":memory:" });
   library.addEntries(SAVED_PLAYLIST_ID, [{ title: "Hand Saved", artist_credit: "Listener Pick" }]);

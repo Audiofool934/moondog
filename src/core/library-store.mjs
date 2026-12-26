@@ -1037,7 +1037,7 @@ class LibraryStore {
       if (due()) { yield; since = performance.now(); }
     }
     const kept = new Set();
-    const update = this.#database.prepare("UPDATE library_entries SET album = ?, refs_json = ? WHERE entry_id = ?");
+    const update = this.#database.prepare("UPDATE library_entries SET title = ?, artist_credit = ?, album = ?, isrc = ?, refs_json = ? WHERE entry_id = ?");
     const move = this.#database.prepare("UPDATE library_entries SET position = ? WHERE entry_id = ?");
     const insert = this.#database.prepare(`INSERT INTO library_entries(entry_id, playlist_id, position, kind, title, artist_credit, album, isrc, made_id, refs_json, added_by, added_at)
       VALUES (?, ?, ?, 'song', ?, ?, ?, ?, NULL, ?, 'source', ?)`);
@@ -1048,7 +1048,11 @@ class LibraryStore {
       const row = held.get(key);
       if (row) {
         const refs = JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...entry.refs });
-        if (refs !== row.refs_json) update.run(entry.album, refs, row.entry_id);
+        // The key leaves out capitals, accents and punctuation, so the names can still differ.
+        const isrc = entry.isrc ?? row.isrc;
+        if (refs !== row.refs_json || row.title !== entry.title || row.artist_credit !== entry.artist_credit || row.album !== entry.album || row.isrc !== isrc) {
+          update.run(entry.title, entry.artist_credit, entry.album, isrc, refs, row.entry_id);
+        }
         kept.add(row.entry_id);
         place(row);
       } else {
