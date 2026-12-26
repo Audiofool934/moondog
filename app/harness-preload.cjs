@@ -69,6 +69,10 @@ window.moondogApp.appleMusic = async (command) => {
   return {};
 };
 window.moondogApp.onAppleMusic = (listener) => music.listeners.push(listener);
+// The music as the helper hears it, for the drawings that move with it.
+const soundListeners = [];
+window.moondogApp.onSound = (listener) => soundListeners.push(listener);
+const hear = (sound) => soundListeners.forEach((listener) => listener({ type: "sound", ...sound }));
 
 // Covers are drawn, not fetched: the page allows data: images and the harness needs no network.
 const cover = ([a, b, c], shape) => `data:image/svg+xml;utf8,${encodeURIComponent(
