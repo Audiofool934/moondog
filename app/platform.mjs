@@ -16,6 +16,20 @@ export function playlistExportResult(result, t) {
     detail: [result.directory, t("exportFilesCounts", result), ...(missing.length ? [missing.join("\n")] : [])].join("\n\n") };
 }
 
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const MOST_PICTURE_BYTES = 64 * 1024 * 1024;
+// Only the native dialog names the file; the page supplies a PNG and a name to suggest.
+export async function savePicture({ dialog, window, write, picture }) {
+  const bytes = Buffer.from(picture?.bytes ?? []);
+  if (!window || bytes.length > MOST_PICTURE_BYTES || PNG.some((byte, at) => bytes[at] !== byte)) return false;
+  // Characters no file system takes, and a leading dot that would hide the file, are left out of the suggestion.
+  const name = String(picture.name ?? "").replace(/[\s\p{Cc}/\\:*?"<>|]+/gu, " ").replace(/^[\s.]+/u, "").trim().slice(0, 80).trim() || "Moondog";
+  const { canceled, filePath } = await dialog.showSaveDialog(window, { defaultPath: `${name}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
+  if (canceled || !filePath) return false;
+  await write(filePath, bytes);
+  return true;
+}
+
 export function windowChrome(platform) {
   return platform === "darwin"
     ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 15 } }
