@@ -10,6 +10,11 @@ export function desktopTarget(platform = process.platform, arch = process.arch) 
   throw new Error(`No desktop build for ${platform}/${arch}. Build on macOS arm64, Windows x64, or Linux x64.`);
 }
 
+// macOS asks before an app reads these places, and shows this as the reason.
+const MUSIC_FOLDER_USAGE = "Moondog reads the music folders you add. Your files stay as they are.";
+const musicFolderUsage = Object.fromEntries(["DownloadsFolder", "DocumentsFolder", "DesktopFolder", "RemovableVolumes", "NetworkVolumes"]
+  .map((place) => [`NS${place}UsageDescription`, MUSIC_FOLDER_USAGE]));
+
 // identity is electron-builder's form of the Developer ID (builderSigningIdentity), or null to leave the app unsigned.
 export function desktopConfig({ root, version, buildNumber, output, target, sign = false, identity = null, musicUsage, listenUsage, music = false }) {
   const icon = path.join(root, "assets/brand/moondog-app-icon.png");
@@ -45,7 +50,7 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
       entitlementsInherit: "build-resources/entitlements.mac.plist",
       extendInfo: { ...(music ? { MoondogPublicPlaylistReader: true } : {}), NSAppleMusicUsageDescription: musicUsage,
         ...(listenUsage ? { NSAudioCaptureUsageDescription: listenUsage } : {}),
-        NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from." },
+        NSAppleEventsUsageDescription: "Moondog reads what you play in Music, and the playlist it comes from.", ...musicFolderUsage },
       identity,
       // pack.mjs notarizes the app and the DMG itself, so an interrupted submission can resume.
       notarize: false,

@@ -30,6 +30,9 @@ test("only macOS carries MusicKit and all desktop packages carry the shared plat
     assert.deepEqual(config.protocols, [{ name: "Moondog", schemes: ["moondog"] }], "invite links open the installed app");
     assert.equal(config.mac.notarize, false, "pack.mjs notarizes so an interrupted submission can resume");
     assert.equal(config.nsis.deleteAppDataOnUninstall, false);
+    for (const place of ["DownloadsFolder", "DocumentsFolder", "DesktopFolder", "RemovableVolumes", "NetworkVolumes"]) {
+      assert.match(config.mac.extendInfo[`NS${place}UsageDescription`], /music folders you add/u);
+    }
   }
 });
 

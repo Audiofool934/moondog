@@ -14,6 +14,7 @@ import { openSpotifyResolutionCache } from "../integrations/spotify/resolution-c
 import { readSpotifyConfiguration } from "../integrations/spotify/settings.mjs";
 import { openListeningHistoryStore } from "../profile/listening-history-store.mjs";
 import { createMusicAppListening, projectMusicAppPlays } from "../integrations/apple-music/music-app-listening.mjs";
+import { createLocalListening, projectLocalPlays } from "../integrations/local-music/local-listening.mjs";
 import { musicHash, prepareMusicBundle } from "../profile/music-import-bundle.mjs";
 import { createLocalMusic } from "../integrations/local-music/local-music.mjs";
 import { createLyricService } from "../core/lyric-service.mjs";
@@ -167,15 +168,15 @@ export async function loadSpotifyConnection() {
   }
 }
 
-// Stores finished Music app plays in an existing history. Like Spotify's recent plays, they never
+// Stores finished plays of the Music app, or of the listener's own files, in an existing history. Like Spotify's recent plays, they never
 // start one: a listener who has imported nothing yet still chooses when to begin.
-async function recordMusicAppPlays(plays) {
+async function recordRoomPlays(plays, project) {
   const store = await openListeningHistoryStore();
   try {
     const appleSubjectId = await optionalAppleMusicSubjectId();
     const subjectId = store.localSubjectId(appleSubjectId ? { preferredSubjectId: appleSubjectId } : {});
     if (!subjectId) return null;
-    return store.ingest(projectMusicAppPlays({ subjectId, plays }));
+    return store.ingest(project({ subjectId, plays }));
   } finally {
     store.close();
   }
@@ -232,7 +233,7 @@ function watchMusicAppForStream(stream, { musicApp, interval = STREAM_MUSIC_APP_
  * The player of one client, a window or a terminal, and the music Moondog makes for it. Each client keeps
  * one generator, so each makes one track at a time; a choice saved by one is checked again by the others.
  */
-async function openPlaying({ host, previewPlayer, libraryStore, generationSetup, musicApp }) {
+async function openPlaying({ host, previewPlayer, libraryStore, localPlays, generationSetup, musicApp }) {
   const localGenerator = previewPlayer ? createLocalGenerator({ keeps: (id) => libraryStore?.holdsMade(id) === true }) : null;
   // A model set up or removed, here or on the other side, is checked again.
   const unwatchGenerationSetup = localGenerator ? generationSetup?.subscribe(() => { void localGenerator.check().catch(() => {}); }) : null;
@@ -253,8 +254,11 @@ async function openPlaying({ host, previewPlayer, libraryStore, generationSetup,
   // The window watches the Music app for its own stream; the terminal has no window, so while its
   // stream runs it reads the Music app itself, and music the listener starts there ends the stream.
   const unwatchStreamMusicApp = atmosphereStream && !host ? watchMusicAppForStream(atmosphereStream, { musicApp }) : null;
+  // What this client's player plays of the listener's own files.
+  const localListening = localPlays && previewPlayer ? createLocalListening({ player: previewPlayer, ...localPlays }) : null;
   return { previewPlayer, localGenerator, atmosphereStream,
     async close() {
+      localListening?.stop();
       unwatchGeneration?.();
       unwatchGenerationSetup?.();
       // A made track still playing is stopped while the generator listens, so its outcome is kept.
@@ -305,11 +309,13 @@ export async function createListenerServices({ room = false, server = false, hos
   const neteasePlayer = createNeteasePlayer();
   const playbackService = await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
-  let musicAppWrites = Promise.resolve();
+  let playWrites = Promise.resolve();
+  const keepPlay = (project) => (play) => { playWrites = playWrites.then(() => recordRoomPlays([play], project)).catch(() => null); };
+  const localPlays = localMusic ? { describe: localMusic.describe, record: keepPlay(projectLocalPlays) } : null;
   if ((room || server) && musicApp.available) {
     musicAppListening = createMusicAppListening({
       read: () => musicApp.nowPlaying(),
-      record: (play) => { musicAppWrites = musicAppWrites.then(() => recordMusicAppPlays([play])).catch(() => null); },
+      record: keepPlay(projectMusicAppPlays),
       // A listener who chose Apple Music has the room read the Music app from the start.
       allowed: playbackService === "apple_music",
     });
@@ -317,7 +323,7 @@ export async function createListenerServices({ room = false, server = false, hos
   // Moondog makes music on this Mac with Stable Audio 3 once the listener turns it on, in a room
   // that can play what it makes: Moondog's own install, downloaded when they ask, or their folder.
   const generationSetup = previewPlayer || server ? createStableAudioSetup() : null;
-  const playing = await openPlaying({ host, previewPlayer, libraryStore, generationSetup, musicApp });
+  const playing = await openPlaying({ host, previewPlayer, libraryStore, localPlays, generationSetup, musicApp });
   const playbackSelection = createPlaybackSelection({ service: playbackService, save: writePlaybackPreference });
   // A reply language the listener asks for in words is saved like the picker's and reaches every surface.
   const languageSelection = createLanguageSelection({ save: (locale) => writeLanguagePreference(locale) });
@@ -463,7 +469,7 @@ export async function createListenerServices({ room = false, server = false, hos
     const settings = createModelSettings({ environment });
     const client = { application: null, environment, modelSettings: settings, modelSwitch: createModelSwitch({ list: () => settings.list() }),
       memoryStore: memoryStore.view(), webResearch: await createWebResearch({ environment }),
-      playing: await openPlaying({ host, previewPlayer: player, libraryStore, generationSetup, musicApp }) };
+      playing: await openPlaying({ host, previewPlayer: player, libraryStore, localPlays, generationSetup, musicApp }) };
     client.application = applicationFor(client);
     client.application.locale = await resolveListenerLocale(environment);
     const own = { client, application: client.application, close() { conversations.delete(own); client.application.close(); } };
@@ -499,7 +505,7 @@ export async function createListenerServices({ room = false, server = false, hos
     await playing.close();
     listeningUpkeep?.stop();
     musicAppListening?.stop();
-    await musicAppWrites;
+    await playWrites;
     lyrics?.close();
     await localMusic?.close();
     // Conversations close first: their domain services are forks of the main application's.

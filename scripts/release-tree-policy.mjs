@@ -160,7 +160,6 @@ const forbiddenBasenames = new Set([
 const libraryArtwork = [
   "app/renderer/divider.webp",
   "app/renderer/note.webp",
-  "app/renderer/paper.webp",
   "app/renderer/patina.webp",
 ];
 const albumBrowserFiles = ["app/renderer/albums.mjs", "app/renderer/albums.css", "app/check-albums.mjs"];
@@ -182,14 +181,17 @@ const listeningEvaluationFiles = [
 // The listener's own music files: the folder reader, its index, their playback beside a service's songs, and their tests.
 const localMusicFiles = [
   "src/core/song-relay.mjs",
+  "app/renderer/drops.mjs",
   "src/integrations/local-music/cue-sheet.mjs",
   "src/integrations/local-music/index-store.mjs",
+  "src/integrations/local-music/local-listening.mjs",
   "src/integrations/local-music/local-music.mjs",
   "src/integrations/local-music/media-request.mjs",
   "src/integrations/local-music/playable-file.mjs",
   "src/integrations/local-music/read-tags.mjs",
   "src/integrations/local-music/wave-part.mjs",
   "tests/core/song-relay.test.mjs",
+  "tests/importers/local-listening.test.mjs",
   "tests/importers/local-music.test.mjs",
 ];
 export const maximumReleaseEntries = 634 + localMusicFiles.length + libraryArtwork.length + albumBrowserFiles.length + motionFiles.length + engravingFiles.length + listeningEvaluationFiles.length;

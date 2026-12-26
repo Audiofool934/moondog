@@ -70,8 +70,8 @@ const NOTICES = { model_unknown: ["model", "noticeModelUnknown", "model"], trans
   "default-effort": ["model", "noticeFailed"], "list-model": ["model", "noticeFailed"], "order-models": ["model", "noticeFailed"], "endpoint-remove": ["model", "noticeFailed"],
   "model-role": ["model", "noticeFailed"],
   generation: ["playback", "noticeFailed", "generation"], "generation-check": ["playback", "noticeFailed"], "generation-cancel": ["playback", "noticeFailed"],
-  local_music_folder_missing: ["library", "noticeMusicFolderMissing"], local_music_folder_too_wide: ["library", "noticeMusicFolderWide"],
-  local_music_folder_closed: ["library", "noticeMusicFolderClosed"],
+  local_music_folder_missing: ["music-folders", "noticeMusicFolderMissing"], local_music_folder_too_wide: ["music-folders", "noticeMusicFolderWide"],
+  local_music_folder_closed: ["music-folders", "noticeMusicFolderClosed"], local_music_folder_refused: ["music-folders", "noticeMusicFolderRefused"],
   "generation-remove": ["playback", "noticeFailed", "generation"], "generation-model": ["playback", "noticeFailed"] };
 // The endpoint errors the listener can fix in the form; any other reads as a plain failure.
 const ENDPOINT_ERRORS = { endpoint_url_invalid: "endpointUrlInvalid", endpoint_models_unavailable: "endpointModelsUnavailable",
@@ -1446,14 +1446,18 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   function musicFolders() {
     if (!window.moondogApp?.chooseFolder || !data.musicFolders) return null;
     const number = new Intl.NumberFormat(state.locale).format;
-    const { folders, scanning } = data.musicFolders;
+    const { folders, scanning, waiting } = data.musicFolders;
+    const nameOf = (folder) => folder.split(/[\\/]/u).filter(Boolean).at(-1) ?? folder;
+    const waitingFor = (folder) => say(isMac ? "musicFolderAsking" : "musicFolderWaiting", { name: nameOf(folder) });
     const rows = folders.map((folder) => {
       const reading = scanning?.folder === folder.path;
       const songs = folder.songs === 1 ? say("oneEntry") : say("entries", { count: number(folder.songs) });
-      const detail = reading ? say("musicFolderReading", { read: number(scanning.read), total: number(scanning.total) })
+      const detail = waiting === folder.path ? waitingFor(waiting)
+        : reading ? say("musicFolderReading", { read: number(scanning.read), total: number(scanning.total) })
+        : folder.refused ? say(isMac ? "noticeMusicFolderRefused" : "noticeMusicFolderClosed")
         : !folder.available ? say("musicFolderAway")
           : folder.unreadable ? `${songs} · ${say("musicFolderUnreadable", { count: number(folder.unreadable) })}` : songs;
-      const name = folder.path.split(/[\\/]/u).filter(Boolean).at(-1) ?? folder.path;
+      const name = nameOf(folder.path);
       const item = make("div", "memory");
       const words = make("span", "choice-words");
       words.append(make("span", "choice-label", name), make("span", "choice-detail", detail));
@@ -1465,8 +1469,11 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       }, `music-folder:${folder.id}`));
       return item;
     });
+    if (waiting && !folders.some((folder) => folder.path === waiting)) rows.push(note(waitingFor(waiting)));
     rows.push(choice({ label: say("addMusicFolder"), detail: say("addMusicFolderNote"), action: true, key: "import:music-folder",
-      onChoose: () => chooseMusicFolder({ send, title: say("addMusicFolder") }) }));
+      onChoose: () => { data.error = null; chooseMusicFolder({ send, title: say("addMusicFolder") }); } }));
+    // Said here, beside the folders, since the top of the section can be out of sight.
+    if (data.error?.section === "music-folders") rows.push(failure(data.error.key));
     return group(say("localMusic"), choices(rows));
   }
   function library() {
@@ -1728,7 +1735,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       warn("devices", message.error);
     }
     if (message.type === "memories") data.memories = message.memories ?? [];
-    if (message.type === "music-folders") data.musicFolders = { folders: message.folders, scanning: message.scanning };
+    if (message.type === "music-folders") data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
     if (message.type === "netease-checked") data.neteaseCheck = "done";
     if (message.type === "apple-library") data.appleLibrary = message.stage === "done" ? { stage: "done", result: message.result } : { stage: "error" };
     if (message.type === "generation-checked") data.generationCheck = "done";

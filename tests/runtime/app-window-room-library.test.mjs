@@ -14,6 +14,7 @@ import { createLocalMusic } from "../../src/integrations/local-music/local-music
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
 import { confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { dropHint, droppedPaths } from "../../app/renderer/drops.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 
@@ -236,6 +237,19 @@ test("the window adds a folder of music, hears it read, and deleting the collect
   listener({ data: { type: "library-playlist-delete", id: "library:local" } });
   await until(() => !latest("music-folders").folders.length && !latest("library").playlists.some((each) => each.id === "library:local"));
   assert.deepEqual(await readdir(music), ["01 - Mara Vale - Midnight Lines.wav"], "the listener's file stays");
+});
+
+test("dropped folders all join the library, and what is held over the window says what will happen", () => {
+  const folder = (name) => [{ name, type: "" }, { type: "", webkitGetAsEntry: () => ({ isDirectory: true }) }];
+  const plain = (name, type) => [{ name, type }, { type, webkitGetAsEntry: () => ({ isDirectory: false }) }];
+  const drop = (...rows) => droppedPaths({ files: rows.map(([file]) => file), items: rows.map(([, item]) => item) }, (file) => `/${file.name}`);
+  assert.deepEqual(drop(folder("A"), folder("B")), { folders: ["/A", "/B"], file: null, songs: false });
+  assert.deepEqual(drop(plain("history.json", "application/json"), folder("A")), { folders: ["/A"], file: "/history.json", songs: false });
+  assert.deepEqual(drop(plain("song.flac", "audio/flac")), { folders: [], file: "/song.flac", songs: true });
+  assert.equal(dropHint([{ type: "" }, { type: "" }]), "dropToAddMusic");
+  assert.equal(dropHint([{ type: "application/zip" }]), "dropToImport");
+  assert.equal(dropHint([{ type: "image/png" }]), "dropToAttach");
+  assert.equal(dropHint([]), "dropToImport");
 });
 
 test("Local music is named in the window's language until the listener names it", () => {

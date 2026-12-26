@@ -9,7 +9,7 @@ import { createPlayFollower } from "../../core/play-follower.mjs";
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 
 export { COUNTED_PLAY_MS } from "../../core/play-follower.mjs";
-const MUSIC_APP_LISTENING_SOURCE = "apple_music.music_app";
+const MUSIC_APP = { key: "apple_music.music_app", system: "apple_music", track: "apple_music.music_app_track", play: "apple_music.music_app_play", id: "library" };
 const TRACK_NAMESPACE = "5c4f693a-f35c-40e6-a9f6-653067b014c7";
 const EVENT_NAMESPACE = "4943e59e-6f5f-4e47-a055-d233a687eae8";
 
@@ -20,8 +20,8 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const clip = (value, maximum) => Array.from(String(value).replace(/\s+/gu, " ").trim()).slice(0, maximum).join("");
 
 
-/** The listening-history bundle for finished Music app plays (at most 50). */
-export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date().toISOString() }) {
+/** The listening-history bundle for finished Music app plays (at most 50), or for another player's on this computer. */
+export function projectMusicAppPlays({ subjectId, plays, source = MUSIC_APP, capturedAt = new Date().toISOString() }) {
   if (!isUuid(subjectId)) throw new TypeError("A trusted subject ID is required");
   if (!Array.isArray(plays) || plays.length > 50) throw new TypeError("Music app plays are not bounded");
   const subject = subjectId.toLowerCase();
@@ -33,7 +33,7 @@ export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date()
     const artists = play.song.artists.map((name) => clip(name, 512)).filter(Boolean).slice(0, 5);
     const endedAt = new Date(play.ended_at).toISOString();
     // A library song keeps its own id, hashed as the library import hashes it; a radio song has only its names.
-    const identity = play.song.id ? `library\0${play.song.id}` : `named\0${title}\0${artists.join("\0")}\0${play.song.album ?? ""}`;
+    const identity = play.song.id ? `${source.id}\0${play.song.id}` : `named\0${title}\0${artists.join("\0")}\0${play.song.album ?? ""}`;
     const trackRefId = uuidV5(identity, TRACK_NAMESPACE);
     if (!trackRefs.has(trackRefId)) {
       trackRefs.set(trackRefId, {
@@ -42,12 +42,12 @@ export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date()
         artist_credits: artists.map((name) => ({ name, role: "unknown" })),
         ...(play.song.album ? { release: { title: clip(play.song.album, 512) } } : {}),
         ...(Number.isSafeInteger(play.song.duration_ms) && play.song.duration_ms > 0 ? { duration_ms: play.song.duration_ms } : {}),
-        external_refs: [{ system: "apple_music", entity_type: "apple_music.music_app_track", external_id: sha256(identity) }],
+        external_refs: [{ system: source.system, entity_type: source.track, external_id: sha256(identity) }],
         created_at: endedAt, resolved_at: endedAt,
       });
     }
     // Two rooms can hear one song end together after joining it at different times; the store tells which heard more.
-    const fingerprint = sha256(`apple_music.music_app\0${subject}\0${identity}\0${endedAt}\0${play.played_ms}`);
+    const fingerprint = sha256(`${source.key}\0${subject}\0${identity}\0${endedAt}\0${play.played_ms}`);
     listeningEvents.push({
       schema_version: 1, listening_event_id: uuidV5(fingerprint, EVENT_NAMESPACE), subject_id: subject,
       track_ref_id: trackRefId, track_ref_revision: 1,
@@ -55,16 +55,16 @@ export function projectMusicAppPlays({ subjectId, plays, capturedAt = new Date()
       // As Spotify's: when the play ended.
       occurred_at: endedAt, ingested_at: capturedAt, played_ms: play.played_ms, interaction_mode: "unknown",
       context: { context_type: play.playlist ? "playlist" : "unknown" },
-      extensions: { "apple_music.skipped": play.skipped, "apple_music.completed": play.completed,
+      extensions: { [`${source.system}.skipped`]: play.skipped, [`${source.system}.completed`]: play.completed,
         // A pause makes a play span more time than it was heard for.
-        ...(Number.isFinite(play.first_observed_at) ? { "apple_music.first_observed_at": new Date(play.first_observed_at).toISOString() } : {}) },
+        ...(Number.isFinite(play.first_observed_at) ? { [`${source.system}.first_observed_at`]: new Date(play.first_observed_at).toISOString() } : {}) },
       provenance: { source_kind: "tool", captured_at: capturedAt,
-        external_ref: { system: "apple_music", entity_type: "apple_music.music_app_play", external_id: fingerprint } },
+        external_ref: { system: source.system, entity_type: source.play, external_id: fingerprint } },
       deduplication_key: fingerprint,
     });
     cursor = Math.max(cursor, Date.parse(endedAt));
   }
-  return { source_key: MUSIC_APP_LISTENING_SOURCE, captured_at: capturedAt, cursor_after_ms: cursor || null, window_full: false,
+  return { source_key: source.key, captured_at: capturedAt, cursor_after_ms: cursor || null, window_full: false,
     track_refs: [...trackRefs.values()], listening_events: listeningEvents };
 }
 
