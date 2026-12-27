@@ -251,7 +251,6 @@ test("a library of thousands of songs is kept and read in good time", async () =
   const started = Date.now();
   const result = library.saveSourceLibrary("apple_music", songs, { name: "Apple Music" });
   const { albums } = library.collection();
-  library.mapArtists();
   assert.equal(result.songs, 6000);
   assert.equal(albums.length, 600);
   assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
@@ -311,9 +310,7 @@ test("an artist whose own name holds a comma keeps it, and a duet stays under it
   // One album with a different guest on each song is its singer's.
   const guests = await names([["Singer, Ana", "Duets"], ["Singer, Ben", "Duets"], ["Singer, Ana", "Duets"]]);
   assert.deepEqual(guests.library.collection().albums.map(album => [album.name, album.artist, album.count]), [["Duets", "Singer", 3]]);
-  // The map reads playlists by the same names.
   const { library } = await names(["Earth, Wind & Fire", "Singer", "Singer, Guest"]);
-  assert.deepEqual([...library.mapArtists().together.keys()].sort(), ["artist:earth wind fire", "artist:singer"]);
   assert.equal(library.saveSourceLibrary("apple_music", [{ title: "One", artist_credit: "Singer", album: "LP" }, { title: "Two", artist_credit: "Singer, Guest", album: "LP" }],
     { name: "Apple Music" }).albums, 1);
 });

@@ -2,7 +2,7 @@ import { readFile as readFileFromDisk } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { lightestReasoning, replyText } from "./one-question.mjs";
 
 // Images the listener attaches to a message, after Hermes Agent's image routing
 // (agent/image_routing.py, image_input_mode "auto"):
@@ -105,17 +105,16 @@ export async function chooseImageRoute({ models, model, visionChoice }) {
 }
 
 async function describe({ models, vision, image, text, signal }) {
-  const lightest = clampThinkingLevel(vision, "off");
   const message = await models.completeSimple(vision, {
     systemPrompt: VISION_PROMPT,
     messages: [{ role: "user", timestamp: Date.now(), content: [
       { type: "text", text: text ? `The listener's message, for context: ${text.slice(0, 1_000)}` : "The listener sent this image without words." },
       { type: "image", data: image.data, mimeType: image.mimeType },
     ] }],
-  }, { maxTokens: 900, maxRetries: 1, signal, ...(lightest !== "off" ? { reasoning: lightest } : {}) });
+  }, { maxTokens: 900, maxRetries: 1, signal, ...lightestReasoning(vision) });
   if (!message || message.stopReason === "aborted") throw failure("vision_cancelled", "Stopped describing the image.");
   if (message.stopReason === "error") throw failure("vision_failed", `${modelLabel(vision)} couldn't describe the image. Try again in a moment.`);
-  return message.content.filter((block) => block.type === "text").map((block) => block.text).join("").replace(/\s+/gu, " ").trim();
+  return replyText(message).replace(/\s+/gu, " ").trim();
 }
 
 const clip = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1).trimEnd()}…` : value);

@@ -9,8 +9,6 @@ import Ajv from "ajv";
 import { environmentPathKey } from "../../core/host.mjs";
 import { createWebOperations, failure, webResult } from "./web-result.mjs";
 
-export { projectWebResearchResult, publicWebUrl } from "./web-result.mjs";
-
 const limits = Object.freeze({ timeoutMs: 120_000, outputBytes: 512_000, webCalls: 6 });
 // The answer Codex must return; its summary is a paraphrase, so it stays shorter than page text.
 const resultSchema = {

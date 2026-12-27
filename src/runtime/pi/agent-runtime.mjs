@@ -11,6 +11,7 @@ import { BPM_RANGE, DESCRIPTOR_FACETS, DESCRIPTOR_LIMITS, DESCRIPTOR_SOURCES } f
 import { SCORE_DRUM_VOICES, SCORE_LIMITS, SCORE_ROLES, SCORE_SOUNDS, SCORE_STYLES } from "../../integrations/score/sheet.mjs";
 import { GENERATION_SECONDS } from "../../integrations/stable-audio/local-generator.mjs";
 import { avoidKey } from "../../core/listener-avoids.mjs";
+import { isPlainObject } from "../../core/values.mjs";
 import { sessionOnlyWords } from "../../core/listening-scope.mjs";
 import { catalogNameKey, foldedWords, isCjkText, normalizedTrackTitle, sameCreditedArtist, textNames, textNamesArtist } from "../../core/track-title.mjs";
 
@@ -27,7 +28,6 @@ import { chooseRecordName, RECORD_NAME_RULES } from "./record-name.mjs";
 import { chooseNextSongs } from "./next-songs.mjs";
 import { backgroundRequestHeaders, moondogUsage } from "./moondog-model.mjs";
 import { PI_CATALOG_VERSION } from "./public-model-catalog.mjs";
-import { chooseMusicMap } from "./music-map.mjs";
 import { unfinishedConversationReply } from "../../memory/local-memory-store.mjs";
 import {
   createModelConnectionError,
@@ -75,12 +75,6 @@ const musicBrainzArtistIdPattern =
 
 function normalizeKey(value) {
   return value.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function cleanOutputText(value, maximum, field, { optional = false } = {}) {
@@ -6757,7 +6751,7 @@ function createToolFactories(
         executionMode: "parallel",
         execute: executeDomain(async (_id, args) => application.getListenerProfile({
           offset: args.offset, limit: args.limit ?? 6, claimId: args.claim_id, revisionId: args.revision_id,
-        }), value => { const { highlights, ...page } = value; return page; }),
+        }), ({ highlights: _highlights, ...page }) => page),
       }),
     ],
     [
@@ -9471,13 +9465,6 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
       choose: (context) => chooseNextSongs({ models, model, signal, toolTrace: this.toolTrace,
         context: { ...context, moment: at instanceof Date && Number.isFinite(at.getTime()) ? listenerClock(at) : null } }),
     });
-  }
-
-  /** The listener's music map, drawn by this conversation's model and kept by the application; null when nothing was drawn. */
-  async drawMusicMap({ signal } = {}) {
-    if (typeof this.application.drawMusicMap !== "function") return null;
-    const { models, model } = this;
-    return this.application.drawMusicMap({ signal, choose: (context) => chooseMusicMap({ models, model, signal, ...context }) });
   }
 
   // Names the conversation in the background after its first reply; the turn has already returned.

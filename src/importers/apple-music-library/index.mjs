@@ -1,7 +1,6 @@
 import { readAppleMusicLibrary } from "./parse-plist.mjs";
 import {
   normalizeAppleMusicLibrary,
-  summarizeAppleMusicLibrary,
 } from "./normalize.mjs";
 
 export {
@@ -19,17 +18,11 @@ export {
   promoteAppleMusicImportBatches,
 } from "./projection-records.mjs";
 export {
-  defaultAppleMusicProjectionPath,
   defaultAppleMusicProjectionPathFor,
   openAppleMusicSqliteProjection,
   rebuildAppleMusicSqliteProjection,
 } from "./sqlite-projection.mjs";
 export { isUuid } from "./stable-ids.mjs";
-
-export async function inspectAppleMusicLibraryFile(inputPath, options = {}) {
-  const parsed = await readAppleMusicLibrary(inputPath, options);
-  return summarizeAppleMusicLibrary(parsed);
-}
 
 export async function buildAppleMusicLibraryImport(
   inputPath,

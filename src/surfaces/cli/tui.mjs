@@ -61,9 +61,9 @@ import {
   RecordSleeve,
   homeActions,
   listeningHelp,
-  paintBrandLine,
   setBrandText,
 } from "./brand-components.mjs";
+import { paintLine } from "./paint-line.mjs";
 import { noteProblem } from "../../core/recent-problems.mjs";
 
 // What making a track says in the footer, stage by stage (src/integrations/stable-audio).
@@ -555,7 +555,7 @@ export async function runMoondogTui({
       const lines = conversation.render(width);
       const footerRows = terminal.rows >= 20 ? 2 : 1;
       const bodyRows = Math.max(1, terminal.rows - 2 - footerRows - queuedLineCount() - nowPlayingRows() - downloadRows() - (editor.rowCount || 3));
-      while (lines.length < bodyRows) lines.push(paintBrandLine("", width, theme));
+      while (lines.length < bodyRows) lines.push(paintLine("", width, theme));
       return lines;
     },
   };
@@ -610,22 +610,22 @@ export async function runMoondogTui({
         const song = !nowPlaying ? tr("Cutting the next record")
           : sanitizeTerminalText(`${track.title} · ${track.generated ? tr("Made by Moondog") : track.artist_credit}`).replace(/\s+/gu, " ").trim();
         const room = width - visibleWidth(prefix) - visibleWidth(controls);
-        lines.push(paintBrandLine(room >= 12
+        lines.push(paintLine(room >= 12
           ? theme.accent(prefix) + theme.text(truncateToWidth(song, room, "…")) + theme.faint(controls)
           : theme.accent(prefix) + theme.text(truncateToWidth(song, Math.max(1, width - visibleWidth(prefix)), "…")), width, theme));
       }
-      if (downloadRows()) lines.push(paintBrandLine(downloadLine(width), width, theme));
+      if (downloadRows()) lines.push(paintLine(downloadLine(width), width, theme));
       if (waiting().length) {
         const hidden = Math.max(0, waiting().length - 4);
         const shown = waiting().slice(-4);
         const firstNumber = waiting().length - shown.length + 1;
-        if (hidden) lines.push(paintBrandLine(theme.faint(`  ${tr.n(hidden, "{count} more queued", "{count} more queued")}`), width, theme));
+        if (hidden) lines.push(paintLine(theme.faint(`  ${tr.n(hidden, "{count} more queued", "{count} more queued")}`), width, theme));
         shown.forEach((input, index) => {
           const number = String(firstNumber + index);
           const prefix = `  ${number}  `;
           const message = sanitizeTerminalText(input.text || input.missingImages.join(", ")).replace(/\s+/gu, " ").trim();
           const lost = imagesLost(input) ? ` · ${tr("images missing")}` : "";
-          lines.push(paintBrandLine(
+          lines.push(paintLine(
             theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix) - visibleWidth(lost)), "…")) + theme.text(lost),
             width,
             theme,
@@ -679,7 +679,7 @@ export async function runMoondogTui({
         statusText = tr("↑↓ choose · Tab/Enter complete");
       }
       if (updateNotice && homeVisible && [tr("Ready."), tr("New conversation · /resume history")].includes(footerText) && !editor.getText() && !busy && !profileView && !importView && !firstRunView && !tui.hasOverlay() && !editor.isShowingAutocomplete()) statusText = updateNotice;
-      const lines = [paintBrandLine(` ${markerInk(marker)} ${footerColor(statusText)}`, width, theme)];
+      const lines = [paintLine(` ${markerInk(marker)} ${footerColor(statusText)}`, width, theme)];
       if (terminal.rows >= 20) {
         const queuedCount = waiting().length;
         const keys = firstRunView
@@ -710,7 +710,7 @@ export async function runMoondogTui({
           : homeVisible && !editor.getText()
             ? [tr("tab explore · ctrl+p commands       enter send · shift+enter newline"), tr("tab explore · ctrl+p commands")].find((text, index) => index || visibleWidth(text) <= width - 2)
             : width >= 72 ? tr("enter send · shift+enter newline · alt+r rewind") : tr("enter send · /rewind");
-        lines.push(paintBrandLine(` ${theme.faint(truncateToWidth(keys, Math.max(1, width - 1), "…"))}`, width, theme));
+        lines.push(paintLine(` ${theme.faint(truncateToWidth(keys, Math.max(1, width - 1), "…"))}`, width, theme));
       }
       return lines;
     },

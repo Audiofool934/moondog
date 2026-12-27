@@ -1374,7 +1374,6 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (stance === "retract" && data.correctionId) base.retractTasteReviewChoice(data.correctionId);
     else base.recordTasteChoice({ entityType: target.entityType, label: String(target.label ?? ""),
       ...(target.entityType === "track" ? { artistCredit: String(target.artistCredit ?? "") } : {}), stance });
-    send({ type: "taste-saved", key: data.key ?? null, stance });
     await taste();
   }
   // Why an artist or track is in the profile, and what that evidence can't say, as the terminal's "Why it's here".

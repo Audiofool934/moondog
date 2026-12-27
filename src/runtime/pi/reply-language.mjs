@@ -1,8 +1,8 @@
 // The host chooses the language of each reply (src/i18n messageLocale), and the model is told
 // it. Some models still drift, for example into Chinese on a Spanish request. A reply clearly in
 // another language is restated once by the same model, without tools, in the chosen language.
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { LOCALES, messageLocale } from "../../i18n/index.mjs";
+import { lightestReasoning, replyText } from "./one-question.mjs";
 
 const CJK_LOCALES = new Set(["zh", "zh-Hant", "ja", "ko"]);
 const sameFamily = (left, right) => left === right || (left.startsWith("zh") && right.startsWith("zh"));
@@ -28,15 +28,14 @@ const SYSTEM_PROMPT = "You restate a music assistant's reply in another language
 /** The reply restated in the chosen language, or null when it needs none or the call fails. */
 export async function restateInLanguage({ models, model, text, locale, signal, maxTokens = 2_000 }) {
   if (!replyInOtherLanguage(text, locale) || typeof models?.completeSimple !== "function" || !model) return null;
-  const lightest = clampThinkingLevel(model, "off");
   try {
     const message = await models.completeSimple(model, {
       systemPrompt: SYSTEM_PROMPT,
       messages: [{ role: "user", content: `Restate this reply in ${LOCALES[locale].name} (${locale}).\n\n${text}`, timestamp: Date.now() }],
-    }, { maxTokens, maxRetries: 0, signal, ...(lightest !== "off" ? { reasoning: lightest } : {}) });
+    }, { maxTokens, maxRetries: 0, signal, ...lightestReasoning(model) });
     // Only a restatement that ended on its own replaces the reply; one cut at the token limit would lose its end.
     if (!message || message.stopReason !== "stop") return null;
-    const restated = (message.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("").trim();
+    const restated = replyText(message).trim();
     // A restatement still in the wrong language is no better than the reply it replaces.
     return restated && !replyInOtherLanguage(restated, locale) ? restated : null;
   } catch {

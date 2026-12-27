@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { sanitizeTerminalText } from "./format-output.mjs";
+import { fitLine, paintLine } from "./paint-line.mjs";
 import { N_, screenTranslator } from "../../i18n/index.mjs";
 
 const categories = [
@@ -23,17 +24,6 @@ function clean(value) {
 }
 
 function inline(value) { return clean(value).replace(/\s+/gu, " ").trim(); }
-
-function fit(value, width) {
-  const clipped = truncateToWidth(value, Math.max(1, width), "");
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-}
-
-function paint(value, width, theme) {
-  const line = fit(value, width);
-  // Only remove SGR styling in plain mode; Pi's cursor marker positions the IME.
-  return theme.plain ? line.replace(/\u001b\[[\d;:]*m/g, "") : theme.background(theme.text(line));
-}
 
 function ends(left, right, width) {
   const tailWidth = visibleWidth(right);
@@ -264,7 +254,7 @@ export class TasteProfileView {
       const list = this.renderList(leftWidth, remaining, theme);
       const detail = this.renderDetail(rightWidth, remaining, theme);
       for (let row = 0; row < remaining; row += 1) {
-        lines.push(fit(list[row], leftWidth) + theme.line(" │ ") + fit(detail[row], rightWidth));
+        lines.push(fitLine(list[row], leftWidth) + theme.line(" │ ") + fitLine(detail[row], rightWidth));
       }
     } else if (remaining >= 6) {
       const listHeight = Math.max(2, Math.min(5, Math.floor(remaining * 0.32)));
@@ -274,6 +264,6 @@ export class TasteProfileView {
     } else {
       lines.push(...this.renderList(inner, remaining, theme, { compact: true }));
     }
-    return Array.from({ length: height }, (_, index) => paint(" ".repeat(inset) + (lines[index] ?? ""), columns, theme));
+    return Array.from({ length: height }, (_, index) => paintLine(" ".repeat(inset) + (lines[index] ?? ""), columns, theme));
   }
 }

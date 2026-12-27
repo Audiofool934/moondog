@@ -147,8 +147,6 @@ export const requiredReleasePaths = new Set([
   "app/check-albums.mjs",
   "app/renderer/albums.css",
   "app/renderer/albums.mjs",
-  "app/renderer/divider.webp",
-  "app/renderer/note.webp",
   "app/renderer/patina.webp",
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/ISSUE_TEMPLATE/bug.yml",

@@ -30,7 +30,6 @@ export function defaultAppleMusicProjectionPathFor(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "apple-music-library", "projection.sqlite");
 }
 
-export const defaultAppleMusicProjectionPath = defaultAppleMusicProjectionPathFor();
 
 const projectionSchema = `
   PRAGMA foreign_keys = ON;
