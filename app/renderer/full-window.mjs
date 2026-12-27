@@ -14,7 +14,7 @@ import { name, setIcon, travel } from "./ui.mjs";
 
 const MINI_FADE = 120;
 const VIEWS = ["record", ...SCENES];
-const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve" };
+const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve", water: "sceneWater" };
 
 /**
  * `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
