@@ -185,13 +185,14 @@ test("Up next shows what another player takes over, and not what Spotify would g
   const calls = [];
   let starting = null;
   let passing = false;
+  let ownFile = false;
   const service = { currentPlayer: async () => ({ state: "available", item, device: { id: "desk" }, is_playing: true, progress_ms: 0 }),
     queue: async () => ({ queue: [{ uri: "spotify:track:last", name: "Last here", artists: ["Band"] }, { uri: "spotify:track:auto", name: "Suggested", artists: ["Other"] }] }),
     async next() { calls.push("service"); } };
   const app = { ...application(store), spotifyReady: () => true, spotifyConnection: { service },
     songsAfter: () => part,
     onSongsAfter: () => () => {}, async skipToNextRun() { calls.push("relay"); return true; }, followPlayer: () => calls.push("followed"),
-    startingSong: () => starting, passingPlayers: () => passing };
+    startingSong: () => starting, passingPlayers: () => passing, ownFilePlays: () => ownFile };
   let listener;
   const quit = new AbortController();
   const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } },
@@ -221,6 +222,12 @@ test("Up next shows what another player takes over, and not what Spotify would g
   for (const action of ["next", "previous", "resume"]) listener({ data: { type: "control", action } });
   await settle();
   assert.equal(calls.length, before, "a press as the list changes players reaches none of them");
+  passing = false;
+  ownFile = true;
+  listener({ data: { type: "control", action: "previous" } });
+  listener({ data: { type: "control", action: "jump", ahead: 1 } });
+  await settle();
+  assert.equal(calls.length, before, "nor does going back or ahead on the service while a file plays elsewhere");
 });
 
 test("the window adds a folder of music, hears it read, and deleting the collection forgets the folder", { timeout: 15_000 }, async t => {

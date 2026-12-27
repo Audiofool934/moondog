@@ -906,6 +906,7 @@ export async function runMoondogTui({
         if (result.state === "idle" && selected === "apple_music" && previewControls && previewPlayer.wholeSongs?.() !== true) {
           return setFooter(tr("No previews are playing."));
         }
+        if (result.own && result.state !== "unavailable") return setFooter(result.state === "skipped" ? tr("Skipped.") : tr("Playback stopped."));
         const service = ["spotify", "netease", "apple_music"].includes(selected) ? playbackServiceName(selected, tr) : selected;
         setFooter(tr.marked(serviceControlNotices[result.state] ?? serviceControlNotices.unavailable, { service }));
       } catch (error) {
@@ -2666,6 +2667,9 @@ export async function runMoondogTui({
     try {
       // Past the last song Spotify has of a playlist that goes on elsewhere, the next one is on the other player.
       const handed = action === "next" && args.length === 1 && await application.skipToNextRun?.();
+      if (action === "previous" && application.ownFilePlays?.()) {
+        throw new Error(tr("The playlist is on a file of your own, so Spotify stays quiet. /spotify next moves the playlist on."));
+      }
       if (handed) markdown = tr("Skipped.");
       else markdown = await runSpotify(args);
       if (!handed && ["pause", "seek", "next", "previous", "repeat", "shuffle", "transfer", "play"].includes(action)) {

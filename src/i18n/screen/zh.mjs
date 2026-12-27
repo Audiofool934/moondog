@@ -1330,4 +1330,5 @@ export default {
   "Small Music: faster, lighter, about 1.2 GB": "Small Music：更快更轻，约 1.2 GB",
   "Making music on this computer": "在这台电脑上做音乐",
   "NetEase's player stopped twice, so {title} was passed over.": "网易云的播放器停了两次，已跳过《{title}》。",
+  "The playlist is on a file of your own, so Spotify stays quiet. /spotify next moves the playlist on.": "歌单正在播放你自己的文件，所以 Spotify 保持安静。/spotify next 会让歌单继续。",
 };

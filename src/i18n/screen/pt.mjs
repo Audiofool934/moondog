@@ -1330,4 +1330,5 @@ export default {
   "Small Music: faster, lighter, about 1.2 GB": "Small Music: mais rápido e leve, cerca de 1,2 GB",
   "Making music on this computer": "Fazer música neste computador",
   "NetEase's player stopped twice, so {title} was passed over.": "O player do NetEase parou duas vezes, então “{title}” foi pulada.",
+  "The playlist is on a file of your own, so Spotify stays quiet. /spotify next moves the playlist on.": "A playlist está em um arquivo seu, então o Spotify fica em silêncio. /spotify next avança a playlist.",
 };
