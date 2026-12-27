@@ -178,6 +178,24 @@ test("a shared file saved the moment the watch begins is heard, once", async (t)
   assert.equal(heard, 1);
 });
 
+test("an answer from before the save that comes late is not heard as a change", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-shared-file-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "shared.json");
+  let heard = 0;
+  t.after(watchSharedFile(file, { interval: 10, onChange: () => { heard += 1; } }));
+  // The first look finds no file while nothing else can run, so its answer waits behind the second look.
+  for (const start = performance.now(); performance.now() - start < 50;);
+  writeFileSync(file, "saved");
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(heard, 1);
+  writeFileSync(file, "saved again");
+  for (let wait = 0; wait < 200 && heard < 2; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  await rm(file);
+  for (let wait = 0; wait < 200 && heard < 3; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.equal(heard, 3);
+});
+
 test("choosing another service while Spotify is being started sends no play, and stops the queue where it is", async (t) => {
   const spotifyApplication = (options, onRequest) => {
     const spotify = createSimulatedSpotify(options);
