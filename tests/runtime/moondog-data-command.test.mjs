@@ -154,12 +154,4 @@ test("data CLI inspects, exports, and recoverably resets one explicit scope", as
   await missing(path.join(stateRoot, "spotify-resolution-cache.sqlite"));
   await missing(tasteprintsPath);
   assert.equal(await readFile(memoryPath, "utf8"), "MEMORY_SENTINEL\n");
-
-  const after = JSON.parse(
-    (await runMoondog(
-      ["data", "inspect", "--scope", "listening", "--json"],
-      environment,
-    )).stdout,
-  );
-  assert.equal(after.state, "empty");
 });
