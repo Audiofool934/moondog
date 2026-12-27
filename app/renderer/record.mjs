@@ -245,7 +245,7 @@ export function mountRecord(canvas, { across = null } = {}) {
     const index = frameAt();
     // The bitmap holds as many pixels as the screen shows of the box.
     const pixels = Math.max(1, Math.round(size * scale * (devicePixelRatio || 1)));
-    if (canvas.width !== pixels) { canvas.width = pixels; canvas.height = pixels; }
+    if (canvas.width !== pixels || canvas.height !== pixels) { canvas.width = pixels; canvas.height = pixels; }
     const density = pixels / size;
     const layers = paths(index, density);
     const easing = nearness(performance.now());
