@@ -95,7 +95,7 @@ const HALF = Math.hypot(PIVOT[0] - STYLUS[0], PIVOT[1] - STYLUS[1]) / 2;
 const NEAR_PX = 36;
 const NEAR_MS = 90;
 
-// Where the needle stands on the record: its angle, and how far out. A grain is about this many of the window's pixels.
+// Where the needle stands on the record: its angle, and how far out. A grain is about this many of the window's pixels, fewer on a small record.
 const NEEDLE = Math.atan2(STYLUS[1], STYLUS[0]), PLAYED = Math.hypot(...STYLUS);
 const GRAIN_PX = 3;
 
@@ -229,30 +229,24 @@ void main() {
 const GLASS = `#version 300 es
 precision highp float;
 uniform sampler2D picture;
-uniform float side, css, dark, luck, wear;   // css: the bitmap's pixels to one of the window's
+uniform highp sampler2D begins;   // how far aside each line of the beam begins, in pixels
+uniform vec2 reach[3];            // how far apart the picture is read, sharp, for the halo and for the wash, and from which copy
+uniform float side, css, dark, wear;   // css: the bitmap's pixels to one of the window's
 uniform vec3 ink, rings[3];
 out vec4 paint;
-float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3. - 2. * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
 // The picture out of focus by its reach in pixels: four places round the middle, from a copy as coarse as they lie apart.
-vec2 soft(vec2 p, float reach) {
-  float level_ = max(0., floor(log2(reach) + .3));
-  vec2 a = vec2(.92, .38) * reach * .62 / side, b = vec2(-a.y, a.x);
-  p /= side;
-  return (textureLod(picture, p + a, level_).rg + textureLod(picture, p - a, level_).rg + textureLod(picture, p + b, level_).rg + textureLod(picture, p - b, level_).rg) * .25;
+vec2 soft(vec2 p, vec2 reach) {
+  vec2 a = reach.x * vec2(.92, .38), b = vec2(-a.y, a.x);
+  return (textureLod(picture, p + a, reach.y).rg + textureLod(picture, p - a, reach.y).rg + textureLod(picture, p + b, reach.y).rg + textureLod(picture, p - b, reach.y).rg) * .25;
 }
 void main() {
   vec2 p = gl_FragCoord.xy, n = p / side * 2. - 1.;
   vec2 q = (n * (1. + .075 * wear * (dot(n, n) - .62)) * .5 + .5) * side;
   // No two of the beam's lines begin quite at the same place.
-  q.x += ((noise(vec2(q.y / css / 26., luck)) - .5) * 3.4 + (noise(vec2(q.y / css / 5., luck + 7.)) - .5) * .9) * css * wear;
-  vec2 wash = soft(q, 11. * css);
+  q.x += texture(begins, vec2(.5, q.y / side)).r;
+  vec2 at = q / side, wash = soft(at, reach[2]);
   if (wash.r + wash.g <= 0.) { paint = vec4(0); return; }
-  vec2 sharp = soft(q, mix(.7, 1.4, wear) * css), halo = soft(q, 4.2 * css);
+  vec2 sharp = soft(at, reach[0]), halo = soft(at, reach[1]);
   float pitch = max(3., floor(3. * css + .5));
   float beam = 1. + mix(.55, .2, sqrt(sharp.r)) * mix(.4, 1., wear) * cos((p.y + .5) / pitch * 6.28319);
   float solid = smoothstep(.2, .72, sharp.r) * min(beam, 1.35);
@@ -262,6 +256,17 @@ void main() {
   vec3 tint = r > .78 ? mix(rings[1], rings[0], smoothstep(.78, .98, r)) : mix(rings[2], rings[1], smoothstep(.52, .78, r));
   paint = vec4(mix(ink, tint, ${TRACE}) * lines + ink * solid, lines + solid);
 }`;
+
+// How far aside each line of the beam begins, at two places to a pixel of the window: a slow drift and a finer one, by
+// chance, the same for every record in the window.
+const CHANCES = Float32Array.from({ length: 1024 }, () => Math.random() - 0.5);
+function lineBegins(rows, scale) {
+  const drift = (at, from) => {
+    const whole = Math.floor(at), k = at - whole, [a, b] = [CHANCES[(whole + from) % 1024], CHANCES[(whole + from + 1) % 1024]];
+    return a + (b - a) * k * k * (3 - 2 * k);
+  };
+  return Float32Array.from({ length: rows }, (_, at) => (drift((at + 0.5) / 52, 0) * 3.4 + drift((at + 0.5) / 10, 512) * 0.9) * scale);
+}
 
 // The loose bars, one rectangle each: its middle and half its size in the plate's units, and how strong it is.
 const LOOSE = [`#version 300 es
@@ -455,6 +460,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, glass.picture);
     for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
@@ -569,6 +577,14 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       glass.side = pixels;
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, pixels, pixels, 0, gl.RG, gl.UNSIGNED_BYTE, null);
     }
+    const css = pixels / size, set = `${pixels} ${size} ${wear}`;
+    if (glass.set !== set) {
+      glass.set = set;
+      glass.reach = [0.7 + 0.7 * wear, 4.2, 11].flatMap((px) => [px * css * 0.62 / pixels, Math.max(0, Math.floor(Math.log2(px * css) + 0.3))]);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, 1, size * 2, 0, gl.RED, gl.FLOAT, lineBegins(size * 2, css * wear));
+      gl.activeTexture(gl.TEXTURE2);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, glass.frame);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glass.picture, 0);
     gl.viewport(0, 0, pixels, pixels);
@@ -591,9 +607,10 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.useProgram(glass.program);
     gl.uniform1i(glass.places.picture, 2);
     gl.uniform1f(glass.places.side, pixels);
-    gl.uniform1f(glass.places.css, pixels / size);
+    gl.uniform1f(glass.places.css, css);
     gl.uniform1f(glass.places.dark, colour.dark ? 1 : 0);
-    gl.uniform1f(glass.places.luck, LUCK);
+    gl.uniform1i(glass.places.begins, 3);
+    gl.uniform2fv(glass.places.reach, glass.reach);
     gl.uniform1f(glass.places.wear, wear);
     gl.uniform3fv(glass.places.ink, share(colour.ink));
     gl.uniform3fv(glass.places.rings, colours.flatMap(share));
@@ -607,7 +624,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     for (const { column, x, end } of ends) for (const { fallen, strong, wide } of bars.get(column) ?? []) {
       boxes.push(x, end + fallen * BAR[1] + 0.5 * tile[1], tile[0] * FILLS[0] / 2 * wide, tile[1] * FILLS[1] / 2, strong * opening);
     }
-    const falling = boxes.length / 5, dot = GRAIN_PX * RECORD.rim / (size * PLACE.radius);
+    const falling = boxes.length / 5, dot = Math.min(GRAIN_PX, Math.max(1.9, size / 200)) * RECORD.rim / (size * PLACE.radius);
     if (worn) for (const { behind, off, size: big, long, strong } of grains.list()) {
       const at = NEEDLE + behind * TAU, r = (PLAYED + off) * RECORD.rim, half = dot * big / 2;
       boxes.push(RECORD.cx + r * Math.cos(at), RECORD.cy + r * Math.sin(at), half * long, half, strong * worn);

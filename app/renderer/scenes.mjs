@@ -14,8 +14,8 @@
 //   Water   Still water with the moon in it, swaying a little. The moon goes over once in a song.
 //
 // What is near moves slowly, and as slowly for a fast song as for a slow one. What is far off answers the music sooner, the
-// farthest soonest, so the eye has a calm place to rest: the last ridges in Hills, the ranges behind the hill in Stars and
-// Signal and the outer rings there, the far side of a sleeve and of the water. It swells and sinks with the notes and never
+// farthest soonest, so the eye has a calm place to rest: the last ridges in Hills, the back of the ground in Stars and
+// Signal and the outer rings there, the far side of a sleeve and of the water. Only what belongs to a picture moves in it. It swells and sinks with the notes and never
 // snaps to a beat (music-motion.mjs). Its waves stand all along it, each by chance (swells.mjs). No light comes and goes with the music; it shows only in shapes.
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
@@ -36,6 +36,7 @@ const ROWS = 46;
 const COLUMNS = 256;
 // The far ridges, from the slowest to the quickest (music-motion.mjs).
 const DEPTHS = [0, 1, 2];
+const FAR = DEPTHS.length + 1;
 // How far the land reaches either side of the middle, in the units its shape is made in.
 const REACH = 1.75;
 const ROW_MS = 3500;
@@ -74,7 +75,7 @@ float sunlit(vec2 v) {
 }
 // How high the music stands at x, from -1 to 1, in the distance: at a depth of 1 it answers soonest, at 0 slowly.
 float afar(float x, float depth) {
-  return texture(ridges, vec2(x * .5 + .5, (depth * 2. + .5) / 3.)).r;
+  return texture(ridges, vec2(x * .5 + .5, (depth * 2. + .5) / 4.)).r;
 }
 vec3 tint(float at) { return at < .5 ? mix(rings[0], rings[1], at * 2.) : mix(rings[1], rings[2], at * 2. - 1.); }
 `;
@@ -171,25 +172,10 @@ void main() {
 
 // The hill a sky is seen from, in lines that follow its back.
 const HILL = `
-// Behind it, two ranges in the distance that rise with the music, the farther one sooner.
-void range(vec2 p, float foot, inout vec3 colour, inout float a) {
-  float x = (p.x - size.x * .5) / size.x * 2.;
-  for (int each = 1; each >= 0; each--) {
-    float depth = float(each), gap = (3.2 + 1. * (1. - depth)) * unit;
-    float land = noise(vec2(x * 3.1 + depth * 9. + luck, 4.)) * .6 + noise(vec2(x * 8.3 + depth * 5. + luck, 8.)) * .4;
-    float crest = foot - size.y * ((.012 + .03 * land) * (.7 + .6 * depth) + .17 * afar(x * (.92 + .08 * depth), .4 + .6 * depth));
-    float down = p.y - crest;
-    if (down < -1.) continue;
-    // The lines follow the crest near it and lie flatter lower down.
-    float k = down / gap;
-    float ink_ = max(line(abs(fract(k + .5) - .5) * gap, gap * mix(.2, .07, smoothstep(0., 9., k))), line(abs(down), .5 * unit)) * mix(.75, .5, depth) * open;
-    float over = clamp(down + 1., 0., 1.);
-    colour = mix(colour, tint(mix(.62, .4, depth)), over);
-    a = mix(a, ink_, over);
-  }
-}
-void stand(vec2 p, float hill, inout vec3 colour, inout float a) {
-  float down = p.y - hill;
+// With the music the whole ground sways like slow water, its back the most and what is near you the least.
+void stand(vec2 p, float hill, float moves, inout vec3 colour, inout float a) {
+  float below = max(0., p.y - hill) / size.y;
+  float down = p.y - hill + size.y * moves * mix(1., .3, smoothstep(0., .15, below)) * texture(ridges, vec2(p.x / size.x + below * .5, .875)).r;
   if (down < -1.) return;
   float gap = 5.5 * unit, k = max(down, 0.) / gap;
   float grass = noise(vec2((p.x - size.x * .5) / size.y * 26., floor(k + .5) * 2.3));
@@ -232,8 +218,7 @@ void main() {
   a = max(a * .9, point);
 
   float x = p.x / size.y - size.x / size.y * .5;
-  range(p, size.y * .845, colour, a);
-  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), colour, a);
+  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), .1, colour, a);
   paint = vec4(colour * a, a);
 }`;
 
@@ -263,7 +248,7 @@ void main() {
   float r = length(v), pitch = 7.5 * unit;
   // Far out, the rings lean where the music's notes stand; round the mast they stay round.
   float lean = smoothstep(.18, .75, r / size.y);
-  r -= lean * size.y * .07 * afar(v.x / max(r, 1.) * .92, lean);
+  r -= lean * size.y * .05 * afar(v.x / max(r, 1.) * .92, lean);
 
   // Ring n left the tip when row n was new; it has gone a pitch for each row since.
   float at = place - r / pitch;
@@ -303,8 +288,8 @@ void main() {
   float lamp = covered(r, 2.8 * unit);
   colour = mix(colour, ink, lamp);
   a = max(a, lamp * open);
-  if (up > 1.02 || abs(v.x) > wide + 5. * unit) range(p, size.y * .84, colour, a);
-  stand(p, hill, colour, a);
+  // The ground keeps still under the mast.
+  stand(p, hill, .1 * smoothstep(.02, .3, abs(x)), colour, a);
   paint = vec4(colour * a, a);
 }`;
 
@@ -469,8 +454,8 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  // The last three rows are the far ridges', from the slowest to the quickest.
-  const heights = new Float32Array((ROWS + 3) * COLUMNS);
+  // The last rows are the far ridges', from the slowest to the quickest, and the ground's.
+  const heights = new Float32Array((ROWS + FAR) * COLUMNS);
   const raisedBy = new Float32Array(ROWS * COLUMNS);
   const across = Array.from({ length: COLUMNS }, (_, at) => (at / (COLUMNS - 1) * 2 - 1) * REACH);
   let programs = null;
@@ -488,7 +473,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   const [drifts, rolls, sends] = [wander(0.5, 1.5, 11), wander(0.6, 1.4, 13), wander(0.6, 1.4, 12)];
   let clock = Math.random() * 400;
   let place = 0;      // rows gone by
-  const swells = DEPTHS.map(() => createSwells()), land = createSwells({ count: 25, reach: REACH });
+  const swells = DEPTHS.map(() => createSwells()), land = createSwells({ count: 25, reach: REACH }), ground = createSwells({ count: 8, broad: 1.45 });
   let born = 0;       // the newest row's number
   let sentPlace = RINGS;
   let sentBorn = RINGS;
@@ -514,6 +499,13 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
       swells[depth].step(seconds, { loud: heard.loud[depth], notes: heard.depths[depth], sway: heard.sway });
       for (let at = 0; at < COLUMNS; at += 1) heights[slot + at] = Math.min(1.1, swells[depth].height(across[at] / REACH) * 0.95) * answer;
     });
+    // The ground only sways: what rises in one place sinks in another.
+    const slot = (ROWS + DEPTHS.length) * COLUMNS;
+    if (!heard) return void heights.fill(0, slot, slot + COLUMNS);
+    ground.step(seconds, { loud: heard.loud[1], notes: heard.depths[1], sway: heard.sway });
+    let sum = 0;
+    for (let at = 0; at < COLUMNS; at += 1) sum += heights[slot + at] = ground.height(across[at] / REACH) * answer;
+    for (let at = 0; at < COLUMNS; at += 1) heights[slot + at] -= sum / COLUMNS;
   }
   // The rows still near rise and fall with the music; the further back, the less they change.
   function raise(lapse) {
@@ -594,7 +586,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     };
     if (scene !== "hills") {
       gl.activeTexture(gl.TEXTURE1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, COLUMNS, 3, 0, gl.RED, gl.FLOAT, heights, ROWS * COLUMNS);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, COLUMNS, FAR, 0, gl.RED, gl.FLOAT, heights, ROWS * COLUMNS);
       gl.activeTexture(gl.TEXTURE0);
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -625,7 +617,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disableVertexAttribArray(0);
       const places = use(ready("land"));
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS + 3, 0, gl.RED, gl.FLOAT, heights);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS + FAR, 0, gl.RED, gl.FLOAT, heights);
       // From the back to the front, each line first clearing what it hides.
       for (let back = ROWS - 1; back >= 0; back -= 1) {
         const row = born - back;

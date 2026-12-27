@@ -11,13 +11,13 @@ const LOUD = 0.5;
 // Seconds a crest listens to one note, and in which it turns to the next.
 const LISTENS = [6, 16], TURNS = 1.2;
 
-/** `count` crests from -reach to reach. */
-export function createSwells({ count = 15, reach = 1, random = Math.random } = {}) {
+/** `count` crests from -reach to reach, `broad` times as wide as they need to be to tell them apart. */
+export function createSwells({ count = 15, reach = 1, broad = 1, random = Math.random } = {}) {
   const between = (low, high) => low + (high - low) * random();
   const apart = reach * 2 / (count - 1);
   const crests = Array.from({ length: count }, (_, at) => ({
     home: -reach + apart * at, strays: wander(-0.55, 0.55, 16, random), size: wander(0.45, 1.3, 7, random),
-    wide: apart * between(0.38, 0.6), breath: BREATHS[Math.floor(random() * BREATHS.length)], begins: random(),
+    wide: apart * broad * between(0.38, 0.6), breath: BREATHS[Math.floor(random() * BREATHS.length)], begins: random(),
     note: Math.floor(random() * 12), left: between(0, LISTENS[1]), hears: 0, x: 0, high: 0,
   }));
   const swells = {
