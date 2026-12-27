@@ -295,7 +295,10 @@ export function createNeteasePlayer({
 
   const near = () => last && Number.isFinite(last.duration) && last.duration > 0 && last.position >= last.duration - keepAliveMs / 1000 - 1.5;
   // The song that plays is ours, the listener did not pause it, and the player has let go of it just after its start.
-  const isLost = (now) => Boolean(active) && active === queue[index] && !starting && !paused && !titleOf(now) && !near() && Date.now() - startedAt < LOST_WITHIN_MS;
+  // For its last seconds the daemon can still name it, stopped at its start. A song at its end reads the same, after
+  // playing nearly all of its length. Asked again while it is still up, the daemon needs no second cold start.
+  const isLost = (now) => Boolean(active) && active === queue[index] && !starting && !paused && !near() && Date.now() - startedAt < LOST_WITHIN_MS &&
+    (!titleOf(now) || (last?.position > 0 && now.status === "stopped" && !(now.position > 0) && isSong(now, active.song)));
 
   // Plays a lost song once more, and when it is lost again goes on with the one after it. Anything the
   // listener does meanwhile takes over.
@@ -765,7 +768,7 @@ export function createNeteasePlayer({
       const now = await state();
       const title = titleOf(now);
       // Lost a moment ago and about to play again, the song is still the one that plays.
-      const again = title ? null : recovering ?? (isLost(now) ? active : null);
+      const again = now.status === "playing" ? null : recovering ?? (isLost(now) ? active : null);
       if (again && !paused) return { state: "playing", song: again.song, position_ms: 0, next: queue.slice(queue.indexOf(again) + 1).map(entry => entry.song) };
       if (!title) return { state: "stopped", song: null, position_ms: 0, next: [], ...(lost ? { lost: true } : {}) };
       const queued = queue[index]?.song;
