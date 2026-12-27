@@ -133,7 +133,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     const item = make("li", "proposal");
     item.dataset.ref = song.ref;
     item.tabIndex = -1;
-    item.append(thumb(song.image, true));
+    item.append(thumb(song.image, true, song.album));
     const words = make("div");
     words.append(make("strong", "", song.title), make("span", "", song.artists.join(", ")));
     item.append(words, icon("plus", "icon queue-action"));

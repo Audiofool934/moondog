@@ -99,7 +99,8 @@ export async function runEndpointCommand({
     if (answers.models === "") line(progressOutput, "Asking the endpoint for its models...");
     const saved = await settings.saveEndpoint(answers);
     line(output, `Saved ${saved.name} as ${saved.id}, with ${saved.models.length} model${saved.models.length === 1 ? "" : "s"}${saved.keySaved ? " and its key" : ""}.`);
-    line(output, `Next, pick one with /model ${saved.id}.`);
+    line(output, saved.defaultModel ? `Moondog now talks through ${saved.defaultModel}. Pick another with /model ${saved.id}.`
+      : `Next, pick one with /model ${saved.id}.`);
     return saved;
   } catch (error) {
     if (controller.signal.aborted) throw cancelled();

@@ -515,6 +515,46 @@ test("a model chosen in the menu is that conversation's alone, and a new convers
   }
 });
 
+test("the first model ever picked in the menu is the default too, and a later pick is not", async () => {
+  const first = application("A");
+  first.startNewSession = function (reason) { if (reason === "user_new") this.sessionId = "B"; };
+  let selection = null;
+  const writes = [];
+  const harness = await openRoom({ application: first, services: {
+    modelSettings: { async models() { return { models: [{ id: "opus" }, { id: "sonnet" }] }; }, current: async () => selection },
+    saveRuntimeSelection: async (chosen) => { selection = chosen; writes.push(chosen.model); },
+  } });
+  const status = () => harness.messages.findLast((message) => message.type === "status")?.model;
+  try {
+    await harness.post({ type: "model", provider: "p", model: "opus" });
+    assert.deepEqual(writes, ["opus"]);
+    assert.equal(status().own, false, "the conversation follows the default");
+    await harness.post({ type: "new" });
+    await harness.post({ type: "model", provider: "p", model: "sonnet" });
+    assert.deepEqual(writes, ["opus"], "a default that exists stays");
+    assert.equal(status().own, true);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("an endpoint that brings the first model gives it to the open conversation", async () => {
+  const harness = await openRoom({ services: { modelSettings: {
+    async models() { return { models: [{ id: "opus" }] }; },
+    saveEndpoint: async () => ({ id: "endpoint-first", models: ["house-model"], defaultModel: "house-model" }),
+  } } });
+  try {
+    await harness.post({ type: "endpoint-save", endpoint: { name: "First" } });
+    assert.deepEqual(harness.messages.findLast((message) => message.type === "endpoint"), { type: "endpoint", state: "saved", id: "endpoint-first" });
+    assert.deepEqual(harness.built, [null], "rebuilt from the saved default");
+    // The menu now offers it as the default, so choosing another is this conversation's alone.
+    await harness.post({ type: "model", provider: "p", model: "opus" });
+    assert.deepEqual(harness.saved, []);
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("a conversation keeps the model chosen for it across launches", async () => {
   const saved = new Map();
   const settings = {

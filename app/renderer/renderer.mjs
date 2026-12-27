@@ -19,7 +19,7 @@ import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { addedReceipt, addTargets, confirmPlaylistRefresh, coverUrl, drawCover, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { addedReceipt, addTargets, confirmPlaylistRefresh, coverUrl, drawCover, folderRead, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -535,6 +535,7 @@ function openSession(id) {
 
 // Notices are short and go away on their own.
 let noticeTimer = 0;
+let folderNotice = null;   // that a music folder is being read
 // lasts: until the next one, or until something takes it away.
 function notice(text, { lasts = false } = {}) {
   const node = $("notice");
@@ -2648,7 +2649,16 @@ function receive({ data }) {
   if (data.type === "music-folders") { state.musicScan = data.scanning ?? (data.waiting ? { read: 0, total: 0 } : null); face.scanned(); }
   // Until the core says how far it is, the folder just taken counts as being read.
   if (data.type === "music-folder-added") { state.musicScan ??= { read: 0, total: 0 }; face.scanned(); }
-  if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
+  if (data.type === "music-folder-added") {
+    folderNotice = { name: data.name, text: t("musicFolderAdded", { name: data.name }) };
+    notice(folderNotice.text);
+  }
+  // Read before the notice went, so it says what was found instead.
+  if (data.type === "music-folders" && folderNotice) {
+    const read = folderRead(data, folderNotice.name, t, state.locale);
+    if (read && !$("notice").hidden && $("notice").textContent === folderNotice.text) notice(read);
+    if (read) folderNotice = null;
+  }
   if (data.type === "library-made" && data.id) { openPlaylist(data.id); if (data.unnamed) shelf.nameNew(); }
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
   // starts checked; one a service or someone else made starts unchecked.

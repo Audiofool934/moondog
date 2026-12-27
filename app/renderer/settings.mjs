@@ -10,7 +10,7 @@ import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
 import { SCRATCH_MS, scratchMark } from "./mark.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
 import { motion } from "./music-motion.mjs";
-import { chooseMusicFolder } from "./library-parts.mjs";
+import { chooseMusicFolder, folderRead } from "./library-parts.mjs";
 
 const SECTIONS = ["general", "appearance", "model", "playback", "library", "memory", "about"];
 // The thinking levels offered for every model that thinks; the core gives each model the nearest it has.
@@ -159,7 +159,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   let content = null;
   let copiedTimer = 0;
   // What the core told this sheet; the sheet asks again each time a section opens.
-  const data = { providers: null, providersError: null, folderTaken: null, models: new Map(), modelsFailed: new Set(), expanded: undefined, signingOut: new Set(),
+  const data = { providers: null, providersError: null, folderTaken: null, folderName: null, models: new Map(), modelsFailed: new Set(), expanded: undefined, signingOut: new Set(),
     list: null, listError: false, toggles: new Map(), order: null, dragging: false, listPending: new Map(), endpoint: null, invite: { busy: false, error: null },
     roles: null, rolesError: false, rolePending: new Map(), expandedRole: null,
     devices: null, devicesError: false, devicesLoading: false, memories: null, auth: null, error: null, importing: null, version: null, appearance: null, copied: null, focus: null, phaseOffset: null,
@@ -1729,7 +1729,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   // Messages from the core that this sheet draws.
   function receive(message) {
     if (message.type === "music-folder-waiting") data.folderTaken = say(isMac ? "musicFolderAsking" : "musicFolderWaiting", { name: message.name });
-    if (message.type === "music-folder-added") data.folderTaken = say("musicFolderAdded", { name: message.name });
+    if (message.type === "music-folder-added") { data.folderTaken = say("musicFolderAdded", { name: message.name }); data.folderName = message.name; }
     if (message.type === "models") {
       data.providers = message.providers ?? [];
       data.providersError = message.error || null;
@@ -1784,7 +1784,11 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     if (message.type === "problem-report") data.report = message.text;
     if (message.type === "memories") data.memories = message.memories ?? [];
-    if (message.type === "music-folders") data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
+    if (message.type === "music-folders") {
+      data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
+      const read = data.folderTaken && folderRead(message, data.folderName, say, state.locale);
+      if (read) data.folderTaken = read;
+    }
     if (message.type === "netease-checked") data.neteaseCheck = "done";
     if (message.type === "apple-library") data.appleLibrary = message.stage === "done" ? { stage: "done", result: message.result } : { stage: "error" };
     if (message.type === "generation-checked") data.generationCheck = "done";

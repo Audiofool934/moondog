@@ -1719,7 +1719,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const model = String(data.model ?? "");
       if (!(await known(provider, model))) return send({ type: "notice", code: "model_unknown" });
       const effort = (picks.get(sessionOf(current)) ?? defaults)?.effort;
-      await pick({ provider, model, ...(effort ? { effort } : {}) });
+      const chosen = { provider, model, ...(effort ? { effort } : {}) };
+      // The first model ever picked is the default too, or every new conversation would ask again.
+      if (!defaults && (await modelSettings?.current?.().catch(() => undefined)) === null) {
+        await setDefault(chosen);
+        // This conversation may still hold a model picked for it alone.
+        if (!picks.has(sessionOf(current))) return;
+      }
+      await pick(chosen);
     },
     effort: async (data) => {
       const model = picks.get(sessionOf(current)) ?? defaults ?? current.runtime.publicStatus?.() ?? {};
@@ -1744,21 +1751,28 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     },
     "list-model": async (data) => {
       await modelSettings?.setListed?.(String(data.provider ?? ""), String(data.model ?? ""), data.listed === true);
+      const before = defaults;
       await sendList();
+      // The first model added became the default, so conversations without one get it.
+      if (!before && defaults) await rebuildAll();
     },
     "order-models": async (data) => {
       await modelSettings?.setOrder?.(Array.isArray(data.models) ? data.models.slice(0, 40) : []);
       await sendList();
     },
     "endpoint-save": async (data) => {
+      let endpoint;
       try {
-        const endpoint = await modelSettings?.saveEndpoint?.(data.endpoint ?? {});
+        endpoint = await modelSettings?.saveEndpoint?.(data.endpoint ?? {});
         send({ type: "endpoint", state: "saved", id: endpoint?.id ?? null });
       } catch (error) {
         return send({ type: "endpoint", state: "error", code: error?.code ?? null, message: errorText(error) });
       }
+      // With no default yet, the endpoint's first model became it.
+      if (endpoint?.defaultModel) defaults = { provider: endpoint.id, model: endpoint.defaultModel };
       // An edited endpoint may have a new address or key, so its conversations get new agents.
       await rebuildAll();
+      if (endpoint?.defaultModel) await refreshFirstRun();
       await sendModels();
       await sendList();
     },

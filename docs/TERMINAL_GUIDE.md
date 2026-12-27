@@ -1081,6 +1081,8 @@ Do not put credentials in this repository.
 ### Endpoints
 
 `/endpoint add` adds any service that speaks OpenAI's Chat Completions or Anthropic's Messages, by its address, an optional key and its model IDs.
+When no default model is saved yet, the first model ID you type becomes it, or the endpoint's only model when it lists just one.
+A default you already have is never replaced.
 `/endpoint remove <id>` removes it and its key.
 
 ### Auxiliary models and images

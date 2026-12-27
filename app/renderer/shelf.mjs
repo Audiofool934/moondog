@@ -300,7 +300,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     shuffle.disabled = songs < 2;
     name(play, t()("play"));
     name(shuffle, t()("shufflePlaylist"));
-    name(more, t()("playlistActions"));
+    // An album, an artist or the made songs are no playlist.
+    name(more, t()(current.collection ? "moreActions" : "playlistActions"));
     more.hidden = !actions.hasPlaylistMenu(current, { gathered: gathered() });
     // The sleeve is its own cover from where it was imported, or the first cover in it, as in the sidebar; a playlist
     // with none shows the blank record.
