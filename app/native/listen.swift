@@ -4,10 +4,11 @@
 //   {"id":6,"type":"listen","on":false}  stops
 //
 // While on, about thirty times a second:
-//   {"type":"sound","level":0.62,"pulse":0.8,"tempo":129.4,"chroma":[12 numbers]}
+//   {"type":"sound","level":0.62,"pulse":0.8,"tempo":129.4,"chroma":[12 numbers],"bands":[29 numbers]}
 // level is how loud, against the song's own recent loudest; pulse is the strength of an attack (a
 // drum, a strummed chord) since the last message, 0 for none; tempo is beats per minute, 0 until it
-// is clear; chroma is the energy of each pitch class from C to B, the loudest 1. Silence sends
+// is clear; chroma is the energy of each pitch class from C to B, the loudest 1; bands is how strong the
+// sound is from 50 Hz to 14 kHz, in equal steps of pitch, for the dog's meter. Silence sends
 // {"type":"sound","quiet":true} once, and nothing more until the music comes back.
 //
 // It listens through a Core Audio process tap (macOS 14.2 and later) to the processes music plays
@@ -189,9 +190,11 @@ final class Listener {
 final class Hearing {
   private let rate: Double
   private let send: (String) -> Void
-  private let hop = 512, short = 2048, long = 8192
+  private let hop = 512, short = 2048, medium = 4096, long = 8192
   private let stepsPerMessage: Int
-  private let shortFFT: FFT, longFFT: FFT
+  private let shortFFT: FFT, mediumFFT: FFT, longFFT: FFT
+  private let edges: [Double]
+  private var loudest: Float = -20
   private var samples: [Float] = []
   private var pending = 0, steps = 0
   private var previous: [Float]
@@ -210,7 +213,9 @@ final class Hearing {
     self.send = send
     stepsPerMessage = max(1, Int((rate / 512 / 30).rounded()))
     shortFFT = FFT(size: short)
+    mediumFFT = FFT(size: medium)
     longFFT = FFT(size: long)
+    edges = (0...BANDS).map { 50 * pow(14_000 / 50, Double($0) / Double(BANDS)) }
     previous = [Float](repeating: 0, count: short / 2)
   }
 
@@ -274,9 +279,31 @@ final class Hearing {
       let level = min(1, max(0, (decibels - (peak - 30)) / 30))
       // Written by hand, so each number keeps two places and the line stays short.
       let classes = chroma.map { String(format: "%.2f", $0) }.joined(separator: ",")
-      send(String(format: "{\"type\":\"sound\",\"level\":%.2f,\"pulse\":%.2f,\"tempo\":%.1f,\"chroma\":[%@]}", level, pulse, tempo, classes))
+      let bands = strengths().map { String(format: "%.2f", $0) }.joined(separator: ",")
+      send(String(format: "{\"type\":\"sound\",\"level\":%.2f,\"pulse\":%.2f,\"tempo\":%.1f,\"chroma\":[%@],\"bands\":[%@]}", level, pulse, tempo, classes, bands))
       pulse = 0
     }
+  }
+
+  // How strong each band is, over the 36 dB below the song's own recent loudest band. Music thins out toward the
+  // top, so each octave counts a little more than the one under it, and the high bands move as the low ones do.
+  private func strengths() -> [Float] {
+    guard samples.count >= medium else { return [Float](repeating: 0, count: BANDS) }
+    let magnitudes = mediumFFT.magnitudes(samples.suffix(medium))
+    let binHz = rate / Double(medium)
+    let decibels = (0..<BANDS).map { band -> Float in
+      let from = edges[band] / binHz, to = min(edges[band + 1] / binHz, Double(magnitudes.count - 1))
+      guard to > from else { return -120 }
+      var power: Float = 0
+      // A low band is narrower than a bin, so each bin counts by how much of it the band covers.
+      for bin in Int(from)...Int(to) {
+        let share = min(to, Double(bin + 1)) - max(from, Double(bin))
+        if share > 0 { power += Float(share) * magnitudes[bin] * magnitudes[bin] }
+      }
+      return 10 * log10(max(power, 1e-12)) + BAND_TILT * Float(log2(edges[band] / 1000))
+    }
+    loudest = max(decibels.max() ?? -120, loudest - Float(6.0 / 10 / 30))
+    return decibels.map { min(1, max(0, ($0 - (loudest - 36)) / 36)) }
   }
 
   private func pitchClasses(_ magnitudes: [Float]) -> [Float] {
@@ -313,6 +340,10 @@ final class Hearing {
     return stepRate * 60 / (Double(best) + max(-0.5, min(0.5, offset)))
   }
 }
+
+// The window's meter has as many columns (BANDS in renderer/music-motion.mjs).
+private let BANDS = 29
+private let BAND_TILT: Float = 3
 
 private let QUIET = #"{"type":"sound","quiet":true}"#
 

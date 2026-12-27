@@ -36,21 +36,26 @@
 .room:not(.empty) .record-frame:has(.record-button:not(.away)) { pointer-events: auto; }
 /* The square hover target keeps the corner reachable without putting the button on the disc. Two arrows
    say what it does, with no frame of their own; pointing at them darkens and opens them a little.
-   The mini player takes the other corner, a small window in a large one. */
-:is(.expand, .mini-player) { position: absolute; bottom: 0; z-index: 1; color: var(--mark); opacity: 0; pointer-events: none;
+   The mini player takes the other corner, a small window in a large one, and moving with the music the one above it. */
+:is(.expand, .mini-player, .motion-switch) { position: absolute; z-index: 1; color: var(--mark); opacity: 0; pointer-events: none;
   transition: opacity 240ms var(--soft), color var(--quick) var(--soft); }
-.expand { right: 0; }
-.mini-player { left: 0; }
-:is(.expand, .mini-player) .icon { transition: transform var(--quick) var(--soft); }
-:is(.expand, .mini-player):hover { background: none; color: var(--text); }
-:is(.expand, .mini-player):hover .icon { transform: scale(1.12); transition-timing-function: var(--out); }
-:is(.expand, .mini-player):active .icon { transform: scale(0.96); }
-.record-frame:hover .record-button:not(.away) ~ :is(.expand, .mini-player), :is(.expand, .mini-player):focus-visible { opacity: 1; pointer-events: auto; transition: none; }
-.record-button.away ~ :is(.expand, .mini-player) { display: none; }
+.expand { right: 0; bottom: 0; }
+.mini-player { left: 0; bottom: 0; }
+.motion-switch { left: 0; top: 0; }
+.motion-switch[aria-pressed="true"] { color: var(--text); }
+/* Until it has once been used, the switch stands in view while music plays. */
+.record-button:not(.away) ~ .motion-switch.invites { opacity: 1; pointer-events: auto; }
+:is(.expand, .mini-player, .motion-switch) .icon { transition: transform var(--quick) var(--soft); }
+:is(.expand, .mini-player, .motion-switch):hover { background: none; color: var(--text); }
+:is(.expand, .mini-player, .motion-switch):hover .icon { transform: scale(1.12); transition-timing-function: var(--out); }
+:is(.expand, .mini-player, .motion-switch):active .icon { transform: scale(0.96); }
+.record-frame:hover .record-button:not(.away) ~ :is(.expand, .mini-player, .motion-switch), :is(.expand, .mini-player, .motion-switch):focus-visible { opacity: 1; pointer-events: auto; transition: none; }
+.record-button.away ~ :is(.expand, .mini-player, .motion-switch) { display: none; }
 /* Shrunk above the history, the record keeps its corner buttons at full size. */
-:is(.expand, .mini-player) { scale: calc(1 / var(--shown, 1)); }
+:is(.expand, .mini-player, .motion-switch) { scale: calc(1 / var(--shown, 1)); }
 .expand { transform-origin: 100% 100%; }
 .mini-player { transform-origin: 0 100%; }
+.motion-switch { transform-origin: 0 0; }
 /* While the record is scratched, its place in the song shows just above it, and fades once the music goes there. */
 .scratch { position: fixed; left: 0; top: 0; z-index: 31; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
   font-size: var(--t-small); font-variant-numeric: tabular-nums; color: var(--text-2); opacity: 0; transition: opacity 600ms var(--soft); }

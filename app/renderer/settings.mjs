@@ -108,7 +108,7 @@ function link(text, href) {
   return node;
 }
 
-export function createSettings({ state, send, t, appleMusic = null, onHide = null }) {
+export function createSettings({ state, send, t, appleMusic = null, onHide = null, onMotion = null }) {
   const say = (key, params) => t()(key, params);
   const sheet = make("div", "sheet");
   sheet.hidden = true;
@@ -472,7 +472,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       data.appearance = { ...data.appearance, ...next };
       render();
       wearTheme(data.appearance);
-      window.moondogApp.setAppearance(next).then((saved) => { data.appearance = saved; wearTheme(saved); render(); },
+      window.moondogApp.setAppearance(next).then((saved) => { data.appearance = saved; wearTheme(saved); if (next.motion !== undefined) onMotion?.(saved.motion); render(); },
         () => { data.error = { section: "appearance", key: "noticeFailed" }; render(); });
     };
     // A theme shows itself: its ground with two lines of its ink. System is half day and half night, and the

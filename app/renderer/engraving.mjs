@@ -5,17 +5,21 @@
 //   The moon   One groove, spiralling in from the rim, swelling and thinning with the moon's surface under it, as an
 //              engraver's line does. It bends round the craters, which ride the record as it turns, while
 //              the light on the vinyl stays where the lamp is.
-//   The dog    The key visual's mosaic of bars. Sound enters at the earcup: with Move with the music on, the bars
-//              thicken with the loudness and each attack sends a ring out from the ear. Without it a slow swell,
-//              tied to the record's turn, passes through them while music plays. The grooves answer too: they swell
-//              where the music's notes lie round the circle of fifths, and an attack runs out through them.
+//   The dog    The key visual's mosaic of bars, and with Move with the music on, a level meter: each column is a band
+//              of the sound, the lowest at the back of the neck and the highest at the nose. Its bars fill from the
+//              foot up to the level, the highest of the last moment stays lit, and the rest thin to hairs, so the dog
+//              keeps its shape. Without it a slow swell, tied to the record's turn, passes through the bars while music
+//              plays. The grooves answer too: they swell where the music's notes lie round the circle of fifths, and
+//              an attack runs out through them.
+//   The arm    Set in the same bars, lines and rings (tonearm.mjs).
 //   The song   Where the needle is: one turn of the groove in ink, its head running round from the needle and in from
 //              the rim as the song goes, its tail fading where the needle has been.
 //
-// Colour is the cover's, in the grooves alone; the dog and the arm stay in ink.
+// Colour is a trace of the cover's, in the grooves alone; the dog and the arm stay in ink.
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { look, onLook } from "./halftone.mjs";
-import { motion } from "./music-motion.mjs";
+import { BANDS, motion } from "./music-motion.mjs";
+import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
 
 const TAU = Math.PI * 2;
 // The disc's place in the canvas's square, as shares of its side: the same as the dotted record's, so the
@@ -24,8 +28,8 @@ const PLACE = { x: 0.4627, y: 0.5187, radius: 0.4149 };
 const PLATE = logoPlate();
 const { record: RECORD } = PLATE;
 const unit = ([x, y]) => [(x - RECORD.cx) / RECORD.rim, (y - RECORD.cy) / RECORD.rim];
-const PIVOT = unit(PLATE.arm.pivot);
-const STYLUS = unit(PLATE.arm.stylus);
+const PIVOT = unit(ARM_PIVOT);
+const STYLUS = unit(ARM_STYLUS);
 const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
 // The arm is drawn once, in this box of the record's unit coordinates, and turned about its pivot.
 const ARM_BOX = { x: 0.62, y: -1.2, side: 0.84 };
@@ -46,7 +50,7 @@ const LATE = 24;
 // The pitch classes in fifths from C.
 const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
 // The arm's swing off the record, about its pivot.
-const LIFTED = -28 / 180 * Math.PI;
+const LIFTED = -36 / 180 * Math.PI;
 // As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond. The arm's own ends are never out of reach, however small the record.
 const REACH = 0.46;
 const HALF = Math.hypot(PIVOT[0] - STYLUS[0], PIVOT[1] - STYLUS[1]) / 2;
@@ -56,11 +60,41 @@ const NEAR_MS = 90;
 const VERTEX = `#version 300 es
 in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
 
+// The dog as a meter: its bars stand in columns, one to a band of the sound, from the lowest at the back of the neck to
+// the highest at the nose. A column lights from its own foot in the dog to its own top.
+const BAR = 18.2;
+const FIRST = 12;
+// The record is a print in one ink: the cover leaves a trace of its colours in the grooves, and the lamp a trace of light.
+const TRACE = 0.18;
+const SHEEN = 0.1;
+
+let feet = null;
+// Where the dog's foot and top are in each column.
+function columnSpans() {
+  if (feet) return feet;
+  const context = new OffscreenCanvas(1, 1).getContext("2d");
+  const { cup } = PLATE;
+  const whole = new Path2D(`${PLATE.head}${PLATE.band}M${cup.cx + cup.r} ${cup.cy}A${cup.r} ${cup.r} 0 1 1 ${cup.cx - cup.r} ${cup.cy}A${cup.r} ${cup.r} 0 1 1 ${cup.cx + cup.r} ${cup.cy}Z`);
+  feet = Array.from({ length: BANDS }, (_, column) => {
+    let foot = 0, top = 1024;
+    for (let y = 240; y < 860; y += 4) {
+      if (![0.2, 0.5, 0.8].some((across) => context.isPointInPath(whole, (FIRST + column + across) * BAR, y))) continue;
+      foot = Math.max(foot, y);
+      top = Math.min(top, y);
+    }
+    return [foot, Math.min(foot, top)];
+  });
+  return feet;
+}
+
 const FRAGMENT = `#version 300 es
 precision highp float;
+#define COLUMNS ${BANDS}
 uniform float side, turn, pitch, dark, depth, open, idle, hears, song;
 uniform vec3 ink, rings[3];
-uniform vec3 sound;   // level, pulse, a clock in seconds
+uniform vec2 sound;   // level, pulse
+uniform vec2 bands[COLUMNS]; // each column of the mosaic: how high it stands, and its peak
+uniform vec2 spans[COLUMNS]; // and where the dog's foot and top are in it
 uniform float notes[12]; // the twelve pitch classes in fifths, from C at the top
 uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
@@ -143,7 +177,7 @@ void main() {
     float sea = noise(m * 2.6 + 7.) * .62 + noise(m * 6.1 + 3.) * .38;
     float grain = noise(vec2(along, 4.5));
     float fan = pow(abs(cos(atan(p.y, p.x) + .86 + (grain - .5) * .16)), 14.);
-    float light = clamp(.5 + (sea - .5) * 1.5 + relief * .42 + fan * .5, 0., 1.);
+    float light = clamp(.5 + (sea - .5) * 1.5 + relief * .42 + fan * ${SHEEN}, 0., 1.);
     float tone = mix(1. - light, light, dark);
     float half_ = pitch * mix(.055, .34, tone * tone * .55 + tone * .45);
     // The harmony: each pitch class has its place round the record, a fifth from the next, and the grooves swell where
@@ -154,7 +188,7 @@ void main() {
       int note = int(hour) % 12;
       float petal = mix(notes[note], notes[(note + 1) % 12], smoothstep(0., 1., fract(hour)));
       float front = (r - mix(1.04, INNER, sound.y)) / .07;
-      half_ = mix(half_, half_ * .5 + pitch * (.27 * petal * (.4 + .6 * sound.x) + .16 * sound.y * exp(-front * front)), hears);
+      half_ = mix(half_, half_ * .5 + pitch * (.15 * petal * (.4 + .6 * sound.x) + .1 * sound.y * exp(-front * front)), hears);
     }
     // It starts from nothing under the rim, and its last turns thin out before the label.
     half_ *= smoothstep(.7, 1.15, along) * smoothstep(INNER, INNER + .11, r);
@@ -180,9 +214,14 @@ void main() {
     vec2 bar = (floor(plot / tile) + .5) * tile;
     float from = distance(bar, CUP);
     float swell = idle * .5 * (.5 + .5 * sin(from / 46. - turn * 9.));
-    float level = sound.x * (.5 + .5 * sin(from / 44. - sound.z * 7.));
-    float ring = sound.y * exp(-pow((from - (1. - sound.y) * 420.) / 46., 2.));
-    float full = clamp(mix(.52 + .2 * swell, .2 + .74 * level + .6 * ring, hears), .12, .92);
+    // Below its column's level a bar is full, above it a hair, and the peak stays lit a moment longer.
+    int column = clamp(int(floor(bar.x / ${BAR} - .25)) - ${FIRST}, 0, COLUMNS - 1);
+    vec2 span = spans[column], band = bands[column];
+    float tall = max(1., (span.x - span.y) / tile.y);
+    float up = (span.x - bar.y) / tile.y;
+    float lit_ = clamp(band.x * tall - up + .5, 0., 1.);
+    float peak = step(.02, band.y) * step(abs(band.y * tall - up), .5);
+    float full = clamp(mix(.52 + .2 * swell, .24 + .58 * max(lit_, peak), hears), .12, .92);
     full *= smoothstep(0., .35, open * 1.5 - from / 620.);
     float scale = RIM * pixel;
     vec2 off = abs(plot - bar);
@@ -191,11 +230,11 @@ void main() {
   }
 
   float lit = near.z * (.55 + .45 * exp(-dot(p - near.xy, p - near.xy) / .012));
-  float held = needle.x * mix(.84, 1., lit);
+  float held = needle.r * mix(.84, 1., lit);
 
   vec3 tint = r > .78 ? mix(rings[1], rings[0], smoothstep(.78, .98, r)) : mix(rings[2], rings[1], smoothstep(.52, .78, r));
   float a = grooves * depth;
-  vec3 colour = mix(tint, ink, played * .9) * a;
+  vec3 colour = mix(mix(ink, tint, ${TRACE}), ink, played * .9) * a;
   float over = max(dog * .93, held);
   colour = colour * (1. - over) + ink * over;
   paint = vec4(colour, a * (1. - over) + over);
@@ -253,20 +292,9 @@ function dogMask(side) {
 }
 function armMask(side) {
   const scale = side / (ARM_BOX.side * RECORD.rim);
-  const { parts, liftEnd, screw, holes } = PLATE.arm;
   return mask(side, scale, -(RECORD.cx + ARM_BOX.x * RECORD.rim) * scale, -(RECORD.cy + ARM_BOX.y * RECORD.rim) * scale, (context, pass) => {
-    const whole = new Path2D(parts.join(""));
-    const circle = ([x, y], r) => { context.beginPath(); context.arc(x, y, r, 0, TAU); };
-    pass("#f00");
-    context.fill(whole);
-    circle(liftEnd, 4.25); context.fill();
-    pass("#0ff", "multiply");
-    context.lineWidth = 1.8;
-    circle(screw, 7.5); context.stroke();
-    for (const hole of holes) { circle(hole, 5.5); context.fill(); }
-    pass("#0f0");
-    context.lineWidth = PLATE.halo * 2;
-    context.fill(whole); context.stroke(whole);
+    // As wide as the dog's bars: the mask holds twice the pixels the arm is shown at.
+    drawTonearm(context, (part) => (part === "clear" ? pass("#0f0") : part === "ink" ? pass("#f00") : pass("#0ff", "multiply")), { coarse: scale / 2 * 8.3 < 4.6, halo: PLATE.halo });
   });
 }
 
@@ -287,7 +315,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
   let pixels = 0;
   let scale = 1;
   // The mosaic's bars and the grooves' pitch, chosen for the laid-out size and kept while the record shrinks.
-  let tile = [18.2, 8.3];
+  let tile = [BAR, 8.3];
+  let spans = [];
+  let columns = [];
   let pitch = RECORD.pitch / RECORD.rim;
   const frameMs = 1000 / fps - 3;
   let colour = { ink: [0, 0, 0], dark: false, coverLight: 1 };
@@ -348,7 +378,10 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
     // Whole rows of pixels, so every bar is as sharp as the next; too fine for the screen, the bars are twice the size.
     const plate = radius / RECORD.rim;
     const coarse = plate * 8.3 < 4.6 ? 2 : 1;
-    tile = [18.2 * coarse, Math.max(3, Math.round(8.3 * coarse * plate)) / plate];
+    tile = [BAR * coarse, Math.max(3, Math.round(8.3 * coarse * plate)) / plate];
+    // Bars twice as wide each stand for two bands.
+    columns = columnSpans().map((_, at) => (coarse === 1 ? [at] : [at - (FIRST + at) % 2, at + 1 - (FIRST + at) % 2].filter((each) => each >= 0 && each < BANDS)));
+    spans = columns.flatMap((of) => [Math.max(...of.map((at) => columnSpans()[at][0])), Math.min(...of.map((at) => columnSpans()[at][1]))]);
   }
   function fit() {
     pixels = Math.max(1, Math.round(full * scale));
@@ -436,7 +469,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
     gl.uniform1f(places.hears, hears);
     gl.uniform3fv(places.ink, share(colour.ink));
     gl.uniform3fv(places.rings, colours.flatMap(share));
-    gl.uniform3f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0, now / 1000 % 1000);
+    gl.uniform2f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0);
+    gl.uniform2fv(places.bands, columns.flatMap((of) => (heard ? [heard.bands, heard.peaks].map((each) => Math.max(...of.map((at) => each[at]))) : [0, 0])));
+    gl.uniform2fv(places.spans, spans);
     gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
     gl.uniform2f(places.tile, tile[0], tile[1]);
     gl.uniform3f(places.near, near.x, near.y, near.p);
@@ -464,7 +499,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
   const unlook = onLook(() => { if (!size) return; resize(); });
   const unhear = sound.draw((values) => {
     const on = !values.quiet || values.level > 0 || values.pulse > 0;
-    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
+    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma, bands: values.bands, peaks: values.peaks } : null;
     if (size && canvas.clientWidth) paint();
   });
   const wake = () => { if (!document.hidden && size) paint(); };

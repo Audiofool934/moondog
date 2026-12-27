@@ -48,7 +48,7 @@ const CRATERS = [
 ];
 
 // The tonearm in its own coordinates: t runs down the arm from the headshell's middle, s across it.
-const ARM = Object.freeze({ origin: [900.3, 201.2], down: [-0.61433, 0.78905] });
+export const ARM = Object.freeze({ origin: [900.3, 201.2], down: [-0.61433, 0.78905] });
 
 // A centripetal Catmull-Rom curve through the nodes, as cubic Béziers: it passes through every node
 // and never loops at a sharp turn. A node in `corners` keeps its point; the curve meets it straight.
@@ -241,13 +241,11 @@ export function logoFigure({ reach = 190 } = {}) {
  * record: paths and numbers in the logo's own 1024 px square, with the record's place and its grooves' pitch.
  * `gap` parts the head, the band and the earcup, and `halo` is the margin the grooves keep from them.
  */
-export function logoPlate({ reach = 200 } = {}) {
+export function logoPlate() {
   const gap = 11;
   const { head, band, bandGap } = figure(gap);
-  const arm = tonearm(reach);
   return {
     record: RECORD, cup: CUP, craters: CRATERS, gap, halo: 6,
     head: toPath(head), band: toPath(band), bandGap: toPath(bandGap),
-    arm: { ...arm, pivot: toArm(-reach, 0), stylus: toArm(104, -2.5) },
   };
 }

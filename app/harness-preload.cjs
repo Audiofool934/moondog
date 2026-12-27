@@ -70,7 +70,9 @@ window.moondogApp.appleMusic = async (command) => {
 };
 window.moondogApp.onAppleMusic = (listener) => music.listeners.push(listener);
 // The music as the helper hears it, for the drawings that move with it.
+// With MOONDOG_HARNESS_HEARS=1 the Mac can hear it, and the record's switch for it is there.
 const soundListeners = [];
+window.moondogApp.hearsMusic = async () => process.env.MOONDOG_HARNESS_HEARS === "1";
 window.moondogApp.onSound = (listener) => soundListeners.push(listener);
 const hear = (sound) => soundListeners.forEach((listener) => listener({ type: "sound", ...sound }));
 
