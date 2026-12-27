@@ -354,17 +354,37 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 .corner { position: absolute; right: 12px; color: var(--text-2); opacity: 0; -webkit-app-region: no-drag;
   transition: opacity 420ms var(--soft), background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .corner[data-pin] { top: 10px; }
-/* Beside the scenes' six buttons, which begin 48px from the edge. */
-.corner[data-song-poster] { top: 10px; right: calc(48px + 6 * 28px + 5 * 2px + 8px); }
+/* Beside the scenes' buttons, which begin 48px from the edge; full-window.mjs says how many there are. */
+.corner[data-song-poster] { top: 10px; right: calc(48px + var(--corner, 6) * 30px + 6px); }
 .corner[hidden] { display: none; }
 .corner.scenes { top: 10px; right: 48px; display: flex; gap: 2px; }
 .scenes .tool { color: var(--text-3); }
 .scenes .tool:hover { color: var(--text-2); }
-.scenes .tool[aria-pressed="true"] { color: var(--text); }
+.scenes .tool:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--text); }
+.scenes [data-adjust] { margin-inline-start: 6px; }
+/* One of the listener's own has its scene's glyph and a dot. */
+.scenes .mine { position: relative; }
+.scenes .mine::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+/* Adjusting what the window shows, on a sheet at its side, so the picture stays in view. */
+.visual-panel { position: absolute; top: 48px; right: 12px; width: 268px; max-height: calc(100% - 60px); overflow-y: auto; scrollbar-width: none; padding: 12px 16px 16px;
+  border-radius: var(--r-3); background: var(--raised); box-shadow: var(--edge); -webkit-app-region: no-drag; }
+.visual-panel:focus-visible { outline: none; }
+.panel-head { display: flex; align-items: center; gap: 8px; height: 28px; margin-inline-end: -6px; }
+.panel-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--t-ui); font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.panel-name { flex: 1; min-width: 0; height: 28px; margin-inline-start: -8px; padding: 0 8px; border: 0; border-radius: var(--r-2); outline: 0; background: var(--canvas); box-shadow: var(--edge); font-weight: 600; }
+.panel-name:focus { box-shadow: var(--edge-strong); }
+.visual-panel p { margin: 0; font-size: var(--t-small); line-height: 1.5; color: var(--text-3); }
+.visual-panel .field-row { margin-top: 10px; }
+.visual-panel .segments { display: flex; margin-top: 4px; }
+.visual-panel .segment { flex: 1 1 auto; padding: 0 6px; }
+.visual-panel .segment:disabled { opacity: 0.5; }
+.visual-panel .note { margin-top: 6px; }
+.visual-panel .theme-well { margin-top: 10px; }
+.visual-panel .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .corner[data-pin] .icon { transform: rotate(-35deg); transition: transform var(--quick) var(--out); }
 .corner[data-pin][aria-pressed="true"] .icon { transform: none; transition: none; }
 .corner[aria-pressed="true"] { color: var(--text); }
-.immersive.hovered .corner, .corner:focus-visible, .scenes:focus-within { opacity: 1; transition-duration: 160ms; }
+.immersive:is(.hovered, .adjusting) .corner, .corner:focus-visible, .scenes:focus-within { opacity: 1; transition-duration: 160ms; }
 /* A file over the window veils all of it in the ground's own colour, with no frame to meet the window's edge: a drop anywhere
    works, an image going with the next message and anything else to import. */
 .drop { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; align-content: center; gap: 16px;

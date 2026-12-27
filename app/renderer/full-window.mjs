@@ -8,26 +8,28 @@
 // of sight, so neither view is seen squeezed.
 import { mountEngraving } from "./engraving.mjs";
 import { mountRecord } from "./record.mjs";
-import { mountScenes, SCENES } from "./scenes.mjs";
+import { mountScenes } from "./scenes.mjs";
 import { PICTURES, sleeveShape } from "./sleeves.mjs";
-import { name, setIcon, travel } from "./ui.mjs";
+import { icon, make, name, setIcon, travel } from "./ui.mjs";
+import { createVisualPanel } from "./visual-panel.mjs";
+import { ownColours } from "./visuals.mjs";
 
 const MINI_FADE = 120;
-const VIEWS = ["record", ...SCENES];
 const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve", water: "sceneWater" };
 
 /**
- * `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
+ * `visuals` is what there is to show, how each is adjusted and which stand in the corner (visuals.mjs). `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
  * it is folded; `album()`, the title of the album playing, or of the song when it names none; `playing()`, `armDown()` and `colours()` now; `renderProgress()`, which places the song; `arm`, how a
  * record answers the pointer; `land()`, the land the song has made so far, if enough of it was heard, and `onPoster()`,
- * which prints it; and `onLeave()`, which lays the conversation out again.
+ * which prints it; `dark()`, whether the window is; `motion()`, whether it moves with the music (visual-panel.mjs);
+ * `onVisuals()`, which opens Settings on them; and `onLeave()`, which lays the conversation out again.
  */
-export function createFullWindow({ $, t, store, room, native = globalThis.window?.moondogApp }) {
+export function createFullWindow({ $, t, store, visuals, room, native = globalThis.window?.moondogApp }) {
   const root = $("immersive"), canvas = $("immersive-record"), land = $("scene"), pin = $("pin"), poster = $("song-poster");
-  const buttons = [...root.querySelectorAll("[data-scene-button]")];
+  const corner = $("scenes"), sheet = $("visual-panel");
   let deep = null;
   let scenes = null;
-  let view = VIEWS.includes(store.get("moondog.room.scene")) ? store.get("moondog.room.scene") : "record";
+  let view = visuals.has(store.get("moondog.room.scene")) ? store.get("moondog.room.scene") : "record";
   let pinned = false;
   let pinChange = 0;
   let mini = false;
@@ -35,6 +37,52 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   const on = () => !root.hidden;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
+  const shown = () => visuals.get(view);
+  const title = (visual) => visual.name ?? t()(LABELS[visual.kind]);
+  const coloursOf = (visual, album = room.colours()) => (visual.colour === "own" ? ownColours(visual.own, room.dark()) : visual.colour === "ink" ? null : album);
+  const tintScene = (instant, album) => scenes?.tint(coloursOf(shown(), album), instant, { whole: shown().colour === "own" });
+  const panel = createVisualPanel({ node: sheet, t, visuals, room: { view: () => view, choose, title, motion: room.motion, onClose: () => adjusting(false) } });
+  function adjusting(open) {
+    if (open === !sheet.hidden) return;
+    const held = sheet.contains(document.activeElement);
+    sheet.hidden = !open;
+    root.classList.toggle("adjusting", open);
+    panel.render();
+    renderCorner();
+    if (open) sheet.focus({ preventScroll: true });
+    else if (held) (corner.querySelector("[data-adjust]") ?? root).focus({ preventScroll: true });
+  }
+  // The corner's buttons: what is ticked for it, then the two that adjust and that show them all.
+  let laid = "";
+  function renderCorner() {
+    const all = visuals.corner(view);
+    const now = JSON.stringify([all.map(({ id, kind, name }) => [id, kind, name]), view, !sheet.hidden, t()("scenes")]);
+    if (laid === now) return;
+    laid = now;
+    const held = corner.contains(document.activeElement) ? [...corner.children].indexOf(document.activeElement) : -1;
+    const tool = (glyph, words, onClick) => {
+      const button = make("button", "tool");
+      button.type = "button";
+      button.append(icon(glyph));
+      name(button, words);
+      button.addEventListener("click", onClick);
+      return button;
+    };
+    const adjust = tool("adjust", t()("visualAdjust"), () => adjusting(sheet.hidden));
+    adjust.dataset.adjust = "";
+    adjust.setAttribute("aria-expanded", String(!sheet.hidden));
+    const more = tool("grid", t()("visualsAll"), () => { adjusting(false); room.onVisuals(); });
+    more.dataset.allVisuals = "";
+    corner.replaceChildren(...all.map((visual) => {
+      const button = tool(visual.kind, title(visual), () => choose(visual.id));
+      button.dataset.sceneButton = visual.id;
+      button.classList.toggle("mine", visual.mine);
+      button.setAttribute("aria-pressed", String(visual.id === view));
+      return button;
+    }), adjust, more);
+    root.style.setProperty("--corner", String(corner.children.length));
+    if (held >= 0) corner.children[Math.min(held, corner.children.length - 1)].focus({ preventScroll: true });
+  }
   function renderPin() {
     pin.setAttribute("aria-pressed", String(pinned));
     setIcon(pin, pinned ? "pin-filled" : "pin");
@@ -54,6 +102,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     const same = (resized || view === "record") && !room.recordAway();
     const from = same && !resized ? (next ? $("record") : canvas).getBoundingClientRect() : null;
     root.hidden = !next;
+    if (!next || mini) adjusting(false);
     root.querySelector(".leaving")?.remove();
     $("window").classList.toggle("immersed", next);
     pinChange += 1;
@@ -62,7 +111,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     if (next) {
       record?.turn(false);
       if (!deep) {
-        deep = mountEngraving(canvas, { across: 160 }) ?? mountRecord(canvas, { across: 160 });
+        deep = mountEngraving(canvas, { across: 160, wear: visuals.get("record").wear }) ?? mountRecord(canvas, { across: 160 });
         room.renderProgress();
         deep.needle(room.armDown(), true);
       }
@@ -101,6 +150,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     leaving.setAttribute("aria-hidden", "true");
     leaving.width = from.width;
     leaving.height = from.height;
+    leaving.style.imageRendering = from.style.imageRendering;
     const box = from.getBoundingClientRect();
     Object.assign(leaving.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
     art.printOn(leaving.getContext("2d"));
@@ -109,7 +159,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   }
   let worn = "";
   function wearSleeve() {
-    if (!scenes || view !== "sleeve") return;
+    if (!scenes || shown().kind !== "sleeve") return;
     const album = room.album();
     if (worn !== album && !land.hidden && worn) dissolve();
     worn = album;
@@ -119,12 +169,15 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
 
   // The choice between the record and the scenes is kept; the mini player is always the record.
   function choose(next) {
-    if (next === view || mini) return;
+    if (next === view || mini || !visuals.has(next)) return;
     dissolve();
     worn = "";
     view = next;
     store.set("moondog.room.scene", next);
+    // Chosen in Settings with the window closed: it is drawn when the window opens.
+    if (!on()) { renderCorner(); return; }
     renderView();
+    panel.render();
     turn();
     if (view === "record") deep?.open?.();
   }
@@ -136,7 +189,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   function renderView() {
     if (!mini && view !== "record" && !scenes) {
       land.hidden = false;
-      scenes = mountScenes(land, { scene: view, onGone: sceneGone });
+      scenes = mountScenes(land, { scene: shown().kind, onGone: sceneGone });
       if (scenes) room.renderProgress();
     }
     // Without WebGL, or while it is lost, there is only the record. The listener's choice is kept for next time.
@@ -144,16 +197,25 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     const scene = !mini && view !== "record";
     land.hidden = !scene;
     canvas.hidden = scene;
-    $("scenes").hidden = mini;
-    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.sceneButton === view));
+    corner.hidden = mini;
+    renderCorner();
     if (!scene) return;
-    scenes.tint(room.colours(), true);
+    tintScene(true);
+    scenes.cut(shown());
     wearSleeve();
-    scenes.show(view);
+    scenes.show(shown().kind);
     scenes.open();
   }
 
-  for (const button of buttons) button.addEventListener("click", () => choose(button.dataset.sceneButton));
+  // An adjustment shows at once, in the picture that is there. One of the listener's own that is gone gives way to its scene.
+  visuals.onChange(() => {
+    if (!visuals.has(view)) choose("record");
+    if (deep && "wear" in deep) deep.wear = visuals.get("record").wear;
+    renderCorner();
+    if (!on() || view === "record" || !scenes) return;
+    tintScene(true);
+    scenes.cut(shown());
+  });
   poster.addEventListener("click", () => room.onPoster());
   $("expand").addEventListener("click", () => show(true));
   $("mini-player").addEventListener("click", () => show(true, { small: true }));
@@ -161,8 +223,10 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   // A press on the arm stays with the arm, which plays and pauses here as it does above the words,
   // and the wheel anywhere scratches the record.
   root.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.target.closest("button") || room.arm.under(deep, event)) return;
+    if (event.button !== 0 || event.target.closest("button, .visual-panel") || room.arm.under(deep, event)) return;
     try { root.setPointerCapture(event.pointerId); } catch { /* A synthetic press has no pointer to capture. */ }
+    // With the panel open, a click beside it puts only the panel away.
+    const adjusted = !sheet.hidden;
     const started = native?.dragWindow?.("start");
     const over = new AbortController();
     // A press the system takes away lets go of the window too, and is no click.
@@ -170,12 +234,14 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
       over.abort();
       await started;
       const moved = (await native?.dragWindow?.("end")) ?? 0;
-      if (end === "pointerup" && moved < 4 && !pinned) show(false);
+      if (end !== "pointerup" || moved >= 4) return;
+      if (adjusted) adjusting(false);
+      else if (!pinned) show(false);
     }, { signal: over.signal });
   });
   root.addEventListener("click", (event) => { if (event.detail && room.arm.under(deep, event)) room.arm.set(); });
   root.addEventListener("pointermove", (event) => room.arm.near(deep, event));
-  root.addEventListener("wheel", (event) => room.arm.scratch(deep, event), { passive: false });
+  root.addEventListener("wheel", (event) => { if (!event.target.closest(".visual-panel")) room.arm.scratch(deep, event); }, { passive: false });
   pin.addEventListener("click", async () => {
     const asked = ++pinChange;
     const before = pinned;
@@ -194,22 +260,35 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   return {
     get on() { return on(); },
     leave() { show(false); },
+    get view() { return view; },
+    title,
+    coloursOf,
+    choose,
+    /** Opens the window on one of them, with its panel. */
+    adjust(id) { show(true); choose(id); adjusting(true); },
+    /** Whether it moves with the music has changed. */
+    moved() { panel.render(); },
     /** Esc leaves, unless the pin holds; the left and right arrows go through the record and the scenes. */
     key(event) {
+      if (event.key === "Escape" && !sheet.hidden) { adjusting(false); return; }
       if (event.key === "Escape" && !pinned) show(false);
       const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-      if (by && !event.metaKey && !event.ctrlKey && !event.altKey) choose(VIEWS[(VIEWS.indexOf(view) + by + VIEWS.length) % VIEWS.length]);
+      if (by && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const ring = visuals.corner(view).map(({ id }) => id);
+        choose(ring[(ring.indexOf(view) + by + ring.length) % ring.length]);
+      }
     },
     turn,
     needle(down, pressed) { deep?.needle(down, false, pressed); },
     rest() { deep?.near(null); },
     along(place) { deep?.along?.(place); scenes?.along(place); },
-    tint(colours, instant) { deep?.tint(colours, instant); scenes?.tint(colours, instant); },
+    tint(colours, instant) { deep?.tint(colours, instant); tintScene(instant, colours); },
     language() {
       root.setAttribute("aria-label", t()("restore"));
-      for (const [node, key] of [[$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [pin, "keepOnTop"], [$("scenes"), "scenes"]]) node.setAttribute("aria-label", t()(key));
+      for (const [node, key] of [[$("expand"), "immerse"], [$("mini-player"), "miniPlayer"], [pin, "keepOnTop"], [corner, "scenes"]]) node.setAttribute("aria-label", t()(key));
       name(poster, t()("makePoster"));
-      for (const button of buttons) name(button, t()(LABELS[button.dataset.sceneButton]));
+      renderCorner();
+      panel.render();
     },
   };
 }

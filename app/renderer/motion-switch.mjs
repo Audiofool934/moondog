@@ -41,6 +41,8 @@ export function createMotionSwitch({ button, t, store, playing, notice, music = 
   });
   return {
     render,
+    /** "on", "off", or "none" where the music can't be heard. */
+    get state() { return button.hidden ? "none" : on ? "on" : "off"; },
     /** The choice as Settings made it. */
     set(next) { on = next === true; store.set(CHOSEN, "chosen"); render(); },
     language() { name(button, t()("motion")); },

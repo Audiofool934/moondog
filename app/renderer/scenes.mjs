@@ -27,6 +27,9 @@ import { wander } from "./wander.mjs";
 
 export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve", "water"]);
 const FPS = 30;
+// The steps of a coarser picture: how many of the window's pixels one of its blocks takes, and how much wider apart its
+// lines then stand, so the blocks never blur them together.
+const GRAINS = [[0, 1], [2, 1.45], [3, 2.1], [4, 2.7]];
 // The most pixels a scene draws; a larger window is drawn a little softer rather than at more cost.
 const MOST = 3_600_000;
 const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
@@ -447,9 +450,9 @@ export function quietLand(x, row) {
 /**
  * Draws a scene over the whole of `canvas`, with the controls the record has where they mean something here: turn, along,
  * tint, open and stop; show(name) changes the scene. Returns null where WebGL 2 isn't there.
- * Where it goes away later, `lost` says so, and `onGone` is called if it stays away.
+ * Where it goes away later, `lost` says so, and `onGone` is called if it stays away. `detail` under 1 cuts it finer, for a small picture.
  */
-export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer = 1, onGone } = {}) {
+export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer = 1, detail = 1, onGone } = {}) {
   // With no WebGL, or none that can draw the scene, there is only the record.
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
@@ -460,6 +463,9 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   const across = Array.from({ length: COLUMNS }, (_, at) => (at / (COLUMNS - 1) * 2 - 1) * REACH);
   let programs = null;
   let colour = null;
+  // How coarse it is, a step of GRAINS, and how far apart its lines stand, 1 as designed.
+  let grain = 0;
+  let lines = 1;
   let raf = 0;
   let last = 0;
   let settle = 0;
@@ -554,7 +560,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   }
 
   function held(colours) {
-    const strength = colours ? Math.min(1, colour.coverLight) : 0;
+    const strength = colours ? (rings.whole ? 1 : Math.min(1, colour.coverLight)) : 0;
     return Array.from({ length: 3 }, (_, index) => colour.ink.map((value, channel) => (colours ? value + (colours[index][channel] - value) * strength : value)));
   }
   function blend(now) {
@@ -571,7 +577,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     const use = ({ made, places }) => {
       gl.useProgram(made);
       gl.uniform2f(places.size, canvas.width, canvas.height);
-      gl.uniform1f(places.unit, canvas.width / canvas.clientWidth);
+      gl.uniform1f(places.unit, canvas.width / canvas.clientWidth * detail * lines * GRAINS[grain][1]);
       gl.uniform3fv(places.ink, share(colour.ink));
       gl.uniform3fv(places.rings, colours.flatMap(share));
       gl.uniform1f(places.dark, colour.dark ? 1 : 0);
@@ -618,11 +624,14 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
       gl.disableVertexAttribArray(0);
       const places = use(ready("land"));
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS + FAR, 0, gl.RED, gl.FLOAT, heights);
+      // Where lines stand well apart, every other one of the land's is left out, always the same ones.
+      const every = lines * GRAINS[grain][1] > 1.5 ? 2 : 1;
       // From the back to the front, each line first clearing what it hides.
       for (let back = ROWS - 1; back >= 0; back -= 1) {
         const row = born - back;
+        if (row % every) continue;
         gl.uniform1i(places.slot, slotOf(row));
-        gl.uniform1i(places.next, back ? slotOf(row + 1) : -1);
+        gl.uniform1i(places.next, back >= every ? slotOf(row + every) : -1);
         gl.uniform1f(places.age, place - row + 1);
         gl.uniform1f(places.hides, 1);
         gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
@@ -673,7 +682,9 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     if (stopped) return;
     if (!canvas.clientWidth) { kept = setTimeout(release, KEPT_MS); return; }
     const { clientWidth: width, clientHeight: height } = canvas;
-    const scale = Math.min(devicePixelRatio || 1, Math.sqrt(MOST / (width * height)));
+    const [block] = GRAINS[grain];
+    const scale = Math.min(block ? 1 / (block * Math.sqrt(detail)) : devicePixelRatio || 1, Math.sqrt(MOST / (width * height)));
+    canvas.style.imageRendering = block ? "pixelated" : "";
     const [wide, high] = [Math.round(width * scale), Math.round(height * scale)];
     const { ink, dark, coverLight } = look();
     colour = { ink, dark, coverLight };
@@ -698,8 +709,9 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
 
   return {
     turn(on) { turning = Boolean(on); wake(); },
-    along(fraction) {
+    along(fraction, instant = false) {
       const next = Math.min(1, Math.max(0, Number(fraction) || 0));
+      if (instant) drawnAlong = next;
       if (next === along) return;
       along = next;
       wake();
@@ -707,6 +719,16 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     get lost() { return context.lost; },
     /** How far the distance moves with the music: 1 as designed, 0 not at all. */
     set answer(next) { answer = Math.min(1.5, Math.max(0, Number(next) || 0)); wake(); },
+    /** How the picture is cut (visuals.mjs): its `grain`, a step from 0 to 3, its `lines` apart, 1 as designed, and its `answer`. */
+    cut(next) {
+      answer = Math.min(1.5, Math.max(0, Number(next.answer) || 0));
+      if (next.grain === grain && next.lines === lines) return;
+      grain = GRAINS[next.grain] ? next.grain : 0;
+      lines = Math.min(2, Math.max(0.5, Number(next.lines) || 1));
+      resize();
+    },
+    /** Ends the opening at once. */
+    settled() { opened = -Infinity; },
     show(name) { if (SCENES.includes(name)) scene = name; wake(); },
     /** What the Sleeve scene shows: { picture, upright, numbers }, as an album's title chooses them. */
     sleeve(next) {
@@ -725,11 +747,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
-    tint(colours, instant = false) {
+    // `whole` for a colour the listener chose for the scene itself, which the album colour's strength doesn't weaken.
+    tint(colours, instant = false, { whole = false } = {}) {
       const next = colours?.length ? colours.slice(0, 3) : null;
-      if (JSON.stringify(next) === JSON.stringify(rings.to)) return;
+      if (JSON.stringify(next) === JSON.stringify(rings.to) && whole === Boolean(rings.whole)) return;
       const now = performance.now();
-      rings = { from: instant || !colour ? null : blend(now).colours, to: next, start: now };
+      rings = { from: instant || !colour ? null : blend(now).colours, to: next, start: now, whole };
       wake();
     },
     stop() {
