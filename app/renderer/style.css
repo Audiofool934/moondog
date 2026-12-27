@@ -337,6 +337,11 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 /* The scenes (scenes.mjs) fill the window, and what plays stands on a small plate over them. */
 .immersive .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
 .immersive .record[hidden], .immersive .scene[hidden] { display: none; }
+/* The picture that leaves, kept as dots that shrink to nothing (full-window.mjs). At first they overlap and hide no part of it. */
+@property --dot { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.leaving { position: absolute; pointer-events: none; animation: dots-out 420ms linear forwards;
+  mask: radial-gradient(circle, #000 calc(var(--dot) - 0.35px), transparent calc(var(--dot) + 0.35px)) 0 0 / 4px 4px; }
+@keyframes dots-out { from { --dot: 3.2px; } to { --dot: -0.4px; } }
 .scene:not([hidden]) + .immersive-now { inset-inline: 0; margin: 0 auto; width: fit-content; max-width: calc(100% - 80px); padding: 7px 16px 8px; border-radius: var(--r-2); background: var(--canvas); }
 .scene:not([hidden]) + .immersive-now:has(strong:empty) { display: none; }
 .scene:not([hidden]) ~ .corner { background: var(--canvas); border-radius: var(--r-2); }

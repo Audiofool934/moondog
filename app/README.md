@@ -70,6 +70,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Where the bar has no room between its controls, the title gives way first, then the mark.
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
   It can show one of four scenes in the record's place, engraved in the cover's colours and moved by the same music. The buttons in its corner, or the left and right arrow keys, choose between them, and the choice is kept.
+  The picture that leaves breaks into halftone dots that shrink away while the next is drawn, also when a new album changes the sleeve. With reduced motion it changes at once.
   Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last half minute of the song lies behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes. The moon, here, over the mast and on a song's poster, wears its phase of the day, worked out from the date (`moon.mjs`).
   Stars is the sky about its pole, exposed for as long as the song lasts: each trail grows from where its star was at the first note. Trails swell where the notes lie, and an attack runs out through them.
   Signal is a radio mast on a hill: a ring leaves its tip for each moment of the music and carries that moment's notes outward, thick where they lie. The moon crosses the sky once in a song.
@@ -181,7 +182,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Your own folder is the last row: it unfolds to its folder field and Check again, and is never removed.
   The [terminal guide](../docs/TERMINAL_GUIDE.md#use-the-listening-room) says how to install Stable Audio 3 and its Medium model.
   A track Moondog made plays in the window and reads "Made by Moondog" in now playing and the mini player; during a stream, Up next shows the track Moondog made next.
-- On Air: once music generation is on and a model is set up, a mark beside the mini player starts Moondog's stream.
+- On Air: once music generation is on and a model is set up, a mark beside the mini player starts Moondog's stream (`asks.mjs`).
   A click sends "Go on air: make new music for right now and keep it going" into the open conversation, and the agent starts the stream from your taste and the moment.
   The mark is lit while the stream runs; its tooltip says when the stream ends at the latest, and it dips once every few seconds while a record is being cut and nothing of the stream plays.
   Another click, `⌃⌘O`, the Playback menu, the Dock menu or the player's stop button takes it off the air at once, without the agent; nothing that the stream paused starts again, and that song waits in the player, paused.

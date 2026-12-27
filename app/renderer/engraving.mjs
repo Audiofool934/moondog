@@ -496,6 +496,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
       wake();
     },
     open() { opened = performance.now(); wake(); },
+    // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
+    printOn(context) { if (size) { draw(performance.now()); context.drawImage(canvas, 0, 0, context.canvas.width, context.canvas.height); } },
     // How far the record has turned, so another drawing of it can take over in place.
     get turned() { return angle; },
     // Drawn at once, before the next frame shows it, or that frame would have it as it was left.
