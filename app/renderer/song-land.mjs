@@ -32,10 +32,9 @@ export function createSongLand({ song, onEnough = () => {}, sound = motion }) {
     last = now;
     const land = landOf(playing.key), row = Math.min(ROWS - 1, Math.floor(playing.at * ROWS));
     const before = heard(land);
-    const moment = land[row] ??= { count: 0, level: 0, pulse: 0, notes: new Float32Array(12) };
+    const moment = land[row] ??= { count: 0, level: 0, notes: new Float32Array(12) };
     moment.count += 1;
     moment.level += (values.level - moment.level) / moment.count;
-    moment.pulse = Math.max(moment.pulse, values.pulse);
     for (let at = 0; at < 12; at += 1) moment.notes[at] += (values.chroma[(at * 7 + 8) % 12] ** 2 - moment.notes[at]) / moment.count;
     if (before < ENOUGH && heard(land) >= ENOUGH) onEnough();
   });
@@ -58,7 +57,7 @@ function heights(land, across) {
       const away = (x - (at - 6) * 0.13) / 0.058;
       if (Math.abs(away) < 3.2) height += moment.notes[at] * Math.exp(-away * away);
     }
-    return height * (0.2 + 0.8 * moment.level) * (0.85 + 0.15 * moment.pulse);
+    return height * (0.2 + 0.8 * moment.level);
   }));
   // A quiet song fills its sheet as a loud one does.
   const peaks = raised.filter((_, row) => land[row]).map((line) => Math.max(...line)).sort((a, b) => a - b);

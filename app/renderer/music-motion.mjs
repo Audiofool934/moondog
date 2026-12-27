@@ -1,19 +1,22 @@
 // The music's motion, for whatever in the window moves with it. With Settings › Appearance › Move with
 // the music on, the app hears the music playing (app/native/listen.swift) and sends about thirty
-// messages a second; this turns them into values that change smoothly from frame to frame:
+// messages a second; this turns them into values that change slowly, over seconds:
 //
-//   level   0-1, how loud, rising quickly and falling slowly
-//   pulse   0-1, an attack (a drum, a strummed chord), jumping up and fading over a fifth of a second
-//   beat    0-1, where the music is between one beat and the next, held to the tempo and drawn toward
-//           the attacks; tempo is beats per minute, 0 while it is unclear
+//   level   0-1, how loud
 //   pitch   0-1, where the music's pitch classes lean, C at 0 rising to B, read around the circle so B
 //           and C sit side by side; focus 0-1 is how strongly they lean there
-//   chroma  the twelve pitch classes, smoothed
+//   chroma  the twelve pitch classes
+//
+// Nothing here carries the beat, the tempo or an attack, though the messages do: a fast song must move the window as
+// calmly as a slow one, and fine lines that flicker with a beat make people dizzy. So no drawing can follow one.
 //
 // A drawing calls motion.draw(fn): fn(values, now) runs every frame while the music moves, and once
 // more with everything at rest when it stops. Settings offers the choice only while something draws.
 
-const LEVEL_UP = 40, LEVEL_DOWN = 260, PULSE_FADE = 190, CHROMA_EASE = 450, BEAT_PULL = 0.12;
+// How long a change in the sound takes to show: at two beats a second, less than a twentieth of a beat's swing is left.
+const EASE_MS = 2400;
+// Once the sound has gone, everything comes to rest sooner, and the frames stop.
+const REST_MS = 900;
 
 // About thirty frames a second, as many as the messages: the frame after next on a common screen. Waiting it out leaves
 // the frames between to rest, where asking for each and passing over half would wake the window for all of them.
@@ -23,7 +26,7 @@ const everyOther = (fn, now) => setTimeout(() => requestAnimationFrame(fn), Math
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
   const target = { level: 0, chroma: new Array(12).fill(0) };
-  const values = { level: 0, pulse: 0, beat: 0, tempo: 0, pitch: 0, focus: 0, chroma: new Array(12).fill(0), quiet: true };
+  const values = { level: 0, pitch: 0, focus: 0, chroma: new Array(12).fill(0), quiet: true };
   let frame = 0;
   let last = 0;
 
@@ -36,15 +39,6 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     } else {
       values.quiet = false;
       target.level = clamp(message.level);
-      if (message.pulse > 0) {
-        values.pulse = Math.max(values.pulse, clamp(message.pulse));
-        // An attack close to where the beat falls draws the beat toward it.
-        if (values.tempo > 0) {
-          const off = values.beat > 0.5 ? values.beat - 1 : values.beat;
-          if (Math.abs(off) < 0.25) values.beat = wrap(values.beat - off * BEAT_PULL * 4 * message.pulse);
-        } else values.beat = 0;
-      }
-      if (Number.isFinite(message.tempo) && message.tempo > 0) values.tempo = message.tempo;
       if (Array.isArray(message.chroma) && message.chroma.length === 12) message.chroma.forEach((x, i) => { target.chroma[i] = clamp(x); });
     }
     wake();
@@ -53,12 +47,11 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
   function step(now) {
     const dt = last ? Math.min(100, now - last) : 16;
     last = now;
-    values.level += (target.level - values.level) * (1 - Math.exp(-dt / (target.level > values.level ? LEVEL_UP : LEVEL_DOWN)));
-    values.pulse *= Math.exp(-dt / PULSE_FADE);
-    if (values.tempo > 0 && !values.quiet) values.beat = wrap(values.beat + (dt / 1000) * (values.tempo / 60));
+    const share = 1 - Math.exp(-dt / (values.quiet ? REST_MS : EASE_MS));
+    values.level += (target.level - values.level) * share;
     let x = 0, y = 0, sum = 0;
     for (let i = 0; i < 12; i += 1) {
-      values.chroma[i] += (target.chroma[i] - values.chroma[i]) * (1 - Math.exp(-dt / CHROMA_EASE));
+      values.chroma[i] += (target.chroma[i] - values.chroma[i]) * share;
       const angle = (i / 12) * Math.PI * 2;
       x += Math.cos(angle) * values.chroma[i];
       y += Math.sin(angle) * values.chroma[i];
@@ -68,7 +61,6 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
       values.pitch = wrap(Math.atan2(y, x) / (Math.PI * 2));
       values.focus = clamp(Math.hypot(x, y) / sum);
     } else values.focus = 0;
-    if (values.quiet) values.tempo = values.level < 0.01 ? 0 : values.tempo;
   }
 
   // Frames run only while something draws and the music moves; at rest each drawing hears once more.
@@ -80,8 +72,8 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
   function tick(now) {
     frame = 0;
     step(now);
-    const resting = values.quiet && values.level < 0.002 && values.pulse < 0.002;
-    if (resting) { values.level = 0; values.pulse = 0; values.focus = 0; }
+    const resting = values.quiet && values.level < 0.002;
+    if (resting) { values.level = 0; values.focus = 0; }
     for (const draw of drawings) draw(values, now);
     if (!resting) frame = again(tick, now);
   }
@@ -109,22 +101,19 @@ export const motion = createMusicMotion();
 // The dotted lip under the composer (style.css, .field::after) moves with the music. While it moves
 // a canvas draws it on the same screen: tiles of side T, two dots each at 45 degrees, the top row the
 // cast's largest dot and each row below a tone smaller. The music lowers each column: a crest where
-// the pitch classes lean (C toward the left, B toward the right), a breath with the level, a ripple
-// that passes once a beat and a ring that runs out from the crest at an attack. At rest the canvas is
+// the pitch classes lean (C toward the left, B toward the right), as deep as the music is loud. At rest the canvas is
 // cleared and the lip is the stylesheet's again; with reduced motion it never moves.
 const RADII = [0.283, 0.24, 0.21, 0.153]; // --ht-r4 to --ht-r1, as fractions of T
 const DEEPEST = 8; // half-tile rows a column can lower beyond the lip's own four
 const SPAN = [0.15, 0.85]; // where the pitch classes lie across the lip
 
 export function lipLift(x, values) {
-  const { level, pulse, beat, tempo, pitch, focus } = values;
+  const { level, pitch, focus } = values;
   const u = (x - SPAN[0]) / (SPAN[1] - SPAN[0]);
   const around = Math.abs(u - pitch) % 1;
   const d = Math.min(around, 1 - around);
-  const crest = level * (0.35 + 0.65 * focus) * 6 * Math.exp(-((d / 0.08) ** 2));
-  const ripple = tempo > 0 ? level * 1.2 * (0.5 + 0.5 * Math.sin(2 * Math.PI * (6 * x - beat))) : 0;
-  const ring = pulse * 3 * Math.exp(-(((d - (1 - pulse) * 0.6) / 0.08) ** 2));
-  return Math.min(DEEPEST, crest + ripple + ring + level);
+  const crest = level * (0.35 + 0.65 * focus) * 6 * Math.exp(-((d / 0.12) ** 2));
+  return Math.min(DEEPEST, crest + level);
 }
 
 // How big a dot is, as a fraction of T, at e rows below where its column's tones begin.
@@ -160,7 +149,7 @@ export function moveComposerLip(field, music = motion) {
     return look;
   };
   return music.draw((values, now) => {
-    const resting = still.matches || (values.level === 0 && values.pulse === 0);
+    const resting = still.matches || values.level === 0;
     field.classList.toggle("moving", !resting);
     if (resting) { canvas.width = 0; return; }
     const { T, h, ink, alpha } = read(now);
