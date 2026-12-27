@@ -201,7 +201,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
       if (by && !event.metaKey && !event.ctrlKey && !event.altKey) choose(VIEWS[(VIEWS.indexOf(view) + by + VIEWS.length) % VIEWS.length]);
     },
     turn,
-    needle(down) { deep?.needle(down); },
+    needle(down, pressed) { deep?.needle(down, false, pressed); },
     rest() { deep?.near(null); },
     along(place) { deep?.along?.(place); scenes?.along(place); },
     tint(colours, instant) { deep?.tint(colours, instant); scenes?.tint(colours, instant); },

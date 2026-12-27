@@ -1,9 +1,9 @@
 // The full window's other scenes, beside the record (engraving.mjs): engraved in the same one ink and the cover's colours,
 // and moved by the same music.
 //
-//   Hills   Land under a moon. Each line is a moment: with Move with the music on, the nearest lines rise where the
-//           music's notes lie, in fifths from left to right, and keep that shape as they recede, so the last
-//           few minutes of the song lie behind them. Without it the land is quiet, and rolls by while music plays.
+//   Hills   Land under a moon. Each line is a moment: with Move with the music on, the nearest lines rise in slow
+//           waves all along the land and keep that shape as they recede, so the last few minutes of the song lie
+//           behind them. Without it the land is quiet, and rolls by while music plays.
 //           The ring about the moon closes as the song goes.
 //   Stars   The sky about its pole, photographed for as long as the song lasts: every trail starts where its star
 //           was at the first note and grows to where it is now.
@@ -13,11 +13,14 @@
 //           inked line by line as the song goes.
 //   Water   Still water with the moon in it, swaying a little. The moon goes over once in a song.
 //
-// Whatever moves here moves slowly, and as slowly for a fast song as for a slow one: nothing follows a beat (music-motion.mjs),
-// and no light comes and goes with the music. It shows only in the shape of the land and of the rings.
+// What is near moves slowly, and as slowly for a fast song as for a slow one. What is far off answers the music sooner, the
+// farthest soonest, so the eye has a calm place to rest: the last ridges in Hills, the back of the ground in Stars and
+// Signal and the outer rings there, the far side of a sleeve and of the water. Only what belongs to a picture moves in it. It swells and sinks with the notes and never
+// snaps to a beat (music-motion.mjs). Its waves stand all along it, each by chance (swells.mjs). No light comes and goes with the music; it shows only in shapes.
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
+import { createSwells } from "./swells.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
 import { wander } from "./wander.mjs";
@@ -31,6 +34,9 @@ const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
 const NUMBERS = 25;
 const ROWS = 46;
 const COLUMNS = 256;
+// The far ridges, from the slowest to the quickest (music-motion.mjs).
+const DEPTHS = [0, 1, 2];
+const FAR = DEPTHS.length + 1;
 // How far the land reaches either side of the middle, in the units its shape is made in.
 const REACH = 1.75;
 const ROW_MS = 3500;
@@ -51,6 +57,7 @@ uniform vec2 size;      // the bitmap, in pixels
 uniform float unit;     // pixels to a CSS pixel
 uniform vec3 ink, rings[3];
 uniform float dark, song, open, clock, phase, luck;
+uniform highp sampler2D ridges;
 float covered(float away, float half_) { return clamp(half_ - away + .5, 0., 1.); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
@@ -65,6 +72,10 @@ float line(float away, float half_) { return covered(away, max(half_, .5)) * min
 float sunlit(vec2 v) {
   float turn = cos(phase * 6.28319), edge = turn * sqrt(max(0., 1. - v.y * v.y));
   return mix(.02, 1., smoothstep(0., 1., ((phase < .5 ? v.x : -v.x) - edge) / .12 + .5 - turn * .5));
+}
+// How high the music stands at x, from -1 to 1, in the distance: at a depth of 1 it answers soonest, at 0 slowly.
+float afar(float x, float depth) {
+  return texture(ridges, vec2(x * .5 + .5, (depth * 2. + .5) / 4.)).r;
 }
 vec3 tint(float at) { return at < .5 ? mix(rings[0], rings[1], at * 2.) : mix(rings[1], rings[2], at * 2. - 1.); }
 `;
@@ -120,10 +131,19 @@ float raised(float x, int slot) {
   int i = int(at);
   return mix(texelFetch(land, ivec2(i, slot), 0).r, texelFetch(land, ivec2(min(i + 1, ${COLUMNS - 1}), slot), 0).r, at - float(i));
 }
+// The far ridges move with the music, the farthest soonest; toward the near ones it slows and dies away.
+float ridge(float x, float near) {
+  float deep = clamp(1. - near / .62, 0., 1.);
+  if (deep <= 0.) return 0.;
+  float at = deep * 1.999;
+  int depth = int(at);
+  float high = mix(raised(x, ${ROWS} + depth), raised(x, ${ROWS + 1} + depth), fract(at));
+  return high * smoothstep(0., .45, deep);
+}
 vec2 place(float x, float near, int slot) {
   float wide = (x - .5) * mix(3.4, 1.15, near);
   float foot = size.y * (.5 + .6 * near * near);
-  return vec2(x * size.x, foot - raised(wide, slot) * size.y * .3 * pow(near, 1.05) * smoothstep(0., 1., open * 1.5 - (1. - near) * .5));
+  return vec2(x * size.x, foot - raised(wide, slot) * size.y * .3 * pow(near, 1.05) * smoothstep(0., 1., open * 1.5 - (1. - near) * .5) - ridge(wide / 1.7, near) * size.y * .2 * open);
 }
 void main() {
   float near = clamp(1. - age / ${ROWS}., 0., 1.);
@@ -152,8 +172,10 @@ void main() {
 
 // The hill a sky is seen from, in lines that follow its back.
 const HILL = `
-void stand(vec2 p, float hill, inout vec3 colour, inout float a) {
-  float down = p.y - hill;
+// With the music the whole ground sways like slow water, its back the most and what is near you the least.
+void stand(vec2 p, float hill, float moves, inout vec3 colour, inout float a) {
+  float below = max(0., p.y - hill) / size.y;
+  float down = p.y - hill + size.y * moves * mix(1., .3, smoothstep(0., .15, below)) * texture(ridges, vec2(p.x / size.x + below * .5, .875)).r;
   if (down < -1.) return;
   float gap = 5.5 * unit, k = max(down, 0.) / gap;
   float grass = noise(vec2((p.x - size.x * .5) / size.y * 26., floor(k + .5) * 2.3));
@@ -196,7 +218,7 @@ void main() {
   a = max(a * .9, point);
 
   float x = p.x / size.y - size.x / size.y * .5;
-  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), colour, a);
+  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), .058, colour, a);
   paint = vec4(colour * a, a);
 }`;
 
@@ -224,6 +246,9 @@ void main() {
   vec2 tip = vec2(size.x * .5, size.y * .42);
   vec2 v = p - tip;
   float r = length(v), pitch = 7.5 * unit;
+  // Far out, the rings lean where the music's notes stand; round the mast they stay round.
+  float lean = smoothstep(.18, .75, r / size.y);
+  r -= lean * size.y * .05 * afar(v.x / max(r, 1.) * .92, lean);
 
   // Ring n left the tip when row n was new; it has gone a pitch for each row since.
   float at = place - r / pitch;
@@ -263,7 +288,8 @@ void main() {
   float lamp = covered(r, 2.8 * unit);
   colour = mix(colour, ink, lamp);
   a = max(a, lamp * open);
-  stand(p, hill, colour, a);
+  // The ground keeps still under the mast.
+  stand(p, hill, .058 * smoothstep(.02, .3, abs(x)), colour, a);
   paint = vec4(colour * a, a);
 }`;
 
@@ -329,6 +355,9 @@ void main() {
   vec2 p = vec2(gl_FragCoord.x - size.x * .5, size.y * .5 - gl_FragCoord.y) / size.y + .5;
   float pitch = 11. * unit / size.y;
   float across = upright == 1 ? p.x : p.y, along = upright == 1 ? p.y : p.x;
+  // The far side of the picture, its top or either edge of one cut upright, lifts with the music; the rest stays calm.
+  float edge = upright == 1 ? smoothstep(.2, .62, abs(across - .5) * size.y / size.x + .2 * abs(along - .5)) : smoothstep(.02, .55, .55 - across);
+  across += .06 * edge * afar(clamp((along - .5) * (upright == 1 ? 1.9 : 1.9 * size.y / size.x), -1., 1.), edge);
   float level_ = across;
   // Lines that wander: the level this point lies on is found by going back and forth a few times.
   if (picture == 3) for (int i = 0; i < 4; i++) level_ = across - moved(vec2(along, level_));
@@ -353,10 +382,15 @@ void main() {
   // The far side is at the top, and smaller: where this point lies on the water.
   float near = p.y + .3;
   vec2 w = vec2(p.x, -1.4) / near;
-  float high = .02 * (noise(w * vec2(1.7, 1.1) + vec2(clock * .06, luck)) - .5) + .012 * sin(w.x * 5. + w.y * 4. + clock * .35) + .009 * sin(w.x * -8. + w.y * 6. + clock * .45);
-  vec2 lean = vec2(.05 * cos(w.x * 5. + w.y * 4. + clock * .35), .09 * cos(w.x * -8. + w.y * 6. + clock * .45));
+  // Two swells cross, bent and broken by chance, so no wave is like the last.
+  float bent = 4.2 * noise(w * vec2(.9, .7) + vec2(clock * .05, luck)), high_ = .35 + 1.3 * noise(w * vec2(.7, 1.3) + vec2(luck, clock * .07));
+  float one = w.x * 5. + w.y * 4. + clock * .35 + bent, two = w.x * -8. + w.y * 6. + clock * .45 - bent * 1.4;
+  float high = .02 * (noise(w * vec2(1.7, 1.1) + vec2(clock * .06, luck)) - .5) + (.012 * sin(one) + .009 * sin(two)) * high_;
+  vec2 lean = vec2(.05 * cos(one), .09 * cos(two)) * high_;
   float pitch = 6. * unit / size.y;
-  float level_ = p.y + high * .32 * near;
+  // The far side swells with the music; the near side only sways.
+  float far = 1. - smoothstep(.0, .62, p.y);
+  float level_ = p.y + high * .32 * near + .055 * far * afar(clamp(p.x * 1.8 * size.y / size.x, -1., 1.), far);
   float at = level_ / pitch, steep = max(length(vec2(dFdx(level_), dFdy(level_))) * size.y, .3), gap = pitch * size.y / steep;
 
   // The moon stands in the water, and below it lies its light, in pieces.
@@ -409,27 +443,19 @@ export function quietLand(x, row) {
   const valley = Math.min(1, Math.max(0, (Math.abs(x) - 0.04) / 0.7));
   return Math.max(0, rough) ** 1.4 * (0.24 + 1.05 * valley * valley * (3 - 2 * valley));
 }
-/** What the music raises at `x`: a peak for each pitch class, in fifths from left to right with D in the middle, as high as it sounds. */
-export function heardLand(x, { level, chroma }) {
-  let height = 0;
-  for (let at = 0; at < 12; at += 1) {
-    const away = (x - (at - 6) * 0.13) / 0.066;
-    if (Math.abs(away) < 3.2) height += chroma[(at * 7 + 8) % 12] ** 2 * Math.exp(-away * away);
-  }
-  return height * (0.25 + 0.75 * level) * 0.85;
-}
 
 /**
  * Draws a scene over the whole of `canvas`, with the controls the record has where they mean something here: turn, along,
  * tint, open and stop; show(name) changes the scene. Returns null where WebGL 2 isn't there.
  * Where it goes away later, `lost` says so, and `onGone` is called if it stays away.
  */
-export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone } = {}) {
+export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer = 1, onGone } = {}) {
   // With no WebGL, or none that can draw the scene, there is only the record.
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const heights = new Float32Array(ROWS * COLUMNS);
+  // The last rows are the far ridges', from the slowest to the quickest, and the ground's.
+  const heights = new Float32Array((ROWS + FAR) * COLUMNS);
   const raisedBy = new Float32Array(ROWS * COLUMNS);
   const across = Array.from({ length: COLUMNS }, (_, at) => (at / (COLUMNS - 1) * 2 - 1) * REACH);
   let programs = null;
@@ -447,6 +473,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   const [drifts, rolls, sends] = [wander(0.5, 1.5, 11), wander(0.6, 1.4, 13), wander(0.6, 1.4, 12)];
   let clock = Math.random() * 400;
   let place = 0;      // rows gone by
+  const swells = DEPTHS.map(() => createSwells()), land = createSwells({ count: 25, reach: REACH }), ground = createSwells({ count: 8, broad: 1.45 });
   let born = 0;       // the newest row's number
   let sentPlace = RINGS;
   let sentBorn = RINGS;
@@ -464,10 +491,28 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     const slot = slotOf(row) * COLUMNS;
     for (let at = 0; at < COLUMNS; at += 1) { raisedBy[slot + at] = 0; heights[slot + at] = quietLand(across[at], row + early); }
   }
+  // What stands far off, at each depth, from one side of the window to the other.
+  function lift(seconds) {
+    DEPTHS.forEach((depth) => {
+      const slot = (ROWS + depth) * COLUMNS;
+      if (!heard) return void heights.fill(0, slot, slot + COLUMNS);
+      swells[depth].step(seconds, { loud: heard.loud[depth], notes: heard.depths[depth], sway: heard.sway });
+      for (let at = 0; at < COLUMNS; at += 1) heights[slot + at] = Math.min(1.1, swells[depth].height(across[at] / REACH) * 0.95) * answer;
+    });
+    // The ground only sways: what rises in one place sinks in another.
+    const slot = (ROWS + DEPTHS.length) * COLUMNS;
+    if (!heard) return void heights.fill(0, slot, slot + COLUMNS);
+    ground.step(seconds, { loud: heard.loud[1], notes: heard.depths[1], sway: heard.sway });
+    let sum = 0;
+    for (let at = 0; at < COLUMNS; at += 1) sum += heights[slot + at] = ground.height(across[at] / REACH) * answer;
+    for (let at = 0; at < COLUMNS; at += 1) heights[slot + at] -= sum / COLUMNS;
+  }
   // The rows still near rise and fall with the music; the further back, the less they change.
   function raise(lapse) {
     if (!heard) return;
-    const shape = across.map((x) => (heard ? heardLand(x, heard) : 0));
+    // What is near takes its time: its waves breathe four times as slowly, and hear only how the music lies as a whole.
+    land.step(lapse / 1000, { loud: heard.level, notes: heard.chroma, sway: heard.sway / 4 });
+    const shape = across.map((x) => land.height(x) * 0.72 * answer);
     for (let back = 0; back < LIVE; back += 1) {
       const row = born - back, slot = slotOf(row) * COLUMNS;
       const pull = (1 - Math.exp(-lapse / 600)) * (1 - (place - row + 1) / LIVE);
@@ -499,6 +544,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const key of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, key, gl.NEAREST);
+    // What stands in the distance, for the scenes drawn in one pass: read smoothly, on a unit of its own.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    for (const key of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, key, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
   }
 
@@ -530,8 +581,14 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       gl.uniform1f(places.clock, scene === "sleeve" ? clock / 4 : clock);
       gl.uniform1f(places.phase, moonPhase());
       gl.uniform1f(places.luck, luck);
+      gl.uniform1i(places.ridges, 1);
       return places;
     };
+    if (scene !== "hills") {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, COLUMNS, FAR, 0, gl.RED, gl.FLOAT, heights, ROWS * COLUMNS);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -560,7 +617,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disableVertexAttribArray(0);
       const places = use(ready("land"));
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS, 0, gl.RED, gl.FLOAT, heights);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS + FAR, 0, gl.RED, gl.FLOAT, heights);
       // From the back to the front, each line first clearing what it hides.
       for (let back = ROWS - 1; back >= 0; back -= 1) {
         const row = born - back;
@@ -602,6 +659,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       send();
     }
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
+    lift(lapse / 1000);
     if (scene === "hills") raise(lapse);
     if (draw(now) || heard) moving = true;
     if (moving && !document.hidden) paint(); else last = 0;
@@ -629,7 +687,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   const unlook = onLook(resize);
   const unhear = sound.draw((values) => {
     const on = !values.quiet || values.level > 0;
-    heard = on && !reduced.matches ? { level: values.level, chroma: values.chroma } : null;
+    heard = on && !reduced.matches ? { level: values.level, chroma: values.chroma, depths: values.depths, loud: values.loud, sway: values.sway } : null;
     if (canvas.clientWidth) paint();
   });
   const context = keepContext(canvas, { restore() { build(); resize(); }, gone: onGone });
@@ -647,6 +705,8 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       wake();
     },
     get lost() { return context.lost; },
+    /** How far the distance moves with the music: 1 as designed, 0 not at all. */
+    set answer(next) { answer = Math.min(1.5, Math.max(0, Number(next) || 0)); wake(); },
     show(name) { if (SCENES.includes(name)) scene = name; wake(); },
     /** What the Sleeve scene shows: { picture, upright, numbers }, as an album's title chooses them. */
     sleeve(next) {
