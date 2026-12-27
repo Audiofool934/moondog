@@ -9,7 +9,8 @@ import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { errorForLog, keepProblems, noteProblem, readProblems, recentProblems } from "../../src/core/recent-problems.mjs";
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { createModelFetch } from "../../src/runtime/pi/model-transport.mjs";
-import { createProblemReport, problemsFile } from "../../src/runtime/problem-report.mjs";
+import { createProblemReport, problemsFile, serverWasCutOff } from "../../src/runtime/problem-report.mjs";
+import { serverPaths } from "../../src/runtime/server/protocol.mjs";
 import { formatLocalResult, problemReportText } from "../../src/surfaces/cli/format-output.mjs";
 
 const home = path.join(os.tmpdir(), "mara-vale-fictional");
@@ -111,4 +112,15 @@ test("the last errors are there after Moondog has closed", async (t) => {
   assert.equal(report().running_minutes >= 0, true);
   await writeFile(file, JSON.stringify([{ area: "tool", code: "Harbour Lights", at: 1, count: 1 }, { at: 1, count: 1 }, null, 7]));
   assert.deepEqual(readProblems(file), []);
+});
+
+test("a server that is still closing is not taken for one that was cut off", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "moondog-cut-off-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const place = { MOONDOG_STATE_HOME: root, MOONDOG_CONFIG_HOME: root };
+  assert.equal(serverWasCutOff(place), false);
+  await writeFile(serverPaths(place).owner, String(process.pid));
+  assert.equal(serverWasCutOff(place), false);
+  await writeFile(serverPaths(place).owner, String(spawnSync(process.execPath, ["--version"]).pid));
+  assert.equal(serverWasCutOff(place), true);
 });

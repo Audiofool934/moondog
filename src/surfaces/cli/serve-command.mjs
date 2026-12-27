@@ -9,6 +9,7 @@ import { noteProblem } from "../../core/recent-problems.mjs";
 import { readLoginShellPath } from "../../core/host.mjs";
 import { openLocalMemoryStore, resolveMoondogMemoryPath } from "../../memory/local-memory-store.mjs";
 import { createListenerServices } from "../../runtime/listener-services.mjs";
+import { serverWasCutOff } from "../../runtime/problem-report.mjs";
 import { MEMORY_IN_USE_EXIT, RUN_VARIABLES, SERVER_OWNS_EXIT, serverPaths } from "../../runtime/server/protocol.mjs";
 import { createRoomHost } from "../../runtime/server/room-host.mjs";
 import { askServer, stopServer } from "../../runtime/server/runtime-client.mjs";
@@ -68,8 +69,8 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   }
   // Written before anything slow, so that a server which finds the memory in use can tell that a server has it.
   const own = () => writeFile(paths.owner, String(process.pid), { mode: 0o600 });
-  // One that closed took this file with it.
-  const cutOff = existsSync(paths.owner);
+  // Asked before this server writes its own. One that is closing lets go of the memory a moment before it takes its file away.
+  const cutOff = serverWasCutOff(environment);
   await own();
   const memoryFile = resolveMoondogMemoryPath(environment);
   const memory = fileId(memoryFile);
