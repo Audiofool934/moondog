@@ -7,6 +7,7 @@ import { albumSelectionRef, selectedAlbums } from "../../src/core/library-draft.
 import { albumSleeves } from "../../src/core/library-names.mjs";
 import { isAway, playingFinder } from "../../app/renderer/library-parts.mjs";
 import { libraryMentions, openLibraryStore } from "../../src/core/library-store.mjs";
+import { createPlaybackSelection } from "../../src/core/playback-preferences.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createPlayerNow, readListeningNow } from "../../src/core/listening-now.mjs";
 import { createAvoidGate } from "../../src/core/listener-avoids.mjs";
@@ -1246,4 +1247,115 @@ test("a list marks the row that plays: the recording first, then the album, and 
   assert.deepEqual([...playingFinder()(named, null)], []);
   const made = [{ id: "m", kind: "made", made_id: one, title: "Beach Scene" }, { id: "n", kind: "made", made_id: other, title: "Beach Scene" }];
   assert.deepEqual(marked([...made, named[0]], { artists: [], generated: true, keepRef: `made:${other}` }), ["n"]);
+});
+
+test("windows and terminals on one server act on the same mixed playlist, wherever it was started", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
+  const settle = async () => { for (let step = 0; step < 15; step += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+  const pass = async (ms) => { for (let gone = 0; gone < ms; gone += 250) { t.mock.timers.tick(250); await settle(); } };
+  const SONG = 60_000;
+  const stage = ({ repeat = false } = {}) => {
+    const device = { id: "d", name: hostname().replace(/\.local$/iu, ""), type: "Computer" };
+    // Spotify plays its songs one after another by the clock, and starts over or waits at the start after the last.
+    const now = { uris: [], from: 0, held: null };
+    const passed = () => now.held ?? Date.now() - now.from;
+    const spotify = {
+      async currentPlayer() {
+        if (!now.uris.length) return { state: "available", device, is_playing: false, item: null };
+        const over = passed() >= now.uris.length * SONG;
+        const at = over && !repeat ? 0 : passed() % (now.uris.length * SONG);
+        const uri = now.uris[Math.floor(at / SONG)];
+        return { state: "available", device, is_playing: now.held === null && !(over && !repeat), repeat_state: repeat ? "context" : "off", progress_ms: at % SONG,
+          item: { uri, name: uri.split(":").at(-1), artists: ["Group"], duration_ms: SONG } };
+      },
+      async pause() { now.held ??= passed(); },
+      async resume(request, { signal, onPlaybackStarted } = {}) {
+        if (request.uris) { Object.assign(now, { uris: request.uris, from: Date.now(), held: null }); await onPlaybackStarted?.(device, { signal }); }
+        return { state: "accepted" };
+      },
+      async seek({ positionMs }) { if (now.held === null) now.from = Date.now() - positionMs; else now.held = positionMs; return { state: "accepted" }; },
+    };
+    const playbackSelection = createPlaybackSelection();
+    const libraryStore = shared;
+    const join = () => {
+      const listeners = new Set();
+      const player = { ...ownPlayer(), stopped: 0, stop() { this.stopped += 1; }, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+      const app = new MoondogApplication({ libraryStore, playbackSelection, musicPreviewPlayer: player, ownsServices: false,
+        localMusic: { has: () => true, track: async (id) => ({ id, duration_ms: 5000, file: `/fictional/${id[0]}.flac` }) } });
+      Object.assign(app, { avoidAllows: () => true, spotifyPlaybackReady: () => true, spotifyReady: () => true, requireSpotifyService: () => spotify, requireSpotifyNonRemovalAction() {} });
+      t.after(() => app.close());
+      return { app, player, files: () => player.played.flat().map((track) => track.file.slice(-6)), end: (reason) => { for (const listener of [...listeners]) listener({ type: "stopped", reason }); } };
+    };
+    return { join, spotify: now };
+  };
+  const shared = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => shared.close());
+  const file = (title, id) => ({ title, artist: "Mara Vale", refs: { local_id: `${id}2345678-1234-4234-8234-123456789abc` } });
+  const streamed = (title) => ({ title, artist: "Group", refs: { spotify_uri: `spotify:track:${title}`, spotify_title: title, spotify_credit: "Group" } });
+  const mixed = shared.savePlaylist({ name: "Mixed", entries: [streamed("Two"), file("Four", 4)] }).id;
+  const other = shared.savePlaylist({ name: "Other", entries: [streamed("Six"), file("Seven", 7)] }).id;
+  const fileFirst = shared.savePlaylist({ name: "File first", entries: [file("One", 1), streamed("Two"), file("Four", 4)] }).id;
+
+  for (const repeat of [false, true]) {
+    for (const left of [14_000, 3_000]) {
+      const { join } = stage({ repeat });
+      const [here, there] = [join(), join()];
+      await here.app.playLibrary({ playlistId: mixed });
+      await pass(10_000);
+      await there.app.spotifyControl({ action: "seek", positionMs: SONG - left });
+      await pass(left - 500);
+      assert.deepEqual(here.files(), []);
+      await pass(3_500);
+      assert.deepEqual([here.files(), there.files()], [["4.flac"], []], `${left} ms before the end, repeat ${repeat}: the next file plays where the list was started`);
+    }
+  }
+
+  const held = stage();
+  const [first, second] = [held.join(), held.join()];
+  let heard = 0;
+  second.app.onSongsAfter(() => { heard += 1; });
+  await first.app.playLibrary({ playlistId: mixed });
+  await pass(10_000);
+  assert.ok(heard > 0);
+  assert.deepEqual(second.app.songsAfter().songs.map((song) => song.title), ["Four"], "both show what comes after Spotify's part");
+  await second.app.spotifyControl({ action: "pause" });
+  await pass(3_000);
+  await second.app.spotifyControl({ action: "seek", positionMs: 0 });
+  await pass(60_000);
+  assert.deepEqual(first.files(), [], "paused in the other one and put back to its start");
+  Object.assign(held.spotify, { held: null, from: Date.now() });
+  await second.app.spotifyControl({ action: "resume" });
+  await pass(5_000);
+  assert.equal(await second.app.skipToNextRun(), true);
+  assert.deepEqual([first.files(), second.files(), second.app.songsAfter()], [["4.flac"], [], null]);
+
+  // A list started in one ends the one started in the other, whichever player that was on.
+  const two = stage();
+  const [old, next] = [two.join(), two.join()];
+  await old.app.playLibrary({ playlistId: mixed });
+  await pass(5_000);
+  await next.app.playLibrary({ playlistId: other });
+  await pass(5_000);
+  assert.deepEqual(old.app.songsAfter().songs.map((song) => song.title), ["Seven"]);
+  assert.equal(await old.app.skipToNextRun(), true);
+  assert.deepEqual([old.files(), next.files()], [[], ["7.flac"]]);
+  next.player.stopped = 0;
+  await old.app.playLibrary({ playlistId: fileFirst });
+  old.player.stopped = 0;
+  assert.deepEqual([old.files(), next.player.stopped], [["1.flac"], 1], "its file does not play on under the new list");
+  assert.equal((await next.app.playLibrary({ songIds: ["gone"] })).state, "not_found");
+  assert.equal(old.player.stopped, 0, "a list with nothing to play leaves the other one alone");
+
+  // One that leaves takes only its own list with it.
+  next.app.leavePlayer();
+  old.end("ended");
+  await settle();
+  assert.deepEqual(two.spotify.uris, ["spotify:track:Two"]);
+  await pass(5_000);
+  const left = two.join();
+  assert.ok(left.app.songsAfter());
+  old.app.leavePlayer();
+  assert.equal(left.app.songsAfter(), null);
+  await pass(120_000);
+  assert.deepEqual([old.files(), left.files()], [["1.flac"], []]);
 });

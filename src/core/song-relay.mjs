@@ -205,6 +205,8 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
         endsAt = duration === null ? null : time + Math.max(0, duration - position);
       }
       lookIn(SETTLES_MS);
+      // It may have been done in another window or terminal than the ones that show the player.
+      change();
     },
   };
 }
