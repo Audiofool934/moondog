@@ -452,7 +452,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     if (stopped || !size) return;
     // Out of sight, nothing is drawn until something asks again.
     if (!canvas.clientWidth) { last = 0; return; }
-    if (last && now - last < frameMs) { paint(); return; }
+    // Too soon after the last. A record at half speed waits for the shared frame: asking for one of its own, it would stay
+    // a frame apart from the rest for good, and the window would wake for both.
+    if (last && now - last < frameMs) { if (fps > 30) paint(); else shared = everyOther(inTurn); return; }
     if (last && late < LATE) late = now - last > SLOW_MS ? late + 1 : Math.max(0, late - 1);
     const lapse = last ? Math.min(200, now - last) : 16;
     last = now;
