@@ -1,22 +1,23 @@
 // The music's motion, for whatever in the window moves with it. With Settings › Appearance › Move with
 // the music on, the app hears the music playing (app/native/listen.swift) and sends about thirty
-// messages a second; this turns them into values that change slowly, over seconds:
+// messages a second; this turns them into values that change slowly, over many seconds:
 //
 //   level   0-1, how loud
 //   pitch   0-1, where the music's pitch classes lean, C at 0 rising to B, read around the circle so B
 //           and C sit side by side; focus 0-1 is how strongly they lean there
 //   chroma  the twelve pitch classes
+//   tempo   beats a minute, 0 until one is heard, for the pace of what falls or drifts
 //
-// Nothing here carries the beat, the tempo or an attack, though the messages do: a fast song must move the window as
+// Nothing here carries the beat or an attack, though the messages do: a fast song must move the window as
 // calmly as a slow one, and fine lines that flicker with a beat make people dizzy. So no drawing can follow one.
 //
 // A drawing calls motion.draw(fn): fn(values, now) runs every frame while the music moves, and once
 // more with everything at rest when it stops. Settings offers the choice only while something draws.
 
-// How long a change in the sound takes to show: at two beats a second, less than a twentieth of a beat's swing is left.
-const EASE_MS = 2400;
+// How long a change in the sound takes to show: longer than a bar, so neither a beat nor a phrase does.
+const EASE_MS = 7000;
 // Once the sound has gone, everything comes to rest sooner, and the frames stop.
-const REST_MS = 900;
+const REST_MS = 1800;
 
 // About thirty frames a second, as many as the messages: the frame after next on a common screen. Waiting it out leaves
 // the frames between to rest, where asking for each and passing over half would wake the window for all of them.
@@ -25,8 +26,8 @@ const everyOther = (fn, now) => setTimeout(() => requestAnimationFrame(fn), Math
 
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
-  const target = { level: 0, chroma: new Array(12).fill(0) };
-  const values = { level: 0, pitch: 0, focus: 0, chroma: new Array(12).fill(0), quiet: true };
+  const target = { level: 0, tempo: 0, chroma: new Array(12).fill(0) };
+  const values = { level: 0, pitch: 0, focus: 0, tempo: 0, chroma: new Array(12).fill(0), quiet: true };
   let frame = 0;
   let last = 0;
 
@@ -39,6 +40,7 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     } else {
       values.quiet = false;
       target.level = clamp(message.level);
+      if (message.tempo > 0) target.tempo = message.tempo;
       if (Array.isArray(message.chroma) && message.chroma.length === 12) message.chroma.forEach((x, i) => { target.chroma[i] = clamp(x); });
     }
     wake();
@@ -49,6 +51,7 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     last = now;
     const share = 1 - Math.exp(-dt / (values.quiet ? REST_MS : EASE_MS));
     values.level += (target.level - values.level) * share;
+    values.tempo = values.tempo ? values.tempo + (target.tempo - values.tempo) * share : target.tempo;
     let x = 0, y = 0, sum = 0;
     for (let i = 0; i < 12; i += 1) {
       values.chroma[i] += (target.chroma[i] - values.chroma[i]) * share;

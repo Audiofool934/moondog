@@ -1650,7 +1650,7 @@ function renderComposer() {
   button.disabled = !streaming && Boolean((state.waiting && !state.ready) || photos.reading);
   name(button, streaming ? t("stop") : t("send"), streaming ? shortcuts.stop : "↩");
   setIcon(button, streaming ? "stop" : "send");
-  // While Moondog writes its reply, the send button's glints turn, as the record's do while music plays.
+  // While Moondog writes its reply, the send button shows its glints.
   sendDisc.setTurning(streaming);
   pickers.render();
   syncMenu();
@@ -2011,7 +2011,7 @@ const upNext = createUpNext({ list: $("queue"), panel: $("next-panel"), state, s
 // The player's buttons and the bar's follow one rule: what the service won't do now is dimmed.
 function drawControls(now, toggle, next) {
   name(toggle, now.playing ? t("pause") : t("play"), shortcuts.play);
-  // The player's own button is a record button: its play glyph is the one drawn for the label, and its glints turn
+  // The player's own button is a record button: its play glyph is the one drawn for the label, and its glints show
   // while the music plays.
   const disc = toggle === $("toggle");
   setIcon(toggle, now.playing ? "pause" : disc ? "play-disc" : "play");

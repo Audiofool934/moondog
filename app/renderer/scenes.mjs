@@ -3,24 +3,24 @@
 //
 //   Hills   Land under a moon. Each line is a moment: with Move with the music on, the nearest lines rise where the
 //           music's notes lie, in fifths from left to right, and keep that shape as they recede, so the last
-//           minute of the song lies behind them. Without it the land is quiet, and rolls by while music plays.
+//           few minutes of the song lie behind them. Without it the land is quiet, and rolls by while music plays.
 //           The ring about the moon closes as the song goes.
 //   Stars   The sky about its pole, photographed for as long as the song lasts: every trail starts where its star
-//           was at the first note and grows to where it is now. Trails swell where the notes lie round the circle
-//           of fifths.
+//           was at the first note and grows to where it is now.
 //   Signal  A radio mast on a hill, on the air. A ring leaves its tip for each moment of the music and carries it out:
 //           thick where that moment's notes lay round the circle of fifths. The moon crosses the sky once in a song.
-//   Sleeve  The playing album's own print (sleeves.mjs), over the whole window and alive: each of its eight pictures
-//           answers the notes in its own way. It is inked line by line as the song goes.
-//   Water   Still water with the moon in it. A drop falls now and then, where the loudest note lies, in fifths
-//           from left to right, and its rings break the moon and cross the others. The moon goes over once in a song.
+//   Sleeve  The playing album's own print (sleeves.mjs), over the whole window, and drifting. It is
+//           inked line by line as the song goes.
+//   Water   Still water with the moon in it, swaying a little. The moon goes over once in a song.
 //
-// Whatever moves here moves slowly, and as slowly for a fast song as for a slow one: nothing follows a beat (music-motion.mjs).
+// Whatever moves here moves slowly, and as slowly for a fast song as for a slow one: nothing follows a beat (music-motion.mjs),
+// and no light comes and goes with the music. It shows only in the shape of the land and of the rings.
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
+import { wander } from "./wander.mjs";
 
 export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve", "water"]);
 const FPS = 30;
@@ -33,16 +33,11 @@ const ROWS = 46;
 const COLUMNS = 256;
 // How far the land reaches either side of the middle, in the units its shape is made in.
 const REACH = 1.75;
-const ROW_MS = 1400;
+const ROW_MS = 3500;
 // The mast sends a ring this often, and keeps the notes of this many, enough to cross a large window.
-const RING_MS = 1400;
+const RING_MS = 3500;
 const RINGS = 256;
 const HEARD = 13;
-// The water keeps the rings of this many drops, each for as many seconds as DROP_LASTS. One falls every DROP_EVERY
-// seconds while the music plays.
-const DROPS = 4;
-const DROP_LASTS = 9;
-const DROP_EVERY = 4.5;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
@@ -55,7 +50,7 @@ precision highp float;
 uniform vec2 size;      // the bitmap, in pixels
 uniform float unit;     // pixels to a CSS pixel
 uniform vec3 ink, rings[3];
-uniform float dark, song, open, level, clock, phase;
+uniform float dark, song, open, clock, phase, luck;
 float covered(float away, float half_) { return clamp(half_ - away + .5, 0., 1.); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
@@ -94,7 +89,7 @@ void main() {
     float tone = mix(1. - light, light, dark);
     a = line(away, pitch * mix(.05, .46, tone));
   } else {
-    float glow = exp(-(d - 1.) * mix(1.5, .8, level));
+    float glow = exp(-(d - 1.) * 1.2);
     float broken = smoothstep(.36, .62, noise(vec2(p.x / (90. * unit) + clock * .03, floor(p.y / pitch) * 3.7)));
     a = line(away, pitch * (.03 + .15 * glow) * broken) * smoothstep(1.02, 1.3, d) * (.25 + .75 * glow);
     a *= smoothstep(0., .25, open * 1.6 - (d - 1.) * .25);
@@ -170,8 +165,6 @@ void stand(vec2 p, float hill, inout vec3 colour, inout float a) {
 }`;
 
 const NIGHT = `${HEAD}${HILL}
-uniform float notes[12];
-uniform float hears;
 out vec4 paint;
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
@@ -181,23 +174,17 @@ void main() {
   float away = abs(r - middle);
   float around = atan(v.x, -v.y) / 6.28319 + .5;
   // Each ring holds a few stars, more of them further out, each with room for its trail.
-  float room = 1. + floor(hash(ring + 3.) * 2. + min(2., middle / (size.y * .28)));
-  float spin = fract(around - clock / 420. + hash(ring * 1.7)) * room;
+  float room = 1. + floor(hash(ring + 3. + luck) * 2. + min(2., middle / (size.y * .28)));
+  float spin = fract(around - clock / 420. + hash(ring * 1.7 + luck)) * room;
   float star = floor(spin), at = fract(spin);
-  float seed = ring * 7.31 + star * 3.17;
+  float seed = ring * 7.31 + star * 3.17 + luck;
   float bright = pow(hash(seed), 2.6);
   // The exposure: the same angle for every star, a third of a turn for a whole song, as far as its room allows.
   float trail = min(.94, (.006 + .33 * song) * room * mix(.8, 1., hash(seed + 1.)));
   float since = (trail - at) / max(trail, 1e-4);      // 0 where the star is now, 1 where the song began
   float end = min(at, trail - at) / room * 6.28319 * middle;
   float half_ = pitch * mix(.07, .36, bright) * mix(1., .55, smoothstep(0., 1., since));
-  half_ *= 1. + .22 * sin(at / room * 38. - clock * 1.1 + ring * .35) * (1. - hears);
-  if (hears > 0.) {
-    float hour = fract(atan(v.x, -v.y) / 6.28319) * 12.;
-    int note = int(hour) % 12;
-    float petal = mix(notes[note], notes[(note + 1) % 12], smoothstep(0., 1., fract(hour)));
-    half_ = mix(half_, half_ * (.7 + 1.3 * petal * (.35 + .65 * level)), hears);
-  }
+  half_ *= 1. + .22 * sin(at / room * 38. + hash(ring + luck) * 6.3);
   float shown = step(at, trail) * clamp(end / max(half_, .5) + .5, 0., 1.) * step(1., ring);
   float a = line(away, min(half_, pitch * .42)) * shown * mix(.45, 1., bright);
   // The star itself, at the head of its trail.
@@ -244,8 +231,8 @@ void main() {
   float age = r / pitch;
   float away = abs(at - row) * pitch;
   float around = fract(atan(v.x, -v.y) / 6.28319);
-  float quiet = .5 + .5 * sin(row * .55 + noise(v / max(r, 1.) * 1.6 + vec2(row * .11, 7.)) * 5.);
-  float half_ = pitch * mix(.05, .2, quiet * quiet);
+  float quiet = noise(vec2(row * .43 + luck, 2.)) * .6 + noise(v / max(r, 1.) * 1.6 + vec2(row * .11, luck)) * .4;
+  float half_ = pitch * mix(.09, .15, quiet * quiet);
   int back = born - int(row);
   if (back >= 0 && back < ${RINGS}) {
     int slot = (int(row) % ${RINGS} + ${RINGS}) % ${RINGS};
@@ -280,49 +267,41 @@ void main() {
   paint = vec4(colour * a, a);
 }`;
 
-// The print of the playing album (sleeves.mjs) over the whole window, cut finer. What each picture is made of answers the
-// notes: ridges and towers rise, rays and arches fill, dots grow, water runs higher.
+// The print of the playing album (sleeves.mjs) over the whole window, cut finer, its picture drifting.
 const SLEEVE = `${HEAD}
-uniform float notes[12];
-uniform float hears;
 uniform int picture, upright;
 uniform float n[${NUMBERS}];
 out vec4 paint;
-float note(float at) {
-  at = fract(at) * 12.;
-  int i = int(at) % 12;
-  return hears * mix(notes[i], notes[(i + 1) % 12], smoothstep(0., 1., fract(at))) * (.4 + .6 * level);
-}
 float past(float edge, float at) { return smoothstep(-.006, .006, at - edge); }
 float moved(vec2 p) {
-  float wide = n[2], tall = n[3] * (1. + .7 * hears * level) / 26.;
+  float wide = n[2], tall = n[3] / 26.;
   return tall * sin(p.x * wide + n[0] + p.y * 3. + clock * .4) + tall * .4 * sin(p.x * wide * 2.1 + n[1] - clock * .23);
 }
 float ink_(vec2 p) {
   if (picture == 0) {
     vec2 v = (p - vec2(n[0], n[1])) / n[2];
     float d = length(v), lit = n[3] + song * 6.28319;
-    float sky = .1 + .12 * smoothstep(.55, 1., p.y) + .8 * note(atan(v.x, -v.y) / 6.28319) * exp(-max(0., d - 1.) * 1.1);
+    float sky = .1 + .12 * smoothstep(.55, 1., p.y);
     return mix(.62 + .38 * dot(v, vec2(cos(lit), sin(lit))), sky, past(1., d));
   }
   if (picture == 1) {
     float t = mix(.9, .07, past(n[10], length(p - vec2(n[9], .22))));
     for (int at = 0; at < 3; at++) {
       float k = n[at * 3 + 2], slide = clock * .035 * float(at + 1);
-      float ridge = .42 + float(at) * .19 + .09 * sin((p.x + slide) * k + n[at * 3]) + .035 * sin((p.x + slide) * k * 2.7 + n[at * 3 + 1]) - .3 * note(p.x * .5 + float(at) * .31);
+      float ridge = .42 + float(at) * .19 + .09 * sin((p.x + slide) * k + n[at * 3]) + .035 * sin((p.x + slide) * k * 2.7 + n[at * 3 + 1]);
       t = mix(t, at == 0 ? .34 : at == 1 ? .62 : .95, past(ridge, p.y));
     }
     return t;
   }
   if (picture == 2) {
-    float a = length(p - vec2(n[0], n[1])), b = length(p - vec2(n[2], n[3])), high = .25 * mix(1., .55 + .9 * level, hears);
-    return .5 + high * (cos(a * n[4] - clock * 1.1) + cos(b * n[4] - clock * .9)) + .3 * (note(a) - .3 * hears);
+    float a = length(p - vec2(n[0], n[1])), b = length(p - vec2(n[2], n[3]));
+    return .5 + .25 * (cos(a * n[4] - clock * 1.1) + cos(b * n[4] - clock * .9));
   }
-  if (picture == 3) return .1 + .75 * smoothstep(-1., 1., sin(p.x * n[2] * .5 + n[1] + p.y * 5. + clock * .3)) * mix(1., .6, hears) + .5 * note(p.y * .8 + p.x * .2);
+  if (picture == 3) return .1 + .75 * smoothstep(-1., 1., sin(p.x * n[2] * .5 + n[1] + p.y * 5. + clock * .3));
   if (picture == 4) {
     float at = p.x * n[0], i = floor(at), wide = n[0];
     int stands = int(mod(i, wide));
-    float top = mix(n[1 + stands], .84 - .06 * hash(i) - .72 * note((i + .5) / 12.) , hears);
+    float top = n[1 + stands];
     // The gap between two towers is narrower than a line, and keeps their sides apart.
     return mix(.08, n[13 + stands], past(top, p.y) * smoothstep(0., .06, min(fract(at), 1. - fract(at))));
   }
@@ -330,20 +309,20 @@ float ink_(vec2 p) {
     vec2 v = p - vec2(n[0], n[1]);
     float d = length(v), r = n[3], around = atan(-v.y, v.x) / 3.14159;
     float beam = sin((around * n[2] + clock * .12) * 3.14159);
-    float t = mix(.06, .55 + .4 * note(around * .5) - .15 * hears, smoothstep(-.12, .12, beam));
+    float t = mix(.06, .55, smoothstep(-.12, .12, beam));
     t = mix(.9, t, past(r + .045, d));
     t = mix(.04, t, past(r, d));
     return mix(t, .8 - .25 * smoothstep(0., .4, p.y - n[1]), past(n[1], p.y));
   }
   if (picture == 6) {
     float spring = n[1] - .42, d = p.y < spring ? length(p - vec2(n[0], spring)) : abs(p.x - n[0]);
-    float at = d / n[2] - clock * .16, band = floor(at * .5);
-    float t = mix(.1, .85 * (1. - .45 * hears) + .6 * note(band / 12.), smoothstep(-.12, .12, -sin(at * 3.14159)));
+    float at = d / n[2] - clock * .16;
+    float t = mix(.1, .85, smoothstep(-.12, .12, -sin(at * 3.14159)));
     return mix(t, .06, past(n[1], p.y));
   }
   vec2 cell = floor(p * n[0]), v = fract(p * n[0]) - .5;
   float far = length((cell + .5) / n[0] - vec2(n[1], n[2])), own = hash(cell + 7.);
-  float r = (.45 - .3 * min(1., far)) * mix(1. + .08 * sin(clock * .8 + own * 6.3), .6, hears) + .5 * note(own);
+  float r = (.45 - .3 * min(1., far)) * (1. + .08 * sin(clock * .8 + own * 6.3));
   return mix(.92, .08, smoothstep(-.03, .03, length(v) - min(r, .47)));
 }
 void main() {
@@ -366,36 +345,16 @@ void main() {
   paint = vec4(tint(clamp(1.1 - reach * 1.2, 0., 1.)) * a, a);
 }`;
 
-// Water seen from its edge, in level lines. A drop's rings lift them, and lean the moon's light aside.
+// Water seen from its edge, in level lines that sway, and lean the moon's light aside.
 const WATER = `${HEAD}
-uniform int fallen;
-uniform vec4 drops[${DROPS}];   // where each fell, how many seconds ago, and how hard
 out vec4 paint;
 void main() {
   vec2 p = vec2(gl_FragCoord.x - size.x * .5, size.y - gl_FragCoord.y) / size.y;
   // The far side is at the top, and smaller: where this point lies on the water.
   float near = p.y + .3;
   vec2 w = vec2(p.x, -1.4) / near;
-  float high = .012 * sin(w.x * 5. + w.y * 4. + clock * .7) + .009 * sin(w.x * -8. + w.y * 6. + clock * .9);
-  vec2 lean = vec2(.05 * cos(w.x * 5. + w.y * 4. + clock * .7), .09 * cos(w.x * -8. + w.y * 6. + clock * .9));
-  float rings = 0., slope = 0.;
-  for (int at = 0; at < fallen; at++) {
-    vec4 drop = drops[at];
-    vec2 v = w - drop.xy;
-    float r = length(v), behind = drop.z * .15 - r;
-    // The rings are a few waves wide, wider as they go, and weaker.
-    float wide = .085 + .015 * drop.z;
-    if (abs(behind - wide) > wide * 2.4) continue;
-    float there = (behind - wide) / wide;
-    float strong = drop.w * smoothstep(0., .05, r) * exp(-there * there) * smoothstep(0., .9, drop.z) * exp(-drop.z * .21) * (1. - smoothstep(${(DROP_LASTS - 3).toFixed(1)}, ${DROP_LASTS.toFixed(1)}, drop.z));
-    float turn = behind * 52.;
-    rings += .034 * strong * sin(turn);
-    slope += strong * abs(v.y) / max(r, .02);
-    lean += v / max(r, .02) * strong * cos(turn) * smoothstep(.34, .62, near);
-  }
-  // Where strong rings meet, together they lift the lines less than they would, or one line would fold over the next.
-  slope *= .79 / near;
-  high += rings / sqrt(1. + slope * slope * 3.6);
+  float high = .02 * (noise(w * vec2(1.7, 1.1) + vec2(clock * .06, luck)) - .5) + .012 * sin(w.x * 5. + w.y * 4. + clock * .35) + .009 * sin(w.x * -8. + w.y * 6. + clock * .45);
+  vec2 lean = vec2(.05 * cos(w.x * 5. + w.y * 4. + clock * .35), .09 * cos(w.x * -8. + w.y * 6. + clock * .45));
   float pitch = 6. * unit / size.y;
   float level_ = p.y + high * .32 * near;
   float at = level_ / pitch, steep = max(length(vec2(dFdx(level_), dFdy(level_))) * size.y, .3), gap = pitch * size.y / steep;
@@ -405,7 +364,7 @@ void main() {
   float radius = min(.135, size.x / size.y * .15), d = length(over) / radius;
   float row = floor(at);
   float path = exp(-pow(over.x / (radius * mix(.55, 1.5, smoothstep(.3, 1., p.y))), 2.)) * smoothstep(.9, 1.5, d) * step(0., over.y);
-  if (path > .01) path *= smoothstep(.38, .62, noise(vec2(p.x * 11. + row * 5.3, row * .7 + clock * .5)) + lean.y * .3);
+  if (path > .01) path *= smoothstep(.38, .62, noise(vec2(p.x * 11. + row * 5.3, row * .7 + clock * .15)) + lean.y * .3);
   float edge = .5 * fwidth(d), face = 0.;
   if (d < 1. + edge) {
     float seas = noise(over / radius * 2.3 + 9.) * .65 + noise(over / radius * 5.7 + 2.) * .35;
@@ -482,7 +441,11 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   let stopped = false;
   let turning = false;
   let speed = 0;
-  let clock = 0;
+  // Everything drifts at a rate that wanders, from another start each time.
+  const luck = Math.random() * 40;
+  const early = Math.floor(Math.random() * 9000);
+  const [drifts, rolls, sends] = [wander(0.5, 1.5, 11), wander(0.6, 1.4, 13), wander(0.6, 1.4, 12)];
+  let clock = Math.random() * 400;
   let place = 0;      // rows gone by
   let born = 0;       // the newest row's number
   let sentPlace = RINGS;
@@ -491,23 +454,19 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   let along = 0;
   let drawnAlong = 0;
   let heard = null;
-  let hears = 0;
   let carries = 0;
   let opened = -Infinity;
   let print = null;
-  // A few have fallen already, so the water is never blank, also with reduced motion.
-  const drops = Array.from({ length: DROPS }, (_, at) => ({ x: [-0.42, 0.5, 0.06][at] ?? 0, y: [-1.35, -1.9, -1.6][at] ?? 0, at: at < 3 ? -[6.4, 4, 1.9][at] : -Infinity, hard: 0.8 }));
-  let fell = 3;
   let rings = { from: null, to: null, start: 0 };
 
   const slotOf = (row) => ((row % ROWS) + ROWS) % ROWS;
   function lay(row) {
     const slot = slotOf(row) * COLUMNS;
-    for (let at = 0; at < COLUMNS; at += 1) { raisedBy[slot + at] = 0; heights[slot + at] = quietLand(across[at], row); }
+    for (let at = 0; at < COLUMNS; at += 1) { raisedBy[slot + at] = 0; heights[slot + at] = quietLand(across[at], row + early); }
   }
   // The rows still near rise and fall with the music; the further back, the less they change.
   function raise(lapse) {
-    if (!heard && !hears) return;
+    if (!heard) return;
     const shape = across.map((x) => (heard ? heardLand(x, heard) : 0));
     for (let back = 0; back < LIVE; back += 1) {
       const row = born - back, slot = slotOf(row) * COLUMNS;
@@ -515,7 +474,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       if (pull <= 0) continue;
       for (let at = 0; at < COLUMNS; at += 1) {
         raisedBy[slot + at] += (shape[at] - raisedBy[slot + at]) * pull;
-        heights[slot + at] = quietLand(across[at], row) * (1 - 0.4 * Math.min(1, raisedBy[slot + at] * 3)) + raisedBy[slot + at];
+        heights[slot + at] = quietLand(across[at], row + early) * (1 - 0.4 * Math.min(1, raisedBy[slot + at] * 3)) + raisedBy[slot + at];
       }
     }
   }
@@ -528,17 +487,6 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       for (let at = 0; at < 12; at += 1) sent[slot + at] = Math.max(sent[slot + at], heard.chroma[FIFTHS[at]] ** 2 * (0.35 + 0.65 * heard.level));
     }
     sent[slot + 12] = carries;
-  }
-
-  // A drop now and then, where the loudest note lies; with nothing to hear, anywhere.
-  function rain() {
-    if (clock - Math.max(...drops.map((drop) => drop.at)) < DROP_EVERY) return;
-    // D is in the middle, as in the hills.
-    const sounds = FIFTHS.map((_, at) => heard?.chroma[(at * 7 + 8) % 12] ?? 0);
-    const loudest = heard ? sounds.indexOf(Math.max(...sounds)) : fell * 5 % 12;
-    const aside = (fell * 0.618034) % 1;
-    drops[fell % DROPS] = { x: (loudest - 6) * 0.15 + (aside - 0.5) * 0.4, y: -1.2 - 0.95 * ((aside * 7.3) % 1), at: clock, hard: heard ? 0.45 + 0.55 * heard.level : 0.7 };
-    fell += 1;
   }
 
   // Each scene's shaders are prepared the first time it is shown, not all of them at once, which holds a frame up.
@@ -578,9 +526,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       gl.uniform1f(places.dark, colour.dark ? 1 : 0);
       gl.uniform1f(places.song, drawnAlong);
       gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
-      gl.uniform1f(places.level, heard?.level ?? 0);
-      gl.uniform1f(places.clock, clock);
+      // A sleeve's picture is large and plain, and drifts slower still.
+      gl.uniform1f(places.clock, scene === "sleeve" ? clock / 4 : clock);
       gl.uniform1f(places.phase, moonPhase());
+      gl.uniform1f(places.luck, luck);
       return places;
     };
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -589,14 +538,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enableVertexAttribArray(0);
     if (scene === "stars") {
-      const places = use(ready("night"));
-      gl.uniform1f(places.hears, hears);
-      gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
+      use(ready("night"));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "sleeve") {
       const places = use(ready("sleeve"));
-      gl.uniform1f(places.hears, hears);
-      gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
       gl.uniform1i(places.picture, print?.picture ?? 0);
       gl.uniform1i(places.upright, print?.upright ? 1 : 0);
       gl.uniform1fv(places.n, Array.from({ length: NUMBERS }, (_, at) => print?.numbers[at] ?? 0));
@@ -608,10 +553,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEARD, RINGS, 0, gl.RED, gl.FLOAT, sent);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "water") {
-      const places = use(ready("water"));
-      const falling = drops.filter(({ at }) => clock - at < DROP_LASTS);
-      gl.uniform1i(places.fallen, falling.length);
-      if (falling.length) gl.uniform4fv(places.drops, falling.flatMap(({ x, y, at, hard }) => [x, y, clock - at, hard]));
+      use(ready("water"));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
       use(ready("sky"));
@@ -651,18 +593,16 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     speed = reduced.matches ? 0 : ease(speed, turning ? 1 : 0, 700, 0.01);
     if (speed) {
       moving = true;
-      clock += lapse / 1000 * speed;
-      place += lapse / ROW_MS * speed;
+      clock += lapse / 1000 * speed * drifts(lapse / 1000);
+      place += lapse / ROW_MS * speed * rolls(lapse / 1000);
       while (place >= born + 1) { born += 1; lay(born); }
-      sentPlace += lapse / RING_MS * speed;
+      sentPlace += lapse / RING_MS * speed * sends(lapse / 1000);
       while (sentPlace >= sentBorn + 1) { sentBorn += 1; sent.fill(0, sentBorn % RINGS * HEARD, (sentBorn % RINGS + 1) * HEARD); }
       carries = ease(carries, heard ? 1 : 0, 1500);
       send();
     }
-    hears = ease(hears, heard ? 1 : 0, 1500);
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
     if (scene === "hills") raise(lapse);
-    if (scene === "water" && speed) rain();
     if (draw(now) || heard) moving = true;
     if (moving && !document.hidden) paint(); else last = 0;
   }
