@@ -19,7 +19,7 @@ function frames() {
   };
 }
 
-const everyFrame = { again: (fn) => requestAnimationFrame(fn) };
+const everyFrame = { again: (fn) => globalThis.requestAnimationFrame(fn) };
 
 const E = [0, 0, 0, 0, 1, 0.1, 0, 0, 0, 0, 0, 0];
 const sound = (fields) => ({ type: "sound", level: 0.8, pulse: 0, tempo: 120, chroma: E, ...fields });
