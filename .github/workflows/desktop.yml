@@ -67,7 +67,7 @@ jobs:
         run: |
           installer=true
           if [ "$RUNNER_OS" = Windows ] && [ "$GITHUB_EVENT_NAME" = pull_request ] &&
-            git diff --quiet HEAD^1 HEAD -- app/package.json app/package-lock.json 'app/pack*' 'app/*release*' 'app/*update*' app/build.mjs; then
+            git diff --quiet HEAD^1 HEAD -- .github/workflows/desktop.yml app/package.json app/package-lock.json 'app/pack*' 'app/*release*' 'app/*update*' app/build.mjs; then
             installer=false
           fi
           echo "installer=$installer" >> "$GITHUB_OUTPUT"
