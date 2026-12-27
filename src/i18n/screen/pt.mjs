@@ -1329,4 +1329,5 @@ export default {
   "Medium: best sound, about 2.3 GB": "Medium: o melhor som, cerca de 2,3 GB",
   "Small Music: faster, lighter, about 1.2 GB": "Small Music: mais rápido e leve, cerca de 1,2 GB",
   "Making music on this computer": "Fazer música neste computador",
+  "NetEase's player stopped twice, so {title} was passed over.": "O player do NetEase parou duas vezes, então “{title}” foi pulada.",
 };

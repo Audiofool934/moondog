@@ -869,6 +869,11 @@ export async function runMoondogTui({
     if (ended === "failed") setFooter(tr("Off air: the next record couldn't be made."), failure);
     tui.requestRender();
   }) ?? null;
+  const stopWatchingLost = application.neteasePlayer?.onSongLost?.((song) => {
+    if (cleanedUp) return;
+    setFooter(tr("NetEase's player stopped twice, so {title} was passed over.", { title: safeInlineText(song.title) }), failure);
+    tui.requestRender();
+  }) ?? null;
   const transportController = new AbortController();
   let remoteControls = Promise.resolve();
   let latestControl = 0;
@@ -1608,6 +1613,7 @@ export async function runMoondogTui({
     stopWatchingFirstRun?.();
     stopWatchingPreviews?.();
     stopWatchingStream?.();
+    stopWatchingLost?.();
     stopWatchingSetup?.();
     clearInterval(indicator);
     indicator = null;

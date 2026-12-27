@@ -372,3 +372,11 @@ test("an answer dropped for a press does not leave the service unwatched, and a 
   assert.deepEqual([relay.starting, played], [null, ["D", "E"]]);
   relay.cancel();
 });
+
+test("a service that gives up on its songs by itself hands over at once", async () => {
+  const each = stage(runsOf(song("A", true), song("B", false), song("D", true)));
+  each.relay.localStopped("ended");
+  each.service.override = () => ({ state: "stopped", at: -1, lost: true });
+  await each.run(4_000);
+  assert.deepEqual([each.played, each.relay.active], [["B", "D"], true]);
+});

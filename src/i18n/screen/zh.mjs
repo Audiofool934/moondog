@@ -1329,4 +1329,5 @@ export default {
   "Medium: best sound, about 2.3 GB": "Medium：音质最好，约 2.3 GB",
   "Small Music: faster, lighter, about 1.2 GB": "Small Music：更快更轻，约 1.2 GB",
   "Making music on this computer": "在这台电脑上做音乐",
+  "NetEase's player stopped twice, so {title} was passed over.": "网易云的播放器停了两次，已跳过《{title}》。",
 };

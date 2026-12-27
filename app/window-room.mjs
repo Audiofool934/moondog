@@ -1466,6 +1466,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     clearTimeout(handedTimer);
     handedTimer = setTimeout(() => void refreshPlayer({ queue: true }), 900);
   }) ?? null;
+  const unsubscribeLost = base.neteasePlayer?.onSongLost?.((song) => {
+    if (!closed) send({ type: "song-lost", title: song.title });
+  }) ?? null;
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
@@ -2035,6 +2038,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unsubscribeFolders?.();
       unsubscribeSound?.();
       unsubscribeSongsAfter?.();
+      unsubscribeLost?.();
       clearTimeout(handedTimer);
       clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);

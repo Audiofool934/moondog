@@ -1849,7 +1849,7 @@ export class MoondogApplication {
         at: exact >= 0 ? exact : place(({ entry }) => storedRecordingAgrees(entry, item.name, item.artists ?? [])) };
     }
     const now = await this.neteaseNowPlaying();
-    if (!now.song) return { state: "stopped", at: -1 };
+    if (!now.song) return { state: "stopped", at: -1, lost: now.lost === true };
     return { state: now.state, position_ms: now.position_ms, duration_ms: now.song.duration_ms ?? undefined,
       at: place(({ entry }) => entry.title === now.song.title && (!entry.artist_credit || entry.artist_credit === now.song.artists.join(", "))) };
   }

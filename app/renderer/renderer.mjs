@@ -2566,6 +2566,7 @@ function receive({ data }) {
   if (SETTINGS_MESSAGES.has(data.type)) settings.receive(data);
   pickers.receive(data);
   if (data.type === "player-error") notice(t("noticePlaybackFailed"));
+  if (data.type === "song-lost") notice(t("noticeSongLost", { title: data.title }));
   if (data.type === "sessions-deleted") { for (const id of data.ids) { photos.forget(id); longDrafts.delete(id); } }
   if (data.type === "composer-draft") receiveDraft(data);
   if (data.type === "library-draft-unavailable") {

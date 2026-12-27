@@ -1326,6 +1326,7 @@ With Spotify connected, the agent plays the full songs on Spotify instead.
 
 NetEase Music (网易云音乐) plays whole songs through NetEase's own command line tool, for listeners in mainland China.
 Install it with `npm install -g @music163/ncm-cli` and `brew install mpv`, and sign in with `ncm-cli login`; then `/service netease` uses it.
+When its player quits within 15 seconds of a song's start, Moondog starts the song once more; if that fails too, it says so and goes on with the next song.
 Moondog never reads its key or sign-in.
 Songs NetEase marks as not playable are not sent, and Moondog says so.
 Each search sends NetEase a short summary of the request.
