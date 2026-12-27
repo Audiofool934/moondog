@@ -218,7 +218,7 @@ void main() {
   a = max(a * .9, point);
 
   float x = p.x / size.y - size.x / size.y * .5;
-  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), .1, colour, a);
+  stand(p, size.y * (.87 - .075 * exp(-pow((x + .34) / .42, 2.)) - .035 * exp(-pow((x - .55) / .3, 2.)) + .008 * noise(vec2(x * 9., 2.))), .058, colour, a);
   paint = vec4(colour * a, a);
 }`;
 
@@ -289,7 +289,7 @@ void main() {
   colour = mix(colour, ink, lamp);
   a = max(a, lamp * open);
   // The ground keeps still under the mast.
-  stand(p, hill, .1 * smoothstep(.02, .3, abs(x)), colour, a);
+  stand(p, hill, .058 * smoothstep(.02, .3, abs(x)), colour, a);
   paint = vec4(colour * a, a);
 }`;
 
