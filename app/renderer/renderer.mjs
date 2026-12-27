@@ -1048,6 +1048,8 @@ let leadHeight = 0;
 // Whether the pointer was put on the record, rather than the record moving under a still pointer.
 let aimed = false;
 const talking = () => Boolean(record) && !room.classList.contains("empty");
+// The record above the words turns while music plays and it can be seen: not folded away, nor behind the full window.
+const turnRecord = () => record?.turn(nowPlaying()?.playing && (!talking() || fold.dock < 1) && !fullWindow.on);
 const lerp = (from, to, at) => from + (to - from) * at;
 // Folded by hand, or as far as the view is from home, either way.
 function foldWanted(size) {
@@ -1237,7 +1239,7 @@ function placeRecord() {
     // The words fade out just under the record.
     scroller.style.setProperty("--veil", `${Math.max(BAR, bottom + 10).toFixed(1)}px`);
   }
-  record.turn(nowPlaying()?.playing && at.dock < 1 && !fullWindow.on);
+  turnRecord();
   // A room that changed (the conversation did, or the record folded) keeps an anchored view at its
   // place; a view in hand stays on the same words, held there by the browser.
   if (leadHeight !== reach) { leadHeight = reach; lead.style.height = `${reach}px`; keep(); }
@@ -1363,6 +1365,7 @@ const fullWindow = createFullWindow({ $, t: tr, store, room: {
     renderPanels();
     renderInspector();
     placeSoon();
+    turnRecord();
     input.focus({ preventScroll: true });
   },
 } });
@@ -1399,7 +1402,7 @@ function renderEmpty(empty) {
     leadHeight = 0;
     lead.style.height = "";
     scroller.style.removeProperty("--veil");
-    record.turn(nowPlaying()?.playing);
+    turnRecord();
   } else placeRecord();
   const to = recordButton.getBoundingClientRect();
   if (from?.width && to.width && !reduced.matches) {
@@ -2135,7 +2138,7 @@ function renderInspector() {
     if (!now.making) drawControls(now, $("mini-toggle"), $("mini-next"));
   }
   placeTitle();
-  record?.turn(now?.playing && (!talking() || fold.dock < 1));
+  turnRecord();
   const down = armDown(now);
   const pressed = toggled?.playing === down && Date.now() < toggled.until;
   record?.needle(down, false, pressed);
