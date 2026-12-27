@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { createMotionSwitch } from "../../app/renderer/motion-switch.mjs";
-import { BANDS, createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
+import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
 import { heardLand } from "../../app/renderer/scenes.mjs";
 
 // Frames run by hand, 16 ms apart, in place of the window's animation frames.
@@ -83,28 +82,20 @@ test("the hills rise where the notes lie, a fifth apart, and stay flat in silenc
   assert.equal(heardLand(C, { level: 1, chroma: only() }), 0);
 });
 
-test("a band of the meter rises at once, falls slowly, and leaves its peak standing for a moment", () => {
+test("the drums and bass rise at once, fall quickly and come to rest", () => {
   const clock = frames();
   const motion = createMusicMotion({}, everyFrame);
   motion.draw(() => {});
-  const bands = (value) => Array.from({ length: BANDS }, (_, band) => (band === 3 ? value : 0));
-  for (let i = 0; i < 6; i += 1) { motion.hear(sound({ bands: bands(0.9) })); clock.run(1); }
-  assert.ok(motion.values.bands[3] > 0.85);
-  assert.equal(motion.values.bands[4], 0, "each band moves alone");
-  for (let i = 0; i < 20; i += 1) { motion.hear(sound({ bands: bands(0) })); clock.run(1); }
-  assert.ok(motion.values.bands[3] < 0.4 && motion.values.bands[3] > 0.1, "it falls as a needle does");
-  assert.ok(motion.values.peaks[3] > 0.85, "the peak is held");
-  motion.hear(sound({ bands: [1, 1] }));
-  assert.ok(motion.values.bands[0] < 0.01, "a message with another number of bands is passed over");
+  for (let i = 0; i < 6; i += 1) { motion.hear(sound({ bass: 0.9 })); clock.run(1); }
+  assert.ok(motion.values.bass > 0.85);
+  for (let i = 0; i < 12; i += 1) { motion.hear(sound({ bass: 0 })); clock.run(1); }
+  assert.ok(motion.values.bass < 0.45 && motion.values.bass > 0.1, "it falls without dropping");
+  motion.hear(sound());
+  assert.ok(Number.isFinite(motion.values.bass), "a message without it counts as none");
   motion.hear({ type: "sound", quiet: true });
   clock.run(400);
   assert.equal(clock.pending, 0);
-  assert.ok(motion.values.bands.every((band) => band === 0) && motion.values.peaks.every((peak) => peak === 0), "all of it comes to rest");
-});
-
-test("the window's meter has as many bands as the helper sends", async () => {
-  const swift = await readFile(new URL("../../app/native/listen.swift", import.meta.url), "utf8");
-  assert.equal(Number(/private let BANDS = (\d+)/u.exec(swift)[1]), BANDS);
+  assert.equal(motion.values.bass, 0);
 });
 
 test("the record's switch turns moving with the music on, and says so when nothing can be heard", async (context) => {
