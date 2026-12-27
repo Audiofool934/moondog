@@ -2,6 +2,7 @@ import { getCellDimensions, getKeybindings, truncateToWidth, visibleWidth, wrapT
 
 import { toneRecord } from "./brand-components.mjs";
 import { sanitizeTerminalText } from "./format-output.mjs";
+import { paintLine } from "./paint-line.mjs";
 import { renderLunarRecordLayers } from "./terminal-art.mjs";
 import { screenTranslator } from "../../i18n/index.mjs";
 
@@ -36,12 +37,6 @@ export function playbackServiceChoices(tr, { netease = "unavailable", current = 
 
 function clean(value) {
   return sanitizeTerminalText(String(value ?? "")).replace(/\s+/gu, " ").trim();
-}
-
-function paint(value, width, theme) {
-  const clipped = truncateToWidth(value, width, "");
-  const line = clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-  return theme.plain ? line.replace(/\u001b\[[\d;:]*m/g, "") : theme.background(theme.text(line));
 }
 
 /**
@@ -118,7 +113,7 @@ export class FirstRunView {
     const top = Math.floor((height - artRows) / 2);
     return Array.from({ length: height }, (_, row) => {
       const line = art[row - top] ?? "";
-      return paint(copy[row - top] === undefined ? "" : left + line + " ".repeat(Math.max(0, artColumns - visibleWidth(line)) + 3) + copy[row - top], columns, theme);
+      return paintLine(copy[row - top] === undefined ? "" : left + line + " ".repeat(Math.max(0, artColumns - visibleWidth(line)) + 3) + copy[row - top], columns, theme);
     });
   }
 
@@ -165,6 +160,6 @@ export class FirstRunView {
       .find((candidate) => candidate.length <= space) ?? (space > 0 ? parts(false, false, false).slice(-space) : []);
     const lines = [...above, ...items];
     if (centered) lines.unshift(...Array(Math.max(0, Math.floor((height - lines.length) / 2))).fill(""));
-    return Array.from({ length: height }, (_, row) => paint(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
+    return Array.from({ length: height }, (_, row) => paintLine(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
   }
 }

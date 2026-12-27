@@ -366,7 +366,7 @@ function collection() {
       albums.set(b.id, b);
     }
   }
-  // PROTOTYPE (music map): a few hundred made-up albums, so the map can be judged at the size of a real library.
+  // A few hundred made-up albums, so the Library can be judged at the size of a real one.
   // Only the album browser fixture supplies these covers with simulated tracks.
   const WORDS_A = ["Quiet", "Paper", "Night", "Glass", "Low", "Salt", "Northern", "Slow", "Borrowed", "Second", "Amber", "Open", "Small", "Last", "Winter", "Green", "Electric", "Soft", "Harbour", "Empty"];
   const WORDS_B = ["Rooms", "Rivers", "Signals", "Letters", "Gardens", "Hours", "Maps", "Windows", "Weather", "Stations", "Fields", "Songs", "Tides", "Lanterns"];
@@ -1371,7 +1371,6 @@ core.onmessage = ({ data }) => {
   if (data.type === "taste-choice") {
     const key = data.target.entityType === "track" ? `track:${data.target.label.toLowerCase()}|${data.target.artistCredit.toLowerCase()}` : `artist:${data.target.label.toLowerCase()}`;
     if (data.stance === "retract") taste.choices.delete(key); else taste.choices.set(key, data.stance);
-    send({ type: "taste-saved", key: data.key, stance: data.stance });
     send(tastePage());
   }
   if (data.type === "taste-report") send({ type: "local", session: "s1", markdown: "# Your listening\n\n18,406 plays · 1,212.5 h · 3,904 tracks\n\n## Across the years\n\n1. The Hollow Pines\n2. Juniper & Vale\n3. Okara Strings" });

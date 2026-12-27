@@ -18,7 +18,6 @@ import {
 } from "./apple-library-source-status.mjs";
 import {
   computeAppleProjectionInputDigest,
-  defaultAppleMusicProjectionPath,
   defaultAppleMusicProjectionPathFor,
   isUuid,
   listAppleMusicImportBatches,
@@ -26,7 +25,6 @@ import {
 } from "../importers/apple-music-library/index.mjs";
 import { isPlainObject } from "./values.mjs";
 
-export { defaultAppleMusicProjectionPath };
 
 export function resolveAppleMusicProjectionPath(environment = process.env) {
   const configured = environment.MOONDOG_APPLE_PROJECTION_PATH?.trim();

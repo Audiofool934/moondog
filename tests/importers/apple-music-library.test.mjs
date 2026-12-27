@@ -18,7 +18,7 @@ import { canonicalizeJson } from "../../scripts/contract-semantics.mjs";
 import { listAppleLibraryImportHistory } from "../../src/core/apple-library-source-status.mjs";
 import {
   AppleMusicImportError,
-  inspectAppleMusicLibraryFile,
+  buildAppleMusicLibraryImport,
   normalizeAppleMusicLibrary,
   parseAppleMusicLibraryBuffer,
   writeAppleMusicImportBatch,
@@ -107,36 +107,6 @@ test("failure to record an optional save date leaves a readable, successfully im
   assert.ok((await readdir(importsRoot)).every(name => !name.startsWith(".")));
 });
 
-test("inspect returns only aggregate, non-writing information", async () => {
-  const result = await inspectAppleMusicLibraryFile(fixturePath);
-
-  assert.equal(result.ok, true);
-  assert.equal(result.writes_performed, false);
-  assert.deepEqual(result.counts, {
-    tracks: 3,
-    playlists: 1,
-    playlist_item_references: 2,
-    provisional_track_candidates: 3,
-    aggregate_track_snapshots: 3,
-    core_listening_events: 0,
-    core_taste_events: 0,
-  });
-  assert.equal(result.coverage.aggregate_play_count, 1);
-  assert.equal(result.coverage.last_played_at, 1);
-  assert.equal(result.coverage.local_file_reference, 1);
-
-  const serialized = JSON.stringify(result);
-  for (const forbidden of [
-    "Synthetic Alpha",
-    "Example Artist",
-    "Private Synthetic Playlist",
-    "AAAABBBBCCCCDDDD",
-    "file:///Users/synthetic/private/",
-  ]) {
-    assert.equal(serialized.includes(forbidden), false);
-  }
-});
-
 test("normalization creates provisional TrackRefs and aggregate snapshots only", async () => {
   const records = await normalizedFixture();
 
@@ -144,6 +114,9 @@ test("normalization creates provisional TrackRefs and aggregate snapshots only",
   assert.equal(records.trackSnapshots.length, 3);
   assert.equal(records.manifest.counts.core_listening_events, 0);
   assert.equal(records.manifest.counts.core_taste_events, 0);
+  assert.equal(records.manifest.coverage.aggregate_play_count, 1);
+  assert.equal(records.manifest.coverage.last_played_at, 1);
+  assert.equal(records.manifest.coverage.local_file_reference, 1);
   assert.equal(
     records.manifest.semantics.aggregate_counts_expanded_into_events,
     false,
@@ -451,7 +424,7 @@ test("parser failures never echo private source text", async (t) => {
     fixtureXml.replace("Synthetic Alpha", `&${marker};`),
   );
 
-  await assert.rejects(inspectAppleMusicLibraryFile(inputPath), (error) => {
+  await assert.rejects(buildAppleMusicLibraryImport(inputPath), (error) => {
     assert.equal(error.code, "plist_parse_diagnostic");
     assert.equal(error.message.includes(marker), false);
     return true;

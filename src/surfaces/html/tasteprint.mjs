@@ -1,14 +1,9 @@
+import { isPlainObject } from "../../core/values.mjs";
 import { recentListeningPeriod } from "../cli/taste-period.mjs";
 import { musicProviderLabel } from "../../profile/music-providers.mjs";
 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/gu;
 const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/gu;
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 function cleanText(value, maximum = 240) {
   if (typeof value !== "string") return "";
@@ -1914,8 +1909,6 @@ export function renderTasteprintHtml(profile, options = {}) {
   const collection = view.collection?.metrics ?? [];
   const duration = durationMetric(coverage);
   const context = view.behavior.context;
-  const profiledEvents =
-    context.effective_events_profiled ?? coverage.profiled_listening_events;
   const resolvedShare = percentage(
     coverage.resolved_listening_tracks,
     coverage.listening_tracks,

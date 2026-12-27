@@ -35,7 +35,7 @@ import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, toolti
 import { wearTheme } from "./theme.mjs";
 import { createMotionSwitch } from "./motion-switch.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
-import { printedSleeve, thumb } from "./sleeves.mjs";
+import { thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
 import { createLightbox, readImage } from "./pictures.mjs";
 import { createUpNext } from "./up-next.mjs";
