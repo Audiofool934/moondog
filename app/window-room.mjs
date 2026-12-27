@@ -653,6 +653,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (noteLimit(error)) { send(limited()); schedulePlayer(); return; }
       send({ type: "player-error", action, message: errorText(error) });
     }
+    base.followPlayer?.();
     // Spotify takes a moment to report a skip.
     await refreshPlayer({ chosen: !musicApp });
     setTimeout(() => void refreshPlayer({ chosen: !musicApp }), 900);
@@ -1443,7 +1444,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     clearTimeout(libraryTimer);
     libraryTimer = setTimeout(() => { void sendLibrary().catch(() => {}); }, 40);
   };
-  const unsubscribeSongsAfter = base.onSongsAfter?.(() => { if (!closed) void refreshPlayer({ queue: true }); }) ?? null;
+  let handedTimer = null;
+  const unsubscribeSongsAfter = base.onSongsAfter?.(() => {
+    if (closed) return;
+    void refreshPlayer({ queue: true });
+    // Spotify takes a moment to report the song it was just handed.
+    clearTimeout(handedTimer);
+    handedTimer = setTimeout(() => void refreshPlayer({ queue: true }), 900);
+  }) ?? null;
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
@@ -2000,6 +2008,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unsubscribeLibrary?.();
       unsubscribeFolders?.();
       unsubscribeSongsAfter?.();
+      clearTimeout(handedTimer);
       clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);

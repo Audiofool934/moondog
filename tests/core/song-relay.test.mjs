@@ -145,3 +145,63 @@ test("a player that answers at once, or fails at once, does not break the list",
     assert.equal(relay.active, false);
   }
 });
+
+test("a service set to repeat its songs hands over at the end all the same, and one set to repeat a song goes on with it", async () => {
+  const again = (repeats) => {
+    const each = stage(runsOf(song("B", false), song("D", true)));
+    each.service.state = "playing";
+    each.service.override = () => ({ state: "playing", at: 0, repeats: repeats(), position_ms: each.at.now % 60_000, duration_ms: 60_000 });
+    return each;
+  };
+  const list = again(() => false);
+  await list.run(59_000);
+  assert.deepEqual(list.played, []);
+  await list.run(3_000);
+  assert.deepEqual(list.played, ["D"]);
+
+  let one = true;
+  const single = again(() => one);
+  await single.run(200_000);
+  assert.deepEqual([single.played, single.relay.active], [[], true]);
+  one = false;
+  await single.run(42_000);
+  assert.deepEqual(single.played, ["D"]);
+});
+
+test("a jump near the end of a service's last song still hands over, and a song paused and put back to its start waits", async () => {
+  // Jumped from 20 s to 46 s, so the song ends at 34 s, where the service waits at its start.
+  const jumped = (told) => {
+    const each = stage(runsOf(song("B", false), song("D", true)));
+    each.service.state = "playing";
+    each.service.override = () => {
+      const { now } = each.at;
+      if (now < 20_000) return { state: "playing", at: 0, position_ms: now, duration_ms: 60_000 };
+      return now < 34_000 ? { state: "playing", at: 0, position_ms: now + 26_000, duration_ms: 60_000 } : { state: "paused", at: 0, position_ms: 0, duration_ms: 60_000 };
+    };
+    each.start = async () => { await each.run(20_000); if (told) each.relay.lookSoon(); };
+    return each;
+  };
+  const here = jumped(true);
+  await here.start();
+  await here.run(13_500);
+  assert.deepEqual(here.played, []);
+  await here.run(1_500);
+  assert.deepEqual(here.played, ["D"], "at once, when the jump was made in Moondog");
+  const elsewhere = jumped(false);
+  await elsewhere.start();
+  await elsewhere.run(30_000);
+  assert.deepEqual(elsewhere.played, ["D"], "soon, when it was made in the service's own app");
+
+  const put = stage(runsOf(song("B", false), song("D", true)));
+  put.service.state = "playing";
+  let position = null;
+  put.service.override = () => ({ state: position === null ? "playing" : "paused", at: 0, position_ms: position ?? put.at.now, duration_ms: 60_000 });
+  await put.run(20_000);
+  position = 20_000;
+  put.relay.lookSoon();
+  await put.run(2_000);
+  position = 0;
+  put.relay.lookSoon();
+  await put.run(300_000);
+  assert.deepEqual([put.played, put.relay.active], [[], true]);
+});

@@ -1624,6 +1624,11 @@ export class MoondogApplication {
     return () => listeners.delete(listener);
   }
 
+  /** The listener did something to a service's player, so a playlist that goes between players looks where it is now. */
+  followPlayer() {
+    relayBoardOf(this.musicPreviewPlayer).relay?.lookSoon();
+  }
+
   /** A skip past the last song a service has for now goes on to the next player's. False leaves the skip to the service. */
   async skipToNextRun() {
     return await relayBoardOf(this.musicPreviewPlayer).relay?.skip() === true;
@@ -1749,7 +1754,7 @@ export class MoondogApplication {
       if (!item) return { state: "stopped", at: -1 };
       // Spotify can play another copy of a recording than the one asked for, under the same names.
       const exact = place((song) => song.uri === item.uri);
-      return { state: player.is_playing === true ? "playing" : "paused", shuffled: player.shuffle_state === true, position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
+      return { state: player.is_playing === true ? "playing" : "paused", shuffled: player.shuffle_state === true, repeats: player.repeat_state === "track", position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
         at: exact >= 0 ? exact : place(({ entry }) => storedRecordingAgrees(entry, item.name, item.artists ?? [])) };
     }
     const now = await this.neteaseNowPlaying();
@@ -4034,7 +4039,11 @@ export class MoondogApplication {
     }).finally(selection.stop);
   }
 
-  spotifyControl({ action, ...parameters }, { signal } = {}) {
+  spotifyControl(request, options) {
+    return Promise.resolve(this.#controlSpotify(request, options)).finally(() => this.followPlayer());
+  }
+
+  #controlSpotify({ action, ...parameters }, { signal } = {}) {
     signal?.throwIfAborted();
     this.requireSpotifyNonRemovalAction();
     const service = this.requireSpotifyService();
