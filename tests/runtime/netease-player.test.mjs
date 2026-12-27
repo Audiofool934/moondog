@@ -668,7 +668,8 @@ test("a rate limit, uncertain start, or changed player keeps the next recording 
         await stopped;
       }
       await refused;
-      assert.deepEqual(attempts, [first.id]);
+      // A player that names no song at all is asked for the same one again.
+      assert.deepEqual(attempts, kind === "unknown" ? [first.id, first.id] : [first.id]);
       if (kind === "external") assert.equal((await player.nowPlaying()).song.title, queueSongs[2].name);
     } finally { release.resolve(); await player.stop(); }
   }
@@ -913,4 +914,239 @@ test("NetEase hears a full track across an off-tick pause and whole-second playe
   assert.deepEqual(rows(), [[first.title, "completed", 18_000], [second.title, null, null]]);
   await hear(90);
   assert.deepEqual(rows(), [[first.title, "completed", 18_000], [second.title, "completed", 90_000]]);
+});
+
+// ncm-cli's daemon, slow to come up, quits a moment into the song.
+async function coldStart(t, { quits, items = 2, silentPlays = 0, afterMs = 4_000, named = false }) {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const cli = fakeCli({ search: queueSongs });
+  let started = 0;
+  const settle = async () => { for (let step = 0; step < 40; step += 1) await new Promise((done) => { setImmediate(done); }); };
+  const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => {
+    if (args[0] === "play" && silentPlays-- > 0) { cli.calls.push(args); return { success: false, message: "daemon 无响应（3s 超时）" }; }
+    return cli.run(args);
+  } });
+  const lost = [];
+  player.onSongLost((song) => lost.push(song.title));
+  const songs = await player.search({ query: "songs" });
+  await player.play({ items: songs.slice(0, items).map(({ id }) => ({ id })) });
+  const pass = async (ms) => {
+    for (let gone = 0; gone < ms; gone += 500) {
+      const { length } = plays(cli.calls);
+      if (length !== started) { started = length; cli.at = Date.now(); }
+      // The daemon can name the song for a last moment, stopped at its start.
+      const gone = Date.now() - cli.at - afterMs;
+      if (length <= quits && gone >= 0) Object.assign(cli.player, { ...(named && gone < 2_000 ? {} : { song: null }), status: "stopped", position: 0 });
+      if (cli.player.status === "playing") cli.player.position += 0.5;
+      t.mock.timers.tick(500);
+      await settle();
+    }
+  };
+  t.after(() => player.stop());
+  return { cli, player, lost, pass, songs, settle, played: () => plays(cli.calls) };
+}
+
+test("a song whose player quits just after its start plays once more, and stays the one that plays", async (t) => {
+  const { cli, player, lost, pass, songs, played } = await coldStart(t, { quits: 1 });
+  await pass(4_000);
+  Object.assign(cli.player, { song: null, status: "stopped", position: 0 });
+  const between = await player.nowPlaying();
+  assert.deepEqual([between.state, between.song.title, between.next.map((song) => song.title)], ["playing", "Slipway", ["Paper Current"]]);
+  await pass(20_000);
+  assert.deepEqual([played(), lost], [[songs[0].id, songs[0].id], []]);
+  const now = await player.nowPlaying();
+  assert.deepEqual([now.state, now.song.title, now.next.map((song) => song.title)], ["playing", "Slipway", ["Paper Current"]]);
+});
+
+test("a song named by the player for a last moment, stopped at its start, is lost and not at its end", async (t) => {
+  const { player, lost, pass, songs, played } = await coldStart(t, { quits: 1, named: true });
+  await pass(4_500);
+  const now = await player.nowPlaying();
+  assert.deepEqual([now.state, now.song.title], ["playing", "Slipway"], "a playlist following it does not take this for the end");
+  await pass(1_500);
+  assert.deepEqual(played(), [songs[0].id, songs[0].id], "while the daemon is still up");
+  await pass(20_000);
+  assert.deepEqual([played().length, lost, (await player.nowPlaying()).song.title], [2, [], "Slipway"]);
+});
+
+test("an empty player while a song loads is not a lost song, and a short song's end is its end", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const brief = record("FA04", "Brief", "Harbor Wrens", true, 6);
+  const cli = fakeCli({ search: [brief, queueSongs[1]] });
+  let empty = 6;
+  const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => {
+    if (args[0] === "state" && empty > 0 && plays(cli.calls).length) { empty -= 1; return { success: true, state: { status: "stopped", position: 0, volume: null, currentIndex: 0, queueLength: 0 } }; }
+    return cli.run(args);
+  } });
+  t.after(() => player.stop());
+  const lost = [];
+  player.onSongLost((song) => lost.push(song.title));
+  const songs = await player.search({ query: "songs" });
+  await player.play({ items: songs.map(({ id }) => ({ id })) });
+  assert.deepEqual([plays(cli.calls), empty], [[brief.id], 0]);
+  for (let gone = 0; gone < 9_000; gone += 500) {
+    if (cli.player.status === "playing") cli.player.position += 0.5;
+    if (cli.player.song?.id === brief.id && cli.player.position >= 6) Object.assign(cli.player, { status: "stopped", position: 0 });
+    t.mock.timers.tick(500);
+    for (let step = 0; step < 40; step += 1) await new Promise((done) => { setImmediate(done); });
+  }
+  assert.deepEqual([plays(cli.calls), lost], [[brief.id, queueSongs[1].id], []]);
+});
+
+test("a song lost twice is named and the next one plays; with none after it, the player says that it gave up", async (t) => {
+  const two = await coldStart(t, { quits: 2 });
+  await two.pass(20_000);
+  assert.deepEqual([two.played(), two.lost], [[two.songs[0].id, two.songs[0].id, two.songs[1].id], ["Slipway"]]);
+  assert.equal((await two.player.nowPlaying()).song.title, "Paper Current");
+  await two.player.stop();
+  assert.equal((await two.player.nowPlaying()).lost, undefined, "a stop is not a loss");
+  t.mock.timers.reset();
+
+  const one = await coldStart(t, { quits: 9, items: 1 });
+  await one.pass(30_000);
+  assert.deepEqual([one.played().length, one.lost], [2, ["Slipway"]]);
+  assert.deepEqual(await one.player.nowPlaying(), { state: "stopped", song: null, position_ms: 0, next: [], lost: true });
+});
+
+test("the listener's stop or pause, and a player gone later in a song, never start it again", async (t) => {
+  for (const act of ["stop", "pause", "late"]) {
+    const { cli, player, lost, pass, played } = await coldStart(t, { quits: act === "late" ? 1 : 0, afterMs: 30_000 });
+    await pass(act === "late" ? 60_000 : 3_000);
+    if (act !== "late") await player[act]();
+    if (act === "pause") Object.assign(cli.player, { song: null, status: "stopped", position: 0 });
+    await pass(30_000);
+    assert.deepEqual([played().length, lost], [1, []], act);
+    await player.stop();
+    t.mock.timers.reset();
+  }
+});
+
+test("a stop while a lost song starts again wins, and a daemon that did not answer play is asked once more", async (t) => {
+  const { cli, player, lost, pass, played, settle } = await coldStart(t, { quits: 1 });
+  await pass(3_000);
+  Object.assign(cli.player, { song: null, status: "stopped", position: 0 });
+  t.mock.timers.tick(1_500);
+  await player.stop();
+  await settle();
+  await pass(20_000);
+  assert.equal(cli.player.song, null);
+  assert.deepEqual(lost, []);
+  assert.ok(played().length <= 2);
+  t.mock.timers.reset();
+
+  const silent = await coldStart(t, { quits: 0, silentPlays: 1 });
+  assert.equal(silent.played().length, 2);
+  assert.equal((await silent.player.nowPlaying()).song.title, "Slipway");
+});
+
+test("a song that never starts is passed over by the clock, and the list goes on", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  for (const silent of [[0], [0, 1], [1], [0, 1, 2]]) {
+    const cli = fakeCli({ search: queueSongs });
+    const deaf = new Set(silent.map((at) => queueSongs[at].id));
+    // Each reading takes a second, as it can on a busy computer.
+    const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => {
+      if (args[0] === "state") t.mock.timers.setTime(Date.now() + 1_000);
+      if (args[0] === "play" && deaf.has(args[3])) { cli.calls.push(args); Object.assign(cli.player, { song: null, status: "stopped", position: 0 }); return {}; }
+      return cli.run(args);
+    } });
+    const lost = [];
+    player.onSongLost((song, { last }) => lost.push([song.title, last]));
+    const items = queueSongs.map(({ name, artists }) => ({ title: name, artist: artists[0].name }));
+    const from = Date.now();
+    const receipt = await player.play({ items, library: true });
+    const first = queueSongs.find(({ id }) => !deaf.has(id));
+    if (silent.length === 3) {
+      assert.deepEqual([receipt.mode, lost.map(([title]) => title)], ["none", queueSongs.map(({ name }) => name)]);
+      continue;
+    }
+    assert.deepEqual([receipt.mode, receipt.songs[0].title], ["playing", first.name]);
+    if (silent[0] === 0) {
+      assert.deepEqual(lost.map(([title]) => title), silent.map((at) => queueSongs[at].name));
+      assert.ok(Date.now() - from < 17_000 * silent.length, `${Date.now() - from} ms`);
+      assert.deepEqual((await player.nowPlaying()).next.map((song) => song.title), queueSongs.slice(silent.length + 1).map(({ name }) => name));
+    } else {
+      // The second song never starts after the first one's end.
+      cli.player.position = 197;
+      const settle = async () => { for (let step = 0; step < 200; step += 1) await new Promise((done) => { setImmediate(done); }); };
+      t.mock.timers.tick(1_500);
+      await settle();
+      cli.player.position = 198;
+      t.mock.timers.tick(1_500);
+      await settle();
+      assert.deepEqual(lost, [["Paper Current", false]]);
+      assert.equal((await player.nowPlaying()).song.title, "Tidal Ink");
+    }
+    await player.stop();
+  }
+  // The listener's own pick is not swapped for the song after it.
+  const cli = fakeCli({ search: queueSongs });
+  const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => (args[0] === "play" ? {} : cli.run(args)) });
+  await assert.rejects(player.play({ items: queueSongs.map(({ name, artists }) => ({ title: name, artist: artists[0].name })), library: true, chosen: true }), { code: "netease_not_started" });
+});
+
+test("a cold start that ncm-cli's queue shows will not last is played again while its daemon is up", async (t) => {
+  // doomed: which play commands the daemon does not keep. Its queue stays empty for those, and it quits 7 s after them.
+  const stage = async ({ doomed, items = 2 }) => {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: 1_000_000 });
+    const cli = fakeCli({ search: queueSongs });
+    let playedAt = null;
+    const count = () => plays(cli.calls).length;
+    const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => {
+      if (args[0] === "play") playedAt = Date.now();
+      if (args[0] === "queue") { cli.calls.push(args); return { success: true, queue: [], total: doomed.includes(count()) ? 0 : 1 }; }
+      return cli.run(args);
+    } });
+    const lost = [], outcomes = [];
+    player.onSongLost((song) => lost.push(song.title));
+    const songs = await player.search({ query: "songs" });
+    const receipt = await player.play({ items: songs.slice(0, items).map(({ id }) => ({ id })) });
+    player.bindSuggestionOutcomes(receipt, receipt.songs.map((song) => (result) => { outcomes.push([song.title, result.outcome]); }));
+    const pass = async (ms) => {
+      for (let gone = 0; gone < ms; gone += 500) {
+        if (cli.player.status === "playing") cli.player.position += 0.5;
+        t.mock.timers.tick(500);
+        if (doomed.includes(count()) && Date.now() - playedAt >= 7_000) Object.assign(cli.player, { song: null, status: "stopped", position: 0 });
+        for (let step = 0; step < 40; step += 1) await new Promise((done) => { setImmediate(done); });
+      }
+    };
+    return { cli, player, lost, outcomes, pass, count, checks: () => cli.calls.filter(([command]) => command === "queue").length };
+  };
+
+  const good = await stage({ doomed: [] });
+  await good.pass(30_000);
+  assert.deepEqual([good.count(), good.checks()], [1, 1], "a good start is left alone, and looked at once");
+  await good.player.next();
+  await good.pass(30_000);
+  assert.deepEqual([good.count(), good.checks()], [2, 1], "with the daemon up, the next song needs no look");
+  await good.player.stop();
+
+  const once = await stage({ doomed: [1] });
+  await once.pass(3_500);
+  assert.equal(once.count(), 1);
+  await once.pass(1_000);
+  assert.equal(once.count(), 2, "about 4 s after the play command");
+  assert.deepEqual([(await once.player.nowPlaying()).state, (await once.player.nowPlaying()).song.title], ["playing", "Slipway"]);
+  await once.pass(30_000);
+  assert.deepEqual([once.count(), once.checks(), once.lost], [2, 2, []]);
+  await once.pass(170_000);
+  assert.deepEqual([once.outcomes, (await once.player.nowPlaying()).song.title], [[["Slipway", "completed"]], "Paper Current"], "it still counts as one play heard to its end");
+  await once.player.stop();
+
+  const never = await stage({ doomed: [1, 2, 3, 4, 5, 6, 7, 8, 9], items: 1 });
+  await never.pass(60_000);
+  assert.deepEqual([never.lost, never.count() <= 8, (await never.player.nowPlaying()).lost], [["Slipway"], true, true], "it ends, with the song named");
+
+  for (const act of ["pause", "seek", "next", "stop"]) {
+    const each = await stage({ doomed: [1] });
+    await each.pass(2_500);
+    await each.player[act]({ positionMs: 30_000 });
+    const after = each.count();
+    await each.pass(3_000);
+    assert.equal(each.count(), after, `${act} in between leaves it to the listener`);
+    await each.pass(2_000);
+    assert.equal(each.checks(), act === "next" ? 1 : 0, "the next song is on the same daemon, so it is looked at too");
+    await each.player.stop();
+  }
 });

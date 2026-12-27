@@ -1717,9 +1717,25 @@ export class MoondogApplication {
     return this.#relays.relay?.passing === true;
   }
 
-  /** A skip past the last song a service has for now goes on to the next player's. False leaves the skip to the service. */
+  /** Whether a mixed playlist is on one of the listener's own files, here or in another window or terminal. Its service then waits. */
+  ownFilePlays() {
+    return this.#relays.relay?.ahead()?.local === true;
+  }
+
+  /**
+   * A skip that is the mixed playlist's: past the last song a service has for now, or past an own file wherever that
+   * plays. False leaves the skip to the service.
+   */
   async skipToNextRun() {
-    return await this.#relays.relay?.skip() === true;
+    const { relay } = this.#relays;
+    if (!relay) return false;
+    if (await relay.skip()) return true;
+    return this.#relays.relay === relay && this.ownFilePlays() && relay.player.skip?.() === true;
+  }
+
+  // Going back on the service would start its last song beside the file.
+  #requireServiceTurn() {
+    if (this.ownFilePlays()) throw Object.assign(new Error("The playlist is on one of the listener's own files, so the music service has no song to go back from. Next moves the playlist on."), { code: "own_file_playing" });
   }
 
   // Plays entries in their order, each run of neighbours on the player that has them (song-relay.mjs).
@@ -1786,7 +1802,8 @@ export class MoondogApplication {
     relay.service = service;
     relay.owner = owner;
     const stops = [player.subscribe((event) => { if (event.type === "stopped") relay.localStopped(event.reason); }),
-      this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); })];
+      this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); }),
+      service === "netease" ? this.neteasePlayer?.onSongLost?.((_song, { last }) => { if (last) relay.gaveUp(); }) : null];
     relay.signal.addEventListener("abort", () => {
       for (const stop of stops) stop?.();
       if (board.relay === relay) board.relay = null;
@@ -1849,7 +1866,7 @@ export class MoondogApplication {
         at: exact >= 0 ? exact : place(({ entry }) => storedRecordingAgrees(entry, item.name, item.artists ?? [])) };
     }
     const now = await this.neteaseNowPlaying();
-    if (!now.song) return { state: "stopped", at: -1 };
+    if (!now.song) return { state: "stopped", at: -1, lost: now.lost === true };
     return { state: now.state, position_ms: now.position_ms, duration_ms: now.song.duration_ms ?? undefined,
       at: place(({ entry }) => entry.title === now.song.title && (!entry.artist_credit || entry.artist_credit === now.song.artists.join(", "))) };
   }
@@ -2333,6 +2350,7 @@ export class MoondogApplication {
   spotifyPlaybackStarted = (device, { signal } = {}) => {
     if (this.closed || signal?.aborted) return;
     if (this.spotifyOnThisMac(device)) return this.quietOtherPlayers("spotify", { signal });
+    if (this.ownFilePlays() && this.#relays.relay.signal !== signal) this.#endRelay();
     this.atmosphereStream?.stop?.("other_music");
     this.musicPreviewPlayer?.stop?.();
   };
@@ -2435,7 +2453,11 @@ export class MoondogApplication {
     if (action === "seek") await player.seek({ positionMs: Math.max(0, Number(positionSeconds) || 0) * 1000 });
     // Next and previous start a song, so the other players go quiet just before; a refusal or a
     // previous that only rewinds starts none.
-    else if (action === "next" || action === "previous") await player[action]({ beforePlay: quiet });
+    else if (action === "next" || action === "previous") {
+      if (action === "previous") this.#requireServiceTurn();
+      else if (await this.skipToNextRun()) return await player.nowPlaying();
+      await player[action]({ beforePlay: quiet });
+    }
     else if (["pause", "resume", "stop"].includes(action)) await player[action]();
     else throw Object.assign(new Error(`Unknown NetEase action: ${action}`), { code: "netease_failed" });
     this.followPlayer(action, { positionMs: Math.max(0, Number(positionSeconds) || 0) * 1000 });
@@ -2449,10 +2471,19 @@ export class MoondogApplication {
   // A direct listener gesture controls the selected service at its current output.
   async controlSelectedPlayback(command, { signal } = {}) {
     const service = this.playbackService;
-    const result = state => ({ state, service });
+    // own: it was one of the listener's files that the command reached, and not the service.
+    const own = this.ownFilePlays();
+    const result = state => ({ state, service, ...(own ? { own } : {}) });
     const current = () => !this.closed && !signal?.aborted && this.playbackService === service;
     if (!current() || (command !== "skip" && command !== "stop")) return result("unavailable");
     try {
+      if (own) {
+        if (command === "skip") return result(await this.skipToNextRun() ? "skipped" : "unavailable");
+        const { relay } = this.#relays;
+        relay.cancel();
+        relay.player.stop?.();
+        return result("stopped");
+      }
       if (service === "apple_music") {
         const local = this.musicPreviewPlayer;
         const idle = typeof local?.[command] === "function" && local.nowPlaying?.() === null;
@@ -4136,6 +4167,16 @@ export class MoondogApplication {
   }
 
   spotifyControl(request, options) {
+    if (request.action === "previous") this.#requireServiceTurn();
+    if (request.action === "next" && this.#relays.relay) {
+      this.requireSpotifyNonRemovalAction();
+      return this.skipToNextRun().then((moved) => (moved ? { provider: "spotify", ok: true, effect: "write_external", action: "playback.next", state: "accepted" }
+        : this.#spotifyControlNow(request, options)));
+    }
+    return this.#spotifyControlNow(request, options);
+  }
+
+  #spotifyControlNow(request, options) {
     return Promise.resolve(this.#controlSpotify(request, options)).then((receipt) => {
       // Resuming something named is a choice of other music.
       const { action, positionMs, deviceId: _deviceId, ...named } = request;

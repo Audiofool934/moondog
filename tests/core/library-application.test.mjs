@@ -1279,7 +1279,7 @@ test("windows and terminals on one server act on the same mixed playlist, wherev
     const libraryStore = shared;
     const join = () => {
       const listeners = new Set();
-      const player = { ...ownPlayer(), stopped: 0, stop() { this.stopped += 1; }, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+      const player = { ...ownPlayer(), stopped: 0, stop() { this.stopped += 1; }, skip() { for (const listener of [...listeners]) listener({ type: "stopped", reason: "ended" }); return true; }, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
       const app = new MoondogApplication({ libraryStore, playbackSelection, musicPreviewPlayer: player, ownsServices: false,
         localMusic: { has: () => true, track: async (id) => ({ id, duration_ms: 5000, file: `/fictional/${id[0]}.flac` }) } });
       Object.assign(app, { avoidAllows: () => true, spotifyPlaybackReady: () => true, spotifyReady: () => true, requireSpotifyService: () => spotify, requireSpotifyNonRemovalAction() {} });
@@ -1345,6 +1345,29 @@ test("windows and terminals on one server act on the same mixed playlist, wherev
   assert.deepEqual([old.files(), next.player.stopped], [["1.flac"], 1], "its file does not play on under the new list");
   assert.equal((await next.app.playLibrary({ songIds: ["gone"] })).state, "not_found");
   assert.equal(old.player.stopped, 0, "a list with nothing to play leaves the other one alone");
+
+  // While the list is on a file in one, the other's skip moves the list, and nothing starts Spotify beside the file.
+  const files = stage();
+  const [owner, another] = [files.join(), files.join()];
+  const onFile = async () => { await owner.app.playLibrary({ playlistId: fileFirst }); await pass(5_000); };
+  for (const skip of [(app) => app.spotifyControl({ action: "next" }), (app) => app.controlSelectedPlayback("skip")]) {
+    files.spotify.uris = [];
+    await onFile();
+    assert.equal(another.app.ownFilePlays(), true);
+    assert.equal((await skip(another.app)).ok ?? true, true);
+    await settle();
+    assert.deepEqual([files.spotify.uris, another.app.ownFilePlays()], [["spotify:track:Two"], false]);
+  }
+  await onFile();
+  assert.throws(() => another.app.spotifyControl({ action: "previous" }), { code: "own_file_playing" });
+  owner.player.stopped = 0;
+  assert.deepEqual(await another.app.controlSelectedPlayback("stop"), { state: "stopped", service: another.app.playbackService, own: true });
+  assert.deepEqual([owner.player.stopped, owner.app.songsAfter()], [1, null]);
+  await onFile();
+  owner.player.stopped = 0;
+  await another.app.spotifyControl({ action: "resume" });
+  await another.app.spotifyPlaybackStarted({ id: "phone", type: "Smartphone" });
+  assert.deepEqual([owner.player.stopped, another.app.ownFilePlays()], [1, false], "other music chosen on Spotify ends the list and its file");
 
   // One that leaves takes only its own list with it.
   next.app.leavePlayer();

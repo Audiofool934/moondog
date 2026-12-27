@@ -39,6 +39,7 @@ export function relayRuns(songs, isLocal) {
  * where `at` is the song's place in the run it was asked about, or -1 for a song that is not in it. shuffled says the
  * service picks the order within the run; the run is over once each of its songs has been heard. repeats says the listener
  * has the service repeat one song, which then goes on until they turn that off.
+ * lost says the service gave up on the run by itself.
  * play(run, { signal }) starts a run and answers whether anything of it plays.
  */
 export function createSongRelay({ runs, read, play, onChange = () => {}, clock = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
@@ -144,6 +145,8 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
       return;
     }
     misses = 0;
+    // The service could not keep the run playing, so the list goes on with what follows.
+    if (now.lost) { await advance(); return; }
     const time = clock();
     const onLast = left() <= 0;
     const due = endsAt !== null && time >= endsAt - EARLY_MS && time <= endsAt + LATE_MS;
@@ -231,6 +234,8 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
       return { local: runs[current].local, left: left(), songs: runs.slice(current + 1).flatMap((run) => run.songs) };
     },
     look,
+    /** The service said by itself that it could not play the rest of the run. */
+    gaveUp() { if (!signal.aborted && !handing && !runs[current].local) void advance(); },
     /**
      * The listener did something to the service's player here: "pause", "resume", "seek" to position_ms, or anything else.
      * What that does to the song's end is known at once, and the service is read when it has caught up.

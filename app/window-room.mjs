@@ -649,6 +649,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const act = async () => {
       // Pressed as a mixed playlist left the service, or while it is asked for the next song: the list goes on by itself.
       if (!musicApp && ["next", "previous", "seek", "jump", "resume"].includes(action) && base.passingPlayers?.()) { handed = true; return; }
+      // The list is on a file in another window or terminal. Going back or ahead in the service's own songs would play over it.
+      if (!musicApp && (action === "previous" || action === "jump") && base.ownFilePlays?.()) { handed = true; return; }
       if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
       if (action === "seek") await service.seek({ positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
@@ -1466,6 +1468,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     clearTimeout(handedTimer);
     handedTimer = setTimeout(() => void refreshPlayer({ queue: true }), 900);
   }) ?? null;
+  const unsubscribeLost = base.neteasePlayer?.onSongLost?.((song) => {
+    if (!closed) send({ type: "song-lost", title: song.title });
+  }) ?? null;
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
@@ -2035,6 +2040,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unsubscribeFolders?.();
       unsubscribeSound?.();
       unsubscribeSongsAfter?.();
+      unsubscribeLost?.();
       clearTimeout(handedTimer);
       clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);

@@ -3693,6 +3693,11 @@ test("a playlist that goes between players hears of each /spotify command that m
   terminal.send("/spotify next");
   terminal.send("\r");
   await waitFor(() => handed === 1);
+  // Going back on Spotify would play over the listener's file.
+  application.ownFilePlays = () => true;
+  terminal.send("/spotify previous");
+  terminal.send("\r");
+  await waitFor(() => terminal.output.includes("on a file of your own"));
   await say("/spotify now", 12);
   assert.deepEqual(calls, [["pause"], ["follow", "pause"], ["seek", "1000"], ["follow", "seek", 1000], ["play"], ["follow", "resume"],
     ["play", "spotify:track:Two"], ["follow", "play"], ["now"], ["next"], ["follow", "next"], ["now"]]);
