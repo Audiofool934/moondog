@@ -30,6 +30,11 @@ const KNOWN_SONGS = 300;
 // a few seconds into the song. A song lost this soon after its start is played once more; later,
 // an empty player is more likely one the listener stopped with ncm-cli itself.
 const LOST_WITHIN_MS = 15_000;
+// Such a start plays for a few seconds while ncm-cli's own queue stays empty; one that will last has the song
+// there. Playing the song again while its daemon is still up usually keeps it. Before its three seconds are
+// over, a second play is lost with the first.
+const CHECK_START_MS = 4_000;
+const START_CHECKS = 3;
 
 // What ncm-cli says when its daemon did not come up in time, such as "daemon 无响应（3s 超时）".
 const daemonSilent = (error) => error?.code === "netease_failed" && /daemon.*(?:无响应|超时|not respond|time[d ]*out)/iu.test(error.message);
@@ -244,6 +249,10 @@ export function createNeteasePlayer({
   let startedAt = 0;
   let paused = false;
   let recovering = null;
+  let playerUp = false;
+  // Whether the daemon that plays came up too recently to be trusted.
+  let unproven = false;
+  let checkTimer = null;
   let lost = false;
   const lostListeners = new Set();
   const known = new Map();
@@ -274,6 +283,7 @@ export function createNeteasePlayer({
     const loading = starting;
     const result = checked(await run(["state"]), "read what is playing");
     const now = result.state ?? {};
+    playerUp = Boolean(titleOf(now));
     // Playback controls can replace the queue or stop this timer while the daemon answers.
     if (loading || starting || revision !== readRevision || readQueue !== queue || readIndex !== index || timer !== keepAlive) return now;
     const expected = queue[index];
@@ -304,9 +314,9 @@ export function createNeteasePlayer({
     (!titleOf(now) || (last?.position > 0 && now.status === "stopped" && !(now.position > 0) && isSong(now, active.song)));
 
   const announce = (song, last) => { for (const listener of lostListeners) try { listener(song, { last }); } catch { /* The next song still plays. */ } };
-  async function again(selected, at) {
+  async function again(selected, at, options) {
     queue = selected;
-    const start = playAt(at, false, { beforeDispatch: () => { if (paused) throw failure("netease_not_started", "The song was paused."); } });
+    const start = playAt(at, false, { cold: true, ...options, beforeDispatch: () => { if (paused) throw failure("netease_not_started", "The song was paused."); } });
     const attempt = playAttempt;
     try { await start; return "playing"; } catch {
       if (attempt !== playAttempt) return "taken";
@@ -326,6 +336,28 @@ export function createNeteasePlayer({
     clearQueue();
     lost = true;
     announce(selected[at].song, true);
+  }
+  // Looks once at a song played with the daemon down, and plays it again when the daemon will not last.
+  function checkStart(entry, askedAt, checks) {
+    clearTimeout(checkTimer);
+    unproven = true;
+    const revision = readRevision;
+    const mine = () => active === entry && queue[index] === entry && revision === readRevision && !paused && !starting && !recovering;
+    checkTimer = setTimeout(async () => {
+      try {
+        if (!mine()) return;
+        const kept = (await run(["queue"]))?.total !== 0;
+        if (!mine()) return;
+        if (kept) { unproven = false; return; }
+        const now = (await run(["state"]))?.state;
+        if (!mine() || now?.status !== "playing" || !isSong(now, entry.song)) return;
+        recovering = entry;
+        const selected = queue, position = index;
+        entry.again();
+        if (await again(selected, position, { from: now.position, checks: checks - 1 }) === "failed") await passOver(selected, position);
+      } catch { /* The song plays on; if it is lost, the next reading says so. */ } finally { if (recovering === entry) recovering = null; }
+    }, Math.max(0, askedAt + CHECK_START_MS - Date.now()));
+    checkTimer.unref?.();
   }
   // Plays a lost song once more, and when it is lost again passes over it. Anything the listener does
   // meanwhile takes over.
@@ -385,6 +417,7 @@ export function createNeteasePlayer({
     keepAlive = null;
   }
   function clearQueue() {
+    clearTimeout(checkTimer);
     untilStop.abort();
     untilStop = new AbortController();
     ++playAttempt;
@@ -403,7 +436,8 @@ export function createNeteasePlayer({
 
   // Plays one queued song and waits until the player reports it from its start, so a song of
   // the same title still finishing is not taken for it.
-  async function playAt(position, explicit = true, { currentState, beforeDispatch } = {}) {
+  async function playAt(position, explicit = true, { currentState, beforeDispatch, cold = !keepAlive || !playerUp || unproven, from = null, checks = START_CHECKS } = {}) {
+    clearTimeout(checkTimer);
     const entry = queue[position], previous = active;
     if (!entry) throw failure("netease_failed", "That song is no longer queued.");
     const song = entry.song;
@@ -415,7 +449,8 @@ export function createNeteasePlayer({
     const notStarted = () => failure("netease_not_started", `NetEase did not confirm that ${song.title} started.`);
     const checkTarget = () => { if (attempt !== playAttempt || queue[position] !== entry) throw notStarted(); };
     try {
-      let repeatPosition = null;
+      let repeatPosition = from;
+      let askedAt = null;
       if (explicit && previous && (previous.tracking || previous.song.title === song.title)) {
         // A different client may have taken the daemon. Only an owned final reading
         // can attach a manual handoff to this occurrence.
@@ -434,6 +469,7 @@ export function createNeteasePlayer({
         const result = await run(["play", "--song", "--encrypted-id", song.id, "--original-id", song.original_id], () => {
           checkTarget();
           beforeDispatch?.(entry);
+          askedAt = Date.now();
         });
         checkTarget();
         checked(result, `play ${song.title}`, { playingSong: true });
@@ -447,14 +483,14 @@ export function createNeteasePlayer({
       index = -1;
       last = null;
       active = null;
-      const from = Date.now();
+      const since = Date.now();
       let named = false;
       let askedAgain = false;
-      for (let waited = 0; waited < START_WAIT_MS && Date.now() - from < START_WAIT_MS; waited += START_POLL_MS) {
-        if (!named && !askedAgain && Math.max(waited, Date.now() - from) >= ASK_AGAIN_MS) { askedAgain = true; await ask(); }
+      for (let waited = 0; waited < START_WAIT_MS && Date.now() - since < START_WAIT_MS; waited += START_POLL_MS) {
+        if (!named && !askedAgain && Math.max(waited, Date.now() - since) >= ASK_AGAIN_MS) { askedAgain = true; await ask(); }
         const now = await state().catch((error) => { if (daemonSilent(error)) return {}; throw error; });
         checkTarget();
-        named ||= Boolean(titleOf(now));
+        named = Boolean(titleOf(now));
         const playingTarget = now.status === "playing" && isSong(now, song);
         const startSeconds = Number(now.position) || 0;
         const measured = Number.isFinite(now.position) && now.position >= 0;
@@ -469,12 +505,13 @@ export function createNeteasePlayer({
             previous?.discard();
             entry.discard();
           } else if (explicit && previous !== entry) previous?.handoff();
-          else previous?.discard();
+          else if (explicit || previous !== entry) previous?.discard();
           index = position;
           active = entry;
           startedAt = Date.now();
           entry.start(now);
           stayConnected();
+          if (cold && checks > 0) checkStart(entry, askedAt, checks);
           return;
         }
         await wait(START_POLL_MS);

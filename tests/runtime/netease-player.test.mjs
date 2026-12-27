@@ -1084,3 +1084,69 @@ test("a song that never starts is passed over by the clock, and the list goes on
   const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => (args[0] === "play" ? {} : cli.run(args)) });
   await assert.rejects(player.play({ items: queueSongs.map(({ name, artists }) => ({ title: name, artist: artists[0].name })), library: true, chosen: true }), { code: "netease_not_started" });
 });
+
+test("a cold start that ncm-cli's queue shows will not last is played again while its daemon is up", async (t) => {
+  // doomed: which play commands the daemon does not keep. Its queue stays empty for those, and it quits 7 s after them.
+  const stage = async ({ doomed, items = 2 }) => {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: 1_000_000 });
+    const cli = fakeCli({ search: queueSongs });
+    let playedAt = null;
+    const count = () => plays(cli.calls).length;
+    const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => {
+      if (args[0] === "play") playedAt = Date.now();
+      if (args[0] === "queue") { cli.calls.push(args); return { success: true, queue: [], total: doomed.includes(count()) ? 0 : 1 }; }
+      return cli.run(args);
+    } });
+    const lost = [], outcomes = [];
+    player.onSongLost((song) => lost.push(song.title));
+    const songs = await player.search({ query: "songs" });
+    const receipt = await player.play({ items: songs.slice(0, items).map(({ id }) => ({ id })) });
+    player.bindSuggestionOutcomes(receipt, receipt.songs.map((song) => (result) => { outcomes.push([song.title, result.outcome]); }));
+    const pass = async (ms) => {
+      for (let gone = 0; gone < ms; gone += 500) {
+        if (cli.player.status === "playing") cli.player.position += 0.5;
+        t.mock.timers.tick(500);
+        if (doomed.includes(count()) && Date.now() - playedAt >= 7_000) Object.assign(cli.player, { song: null, status: "stopped", position: 0 });
+        for (let step = 0; step < 40; step += 1) await new Promise((done) => { setImmediate(done); });
+      }
+    };
+    return { cli, player, lost, outcomes, pass, count, checks: () => cli.calls.filter(([command]) => command === "queue").length };
+  };
+
+  const good = await stage({ doomed: [] });
+  await good.pass(30_000);
+  assert.deepEqual([good.count(), good.checks()], [1, 1], "a good start is left alone, and looked at once");
+  await good.player.next();
+  await good.pass(30_000);
+  assert.deepEqual([good.count(), good.checks()], [2, 1], "with the daemon up, the next song needs no look");
+  await good.player.stop();
+
+  const once = await stage({ doomed: [1] });
+  await once.pass(3_500);
+  assert.equal(once.count(), 1);
+  await once.pass(1_000);
+  assert.equal(once.count(), 2, "about 4 s after the play command");
+  assert.deepEqual([(await once.player.nowPlaying()).state, (await once.player.nowPlaying()).song.title], ["playing", "Slipway"]);
+  await once.pass(30_000);
+  assert.deepEqual([once.count(), once.checks(), once.lost], [2, 2, []]);
+  await once.pass(170_000);
+  assert.deepEqual([once.outcomes, (await once.player.nowPlaying()).song.title], [[["Slipway", "completed"]], "Paper Current"], "it still counts as one play heard to its end");
+  await once.player.stop();
+
+  const never = await stage({ doomed: [1, 2, 3, 4, 5, 6, 7, 8, 9], items: 1 });
+  await never.pass(60_000);
+  assert.deepEqual([never.lost, never.count() <= 8, (await never.player.nowPlaying()).lost], [["Slipway"], true, true], "it ends, with the song named");
+
+  for (const act of ["pause", "seek", "next", "stop"]) {
+    const each = await stage({ doomed: [1] });
+    await each.pass(2_500);
+    await each.player[act]({ positionMs: 30_000 });
+    const after = each.count();
+    await each.pass(3_000);
+    assert.equal(each.count(), after, `${act} in between leaves it to the listener`);
+    await each.pass(2_000);
+    assert.equal(each.checks(), act === "next" ? 1 : 0, "the next song is on the same daemon, so it is looked at too");
+    await each.player.stop();
+  }
+});
