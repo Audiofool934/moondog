@@ -1958,7 +1958,7 @@ function renderProgress(now, { jump = false } = {}) {
   const progress = $("progress");
   set(progress, "hidden", !now?.durationMs);
   for (const each of [record, fullWindow]) each?.along?.(now?.durationMs ? songPlace(now) : 0);
-  if (!now?.durationMs) return;
+  if (!now?.durationMs) { set($("elapsed"), "textContent", clock(0)); return; }
   const track = $("track");
   track.classList.toggle("seekable", can(now, "seeking"));
   const fraction = songPlace(now);

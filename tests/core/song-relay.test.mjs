@@ -263,8 +263,13 @@ test("a skip in the first seconds of a service's last song goes on, however the 
   one.relay.localStopped("ended");
   await one.run(500);
   assert.equal(one.at.reads, 0, "before the service was ever read");
-  assert.equal(await one.relay.skip(), true);
+  const presses = [one.relay.skip(), one.relay.skip()];
+  assert.deepEqual(await Promise.all(presses), [true, true], "the second press does not reach the service either");
+  await one.run(200);
+  assert.deepEqual([await one.relay.skip(), one.relay.passing], [true, true], "nor does one just after it");
   assert.deepEqual(one.played, ["B", "D"]);
+  await one.run(5_000);
+  assert.deepEqual([await one.relay.skip(), one.relay.passing], [false, false]);
 
   const start = async () => {
     const each = stage(runsOf(song("A", true), song("B", false), song("C", false), song("D", true)));

@@ -1712,6 +1712,11 @@ export class MoondogApplication {
     this.#relays.relay?.did(action, { position_ms: positionMs });
   }
 
+  /** Whether a mixed playlist is going from one player to the next, or just has, so that nothing should reach the service now. */
+  passingPlayers() {
+    return this.#relays.relay?.passing === true;
+  }
+
   /** A skip past the last song a service has for now goes on to the next player's. False leaves the skip to the service. */
   async skipToNextRun() {
     return await this.#relays.relay?.skip() === true;

@@ -12,6 +12,8 @@ const LAST_LOOK_MS = 15_000;
 const BEGUN_MS = 1_000;
 // A service can answer with the state before a pause or a jump for about a second after it.
 const SETTLES_MS = 2_000;
+// A press meant for the service can still come this long after the listener's own files took over.
+const HANDED_MS = 3_000;
 // How much further than the clock says a song that started over can already be.
 const AGAIN_MS = 3_000;
 // How far from its expected time an end still reads as the song's own end, and not as the listener choosing.
@@ -59,6 +61,7 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
   let settled = false;
   let fresh = false;
   let startedAt = clock();
+  let handedAt = null;
   let pausedAt = null;
   let misses = 0;
   let handing = false;
@@ -112,7 +115,7 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
         let started = false;
         try { started = await play(runs[current], { signal }); } catch { /* It is passed over. */ }
         if (signal.aborted) return false;
-        if (started) { begin(); return true; }
+        if (started) { begin(); handedAt = startedAt; return true; }
       }
     } finally { handing = false; }
     cancel();
@@ -192,11 +195,16 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
     if (moved) change();
   }
 
+  // The service was told to stop, or is being asked for another song. Told anything else now, it would play beside the list.
+  const passing = () => !signal.aborted && (handing || (runs[current].local && handedAt !== null && clock() - handedAt < HANDED_MS));
+
   begin();
   return {
     signal, cancel,
     get active() { return !signal.aborted; },
     get handing() { return handing; },
+    /** The list is going from one player to the next, or just has: a press meant for the service is too late for it. */
+    get passing() { return passing(); },
     /** Moondog's own player stopped. Only the end of its list, not a Stop, hands over. */
     localStopped(reason) {
       if (signal.aborted || handing || !runs[current].local) return;
@@ -205,8 +213,8 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
     /** A skip past the last song of a service's run starts the next run. Answers false when the service should skip. */
     async skip() {
       if (signal.aborted) return false;
-      // The next song is on its way already.
-      if (handing) return true;
+      // The next song is on its way already, or has just come.
+      if (passing()) return true;
       if (runs[current].local || current + 1 >= runs.length) return false;
       const run = current;
       // The service may have gone on to its last song since it was last read.
