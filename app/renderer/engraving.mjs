@@ -8,7 +8,7 @@
 //   The dog    The key visual's mosaic of bars, always whole and always still.
 //   The music  With Move with the music on, the grooves answer it: they swell where its notes lie round the circle of
 //              fifths, and an attack runs out through them.
-//   The arm    The key visual's own, long and slim, bending down the record's side (tonearm.mjs).
+//   The arm    Long, slim and straight, its headshell set at an angle, with the key visual's own parts (tonearm.mjs).
 //   The song   Where the needle is: one turn of the groove in ink, its head running round from the needle and in from
 //              the rim as the song goes, its tail fading where the needle has been.
 //
@@ -31,7 +31,7 @@ const PIVOT = unit(ARM_PIVOT);
 const STYLUS = unit(ARM_STYLUS);
 const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
 // The arm is drawn once, in this box of the record's unit coordinates, and turned about its pivot.
-const ARM_BOX = { x: 0.3, y: -0.96, side: 1.44 };
+const ARM_BOX = { x: 0.3, y: -1.1, side: 1.5 };
 // One turn takes eight seconds, as the dotted record's does.
 const TURN_MS = 8000;
 // The platter comes up to speed and runs down like one, each over about this long.
@@ -56,8 +56,13 @@ const LATE = 24;
 const KEPT_MS = 4000;
 // The pitch classes in fifths from C.
 const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
-// The arm's swing off the record, about its pivot.
-const LIFTED = -21 / 180 * Math.PI;
+// The arm's swing off the record, about its pivot: as far as takes the needle just past the rim.
+const LIFTED = (() => {
+  const [x, y] = [STYLUS[0] - PIVOT[0], STYLUS[1] - PIVOT[1]];
+  let turn = 0;
+  while (Math.hypot(PIVOT[0] + x * Math.cos(turn) - y * Math.sin(turn), PIVOT[1] + x * Math.sin(turn) + y * Math.cos(turn)) < 1.06) turn -= 0.01;
+  return turn;
+})();
 // As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond. The arm's own ends are never out of reach, however small the record.
 const REACH = 0.46;
 const HALF = Math.hypot(PIVOT[0] - STYLUS[0], PIVOT[1] - STYLUS[1]) / 2;
