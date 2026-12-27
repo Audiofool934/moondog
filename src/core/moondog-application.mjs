@@ -1967,7 +1967,7 @@ export class MoondogApplication {
         const pick = picks[index++];
         if (taken.has(pick.title.toLowerCase()) || !this.avoidAllows({ title: pick.title, artist_credit: pick.artist })) continue;
         const file = own.length ? this.localMusic.find({ title: pick.title, artist_credit: pick.artist }) : null;
-        if (file) batch.push({ title: file.title, artists: [file.artist_credit], image: file.refs.artwork_url ?? null, entry: { ...file, kind: "song" } });
+        if (file) batch.push({ title: file.title, artists: [file.artist_credit], album: file.album ?? null, image: file.refs.artwork_url ?? null, entry: { ...file, kind: "song" } });
         else if (where !== "moondog" || catalog) batch.push(this.#findUpNext(where, pick, { signal }).catch(() => null));
       }
       const songs = await Promise.all(batch);
@@ -1978,7 +1978,7 @@ export class MoondogApplication {
         const ref = randomUUID();
         this.#proposals.set(ref, { where, ...song });
         while (this.#proposals.size > 30) this.#proposals.delete(this.#proposals.keys().next().value);
-        found.push({ ref, title: song.title, artists: song.artists, image: song.image ?? null });
+        found.push({ ref, title: song.title, artists: song.artists, album: song.album ?? null, image: song.image ?? null });
       }
     }
     return found;
@@ -1998,17 +1998,17 @@ export class MoondogApplication {
         ...(this.musicPreviewPlayer?.wholeSongs?.() === true ? { allowCatalogOnly: true } : {}) }, { signal });
       if (result?.state !== "resolved") return null;
       const track = result.track;
-      return { title: track.title, artists: [track.artist_credit].filter(Boolean), image: track.artwork_url ?? null, track };
+      return { title: track.title, artists: [track.artist_credit].filter(Boolean), album: track.release ?? null, image: track.artwork_url ?? null, track };
     }
     if (where === "spotify") {
       const { matched } = await this.spotifyResolveSongs([{ title, artist }], { signal });
       const { known, uri } = this.#hostSpotifyMatch(matched[0]);
       if (!uri) return null;
-      return { title: known?.name ?? matched[0].name ?? title, artists: known?.artists ?? matched[0].artists ?? [artist], image: known?.image ?? null, uri };
+      return { title: known?.name ?? matched[0].name ?? title, artists: known?.artists ?? matched[0].artists ?? [artist], album: known?.album ?? null, image: known?.image ?? null, uri };
     }
     const song = await this.requireNetease().find({ title, artist, ...(refs?.netease_id ? { recordingId: refs.netease_id } : {}),
       intent: refs ? "把资料库里选的歌加入接下来" : "为听者挑接下来的歌" });
-    return song ? { title: song.title, artists: song.artists, image: song.image ?? null, id: song.id } : null;
+    return song ? { title: song.title, artists: song.artists, album: song.album ?? null, image: song.image ?? null, id: song.id } : null;
   }
 
   /** One of Up next's picks, added after what is queued on its player; it goes in the ledger as Moondog's suggestion. */

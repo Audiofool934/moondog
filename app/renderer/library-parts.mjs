@@ -41,6 +41,11 @@ export function coverUrl(cover) {
   if (cover?.made_id) return madeCover(cover.made_id);
   return cover?.artwork_url ?? null;
 }
+/** Once the music folders are read, what was found in the one called `name`, in place of the word that it is being read; null before. */
+export function folderRead({ folders = [], scanning, waiting }, name, t, locale) {
+  const folder = !scanning && !waiting && folders.find((each) => each.path.split(/[\\/]/u).filter(Boolean).at(-1) === name);
+  return folder ? `${name} · ${folder.songs === 1 ? t("oneEntry") : t("entries", { count: new Intl.NumberFormat(locale).format(folder.songs) })}` : null;
+}
 /** The title a sleeve is printed for, when a collection is an album; an artist, a playlist and the made tracks have none. */
 export const albumTitle = (collection) => (String(collection?.id).startsWith("album:") ? collection.name ?? "" : "");
 export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) : entry.refs?.artwork_url ?? null);
