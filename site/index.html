@@ -59,7 +59,13 @@
     </section>
 
     <section class="part" aria-labelledby="history-title">
-      <h2 id="history-title">It starts with what you've played</h2>
+      <div class="part-side">
+        <h2 id="history-title">It starts with what you've played</h2>
+        <figure class="print">
+          <canvas data-poster role="img" aria-label="A record engraved from eleven years of a made-up listener's plays: each band is a year, and its lines thicken in the weeks with more music."></canvas>
+          <figcaption>Eleven years of a made-up listener. Each band is a year, and its lines thicken with the music.</figcaption>
+        </figure>
+      </div>
       <div class="part-body">
         <p>Bring your history from the services you already use. Moondog shows you what's inside before anything is saved, never touches your files, and changes nothing if you import the same file twice.</p>
         <dl class="sources">
@@ -121,7 +127,7 @@
         <p>After the download, the <a href="start.html">getting-started guide</a> goes from the first run to the first song.</p>
         <h3 id="mac">For Mac</h3>
         <p>Open the download and drag Moondog to Applications. It's notarized by Apple. When a new version is out, an Update button appears, and nothing downloads until you click it.</p>
-        <p class="actions"><a class="button" href="{{mac.url}}">Download for Mac</a> <span class="fine">{{mac.version}}, for Apple silicon.</span></p>
+        <p class="actions"><a class="button" href="{{mac.url}}">Download for Mac</a> <span class="fine">{{mac.version}}, for Apple silicon.</span></p>{{mac.test}}
         {{desktop.downloads}}
         <h3 id="terminal">In a terminal</h3>
         <p>On macOS or Linux, with Node.js 22.19 or newer. The terminal and the desktop app share your profile, your sign-ins and your conversations.</p>
@@ -135,6 +141,7 @@ moondog</code></pre>
     </section>
   </main>
 
+  <canvas class="land" aria-hidden="true" data-hills></canvas>
   <footer class="liner">
     <img src="static/moondog-logo.svg" width="72" height="72" alt="The Moondog logo: a dog in headphones inside a moon that is also a record">
     <div>

@@ -161,8 +161,17 @@ main, .liner { width: var(--page); margin-inline: auto; }
 .part-body h3:first-child { margin-top: 4px; }
 @media (min-width: 900px) {
   .part { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); }
-  .part h2 { position: sticky; top: 24px; align-self: start; }
+  .part > h2, .part-side { position: sticky; top: 24px; align-self: start; }
 }
+/* A print beside the words: a made-up listener's years (art.mjs) */
+.print { margin: 28px 0 0; max-width: 340px; }
+.print canvas { display: block; width: 100%; aspect-ratio: 1000 / 1414; box-shadow: var(--window); }
+.print figcaption { margin-top: 12px; color: var(--text-3); font: 14px/1.5 var(--sans); text-wrap: pretty; }
+@media (max-width: 899px) { .print { margin: 14px 0 22px; } }
+
+/* The page ends on the hills from the app's full window, from one edge of the screen to the other. */
+.land { display: block; width: 100%; height: clamp(320px, 52vw, 680px); margin-top: clamp(80px, 12vw, 160px);
+  -webkit-mask: linear-gradient(transparent, #000 22%, #000 72%, transparent); mask: linear-gradient(transparent, #000 22%, #000 72%, transparent); }
 
 .sources { display: grid; grid-template-columns: minmax(9em, max-content) 1fr; gap: 8px 20px; margin: 22px 0 24px; font-size: 16px; line-height: 1.5; }
 .sources dt { font: 600 14px/1.7 var(--sans); }
@@ -203,7 +212,7 @@ main, .liner { width: var(--page); margin-inline: auto; }
 @media (min-width: 900px) { .part > .after-shot { grid-column: 2; } }
 
 /* Liner notes */
-.liner { display: flex; gap: 20px; align-items: flex-start; margin-top: clamp(80px, 12vw, 160px); padding: 0 0 56px; color: var(--text-3); font: 14px/1.6 var(--sans); }
+.liner { display: flex; gap: 20px; align-items: flex-start; margin-top: 24px; padding: 0 0 56px; color: var(--text-3); font: 14px/1.6 var(--sans); }
 .liner img { flex: none; border-radius: 50%; }
 .liner p { margin: 0 0 10px; max-width: 64ch; }
 .liner a { color: var(--text-2); }

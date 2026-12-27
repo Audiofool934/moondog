@@ -30,3 +30,13 @@ export function desktopDownloads(releases) {
     newestDownload(releases, assetName, { beta: false })
       ?? (platform === "mac" ? null : newestDownload(releases, assetName, { beta: true }))]));
 }
+
+/** For the Mac and Windows, the newest beta when it is newer than the download the page offers. */
+export function testBuilds(releases) {
+  const offered = desktopDownloads(releases);
+  return Object.fromEntries(["mac", "windows"].map((platform) => {
+    const beta = newestDownload(releases, assetNames[platform], { beta: true });
+    const stable = offered[platform];
+    return [platform, beta && stable && !stable.beta && compareReleaseVersions(beta.version, stable.version) > 0 ? beta : null];
+  }));
+}

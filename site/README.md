@@ -2,6 +2,7 @@
 
 This folder builds Moondog's project page at <https://moondog.audiofool.ai>.
 It opens on Moondog's own window, the desktop app's renderer, playing a short scene with a made-up listener and made-up songs, with music made by Stable Audio 3.
+The poster beside the history and the hills at the foot are drawn in the page by the app's own `poster.mjs` and `scenes.mjs` (`art.mjs`).
 The window fills the first screen; what Moondog is, and the download, come right under it.
 The page loads only its own files, and Cloudflare's Web Analytics, which Cloudflare adds to the pages it serves; its content security policy allows nothing else.
 
@@ -21,6 +22,7 @@ Then open <http://localhost:8737>.
 The build asks GitHub for each desktop platform's download, chosen in `download.mjs`.
 The Mac download is the newest stable release.
 Windows and Linux use their newest stable release, or their newest beta until they have one; the page calls a beta a test build.
+When the Mac or Windows has a beta newer than its stable release, a line under the button links it on GitHub.
 A platform appears only after its installer or AppImage has been uploaded.
 If there is no Mac download, or with `node build.mjs --offline`, the Mac link goes to the release list.
 The intro's button follows the visitor's system (`page.mjs`): Windows gets its download, and Linux the terminal install until it has an AppImage.
