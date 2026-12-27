@@ -668,7 +668,8 @@ test("a rate limit, uncertain start, or changed player keeps the next recording 
         await stopped;
       }
       await refused;
-      assert.deepEqual(attempts, [first.id]);
+      // A player that names no song at all is asked for the same one again.
+      assert.deepEqual(attempts, kind === "unknown" ? [first.id, first.id] : [first.id]);
       if (kind === "external") assert.equal((await player.nowPlaying()).song.title, queueSongs[2].name);
     } finally { release.resolve(); await player.stop(); }
   }
@@ -1036,4 +1037,50 @@ test("a stop while a lost song starts again wins, and a daemon that did not answ
   const silent = await coldStart(t, { quits: 0, silentPlays: 1 });
   assert.equal(silent.played().length, 2);
   assert.equal((await silent.player.nowPlaying()).song.title, "Slipway");
+});
+
+test("a song that never starts is passed over by the clock, and the list goes on", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  for (const silent of [[0], [0, 1], [1], [0, 1, 2]]) {
+    const cli = fakeCli({ search: queueSongs });
+    const deaf = new Set(silent.map((at) => queueSongs[at].id));
+    // Each reading takes a second, as it can on a busy computer.
+    const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => {
+      if (args[0] === "state") t.mock.timers.setTime(Date.now() + 1_000);
+      if (args[0] === "play" && deaf.has(args[3])) { cli.calls.push(args); Object.assign(cli.player, { song: null, status: "stopped", position: 0 }); return {}; }
+      return cli.run(args);
+    } });
+    const lost = [];
+    player.onSongLost((song, { last }) => lost.push([song.title, last]));
+    const items = queueSongs.map(({ name, artists }) => ({ title: name, artist: artists[0].name }));
+    const from = Date.now();
+    const receipt = await player.play({ items, library: true });
+    const first = queueSongs.find(({ id }) => !deaf.has(id));
+    if (silent.length === 3) {
+      assert.deepEqual([receipt.mode, lost.map(([title]) => title)], ["none", queueSongs.map(({ name }) => name)]);
+      continue;
+    }
+    assert.deepEqual([receipt.mode, receipt.songs[0].title], ["playing", first.name]);
+    if (silent[0] === 0) {
+      assert.deepEqual(lost.map(([title]) => title), silent.map((at) => queueSongs[at].name));
+      assert.ok(Date.now() - from < 17_000 * silent.length, `${Date.now() - from} ms`);
+      assert.deepEqual((await player.nowPlaying()).next.map((song) => song.title), queueSongs.slice(silent.length + 1).map(({ name }) => name));
+    } else {
+      // The second song never starts after the first one's end.
+      cli.player.position = 197;
+      const settle = async () => { for (let step = 0; step < 200; step += 1) await new Promise((done) => { setImmediate(done); }); };
+      t.mock.timers.tick(1_500);
+      await settle();
+      cli.player.position = 198;
+      t.mock.timers.tick(1_500);
+      await settle();
+      assert.deepEqual(lost, [["Paper Current", false]]);
+      assert.equal((await player.nowPlaying()).song.title, "Tidal Ink");
+    }
+    await player.stop();
+  }
+  // The listener's own pick is not swapped for the song after it.
+  const cli = fakeCli({ search: queueSongs });
+  const player = createNeteasePlayer({ wait: async () => {}, run: async (args) => (args[0] === "play" ? {} : cli.run(args)) });
+  await assert.rejects(player.play({ items: queueSongs.map(({ name, artists }) => ({ title: name, artist: artists[0].name })), library: true, chosen: true }), { code: "netease_not_started" });
 });

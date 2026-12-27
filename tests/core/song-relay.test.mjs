@@ -379,4 +379,12 @@ test("a service that gives up on its songs by itself hands over at once", async 
   each.service.override = () => ({ state: "stopped", at: -1, lost: true });
   await each.run(4_000);
   assert.deepEqual([each.played, each.relay.active], [["B", "D"], true]);
+
+  const told = stage(runsOf(song("B", false), song("D", true)));
+  told.relay.gaveUp();
+  await settle();
+  assert.deepEqual([told.played, told.at.reads], [["D"], 0], "at once, without waiting for the next look");
+  told.relay.gaveUp();
+  await settle();
+  assert.equal(told.relay.active, true, "an own file is not the service's to give up");
 });

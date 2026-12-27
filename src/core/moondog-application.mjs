@@ -1802,7 +1802,8 @@ export class MoondogApplication {
     relay.service = service;
     relay.owner = owner;
     const stops = [player.subscribe((event) => { if (event.type === "stopped") relay.localStopped(event.reason); }),
-      this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); })];
+      this.onPlaybackServiceChange((next) => { if (next !== service) relay.cancel(); }),
+      service === "netease" ? this.neteasePlayer?.onSongLost?.((_song, { last }) => { if (last) relay.gaveUp(); }) : null];
     relay.signal.addEventListener("abort", () => {
       for (const stop of stops) stop?.();
       if (board.relay === relay) board.relay = null;

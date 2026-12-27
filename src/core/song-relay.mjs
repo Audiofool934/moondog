@@ -234,6 +234,8 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
       return { local: runs[current].local, left: left(), songs: runs.slice(current + 1).flatMap((run) => run.songs) };
     },
     look,
+    /** The service said by itself that it could not play the rest of the run. */
+    gaveUp() { if (!signal.aborted && !handing && !runs[current].local) void advance(); },
     /**
      * The listener did something to the service's player here: "pause", "resume", "seek" to position_ms, or anything else.
      * What that does to the song's end is known at once, and the service is read when it has caught up.
