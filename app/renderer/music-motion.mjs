@@ -14,15 +14,12 @@
 // A drawing calls motion.draw(fn): fn(values, now) runs every frame while the music moves, and once
 // more with everything at rest when it stops. Settings offers the choice only while something draws.
 
+import { everyOther } from "./frames.mjs";
+
 // How long a change in the sound takes to show: longer than a bar, so neither a beat nor a phrase does.
 const EASE_MS = 7000;
 // Once the sound has gone, everything comes to rest sooner, and the frames stop.
 const REST_MS = 1800;
-
-// About thirty frames a second, as many as the messages: the frame after next on a common screen. Waiting it out leaves
-// the frames between to rest, where asking for each and passing over half would wake the window for all of them.
-const FRAME_WAIT_MS = 20;
-const everyOther = (fn, now) => setTimeout(() => requestAnimationFrame(fn), Math.max(0, now + FRAME_WAIT_MS - performance.now()));
 
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
@@ -78,7 +75,7 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     const resting = values.quiet && values.level < 0.002;
     if (resting) { values.level = 0; values.focus = 0; }
     for (const draw of drawings) draw(values, now);
-    if (!resting) frame = again(tick, now);
+    if (!resting) frame = again(tick);
   }
 
   app?.onSound?.(hear);
