@@ -9,13 +9,11 @@
 //   pitch   0-1, where the music's pitch classes lean, C at 0 rising to B, read around the circle so B
 //           and C sit side by side; focus 0-1 is how strongly they lean there
 //   chroma  the twelve pitch classes, smoothed
-//   bass    0-1, how strong the drums and bass are, rising at once and falling quickly
 //
 // A drawing calls motion.draw(fn): fn(values, now) runs every frame while the music moves, and once
 // more with everything at rest when it stops. Settings offers the choice only while something draws.
 
 const LEVEL_UP = 40, LEVEL_DOWN = 260, PULSE_FADE = 190, CHROMA_EASE = 450, BEAT_PULL = 0.12;
-const BASS_UP = 28, BASS_DOWN = 200;
 
 // About thirty frames a second, as many as the messages: the frame after next on a common screen. Waiting it out leaves
 // the frames between to rest, where asking for each and passing over half would wake the window for all of them.
@@ -24,8 +22,8 @@ const everyOther = (fn, now) => setTimeout(() => requestAnimationFrame(fn), Math
 
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
-  const target = { level: 0, chroma: new Array(12).fill(0), bass: 0 };
-  const values = { level: 0, pulse: 0, beat: 0, tempo: 0, pitch: 0, focus: 0, chroma: new Array(12).fill(0), bass: 0, quiet: true };
+  const target = { level: 0, chroma: new Array(12).fill(0) };
+  const values = { level: 0, pulse: 0, beat: 0, tempo: 0, pitch: 0, focus: 0, chroma: new Array(12).fill(0), quiet: true };
   let frame = 0;
   let last = 0;
 
@@ -35,7 +33,6 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
       values.quiet = true;
       target.level = 0;
       target.chroma.fill(0);
-      target.bass = 0;
     } else {
       values.quiet = false;
       target.level = clamp(message.level);
@@ -49,7 +46,6 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
       }
       if (Number.isFinite(message.tempo) && message.tempo > 0) values.tempo = message.tempo;
       if (Array.isArray(message.chroma) && message.chroma.length === 12) message.chroma.forEach((x, i) => { target.chroma[i] = clamp(x); });
-      target.bass = clamp(message.bass);
     }
     wake();
   }
@@ -60,7 +56,6 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     values.level += (target.level - values.level) * (1 - Math.exp(-dt / (target.level > values.level ? LEVEL_UP : LEVEL_DOWN)));
     values.pulse *= Math.exp(-dt / PULSE_FADE);
     if (values.tempo > 0 && !values.quiet) values.beat = wrap(values.beat + (dt / 1000) * (values.tempo / 60));
-    values.bass += (target.bass - values.bass) * (1 - Math.exp(-dt / (target.bass > values.bass ? BASS_UP : BASS_DOWN)));
     let x = 0, y = 0, sum = 0;
     for (let i = 0; i < 12; i += 1) {
       values.chroma[i] += (target.chroma[i] - values.chroma[i]) * (1 - Math.exp(-dt / CHROMA_EASE));
@@ -85,8 +80,8 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
   function tick(now) {
     frame = 0;
     step(now);
-    const resting = values.quiet && values.level < 0.002 && values.pulse < 0.002 && values.bass < 0.002;
-    if (resting) { values.level = 0; values.pulse = 0; values.focus = 0; values.bass = 0; }
+    const resting = values.quiet && values.level < 0.002 && values.pulse < 0.002;
+    if (resting) { values.level = 0; values.pulse = 0; values.focus = 0; }
     for (const draw of drawings) draw(values, now);
     if (!resting) frame = again(tick, now);
   }

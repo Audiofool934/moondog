@@ -4,11 +4,10 @@
 //   {"id":6,"type":"listen","on":false}  stops
 //
 // While on, about thirty times a second:
-//   {"type":"sound","level":0.62,"pulse":0.8,"tempo":129.4,"chroma":[12 numbers],"bass":0.7}
+//   {"type":"sound","level":0.62,"pulse":0.8,"tempo":129.4,"chroma":[12 numbers]}
 // level is how loud, against the song's own recent loudest; pulse is the strength of an attack (a
 // drum, a strummed chord) since the last message, 0 for none; tempo is beats per minute, 0 until it
-// is clear; chroma is the energy of each pitch class from C to B, the loudest 1; bass is how
-// strong the drums and bass are, against their own recent loudest. Silence sends
+// is clear; chroma is the energy of each pitch class from C to B, the loudest 1. Silence sends
 // {"type":"sound","quiet":true} once, and nothing more until the music comes back.
 //
 // It listens through a Core Audio process tap (macOS 14.2 and later) to the processes music plays
@@ -202,7 +201,6 @@ final class Hearing {
   private var pulse: Float = 0
   private var chroma = [Float](repeating: 0, count: 12)
   private var tempo = 0.0
-  private var bass: Float = 0, loudest: Float = -120
   private var quietSteps = 0, quiet = true
   /** Set on the analysis queue when the tap goes, so samples still queued send nothing. */
   var stopped = false
@@ -254,7 +252,6 @@ final class Hearing {
     var rise: Float = 0
     for k in 0..<magnitudes.count { let d = log1p(100 * magnitudes[k]) - log1p(100 * previous[k]); if d > 0 { rise += d } }
     previous = magnitudes
-    bass = lowEnd(magnitudes)
     flux.append(rise)
     if flux.count > Int(10 * stepRate) { flux.removeFirst(flux.count - Int(10 * stepRate)) }
     let k = flux.count - 4
@@ -277,18 +274,9 @@ final class Hearing {
       let level = min(1, max(0, (decibels - (peak - 30)) / 30))
       // Written by hand, so each number keeps two places and the line stays short.
       let classes = chroma.map { String(format: "%.2f", $0) }.joined(separator: ",")
-      send(String(format: "{\"type\":\"sound\",\"level\":%.2f,\"pulse\":%.2f,\"tempo\":%.1f,\"chroma\":[%@],\"bass\":%.2f}", level, pulse, tempo, classes, bass))
+      send(String(format: "{\"type\":\"sound\",\"level\":%.2f,\"pulse\":%.2f,\"tempo\":%.1f,\"chroma\":[%@]}", level, pulse, tempo, classes))
       pulse = 0
     }
-  }
-
-  // The strength of 50 to 290 Hz over the 24 dB below its loudest, which falls back 6 dB over ten seconds.
-  private func lowEnd(_ magnitudes: [Float]) -> Float {
-    let binHz = rate / Double(short)
-    let power = magnitudes[Int(50 / binHz)...Int(290 / binHz)].reduce(0) { $0 + $1 * $1 }
-    let decibels = 10 * log10(max(power, 1e-12))
-    loudest = max(decibels, loudest - Float(6.0 / 10 / stepRate))
-    return min(1, max(0, (decibels - (loudest - 24)) / 24))
   }
 
   private func pitchClasses(_ magnitudes: [Float]) -> [Float] {

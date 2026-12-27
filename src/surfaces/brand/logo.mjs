@@ -48,7 +48,7 @@ const CRATERS = [
 ];
 
 // The tonearm in its own coordinates: t runs down the arm from the headshell's middle, s across it.
-export const ARM = Object.freeze({ origin: [900.3, 201.2], down: [-0.61433, 0.78905] });
+const ARM = Object.freeze({ origin: [900.3, 201.2], down: [-0.61433, 0.78905] });
 
 // A centripetal Catmull-Rom curve through the nodes, as cubic Béziers: it passes through every node
 // and never loops at a sharp turn. A node in `corners` keeps its point; the curve meets it straight.

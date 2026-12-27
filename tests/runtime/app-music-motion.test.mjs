@@ -82,22 +82,6 @@ test("the hills rise where the notes lie, a fifth apart, and stay flat in silenc
   assert.equal(heardLand(C, { level: 1, chroma: only() }), 0);
 });
 
-test("the drums and bass rise at once, fall quickly and come to rest", () => {
-  const clock = frames();
-  const motion = createMusicMotion({}, everyFrame);
-  motion.draw(() => {});
-  for (let i = 0; i < 6; i += 1) { motion.hear(sound({ bass: 0.9 })); clock.run(1); }
-  assert.ok(motion.values.bass > 0.85);
-  for (let i = 0; i < 12; i += 1) { motion.hear(sound({ bass: 0 })); clock.run(1); }
-  assert.ok(motion.values.bass < 0.45 && motion.values.bass > 0.1, "it falls without dropping");
-  motion.hear(sound());
-  assert.ok(Number.isFinite(motion.values.bass), "a message without it counts as none");
-  motion.hear({ type: "sound", quiet: true });
-  clock.run(400);
-  assert.equal(clock.pending, 0);
-  assert.equal(motion.values.bass, 0);
-});
-
 test("the record's switch turns moving with the music on, and says so when nothing can be heard", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   frames();

@@ -1,5 +1,5 @@
-// The switch at the record's upper left corner for Settings › Appearance › Move with the music, where the dog that
-// moves with it can be seen. It is there only where this Mac can hear the music. Until the listener has once chosen, it
+// The switch at the record's upper left corner for Settings › Appearance › Move with the music, where the grooves
+// that move with it can be seen. It is there only where this Mac can hear the music. Until the listener has once chosen, it
 // stands in view while music plays; after that it shows with the record's other corner buttons. When it has been
 // turned on and nothing is heard from a song that plays, it says so once, since macOS gives silence and no reason.
 import { motion } from "./music-motion.mjs";

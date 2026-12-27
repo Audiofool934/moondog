@@ -5,11 +5,10 @@
 //   The moon   One groove, spiralling in from the rim, swelling and thinning with the moon's surface under it, as an
 //              engraver's line does. It bends round the craters, which ride the record as it turns, while
 //              the light on the vinyl stays where the lamp is.
-//   The dog    The key visual's mosaic of bars, always whole. With Move with the music on, it nods from the neck to the
-//              drums and bass, and all its bars swell and thin together with the music; without it they breathe slowly
-//              while music plays. The grooves answer too: they swell where the music's notes lie round the circle of
+//   The dog    The key visual's mosaic of bars, always whole and always still.
+//   The music  With Move with the music on, the grooves answer it: they swell where its notes lie round the circle of
 //              fifths, and an attack runs out through them.
-//   The arm    The key visual's own, long and slim, turning on a small moon (tonearm.mjs).
+//   The arm    The key visual's own, long and slim, bending down the record's side (tonearm.mjs).
 //   The song   Where the needle is: one turn of the groove in ink, its head running round from the needle and in from
 //              the rim as the song goes, its tail fading where the needle has been.
 //
@@ -32,7 +31,7 @@ const PIVOT = unit(ARM_PIVOT);
 const STYLUS = unit(ARM_STYLUS);
 const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
 // The arm is drawn once, in this box of the record's unit coordinates, and turned about its pivot.
-const ARM_BOX = { x: 0.62, y: -1.2, side: 0.84 };
+const ARM_BOX = { x: 0.3, y: -0.96, side: 1.44 };
 // One turn takes eight seconds, as the dotted record's does.
 const TURN_MS = 8000;
 // The platter comes up to speed and runs down like one, each over about this long.
@@ -58,7 +57,7 @@ const KEPT_MS = 4000;
 // The pitch classes in fifths from C.
 const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
 // The arm's swing off the record, about its pivot.
-const LIFTED = -36 / 180 * Math.PI;
+const LIFTED = -21 / 180 * Math.PI;
 // As on the dotted record: a click takes the arm within REACH of its middle, and a pointer lights it from NEAR_PX beyond. The arm's own ends are never out of reach, however small the record.
 const REACH = 0.46;
 const HALF = Math.hypot(PIVOT[0] - STYLUS[0], PIVOT[1] - STYLUS[1]) / 2;
@@ -68,25 +67,15 @@ const NEAR_MS = 90;
 const VERTEX = `#version 300 es
 in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
 
-// The dog moves with the music as one: its head nods from the neck, this far at the most and this quickly down and up,
-// and all its bars swell together. Its shape is always whole.
-const NOD = 3.2 / 180 * Math.PI;
-const NOD_DOWN_MS = 55;
-const NOD_UP_MS = 190;
-// The nod answers what stands out from the last while, so a loud song doesn't hold the head down.
-const USUAL_MS = 900;
-const NECK = unit([428, 800]);
-
 // The record is a print in one ink: the cover leaves a trace of its colours in the grooves, and the lamp a trace of light.
 const TRACE = 0.18;
 const SHEEN = 0.1;
 
 const FRAGMENT = `#version 300 es
 precision highp float;
-uniform float side, turn, pitch, dark, depth, open, idle, hears, song;
+uniform float side, turn, pitch, dark, depth, open, hears, song;
 uniform vec3 ink, rings[3];
 uniform vec2 sound;   // level, pulse
-uniform vec3 nod;     // the head's nod, as cosine and sine, and how strong the music is
 uniform float notes[12]; // the twelve pitch classes in fifths, from C at the top
 uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
@@ -97,8 +86,6 @@ const vec2 PLACE = vec2(${PLACE.x}, ${PLACE.y});
 const float RADIUS = ${PLACE.radius};
 const float RIM = ${RECORD.rim.toFixed(3)};
 const vec2 PIVOT = vec2(${PIVOT.map((n) => n.toFixed(5)).join(", ")});
-const vec2 NECK = vec2(${NECK.map((n) => n.toFixed(5)).join(", ")});
-const vec2 CUP = vec2(${PLATE.cup.cx.toFixed(1)}, ${PLATE.cup.cy.toFixed(1)});
 const vec3 CRATERS[${PLATE.craters.length}] = vec3[](${PLATE.craters.map(({ cx, cy, r }) => `vec3(${[...unit([cx, cy]), r / RECORD.rim].map((n) => n.toFixed(5)).join(", ")})`).join(", ")});
 const float INNER = ${(RECORD.inner / RECORD.rim).toFixed(4)};
 const float NEEDLE = ${Math.atan2(STYLUS[1], STYLUS[0]).toFixed(4)};
@@ -122,10 +109,7 @@ void main() {
   vec2 at = vec2(gl_FragCoord.x, side - gl_FragCoord.y) / side;
   vec2 p = (at - PLACE) / RADIUS;
   float r = length(p);
-  // The dog where it was drawn, before its nod.
-  vec2 still = p - NECK;
-  still = vec2(still.x * nod.x + still.y * nod.y, still.y * nod.x - still.x * nod.y) + NECK;
-  vec4 shape = texture(plate, still * RADIUS + PLACE);            // red the dog, green where the grooves stop, blue the earcup
+  vec4 shape = texture(plate, at);            // red the dog, green where the grooves stop, blue the earcup
 
   // The arm, turned back to where it was drawn.
   vec2 q = p - PIVOT;
@@ -206,16 +190,12 @@ void main() {
   // The dog's bars, all of one weight.
   float dog = 0.;
   if (shape.r > .001) {
-    vec2 plot = still * RIM + 512.;
+    vec2 plot = p * RIM + 512.;
     vec2 bar = (floor(plot / tile) + .5) * tile;
-    float from = distance(bar, CUP);
-    float breath = idle * (.5 + .5 * sin(turn * 2.));
-    float full = mix(.52 + .08 * breath, .46 + .36 * nod.z, hears);
-    full *= smoothstep(0., .35, open * 1.5 - from / 620.);
     float scale = RIM * pixel;
     vec2 off = abs(plot - bar);
-    float mosaic = covered(off.x, tile.x * .4, scale) * covered(off.y, tile.y * .5 * full, scale);
-    dog = shape.r * mix(mosaic, smoothstep(0., .4, open), shape.b);
+    float mosaic = covered(off.x, tile.x * .4, scale) * covered(off.y, tile.y * .28, scale);
+    dog = shape.r * mix(mosaic, 1., shape.b);
   }
 
   float lit = near.z * (.55 + .45 * exp(-dot(p - near.xy, p - near.xy) / .012));
@@ -328,13 +308,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let opened = -Infinity;
   let pointer = null;
   let near = { p: 0, x: 0, y: 0 };
-  // Heard: the music's own motion, while Move with the music is on. Idle: the swell that stands in for it.
+  // Heard: the music's own motion, while Move with the music is on.
   let heard = null;
-  // How strong the music is, how strong it has been, and how far down the head is, all 0-1.
-  let strong = 0;
-  let usual = 0;
-  let nod = 0;
-  let idle = 0;
   let hears = 0;
   let late = 0;
   let timer = 0;
@@ -436,13 +411,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     const at = pointer && measure(pointer.x, pointer.y);
     if (at) { near.x = at.nx; near.y = at.ny; }
     near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - Math.max(REACH, HALF + 10 / at.one)) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
-    idle = ease(idle, turning && !heard && !reduced.matches ? 1 : 0, 700);
-    // A stall is no longer than a frame here, or the dog would jump to the music.
+    // A stall is no longer than a frame here, or the grooves would jump to the music.
     hears = ease(hears, heard ? 1 : 0, heard ? 200 * Math.max(1, lapse / 34) : 600);
-    if (heard && !usual) usual = strong;
-    usual = heard ? usual + (strong - usual) * (1 - Math.exp(-lapse / USUAL_MS)) : 0;
-    const dip = heard ? Math.min(1, Math.max(0, strong - usual) * 2.6) : 0;
-    nod = ease(nod, dip, dip > nod ? NOD_DOWN_MS : NOD_UP_MS);
     if (draw(now) || heard) moving = true;
     if (!moving || document.hidden) last = 0;
     else if (led()) return;
@@ -466,12 +436,10 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.uniform1f(places.dark, colour.dark ? 1 : 0);
     gl.uniform1f(places.depth, rings.to && colour.coverLight > 0 ? 0.95 : 0.72);
     gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
-    gl.uniform1f(places.idle, idle);
     gl.uniform1f(places.hears, hears);
     gl.uniform3fv(places.ink, share(colour.ink));
     gl.uniform3fv(places.rings, colours.flatMap(share));
     gl.uniform2f(places.sound, heard?.level ?? 0, heard?.pulse ?? 0);
-    gl.uniform3f(places.nod, Math.cos(NOD * nod), Math.sin(NOD * nod), strong);
     gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
     gl.uniform2f(places.tile, tile[0], tile[1]);
     gl.uniform3f(places.near, near.x, near.y, near.p);
@@ -512,9 +480,6 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   const unhear = sound.draw((values, now) => {
     const on = !values.quiet || values.level > 0 || values.pulse > 0;
     heard = on && turning && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
-    if (heard) {
-      strong = Math.min(1, 0.7 * values.bass + 0.3 * values.level) ** 1.6;
-    }
     if (!size || !canvas.clientWidth || !(heard || hears)) return;
     if (!led()) { paint(); return; }
     if (late >= LATE && now - last < STEP_MS) return;

@@ -1,56 +1,74 @@
 // The tonearm of the engraved record (engraving.mjs) and of the posters (poster.mjs): the key visual's own arm
-// (src/surfaces/brand/logo.mjs), its tube, collar, headshell, finger lift and cartridge, drawn long and slim enough to reach
-// well onto the record. It turns on a small moon: a crater of the record's own, ringed whole and in dashes.
+// (src/surfaces/brand/logo.mjs), its tube, collar, headshell, finger lift and cartridge, drawn long and slim. It turns on
+// a small moon, a crater of the record's own that touches the rim, and bends down the record's side with the grooves, so
+// its length lies on the record and the disc stays the middle of the picture.
 //
-// `t` runs along the arm from its pivot to the stylus and `s` across it, in the logo plate's units.
-import { ARM, RECORD } from "../../src/surfaces/brand/logo.mjs";
+// `t` runs from the pivot to the stylus and `s` to its right, in the logo plate's units.
+import { RECORD } from "../../src/surfaces/brand/logo.mjs";
 
 const TAU = Math.PI * 2;
-const { down: DOWN } = ARM;
-const REACH = 372;
-// Where the needle stands: about a third of the way in from the rim.
-const NEEDLE = [RECORD.cx + 0.6 * RECORD.rim, RECORD.cy - 0.36 * RECORD.rim];
-const ORIGIN = [NEEDLE[0] - REACH * DOWN[0], NEEDLE[1] - REACH * DOWN[1]];
+const around = (angle, r) => [RECORD.cx + Math.cos(angle) * r, RECORD.cy + Math.sin(angle) * r];
+const MOON = 34;
 
 /** Where the arm turns and where its needle stands, on the logo plate. */
-export const PIVOT = Object.freeze(ORIGIN);
-export const STYLUS = Object.freeze(NEEDLE);
+export const PIVOT = Object.freeze(around(-0.78, RECORD.rim + MOON + 8));
+export const STYLUS = Object.freeze(around(0.32, RECORD.rim * 0.77));
 
-const MOON = 34;
-const quad = (corners) => new Path2D(`M${corners.map((corner) => corner.join(" ")).join("L")}Z`);
-// The tube tapers toward the headshell; `bow` lets it arc a little, as a long arm does.
-function shapes(bow) {
-  const tube = new Path2D(`M0 -5.6C110 ${-5.6 - bow} 200 ${-4.6 - bow} 288 -3.4L288 3.4C200 ${4.6 - bow} 110 ${5.6 - bow} 0 5.6Z`);
-  return {
-    tube,
-    solid: [
-      quad([[287, -6.5], [287, 6.5], [293, 6.5], [293, -6.5]]),
-      quad([[295, -9.5], [295, 9.5], [324, 10.5], [324, -11.5]]),
-      quad([[326, -14.5], [326, 12.5], [351, 10.5], [351, -14]]),
-      quad([[353, -8], [353, 5.5], [367, 3.6], [367, -6]]),
-      quad([[367, -3.4], [367, 1.2], [372, 0.6], [372, -1.6]]),
-    ],
-  };
-}
+const LENGTH = Math.hypot(STYLUS[0] - PIVOT[0], STYLUS[1] - PIVOT[1]);
+const DOWN = [(STYLUS[0] - PIVOT[0]) / LENGTH, (STYLUS[1] - PIVOT[1]) / LENGTH];
+
+// The head's own coordinates have the stylus at 0 and run back from it; it points in from the tube's bend.
+const TILT = 0.26;
+const HEAD = 86;
+const quad = (corners) => `M${corners.map((corner) => corner.join(" ")).join("L")}Z`;
+const PARTS = [
+  quad([[-86, -6.5], [-86, 6.5], [-80, 6.5], [-80, -6.5]]),
+  quad([[-78, -9.5], [-78, 9.5], [-49, 10.5], [-49, -11.5]]),
+  quad([[-47, -14.5], [-47, 12.5], [-22, 10.5], [-22, -14]]),
+  quad([[-20, -8], [-20, 5.5], [-5, 3.6], [-5, -6]]),
+  quad([[-5, -3.4], [-5, 1.2], [0, 0.6], [0, -1.6]]),
+];
+const LIFT = "M-44 11C-42 22 -43 30 -49 37";
+
+// The tube, one bend from the pivot to the collar, a little slimmer toward the head.
+const TUBE = (() => {
+  const back = [-Math.cos(TILT), Math.sin(TILT)];
+  const end = [LENGTH + back[0] * (HEAD - 1), back[1] * (HEAD - 1)];
+  const curve = [[0, 0], [LENGTH * 0.3, LENGTH * 0.085], [end[0] + back[0] * LENGTH * 0.3, end[1] + back[1] * LENGTH * 0.3], end];
+  const [left, right] = [[], []];
+  for (let step = 0; step <= 40; step += 1) {
+    const k = step / 40, m = 1 - k;
+    const at = (axis) => m ** 3 * curve[0][axis] + 3 * m * m * k * curve[1][axis] + 3 * m * k * k * curve[2][axis] + k ** 3 * curve[3][axis];
+    const slope = (axis) => m * m * (curve[1][axis] - curve[0][axis]) + 2 * m * k * (curve[2][axis] - curve[1][axis]) + k * k * (curve[3][axis] - curve[2][axis]);
+    const size = Math.hypot(slope(0), slope(1)), half = 5.4 - 2 * k;
+    const [x, y] = [-slope(1) / size * half, slope(0) / size * half];
+    left.push([at(0) + x, at(1) + y]);
+    right.unshift([at(0) - x, at(1) - y]);
+  }
+  return quad([...left, ...right]);
+})();
 
 /**
  * Draws the arm into a context set to the plate's units. `pass(part)` sets the paint before each step: "clear" for the
  * margin the grooves keep from the arm, "ink", and "paper" for what is cut out of the ink.
  */
-export function drawTonearm(ctx, pass, { halo = 5, bow = 10 } = {}) {
-  const { tube, solid } = shapes(bow);
+export function drawTonearm(ctx, pass, { halo = 5 } = {}) {
+  const [tube, lift, ...parts] = [TUBE, LIFT, ...PARTS].map((path) => new Path2D(path));
   const disc = (r) => { ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); };
-  const lift = new Path2D("M329 11C331 22 330 30 324 37");
+  const atHead = (draw) => { ctx.save(); ctx.translate(LENGTH, 0); ctx.rotate(-TILT); draw(); ctx.restore(); };
 
   ctx.save();
-  ctx.transform(DOWN[0], DOWN[1], DOWN[1], -DOWN[0], ...ORIGIN);
+  ctx.transform(DOWN[0], DOWN[1], DOWN[1], -DOWN[0], ...PIVOT);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   pass("clear");
   ctx.lineWidth = halo * 2;
-  for (const part of [tube, ...solid]) { ctx.fill(part); ctx.stroke(part); }
-  ctx.lineWidth = 3.4 + halo * 2;
-  ctx.stroke(lift);
+  ctx.fill(tube); ctx.stroke(tube);
+  atHead(() => {
+    for (const part of parts) { ctx.fill(part); ctx.stroke(part); }
+    ctx.lineWidth = 3.4 + halo * 2;
+    ctx.stroke(lift);
+  });
   disc(MOON + halo); ctx.fill();
 
   pass("ink");
@@ -63,13 +81,12 @@ export function drawTonearm(ctx, pass, { halo = 5, bow = 10 } = {}) {
   ctx.setLineDash([]);
   pass("paper");
   ctx.lineWidth = 7;
-  ctx.stroke(tube);
-  ctx.fill(tube);
+  ctx.fill(tube); ctx.stroke(tube);
   pass("ink");
-  for (const part of [tube, ...solid]) ctx.fill(part);
+  ctx.fill(tube);
   ctx.lineCap = "round";
   ctx.lineWidth = 3.4;
-  ctx.stroke(lift);
+  atHead(() => { for (const part of parts) ctx.fill(part); ctx.stroke(lift); });
   pass("paper");
   disc(17); ctx.fill();
   pass("ink");
@@ -79,7 +96,9 @@ export function drawTonearm(ctx, pass, { halo = 5, bow = 10 } = {}) {
   disc(8.5); ctx.stroke();
   // The headshell's screw and the cartridge's two, as the key visual has them.
   ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.arc(309, -0.5, 4.8, 0, TAU); ctx.stroke();
-  for (const s of [-7.4, 4.4]) { ctx.beginPath(); ctx.arc(339, s, 3.1, 0, TAU); ctx.fill(); }
+  atHead(() => {
+    ctx.beginPath(); ctx.arc(-63, -0.5, 4.8, 0, TAU); ctx.stroke();
+    for (const s of [-7.4, 4.4]) { ctx.beginPath(); ctx.arc(-33, s, 3.1, 0, TAU); ctx.fill(); }
+  });
   ctx.restore();
 }
