@@ -3663,3 +3663,40 @@ test("saving or closing an offline terminal keeps another client's queue and the
   await f.stop();
   assert.deepEqual(other.conversationPending(id), { draft: words + " For the train. A later terminal edit.", queued });
 });
+
+test("a playlist that goes between players hears of each /spotify command that moves the player", async () => {
+  const terminal = new FakeTerminal();
+  const calls = [];
+  let last = false;
+  const application = Object.assign(fakeApplication(), {
+    followPlayer: (action, { positionMs }) => calls.push(["follow", action, ...(action === "seek" ? [positionMs] : [])]),
+    skipToNextRun: async () => last,
+  });
+  const running = runMoondogTui({ application, runtime: fakeRuntime(), terminal, signalTarget: new EventEmitter(),
+    async runSpotify(args) { calls.push(args); return "Sent."; } });
+  await waitForStart(terminal);
+  const say = async (command, count) => {
+    terminal.send(command);
+    terminal.send("\r");
+    await waitFor(() => calls.length === count);
+  };
+  await say("/spotify pause", 2);
+  await say("/spotify seek 1000", 4);
+  await say("/spotify play", 6);
+  await say("/spotify play spotify:track:Two", 8);
+  await say("/spotify now", 9);
+  await say("/spotify next", 11);
+  // Handed over, the song that plays now is not one the press moved the service to.
+  last = true;
+  let handed = 0;
+  application.skipToNextRun = async () => { handed += 1; return last; };
+  terminal.send("/spotify next");
+  terminal.send("\r");
+  await waitFor(() => handed === 1);
+  await say("/spotify now", 12);
+  assert.deepEqual(calls, [["pause"], ["follow", "pause"], ["seek", "1000"], ["follow", "seek", 1000], ["play"], ["follow", "resume"],
+    ["play", "spotify:track:Two"], ["follow", "play"], ["now"], ["next"], ["follow", "next"], ["now"]]);
+  terminal.send("/quit");
+  terminal.send("\r");
+  await running;
+});

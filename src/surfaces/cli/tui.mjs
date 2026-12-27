@@ -2658,7 +2658,13 @@ export async function runMoondogTui({
     if (leavesTui) tui.stop({ preserveScreen: true });
     let markdown;
     try {
-      markdown = await runSpotify(args);
+      // Past the last song Spotify has of a playlist that goes on elsewhere, the next one is on the other player.
+      const handed = action === "next" && args.length === 1 && await application.skipToNextRun?.();
+      if (handed) markdown = tr("Skipped.");
+      else markdown = await runSpotify(args);
+      if (!handed && ["pause", "seek", "next", "previous", "repeat", "shuffle", "transfer", "play"].includes(action)) {
+        application.followPlayer?.(action === "play" && args.length === 1 ? "resume" : action, { positionMs: Number(args[1]) });
+      }
     } finally {
       if (leavesTui && !cleanedUp) {
         tui.start();

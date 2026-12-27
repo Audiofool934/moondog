@@ -183,12 +183,15 @@ test("Up next shows what another player takes over, and not what Spotify would g
   const item = { uri: "spotify:track:current", name: "Current", artists: ["Band"] };
   let part = { local: false, left: 1, songs: [{ title: "From a file", artists: ["Mara Vale"] }] };
   const calls = [];
+  let starting = null;
+  let passing = false;
   const service = { currentPlayer: async () => ({ state: "available", item, device: { id: "desk" }, is_playing: true, progress_ms: 0 }),
     queue: async () => ({ queue: [{ uri: "spotify:track:last", name: "Last here", artists: ["Band"] }, { uri: "spotify:track:auto", name: "Suggested", artists: ["Other"] }] }),
     async next() { calls.push("service"); } };
   const app = { ...application(store), spotifyReady: () => true, spotifyConnection: { service },
     songsAfter: () => part,
-    onSongsAfter: () => () => {}, async skipToNextRun() { calls.push("relay"); return true; } };
+    onSongsAfter: () => () => {}, async skipToNextRun() { calls.push("relay"); return true; }, followPlayer: () => calls.push("followed"),
+    startingSong: () => starting, passingPlayers: () => passing };
   let listener;
   const quit = new AbortController();
   const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } },
@@ -207,6 +210,17 @@ test("Up next shows what another player takes over, and not what Spotify would g
   assert.deepEqual(calls, ["relay"]);
   const later = messages.findLast((message) => message.type === "player");
   assert.deepEqual([later.next.length, later.further, later.after.length, later.afterFurther], [2, 28, 8, 3]);
+  // While the service looks for the list's next song, that one is shown, and not the last one it played.
+  starting = { title: "Coming up", artists: ["Mara Vale"], album: null, image: null };
+  listener({ data: { type: "control", action: "next" } });
+  await settle();
+  const waiting = messages.findLast((message) => message.type === "player").now;
+  assert.deepEqual([waiting.title, waiting.playing, waiting.progressMs], ["Coming up", false, 0]);
+  passing = true;
+  const before = calls.length;
+  for (const action of ["next", "previous", "resume"]) listener({ data: { type: "control", action } });
+  await settle();
+  assert.equal(calls.length, before, "a press as the list changes players reaches none of them");
 });
 
 test("the window adds a folder of music, hears it read, and deleting the collection forgets the folder", { timeout: 15_000 }, async t => {

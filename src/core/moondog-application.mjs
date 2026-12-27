@@ -81,12 +81,19 @@ import { createPlaybackSelection, DEFAULT_PLAYBACK_SERVICE, normalizePlaybackSer
 
 const minimumNodeVersion = [22, 19, 0];
 
-// Every conversation shares Moondog's player, so the relay that hands songs to and from it is kept with it.
-const songRelays = new WeakMap();
-const relayBoardOf = (player) => {
-  if (!player) return { relay: null, listeners: new Set(), applications: new Set() };
-  if (!songRelays.has(player)) songRelays.set(player, { relay: null, listeners: new Set(), applications: new Set() });
-  return songRelays.get(player);
+// A server's windows and terminals each have a player of their own and share the music services. So one relay at a time
+// hands songs between a player and a service, wherever it was started, and each of them can act on it.
+const relayBoards = new WeakMap();
+const relayBoardOf = (shared) => {
+  if (!relayBoards.has(shared)) relayBoards.set(shared, { relay: null, listeners: new Set() });
+  return relayBoards.get(shared);
+};
+// The conversations on each player, any of which can carry its relay on.
+const playerApplications = new WeakMap();
+const applicationsOn = (player) => {
+  if (!player) return new Set();
+  if (!playerApplications.has(player)) playerApplications.set(player, new Set());
+  return playerApplications.get(player);
 };
 const RELAY_SONGS = 100;
 // The most songs one start takes: Moondog's player, Spotify and NetEase.
@@ -342,6 +349,8 @@ export class MoondogApplication {
   // Keep the listener's click order even when recordings take different times to resolve.
   #libraryAppends = Promise.resolve();
   #requestedProfileBuilds = 0;
+  // The playlist that goes between players now, and who hears of it: one for all that share a music service.
+  #relays;
   #profileBuilds = new Set();
 
   constructor({
@@ -429,7 +438,8 @@ export class MoondogApplication {
     // Moondog's atmosphere stream on that generator, one per room (src/integrations/stable-audio).
     this.atmosphereStream = atmosphereStream;
     // A playlist that goes between players outlives the conversation that started it, as long as the player is here.
-    relayBoardOf(musicPreviewPlayer).applications.add(this);
+    applicationsOn(musicPreviewPlayer).add(this);
+    this.#relays = relayBoardOf(playbackSelection ?? musicPreviewPlayer ?? this);
     // The Music app on this Mac (src/integrations/apple-music/music-app.mjs), read for what the
     // listener plays there themselves.
     this.musicApp = musicApp;
@@ -1514,7 +1524,8 @@ export class MoondogApplication {
     // The listener's files and a service's songs play in one order, each where it is, when both are heard here.
     const relayed = service !== "apple_music" && entries.some((entry) => entry.on_device) &&
       entries.some((entry) => entry.kind === "song" && !entry.on_device) && await this.#canRelay(service, { signal });
-    this.#endRelay();
+    // A file of it playing in another window or terminal goes on until something here has started.
+    if (this.#ownRelay() || !this.#relays.relay?.ahead()?.local) this.#endRelay();
     if (!relayed && entryId && onDevice(entries[0]) && service !== "apple_music") {
       // A double-click on a song that is on this computer starts here. The local player can continue through
       // the ones after it without sending a different recording to the selected service.
@@ -1652,34 +1663,63 @@ export class MoondogApplication {
   }
 
   #endRelay() {
-    relayBoardOf(this.musicPreviewPlayer).relay?.cancel();
+    const { relay } = this.#relays;
+    if (!relay) return;
+    const elsewhere = relay.player !== this.musicPreviewPlayer && relay.ahead()?.local;
+    relay.cancel();
+    // Its file would play on in the other window or terminal, under the music that ended it.
+    if (elsewhere) relay.player.stop?.();
+  }
+
+  // The playlist that this application's own player is part of.
+  #ownRelay() {
+    const { relay } = this.#relays;
+    return relay && relay.player === this.musicPreviewPlayer ? relay : null;
   }
 
   /** What plays after the run of songs now playing, when a playlist goes between two players; null otherwise. */
   songsAfter() {
-    const ahead = relayBoardOf(this.musicPreviewPlayer).relay?.ahead();
+    const ahead = this.#relays.relay?.ahead();
+    // A file playing in another window or terminal is not heard from this one's player.
+    if (ahead?.local && !this.#ownRelay()) return null;
     return ahead ? { local: ahead.local, left: ahead.left, songs: ahead.songs.map(({ entry }) => ({ title: entry.title,
       artists: entry.artist_credit ? [entry.artist_credit] : [], album: entry.album ?? null, image: entry.refs?.artwork_url ?? null, ...(entry.kind === "made" ? { generated: true } : {}) })) } : null;
   }
 
   /** The player's window or terminal is gone: a playlist that goes between two players ends, and nothing starts here again. */
   leavePlayer() {
-    this.#endRelay();
-    relayBoardOf(this.musicPreviewPlayer).applications.delete(this);
+    this.#ownRelay()?.cancel();
+    applicationsOn(this.musicPreviewPlayer).delete(this);
     this.musicPreviewPlayer = null;
     this.atmosphereStream = null;
   }
 
-  /** Calls the listener each time songsAfter() changes. */
+  /** The song of a mixed playlist that a music service is being asked for, until it plays there. */
+  startingSong() {
+    const entry = this.#relays.relay?.starting?.entry;
+    return entry ? { title: entry.title, artists: entry.artist_credit ? [entry.artist_credit] : [], album: entry.album ?? null, image: entry.refs?.artwork_url ?? null } : null;
+  }
+
+  /** Calls the listener each time songsAfter() or startingSong() changes. */
   onSongsAfter(listener) {
-    const { listeners } = relayBoardOf(this.musicPreviewPlayer);
+    const { listeners } = this.#relays;
     listeners.add(listener);
     return () => listeners.delete(listener);
   }
 
+  /** The listener did something to a service's player, so a playlist that goes between players looks where it is now. */
+  followPlayer(action, { positionMs } = {}) {
+    this.#relays.relay?.did(action, { position_ms: positionMs });
+  }
+
+  /** Whether a mixed playlist is going from one player to the next, or just has, so that nothing should reach the service now. */
+  passingPlayers() {
+    return this.#relays.relay?.passing === true;
+  }
+
   /** A skip past the last song a service has for now goes on to the next player's. False leaves the skip to the service. */
   async skipToNextRun() {
-    return await relayBoardOf(this.musicPreviewPlayer).relay?.skip() === true;
+    return await this.#relays.relay?.skip() === true;
   }
 
   // Plays entries in their order, each run of neighbours on the player that has them (song-relay.mjs).
@@ -1725,7 +1765,7 @@ export class MoondogApplication {
     signal?.throwIfAborted();
     const playing = runs.slice(first);
     // The window or terminal may have gone while the first song started.
-    const owner = this.closed ? [...relayBoardOf(this.musicPreviewPlayer).applications].at(-1) : this;
+    const owner = this.closed ? [...applicationsOn(this.musicPreviewPlayer)].at(-1) : this;
     if (playing.length > 1 && this.musicPreviewPlayer && owner) this.#relay(playing, service, owner);
     const count = (local) => playing.filter((run) => run.local === local).reduce((sum, run) => sum + run.songs.length, 0);
     return { state: "playing", player: playing[0].local ? "moondog" : service, playlist: named, playing: count(true) + count(false),
@@ -1734,12 +1774,15 @@ export class MoondogApplication {
 
   #relay(runs, service, owner) {
     const player = this.musicPreviewPlayer;
-    const board = relayBoardOf(player);
+    const board = this.#relays;
+    // One started elsewhere gives way to this one.
+    this.#endRelay();
     const relay = createSongRelay({ runs,
       play: (run, { signal }) => relay.owner.#playRun(run, service, { signal }),
       read: (run, options) => relay.owner.#readRun(run, service, options),
       onChange: () => { for (const listener of board.listeners) listener(); } });
     board.relay = relay;
+    relay.player = player;
     relay.service = service;
     relay.owner = owner;
     const stops = [player.subscribe((event) => { if (event.type === "stopped") relay.localStopped(event.reason); }),
@@ -1802,7 +1845,7 @@ export class MoondogApplication {
       if (!item) return { state: "stopped", at: -1 };
       // Spotify can play another copy of a recording than the one asked for, under the same names.
       const exact = place((song) => song.uri === item.uri);
-      return { state: player.is_playing === true ? "playing" : "paused", shuffled: player.shuffle_state === true, position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
+      return { state: player.is_playing === true ? "playing" : "paused", shuffled: player.shuffle_state === true, repeats: player.repeat_state === "track", position_ms: player.progress_ms ?? 0, duration_ms: item.duration_ms,
         at: exact >= 0 ? exact : place(({ entry }) => storedRecordingAgrees(entry, item.name, item.artists ?? [])) };
     }
     const now = await this.neteaseNowPlaying();
@@ -2395,6 +2438,7 @@ export class MoondogApplication {
     else if (action === "next" || action === "previous") await player[action]({ beforePlay: quiet });
     else if (["pause", "resume", "stop"].includes(action)) await player[action]();
     else throw Object.assign(new Error(`Unknown NetEase action: ${action}`), { code: "netease_failed" });
+    this.followPlayer(action, { positionMs: Math.max(0, Number(positionSeconds) || 0) * 1000 });
     return await player.nowPlaying();
   }
 
@@ -2417,7 +2461,9 @@ export class MoondogApplication {
       if (service === "netease" && this.neteaseReady()) {
         const player = this.neteasePlayer;
         if (command === "skip" && await this.skipToNextRun()) return result("skipped");
-        return result(await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player));
+        const state = await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player);
+        if (state === "skipped" || state === "stopped") this.followPlayer(command === "skip" ? "next" : command);
+        return result(state);
       }
       if (service !== "spotify" || !this.spotifyPlaybackReady()) return result("unavailable");
       const spotify = this.requireSpotifyService();
@@ -2433,6 +2479,7 @@ export class MoondogApplication {
       if (command === "skip" && await this.skipToNextRun()) return result("skipped");
       const receipt = command === "skip" ? await spotify.next(target, { signal }) : await spotify.pause(target, { signal });
       if (receipt?.ok !== true || receipt.state !== "accepted") return result("unavailable");
+      this.followPlayer(command === "skip" ? "next" : "pause");
       if (receipt.already) return result("idle");
       return result(command === "skip" ? "skipped" : "paused");
     } catch {
@@ -2525,8 +2572,8 @@ export class MoondogApplication {
     signal?.throwIfAborted();
     // Other music ends a playlist that goes between players. Resuming the service it is on does not: the relay
     // reads what plays there, and lets go by itself when that is something else.
-    const { relay } = relayBoardOf(this.musicPreviewPlayer);
-    if (relay && relay.signal !== signal && (relay.ahead()?.local !== false || relay.service !== starting)) relay.cancel();
+    const { relay } = this.#relays;
+    if (relay && relay.signal !== signal && (relay.ahead()?.local !== false || relay.service !== starting)) this.#endRelay();
     await Promise.allSettled([
       (async () => {
         if (starting !== "music_app" && (await this.musicApp?.nowPlaying?.())?.state === "playing" && !signal?.aborted) await this.musicApp.pause();
@@ -4088,7 +4135,16 @@ export class MoondogApplication {
     }).finally(selection.stop);
   }
 
-  spotifyControl({ action, ...parameters }, { signal } = {}) {
+  spotifyControl(request, options) {
+    return Promise.resolve(this.#controlSpotify(request, options)).then((receipt) => {
+      // Resuming something named is a choice of other music.
+      const { action, positionMs, deviceId: _deviceId, ...named } = request;
+      this.followPlayer(action === "resume" && Object.keys(named).length ? "play" : action, { positionMs });
+      return receipt;
+    });
+  }
+
+  #controlSpotify({ action, ...parameters }, { signal } = {}) {
     signal?.throwIfAborted();
     this.requireSpotifyNonRemovalAction();
     const service = this.requireSpotifyService();
@@ -6188,7 +6244,8 @@ export class MoondogApplication {
 
   close() {
     // Another conversation on the same player carries the playlist on; the services' own application is the last to close.
-    const { relay, applications } = relayBoardOf(this.musicPreviewPlayer);
+    const relay = this.#ownRelay();
+    const applications = applicationsOn(this.musicPreviewPlayer);
     applications.delete(this);
     const heir = this.ownsServices ? null : [...applications].at(-1);
     if (relay && !heir) relay.cancel();
