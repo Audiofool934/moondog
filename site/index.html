@@ -127,16 +127,16 @@
         <p>After the download, the <a href="start.html">getting-started guide</a> goes from the first run to the first song.</p>
         <h3 id="mac">For Mac</h3>
         <p>Open the download and drag Moondog to Applications. It's notarized by Apple. When a new version is out, an Update button appears, and nothing downloads until you click it.</p>
-        <p class="actions"><a class="button" href="{{mac.url}}">Download for Mac</a> <span class="fine">{{mac.version}}, for Apple silicon.</span></p>{{mac.test}}
+        <p class="actions"><a class="button" href="{{mac.url}}">Download for Mac</a> <span class="fine">{{mac.version}}</span></p>{{mac.stable}}
         {{desktop.downloads}}
         <h3 id="terminal">In a terminal</h3>
         <p>On macOS or Linux, with Node.js 22.19 or newer. The terminal and the desktop app share your profile, your sign-ins and your conversations.</p>
         <div class="commands">
-          <pre id="install-commands"><code>npm install --global @audiofool/moondog
+          <pre id="install-commands"><code>npm install --global @audiofool/moondog{{terminal.tag}}
 moondog</code></pre>
           <button type="button" class="copy" data-copy="install-commands">Copy</button>
         </div>
-        <p><code>moondog update</code> keeps it current, and <code>moondog demo --offline</code> shows Moondog at work on made-up data, with no sign-in. The <a href="https://github.com/Audiofool934/moondog/blob/main/docs/TERMINAL_GUIDE.md">terminal guide</a> covers every import format and model setting.</p>
+        <p><code>{{terminal.update}}</code> keeps it current, and <code>moondog demo --offline</code> shows Moondog at work on made-up data, with no sign-in. The <a href="https://github.com/Audiofool934/moondog/blob/main/docs/TERMINAL_GUIDE.md">terminal guide</a> covers every import format and model setting.</p>
       </div>
     </section>
   </main>

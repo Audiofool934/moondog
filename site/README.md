@@ -20,9 +20,9 @@ npm run dev
 Then open <http://localhost:8737>.
 `npm run build` writes the page to `dist/`.
 The build asks GitHub for each desktop platform's download, chosen in `download.mjs`.
-The Mac download is the newest stable release.
-Windows and Linux use their newest stable release, or their newest beta until they have one; the page calls a beta a test build.
-When the Mac or Windows has a beta newer than its stable release, a line under the button links it on GitHub.
+Each button gives the platform's newest version. While that is a beta, the page says so, and a line under the button links the last stable release.
+A stable release newer than the beta takes the button back at the next build.
+The terminal's install line follows npm's `beta` and `latest` in the same way.
 A platform appears only after its installer or AppImage has been uploaded.
 If there is no Mac download, or with `node build.mjs --offline`, the Mac link goes to the release list.
 The intro's button follows the visitor's system (`page.mjs`): Windows gets its download, and Linux the terminal install until it has an AppImage.
@@ -138,4 +138,4 @@ Build `server/Dockerfile` from the repository root to run it.
 On `main`, the build first copies each chosen download that the mirror lacks into the `moondog` R2 bucket (`node build.mjs --mirror`).
 It uses the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets; the token needs only Workers R2 Storage: Edit.
 Without them, or if a copy fails, that download links to GitHub.
-After the page is published, `node mirror.mjs --prune` deletes every file in the bucket that the live page does not link, so the mirror holds only the offered version of each platform; GitHub keeps every version.
+After the page is published, `node mirror.mjs --prune` deletes every file in the bucket that the live page does not link, so the mirror holds only what the page offers: each platform's newest version, and its last stable one while that is a beta; GitHub keeps every version.
