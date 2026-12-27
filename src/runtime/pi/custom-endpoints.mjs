@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { createProvider } from "@earendil-works/pi-ai";
@@ -7,6 +6,7 @@ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messag
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 
+import { writePrivateJson } from "../../core/state-directory.mjs";
 import { acquirePrivateFileLock, resolveMoondogAuthFile } from "./persistent-credential-store.mjs";
 
 // Endpoints the listener adds by address: any service that speaks OpenAI's Chat Completions or
@@ -104,17 +104,6 @@ export function publicEndpoint({ key, ...shown }) {
   return { ...shown, keySaved: Boolean(key) };
 }
 
-async function writeEndpoints(file, endpoints) {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, `${JSON.stringify({ version: DOCUMENT_VERSION, endpoints }, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
 const slug = (name) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 40) || "endpoint";
 
 // Adds an endpoint, or changes the one with input.id. A key left blank keeps the saved one only while
@@ -151,7 +140,7 @@ export async function saveEndpoint(input, environment = process.env, { discover 
     }
     const saved = { id, name, format, baseUrl, ...(key ? { key } : {}), models, ...modelWindows(models, windows) };
     const next = previous ? endpoints.map((endpoint) => (endpoint.id === id ? saved : endpoint)) : [...endpoints, saved];
-    await writeEndpoints(file, next);
+    await writePrivateJson(file, { version: DOCUMENT_VERSION, endpoints: next });
     return { endpoint: publicEndpoint(saved), typedModels: typedModels.length > 0 };
   } finally {
     await release();
@@ -165,7 +154,7 @@ export async function removeEndpoint(id, environment = process.env) {
   try {
     const endpoints = await readEndpoints(environment);
     if (!endpoints.some((endpoint) => endpoint.id === id)) return false;
-    await writeEndpoints(file, endpoints.filter((endpoint) => endpoint.id !== id));
+    await writePrivateJson(file, { version: DOCUMENT_VERSION, endpoints: endpoints.filter((endpoint) => endpoint.id !== id) });
     return true;
   } finally {
     await release();

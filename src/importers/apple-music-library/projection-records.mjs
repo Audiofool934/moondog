@@ -20,6 +20,7 @@ import {
   isUuid,
   uuidV5,
 } from "./stable-ids.mjs";
+import { lexicalCompare } from "../../core/values.mjs";
 
 export const APPLE_PROFILE_RULES_VERSION = "apple-profile-rules/1";
 export const APPLE_PROFILE_RULES = Object.freeze({
@@ -64,10 +65,6 @@ function compareCanonical(left, right) {
   const leftValue = canonicalizeJson(left);
   const rightValue = canonicalizeJson(right);
   return leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0;
-}
-
-function compareText(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function canonicalTrackMetadata(trackRef) {
@@ -328,12 +325,12 @@ export async function promoteAppleMusicImportBatches(
     throw new TypeError("Apple projection requires a valid subject UUID");
   }
   const sortedBatches = [...inputBatches].sort((left, right) => {
-    const capturedOrder = compareText(
+    const capturedOrder = lexicalCompare(
       left.manifest.source.captured_at,
       right.manifest.source.captured_at,
     );
     if (capturedOrder !== 0) return capturedOrder;
-    return compareText(
+    return lexicalCompare(
       left.manifest.import_batch_id,
       right.manifest.import_batch_id,
     );
@@ -484,7 +481,7 @@ export async function promoteAppleMusicImportBatches(
 
   const currentTrackRefs = [...currentTrackIds]
     .map((trackRefId) => trackStateById.get(trackRefId).currentTrackRef)
-    .sort((left, right) => compareText(left.track_ref_id, right.track_ref_id));
+    .sort((left, right) => lexicalCompare(left.track_ref_id, right.track_ref_id));
   const trackRefById = new Map(
     currentTrackRefs.map((trackRef) => [trackRef.track_ref_id, trackRef]),
   );
@@ -520,17 +517,17 @@ export async function promoteAppleMusicImportBatches(
   }
 
   trackRefs.sort((left, right) => {
-    const idOrder = compareText(left.track_ref_id, right.track_ref_id);
+    const idOrder = lexicalCompare(left.track_ref_id, right.track_ref_id);
     return idOrder !== 0 ? idOrder : left.revision - right.revision;
   });
   const observations = [...observationsById.values()].sort((left, right) =>
-    compareText(
+    lexicalCompare(
       left.library_track_observation_id,
       right.library_track_observation_id,
     ),
   );
   profileEvidence.sort((left, right) =>
-    compareText(left.profile_evidence_id, right.profile_evidence_id),
+    lexicalCompare(left.profile_evidence_id, right.profile_evidence_id),
   );
 
   return {

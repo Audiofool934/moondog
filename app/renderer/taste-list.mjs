@@ -159,7 +159,7 @@ export function createTasteList({ root, state, send, t, onSelect, onAsk }) {
     const data = page();
     const focused = root.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const nodes = [];
-    if (!data) nodes.push(make("p", "taste-side-note", say("loading")));
+    if (!data || data.state === "reading") nodes.push(make("p", "taste-side-note", say("loading")));
     else if (data.state !== "ready") {
       for (const line of data.lines ?? []) nodes.push(make("p", "taste-side-note", line));
     } else if (!data.subjects?.length) {

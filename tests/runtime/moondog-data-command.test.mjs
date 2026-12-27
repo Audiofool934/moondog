@@ -90,7 +90,7 @@ test("data CLI inspects, exports, and recoverably resets one explicit scope", as
   assert.equal(inspection.subject_id, subjectId);
   assert.equal(inspection.totals.components, 3);
   // What each command leaves alone, so nobody takes their Library for backed up or cleared.
-  for (const name of ["music_library", "generated_tracks"]) assert.ok(inspection.excluded.includes(name), name);
+  for (const name of ["music_library", "music_files_index", "generated_tracks"]) assert.ok(inspection.excluded.includes(name), name);
 
   const outputPath = path.join(root, "export");
   const exported = JSON.parse(

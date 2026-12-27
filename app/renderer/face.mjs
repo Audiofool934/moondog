@@ -1,14 +1,16 @@
 // Library opens on albums. The same two buttons stay at the start of both toolbars.
 import { primaryModifier } from "./platform.mjs";
 import { matchLibraryNames } from "../../src/core/library-names.mjs";
-import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
+import { coverUrl, drawCover, inParts, libraryActions, menuKey, nameField, playingFinder, reconcile, songRow } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 import { albumBrowser } from "./albums.mjs";
 const SEARCH_WAIT_MS = 140;
+// A search can name thousands of artists. This many are drawn at first, and as many again each time the end comes near.
+const ARTISTS_AT_A_TIME = 60;
 
 export function createFace({ root, state, send, t, store, menuPoint, open, onPick, onSelection, notice, onLocationChange = () => {}, onRelease, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
-  const actions = libraryActions({ state, send, t, menu, onExport });
+  const actions = libraryActions({ state, send, t, menu, open, onExport });
   const { library, children } = actions;
   const browser = albumBrowser({ state, t, store, open, actions, onRelease, onPick, onSelection, onLocationChange, notice,
     onNew: newMenu, onSearch: searchLibrary });
@@ -72,6 +74,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       clearTimeout(searchTimer);
       query = next;
       found = { query: "", entries: [] };
+      artistParts.reset();
       // Filter albums immediately. Wait for a pause before building the other results.
       searchTimer = query ? setTimeout(() => {
         searchTimer = 0;
@@ -81,7 +84,16 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     }
     renderMatches();
   }
+  const artistParts = inParts({ scroller: browser.pane, step: ARTISTS_AT_A_TIME, draw: () => artistSection(matchLibraryNames(query)) });
+  function artistSection(matches) {
+    const all = collection().artists.filter((artist) => matches(artist.name));
+    const node = section("faceArtists", artistParts.part(all)
+      .map((artist) => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) })));
+    artistParts.watch(node?.lastChild.lastChild, all);
+    return node;
+  }
   function renderMatches() {
+    artistParts.watch(null);
     if (!query || searchTimer) {
       browser.showMatches([], Boolean(query));
       resultSections.clear();
@@ -93,15 +105,14 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     browser.showMatches([
       section("faceSongs", songRows(), "shelf-tracks face-songs"),
       section("facePlaylists", playlistTiles(matches)),
-      section("faceArtists", collection().artists.filter(artist => matches(artist.name))
-        .map(artist => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) }))),
+      artistSection(matches),
     ].filter(Boolean), found.query !== query);
     pruneTiles();
   }
 
   async function newMenu(event) {
     const parent = filing ? folderId : null;
-    const chosen = await actions.newMenu(event, { folders: actions.depthOf(parent) < 4 });
+    const chosen = await actions.newMenu(event, { folders: actions.depthOf(parent) < 4, parentId: parent });
     if (chosen) startNew(chosen, parent);
   }
   function switchTo(toPlaylists) {
@@ -162,7 +173,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         art.classList.add("mosaic");
         for (const url of props.covers.slice(0, 4)) { const cell = make("span"); drawCover(cell, url); art.append(cell); }
       } else drawCover(art, props.covers[0], props.glyph);
-    } else drawCover(art, props.cover, props.glyph);
+    } else drawCover(art, props.cover, props.glyph, { songs: props.songs ?? null, name: props.key });
     const words = make("span", "tile-words");
     const title = make("strong", "", props.title);
     words.append(title);
@@ -195,7 +206,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     const node = make("div", "tile typing");
     node.dataset.key = key;
     const art = make("span", "tile-art");
-    drawCover(art, null, glyph);
+    drawCover(art, null, glyph, { songs: glyph === "playlist" ? 0 : null });
     field ??= nameField("tile-rename", value, label, (typed) => { draft = null; field = null; done(typed); render(); });
     const words = make("span", "tile-words");
     words.append(field);
@@ -273,7 +284,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         done: (value) => { if (value && value !== playlist.name) send({ type: "library-playlist-save", id: playlist.id, name: value }); } });
     }
     return tile({ key, form, cover: playlist.saved ? null : coverUrl(playlist.cover), glyph: playlist.saved ? "saved" : "playlist",
-      title: playlist.saved ? t()("saved") : playlist.name, sub: songsLine(playlist.count), plays: playlist.count > 0, sign: [playlist.folderId, state.spotify],
+      title: playlist.saved ? t()("saved") : playlist.name, sub: songsLine(playlist.count), songs: playlist.count, plays: playlist.count > 0, sign: [playlist.folderId, state.spotify],
       onOpen: () => open(playlist.id), onPlay: () => actions.play(playlist.id),
       onDelete: playlist.saved ? null : () => void actions.deletePlaylist(playlist),
       onMenu: (event) => playlistOptions(playlist, event) });
@@ -322,7 +333,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     if (!query || found.query !== query) return [];
     const wanted = new Set(found.entries.map((entry) => entry.id));
     for (const id of [...rows.keys()]) if (!wanted.has(id)) rows.delete(id);
-    return found.entries.map((entry) => {
+    const items = found.entries.map((entry) => {
       let row = rows.get(entry.id);
       if (!row) {
         row = songRow({ t, onPlay: (each) => actions.play(from(), { entryId: each.id }), onMenu: (each, event) => actions.entryMenu(each, event, { from: from(), now: playingNow }) });
@@ -332,11 +343,17 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         rows.set(entry.id, row);
       }
       row.update(entry, null);
-      row.setPlaying(playingNow);
       return row.item;
     });
+    markPlaying();
+    return items;
   }
   let playingNow = null;
+  const findPlaying = playingFinder();
+  function markPlaying() {
+    const ids = findPlaying(found.entries, playingNow);
+    for (const [id, row] of rows) row.setPlaying(ids.has(id), Boolean(playingNow?.playing));
+  }
 
   function render() {
     root.hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
@@ -357,6 +374,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       browser.update(collection().albums);
     } else {
       browser.hide();
+      browser.count(collection().albums);
       if (field?.isConnected && document.activeElement === field) return;
       const folder = folderId && actions.folderOf(folderId);
       if (!folder) folderId = null;
@@ -381,6 +399,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
 
   return {
     render,
+    scanned: browser.scanned,
     release() { render(); onLocationChange(); },
     tray: browser.tray,
     setPickWaiting: browser.setWaiting,
@@ -409,7 +428,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     focusSearch() { if (filing) showAlbums(); browser.search.focus(); browser.search.select(); },
     syncPlaying(now) {
       playingNow = now ?? null;
-      for (const row of rows.values()) row.setPlaying(playingNow);
+      markPlaying();
     },
     setBusy(value) {
       for (const button of [add, browser.add]) button.classList.toggle("busy", Boolean(value));

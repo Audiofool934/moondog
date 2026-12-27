@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import { isUuid, uuidV5 } from "../core/uuid-v5.mjs";
 
-export const LISTENER_CORRECTION_SCHEMA_VERSION = 1;
-export const LISTENER_CORRECTION_ENTITY_NAMESPACE =
+const LISTENER_CORRECTION_SCHEMA_VERSION = 1;
+const LISTENER_CORRECTION_ENTITY_NAMESPACE =
   "6bcb265e-ce6d-5ab9-8471-7d6b40c95ba6";
-export const LISTENER_CORRECTION_ENTITY_TYPES = Object.freeze([
+const LISTENER_CORRECTION_ENTITY_TYPES = Object.freeze([
   "artist",
   "track",
 ]);
-export const LISTENER_CORRECTION_STANCES = Object.freeze([
+const LISTENER_CORRECTION_STANCES = Object.freeze([
   "like",
   "avoid",
 ]);
@@ -212,26 +212,4 @@ export function recordListenerChoice(store, {
     stance: active.stance,
     ...(active.artist_credit ? { artist_credit: active.artist_credit } : {}),
   };
-}
-
-export function listenerCorrectionTargetKey(record) {
-  if (
-    !record ||
-    record.operation !== "assert" ||
-    !LISTENER_CORRECTION_ENTITY_TYPES.includes(record.target?.entity_type) ||
-    typeof record.target?.label !== "string"
-  ) {
-    throw new TypeError("Listener correction target is invalid");
-  }
-  if (!isUuid(record.target.entity_id)) {
-    throw new TypeError("Listener correction target ID is invalid");
-  }
-  const artistCredit = record.extensions?.["moondog.artist_credit"];
-  if (record.target.entity_type === "track") {
-    cleanText(
-      artistCredit,
-      "Listener correction track artist",
-    );
-  }
-  return `${record.target.entity_type}:${record.target.entity_id.toLowerCase()}`;
 }

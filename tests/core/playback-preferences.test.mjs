@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ import {
   watchPlaybackPreference,
   writePlaybackPreference,
 } from "../../src/core/playback-preferences.mjs";
+import { watchSharedFile } from "../../src/core/state-directory.mjs";
 import { createSimulatedSpotify } from "../../src/evaluation/simulated-spotify.mjs";
 import { createSpotifyService } from "../../src/integrations/spotify/service.mjs";
 import { createSpotifyWebApiClient } from "../../src/integrations/spotify/web-api-client.mjs";
@@ -162,6 +164,36 @@ test("a service saved by one surface reaches the other's selection through the f
   await terminal.change("spotify");
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   assert.deepEqual(heard, ["apple_music", "netease"]);
+});
+
+test("a shared file saved the moment the watch begins is heard, once", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-shared-file-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "shared.json");
+  let heard = 0;
+  t.after(watchSharedFile(file, { interval: 10, onChange: () => { heard += 1; } }));
+  writeFileSync(file, "saved");
+  for (let wait = 0; wait < 200 && !heard; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  assert.equal(heard, 1);
+});
+
+test("an answer from before the save that comes late is not heard as a change", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-shared-file-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "shared.json");
+  let heard = 0;
+  t.after(watchSharedFile(file, { interval: 10, onChange: () => { heard += 1; } }));
+  // The first look finds no file while nothing else can run, so its answer waits behind the second look.
+  for (const start = performance.now(); performance.now() - start < 50;);
+  writeFileSync(file, "saved");
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(heard, 1);
+  writeFileSync(file, "saved again");
+  for (let wait = 0; wait < 200 && heard < 2; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  await rm(file);
+  for (let wait = 0; wait < 200 && heard < 3; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.equal(heard, 3);
 });
 
 test("choosing another service while Spotify is being started sends no play, and stops the queue where it is", async (t) => {

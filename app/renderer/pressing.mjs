@@ -1,18 +1,19 @@
 // The listener's history pressed as a record, at the top of the taste page. The groove is one spiral from the
 // rim to the label, a turn a unit of time: a year, a quarter, a month or a week, whichever gives between four
-// and fourteen turns, so a short history is a small single and a long one an album. Its dots darken with the
-// plays of each stretch of the turn. The arm is the needle in time: it rests on now, the wheel scratches back
+// and fourteen turns, so a short history is a small single and a long one an album. Each turn is a band
+// of fine engraved lines, and the lines swell with the plays of each stretch of it. The arm is the needle in time: it rests on now, the wheel scratches back
 // through the years as the record turns, a click drops the needle on a groove, and the arm drags. A double-click,
 // a pinch or Enter opens one turn as its own record, and the trail above goes back out. Beside it, the liner
 // notes follow the turn under the needle: its plays, its song, and who moved across the range, read within the
-// range only. A name lights that artist's plays across the whole record. Moondog's own picks show hollow, apart.
+// range only. A name recuts the record to that artist's plays alone. Moondog's own picks show hollow, apart.
 import { icon, make } from "./ui.mjs";
-import { look, onLook, snap } from "./halftone.mjs";
+import { look, onLook } from "./halftone.mjs";
 
 const DAY = 86_400_000;
 const TAU = Math.PI * 2;
-const PITCH = 2; // between dot centres, in CSS pixels, as the record above the words
-const ROUND = 0.564; // a round dot's radius for the area of a square of side 1
+const PITCH = 3.1; // between the engraved lines of a turn, in CSS pixels, about as fine as the record above the words
+const HAIR = 0.34; // the thinnest line, where nothing played
+const RECUT_MS = 320, PRESS_MS = 900;
 // The label is never narrower than a third of the record, about an LP's own, so its 12px caption stands clear of the grooves.
 const RIM = 0.95, LABEL_MIN = 0.34, BAND_MAX = 0.078;
 // The arm's base at the top right corner of the square about the disc, long enough to reach the label.
@@ -42,24 +43,7 @@ function fit(from, to) {
   if (fits.length) return fits.sort((a, b) => Math.abs(a[1] - 10) - Math.abs(b[1] - 10))[0][0];
   return turnsOf("year", from, to).length > 14 ? "year" : "week";
 }
-const insidePolygon = (x, y, points) => {
-  let inside = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
-    const [xi, yi] = points[i], [xj, yj] = points[j];
-    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-};
-const nearLine = (x, y, points, reach) => {
-  for (let i = 1; i < points.length; i += 1) {
-    const [ax, ay] = points[i - 1], [bx, by] = points[i], dx = bx - ax, dy = by - ay;
-    const k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
-    if (Math.hypot(x - ax - dx * k, y - ay - dy * k) <= reach) return true;
-  }
-  return false;
-};
-
-export function createPressing({ t, locale }) {
+export function createPressing({ t, locale, onPoster = null }) {
   const say = (key, params) => t()(key, params);
   const root = make("section", "pressing");
   const deck = make("div", "pressing-deck");
@@ -67,6 +51,9 @@ export function createPressing({ t, locale }) {
   const crumbs = make("nav", "pressing-crumbs");
   const presets = make("div", "pressing-presets");
   range.append(crumbs, presets);
+  const poster = make("button", "", "");
+  poster.type = "button";
+  poster.addEventListener("click", () => onPoster?.(print()));
   const platter = make("div", "pressing-platter");
   const canvas = make("canvas");
   canvas.tabIndex = 0;
@@ -86,8 +73,10 @@ export function createPressing({ t, locale }) {
   // The history, as days from its first: everyone's plays, each top artist's, and Moondog's own.
   let history = null, START = 0, END = 0, DAYS = 0, total = null, picksByDay = null, artists = [], songs = new Map(), stances = new Map();
   let historyKey = null, recent = null, shown = null, stack = [], BINS = 52, INNER = LABEL_MIN, BAND = 0;
-  let R = 0, cx = 0, cy = 0, dpr = 1, dots = new Float32Array(0), width = 0;
-  let T = 1, target = 1, raf = 0, focus = null, pinned = null, picks = false, hover = null, dragging = false, shownTurn = null, pinchAt = 0;
+  let R = 0, cx = 0, cy = 0, dpr = 1, width = 0;
+  let T = 1, target = 1, raf = 0, focus = null, pinned = null, picks = false, hover = null, dragging = false, shownTurn = null, pinchAt = 0, notesWidth = 0;
+  // The plays as cut into the record now, from 0 to 1 for each stretch, and the change under way to another cut.
+  let cut = new Float32Array(0), recut = null, bands = null, hollow = null;
   const lang = () => locale() ?? "en";
   const date = (ts, options) => new Intl.DateTimeFormat(lang(), { timeZone: "UTC", ...options }).format(ts);
   const number = (n) => Math.round(n).toLocaleString(lang());
@@ -152,6 +141,8 @@ export function createPressing({ t, locale }) {
     BAND = (RIM - INNER) / shown.N;
     T = target = Math.max(shown.first, Math.min(shown.last, shown.position(at ?? END - DAY)));
     shownTurn = null;
+    cut = new Float32Array(shown.N * BINS);
+    engrave(PRESS_MS);
     renderRange(); renderLabel(); draw(); notes(true); describe(stylusAt(), false);
   }
   // Opening a turn, or going back out, presses the record again: it fades out and comes back pressed anew.
@@ -177,27 +168,21 @@ export function createPressing({ t, locale }) {
 
   function layout() {
     const next = Math.min(deck.clientWidth, 560);
-    if (!next || next === width) return;
+    if (!next || next === width && dpr === (devicePixelRatio || 1)) return;
     width = next;
     R = Math.floor(width / 2.32);
     const w = Math.round(R * 2.32), h = Math.round(R * 2.3);
     dpr = devicePixelRatio || 1;
-    // The box is as wide as its bitmap's whole pixels, so the screen never stretches the dots.
+    // The box is as wide as its bitmap's whole pixels, so the screen never stretches the lines.
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
     cx = R * 1.1; cy = R * 1.18;
-    const list = [];
-    for (let y = -R; y <= R; y += PITCH) for (let x = -R; x <= R; x += PITCH) {
-      const r = Math.hypot(x, y) / R;
-      if (r <= 0.985) list.push(x, y, r, Math.atan2(x, -y));
-    }
-    dots = Float32Array.from(list);
+    bands = null;
     renderLabel();
     draw();
   }
-  // The dots stand on pixel middles only when the record's box starts on a whole device pixel: a box centred on half
-  // a pixel smears each dot into the next, and the record prints as lines. So the platter is moved, by less than a
-  // pixel, onto the screen's own pixels, for where the page lies when its scroll rests on a whole one.
+  // A record's box centred on half a pixel would smear every fine line over two. So the platter is moved, by less than
+  // a pixel, onto the screen's own pixels, for where the page lies when its scroll rests on a whole one.
   function seat() {
     if (!R) return;
     platter.style.translate = "";
@@ -221,9 +206,12 @@ export function createPressing({ t, locale }) {
     }
     layout();
     seat();
+    // The artists' grooves are drawn at the notes' own width and the screen's density.
+    if (shown && notesRoot.clientWidth * dpr !== notesWidth) notes(true);
   };
   const sizes = new ResizeObserver(() => { cancelAnimationFrame(laying); laying = requestAnimationFrame(settle); });
   sizes.observe(deck);
+  sizes.observe(notesRoot);
   function renderLabel() {
     if (!shown || !R) return;
     label.style.left = `${cx}px`; label.style.top = `${cy}px`;
@@ -232,7 +220,7 @@ export function createPressing({ t, locale }) {
     if (caption) label.append(caption);
     label.hidden = INNER * R < 46;
     // The caption stands under the spindle, where the label is narrower. On a record too small for it to stand clear
-    // of the first dots about the label, down to its words' own line, it is left out: no word lies on a dot.
+    // of the first line about the label, down to its words' own line, it is left out: no word lies on a groove.
     if (caption && !label.hidden) {
       const clear = (INNER - BAND * 0.6) * R, line = caption.offsetTop + caption.offsetHeight * 0.8 - label.offsetHeight / 2;
       if (caption.offsetWidth / 2 + 1 > Math.sqrt(Math.max(0, clear ** 2 - line ** 2))) caption.remove();
@@ -260,80 +248,136 @@ export function createPressing({ t, locale }) {
   }
   const focusIndex = () => artists.findIndex((artist) => artist.name === focus);
 
+  // What the record should be cut to: everyone's plays, or one artist's, and a pick's stretch thinned inside its outline.
+  function wanted() {
+    const a = focusIndex(), rows = a >= 0 ? shown.by[a] : shown.all, loud = a >= 0 ? shown.loudBy[a] : shown.loud;
+    const out = new Float32Array(shown.N * BINS);
+    rows.forEach((row, k) => row.forEach((plays, b) => {
+      const v = Math.min(1, Math.max(0, plays / loud));
+      const level = a >= 0 ? (v > 0.02 ? 0.2 + 0.8 * v ** 0.6 : 0) : v ** 0.75;
+      out[k * BINS + b] = level * (picks && shown.picked[k][b] > 0 ? 0.35 : 1);
+    }));
+    return out;
+  }
+  // Cuts the record again. A new pressing is cut from the rim inward; a name swells and thins the grooves in place.
+  function engrave(ms = RECUT_MS) {
+    const to = wanted();
+    recut = null; bands = null; hollow = null;
+    if (reduced.matches) { cut = to; return; }
+    recut = { from: cut, to, ms, sweep: ms === PRESS_MS ? 0.65 : 0, began: null };
+    if (!raf) raf = requestAnimationFrame(tick);
+  }
+  function carve(now) {
+    recut.began ??= now;
+    const { from, to, ms, sweep } = recut, clock = Math.min(1, (now - recut.began) / ms);
+    cut = to.map((goal, i) => {
+      const x = Math.max(0, Math.min(1, (clock - sweep * i / to.length) / (1 - sweep)));
+      return from[i] + (goal - from[i]) * (1 - (1 - x) ** 3);
+    });
+    bands = null;
+    if (clock === 1) { cut = to; recut = null; }
+  }
+  // One path for each turn, in the record's own frame, so turning the record only turns them. The point at `along` of
+  // turn k lies that share of a circle back from the top, where binAt() looks for it.
+  function cutBands() {
+    const lines = Math.max(2, Math.round(BAND * R / PITCH)), pitch = BAND * R * 0.9 / lines;
+    const sub = Math.max(3, Math.ceil(180 / BINS)), S = BINS * sub;
+    const sin = new Float32Array(S + 1), cos = new Float32Array(S + 1);
+    for (let i = 0; i <= S; i += 1) { sin[i] = -Math.sin(i / S * TAU); cos[i] = -Math.cos(i / S * TAU); }
+    // A stretch's own width stands at its middle, and the line swells from one middle to the next.
+    const widthAt = (i) => {
+      const x = i / sub - 0.5, b = Math.floor(x), f = x - b, ease = f * f * (3 - 2 * f);
+      const v = cut[Math.max(0, b)] ?? 0;
+      return v + ((cut[Math.min(cut.length - 1, b + 1)] ?? 0) - v) * ease;
+    };
+    bands = shown.turns.map((_, k) => {
+      const path = new Path2D();
+      const from = Math.max(0, Math.ceil((shown.first * shown.N - k) * S)), to = Math.min(S, Math.floor((shown.last * shown.N - k) * S));
+      if (to <= from) return path;
+      const level = Float32Array.from({ length: to - from + 1 }, (_, i) => widthAt(k * S + from + i));
+      for (let line = 0; line < lines; line += 1) {
+        const across = (line + 0.5) / lines - 0.5, body = 1 - (across * 2) ** 2 * 0.5;
+        const r = (i) => (RIM - (k + i / S) * BAND) * R - across * lines * pitch;
+        const half = (i) => (HAIR + (pitch * 0.74 - HAIR) * level[i - from] * body) / 2;
+        for (let i = from; i <= to; i += 1) { const at = r(i) + half(i); path.lineTo(sin[i] * at, cos[i] * at); }
+        for (let i = to; i >= from; i -= 1) { const at = r(i) - half(i); path.lineTo(sin[i] * at, cos[i] * at); }
+        path.closePath();
+        if (line < lines - 1) { const at = r(from) - pitch; path.moveTo(sin[from] * at, cos[from] * at); }
+      }
+      return path;
+    });
+  }
+  // An outline round each stretch Moondog chose in; neighbours share one.
+  function outlinePicks() {
+    hollow = new Path2D();
+    const reach = BAND * R * 0.42;
+    shown.picked.forEach((row, k) => {
+      for (let b = 0; b < BINS; b += 1) {
+        if (!(row[b] > 0)) continue;
+        const from = b;
+        while (b + 1 < BINS && row[b + 1] > 0) b += 1;
+        const steps = Math.max(4, Math.ceil((b + 1 - from) / BINS * 90));
+        for (const side of [1, -1]) for (let i = 0; i <= steps; i += 1) {
+          const along = (from + (b + 1 - from) * (side > 0 ? i : steps - i) / steps) / BINS;
+          const at = (RIM - (k + along) * BAND) * R + side * reach, x = -Math.sin(along * TAU) * at, y = -Math.cos(along * TAU) * at;
+          if (side > 0 && i === 0) hollow.moveTo(x, y); else hollow.lineTo(x, y);
+        }
+        hollow.closePath();
+      }
+    });
+  }
+
   function draw() {
     if (!shown || !R) return;
-    const [ir, ig, ib] = ink();
+    if (!bands) cutBands();
+    const [ir, ig, ib] = ink(), tone = (alpha) => `rgb(${ir} ${ig} ${ib} / ${alpha})`;
+    const turn = turnAt(T), here = Math.min(shown.N - 1, Math.floor(T * shown.N));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const turn = turnAt(T), here = Math.min(shown.N - 1, Math.floor(T * shown.N)), a = focusIndex();
-    const LEVELS = 14, paths = Array.from({ length: LEVELS }, () => new Path2D()), hollow = new Path2D();
-    // Each dot is round and stands on the middle of a device pixel, as the record's dots do.
-    const place = (v) => snap(v, PITCH, dpr);
-    const half = Math.min(0.36, 0.022 / BAND); // a wide band keeps a groove no wider than an album's
-    for (let i = 0; i < dots.length; i += 4) {
-      const x = dots[i], y = dots[i + 1], r = dots[i + 2], angle = dots[i + 3];
-      let level;
-      if (r < INNER - BAND * 0.6) level = r < 0.018 ? 0.9 : 0.02; // the label, and its spindle
-      else {
-        const at = binAt(r, angle, turn);
-        if (!at || at.off > half) level = 0.045; // the land between grooves
-        else {
-          const v = Math.min(1, Math.max(0, a >= 0 ? shown.by[a][at.k][at.b] / shown.loudBy[a] : shown.all[at.k][at.b] / shown.loud));
-          level = a >= 0 ? (v > 0.02 ? 0.22 + 0.74 * v ** 0.6 : 0.06) : 0.11 + 0.8 * v ** 0.75;
-          if (a < 0 && at.k === here) level += 0.06;
-          level *= 1 - (at.off / half) ** 2 * 0.55;
-          if (picks && shown.picked[at.k][at.b] > 0) {
-            if (at.off < half * 0.4 && ((x + y) / PITCH) % 4 === 0) { hollow.moveTo(place(cx + x) + 1.3, place(cy + y)); hollow.arc(place(cx + x), place(cy + y), 1.3, 0, TAU); }
-            level *= 0.35;
-          }
-        }
-      }
-      const step = Math.max(0, Math.min(LEVELS - 1, Math.round(level * (LEVELS - 1))));
-      if (!step) continue;
-      const radius = (0.7 + 0.8 * (step / (LEVELS - 1))) * ROUND, px = place(cx + x), py = place(cy + y);
-      paths[step].moveTo(px + radius, py);
-      paths[step].arc(px, py, radius, 0, TAU);
+    ctx.translate(cx, cy);
+    // The record's edge, its label's, and the spindle.
+    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = tone(0.3);
+    for (const r of [0.985, INNER - BAND * 0.6]) { ctx.beginPath(); ctx.arc(0, 0, r * R, 0, TAU); ctx.stroke(); }
+    ctx.fillStyle = tone(0.85);
+    ctx.beginPath(); ctx.arc(0, 0, 0.012 * R, 0, TAU); ctx.fill();
+    ctx.rotate(turn);
+    // The turn under the needle is in full ink.
+    bands.forEach((path, k) => { ctx.fillStyle = tone(k === here ? 1 : 0.66); ctx.fill(path); });
+    if (picks) {
+      if (!hollow) outlinePicks();
+      ctx.strokeStyle = tone(0.8); ctx.lineWidth = 0.9; ctx.stroke(hollow);
     }
-    paths.forEach((path, step) => { if (step) { ctx.fillStyle = `rgb(${ir} ${ig} ${ib} / ${(step / (LEVELS - 1)).toFixed(3)})`; ctx.fill(path); } });
-    if (picks) { ctx.strokeStyle = `rgb(${ir} ${ig} ${ib} / 0.7)`; ctx.lineWidth = 0.7; ctx.stroke(hollow); }
-    drawArm(ir, ig, ib);
+    ctx.rotate(-turn);
+    drawArm(tone);
   }
-  // The tonearm, pressed into the record's own grid of dots: a base, a counterweight behind it, a tube that bows a
-  // little, and a headshell, as the record above the words has. As the record keeps a clear halo about its dog,
-  // the arm keeps one about itself, so it reads as resting on the grooves.
-  function drawArm(ir, ig, ib) {
-    const [sx, sy] = stylusPoint(radiusAt(T)), [px, py] = PIVOT;
-    const P = [cx + px * R, cy + py * R], S = [cx + sx * R, cy + sy * R];
-    const L = Math.hypot(S[0] - P[0], S[1] - P[1]) / R;
-    const ex = (S[0] - P[0]) / (L * R), ey = (S[1] - P[1]) / (L * R);
-    const at = ([u, v]) => [P[0] + (ex * u - ey * v) * R, P[1] + (ey * u + ex * v) * R];
-    const tube = Array.from({ length: 17 }, (_, i) => { const f = i / 16; return at([-0.11 + (L - 0.04) * f, 0.03 * Math.sin(Math.PI * Math.max(0, (f * (L - 0.04) - 0.11) / (L - 0.15)))]); });
-    const head = [[L - 0.16, -0.024], [L - 0.003, -0.031], [L + 0.011, 0.02], [L - 0.16, 0.024]].map(at);
-    const lift = [[L - 0.055, 0.024], [L - 0.047, 0.046]].map(at);
-    const weight = [[-0.125, -0.03], [-0.055, -0.03], [-0.055, 0.03], [-0.125, 0.03]].map(at);
-    const lit = dragging || hover === "arm";
-    const hub = 0.042 * R, bore = 0.012 * R, reach = (lit ? 0.01 : 0.0075) * R, CLEAR = 3;
-    const all = [...tube, ...head, ...lift, ...weight, [P[0] - hub, P[1] - hub], [P[0] + hub, P[1] + hub]];
-    const xs = all.map(([x]) => x), ys = all.map(([, y]) => y);
-    const x0 = cx + Math.floor((Math.min(...xs) - 4 - cx) / PITCH) * PITCH, y0 = cy + Math.floor((Math.min(...ys) - 4 - cy) / PITCH) * PITCH;
-    const x1 = Math.max(...xs) + 4, y1 = Math.max(...ys) + 4;
-    const solid = new Path2D(), soft = new Path2D(), halo = new Path2D(), closed = [...head, head[0]];
-    const dot = (path, x, y) => { const px = snap(x, PITCH, dpr), py = snap(y, PITCH, dpr); path.moveTo(px + 1.5 * ROUND, py); path.arc(px, py, 1.5 * ROUND, 0, TAU); };
-    for (let y = y0; y <= y1; y += PITCH) for (let x = x0; x <= x1; x += PITCH) {
-      const d = Math.hypot(x - P[0], y - P[1]);
-      if (d <= hub && d > bore) { dot(soft, x, y); continue; }
-      if (insidePolygon(x, y, head) || insidePolygon(x, y, weight) || nearLine(x, y, tube, reach) || nearLine(x, y, lift, 0.006 * R)) { dot(solid, x, y); continue; }
-      if (d <= hub + CLEAR || nearLine(x, y, tube, reach + CLEAR) || nearLine(x, y, closed, CLEAR) || nearLine(x, y, lift, 0.006 * R + CLEAR)) halo.rect(x - PITCH / 2, y - PITCH / 2, PITCH, PITCH);
-    }
+  // The tonearm: a base, a counterweight behind it, a tube that bows a little, and a headshell, as the record above
+  // the words has. It keeps a clear halo about itself, so it reads as resting on the grooves.
+  function drawArm(tone) {
+    const [sx, sy] = stylusPoint(radiusAt(T)), [px, py] = PIVOT, L = Math.hypot(sx - px, sy - py);
+    const shape = (points, close = true) => { const path = new Path2D(); for (const [u, v] of points) path.lineTo(u * R, v * R); if (close) path.closePath(); return path; };
+    const tube = shape(Array.from({ length: 17 }, (_, i) => { const f = i / 16; return [-0.11 + (L - 0.04) * f, 0.03 * Math.sin(Math.PI * Math.max(0, (f * (L - 0.04) - 0.11) / (L - 0.15)))]; }), false);
+    const lift = shape([[L - 0.055, 0.024], [L - 0.047, 0.046]], false);
+    const solid = shape([[L - 0.16, -0.024], [L - 0.003, -0.031], [L + 0.011, 0.02], [L - 0.16, 0.024]]);
+    solid.addPath(shape([[-0.125, -0.03], [-0.055, -0.03], [-0.055, 0.03], [-0.125, 0.03]]));
+    const hub = new Path2D(); hub.arc(0, 0, 0.042 * R, 0, TAU);
+    const lit = dragging || hover === "arm", CLEAR = 2.6, thick = (lit ? 0.018 : 0.014) * R;
+    ctx.save();
+    ctx.translate(px * R, py * R);
+    ctx.rotate(Math.atan2(sy - py, sx - px));
+    ctx.lineCap = ctx.lineJoin = "round";
+    const stroke = (path, width) => { ctx.lineWidth = width; ctx.stroke(path); };
     ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = "#000";
-    ctx.fill(halo);
+    stroke(tube, thick + CLEAR * 2); stroke(lift, 0.012 * R + CLEAR * 2); stroke(solid, CLEAR * 2); stroke(hub, CLEAR * 2); ctx.fill(solid); ctx.fill(hub);
     ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = `rgb(${ir} ${ig} ${ib} / ${lit ? 0.75 : 0.55})`;
-    ctx.fill(soft);
-    ctx.fillStyle = `rgb(${ir} ${ig} ${ib} / ${lit ? 1 : 0.88})`;
-    ctx.fill(solid);
-    ctx.beginPath(); ctx.arc(S[0], S[1], 1.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = ctx.strokeStyle = tone(1);
+    stroke(tube, thick); stroke(lift, 0.012 * R); ctx.fill(solid);
+    // The base is a ring about its bearing, over the tube.
+    ctx.globalCompositeOperation = "destination-out"; ctx.fill(hub);
+    ctx.globalCompositeOperation = "source-over";
+    stroke(hub, 0.012 * R);
+    ctx.beginPath(); ctx.arc(0, 0, 0.018 * R, 0, TAU); ctx.fill();
+    ctx.restore();
   }
 
   // What the stylus, or the pointer over a groove, rests on.
@@ -387,9 +431,22 @@ export function createPressing({ t, locale }) {
         repress(() => { stack = [whole]; setRange(next, at); });
       });
       return button;
-    }));
+    }), ...(onPoster ? [poster] : []));
+    poster.textContent = say("poster");
     hint.textContent = say("tastePressHint");
     canvas.setAttribute("aria-label", say("tastePressAll"));
+  }
+
+  // What the record shows now, for a poster: each turn's plays, and the song of the year or the artist played most in it.
+  function print() {
+    const sum = (plays) => plays.reduce((x, y) => x + y, 0);
+    const mark = (start) => (shown.unit === "month" ? date(start, { month: "short" }) : shown.unit === "week" ? date(start, { day: "numeric", month: "short" }) : turnName(shown.unit, start));
+    const turns = shown.turns.map((turn, k) => {
+      const song = shown.unit === "year" ? songs.get(ymd(turn.start)[0]) : null;
+      const [top] = artists.map((artist, a) => [artist.name, turnPlays(a, k)]).sort((x, y) => y[1] - x[1]);
+      return { mark: mark(turn.start), plays: [...shown.all[k]], ...(song ? { title: song.title, by: song.artist } : top?.[1] ? { title: top[0], by: playsText(top[1]) } : {}) };
+    });
+    return { title: rangeName({ ...shown, name: shown.preset ? null : shown.name }), line: playsText(sum(turns.map((turn) => sum(turn.plays)))), turns, loud: shown.loud };
   }
 
   // The liner notes beside the record follow the turn under the stylus.
@@ -412,17 +469,26 @@ export function createPressing({ t, locale }) {
     return say("tasteSteady");
   }
   function thread(a, k) {
-    // Drawn at the notes' own width, so its dots stay round.
-    const c = make("canvas"), w = Math.max(160, (notesRoot.clientWidth || 300) - 16), h = 14;
+    // The artist's own groove, laid flat: its lines swell with the plays of each turn, with a dot on the turn under the needle.
+    const c = make("canvas"), w = Math.max(160, notesRoot.clientWidth || 280), h = 14;
     c.width = w * dpr; c.height = h * dpr; c.style.width = `${w}px`; c.style.height = `${h}px`;
     const g = c.getContext("2d"); g.scale(dpr, dpr);
     const [ir, ig, ib] = ink();
     const series = shown.turns.map((_, j) => turnPlays(a, j)), peak = Math.max(...series) || 1, step = w / shown.N;
-    series.forEach((plays, j) => {
-      const v = plays / peak;
-      g.fillStyle = `rgb(${ir} ${ig} ${ib} / ${j === k ? 0.95 : plays > 0.5 ? 0.35 + 0.4 * v : 0.12})`;
-      g.beginPath(); g.arc(step * j + step / 2, h / 2, (plays > 0.5 ? 2 + 6 * Math.sqrt(v) : 1.6) / 2, 0, TAU); g.fill();
-    });
+    const thick = series.map((plays) => (plays > 0.5 ? 0.7 + 2 * Math.sqrt(plays / peak) : HAIR) / 2);
+    const at = (x) => {
+      const u = x / step - 0.5, j = Math.floor(u), f = u - j, from = thick[Math.max(0, j)], to = thick[Math.min(shown.N - 1, j + 1)];
+      return from + (to - from) * f * f * (3 - 2 * f);
+    };
+    g.fillStyle = `rgb(${ir} ${ig} ${ib} / 0.66)`;
+    for (const line of [-PITCH, 0, PITCH]) {
+      g.beginPath();
+      for (let x = 0; x <= w; x += 1) g.lineTo(x, h / 2 + line - at(x));
+      for (let x = Math.floor(w); x >= 0; x -= 1) g.lineTo(x, h / 2 + line + at(x));
+      g.fill();
+    }
+    g.fillStyle = `rgb(${ir} ${ig} ${ib})`;
+    g.beginPath(); g.arc(step * (k + 0.5), h / 2, 2 + 3 * Math.sqrt(series[k] / peak), 0, TAU); g.fill();
     return c;
   }
   function notes(force = false) {
@@ -432,6 +498,7 @@ export function createPressing({ t, locale }) {
     const key = now ? "now" : k;
     if (key === shownTurn && !force) return;
     shownTurn = key;
+    notesWidth = notesRoot.clientWidth * dpr;
     const nodes = [];
     const turn = shown.turns[k];
     const plays = shown.all[k].reduce((x, y) => x + y, 0);
@@ -484,7 +551,7 @@ export function createPressing({ t, locale }) {
       const toggle = make("button", "toggle", say("tastePicks"));
       toggle.type = "button";
       toggle.setAttribute("aria-pressed", String(picks));
-      toggle.addEventListener("click", () => { picks = !picks; draw(); notes(true); describe(stylusAt(), false); });
+      toggle.addEventListener("click", () => { picks = !picks; engrave(); draw(); notes(true); describe(stylusAt(), false); });
       nodes.push(toggle);
       if (picks) nodes.push(make("p", "caption", say("tastePicksNote")));
     }
@@ -494,27 +561,31 @@ export function createPressing({ t, locale }) {
     if (held) [...notesRoot.querySelectorAll(".person")].find((row) => row.querySelector("strong").textContent === held)?.focus({ preventScroll: true });
   }
   function setFocus(name) {
+    const was = focus;
     focus = name ?? null;
     for (const row of notesRoot.querySelectorAll(".person")) {
       const artist = row.querySelector("strong").textContent;
       row.classList.toggle("on", artist === focus);
       row.setAttribute("aria-pressed", String(artist === pinned));
     }
-    draw();
+    if (focus !== was && shown) { engrave(); draw(); }
   }
 
   // Motion: the needle eases toward its target, so a needle drop spins the record there and the arm swings in.
   function moveTo(t, instant = false) {
+    // The words under the record, and what a screen reader hears, follow the needle again until the pointer moves.
+    if (hover === "groove") hover = null;
     target = Math.max(shown.first, Math.min(shown.last, t));
     if (instant || reduced.matches) { T = target; frame(); return; }
     if (!raf) raf = requestAnimationFrame(tick);
   }
-  function tick() {
+  function tick(now) {
     raf = 0;
+    if (recut) carve(now);
     const gap = target - T;
     T = Math.abs(gap) < 1e-5 ? target : T + gap * 0.16;
     frame();
-    if (T !== target) raf = requestAnimationFrame(tick);
+    if ((T !== target || recut) && !raf) raf = requestAnimationFrame(tick);
   }
   function frame() { draw(); if (hover !== "groove" || dragging) describe(stylusAt(), false); notes(); }
 
@@ -574,10 +645,10 @@ export function createPressing({ t, locale }) {
     // Escape goes back out of an opened turn first; at the whole record it closes the page as elsewhere.
     if (event.key === "Escape" && stack.length) { event.preventDefault(); back(); }
   });
-  // The theme, the scheme or the screen's density can change under an open page; the record's ink and its dots follow.
+  // The theme, the scheme or the screen's density can change under an open page; the record's ink and its lines follow.
   onLook(() => {
     inkNow = null;
-    if ((devicePixelRatio || 1) !== dpr) { width = 0; layout(); seat(); }
+    layout(); seat();
     draw(); notes(true);
   });
 

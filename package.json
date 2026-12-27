@@ -1,6 +1,6 @@
 {
   "name": "@audiofool/moondog",
-  "version": "0.4.0-beta.12",
+  "version": "0.4.0-beta.13",
   "type": "module",
   "description": "A local-first AI radio host, just for you.",
   "license": "Apache-2.0",
@@ -64,7 +64,8 @@
     "verify": "npm run verify:release-tree && npm run verify:demo-history && npm run verify:demo && npm run verify:community && npm run verify:package && npm run validate:contracts && npm test",
     "doctor": "node --disable-warning=ExperimentalWarning scripts/moondog.mjs doctor",
     "validate:contracts": "node scripts/validate-contracts.mjs",
-    "test": "node --test tests/contracts/*.test.mjs tests/core/*.test.mjs tests/importers/*.test.mjs tests/runtime/*.test.mjs gateway/tests/*.test.mjs"
+    "lint": "oxlint app gateway scripts site src tests",
+    "test": "npm run lint && node --test tests/contracts/*.test.mjs tests/core/*.test.mjs tests/importers/*.test.mjs tests/runtime/*.test.mjs gateway/tests/*.test.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.0",
@@ -72,11 +73,13 @@
     "@earendil-works/pi-tui": "1.6.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
+    "music-metadata": "13.9.0",
     "plist": "5.0.1",
     "typebox": "1.3.27",
     "yauzl": "3.4.0"
   },
   "devDependencies": {
+    "oxlint": "1.99.0",
     "yaml": "2.9.0"
   },
   "repository": {

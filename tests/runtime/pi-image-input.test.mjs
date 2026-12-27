@@ -18,6 +18,10 @@ test("a terminal message's image paths become images, however the path is writte
   // A Finder drag escapes spaces.
   const dragged = await imagesFromText("/Users/example/Desktop/My\\ Cover.JPG", { readFile, home: "/Users/example" });
   assert.equal(dragged[0].name, "My Cover.JPG");
+  // Windows writes a drive first, and quotes a dragged path that has spaces.
+  const read = [];
+  await imagesFromText(String.raw`"C:\Users\example\My Cover.png" and D:\covers\b.jpg`, { readFile: async (file) => { read.push(file); return Buffer.from("A"); } });
+  assert.deepEqual(read, [String.raw`C:\Users\example\My Cover.png`, String.raw`D:\covers\b.jpg`]);
   assert.deepEqual(await imagesFromText("no paths here", { readFile }), []);
 });
 

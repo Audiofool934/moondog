@@ -6,19 +6,19 @@
 // install (setup.mjs) downloads only when the listener asks, from the pinned official sources.
 import { spawn } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
-import { unwatchFile, watchFile } from "node:fs";
 import { access, appendFile, chmod, constants, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir } from "node:os";
 import path from "node:path";
 
-import { resolveMoondogStateDirectory } from "../../core/state-directory.mjs";
+import { resolveMoondogStateDirectory, watchSharedFile, writePrivateJson } from "../../core/state-directory.mjs";
+import { signalWithin } from "../../core/host.mjs";
 import { streamVariation } from "../../profile/taste-compiler.mjs";
 import { resolveMoondogAuthFile } from "../../runtime/pi/persistent-credential-store.mjs";
 import { readLoudness } from "./cover.mjs";
 import { DEFAULT_STABLE_AUDIO_MODEL, isStableAudioModel, stableAudioMaxSeconds, stableAudioRuntime, stableAudioRuntimeModels } from "./sources.mjs";
 
 // The weights a model needs for text to music on a runtime: the text encoder, the model and its decoder.
-export const stableAudioWeights = (model = DEFAULT_STABLE_AUDIO_MODEL, runtime = "mlx") => {
+const stableAudioWeights = (model = DEFAULT_STABLE_AUDIO_MODEL, runtime = "mlx") => {
   const { models, shared } = stableAudioRuntimeModels(runtime);
   return [...shared, ...models[model].weights];
 };
@@ -30,10 +30,10 @@ const generationTimeoutMs = { mlx: 10 * 60_000, tflite: 40 * 60_000 };
 const stoppingGraceMs = 3_000;
 const trackIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
-export const isGeneratedTrackId = (value) => typeof value === "string" && trackIdPattern.test(value);
+const isGeneratedTrackId = (value) => typeof value === "string" && trackIdPattern.test(value);
 
 /** Where Stability's own install script puts a runtime's build when it runs from ~/Developer. */
-export function defaultStableAudioRoot(runtime = "mlx") {
+function defaultStableAudioRoot(runtime = "mlx") {
   return path.join(homedir(), "Developer", "stable-audio-3", "optimized", runtime === "tflite" ? "tflite" : "mlx");
 }
 
@@ -53,7 +53,7 @@ export function resolveGenerationSettingsFile(environment = process.env) {
 }
 
 /** The generated tracks: one folder per track, named by its id. */
-export function resolveGeneratedTracksDirectory(environment = process.env) {
+function resolveGeneratedTracksDirectory(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "generated");
 }
 
@@ -156,9 +156,7 @@ export async function writeGenerationSettings({ enabled, path: folder, source, m
     ...(managed ? { source: "managed" } : {}),
     model: chosen,
   };
-  const file = resolveGenerationSettingsFile(environment);
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, `${JSON.stringify(document, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(resolveGenerationSettingsFile(environment), document);
   return readGenerationSettings(environment, { platform, arch });
 }
 
@@ -536,9 +534,7 @@ export function createLocalGenerator({
     // side is checked again on the other; listeners hear it through subscribe.
     watch({ interval = 2000 } = {}) {
       const file = resolveGenerationSettingsFile(environment);
-      const listener = () => { void check().catch(() => {}); };
-      watchFile(file, { interval, persistent: false }, listener);
-      return () => unwatchFile(file, listener);
+      return watchSharedFile(file, { interval, onChange: () => { void check().catch(() => {}); } });
     },
     sweep,
     /** The WAV of one generated track, or null when there is none. */
@@ -744,7 +740,7 @@ export function createAtmosphereStream({ generator, player, now = Date.now, keep
   // fails, is slow, or repeats a name this stream gave keeps the numbered name.
   const nameFor = async (ending, variation, numbered) => {
     if (typeof ending.nameTrack !== "function") return numbered;
-    const timeout = AbortSignal.timeout(NAMING_TIMEOUT_MS);
+    const timeout = signalWithin(NAMING_TIMEOUT_MS);
     try {
       const name = await Promise.race([
         ending.nameTrack({

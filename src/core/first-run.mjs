@@ -1,9 +1,9 @@
-import { unwatchFile, watchFile } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { readPlaybackPreference, resolvePlaybackPreferenceFile } from "./playback-preferences.mjs";
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
+import { watchSharedFile, writePrivateJson } from "./state-directory.mjs";
 
 // The first launch asks for a music service and a model, once, on whichever surface opens first.
 // first-run.json, kept beside playback.json, says the first run is over, so the terminal and the
@@ -23,10 +23,7 @@ async function readFinished(environment) {
 }
 
 async function writeFinished(environment, { skipped }) {
-  const file = resolveFirstRunFile(environment);
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const document = { version: 1, finished_at: new Date().toISOString(), skipped: skipped === true };
-  await writeFile(file, `${JSON.stringify(document, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(resolveFirstRunFile(environment), { version: 1, finished_at: new Date().toISOString(), skipped: skipped === true });
 }
 
 export function createFirstRun({ environment = process.env, interval = 2000 } = {}) {
@@ -45,9 +42,8 @@ export function createFirstRun({ environment = process.env, interval = 2000 } = 
     // reaches the surface through its own agent, which watchRuntimeSettings rebuilds.
     watch(listener) {
       const files = [resolveFirstRunFile(environment), resolvePlaybackPreferenceFile(environment)];
-      const changed = (now, before) => { if (now.mtimeMs !== before.mtimeMs) listener(); };
-      for (const file of files) watchFile(file, { interval, persistent: false }, changed);
-      return () => { for (const file of files) unwatchFile(file, changed); };
+      const stops = files.map((file) => watchSharedFile(file, { interval, onChange: () => listener() }));
+      return () => { for (const stop of stops) stop(); };
     },
   };
 }

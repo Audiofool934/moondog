@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  historyRevisions,
   scanForbiddenContent,
   validateReleasePath,
 } from "../../scripts/release-tree-policy.mjs";
@@ -78,6 +79,20 @@ test("only the explicit environment example is allowed as a template", () => {
   assert.deepEqual(validateReleasePath("src/core/endpoints.mjs"), []);
 });
 
+test("only a pull request's run leaves other branches out of the history check, and a release never does", () => {
+  const every = ["HEAD", "--branches", "--tags", "--remotes"];
+  for (const environment of [{}, { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" }, { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v0.4.0" },
+    { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_BASE_REF: "main" }]) assert.deepEqual(historyRevisions(environment), every);
+  assert.deepEqual(historyRevisions({ GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: "main" }), ["HEAD", "refs/remotes/origin/main"]);
+  assert.throws(() => historyRevisions({ GITHUB_EVENT_NAME: "pull_request" }), /base branch/u);
+  // The release and the push to main run the same check, and read the complete history.
+  const release = source(".github/workflows/release.yml");
+  assert.match(release, /tags:\n\s+- 'v\*'/u);
+  assert.match(release, /fetch-depth: 0[\s\S]*?run: npm run verify:clean-source/u);
+  assert.doesNotMatch(release, /GITHUB_EVENT_NAME|pull_request|RELEASE_SKIP_HISTORY/u);
+  assert.match(source(".github/workflows/ci.yml"), /push:\n\s+branches:\n\s+- main/u);
+});
+
 // Project rules that a check can hold, kept here in place of prose in AGENTS.md.
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const source = relativePath => readFileSync(path.join(root, relativePath), "utf8");
@@ -113,7 +128,8 @@ test("the desktop window has no accent color: every color written in its style s
 
 test("the project page plays the desktop app's own window and room rather than a copy", () => {
   assert.match(source("site/window/window.mjs"), /import "\.\.\/\.\.\/app\/renderer\/renderer\.mjs";/u);
-  assert.match(source("site/window/host.mjs"), /import \{ runWindowRoom \} from "\.\.\/\.\.\/app\/window-room\.mjs";/u);
+  assert.match(source("site/window/host.mjs"), /import \{[^}]*\bopenSceneRoom\b[^}]*\} from "\.\/agent\.mjs";/u);
+  assert.match(source("site/window/agent.mjs"), /import \{ runWindowRoom \} from "\.\.\/\.\.\/app\/window-room\.mjs";/u);
   const appModules = new Set(readdirSync(path.join(root, "app/renderer")).filter(name => name.endsWith(".mjs")));
   const copies = sourceFiles("site").filter(file => !file.startsWith("site/shims/") && appModules.has(path.basename(file)));
   assert.deepEqual(copies, [], "site/ holds a module named like one of the app's renderer modules");

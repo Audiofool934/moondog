@@ -8,6 +8,10 @@
 /* ── The conversation ─────────────────────────────────────────────────────────────────────── */
 .room { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .room > .frame { flex: 1; }
+/* The veil moves with every step of a scroll. Not inherited, it restyles the scroller alone and not every
+   word of a long conversation; the one place inside that reads it asks for it. */
+@property --veil { syntax: "*"; inherits: false; }
+.column:has(> .editing), .you.editing, .you .edit { --veil: inherit; }
 .scroll { --veil: var(--bar); position: relative; height: 100%; overflow-y: auto; scrollbar-width: none; padding: 0 44px; overflow-anchor: none; overscroll-behavior: contain;
   /* Words fade under the bar, or under the record above them, and above the composer, into whatever light is behind them. */
   mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--veil) - 14px), #000 calc(var(--veil) + 14px), #000 calc(100% - 22px), transparent); }
@@ -69,6 +73,19 @@
 .lightbox[hidden] { display: none; }
 .window:has(> .lightbox:not([hidden])) :is(.you-image, .attachment-open) img { visibility: hidden; }
 .lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-3); box-shadow: var(--edge); }
+/* A poster (poster.mjs) over the window, on a veil of the ground, with its papers and Save under it. */
+.poster { position: fixed; inset: 0; z-index: 40; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; gap: 20px; padding: 44px 32px 24px;
+  background: color-mix(in srgb, var(--canvas) 92%, transparent); -webkit-app-region: no-drag; }
+.poster[hidden] { display: none; }
+.poster-sheet { max-width: 100%; height: 100%; min-height: 0; object-fit: contain; aspect-ratio: 1000 / 1414; box-shadow: var(--edge); animation: poster-in 420ms var(--out) both; }
+@keyframes poster-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .poster-sheet { animation: none; } }
+.poster-bar { display: flex; align-items: center; gap: 10px; }
+.poster-paper { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line-2); outline-offset: 2px; }
+.poster-paper.light { background: #F7F6F2; }
+.poster-paper.dark { background: #141413; }
+.poster-paper[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--line-2), 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--text); }
+.poster-bar .button { margin-inline-start: 10px; }
 .you-images img { max-width: 180px; max-height: 180px; border-radius: var(--r-4) var(--r-4) var(--r-1) var(--r-4); box-shadow: var(--edge); display: block; }
 /* Copy, Edit on your own messages and Branch on replies sit just under a message while the pointer is
    on it. They take no room of their own, so the conversation never shifts when they appear. */
@@ -200,6 +217,8 @@
 .queued-words { flex: 1; min-width: 0; height: 100%; text-align: start; font-size: var(--t-small); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color var(--quick) var(--soft); }
 .queued-message:hover .queued-words, .queued-words:focus-visible { color: var(--text); transition: none; }
+.queued-paused { margin: 0; font-size: var(--t-small); line-height: 26px; color: var(--text-2); }
+.queued-lost { flex: none; font-size: var(--t-small); color: var(--text-2); }
 .queued-remove { flex: none; width: 28px; height: 22px; border-radius: var(--r-2); display: grid; place-items: center; color: var(--mark); opacity: 0;
   transition: opacity var(--quick) var(--soft), background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .queued-remove .icon { width: 12px; height: 12px; }
@@ -306,14 +325,39 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 .immersive .record { width: min(82vmin, 1100px); height: min(82vmin, 1100px); translate: 3.5% 0; color: var(--text);
   animation: immerse 520ms var(--out) backwards; }
 @keyframes immerse { from { transform: scale(0.96); } }
-.window.immersed > :not(.immersive, .mood, .ambient, .scratch) { visibility: hidden; }
+.window.immersed > :not(.immersive, .mood, .ambient, .scratch, .poster) { visibility: hidden; }
+/* What plays, under the record while the pointer is over the window. A small window has no room for it. */
+.immersive-now { position: absolute; inset: auto 40px max(16px, 2.6vmin); margin: 0; display: grid; justify-items: center; gap: 1px; text-align: center; pointer-events: none;
+  opacity: 0; transition: opacity 420ms var(--soft); }
+.immersive-now > * { max-width: min(560px, 100%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.immersive-now strong { font-size: var(--t-ui); font-weight: 600; color: var(--text); }
+.immersive-now span { font-size: var(--t-small); color: var(--text-2); }
+.immersive.hovered .immersive-now { opacity: 1; transition-duration: 160ms; }
+@media (max-height: 559px), (max-aspect-ratio: 1/1) and (max-width: 419px) { .immersive-now { display: none; } }
+/* The scenes (scenes.mjs) fill the window, and what plays stands on a small plate over them. */
+.immersive .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+.immersive .record[hidden], .immersive .scene[hidden] { display: none; }
+/* The picture that leaves, kept as dots that shrink to nothing (full-window.mjs). At first they overlap and hide no part of it. */
+@property --dot { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.leaving { position: absolute; pointer-events: none; animation: dots-out 420ms linear forwards;
+  mask: radial-gradient(circle, #000 calc(var(--dot) - 0.35px), transparent calc(var(--dot) + 0.35px)) 0 0 / 4px 4px; }
+@keyframes dots-out { from { --dot: 3.2px; } to { --dot: -0.4px; } }
+.scene:not([hidden]) + .immersive-now { inset-inline: 0; margin: 0 auto; width: fit-content; max-width: calc(100% - 80px); padding: 7px 16px 8px; border-radius: var(--r-2); background: var(--canvas); }
+.scene:not([hidden]) + .immersive-now:has(strong:empty) { display: none; }
+.scene:not([hidden]) ~ .corner { background: var(--canvas); border-radius: var(--r-2); }
 .corner { position: absolute; right: 12px; color: var(--text-2); opacity: 0; -webkit-app-region: no-drag;
   transition: opacity 420ms var(--soft), background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .corner[data-pin] { top: 10px; }
+.corner[data-song-poster] { top: 10px; right: 174px; }
+.corner[hidden] { display: none; }
+.corner.scenes { top: 10px; right: 48px; display: flex; gap: 2px; }
+.scenes .tool { color: var(--text-3); }
+.scenes .tool:hover { color: var(--text-2); }
+.scenes .tool[aria-pressed="true"] { color: var(--text); }
 .corner[data-pin] .icon { transform: rotate(-35deg); transition: transform var(--quick) var(--out); }
 .corner[data-pin][aria-pressed="true"] .icon { transform: none; transition: none; }
 .corner[aria-pressed="true"] { color: var(--text); }
-.immersive.hovered .corner, .corner:focus-visible { opacity: 1; transition-duration: 160ms; }
+.immersive.hovered .corner, .corner:focus-visible, .scenes:focus-within { opacity: 1; transition-duration: 160ms; }
 /* A file over the window veils all of it in the ground's own colour, with no frame to meet the window's edge: a drop anywhere
    works, an image going with the next message and anything else to import. */
 .drop { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; align-content: center; gap: 16px;
@@ -321,6 +365,9 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
   pointer-events: none; animation: drop-in 160ms var(--out) both; }
 @keyframes drop-in { from { opacity: 0; } }
 .drop .icon { width: 44px; height: 44px; color: var(--mark); stroke-width: 1.2; }
+.drop:not(.images) > .icon, .drop.images > .blank-record { display: none; }
+.drop .blank-record { width: min(240px, 36vmin); }
+.drop .blank-record circle:first-child { fill: var(--canvas); }
 .drop[hidden] { display: none; }
 .drop p { margin: 0; font-family: var(--serif); font-size: 22px; color: var(--text); }
 

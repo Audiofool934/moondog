@@ -2,6 +2,8 @@ import { isIP } from "node:net";
 
 import Ajv from "ajv";
 
+import { signalWithin } from "../../core/host.mjs";
+
 // Every web backend returns this one result shape, checked by the same rules,
 // so the agent and the screen never need to know which service answered.
 // After Hermes Agent's web tools: a search gives five sources unless the agent asks for up to ten,
@@ -60,7 +62,7 @@ export function cleanText(value) {
 }
 
 // Search engines mark matches with HTML; the agent and the screen want plain words.
-export function plainText(value) {
+function plainText(value) {
   const entities = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
   return String(value ?? "")
     .replace(/<[^>]*>/gu, "")
@@ -245,7 +247,7 @@ async function boundedText(response, limit) {
 
 /** One bounded HTTPS request to a web search service; the body is parsed JSON, or null. */
 export async function requestWebService(fetchImpl, url, { name, signal, timeoutMs, ...init }) {
-  const timeout = AbortSignal.timeout(timeoutMs);
+  const timeout = signalWithin(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let response;
   let text;

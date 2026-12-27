@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -5,6 +6,7 @@ import { LOCALES, SCREEN_LOCALES, screenTranslator } from "../../src/i18n/index.
 import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
 import { importSourcePage } from "../../src/surfaces/import-source-history.mjs";
 import { formatImportReceipt, formatLocalResult, helpText, sanitizeTerminalText } from "../../src/surfaces/cli/format-output.mjs";
+import { LOGO_MOTION_FRAMES, renderLunarRecordDots, renderLunarRecordLayers } from "../../src/surfaces/cli/terminal-art.mjs";
 
 test("terminal sanitizer removes escape and bidi control sequences", () => {
   const source = "safe\u001b[2J\u202ehidden\u202c\nnext";
@@ -124,4 +126,17 @@ test("command help distinguishes import history from setup status in each termin
     assert.match(text, /moondog sources \[offset\] \[--json\]/, locale);
     assert.match(text, /\x60\/sources \[offset\]\x60/, locale);
   }
+});
+
+const digest = (draw) => {
+  const hash = createHash("sha256");
+  for (let phase = 0; phase < LOGO_MOTION_FRAMES; phase += 1) hash.update(draw(phase));
+  return hash.digest("hex").slice(0, 16);
+};
+
+// The record is drawn while people use the window and the terminal, so its drawing gets reworked for speed.
+// These hold every dot of a full turn in place through that. A new drawing of the record takes new values.
+test("a full turn of the record keeps every dot, in the window and in the terminal", () => {
+  assert.equal(digest((phase) => renderLunarRecordDots({ columns: 56, rows: 28, phase, tonearm: false }).dots), "717b6c4aa93435d2");
+  assert.equal(digest((phase) => renderLunarRecordLayers({ columns: 56, rows: 24, phase }).lines.join("\n")), "a85830a62c4e4aeb");
 });

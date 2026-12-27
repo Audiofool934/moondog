@@ -27,8 +27,11 @@ contextBridge.exposeInMainWorld("moondogApp", {
   showMenu: (items, at) => ipcRenderer.invoke("menu", { items, ...(at ?? {}) }),
   confirm: (options) => ipcRenderer.invoke("confirm", options),
   ask: (options) => ipcRenderer.invoke("ask", options),
+  chooseFolder: (options) => ipcRenderer.invoke("choose-folder", options),
   chooseFile: (options) => ipcRenderer.invoke("choose-file", options),
   exportPlaylistFiles: (playlistId) => ipcRenderer.invoke("export-playlist-files", playlistId),
+  // A PNG drawn in the window, saved where the listener chooses. Answers whether it was saved.
+  savePicture: ({ name, bytes }) => ipcRenderer.invoke("save-picture", { name: String(name ?? ""), bytes }),
   version: () => ipcRenderer.invoke("version"),
   // The window's light, dark or the system's, and the Dock's icon: { theme, icon }.
   appearance: () => ipcRenderer.invoke("appearance"),

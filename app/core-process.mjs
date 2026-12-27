@@ -1,12 +1,22 @@
 // Runs Moondog's core in its own Node process: the same application and agent the `moondog`
 // command builds, with the window as its surface instead of a terminal. The window and this
 // process talk over one message port, which also carries the previews the agent plays.
-import { createWindowPreviewPlayer } from "./preview-player.mjs";
-import { runWindowRoom } from "./window-room.mjs";
+import { enableCompileCache, flushCompileCache } from "node:module";
 
-const port = await new Promise((resolve) => {
+// Node keeps the compiled form of the core's files beside the window's preferences, so only the first
+// launch of a version compiles them. It covers what loads after this line, so the rest is imported below.
+const codeCache = process.env.MOONDOG_CODE_CACHE;
+delete process.env.MOONDOG_CODE_CACHE;
+if (codeCache) {
+  enableCompileCache(codeCache);
+  setTimeout(flushCompileCache, 10_000).unref();
+}
+const arrived = new Promise((resolve) => {
   process.parentPort.once("message", ({ ports: [roomPort] }) => resolve(roomPort));
 });
+const [{ createWindowPreviewPlayer }, { runWindowRoom }, port] = await Promise.all([
+  import("./preview-player.mjs"), import("./window-room.mjs"), arrived,
+]);
 const send = (message) => port.postMessage(message);
 // The app asks to quit here, so running replies can stop and be saved before the process ends.
 const quit = new AbortController();
@@ -15,6 +25,7 @@ const focus = new EventTarget();
 process.parentPort.on("message", ({ data }) => {
   if (data?.type === "quit") quit.abort();
   if (data?.type === "focus") focus.dispatchEvent(new Event("focus"));
+  if (data?.type === "shell-path") process.env.PATH = data.path;
 });
 
 globalThis[Symbol.for("moondog.host")] = {

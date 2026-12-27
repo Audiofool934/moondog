@@ -1,3 +1,5 @@
+import { runWindowRoom } from "../../app/window-room.mjs";
+
 // The scene's Moondog. Each message gets the scene's next exchange: its steps run one by one, the last
 // starts the songs in the Music app, and the reply is written at a reading pace. The window follows the
 // steps through the agent's events and the words through the turn's callbacks, as it does in the app.
@@ -45,4 +47,39 @@ export class SceneAgent {
   abort() {}
   reset() {}
   restoreSession() {}
+}
+
+// Runs the app's window on the scene's core. The two talk over one message port, as in the app, and
+// window-room listens the way Electron's MessagePortMain does. `access` is how the listener reaches the
+// scene's one model, which is all the composer's menu offers.
+export function openSceneRoom({ application, agent, access }) {
+  const { model } = agent;
+  const channel = new MessageChannel();
+  const core = {
+    on: (type, listener) => channel.port1.addEventListener(type, listener),
+    removeListener: (type, listener) => channel.port1.removeEventListener(type, listener),
+    postMessage: (message) => channel.port1.postMessage(message),
+    start: () => channel.port1.start(),
+    close: () => channel.port1.close(),
+  };
+  // The page keeps the port from the first "moondog-room" message; module scripts run before DOMContentLoaded.
+  const announce = () => window.postMessage("moondog-room", "*", [channel.port2]);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce, { once: true });
+  else announce();
+  // Every play starts the same way: no conversations beside it, the player folded, the record open.
+  try {
+    localStorage.setItem("moondog.record", "open");
+  } catch { /* Without storage the window keeps its defaults, which are the same. */ }
+  window.moondogApp = { setLanguage(locale) { document.documentElement.lang = locale; } };
+
+  void runWindowRoom({
+    application,
+    runtime: agent,
+    modelSettings: {
+      providers: async () => [{ id: model.provider, name: model.providerName, modelCount: 1, signedIn: true, ...access }],
+      models: async (provider) => ({ provider, refresh: null, models: [{ id: model.model, name: model.modelName, effortLevels: [] }] }),
+      list: async () => ({ models: [{ provider: model.provider, model: model.model, name: model.modelName, providerName: model.providerName, ready: true, reasoning: false }],
+        default: { provider: model.provider, model: model.model, effort: null, reasoning: false, thinking: null } }),
+    },
+  }, { port: core, send: (message) => core.postMessage(message) });
 }

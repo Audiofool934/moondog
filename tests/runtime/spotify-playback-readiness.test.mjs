@@ -313,6 +313,18 @@ test("Stop also pauses a song whose play request got no answer", async t => {
   assert.equal(f.state.playback.is_playing, false);
 });
 
+test("a newer start on Spotify is never paused by the Stop of an older one", async t => {
+  const f = slowStart(t);
+  const controller = new AbortController();
+  let newer;
+  // A playlist moving on, or another conversation, starts the same song just as this one is stopped.
+  f.onPlay = () => { if (!newer) { controller.abort(); newer = f.service.resume(source); } };
+  const older = await f.service.resume(source, { signal: controller.signal });
+  await newer;
+  assert.equal(older.stopped, undefined);
+  assert.equal(f.pauses().length, 0);
+});
+
 test("Stop leaves music the listener started meanwhile playing, and does not claim a pause", async t => {
   const f = slowStart(t, { startsAfter: 1, playing: { ...song, uri: "spotify:track:mine", name: "Mine" } });
   const controller = new AbortController();

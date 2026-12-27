@@ -1,14 +1,14 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { writePrivateJson } from "../../core/state-directory.mjs";
 import { resolveMoondogAuthFile } from "./persistent-credential-store.mjs";
 
 // The models the listener keeps at hand: the window's model menu shows these, flat, in this order.
 // Which one answers by default stays in settings.json, which older Moondogs read with a fixed shape,
 // so the list lives in its own file beside it.
 const LIST_VERSION = 1;
-const MAX_MODELS = 40;
+export const MAX_MODELS = 40;
 const printable = (value, max) => typeof value === "string" && value.length > 0 && value.length <= max && !/[\p{C}\s]/u.test(value);
 
 function listError(message, cause) {
@@ -60,17 +60,16 @@ export async function readModelList(environment = process.env) {
 
 export async function writeModelList(models, environment = process.env) {
   const normalized = normalizeModelList(models);
-  const file = resolveModelListFile(environment);
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  // Another Moondog may read the list at any moment, so it never sees half a file.
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, `${JSON.stringify({ version: LIST_VERSION, models: normalized }, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  await writePrivateJson(resolveModelListFile(environment), { version: LIST_VERSION, models: normalized });
   return normalized;
+}
+
+// One change at a time: each reads the list the one before it wrote, so two quick choices never lose either.
+let changing = Promise.resolve();
+export function changeModelList(change) {
+  const next = changing.then(change);
+  changing = next.catch(() => {});
+  return next;
 }
 
 // The model each conversation was given in the window's menu, by conversation id, so a conversation
@@ -107,15 +106,7 @@ export function writeConversationModel(session, selection, environment = process
     delete saved[session];
     if (selection) saved[session] = { provider: selection.provider, model: selection.model, ...(selection.effort ? { effort: selection.effort } : {}) };
     const conversations = Object.fromEntries(Object.entries(saved).slice(-MAX_CONVERSATIONS));
-    const file = resolveConversationModelsFile(environment);
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, `${JSON.stringify({ version: LIST_VERSION, conversations }, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-      await rename(temporary, file);
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writePrivateJson(resolveConversationModelsFile(environment), { version: LIST_VERSION, conversations });
   });
   writing = next.catch(() => {});
   return next;

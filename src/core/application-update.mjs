@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { access, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { constants, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 // The release workflow checks a tag with scripts/release-version.mjs before npm ci, so this module and
 // what it imports load no npm package. settings.json lives beside auth.json.
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
+import { beforeComputerStarted, signalWithin } from "./host.mjs";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 
 const exec = promisify(execFile);
@@ -15,6 +16,8 @@ export const UPDATE_PACKAGE = "@audiofool/moondog";
 const REPOSITORY = "https://github.com/Audiofool934/moondog";
 const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const CACHE_MS = 24 * 60 * 60_000;
+// An update names itself in its lock at once. A lock that names nobody for longer was left by a crash.
+const UNNAMED_LOCK_MS = 60_000;
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const exists = async file => { try { await lstat(file); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
 const readJson = async file => JSON.parse(await readFile(file, "utf8"));
@@ -46,8 +49,18 @@ function channelName(value) {
 async function atomicJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${randomUUID()}.tmp`;
-  try { await writeFile(temporary, JSON.stringify(value) + "\n", { mode: 0o600 }); await rename(temporary, file); }
+  try {
+    // On disk before anyone relies on it, also after a power cut: that no recovery record exists means nothing was replaced.
+    await writeFile(temporary, JSON.stringify(value) + "\n", { mode: 0o600, flush: true });
+    await rename(temporary, file);
+    await syncDirectory(path.dirname(file));
+  }
   finally { await rm(temporary, { force: true }); }
+}
+async function syncDirectory(directory) {
+  // Windows can't open a directory to sync it.
+  const handle = await open(directory, "r").catch(() => null);
+  try { await handle?.sync(); } catch { /* Some file systems refuse. */ } finally { await handle?.close(); }
 }
 async function command(binary, args, options = {}) {
   return (await exec(binary, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 2 * 1024 * 1024, ...options })).stdout.trim();
@@ -133,9 +146,11 @@ export function createApplicationUpdater({ root = DEFAULT_ROOT, environment = pr
   }
   async function assertNotUpdating() {
     if (await exists(recovery)) throw failure("update_recovery_required", `An interrupted update needs recovery. See ${recovery}.`);
-    if (!await exists(lock)) return;
+    // Without a recovery record nothing was replaced yet, so a lock left by a crash or a power cut stops nobody from opening Moondog.
+    const made = await lstat(lock).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+    if (!made || beforeComputerStarted(made.mtimeMs)) return;
     let owner;
-    try { owner = await readJson(path.join(lock, "owner.json")); } catch { throw failure("update_busy", "Another update is starting. Wait for it to finish."); }
+    try { owner = await readJson(path.join(lock, "owner.json")); } catch { if (Date.now() - made.mtimeMs > UNNAMED_LOCK_MS) return; throw failure("update_busy", "Another update is starting. Wait for it to finish."); }
     if (!Number.isInteger(owner.pid) || owner.pid < 1 || alive(owner.pid)) throw failure("update_busy", "Another Moondog update is running. Wait for it to finish.");
   }
   async function check({ channel, force = false, signal } = {}) {
@@ -150,7 +165,7 @@ export function createApplicationUpdater({ root = DEFAULT_ROOT, environment = pr
     }
     let result;
     try {
-      const controller = AbortSignal.timeout(5_000);
+      const controller = signalWithin(5_000);
       const fetchChannel = async candidate => {
         const response = await fetchImpl(`https://registry.npmjs.org/@audiofool%2fmoondog/${candidate}`, {
           signal: signal ? AbortSignal.any([signal, controller]) : controller,
@@ -256,7 +271,7 @@ export function createApplicationUpdater({ root = DEFAULT_ROOT, environment = pr
       } else {
         const prefix = path.join(stage, "install");
         const response = await fetchImpl(release.tarball, { redirect: "error",
-          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
+          signal: signalWithin(60_000, signal) });
         if (!response.ok) throw failure("update_download_failed", "The release package could not be downloaded. Nothing was installed.");
         const archive = await boundedBody(response, 16 * 1024 * 1024);
         if (`sha512-${createHash("sha512").update(archive).digest("base64")}` !== release.integrity) throw failure("update_integrity_failed", "The package did not match the published checksum. Nothing was installed.");

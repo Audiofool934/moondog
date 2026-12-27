@@ -24,20 +24,21 @@ import {
 import { resolveSpotifyResolutionCachePath } from "../integrations/spotify/resolution-cache.mjs";
 import { resolveListeningHistoryPath } from "./listening-history-store.mjs";
 
-export const LOCAL_MUSIC_DATA_EXPORT_VERSION = "moondog-local-music-export/1";
-export const LOCAL_MUSIC_DATA_RESET_VERSION = "moondog-local-music-reset/1";
+const LOCAL_MUSIC_DATA_EXPORT_VERSION = "moondog-local-music-export/1";
+const LOCAL_MUSIC_DATA_RESET_VERSION = "moondog-local-music-reset/1";
 export const LOCAL_MUSIC_DATA_SCOPES = Object.freeze([
   "listening",
   "apple",
   "profile",
 ]);
-export const LOCAL_MUSIC_DATA_LIMITS = Object.freeze({
+const LOCAL_MUSIC_DATA_LIMITS = Object.freeze({
   maximum_files: 100_000,
   maximum_bytes: 5 * 1024 * 1024 * 1024,
 });
 
 const excludedState = Object.freeze([
   "music_library",
+  "music_files_index",
   "generated_tracks",
   "lyric_library",
   "conversation_memory",

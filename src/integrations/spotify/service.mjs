@@ -1,11 +1,12 @@
 import { createSpotifyWebApiClient } from "./web-api-client.mjs";
 import { readSpotifyLibrarySnapshot } from "./library-snapshot.mjs";
+import { isPlainObject } from "../../core/values.mjs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
-export const SPOTIFY_SERVICE_LIMITS = Object.freeze({
+const SPOTIFY_SERVICE_LIMITS = Object.freeze({
   deviceIdLengthMax: 256,
   playbackUrisMax: 100,
   positionMsMax: 86_400_000,
@@ -59,12 +60,6 @@ function failDeviceSelection(code, message, devices) {
   const error = new SpotifyServiceError(code, message, { actionNotDispatched: true });
   error.availableDevices = devices.slice(0, 20).map(({ name, type, is_active, is_restricted }) => ({ name, type, is_active, is_restricted }));
   throw error;
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function inputObject(value) {
@@ -725,12 +720,16 @@ export function createSpotifyService(options = {}) {
   // Tests name the computer, or pass null for none; otherwise the system names it, once.
   const thisComputer = async () => (options.thisComputerName !== undefined ? options.thisComputerName : thisComputerName());
 
+  // Counts the starts asked for here, from any conversation or a playlist going on by itself: pausing an
+  // older one must never stop the music a newer one asked for.
+  let starts = 0;
+
   // Stop can come while Spotify already has the play request. The request settles, and then what it
   // started is paused here. Spotify can start the song up to two seconds after accepting it, and a
   // pause sent before that is refused or lost, so the player is read until it shows the song paused.
   // Only what this request started is paused again: anything else playing is the listener's.
   // Returns whether the song is known to be paused.
-  async function pauseStoppedStart(started, before) {
+  async function pauseStoppedStart(started, before, turn) {
     // Stop already aborted the turn's signal; these requests are what carry it out.
     const signal = AbortSignal.timeout(SPOTIFY_SERVICE_LIMITS.stoppedStartTimeoutMs);
     const ours = (player) => {
@@ -741,6 +740,7 @@ export function createSpotifyService(options = {}) {
       return uris.includes(item?.uri) || uris.includes(item?.linked_uri);
     };
     const pause = async () => {
+      if (turn !== starts) return;
       try { await client.pause({ deviceId: started.deviceId }, { signal }); accepted = true; } catch { /* The next read says whether it plays. */ }
     };
     // When the same song was loaded before, it also reads as paused until it starts, so one read proves
@@ -759,6 +759,7 @@ export function createSpotifyService(options = {}) {
         if (signal.aborted) return paused;
         continue;
       }
+      if (turn !== starts) return false;
       paused = player?.state === "available" && ours(player) && player.is_playing === false;
       pausedReads = paused ? pausedReads + 1 : 0;
       if (paused && (settled || (accepted && pausedReads > 1))) return true;
@@ -772,6 +773,7 @@ export function createSpotifyService(options = {}) {
 
   async function preparedResume(input, { signal, preferredDeviceId, allowDeviceSwitch = input.deviceId !== undefined, allowTransfer = true, excludedDeviceNames = [], onDeviceSelected, beforeDispatch, onAccepted, trackFallback = false } = {}) {
     const effects = [];
+    const turn = ++starts;
     const deadline = Date.now() + readinessTimeout;
     let snapshots = 0, readRecoveries = 0, playAttempts = 0, writeStarted = false, phase = "read";
     let recovered = false, fellBack = false, selected;
@@ -891,15 +893,15 @@ export function createSpotifyService(options = {}) {
           }
           // A definite NO_ACTIVE_DEVICE rejection is the other recoverable
           // play response. No queue/skip/transfer or uncertain write is replayed.
-          if (signal?.aborted && error?.outcomeUnknown === true) await pauseStoppedStart(input, state.player);
+          if (signal?.aborted && error?.outcomeUnknown === true) await pauseStoppedStart(input, state.player, turn);
           if (playAttempts !== 1 || error?.status !== 404 || error.reason !== "NO_ACTIVE_DEVICE" || error.outcomeUnknown !== false || signal?.aborted) throw error;
           recovered = true;
           state = await snapshot(true);
           await prepare(state, true);
         }
       }
-      if (!signal?.aborted) onAccepted?.({ target: input, before: state.player, acceptedAt: performance.now() });
-      const stopped = signal?.aborted === true && await pauseStoppedStart(input, state.player);
+      if (!signal?.aborted) onAccepted?.({ target: input, before: state.player, turn, acceptedAt: performance.now() });
+      const stopped = signal?.aborted === true && await pauseStoppedStart(input, state.player, turn);
       return { ...actionReceipt("playback.resume"), device: { name: selected.name, type: selected.type ?? "unknown" },
         ...(stopped ? { stopped: true } : {}),
         ...(effects.length ? { preparation_effects: effects } : {}), ...(recovered ? { recovered_no_active_device: true } : {}) };
@@ -1376,7 +1378,7 @@ export function createSpotifyService(options = {}) {
      */
     async pauseStart(start, { stoppedAt = performance.now() } = {}) {
       if (stoppedAt - start.acceptedAt > SPOTIFY_SERVICE_LIMITS.startingWindowMs) return false;
-      return pauseStoppedStart(start.target, start.before);
+      return pauseStoppedStart(start.target, start.before, start.turn);
     },
 
     async pause(value, { signal } = {}) {

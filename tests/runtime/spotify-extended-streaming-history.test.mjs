@@ -466,3 +466,14 @@ test("a new same-minute play cannot steal a retained match from an absent play",
   assert.equal(store.status().superseded_listening_events, 3);
   assert.equal(store.activeAvoidances({ subjectId })[0].correction_id, correction.correction_id);
 });
+
+test("a history with more plays than one file may hold says so", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-long-history-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const folder = path.join(root, "Spotify Extended Streaming History");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "Streaming_History_Audio_2026.json"), `[${"1,".repeat(500_000)}1]`);
+  await execFileAsync("zip", ["-q", "-r", "history.zip", path.basename(folder)], { cwd: root });
+  await assert.rejects(prepareHistoryImport({ filePath: path.join(root, "history.zip"), subjectId: "00000000-0000-4000-8000-000000000001", provider: "spotify" }),
+    { code: "history_import_too_long", message: /more than 500,000 plays/u });
+});

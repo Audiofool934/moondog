@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { desktopDownloads } from "../../site/download.mjs";
+import { desktopDownloads, testBuilds } from "../../site/download.mjs";
 
 const asset = (name, version) => ({ name, size: 1000, state: "uploaded", browser_download_url: `https://example.invalid/${version}/${name}` });
 const release = (version, changes = {}) => ({ tag_name: `v${version}`, draft: false, prerelease: version.includes("-"),
@@ -47,4 +47,14 @@ test("Windows and Linux offer their newest beta until they have a stable release
     release("0.3.0", { assets: [asset("Moondog-0.3.0-win-x64.exe", "0.3.0")] }),
   ]);
   assert.deepEqual(stable.windows, { url: "https://example.invalid/0.3.0/Moondog-0.3.0-win-x64.exe", name: "Moondog-0.3.0-win-x64.exe", size: 1000, version: "0.3.0" });
+});
+
+test("the Mac and Windows link their newest beta only while it is newer than their stable release", () => {
+  const files = (version) => ({ assets: [asset(`Moondog-${version}-arm64.dmg`, version), asset(`Moondog-${version}-win-x64.exe`, version)] });
+  const builds = testBuilds([release("0.4.0-beta.9", files("0.4.0-beta.9")), release("0.4.0-beta.13", files("0.4.0-beta.13")), release("0.3.3", files("0.3.3"))]);
+  assert.equal(builds.mac.name, "Moondog-0.4.0-beta.13-arm64.dmg");
+  assert.equal(builds.windows.version, "0.4.0-beta.13");
+  assert.deepEqual(testBuilds([release("0.4.0", files("0.4.0")), release("0.4.0-beta.13", files("0.4.0-beta.13"))]), { mac: null, windows: null });
+  // Without a stable release, Windows already offers the beta as its download, and the Mac links the release list.
+  assert.deepEqual(testBuilds([release("0.4.0-beta.13", files("0.4.0-beta.13"))]), { mac: null, windows: null });
 });

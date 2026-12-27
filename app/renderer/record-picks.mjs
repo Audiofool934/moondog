@@ -1,7 +1,7 @@
 // A conversation reply can reopen its albums in the Library. Only the core's matched ids, in the host's
 // order, can put a record here. Titles can repeat and a library can change during a reply.
 import { albumSleeves } from "../../src/core/library-names.mjs";
-import { coverUrl, drawCover, libraryActions, menuKey } from "./library-parts.mjs";
+import { albumTitle, coverUrl, drawCover, libraryActions, menuKey } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 
 export function createRecordPicks({ state, send, t, menu, open, show }) {
@@ -52,7 +52,7 @@ export function createRecordPicks({ state, send, t, menu, open, show }) {
       button.type = "button";
       name(button, [album.name, album.artist].filter(Boolean).join(" · "));
       const art = make("span", "tile-art");
-      drawCover(art, coverUrl(album.cover), "record");
+      drawCover(art, coverUrl(album.cover), "record", { songs: album.count ?? null, name: album.id, album: albumTitle(album), small: true });
       const words = make("span", "pick-words");
       words.append(make("strong", "", album.name), make("span", "", album.artist));
       button.append(art, words);

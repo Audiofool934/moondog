@@ -78,10 +78,14 @@ async function evaluate(expression, timeoutMs) {
   return result.result?.value;
 }
 
-async function previewDroppedArchive(archive) {
-  // The file drop goes through the sandboxed preload and the packaged ZIP reader.
-  const drag = { x: 450, y: 350, data: { items: [], files: [archive], dragOperationsMask: 1 } };
+// A real file drop, which goes through the sandboxed preload.
+async function dropFile(file) {
+  const drag = { x: 450, y: 350, data: { items: [], files: [file], dragOperationsMask: 1 } };
   for (const type of ["dragEnter", "dragOver", "drop"]) await cdp("Input.dispatchDragEvent", { type, ...drag });
+}
+
+async function previewDroppedArchive(archive) {
+  await dropFile(archive);
   return until(() => evaluate(`document.querySelector('.sheet:not([hidden]) [data-key="import:commit"]') &&
     document.querySelector('.sheet:not([hidden]) .facts').innerText`), "the fictional history preview");
 }
@@ -146,6 +150,10 @@ try {
   await until(() => evaluate('Boolean(document.querySelector(".sheet[hidden]")) && document.querySelector("[data-column]").innerText.includes("Midnight Lines")'), "the imported listening profile");
   const { data: profile } = await cdp("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(out, `${process.platform}-profile.png`), Buffer.from(profile, "base64"));
+  const playlist = path.join(isolated, "Fictional night drive.m3u8");
+  await writeFile(playlist, "#EXTM3U\n#EXTINF:180,Mara Vale - Midnight Lines\nMidnight Lines.flac\n");
+  await dropFile(playlist);
+  await until(() => evaluate('document.body.innerText.includes("Imported Fictional night drive.")'), "the dropped playlist file to join the library");
   await evaluate('document.querySelector("[data-input]").focus()');
   await cdp("Input.insertText", { text: "/taste" });
   await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
@@ -181,7 +189,7 @@ try {
   await cdp(process.platform === "darwin" ? "Browser.close" : "Page.close").catch(() => {});
   const result = await Promise.race([exit, delay(12_000).then(() => { throw new Error("The app did not quit cleanly"); })]);
   assert.equal(result.code, 0, `App quit failed: ${JSON.stringify(result)}\n${log}`);
-  await writeFile(path.join(out, `${process.platform}.json`), `${JSON.stringify({ platform: process.platform, arch: process.arch, firstRun: true, saved: true, imported: true, importImpact: true, repeatCancelled: true, settings: true, cleanExit: true }, null, 2)}\n`);
+  await writeFile(path.join(out, `${process.platform}.json`), `${JSON.stringify({ platform: process.platform, arch: process.arch, firstRun: true, saved: true, imported: true, playlistDropped: true, importImpact: true, repeatCancelled: true, settings: true, cleanExit: true }, null, 2)}\n`);
   console.log(`Packaged desktop smoke passed on ${process.platform}/${process.arch}. Screenshots: ${path.relative(here, out)}`);
 } catch (error) {
   // A provider-independent import error is often visible in the sheet rather than stderr.
@@ -201,6 +209,10 @@ try {
     else { try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already closed. */ } }
     await exit.catch(() => {});
   }
+  // The app leaves its server for a minute, in case it opens again.
+  if (process.platform !== "win32") await promisify(execFile)(process.execPath, [path.join(here, "..", "scripts", "moondog.mjs"), "serve", "--stop", "--now"], {
+    env: { ...hostEnvironment, MOONDOG_CONFIG_HOME: path.join(isolated, "config"), MOONDOG_STATE_HOME: path.join(isolated, "state") },
+  }).catch((error) => { log += `\n${error.message}`; });
   await writeFile(path.join(out, `${process.platform}.log`), log).catch(() => {});
   await rm(isolated, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

@@ -64,10 +64,20 @@ const libraryChoices = choices([
   ["play", N_("Play a playlist by name")],
   ["play-mix", N_("Play a mix with its made tracks")],
   ["save", N_("Keep the song playing now")],
-  ["import", N_("Copy a playlist from a link")],
+  ["import", N_("Copy a playlist from a link or file")],
   ["export", N_("Send a playlist to Spotify")],
   ["export-files", N_("Write a playlist to disk")],
   ["refresh", N_("Refresh a linked playlist")],
+  ["folders", N_("List your music folders")],
+  ["add-folder", N_("Add a folder of your own music files")],
+  ["remove-folder", N_("Take out a music folder")],
+  ["scan", N_("Read your music folders again")],
+  ["even-loudness", N_("Turn songs louder than the rest down, or leave them")],
+  ["sound", N_("Find your own files by how they sound")],
+]);
+const soundChoices = choices([
+  ["on", N_("Download the sound model and listen to your files")],
+  ["off", N_("Delete the sound model and what it learned")],
 ]);
 const modelRoleChoices = choices([
   ["roles", N_("See what side tasks use")],
@@ -145,7 +155,7 @@ export function withCommandCompletions(commands, {
     art: { argumentHint: "[braille|ascii|off|auto]", choices: firstArgument(artChoices) },
     motion: { argumentHint: "[on|off]", choices: firstArgument(motionChoices) },
     service: { argumentHint: "[spotify|apple_music|netease]", choices: firstArgument(serviceChoices) },
-    library: { argumentHint: "[albums|artists|playlists [search] | close | play|play-mix|save|import|export|refresh | export-files <folder>]", choices: firstArgument(libraryChoices) },
+    library: { argumentHint: "[albums|artists|playlists [search] | close | play|play-mix|save|import|export|refresh | export-files <folder> | folders | add-folder <folder> | remove-folder | scan | even-loudness on|off | sound [on|off]]", choices: (previous) => previous.length === 0 ? libraryChoices : previous.length === 1 && previous[0] === "sound" ? soundChoices : [] },
     effort: { argumentHint: "[default|off|low|medium|high|xhigh|max]", choices: firstArgument(effortChoices) },
     // With the core's setup, /generation also downloads, uses and removes Moondog's own models.
     generation: generationSetup ? {

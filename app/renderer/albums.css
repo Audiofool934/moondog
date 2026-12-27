@@ -49,8 +49,8 @@
   background: var(--hover); color: var(--text-3); border-radius: var(--r-sleeve); box-shadow: var(--sleeve); }
 .album-art .icon { width: 30%; height: 30%; }
 .album-art img, .album-art::after, .album-art::before { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-.album-art:not(.blank-art)::before { content: ""; background: url("./paper.webp") center / cover; mix-blend-mode: multiply; opacity: 0.38; z-index: 1; }
-.album-art:not(.blank-art)::after { content: ""; background: url("./patina.webp") center / cover; mix-blend-mode: screen; opacity: 0.78; }
+/* Age on every sleeve: worn edges and yellowed paper, in one plain layer, because a blend on each cover slows the scroll. */
+.album-art:not(.blank-art)::after { content: ""; background: url("./patina.webp") center / cover; }
 .album-item:nth-child(even) .album-art::after { transform: rotate(90deg); }
 .album-strip:nth-child(even) .album-art::after { transform: rotate(180deg); }
 .album-caption { display: grid; gap: 2px; margin-top: 10px; color: var(--text-2); font-size: var(--t-small); line-height: 17px; }
@@ -59,7 +59,7 @@
 .album-caption > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .album-caption strong { color: var(--text); font-size: var(--t-ui); font-weight: 550; }
 .album-browser:not(.as-list) .album-open:is(:hover, :focus-visible) .album-art::before {
-  box-shadow: inset 0 -2px 0 rgb(var(--ink-rgb) / 0.15);
+  content: ""; z-index: 1; box-shadow: inset 0 -2px 0 rgb(var(--ink-rgb) / 0.15);
 }
 .album-open:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .album-select { position: absolute; display: grid; place-items: center; border-radius: 50%;
@@ -76,6 +76,9 @@
 .album-rail button { font-size: 12px; height: 23px; min-height: 15px; line-height: 1; color: var(--text-3); }
 .album-rail button:hover { color: var(--text); font-weight: 650; }
 .album-empty { text-align: center; color: var(--text-2); margin-top: 20%; overflow-wrap: anywhere; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
+.album-empty:has(.blank-record) { margin-top: 9%; }
+.album-empty .blank-record { width: min(240px, 50%, 100vh - 380px); margin: 0 auto 26px; }
 .as-list .album-item { height: calc(var(--row-cover) + 14px); display: flex; align-items: center; padding-right: 38px; border-bottom: 1px solid var(--line); }
 .as-list .album-open { display: flex; align-items: center; gap: 14px; }
 .as-list .album-art { width: var(--row-cover); flex: none; }
@@ -111,6 +114,10 @@
   .album-rail { top: calc(var(--bar) + 118px); }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* An album that has just joined: the paper is there, and its picture is printed down it. */
+  .joining .album-art > :is(img, svg) { animation: sleeve-print 640ms var(--print-from) cubic-bezier(0.3, 0, 0.3, 1) backwards; }
+  .awaiting .album-art > img { animation-play-state: paused; }
   .album-select { transition: opacity var(--quick) var(--soft); }
   .album-open:active .album-art { opacity: 0.86; }
 }
+@keyframes sleeve-print { from { clip-path: inset(0 0 100%); } to { clip-path: inset(0); } }

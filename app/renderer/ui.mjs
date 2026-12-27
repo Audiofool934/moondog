@@ -17,6 +17,64 @@ export function icon(name, className = "icon") {
   svg.append(use);
   return svg;
 }
+/** An SVG node with its attributes. */
+export const element = (tag, attributes) => {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+};
+/**
+ * A playlist's record, for a sleeve with no picture: a band of grooves for each song, up to twelve, as the gaps on
+ * an album's side show its songs. With no songs the grooves run unbroken.
+ */
+export function songBands(songs, name = "") {
+  const svg = element("svg", { class: "song-bands", viewBox: "0 0 200 200", "aria-hidden": "true" });
+  const bands = Math.min(12, Math.max(1, songs)), outer = 88, inner = 38, gap = bands > 1 ? 3.6 : 0;
+  const ring = (r, name) => svg.append(element("circle", { cx: 100, cy: 100, r: r.toFixed(2), ...(name && { class: name }) }));
+  // Songs differ in length, and so do their bands: the name gives each record its own, the same every time.
+  let seed = 2166136261;
+  for (const letter of name) seed = Math.imul(seed ^ letter.codePointAt(0), 16777619);
+  const shares = Array.from({ length: bands }, () => {
+    seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 1;
+    return name ? 0.55 + ((seed >>> 8) % 1000) / 1000 : 1;
+  });
+  const room = (outer - inner - gap * (bands - 1)) / shares.reduce((sum, share) => sum + share, 0);
+  ring(92, "edge");
+  let r = outer;
+  for (const share of shares) {
+    const width = share * room, lines = Math.max(2, Math.round(width / 3.4));
+    for (let line = 0; line < lines; line += 1) ring(r - line * (width / (lines - 1)), songs ? "" : "bare");
+    r -= width + gap;
+  }
+  ring(32, "edge");
+  return svg;
+}
+/**
+ * A record with nothing on it yet, as one engraved groove: an empty page's picture, and, `cutting`, the record On Air
+ * is making, whose groove is drawn in from the rim.
+ */
+export function blankRecord({ cutting = false } = {}) {
+  const turns = 19, points = [];
+  for (let i = 0; i <= turns * 72; i += 1) {
+    const r = 93 - 58 * i / (turns * 72), angle = i / 72 * Math.PI * 2 - Math.PI / 4;
+    points.push(`${(100 + r * Math.cos(angle)).toFixed(2)} ${(100 + r * Math.sin(angle)).toFixed(2)}`);
+  }
+  const groove = { d: `M${points.join("L")}`, pathLength: 1 };
+  const svg = element("svg", { class: `blank-record${cutting ? " cutting" : ""}`, viewBox: "0 0 200 200", "aria-hidden": "true" });
+  svg.append(element("circle", { cx: 100, cy: 100, r: 97 }), element("path", groove));
+  if (cutting) svg.append(element("path", { ...groove, class: "cut" }));
+  svg.append(element("circle", { cx: 100, cy: 100, r: 30 }), element("circle", { cx: 100, cy: 100, r: 1.6, class: "spindle" }));
+  return svg;
+}
+/** The record on a song's small sleeve when it has no picture: a few grooves, as many as its size can show. */
+export function smallRecord() {
+  const svg = element("svg", { class: "small-record", viewBox: "0 0 36 36", "aria-hidden": "true" });
+  for (const r of [13.5, 11, 8.5]) svg.append(element("circle", { cx: 18, cy: 18, r }));
+  svg.append(element("circle", { cx: 18, cy: 18, r: 3.6, class: "label" }));
+  return svg;
+}
+/** Writes a node's property only when it changes, so nothing is laid out again for the same value. */
+export const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
 export const setIcon = (node, name) => node.querySelector("use")?.setAttribute("href", `#i-${name}`);
 
 // An icon button says what it does in its tooltip and to a screen reader; the words never sit on screen.
@@ -205,4 +263,17 @@ export function marquee(root, rows, { find = (row) => row, tail = () => 0 } = {}
     };
     row.addEventListener("pointerout", leave);
   });
+}
+
+/** Carries a sleeve from where the last page showed it to where this page puts it. */
+export function travel(sleeve, from) {
+  if (!from?.width || from.bottom < 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const to = sleeve.getBoundingClientRect();
+  if (!to.width || to.bottom < 0 || to.top > innerHeight) return;
+  sleeve.classList.add("travelling");
+  const animation = sleeve.animate([
+    { transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})` },
+    { transformOrigin: "0 0", transform: "none" },
+  ], { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+  animation.onfinish = animation.oncancel = () => sleeve.classList.remove("travelling");
 }
