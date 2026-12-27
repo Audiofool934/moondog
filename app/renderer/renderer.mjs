@@ -2137,8 +2137,9 @@ function renderInspector() {
   placeTitle();
   record?.turn(now?.playing && (!talking() || fold.dock < 1));
   const down = armDown(now);
-  record?.needle(down);
-  fullWindow.needle(down);
+  const pressed = toggled?.playing === down && Date.now() < toggled.until;
+  record?.needle(down, false, pressed);
+  fullWindow.needle(down, pressed);
   motionSwitch.render();
   renderMood(now);
   tick();

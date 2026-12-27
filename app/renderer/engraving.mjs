@@ -62,12 +62,10 @@ const TURN_MS = 40000;
 const SPIN_UP_MS = 420;
 const SPIN_DOWN_MS = 620;
 const HELD_MS = 220;
-// The arm rises, swings and comes down, all in this long, the rise and the landing each taking their share of it. Up, it
-// is drawn a little larger, as something nearer the eye.
-const SWING_MS = 900;
-const RISE = 0.2;
-const RAISED = 0.05;
-// A seek stops the music for a moment. The arm waits this long before it lifts, so then it stays down.
+// The arm swings as if on a spring that never overshoots: this quickly, a little different each time, and in under a
+// second. It keeps its speed when it is sent back on its way, so nothing that interrupts it shows as a jump.
+const SWING = 8.6;
+// A seek stops the music for a moment. The arm waits this long before it lifts, so then it stays down. A press doesn't wait.
 const STAYS_MS = 220;
 // The least room from one groove to the next, in the window's own pixels.
 const GROOVE_PX = 5;
@@ -106,7 +104,7 @@ uniform float side, turn, pitch, dark, depth, open, luck;
 uniform vec3 ink, rings[3];
 uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
-uniform vec3 swing;   // the arm's turn, as cosine and sine, and how large it is drawn
+uniform vec2 swing;   // the arm's turn, as cosine and sine
 uniform sampler2D plate, arm;
 out vec4 paint;
 const vec2 PLACE = vec2(${PLACE.x}, ${PLACE.y});
@@ -140,7 +138,7 @@ void main() {
 
   // The arm, turned back to where it was drawn.
   vec2 q = p - PIVOT;
-  q = vec2(q.x * swing.x + q.y * swing.y, q.y * swing.x - q.x * swing.y) / swing.z + PIVOT;
+  q = vec2(q.x * swing.x + q.y * swing.y, q.y * swing.x - q.x * swing.y) + PIVOT;
   vec2 cell = (q - vec2(${ARM_BOX.x}, ${ARM_BOX.y})) / ${ARM_BOX.side};
   // Read everywhere, then kept to its box: a texture read on one side of a branch alone has no size to pick its
   // detail by along the edge, and a GPU may take its coarsest there, which shows as a hairline.
@@ -359,8 +357,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   // The needle: on the record or off it, and its swing as drawn.
   let down = true;
   let swing = 0;
-  let raised = 0;
-  let swingTo = null;
+  let rate = 0;
+  let spring = SWING;
+  let swinging = false;
   let lifting = 0;
   let rings = { from: null, to: null, start: 0 };
   let opened = -Infinity;
@@ -454,7 +453,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     if (!canvas.clientWidth) { last = 0; return; }
     // Too soon after the last. A record at half speed waits for the shared frame: asking for one of its own, it would stay
     // a frame apart from the rest for good, and the window would wake for both.
-    if (last && now - last < frameMs) { if (fps > 30) paint(); else shared = everyOther(inTurn); return; }
+    if (last && !swinging && now - last < frameMs) { if (fps > 30) paint(); else shared = everyOther(inTurn); return; }
     if (last && late < LATE) late = now - last > SLOW_MS ? late + 1 : Math.max(0, late - 1);
     const lapse = last ? Math.min(200, now - last) : 16;
     last = now;
@@ -468,12 +467,12 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     speed = reduced.matches ? 0 : ease(speed, turning ? 1 : 0, turning ? SPIN_UP_MS : SPIN_DOWN_MS, 0.01);
     if (speed) { moving = true; if (now >= heldUntil) angle = (angle + lapse / TURN_MS * TAU * speed * pace(lapse / 1000)) % (TAU * 8); }
     if (speed) waterfall?.step(lapse / 1000 * speed, sound.values?.tempo);
-    if (swingTo) {
-      const k = Math.min(1, (now - swingTo.start) / swingTo.long);
-      const soft = (at) => { const to = Math.min(1, Math.max(0, at)); return to * to * (3 - 2 * to); };
-      swing = swingTo.from + (resting() - swingTo.from) * soft((k - RISE) / (1 - 2 * RISE));
-      raised = Math.min(1, swingTo.raised + soft(k / RISE)) * soft((1 - k) / RISE);
-      if (k >= 1) swingTo = null; else moving = true;
+    if (swinging) {
+      const seconds = lapse / 1000, away = swing - resting(), pull = (rate + spring * away) * seconds, left = Math.exp(-spring * seconds);
+      swing = resting() + (away + pull) * left;
+      rate = (rate - spring * pull) * left;
+      if (Math.abs(swing - resting()) < 0.0008 && Math.abs(rate) < 0.004) { swing = resting(); rate = 0; swinging = false; }
+      else moving = true;
     }
     const at = pointer && measure(pointer.x, pointer.y);
     if (at) { near.x = at.nx; near.y = at.ny; }
@@ -481,7 +480,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     if (draw(now)) moving = true;
     if (!moving || document.hidden) last = 0;
     else if (late >= LATE) timer = setTimeout(() => { timer = 0; paint(); }, STEP_MS);
-    else if (fps > 30) paint();
+    // The arm's swing is short, and drawn at every frame the screen has.
+    else if (fps > 30 || swinging) paint();
     else shared = everyOther(inTurn);
   }
   const inTurn = (now) => { shared = false; step(now); };
@@ -505,7 +505,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.uniform3fv(places.rings, colours.flatMap(share));
     gl.uniform2f(places.tile, tile[0], tile[1]);
     gl.uniform3f(places.near, near.x, near.y, near.p);
-    gl.uniform3f(places.swing, Math.cos(swing), Math.sin(swing), 1 + RAISED * raised);
+    gl.uniform2f(places.swing, Math.cos(swing), Math.sin(swing));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     pour(opening);
     return opening < 1 || !done;
@@ -589,8 +589,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     clearTimeout(lifting);
     lifting = 0;
     down = on;
-    swingTo = instant || reduced.matches ? null : { from: swing, raised, start: performance.now(), long: SWING_MS * (0.9 + Math.random() * 0.3) };
-    if (!swingTo) { swing = resting(); raised = 0; }
+    swinging = !instant && !reduced.matches;
+    if (swinging) spring = SWING * (0.92 + Math.random() * 0.16);
+    else { swing = resting(); rate = 0; }
     dots?.record.needle(on, instant);
     wake();
   }
@@ -602,10 +603,11 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
 
   return {
     turn(on) { turning = Boolean(on); dots?.record.turn(on); wake(); },
-    needle(on, instant = false) {
+    // `pressed` when the listener has just asked for it, which it follows at once.
+    needle(on, instant = false, pressed = false) {
       on = Boolean(on);
       if (on === down && !instant) { clearTimeout(lifting); lifting = 0; return; }
-      if (!on && !instant) { lifting ||= setTimeout(() => move(false, false), STAYS_MS); return; }
+      if (!on && !instant && !pressed) { lifting ||= setTimeout(() => move(false, false), STAYS_MS); return; }
       move(on, instant);
     },
     open() { opened = performance.now(); if (!size) resize(); wake(); },
