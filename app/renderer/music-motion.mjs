@@ -8,6 +8,7 @@
 //   chroma  the twelve pitch classes
 //   depths  the twelve pitch classes again, as high as each stands now, for three depths of a picture: the nearest is
 //           slow and the farthest quick, though none of them snaps to a beat
+//   loud    how loud it is at each of those depths, a little more as something is struck
 //   sway    how often the distance has swayed: about a whole number of beats each time, never quite evenly
 //   tempo   beats a minute, 0 until one is heard, for the pace of what falls or drifts
 //
@@ -34,8 +35,8 @@ const FASTEST_SWAY = 0.75;
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
   const target = { level: 0, tempo: 0, chroma: new Array(12).fill(0) };
-  const values = { level: 0, pitch: 0, focus: 0, tempo: 0, chroma: new Array(12).fill(0), depths: DEPTHS_MS.map(() => new Float32Array(12)), sway: 0, quiet: true };
-  const halfway = DEPTHS_MS.map(() => new Float32Array(12));
+  const values = { level: 0, pitch: 0, focus: 0, tempo: 0, chroma: new Array(12).fill(0), depths: DEPTHS_MS.map(() => new Float32Array(12)), loud: new Float32Array(DEPTHS_MS.length), sway: 0, quiet: true };
+  const halfway = DEPTHS_MS.map(() => new Float32Array(13));
   const sways = wander(0.7, 1.3, 9);
   let struck = 0;
   let frame = 0;
@@ -66,11 +67,13 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     struck *= Math.exp(-dt / 380);
     DEPTHS_MS.forEach((ms, depth) => {
       const pull = 1 - Math.exp(-dt / ms);
+      const loud = values.quiet ? 0 : (0.3 + 0.7 * target.level) * (0.6 + 0.4 * struck), half = halfway[depth];
       for (let i = 0; i < 12; i += 1) {
-        const height = values.quiet ? 0 : target.chroma[i] ** 2 * (0.3 + 0.7 * target.level) * (0.6 + 0.4 * struck);
-        halfway[depth][i] += (height - halfway[depth][i]) * pull;
-        values.depths[depth][i] += (halfway[depth][i] - values.depths[depth][i]) * pull;
+        half[i] += (target.chroma[i] * loud - half[i]) * pull;
+        values.depths[depth][i] += (half[i] - values.depths[depth][i]) * pull;
       }
+      half[12] += (loud - half[12]) * pull;
+      values.loud[depth] += (half[12] - values.loud[depth]) * pull;
     });
     let pace = (values.tempo || 84) / 120;
     while (pace > FASTEST_SWAY) pace /= 2;

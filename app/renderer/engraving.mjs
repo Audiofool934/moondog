@@ -5,7 +5,7 @@
 //   The moon   One groove, spiralling in from the rim, its turns far enough apart that no screen makes moiré of them. Only
 //              the craters ride the record as it turns; the light on the vinyl stays where the lamp is.
 //   The dog    Always still, with a slim crescent moon for an earcup. It looks copied often: slits and pieces are missing.
-//   The marks  One line or two behind the needle, drawn as it plays and never the same twice (needle-marks.mjs).
+//   The grains What the needle rubs off, riding away on the grooves behind it (needle-grains.mjs).
 //   The glass  All of it is seen as on an old picture tube: drawn first as a plain picture, then shown through a second
 //              shader in fine beam lines, a little out of true, with light spreading round it. The glass stands still.
 //   The neck   It has no cut edge: bars come loose there and fall across the grooves (waterfall.mjs).
@@ -21,7 +21,7 @@ import { keepContext } from "./keep-context.mjs";
 import { everyOther, forget } from "./frames.mjs";
 import { motion } from "./music-motion.mjs";
 import { mountRecord } from "./record.mjs";
-import { needleMarks } from "./needle-marks.mjs";
+import { needleGrains } from "./needle-grains.mjs";
 import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
 import { wander } from "./wander.mjs";
 import { createWaterfall } from "./waterfall.mjs";
@@ -95,6 +95,10 @@ const HALF = Math.hypot(PIVOT[0] - STYLUS[0], PIVOT[1] - STYLUS[1]) / 2;
 const NEAR_PX = 36;
 const NEAR_MS = 90;
 
+// Where the needle stands on the record: its angle, and how far out. A grain is about this many of the window's pixels.
+const NEEDLE = Math.atan2(STYLUS[1], STYLUS[0]), PLAYED = Math.hypot(...STYLUS);
+const GRAIN_PX = 3;
+
 const VERTEX = `#version 300 es
 layout(location = 0) in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
 
@@ -108,9 +112,6 @@ const WEAR = 0.6;
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform float side, turn, pitch, dark, depth, open, luck, wear;
-uniform float trail;   // how strongly the needle marks what it has played
-uniform vec4 lines[2]; // each mark: its groove from the needle's own, where it begins and ends in turns behind, and its luck
-uniform vec2 heavy;    // and its half width, as a share of the pitch
 uniform vec2 tile;    // a bar of the neck with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
 uniform vec2 swing;   // the arm's turn, as cosine and sine
@@ -122,8 +123,7 @@ const float RIM = ${RECORD.rim.toFixed(3)};
 const vec2 PIVOT = vec2(${PIVOT.map((n) => n.toFixed(5)).join(", ")});
 const vec3 CRATERS[${PLATE.craters.length}] = vec3[](${PLATE.craters.map(({ cx, cy, r }) => `vec3(${[...unit([cx, cy]), r / RECORD.rim].map((n) => n.toFixed(5)).join(", ")})`).join(", ")});
 const float INNER = ${(RECORD.inner / RECORD.rim).toFixed(4)};
-const float NEEDLE = ${Math.atan2(STYLUS[1], STYLUS[0]).toFixed(4)};
-const float PLAYED = ${Math.hypot(...STYLUS).toFixed(4)};
+const float NEEDLE = ${NEEDLE.toFixed(4)};
 
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -154,7 +154,7 @@ void main() {
   // detail by along the edge, and a GPU may take its coarsest there, which shows as a hairline.
   vec2 needle = texture(arm, cell).rg * float(all(greaterThan(cell, vec2(0))) && all(lessThan(cell, vec2(1))));
 
-  float grooves = 0., marks = 0.;
+  float grooves = 0.;
   if (r < 1.02 && shape.g < .999) {
     float c = cos(turn), s = sin(turn);
     vec2 m = vec2(p.x * c + p.y * s, p.y * c - p.x * s);   // the same place on the turning moon
@@ -193,21 +193,9 @@ void main() {
     // It starts from nothing under the rim, and its last turns thin out before the label.
     half_ *= smoothstep(.7, 1.15, along) * smoothstep(INNER, INNER + .11, r);
     float drawn = step(.7, along) * step(INNER, r);
-    // The needle leaves a line or two on what it has just played (needle-marks.mjs), in pieces toward its far end.
-    float own = floor((1. - PLAYED) / pitch + .5);
-    for (int i = 0; i < 2; i++) {
-      vec4 mark = lines[i];
-      if (index != own + mark.x || round_ <= .004 || round_ < mark.y || round_ > mark.z) continue;
-      float far = (round_ - mark.y) / max(mark.z - mark.y, .001);
-      float bits = noise(vec2(key / (pitch * 2.6), mark.w)) * .6 + noise(vec2(key / (pitch * .9), mark.w * 1.7)) * .4;
-      float left = smoothstep(-.06, .06, bits - mix(.08, .72, pow(far, 1.4))) * smoothstep(0., .02, mark.z - round_) * trail;
-      half_ = max(half_, pitch * mix(heavy[i], heavy[i] * .5, far) * left);
-      marks = max(marks, left);
-    }
     // Under a pixel a line keeps its width and gives up strength instead, so it never breaks.
     float thin = min(1., half_ * 2. / pixel);
     float groove = covered(away, max(half_, pixel * .5), pixel) * thin * drawn * clear;
-    marks *= groove;
     grooves = max(max(grooves, groove), covered(abs(r - 1.), .0026, pixel));
     // Dust, a speck at a time.
     vec2 dust = m * 46., grit = floor(dust);
@@ -215,7 +203,6 @@ void main() {
     // Opening, the record is cut from the rim inward.
     grooves *= smoothstep(0., .12, open * 1.4 - (1. - r) * 1.6);
     grooves *= (1. - shape.g) * (1. - needle.y);
-    marks = min(marks, grooves);
   }
 
   // The dog is solid, as a picture that has been copied often is: whole pieces of it never came through, and here and
@@ -232,7 +219,7 @@ void main() {
   float lit = near.z * (.55 + .45 * exp(-dot(p - near.xy, p - near.xy) / .012));
   float held = needle.r * mix(.84, 1., lit);
 
-  float over = max(max(dog * .93, held), marks * .9);
+  float over = max(dog * .93, held);
   paint = vec4(over, grooves * depth * (1. - over), 0., 1.);
 }`;
 
@@ -408,9 +395,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let places = {};
   let loose = null;
   let glass = null;
-  // How strongly the needle has marked the record: it takes a moment to, and they fade once it is off.
+  // How strongly the needle's grains show: they fade once it is off.
   let worn = 0;
-  const scratches = needleMarks();
+  const grains = needleGrains();
   let size = 0;
   // The bitmap's side as the box is laid out and as a transform shows it, so the screen never resamples the lines.
   let full = 0;
@@ -547,9 +534,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     const was = angle;
     if (speed) { moving = true; if (now >= heldUntil) angle = (angle + lapse / TURN_MS * TAU * speed * pace(lapse / 1000)) % (TAU * 8); }
     if (speed) waterfall?.step(lapse / 1000 * speed, sound.values?.tempo);
-    // The marks lie on the record and go round with it. Each time the needle comes down there is a new one, part drawn.
-    if (!worn) scratches.settle();
-    else if (speed) scratches.step(Math.abs(angle - was) % TAU / TAU);
+    // The grains lie on the record and go round with it. Each time the needle comes down it begins afresh.
+    if (!worn) grains.clear();
+    if (speed && down && !swinging) grains.step(lapse / 1000 * speed, Math.abs(angle - was) % TAU / TAU);
     worn = ease(worn, down && !swinging ? 1 : 0, down ? 900 : 1600);
     if (swinging) {
       const seconds = lapse / 1000, away = swing - resting(), pull = (rate + spring * away) * seconds, left = Math.exp(-spring * seconds);
@@ -594,10 +581,6 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.uniform1f(places.luck, LUCK);
     gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
     gl.uniform1f(places.wear, wear);
-    gl.uniform1f(places.trail, worn);
-    const [one, two] = scratches.lines, line = (mark) => mark ? [mark.lane, mark.from, mark.to, mark.seed] : [0, 0, -1, 0];
-    gl.uniform4fv(places.lines, [...line(one), ...line(two)]);
-    gl.uniform2f(places.heavy, one?.heavy ?? 0, two?.heavy ?? 0);
     gl.uniform2f(places.tile, tile[0], tile[1]);
     gl.uniform3f(places.near, near.x, near.y, near.p);
     gl.uniform2f(places.swing, Math.cos(swing), Math.sin(swing));
@@ -624,6 +607,11 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     for (const { column, x, end } of ends) for (const { fallen, strong, wide } of bars.get(column) ?? []) {
       boxes.push(x, end + fallen * BAR[1] + 0.5 * tile[1], tile[0] * FILLS[0] / 2 * wide, tile[1] * FILLS[1] / 2, strong * opening);
     }
+    const falling = boxes.length / 5, dot = GRAIN_PX * RECORD.rim / (size * PLACE.radius);
+    if (worn) for (const { behind, off, size: big, long, strong } of grains.list()) {
+      const at = NEEDLE + behind * TAU, r = (PLAYED + off) * RECORD.rim, half = dot * big / 2;
+      boxes.push(RECORD.cx + r * Math.cos(at), RECORD.cy + r * Math.sin(at), half * long, half, strong * worn);
+    }
     if (!boxes.length) return;
     gl.useProgram(loose.program);
     gl.bindVertexArray(loose.shape);
@@ -631,10 +619,11 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boxes), gl.DYNAMIC_DRAW);
     gl.uniform1f(loose.side, pixels);
     gl.enable(gl.BLEND);
-    for (const [clear, from] of [[3, gl.ZERO], [0, gl.ONE]]) {
+    // The grooves give way to the bars, and stay whole under the grains.
+    for (const [clear, from, count] of [[3, gl.ZERO, falling], [0, gl.ONE, boxes.length / 5]]) {
       gl.uniform1f(loose.clear, clear);
       gl.blendFunc(from, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, boxes.length / 5);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
     }
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);

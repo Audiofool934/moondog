@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { createMotionSwitch } from "../../app/renderer/motion-switch.mjs";
 import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
-import { heardLand } from "../../app/renderer/scenes.mjs";
+import { createSwells } from "../../app/renderer/swells.mjs";
 
 // Frames run by hand, 16 ms apart, in place of the window's animation frames.
 function frames() {
@@ -55,7 +55,7 @@ test("no drawing can follow a beat, and a fast song moves the window no more tha
     const steps = [], chroma = [];
     let before = null;
     motion.draw((values) => {
-      assert.deepEqual(Object.keys(values).sort(), ["chroma", "depths", "focus", "level", "pitch", "quiet", "sway", "tempo"], "no beat or attack to follow");
+      assert.deepEqual(Object.keys(values).sort(), ["chroma", "depths", "focus", "level", "loud", "pitch", "quiet", "sway", "tempo"], "no beat or attack to follow");
       if (before) { steps.push(Math.abs(values.level - before.level)); chroma.push(Math.abs(values.chroma[4] - before.chroma[4])); }
       before = { level: values.level, chroma: [...values.chroma] };
     });
@@ -117,18 +117,30 @@ test("the composer's lip lowers most where the pitch leans, stays flat at rest a
   assert.ok(at(0.5, { level: 1 }) <= 8);
 });
 
-test("the hills rise where the notes lie, a fifth apart, and stay flat in silence", () => {
-  const only = (...notes) => Array.from({ length: 12 }, (_, note) => (notes.includes(note) ? 1 : 0));
-  const top = (chroma) => {
-    let best = 0;
-    for (let x = -1.7; x <= 1.7; x += 0.01) if (heardLand(x, { level: 1, chroma }) > heardLand(best, { level: 1, chroma })) best = x;
-    return best;
+test("the land moves all along with the music, softly, by chance, and lies flat in silence", () => {
+  const notes = new Float32Array(12).fill(0.5), places = Array.from({ length: 41 }, (_, at) => at / 20 - 1);
+  const play = (loud, chroma) => {
+    const swells = createSwells(), low = places.map(() => Infinity), high = places.map(() => 0);
+    let most = 0, before = null;
+    for (let frame = 0; frame < 1800; frame += 1) {
+      swells.step(1 / 30, { loud, notes: chroma, sway: frame / 30 * 0.75 });
+      const heights = places.map(swells.height);
+      heights.forEach((height, at) => {
+        low[at] = Math.min(low[at], height);
+        high[at] = Math.max(high[at], height);
+        if (before) most = Math.max(most, Math.abs(height - before[at]));
+      });
+      before = heights;
+    }
+    return { ranges: high.map((height, at) => height - low[at]), most, last: before };
   };
-  const [C, G, D] = [0, 7, 2].map((note) => top(only(note)));
-  assert.ok(C < G && G < D, "Fifths run from left to right");
-  assert.ok(Math.abs((G - C) - (D - G)) < 0.021, "Each fifth is the same step");
-  assert.ok(heardLand(C, { level: 0.2, chroma: only(0) }) < heardLand(C, { level: 1, chroma: only(0) }), "Louder is higher");
-  assert.equal(heardLand(C, { level: 1, chroma: only() }), 0);
+  const { ranges, most, last } = play(0.8, notes);
+  assert.ok(Math.min(...ranges) > 0.15, `every place moves, the least by ${Math.min(...ranges)}`);
+  assert.ok(most < 0.09, `no frame moves it by more than ${most}`);
+  assert.notDeepEqual(last, play(0.8, notes).last, "no two are alike");
+  const mean = (list) => list.reduce((sum, height) => sum + height, 0) / list.length;
+  assert.ok(mean(play(0.1, notes.map((note) => note / 8)).last) < mean(last), "Louder is higher");
+  assert.equal(Math.max(...play(0, new Float32Array(12)).last), 0);
 });
 
 test("the record's switch turns moving with the music on, and says so when nothing can be heard", async (context) => {
