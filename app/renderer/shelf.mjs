@@ -5,7 +5,7 @@
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
 import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
-import { albumTitle, coverUrl, drawCover, entryCover, libraryActions, playingFinder, reconcile, songRow } from "./library-parts.mjs";
+import { albumTitle, collectionName, coverUrl, drawCover, entryCover, libraryActions, playingFinder, reconcile, songRow } from "./library-parts.mjs";
 import { createArtistAlbums } from "./artist-albums.mjs";
 import { discButton } from "./disc.mjs";
 import { createLongList } from "./long-list.mjs";
@@ -14,7 +14,7 @@ import { icon, make, name, set, songBands, travel } from "./ui.mjs";
 
 export function createShelf({ root, state, send, t, menuPoint, onClose, open = () => {}, onExport = () => {}, onPoster = null }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
-  const actions = libraryActions({ state, send, t, menu, onExport, onPoster: onPoster && ((current) => onPoster({ title: shownName(current), line: [by.textContent, counted.textContent].filter(Boolean).join(" · "), entries: current.entries })) });
+  const actions = libraryActions({ state, send, t, menu, open, onExport, onPoster: onPoster && ((current) => onPoster({ title: shownName(current), line: [by.textContent, counted.textContent].filter(Boolean).join(" · "), entries: current.entries })) });
   const scroller = make("div", "shelf-scroll");
   const back = make("button", "tool shelf-back");
   back.type = "button";
@@ -89,7 +89,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const playlist = () => state.shelf?.playlist ?? null;
   // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
   const gathered = () => Boolean(playlist()?.collection);
-  const shownName = (value) => (value.saved ? t()("saved") : value.collection === "made" ? t()("madeByMoondog") : value.name);
+  const shownName = (value) => collectionName(value, t());
 
   play.addEventListener("click", () => playlist() && actions.play(playlist().id));
   shuffle.addEventListener("click", () => playlist() && actions.play(playlist().id, { shuffle: true }));
@@ -338,7 +338,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     }
     drawRows();
     long.look();
-    empty.textContent = songs ? "" : current.saved ? t()("savedEmpty") : t()("playlistEmpty");
+    empty.textContent = songs ? "" : current.saved ? t()("savedEmpty") : current.collection === "similar" ? t()("similarNone") : t()("playlistEmpty");
     empty.hidden = Boolean(songs);
     turnIfPlaying();
     if (cameFrom && !root.hidden) {

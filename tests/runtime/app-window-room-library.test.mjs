@@ -13,7 +13,7 @@ import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createLocalMusic } from "../../src/integrations/local-music/local-music.mjs";
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { addedReceipt, addTargets, confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { addedReceipt, addTargets, collectionName, confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
 import { dropHint, droppedPaths } from "../../app/renderer/drops.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
@@ -258,6 +258,38 @@ test("the window adds a folder of music, hears it read, and deleting the collect
   listener({ data: { type: "library-playlist-delete", id: "library:local" } });
   await until(() => !latest("music-folders").folders.length && !latest("library").playlists.some((each) => each.id === "library:local"));
   assert.deepEqual(await readdir(music), ["01 - Mara Vale - Midnight Lines.wav"], "the listener's file stays");
+});
+
+test("the window follows the sound model, turns it on and off, and says why it couldn't", { timeout: 5000 }, async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const asked = [];
+  let changed;
+  let status = { state: "off", download: { received: 0, total: 431 }, songs: { total: 2, heard: 0, failed: 0, undecoded: 0 }, listening: false, error: null };
+  const soundAnalysis = { status: () => status, subscribe(listener) { changed = listener; return () => { changed = null; }; },
+    turnOn: async () => { asked.push("on"); status = { ...status, state: "downloading" }; changed(); }, cancel: async () => { asked.push("cancel"); },
+    turnOff: async () => { throw Object.assign(new Error("busy"), { code: "setup_busy" }); } };
+  const messages = [];
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: { ...application(store), soundAnalysis }, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(() => store.close());
+  await settle();
+  const latest = (type) => messages.findLast((message) => message.type === type);
+  assert.equal(latest("sound-analysis").sound.state, "off");
+  listener({ data: { type: "sound-on" } });
+  await settle();
+  assert.equal(latest("sound-analysis").sound.state, "downloading");
+  listener({ data: { type: "sound-cancel" } });
+  listener({ data: { type: "sound-off" } });
+  await settle();
+  assert.deepEqual(asked, ["on", "cancel"]);
+  assert.deepEqual([latest("notice").code, latest("notice").error], ["sound-analysis", "setup_busy"]);
+  quit.abort();
+  await room;
+  assert.equal(changed, null, "a closed window stops listening");
 });
 
 test("dropped folders all join the library, and what is held over the window says what will happen", () => {
@@ -1187,4 +1219,11 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   const raw = new DatabaseSync(databasePath);
   try { raw.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(draft, session); } finally { raw.close(); }
   assert.deepEqual(other.conversationPending(session), { draft, queued: ["A terminal request"] });
+});
+
+test("a long title is cut where it names what sounds like it", () => {
+  const t = windowStrings("en");
+  const name = (title) => collectionName({ name: title, collection: "similar" }, t);
+  assert.equal(name("Low"), "Sounds like Low");
+  assert.equal(name("a".repeat(80)), `Sounds like ${"a".repeat(47)}…`);
 });

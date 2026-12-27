@@ -1,6 +1,19 @@
 // Screen text in Japanese (polite です・ます).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Find your own files by how they sound": "自分のファイルを音で探す",
+  "Download the sound model and listen to your files": "音のモデルをダウンロードしてファイルを聴く",
+  "Delete the sound model and what it learned": "音のモデルと聴いた結果を削除する",
+  "Use `/library sound on` or `/library sound off`.": "`/library sound on` か `/library sound off` を使ってください。",
+  "Deleted the sound model and what it learned. Your files are untouched.": "音のモデルと聴いた結果を削除しました。ファイルはそのままです。",
+  "{size} MB": "{size} MB",
+  "Downloading the sound model… {received} of {total}": "音のモデルをダウンロードしています… {total} 中 {received}",
+  "Moondog can listen to a little of each of your files, to find songs that sound alike or fit a description. It runs on this computer and uploads no audio. Turn it on with `/library sound on`, a download of {size}.": "Moondog は各ファイルを少しずつ聴き、音の似た曲や説明に合う曲を探せます。このコンピュータ内で動き、音声は送信しません。`/library sound on` でオンにします（ダウンロード {size}）。",
+  "Listening to your files in the background: {heard} of {total} songs so far.": "バックグラウンドでファイルを聴いています。{total} 曲中 {heard} 曲まで進みました。",
+  "Moondog has listened to {heard} of {total} songs.": "Moondog は {total} 曲中 {heard} 曲を聴きました。",
+  "Install FFmpeg so it can hear the others.": "残りの曲を聴くには FFmpeg をインストールしてください。",
+  "Ask for one of your own songs by its mood or sound, or for songs like another.": "雰囲気や音で自分の曲を頼んだり、ある曲に似た曲を頼んだりできます。",
+  "Listen for a sound": "音で探す",
   "List your music folders": "音楽フォルダを一覧表示",
   "Add a folder of your own music files": "自分の音楽ファイルのフォルダを追加",
   "Take out a music folder": "音楽フォルダを外す",

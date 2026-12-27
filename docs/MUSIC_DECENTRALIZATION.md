@@ -336,8 +336,9 @@ The endpoints come only from sources that clear the source-terms gate.
 
 - Choosing when to open the local-library stage against the streaming-first roadmap.
   The stage needs new data: file paths, audio reads, and any fingerprint lookups, starting from the existing Apple Music library import.
-- Settling how a public product uses MuQ-MuLan, the working choice for the analysis stack.
-  Its code is MIT, but its weights are CC BY-NC 4.0, which allows only non-commercial use.
+- Settling the sound model. Finding local songs by sound (`src/integrations/sound-analysis`) starts with LAION's CLAP2-XXS, whose weights are Apache 2.0, and a model is one entry there.
+  MuQ-MuLan was the working choice before it. [SOUND_ANALYSIS.md](SOUND_ANALYSIS.md) compares them.
+  MuQ-MuLan's code is MIT, but its weights are CC BY-NC 4.0, which allows only non-commercial use.
   A separate download that the listener fetches keeps those terms out of Moondog's Apache-2.0 package, but it does not lift the non-commercial limit.
   Commercial use needs a replacement model or a license from Tencent.
   The tools for tempo, key, and fingerprinting are still open.

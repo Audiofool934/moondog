@@ -151,6 +151,9 @@ function resolveFolder(typed, cwd) {
  */
 export async function createLocalMusic({ libraryStore, environment = process.env, clock = () => new Date(),
   platform = process.platform, openDirectory = readdir, slowMs = OPENS_SLOWLY_MS, firstSongsMs = FIRST_SONGS_MS, drivesMs = DRIVES_MS, drives = connectedDrives, lookAt = stat, answersMs = ANSWERS_MS, home = homedir() } = {}) {
+  // iCloud Drive keeps a file's name and size when it takes the file off this Mac, and reading one downloads it. A
+  // whole library of them would fill the disk, so they are left where they are until the listener plays them.
+  const inCloud = (file, info) => platform === "darwin" && info.blocks === 0 && info.size > 64 * 1024 && inside(file, home);
   const database = await openLocalMusicIndex({ databasePath: localMusicIndexPath(environment) });
   const covers = path.join(localMusicDirectory(environment), "covers");
   const listeners = new Set();
@@ -312,9 +315,6 @@ export async function createLocalMusic({ libraryStore, environment = process.env
       cutters.set(type, can);
       return can;
     };
-    // iCloud Drive keeps a file's name and size when it takes the file off this Mac, and reading one downloads it. A
-    // whole library of them would fill the disk, so they are left where they are until the listener plays them.
-    const inCloud = (file, info) => platform === "darwin" && info.blocks === 0 && info.size > 64 * 1024 && inside(file, home);
     const current = async (row, away) => {
       if (row.cue === "gone") return false;
       if (away) return true;
@@ -674,7 +674,10 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, setEvenLoudness, track, describe, songFile, readPlaylist, find, some,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, setEvenLoudness, track, describe,
+    /** Whether a file is only in iCloud now, so that reading it would download it. */
+    onlyInCloud: async (file) => { const info = await stat(file).catch(() => null); return Boolean(info) && inCloud(file, info); },
+    songFile, readPlaylist, find, some,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

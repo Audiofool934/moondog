@@ -10,7 +10,7 @@ const ARTISTS_AT_A_TIME = 60;
 
 export function createFace({ root, state, send, t, store, menuPoint, open, onPick, onSelection, notice, onLocationChange = () => {}, onRelease, onExport = () => {}, onReadLink = () => {} }) {
   const menu = (items, event) => window.moondogApp?.showMenu?.(items, event ? menuPoint(event) : undefined);
-  const actions = libraryActions({ state, send, t, menu, onExport });
+  const actions = libraryActions({ state, send, t, menu, open, onExport });
   const { library, children } = actions;
   const browser = albumBrowser({ state, t, store, open, actions, onRelease, onPick, onSelection, onLocationChange, notice,
     onNew: newMenu, onSearch: searchLibrary });
