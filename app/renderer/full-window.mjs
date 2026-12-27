@@ -129,7 +129,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   function renderView() {
     if (!mini && view !== "record" && !scenes) {
       land.hidden = false;
-      scenes = mountScenes(land);
+      scenes = mountScenes(land, { scene: view });
       if (!scenes) view = "record";
       else room.renderProgress();
     }

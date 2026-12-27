@@ -417,6 +417,9 @@ void main() {
   paint = vec4(colour * a, a);
 }`;
 
+const SHADERS = { sky: [FLAT, SKY], land: [LAND, LINE], night: [FLAT, NIGHT], air: [FLAT, AIR], sleeve: [FLAT, SLEEVE], water: [FLAT, WATER] };
+const PROGRAMS = { hills: ["sky", "land"], stars: ["night"], signal: ["air"], sleeve: ["sleeve"], water: ["water"] };
+
 function program(gl, vertex, fragment) {
   const made = gl.createProgram();
   for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -540,8 +543,11 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     fell += 1;
   }
 
+  // Each scene's shaders are prepared the first time it is shown, not all of them at once, which holds a frame up.
+  const ready = (each) => (programs[each] ??= program(gl, ...SHADERS[each]));
   function build() {
-    programs = { sky: program(gl, FLAT, SKY), land: program(gl, LAND, LINE), night: program(gl, FLAT, NIGHT), air: program(gl, FLAT, AIR), sleeve: program(gl, FLAT, SLEEVE), water: program(gl, FLAT, WATER) };
+    programs = {};
+    for (const each of PROGRAMS[scene]) ready(each);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -586,12 +592,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enableVertexAttribArray(0);
     if (scene === "stars") {
-      const places = use(programs.night);
+      const places = use(ready("night"));
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "sleeve") {
-      const places = use(programs.sleeve);
+      const places = use(ready("sleeve"));
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
       gl.uniform1f(places.swell, Math.min(1, swell * 1.7));
@@ -600,22 +606,22 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       gl.uniform1fv(places.n, Array.from({ length: NUMBERS }, (_, at) => print?.numbers[at] ?? 0));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "signal") {
-      const places = use(programs.air);
+      const places = use(ready("air"));
       gl.uniform1f(places.place, sentPlace);
       gl.uniform1i(places.born, sentBorn);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEARD, RINGS, 0, gl.RED, gl.FLOAT, sent);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "water") {
-      const places = use(programs.water);
+      const places = use(ready("water"));
       const falling = drops.filter(({ at }) => clock - at < DROP_LASTS);
       gl.uniform1i(places.fallen, falling.length);
       if (falling.length) gl.uniform4fv(places.drops, falling.flatMap(({ x, y, at, hard }) => [x, y, clock - at, hard]));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
-      use(programs.sky);
+      use(ready("sky"));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disableVertexAttribArray(0);
-      const places = use(programs.land);
+      const places = use(ready("land"));
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS, 0, gl.RED, gl.FLOAT, heights);
       // From the back to the front, each line first clearing what it hides.
       for (let back = ROWS - 1; back >= 0; back -= 1) {
