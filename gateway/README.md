@@ -46,13 +46,14 @@ The allowance day turns at midnight, Beijing time.
 
 The upstream's own token counts are what a request costs.
 When a listener stops a reply, the upstream reports none, so the gateway estimates: about one token for each event it passed on, a third of the request's characters without image data, and 1,500 tokens for each image.
-A request that the upstream refuses costs nothing.
+A request that the upstream refuses costs nothing, also when the refusal arrives with status 200.
 
 ## What it keeps
 
 The gateway keeps the SHA-256 of each invite code, the name and note the owner gave it, and token and request counts for each code and day.
 It does not keep or log any message, reply, tool call, search, or page address.
 Cloudflare's invocation logs are off in `wrangler.toml`, because they hold the address of each request, and an invite link's address holds the code.
+The setting covers stored logs only: `wrangler tail` and the dashboard's live log still show each address while they are open.
 A request passes through to the upstream provider, which has its own retention terms.
 
 ## Settings
@@ -86,6 +87,8 @@ Cloudflare's rate limit binding let 37 requests through in 20 seconds against a 
 
 ## Deploy
 
+This sets up a new gateway. To put new code on the running one, see [Update](#update).
+
 ```sh
 cd gateway
 npx wrangler d1 create moondog-model          # put the database_id in wrangler.toml
@@ -109,6 +112,55 @@ Check a deployment before any code goes to a tester:
 - A test code from `invite.mjs create` gets a streamed reply whose events name the model `moondog`, and `invite.mjs list` then shows its tokens for today.
 - After `invite.mjs revoke`, the test code answers 401 with the code `invite_revoked`.
 - From mainland China, the address answers in a usable time.
+
+## Update
+
+`wrangler deploy` replaces the code and the settings in `wrangler.toml` at once, for every tester.
+It leaves the secrets and the data in D1 as they are.
+It deletes any variable that was set only in the dashboard, such as `BETA_ENDS_AT` or `UPSTREAM_EXTRA_BODY`, so step 2 looks for those first.
+
+1. From a clean checkout of `main`, run the tests and build without uploading:
+
+   ```sh
+   git switch main && git pull --ff-only && git status --short   # prints no changed files
+   node --test gateway/tests/*.test.mjs
+   cd gateway
+   npx wrangler deploy --dry-run
+   ```
+
+2. Write down the version that is running, and compare its variables with `[vars]` in `wrangler.toml`:
+
+   ```sh
+   npx wrangler deployments status               # the version ID to go back to
+   npx wrangler versions view <version-id>       # its variables and secret names
+   ```
+
+   Copy a variable that `wrangler.toml` lacks into `[vars]` before going on.
+
+3. If `schema.sql` changed since that version, run its migration first. No change since 2026-11-21 needs one.
+
+4. Deploy. Wrangler asks first when the last change came from the dashboard and the deploy would replace it. Answer no, and go back to step 2:
+
+   ```sh
+   npx wrangler deploy --message "<commit>"
+   ```
+
+5. Run the checks under [Deploy](#deploy), and one more: open an invite link with a made-up code, `/invite/md-000000000000000000000000`, wait a few minutes, and look for that address in the Worker's stored logs in the dashboard. It must not be there.
+
+Invocation logs stored before `invocation_logs = false` was deployed stay until Cloudflare deletes them, after 7 days at most.
+
+## Roll back
+
+```sh
+cd gateway
+npx wrangler rollback <version-id> --message "<why>"
+```
+
+This puts the earlier code, variables and secrets back for every tester.
+Wrangler asks first when a secret changed since that version, because the rollback brings the old value back.
+Token counts and invite codes in D1 stay as they are, and every version since 2026-11-21 reads them.
+The log setting belongs to the Worker and not to a version, so invocation logs stay off.
+To go back, use `wrangler rollback` and not a deploy from an older checkout: before 2026-12-21, `wrangler.toml` had the invocation logs on.
 
 ## Invite codes
 

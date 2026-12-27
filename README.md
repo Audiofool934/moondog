@@ -31,10 +31,10 @@ The agent is built on [Pi](https://github.com/earendil-works/pi).
 
 | Where | How |
 | --- | --- |
-| Mac, Apple silicon | Download the signed, notarized app from the [project page](https://moondog.audiofool.ai) or [Releases](https://github.com/Audiofool934/moondog/releases/latest). |
+| Mac, Apple silicon | Download the signed, notarized app from the [project page](https://moondog.audiofool.ai), which gives the newest version, beta or stable. The last stable one is under [Releases](https://github.com/Audiofool934/moondog/releases/latest). |
 | Windows, x64 | A test build from the same places. It is not code-signed yet, so SmartScreen asks before it opens. |
 | Linux, x64 | An AppImage, in beta for now, from the [project page](https://moondog.audiofool.ai). Make it executable, then open it. |
-| Terminal, macOS or Linux | `npm install --global @audiofool/moondog`, then `moondog`. Needs Node.js 22.19.0 or newer. |
+| Terminal, macOS or Linux | `npm install --global @audiofool/moondog`, then `moondog`; `@audiofool/moondog@beta` is the newest beta. Needs Node.js 22.19.0 or newer. |
 
 The [getting-started guide](https://moondog.audiofool.ai/start.html) goes from the first run to the first song: the music service, the model, and your history.
 

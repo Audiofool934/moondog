@@ -206,6 +206,41 @@ test("a whole reply costs nothing when the upstream refuses, and its input when 
   }
 });
 
+test("a refusal that the upstream sends with status 200 costs nothing and keeps its words", async () => {
+  const words = { error: { code: "1301", message: "secret-upstream-model refused" } };
+  for (const body of [chatBody(), chatBody({ stream: true })]) {
+    const { call, code, store, settle } = await setup({ upstreamReply: () => Response.json(words) });
+    const reply = await call("/v1/chat/completions", { method: "POST", key: code, body });
+    assert.equal(reply.status, 502);
+    const text = await reply.text();
+    assert.equal(JSON.parse(text).error.code, "upstream_error");
+    assert.ok(!text.includes("secret-upstream-model"));
+    await settle();
+    assert.equal(store.usage.size, 0);
+  }
+
+  const stream = await setup({ upstreamReply: () => sse([words]) });
+  await (await stream.call("/v1/chat/completions", { method: "POST", key: stream.code, body: chatBody({ stream: true }) })).text();
+  await stream.settle();
+  assert.equal(stream.store.usage.size, 0);
+
+  const web = { search: "https://upstream.example/v4/web_search", read: "https://upstream.example/v4/reader", apiKey: "upstream-key", engine: "engine-one" };
+  const search = await setup({ web, upstreamReply: () => Response.json(words) });
+  const reply = await search.call("/v1/web/search", { method: "POST", key: search.code, body: { query: "x" } });
+  assert.equal(reply.status, 502);
+  await search.settle();
+  assert.equal(search.store.usage.size, 0);
+});
+
+test("a stream that ends without the upstream's counts still costs what was written", async () => {
+  const { call, code, store, settle, day } = await setup({ upstreamReply: () => sse([tokenEvent("A"), tokenEvent("B")]) });
+  await (await call("/v1/chat/completions", { method: "POST", key: code, body: chatBody({ stream: true }) })).text();
+  await settle();
+  const { input, output, requests } = store.usage.get(`1 ${day}`);
+  assert.ok(input > 0 && output >= 2, `counted ${input} and ${output}`);
+  assert.equal(requests, 1);
+});
+
 test("a whole reply that arrives after the listener hung up costs what the upstream counted", async () => {
   const headers = { [WHOLE_REPLY_HEADER]: "whole" };
   const answer = { choices: [{ message: { content: "done" } }], usage: { prompt_tokens: 100, completion_tokens: 7000 } };
