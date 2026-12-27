@@ -1089,6 +1089,7 @@ export default {
   "No endpoints yet. `/endpoint add` adds any service that speaks OpenAI's or Anthropic's API, by its address.": "还没有接口。`/endpoint add` 可以按地址添加任何兼容 OpenAI 或 Anthropic API 的服务。",
   "Endpoints listed.": "已列出接口。",
   "Saved {name}. Type `/model {id}` to pick one of its models.": "已保存 {name}。输入 `/model {id}` 选它的一个模型。",
+  "Saved {name}. `{model}` now answers. Type `/model {id}` to pick another.": "已保存 {name}。现在由 `{model}` 回答。输入 `/model {id}` 可以选择其他模型。",
   "Endpoint saved.": "接口已保存。",
   "Removed {name} and its key.": "已移除 {name} 和它的密钥。",
   "Endpoint removed.": "接口已移除。",

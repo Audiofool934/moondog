@@ -2185,7 +2185,9 @@ export async function runMoondogTui({
     }
     await refreshEndpoints?.();
     if (action === "add") {
-      addMoondogMessage(tr("Saved {name}. Type `/model {id}` to pick one of its models.", { name: result.name, id: result.id }));
+      addMoondogMessage(result.defaultModel
+        ? tr("Saved {name}. `{model}` now answers. Type `/model {id}` to pick another.", { name: result.name, model: result.defaultModel, id: result.id })
+        : tr("Saved {name}. Type `/model {id}` to pick one of its models.", { name: result.name, id: result.id }));
       setFooter(tr("Endpoint saved."), success);
     } else {
       addMoondogMessage(tr("Removed {name} and its key.", { name: result.name }));
