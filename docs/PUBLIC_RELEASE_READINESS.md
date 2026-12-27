@@ -35,9 +35,10 @@ This is a bounded publication check, not a security audit.
 
 ## Checks
 
-`npm run verify` runs the release-tree check, the fictional-history and demo checks, the documentation link check, the installed-package check, contract validation, and the full test suite.
+`npm run verify` runs the release-tree check, lint, contract validation, the demo check, the documentation link check, the installed-package check, and the full test suite.
 `npm run verify:clean-source` rebuilds an isolated source copy, installs the lockfile, and runs `npm run verify` there.
-CI runs that clean-source check on Node 22.19.0 and Node 24.
+A push to `main` runs that clean-source check on Node 24, and a release runs it on Node 22.19.0 and Node 24.
+A pull request runs the same rules and tests from its checkout, on Linux with Node 22.19.0 and on macOS with Node 24.
 Use [GitHub Actions](https://github.com/Audiofool934/moondog/actions/workflows/ci.yml) for the hosted status of a published commit.
 A local pass is not evidence of a successful hosted run.
 

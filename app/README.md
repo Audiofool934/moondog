@@ -402,7 +402,8 @@ It removes provider credentials from its environment and disables the system Mus
 
 `MOONDOG_SMOKE_EXECUTABLE` points the smoke check at an installed `Moondog.exe` or an AppImage instead.
 
-The [Desktop builds workflow](../.github/workflows/desktop.yml) builds on Windows and Linux for pull requests and `main`, and saves the installers and update metadata as workflow artifacts.
+The [Desktop builds workflow](../.github/workflows/desktop.yml) builds on Windows and Linux for `main` and for pull requests that change what the app carries, and saves the installers and update metadata as workflow artifacts.
+On a pull request, Windows runs the unpacked app instead of building its installer, unless the pull request changes how the app is packaged.
 A `v*` tag builds them in [Publish release](../.github/workflows/release.yml) instead, which publishes them with the Mac app.
 It runs the smoke check on what a listener gets: the app that the Windows installer installs, and the AppImage in extract-and-run mode.
 It does not publish a GitHub release.

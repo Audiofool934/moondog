@@ -1833,20 +1833,23 @@ npm run verify
 The gate runs these steps in order:
 
 1. `verify:release-tree` checks the exact Git-visible release tree and public branch history against path, secret, private-network, symlink, file-count, and byte ceilings.
-2. `verify:demo-history` checks the fictional Spotify history generator.
-3. `verify:demo` checks the zero-auth offline demo.
-4. `verify:community` checks that every relative link in tracked Markdown files resolves, and checks the private-data boundaries, issue forms, and CI shape.
-5. `verify:package` checks the installed npm package, as described below.
-6. `validate:contracts` compiles every current schema and validates the synthetic fixtures.
-7. `npm test` first runs `npm run lint`, which fails on any name that nothing defines or imports, then the complete test suite.
+2. `lint` fails on any name that nothing defines or imports.
+3. `validate:contracts` compiles every current schema and validates the synthetic fixtures.
+4. `verify:demo` checks the zero-auth offline demo.
+5. `verify:community` checks that every relative link in tracked Markdown files resolves, and checks the private-data boundaries, issue forms, and CI shape.
+6. `verify:package` checks the installed npm package, as described below.
+7. `npm test` runs the complete test suite.
+
+`npm run verify:rules` runs the first six without the tests, in well under a minute, so it is worth running before each push.
 
 The package step packs an explicit reviewed runtime allowlist, installs that tarball into an empty consumer project through an isolated temporary npm cache, and exercises the installed `moondog` binary through CLI help, fictional history generation, one- and two-archive in-memory Taste projection, the six-track offline demo, persistent Spotify imports of both export formats, first and repeated ListenBrainz imports, multi-source private Tasteprint rendering, a visible retractable listener correction, read-only data inspection, checksummed export, and recoverable reset.
 
 The isolated cache prevents a developer machine's stale or preloaded package metadata from standing in for a clean public dependency resolution.
 
-Each CI matrix job rebuilds the reviewed public source tree in a private temporary directory on Ubuntu, installs the lockfile there, and runs the complete gate without copying Git metadata, ignored files, dependencies, or local state.
+For a pull request, CI runs the rules once and the complete test suite on Linux with Node `22.19.0` and on macOS with Node `24.x`, each in two parts side by side.
 
-The matrix covers Node `22.19.0` and Node `24.x`.
+After a merge to `main`, it also rebuilds the reviewed public source tree in a private temporary directory on Ubuntu with Node `24.x`, installs the lockfile there, and runs the complete gate without copying Git metadata, ignored files, dependencies, or local state.
+A release does the same with both Node versions before it publishes.
 
 These commands describe the verification paths, not a claim that every current revision has passed them.
 Use the results attached to the revision under review for release evidence.

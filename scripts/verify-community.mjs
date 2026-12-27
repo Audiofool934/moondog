@@ -175,44 +175,29 @@ assert(
 );
 
 const ci = await readYaml(".github/workflows/ci.yml");
-const ciVerify = ci.value.jobs?.verify;
+const jobs = ci.value.jobs ?? {};
+const runs = (job, command) => job?.steps?.some((step) => step?.run === command);
+assert(ci.value.permissions?.contents === "read", "CI can do more than read the repository");
+assert(runs(jobs.rules, "npm run verify:rules"), "CI does not check the project's rules");
 assert(
-  ci.value.permissions?.contents === "read" &&
-    ciVerify?.["runs-on"] === "ubuntu-latest",
-  "CI does not retain its read-only Ubuntu boundary",
-);
-assert(
-  JSON.stringify(ciVerify.strategy?.matrix?.node) ===
-    JSON.stringify(["22.19.0", "24.x"]),
-  "CI does not cover the minimum and current Node lines",
-);
-assert(Array.isArray(ciVerify.steps), "CI has no verification steps");
-assert(
-  ciVerify.steps.some(
-    (step) => step?.uses === "actions/checkout@v4" &&
-      step?.with?.["fetch-depth"] === 0,
-  ),
+  jobs.rules.steps.some((step) => step?.uses?.startsWith("actions/checkout@") && step?.with?.["fetch-depth"] === 0),
   "CI does not inspect complete tracked history",
 );
 assert(
-  ciVerify.steps.some(
-    (step) => step?.uses === "actions/setup-node@v4" &&
-      step?.with?.["node-version"] === "${{ matrix.node }}",
-  ),
-  "CI does not bind setup-node to its matrix",
+  runs(jobs.tests, "npm test") &&
+    ["22.19.0", "24.x"].every((node) => jobs.tests.strategy?.matrix?.include?.some((entry) => entry.node === node)),
+  "CI does not test the minimum and current Node lines",
 );
-const packageJson = JSON.parse(await read("package.json"));
-const declaredNpm = packageJson.packageManager?.replace(/^npm@/u, "");
+// Each system runs every part of the suite: 1/2 and 2/2, for example.
+const parts = Map.groupBy(jobs.tests.strategy.matrix.include, (entry) => entry.os);
+for (const [system, entries] of parts) {
+  assert(
+    entries.every((entry) => entries.some((other) => other.shard === `${entries.indexOf(entry) + 1}/${entries.length}`)),
+    `CI does not run every part of the tests on ${system}`,
+  );
+}
 assert(
-  ciVerify.steps.some(
-    (step) => step?.run === `npm install --global npm@${declaredNpm}`,
-  ),
-  "CI does not install the declared npm version",
-);
-assert(
-  ciVerify.steps.some(
-    (step) => step?.run === "npm run verify:clean-source",
-  ),
+  runs(jobs["clean-source"], "npm run verify:clean-source"),
   "CI does not rebuild and verify the public source tree",
 );
 
@@ -283,5 +268,5 @@ const config = await readYaml(".github/ISSUE_TEMPLATE/config.yml");
 assert(config.value.blank_issues_enabled === false, "blank GitHub issues are still enabled");
 
 process.stdout.write(
-  `Verified community and CI surfaces: ${markdownFiles.length} Markdown files with ${checkedLinks} local links, README links and terminal captures, private-data boundaries, issue forms, and the clean-source CI matrix.\n`,
+  `Verified community and CI surfaces: ${markdownFiles.length} Markdown files with ${checkedLinks} local links, README links and terminal captures, private-data boundaries, issue forms, and the CI shape.\n`,
 );
