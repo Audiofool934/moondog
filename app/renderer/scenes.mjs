@@ -2,19 +2,20 @@
 // and moved by the same music.
 //
 //   Hills   Land under a moon. Each line is a moment: with Move with the music on, the nearest lines rise where the
-//           music's notes lie, in fifths from left to right, and keep that shape as they recede, so the last half
+//           music's notes lie, in fifths from left to right, and keep that shape as they recede, so the last
 //           minute of the song lies behind them. Without it the land is quiet, and rolls by while music plays.
 //           The ring about the moon closes as the song goes.
 //   Stars   The sky about its pole, photographed for as long as the song lasts: every trail starts where its star
 //           was at the first note and grows to where it is now. Trails swell where the notes lie round the circle
-//           of fifths, and an attack runs out through them.
+//           of fifths.
 //   Signal  A radio mast on a hill, on the air. A ring leaves its tip for each moment of the music and carries it out:
 //           thick where that moment's notes lay round the circle of fifths. The moon crosses the sky once in a song.
 //   Sleeve  The playing album's own print (sleeves.mjs), over the whole window and alive: each of its eight pictures
 //           answers the notes in its own way. It is inked line by line as the song goes.
-//   Water   Still water with the moon in it. Each attack is a drop, which falls where the loudest note lies, in fifths
+//   Water   Still water with the moon in it. A drop falls now and then, where the loudest note lies, in fifths
 //           from left to right, and its rings break the moon and cross the others. The moon goes over once in a song.
 //
+// Whatever moves here moves slowly, and as slowly for a fast song as for a slow one: nothing follows a beat (music-motion.mjs).
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
@@ -32,17 +33,16 @@ const ROWS = 46;
 const COLUMNS = 256;
 // How far the land reaches either side of the middle, in the units its shape is made in.
 const REACH = 1.75;
-const ROW_MS = 700;
+const ROW_MS = 1400;
 // The mast sends a ring this often, and keeps the notes of this many, enough to cross a large window.
-const RING_MS = 460;
+const RING_MS = 1400;
 const RINGS = 256;
-const HEARD = 14;
-// The water keeps the rings of this many drops, each for as many seconds as DROP_LASTS, and none falls so soon after another
-// that one still there must give way. With no sound to hear, one
-// falls every few seconds while the music plays.
-const DROPS = 12;
-const DROP_LASTS = 4.5;
-const DROP_EVERY = 2.7;
+const HEARD = 13;
+// The water keeps the rings of this many drops, each for as many seconds as DROP_LASTS. One falls every DROP_EVERY
+// seconds while the music plays.
+const DROPS = 4;
+const DROP_LASTS = 9;
+const DROP_EVERY = 4.5;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
@@ -55,7 +55,7 @@ precision highp float;
 uniform vec2 size;      // the bitmap, in pixels
 uniform float unit;     // pixels to a CSS pixel
 uniform vec3 ink, rings[3];
-uniform float dark, song, open, level, pulse, clock, phase;
+uniform float dark, song, open, level, clock, phase;
 float covered(float away, float half_) { return clamp(half_ - away + .5, 0., 1.); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
@@ -96,7 +96,7 @@ void main() {
   } else {
     float glow = exp(-(d - 1.) * mix(1.5, .8, level));
     float broken = smoothstep(.36, .62, noise(vec2(p.x / (90. * unit) + clock * .03, floor(p.y / pitch) * 3.7)));
-    a = line(away, pitch * (.03 + .15 * glow + .1 * pulse * glow) * broken) * smoothstep(1.02, 1.3, d) * (.25 + .75 * glow);
+    a = line(away, pitch * (.03 + .15 * glow) * broken) * smoothstep(1.02, 1.3, d) * (.25 + .75 * glow);
     a *= smoothstep(0., .25, open * 1.6 - (d - 1.) * .25);
   }
   a = max(a, line(abs(d - 1.) * radius, .55 * unit));
@@ -117,7 +117,7 @@ precision highp float;
 precision highp sampler2D;
 uniform sampler2D land;
 uniform vec2 size;
-uniform float unit, age, hides, pulse, dark, open;
+uniform float unit, age, hides, dark, open;
 uniform int slot, next;
 out float across, half_, far;
 float raised(float x, int slot) {
@@ -139,8 +139,7 @@ void main() {
   far = 1. - near;
   // Slopes that face the moon, over the middle, are lit; the ink lies thick on the others, or on paper the other way round.
   float light = clamp(.5 + along.y * sign(x - .5) * smoothstep(0., .12, abs(x - .5)) * -.9, 0., 1.);
-  float front = (far - (1. - pulse)) / .13;
-  half_ = unit * mix(.35, 1.5, near) * (.35 + 1.15 * mix(1. - light, light, dark) + 1.1 * pulse * exp(-front * front));
+  half_ = unit * mix(.35, 1.5, near) * (.35 + 1.15 * mix(1. - light, light, dark));
   across = side * (half_ + 1.);
   vec2 out_ = here + vec2(-along.y, along.x) * across;
   if (hides > .5) out_ = vec2(here.x, side < 0. ? here.y : next < 0 ? size.y + 2. : max(here.y, place(x, near + 1. / ${ROWS}., next).y));
@@ -197,8 +196,7 @@ void main() {
     float hour = fract(atan(v.x, -v.y) / 6.28319) * 12.;
     int note = int(hour) % 12;
     float petal = mix(notes[note], notes[(note + 1) % 12], smoothstep(0., 1., fract(hour)));
-    float front = (r / size.y - (1. - pulse) * .75) / .06;
-    half_ = mix(half_, half_ * (.7 + 1.3 * petal * (.35 + .65 * level)) + pitch * .12 * pulse * exp(-front * front), hears);
+    half_ = mix(half_, half_ * (.7 + 1.3 * petal * (.35 + .65 * level)), hears);
   }
   float shown = step(at, trail) * clamp(end / max(half_, .5) + .5, 0., 1.) * step(1., ring);
   float a = line(away, min(half_, pitch * .42)) * shown * mix(.45, 1., bright);
@@ -218,7 +216,7 @@ void main() {
 // A radio mast on its hill. What it sends spreads from its tip in rings, a ring for each moment.
 const AIR = `${HEAD}${HILL}
 precision highp sampler2D;
-uniform sampler2D sent;   // a row for each ring: the twelve notes in fifths, the attack, and how far it left with the music
+uniform sampler2D sent;   // a row for each ring: the twelve notes in fifths, and how far it left with the music
 uniform float place;
 uniform int born;
 out vec4 paint;
@@ -251,7 +249,7 @@ void main() {
   int back = born - int(row);
   if (back >= 0 && back < ${RINGS}) {
     int slot = (int(row) % ${RINGS} + ${RINGS}) % ${RINGS};
-    half_ = mix(half_, pitch * (.045 + .3 * heard(slot, around) + .16 * texelFetch(sent, ivec2(12, slot), 0).r), texelFetch(sent, ivec2(13, slot), 0).r);
+    half_ = mix(half_, pitch * (.06 + .32 * heard(slot, around)), texelFetch(sent, ivec2(12, slot), 0).r);
   }
   float reach = r / length(size) * 1.6;
   float a = line(away, min(half_, pitch * .42)) * mix(1., .3, smoothstep(.1, 1., reach)) * smoothstep(1.2, 2.2, age);
@@ -264,7 +262,7 @@ void main() {
   vec2 over = p - vec2(size.x * (.5 + way * .4), size.y * (.16 + .62 * way * way));
   if (length(over) < radius + 5. * unit) { a = length(over) < radius + 1. ? moon(over, radius) * open : 0.; colour = mix(rings[0], ink, .4); }
 
-  // The mast: two legs that meet at the tip, braced across, and a lamp that lights with each attack.
+  // The mast: two legs that meet at the tip, braced across, and a lamp.
   float tall = size.y * .81 + 2. * unit - tip.y, up = 1. - v.y / tall, wide = size.y * .03 * (1. - up);
   if (up < 1.02 && abs(v.x) < wide + 5. * unit && v.y > -5. * unit) {
     float bays = 11., bay = pow(1. - up, .8) * bays;
@@ -275,7 +273,7 @@ void main() {
     a = up > 0. && v.y > 0. ? max(legs, braces) * open : 0.;
     colour = ink;
   }
-  float lamp = covered(r, (2.2 + 2.6 * pulse) * unit);
+  float lamp = covered(r, 2.8 * unit);
   colour = mix(colour, ink, lamp);
   a = max(a, lamp * open);
   stand(p, hill, colour, a);
@@ -288,8 +286,6 @@ const SLEEVE = `${HEAD}
 uniform float notes[12];
 uniform float hears;
 uniform int picture, upright;
-// An attack comes whole in one frame, so what it makes larger or darker grows with swell, which takes a few to rise.
-uniform float swell;
 uniform float n[${NUMBERS}];
 out vec4 paint;
 float note(float at) {
@@ -298,7 +294,6 @@ float note(float at) {
   return hears * mix(notes[i], notes[(i + 1) % 12], smoothstep(0., 1., fract(at))) * (.4 + .6 * level);
 }
 float past(float edge, float at) { return smoothstep(-.006, .006, at - edge); }
-float front(float d) { return hears * swell * exp(-pow((d - (1. - pulse) * 1.1) / .1, 2.)); }
 float moved(vec2 p) {
   float wide = n[2], tall = n[3] * (1. + .7 * hears * level) / 26.;
   return tall * sin(p.x * wide + n[0] + p.y * 3. + clock * .4) + tall * .4 * sin(p.x * wide * 2.1 + n[1] - clock * .23);
@@ -307,11 +302,11 @@ float ink_(vec2 p) {
   if (picture == 0) {
     vec2 v = (p - vec2(n[0], n[1])) / n[2];
     float d = length(v), lit = n[3] + song * 6.28319;
-    float sky = .1 + .12 * smoothstep(.55, 1., p.y) + .8 * note(atan(v.x, -v.y) / 6.28319) * exp(-max(0., d - 1.) * 1.1) + .4 * front(d * .4 - .3);
+    float sky = .1 + .12 * smoothstep(.55, 1., p.y) + .8 * note(atan(v.x, -v.y) / 6.28319) * exp(-max(0., d - 1.) * 1.1);
     return mix(.62 + .38 * dot(v, vec2(cos(lit), sin(lit))), sky, past(1., d));
   }
   if (picture == 1) {
-    float t = mix(.9, .07, past(n[10] * (1. + .3 * hears * swell), length(p - vec2(n[9], .22))));
+    float t = mix(.9, .07, past(n[10], length(p - vec2(n[9], .22))));
     for (int at = 0; at < 3; at++) {
       float k = n[at * 3 + 2], slide = clock * .035 * float(at + 1);
       float ridge = .42 + float(at) * .19 + .09 * sin((p.x + slide) * k + n[at * 3]) + .035 * sin((p.x + slide) * k * 2.7 + n[at * 3 + 1]) - .3 * note(p.x * .5 + float(at) * .31);
@@ -321,7 +316,7 @@ float ink_(vec2 p) {
   }
   if (picture == 2) {
     float a = length(p - vec2(n[0], n[1])), b = length(p - vec2(n[2], n[3])), high = .25 * mix(1., .55 + .9 * level, hears);
-    return .5 + high * (cos(a * n[4] - clock * 1.1) + cos(b * n[4] - clock * .9)) + .35 * (front(a) + front(b)) + .3 * (note(a) - .3 * hears);
+    return .5 + high * (cos(a * n[4] - clock * 1.1) + cos(b * n[4] - clock * .9)) + .3 * (note(a) - .3 * hears);
   }
   if (picture == 3) return .1 + .75 * smoothstep(-1., 1., sin(p.x * n[2] * .5 + n[1] + p.y * 5. + clock * .3)) * mix(1., .6, hears) + .5 * note(p.y * .8 + p.x * .2);
   if (picture == 4) {
@@ -333,9 +328,9 @@ float ink_(vec2 p) {
   }
   if (picture == 5) {
     vec2 v = p - vec2(n[0], n[1]);
-    float d = length(v), r = n[3] * (1. + .2 * hears * swell), around = atan(-v.y, v.x) / 3.14159;
+    float d = length(v), r = n[3], around = atan(-v.y, v.x) / 3.14159;
     float beam = sin((around * n[2] + clock * .12) * 3.14159);
-    float t = mix(.06, .55 + .4 * note(around * .5) + .3 * front(d) - .15 * hears, smoothstep(-.12, .12, beam));
+    float t = mix(.06, .55 + .4 * note(around * .5) - .15 * hears, smoothstep(-.12, .12, beam));
     t = mix(.9, t, past(r + .045, d));
     t = mix(.04, t, past(r, d));
     return mix(t, .8 - .25 * smoothstep(0., .4, p.y - n[1]), past(n[1], p.y));
@@ -344,11 +339,11 @@ float ink_(vec2 p) {
     float spring = n[1] - .42, d = p.y < spring ? length(p - vec2(n[0], spring)) : abs(p.x - n[0]);
     float at = d / n[2] - clock * .16, band = floor(at * .5);
     float t = mix(.1, .85 * (1. - .45 * hears) + .6 * note(band / 12.), smoothstep(-.12, .12, -sin(at * 3.14159)));
-    return mix(t + .3 * front(d), .06, past(n[1], p.y));
+    return mix(t, .06, past(n[1], p.y));
   }
   vec2 cell = floor(p * n[0]), v = fract(p * n[0]) - .5;
   float far = length((cell + .5) / n[0] - vec2(n[1], n[2])), own = hash(cell + 7.);
-  float r = (.45 - .3 * min(1., far)) * mix(1. + .08 * sin(clock * .8 + own * 6.3), .55 + .1 * swell, hears) + .5 * note(own);
+  float r = (.45 - .3 * min(1., far)) * mix(1. + .08 * sin(clock * .8 + own * 6.3), .6, hears) + .5 * note(own);
   return mix(.92, .08, smoothstep(-.03, .03, length(v) - min(r, .47)));
 }
 void main() {
@@ -387,12 +382,12 @@ void main() {
   for (int at = 0; at < fallen; at++) {
     vec4 drop = drops[at];
     vec2 v = w - drop.xy;
-    float r = length(v), behind = drop.z * .3 - r;
+    float r = length(v), behind = drop.z * .15 - r;
     // The rings are a few waves wide, wider as they go, and weaker.
-    float wide = .085 + .03 * drop.z;
+    float wide = .085 + .015 * drop.z;
     if (abs(behind - wide) > wide * 2.4) continue;
     float there = (behind - wide) / wide;
-    float strong = drop.w * smoothstep(0., .05, r) * exp(-there * there) * smoothstep(0., .22, drop.z) * exp(-drop.z * .42) * (1. - smoothstep(${(DROP_LASTS - 1.5).toFixed(1)}, ${DROP_LASTS.toFixed(1)}, drop.z));
+    float strong = drop.w * smoothstep(0., .05, r) * exp(-there * there) * smoothstep(0., .9, drop.z) * exp(-drop.z * .21) * (1. - smoothstep(${(DROP_LASTS - 3).toFixed(1)}, ${DROP_LASTS.toFixed(1)}, drop.z));
     float turn = behind * 52.;
     rings += .034 * strong * sin(turn);
     slope += strong * abs(v.y) / max(r, .02);
@@ -497,15 +492,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   let drawnAlong = 0;
   let heard = null;
   let hears = 0;
-  let rise = 0;
-  let swell = 0;      // an attack, a few frames in coming
   let carries = 0;
   let opened = -Infinity;
   let print = null;
   // A few have fallen already, so the water is never blank, also with reduced motion.
-  const drops = Array.from({ length: DROPS }, (_, at) => ({ x: [-0.42, 0.5, 0.06][at] ?? 0, y: [-1.35, -1.9, -1.6][at] ?? 0, at: at < 3 ? -[2.4, 1.5, 0.7][at] : -Infinity, hard: 0.8 }));
+  const drops = Array.from({ length: DROPS }, (_, at) => ({ x: [-0.42, 0.5, 0.06][at] ?? 0, y: [-1.35, -1.9, -1.6][at] ?? 0, at: at < 3 ? -[6.4, 4, 1.9][at] : -Infinity, hard: 0.8 }));
   let fell = 3;
-  let before = 0;     // the pulse a frame ago
   let rings = { from: null, to: null, start: 0 };
 
   const slotOf = (row) => ((row % ROWS) + ROWS) % ROWS;
@@ -519,7 +511,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     const shape = across.map((x) => (heard ? heardLand(x, heard) : 0));
     for (let back = 0; back < LIVE; back += 1) {
       const row = born - back, slot = slotOf(row) * COLUMNS;
-      const pull = (1 - Math.exp(-lapse / 160)) * (1 - (place - row + 1) / LIVE);
+      const pull = (1 - Math.exp(-lapse / 600)) * (1 - (place - row + 1) / LIVE);
       if (pull <= 0) continue;
       for (let at = 0; at < COLUMNS; at += 1) {
         raisedBy[slot + at] += (shape[at] - raisedBy[slot + at]) * pull;
@@ -534,17 +526,13 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     const slot = sentBorn % RINGS * HEARD;
     if (heard) {
       for (let at = 0; at < 12; at += 1) sent[slot + at] = Math.max(sent[slot + at], heard.chroma[FIFTHS[at]] ** 2 * (0.35 + 0.65 * heard.level));
-      sent[slot + 12] = Math.max(sent[slot + 12], heard.pulse);
     }
-    sent[slot + 13] = carries;
+    sent[slot + 12] = carries;
   }
 
-  // A drop for each attack, where the loudest note lies; with nothing to hear, one now and then.
+  // A drop now and then, where the loudest note lies; with nothing to hear, anywhere.
   function rain() {
-    const last = Math.max(...drops.map((drop) => drop.at)), pulse = heard?.pulse ?? 0;
-    const falls = heard ? pulse > before + 0.2 && clock - last > 0.36 : clock - last > DROP_EVERY;
-    before = pulse;
-    if (!falls) return;
+    if (clock - Math.max(...drops.map((drop) => drop.at)) < DROP_EVERY) return;
     // D is in the middle, as in the hills.
     const sounds = FIFTHS.map((_, at) => heard?.chroma[(at * 7 + 8) % 12] ?? 0);
     const loudest = heard ? sounds.indexOf(Math.max(...sounds)) : fell * 5 % 12;
@@ -591,7 +579,6 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       gl.uniform1f(places.song, drawnAlong);
       gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
       gl.uniform1f(places.level, heard?.level ?? 0);
-      gl.uniform1f(places.pulse, heard?.pulse ?? 0);
       gl.uniform1f(places.clock, clock);
       gl.uniform1f(places.phase, moonPhase());
       return places;
@@ -610,7 +597,6 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       const places = use(ready("sleeve"));
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
-      gl.uniform1f(places.swell, Math.min(1, swell * 1.7));
       gl.uniform1i(places.picture, print?.picture ?? 0);
       gl.uniform1i(places.upright, print?.upright ? 1 : 0);
       gl.uniform1fv(places.n, Array.from({ length: NUMBERS }, (_, at) => print?.numbers[at] ?? 0));
@@ -673,10 +659,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       carries = ease(carries, heard ? 1 : 0, 1500);
       send();
     }
-    hears = ease(hears, heard ? 1 : 0, 300);
-    // Two steps after one another, so it starts gently too.
-    rise = ease(rise, heard?.pulse ?? 0, 60);
-    swell = ease(swell, rise, 60);
+    hears = ease(hears, heard ? 1 : 0, 1500);
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
     if (scene === "hills") raise(lapse);
     if (scene === "water" && speed) rain();
@@ -705,8 +688,8 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   const observer = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(resize, colour ? 140 : 0); });
   const unlook = onLook(resize);
   const unhear = sound.draw((values) => {
-    const on = !values.quiet || values.level > 0 || values.pulse > 0;
-    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
+    const on = !values.quiet || values.level > 0;
+    heard = on && !reduced.matches ? { level: values.level, chroma: values.chroma } : null;
     if (canvas.clientWidth) paint();
   });
   const context = keepContext(canvas, { restore() { build(); resize(); }, gone: onGone });

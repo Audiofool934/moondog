@@ -83,7 +83,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   function turn() {
     poster.hidden = mini || !room.land();
     const playing = on() && room.playing();
-    deep?.turn(playing && view === "record");
+    deep?.turn(playing && (mini || view === "record"));
     scenes?.turn(playing && view !== "record");
     wearSleeve();
   }
