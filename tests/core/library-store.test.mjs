@@ -337,10 +337,13 @@ test("an album or artist kept under a shorter or longer credit still opens", asy
   assert.equal(library.currentCollectionId("artist:nobody"), null);
 });
 
-test("a large library is read in short parts, and a song kept meanwhile is in it", async () => {
+test("a large library is read in short parts, and a song kept meanwhile is in it", async (t) => {
   const library = await openLibraryStore({ databasePath: ":memory:" });
   library.saveSourceLibrary("apple_music", Array.from({ length: 6000 }, (_, index) => ({ title: `Song ${index}`, artist: `Artist ${index % 2000 % 900}`,
     album: `Album ${index % 2000}`, refs: { apple_music_id: String(index) } })), { name: "Apple Music" });
+  // A part ends by the clock. This one moves 10 ms each time it is read, so a fast machine needs as many parts as a slow one.
+  let clock = 0;
+  t.mock.method(performance, "now", () => (clock += 10));
   let turns = 0;
   let reading = true;
   const turn = () => { turns += 1; if (reading) setImmediate(turn); };
