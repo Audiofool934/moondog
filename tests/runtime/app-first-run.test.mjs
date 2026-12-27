@@ -9,11 +9,11 @@ function sheet() {
     ask(flow) { this.asked = flow; this.asking = Boolean(flow); this.open = Boolean(flow); },
   };
 }
-function room(run, { modelReady = false } = {}) {
+function room(run, { modelReady = false, onOwnMusic } = {}) {
   const settings = sheet();
   const sent = [];
   const core = { run, modelReady };
-  const firstRun = createFirstRun({ settings, send: (message) => sent.push(message), read: () => core });
+  const firstRun = createFirstRun({ settings, send: (message) => sent.push(message), read: () => core, onOwnMusic });
   return { settings, sent, core, firstRun };
 }
 
@@ -58,6 +58,20 @@ test("one step left asks it alone, and the terminal can end the first run while 
   assert.deepEqual(sent, []);
 });
 
+test("a folder of the listener's own music stands in for a service, and the window ends the first run then", () => {
+  const { settings, sent, core, firstRun } = room({ needed: true, service: null, model: false });
+  firstRun.update();
+  settings.asked.answer("playback", { own: true });
+  assert.equal(settings.asked.step, "model");
+  assert.deepEqual(sent, []);
+  // The core saved no service, so it can't tell that this is over.
+  core.modelReady = true;
+  firstRun.update();
+  firstRun.update();
+  assert.equal(settings.asked, null);
+  assert.deepEqual(sent, [{ type: "first-run-done", skipped: false }]);
+});
+
 test("skipping ends the first run for both surfaces, and it never asks again here", () => {
   const { settings, sent, firstRun } = room({ needed: true, service: null, model: false });
   firstRun.update();
@@ -79,4 +93,24 @@ test("Settings opened by hand keeps the sheet, and the first run comes back when
   settings.open = false;
   firstRun.update();
   assert.equal(settings.asked.step, "playback");
+});
+
+test("after a first run with a music folder, the Library opens once, whether the rest was answered or skipped", () => {
+  for (const end of ["answered", "skipped"]) {
+    let opened = 0;
+    const { settings, core, firstRun } = room({ needed: true, service: null, model: false }, { onOwnMusic: () => { opened += 1; } });
+    firstRun.update();
+    settings.asked.answer("playback", { own: true });
+    assert.equal(opened, 0, "The model question comes first");
+    if (end === "skipped") settings.asked.skip();
+    else { core.modelReady = true; firstRun.update(); }
+    firstRun.update();
+    assert.equal(opened, 1, end);
+  }
+  let opened = 0;
+  const { settings, firstRun } = room({ needed: true, service: null, model: false }, { onOwnMusic: () => { opened += 1; } });
+  firstRun.update();
+  settings.asked.answer("playback");
+  settings.asked.skip();
+  assert.equal(opened, 0, "A service chosen leaves the room where it is");
 });

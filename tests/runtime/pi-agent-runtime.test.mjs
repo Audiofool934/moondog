@@ -44,6 +44,9 @@ function fakeApplication() {
         },
       };
     },
+    async replyProfile() {
+      return { state: (await this.profileStatus()).state };
+    },
     async profileStatus() {
       return { state: "not_materialized", evidence_records: 0, claims: 0 };
     },
@@ -127,6 +130,9 @@ function rediscoveryApplication() {
   const domainServices = {
     status() {
       return { state: "ready" };
+    },
+    async replyProfile() {
+      return { state: (await this.profileStatus()).state };
     },
     profileStatus() {
       return { state: "ready", evidence_records: 1, claims: 0 };
@@ -267,6 +273,7 @@ function historicalReturnApplication() {
   const domainServices = {
     status: () => ({ state: "ready" }),
     profileStatus: () => ({ state: "ready", evidence_records: 1, claims: 0 }),
+    replyProfile: async () => ({ state: "ready" }),
     historicalReturnReady: () => true,
     beginPrompt() {
       active = true;
@@ -400,6 +407,7 @@ function backToBackApplication() {
   const domainServices = {
     status: () => ({ state: "ready" }),
     profileStatus: () => ({ state: "ready", evidence_records: 1, claims: 0 }),
+    replyProfile: async () => ({ state: "ready" }),
     backToBackReady: () => true,
     beginPrompt() {
       active = true;
@@ -532,6 +540,7 @@ function timeCapsuleApplication() {
   const domainServices = {
     status: () => ({ state: "ready" }),
     profileStatus: () => ({ state: "ready", evidence_records: 3, claims: 0 }),
+    replyProfile: async () => ({ state: "ready" }),
     timeCapsuleReady: () => true,
     beginPrompt() {
       active = true;
@@ -1731,6 +1740,7 @@ test("profile tool projects private Spotify behavior and curation into model con
   const domainServices = {
     status: () => base.status(),
     profileStatus: () => base.profileStatus(),
+    replyProfile: () => base.replyProfile(),
     beginPrompt: () => base.beginPrompt(),
     endPrompt: () => base.endPrompt(),
     resetCandidateSets: () => base.resetCandidateSets(),

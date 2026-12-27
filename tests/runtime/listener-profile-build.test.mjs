@@ -21,6 +21,9 @@ import { PROFILE_REPLY_ROOM, ProfileBuildRuntime } from "../../src/runtime/pi/pr
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
 
+// The dates below are read where UTC is the listener's own time.
+process.env.TZ = "UTC";
+
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const modelStatus = { state: "configured", provider: "faux", model: "faux-1", worker_version: "profile-investigation/2" };
 
@@ -248,6 +251,33 @@ test("a build writes, checks and saves a reading with a smaller interest, surviv
   assert.equal(next.revision.parent_revision_id, built.revision.revision_id);
   assert.ok(next.revision.listener_assertions.some(claim => claim.kind === "listener_assertion" && claim.stance === "avoid" && /Smaller artist/u.test(claim.statement)));
   assert.equal((await state.application.getListenerProfile({ revisionId: built.revision.revision_id })).state, "stale");
+
+  // A reply waits a moment for a long history, then goes on with the reading as saved and says it is unchecked.
+  const { state: profileState } = await state.application.profileStatus();
+  assert.deepEqual(await state.application.replyProfile(), { state: profileState, reading: await state.application.getListenerProfile() });
+  const { readListeningAhead } = state.application;
+  state.application.readListeningAhead = () => new Promise(() => {});
+  const early = await state.application.replyProfile({ patienceMs: 1 });
+  state.application.readListeningAhead = readListeningAhead;
+  assert.equal(early.state, profileState);
+  const said = compactListenerProfile(early.reading);
+  assert.equal(said.state, "unchecked");
+  assert.equal(said.summary, next.revision.summary);
+  assert.match(said.note, /still being read/u);
+  assert.equal(said.listener_assertions, undefined);
+  assert.deepEqual(said.listener_choices.items.map(({ stance, name }) => [stance, name]), [["avoid", "Smaller artist"]]);
+
+  // The terminal asks for lyric seeds as it opens, and draws while a long history is read in steps.
+  const steps = [];
+  const { domainServices } = state.application;
+  const { getLyricSeeds } = domainServices;
+  state.application.readListeningAhead = async (options) => { await new Promise(setImmediate); steps.push(["read", options]); return true; };
+  domainServices.getLyricSeeds = function () { steps.push(["seeds"]); return getLyricSeeds.call(this); };
+  const seeds = await state.application.getLyricSeeds();
+  state.application.readListeningAhead = readListeningAhead;
+  domainServices.getLyricSeeds = getLyricSeeds;
+  assert.deepEqual(steps, [["read", { checkReading: false }], ["seeds"]]);
+  assert.equal(seeds.subjectId, subjectId);
 
   let output = "";
   await runListenerProfileCommand({ application: state.application, args: ["saved"], output: { write: text => { output += text; } } });

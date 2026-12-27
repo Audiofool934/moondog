@@ -3,6 +3,7 @@ import { Type } from "typebox";
 
 import { createConfiguredRuntime } from "./configured-runtime.mjs";
 import { backgroundRequestHeaders } from "./moondog-model.mjs";
+import { PI_CATALOG_VERSION } from "./public-model-catalog.mjs";
 
 export const MAX_REFLECTION_EPISODES = 24;
 export const MEMORY_AGENT_WORKER_VERSION = "memory-reflection/1";
@@ -273,7 +274,7 @@ export class MemoryAgentRuntime {
     return {
       state: "configured",
       adapter: "pi_memory_agent",
-      pi_version: "1.0.1",
+      pi_version: PI_CATALOG_VERSION,
       worker_version: MEMORY_AGENT_WORKER_VERSION,
       provider: this.provider,
       model: this.modelId,

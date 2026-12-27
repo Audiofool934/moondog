@@ -31,7 +31,7 @@ const handsOn = process.env.MOONDOG_HARNESS_SHOW === "1";
 window.moondogApp = { platform: process.env.MOONDOG_HARNESS_PLATFORM || process.platform,
   pathForFile: () => null, onCommand() {}, setLanguage() {}, setBusy() {}, setPlayback() {},
   showMenu: handsOn ? (items, at) => ipcRenderer.invoke("harness-menu", { items, ...(at ?? {}) }) : async () => null,
-  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null,
+  confirm: async () => false, ask: async () => ({ confirmed: false, checked: false }), chooseFile: async () => null, chooseFolder: async () => null,
   exportPlaylistFiles: async () => {}, version: async () => "0.2.0-beta.1" };
 // A newer Moondog, as the main process reports one; the states below push it.
 const updateListeners = [];
@@ -69,6 +69,10 @@ window.moondogApp.appleMusic = async (command) => {
   return {};
 };
 window.moondogApp.onAppleMusic = (listener) => music.listeners.push(listener);
+// The music as the helper hears it, for the drawings that move with it.
+const soundListeners = [];
+window.moondogApp.onSound = (listener) => soundListeners.push(listener);
+const hear = (sound) => soundListeners.forEach((listener) => listener({ type: "sound", ...sound }));
 
 // Covers are drawn, not fetched: the page allows data: images and the harness needs no network.
 const cover = ([a, b, c], shape) => `data:image/svg+xml;utf8,${encodeURIComponent(
@@ -311,6 +315,7 @@ const coverOf = (playlist) => {
 const REAL = (() => { try { return process.env.MOONDOG_HARNESS_LIBRARY ? JSON.parse(require("node:fs").readFileSync(process.env.MOONDOG_HARNESS_LIBRARY, "utf8")).filter((each) => each.cover) : null; } catch { return null; } })();
 // With a real library the record that plays is one of its own, so its sleeve shows in the room.
 if (REAL?.length) { const playing = TRACKS.find((track) => track.album === "Kind of Blue"); const pick = REAL.find((each) => /kind of blue/iu.test(each.name)) ?? REAL[0]; if (playing) { playing.album = pick.name; playing.artists = [pick.artist]; } }
+let coverless = false;
 function sendLibrary() {
   if (libraryEmpty) {
     send({ type: "library", folders: [], savedRecordings: [], playlists: [{ id: "saved", folderId: null, name: "Saved", origin: "listener", saved: true, position: -1, count: 0, made: 0, cover: null, updatedAt: "2026-11-02T21:00:00.000Z" }] });
@@ -330,6 +335,9 @@ function sendLibrary() {
       setTimeout(() => send({ type: "library-point", ids: REAL.filter((each) => wanted.test(`${each.name} ${each.artist} ${each.genre}`)).slice(0, 60).map((each) => `album:${fold(each.name)}|${fold(each.artist)}`) }), Number(process.env.MOONDOG_HARNESS_POINT_AFTER ?? 4000));
     }
   }
+  sendOpen();
+}
+function sendOpen() {
   if (libraryOpen) send({ type: "library-playlist", id: libraryOpen, playlist: gathered(libraryOpen) ?? LIBRARY.playlists[libraryOpen] ?? null });
 }
 // The library by album, artist and made track, read across the playlists as the store reads it, Saved first.
@@ -390,7 +398,7 @@ function collection() {
     const id = `album:${fold(name)}|${fold(artist)}`;
     if (!artists.has(`artist:${fold(artist)}`)) artists.set(`artist:${fold(artist)}`, { id: `artist:${fold(artist)}`, name: artist, count: 0, cover: null });
     artists.get(`artist:${fold(artist)}`).count += 9;
-    if (!albums.has(id)) albums.set(id, { id, name, artist, count: 9, cover: { artwork_url: cover([`hsl(${hue} 34% 16%)`, `hsl(${(hue + 28) % 360} 38% 38%)`, `hsl(${(hue + 190) % 360} 60% 82%)`], SHAPES[at % SHAPES.length]) } });
+    if (!albums.has(id)) albums.set(id, { id, name, artist, count: coverless ? 1 + at % 14 : 9, cover: coverless && at % 3 ? null : { artwork_url: cover([`hsl(${hue} 34% 16%)`, `hsl(${(hue + 28) % 360} 38% 38%)`, `hsl(${(hue + 190) % 360} 60% 82%)`], SHAPES[at % SHAPES.length]) } });
   }
   const made = entries.filter((entry) => entry.kind === "made");
   const byName = (a, b) => a.name.localeCompare(b.name);
@@ -442,7 +450,8 @@ function place(kind, id, parentId, beforeId) {
   nodes.forEach(([, each], index) => { each.position = index; });
 }
 function library(data) {
-  if (data.type === "library-open") libraryOpen = data.id ?? null;
+  // As in the app, opening a playlist sends that playlist alone.
+  if (data.type === "library-open") { libraryOpen = data.id ?? null; sendOpen(); return; }
   if (data.type === "library-search") send({ type: "library-found", query: data.query, entries: data.query ? gathered(`search:${data.query}`).entries : [] });
   if (data.type === "library-folder-save") {
     if (!data.id) { const id = `lf${LIBRARY.folders.length + 10}`; LIBRARY.folders.push({ id, parentId: data.parentId ?? null, name: data.name, position: 0 }); place("folder", id, data.parentId ?? null, LIBRARY.folders.find((folder) => (folder.parentId ?? null) === (data.parentId ?? null))?.id); }
@@ -665,6 +674,10 @@ const TASTE_HISTORY = (() => {
 })();
 function tastePage() {
   if (taste.empty) return { type: "taste", state: "empty", lines: ["Nothing to look at yet.", "Import your history or library and it will show up here."] };
+  const page = readTaste();
+  return taste.waiting ? { type: "taste", state: "reading", lines: [], reading: page.reading } : page;
+}
+function readTaste() {
   const subjects = TASTE_SUBJECTS.map((subject) => {
     const stance = taste.choices.get(subject.key) ?? null;
     const said = stance === "like" ? "You said: I like this · 2026-10-12" : stance === "avoid" ? "You said: keep this out · 2026-10-20" : null;
@@ -752,7 +765,8 @@ const STATES = {
   },
   playlist(id = "lp1") {
     STATES.library();
-    setTimeout(() => document.querySelector(`[data-library] .row[data-id="${id}"] .open`)?.click(), 260);
+    const open = () => { const row = document.querySelector(`[data-library] .row[data-id="${id}"] .open`); if (row) row.click(); else setTimeout(open, 30); };
+    setTimeout(open, 260);
   },
   "playlist-saved"() { STATES.playlist("saved"); },
   // The room turned to the library: its top level, a folder stepped into, an album opened, and a search.
@@ -773,6 +787,8 @@ const STATES = {
   "library-face-album"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "album:kind of blue|miles davis" }), 400)); },
   "library-face-artist"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "artist:miles davis" }), 400)); },
   "library-face-made"() { STATES["library-face"](() => setTimeout(() => send({ type: "library-made", id: "made" }), 400)); },
+  // Files of the listener's own often carry no picture: most of the wall is drawn from the songs it holds.
+  "library-albums-coverless"() { coverless = true; sendLibrary(); STATES["library-albums"](); },
   "library-albums"() {
     STATES["library-face"](() => {
       if (handsOn) {
@@ -925,6 +941,15 @@ const STATES = {
     send({ type: "turn", state: "error", id: "f1", connection: true, session: "s1" });
     player({ playing: false });
   },
+  // The connection broke in the middle of a reply, with a message waiting behind it.
+  dropped() {
+    ready({ transcript: [{ role: "user", text: "Play something new" }] });
+    send({ type: "turn", state: "start", id: "f2", text: "What should I hear before the last train?", session: "s1" });
+    send({ type: "text", id: "f2", session: "s1", delta: "Two candidates so far. The first is a record you have never played," });
+    send({ type: "queued", session: "s1", items: [{ id: "q1", text: "Keep it instrumental if you can", images: [] }] });
+    send({ type: "turn", state: "error", id: "f2", connection: true, session: "s1" });
+    player({ playing: false });
+  },
   // A Like or Avoid said in chat: the host's own line under the reply, and the save step while it runs.
   "taste-choice"() {
     ready({ transcript: conversation([["Never play The Paper Comets again", "Understood. Staying with the quiet side tonight: *Pink Moon*, then Bill Evans.\n\nSaved: I'll keep The Paper Comets out of what I play and suggest. Tell me any time to change it."]]),
@@ -942,6 +967,7 @@ const STATES = {
   "settings-general"() { STATES.reply(); slash("language"); },
   "settings-about"() { STATES.reply(); slash("help"); },
   "settings-about-beta"() { updateChannel.beta = true; STATES["settings-about"](); },
+  "settings-about-report"() { STATES["settings-about"](); setTimeout(() => document.querySelector('[data-key="make-report"]')?.click(), 300); },
   "settings-about-current"() {
     STATES["settings-about"]();
     setTimeout(() => document.querySelector('.sheet [data-key="update-check"]')?.click(), 300);
@@ -1013,9 +1039,27 @@ const STATES = {
     STATES.reply(); slash("model");
     setTimeout(() => document.querySelector('[data-key="endpoint:edit:endpoint-home"]')?.click(), 200);
   },
+  // Saved: the form shows its working mark, and the stand-in core then refuses it with what to fix.
+  "settings-endpoint-refused"() {
+    STATES["settings-endpoint"]();
+    setTimeout(() => document.querySelector("form.endpoint")?.requestSubmit(), 400);
+  },
   "settings-playback"() { STATES.reply(); slash("service"); },
   // Music generation beside the music services: on, with the pointer on its row; off with the install
   // found; and not found, its row opened to the folder and Check again.
+  // The listener's own folders of music: one read, one being read, and one on a drive that is away.
+  "settings-music-folders"() {
+    STATES.reply();
+    slash("import");
+    setTimeout(() => {
+      send({ type: "music-folders", scanning: { folder: "/Users/example/Music/Bandcamp", read: 148, total: 312 }, folders: [
+        { id: "f1", path: "/Users/example/Music/Records", songs: 1284, available: true, unreadable: 3 },
+        { id: "f2", path: "/Users/example/Music/Bandcamp", songs: 148, available: true, unreadable: 0 },
+        { id: "f3", path: "/Volumes/Tapes/Live", songs: 96, available: false, unreadable: 0 },
+      ] });
+      setTimeout(() => document.querySelector('.sheet [data-key="import:music-folder"]')?.scrollIntoView({ block: "end" }), 200);
+    }, 300);
+  },
   "settings-generation"() { STATES["settings-playback"](); return { hover: '.sheet [data-key="generation:stable-audio"]' }; },
   "settings-generation-off"() {
     ready({ generation: { ...STATUS.generation, state: "off", enabled: false } });
@@ -1122,6 +1166,8 @@ const STATES = {
     setTimeout(() => document.querySelector('[data-key="subject:track:lanterns on the water|juniper & vale"]')?.click(), 250);
     setTimeout(() => document.querySelector('[data-key="why:track:lanterns on the water|juniper & vale"]')?.click(), 450);
   },
+  // A long history still being read: the saved reading stands, the record is being cut.
+  "taste-reading"() { taste.waiting = true; STATES.taste(); },
   "taste-no-reading"() { taste.reading = false; STATES.taste(); },
   "taste-empty"() { taste.empty = true; STATES.taste(); },
   "taste-short"() { taste.from = "2026-04-06"; STATES.taste(); },
@@ -1131,7 +1177,6 @@ const STATES = {
     setTimeout(() => { const record = document.querySelector(".pressing canvas"); record?.focus(); for (let i = 0; i < 4; i += 1) record?.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })); }, 400);
   },
   "taste-focus"() { STATES.taste(); return { hover: ".pressing li:nth-child(4) .person" }; },
-  "settings-about"() { STATES.reply(); slash("help"); },
   "settings-offline"() { STATES.offline(); slash("service"); },
   // NetEase Cloud Music chosen and signed in, playing another artist's recording of a song.
   netease() {
@@ -1246,6 +1291,7 @@ core.onmessage = ({ data }) => {
   if (["label", "delete", "folder-save"].includes(data.type)) relabel(data);
   if (data.type.startsWith("library-")) library(data);
   if (data.type === "models") send({ type: "models", providers });
+  if (data.type === "problem-report") send({ type: "problem-report", text: "Moondog 0.4.0-beta.13\nSystem: darwin 27.3.0 arm64, Node 24.22.0\nServer: running, this process open for 312 min\nModel: deepseek/deepseek-chat\nMusic service: apple_music\nRecent errors:\n  4 min ago, model: ECONNRESET (2 times)\n  51 min ago, tool: library_not_ready\nLog: ~/.local/state/moondog/server.log" });
   if (data.type === "provider-models") send({ type: "provider-models", provider: data.provider,
     models: (PROVIDER_MODELS[data.provider] ?? []).map(([id, name]) => ({ id, name })) });
   if (data.type === "model-list") sendList();
@@ -1436,6 +1482,8 @@ window.__harness = {
   },
   state: null,
   send,
+  // What the app's listening sends while music plays, for checks of what moves with it.
+  hear,
   player,
   collection,
   tastePage,

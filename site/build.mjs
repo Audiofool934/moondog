@@ -12,7 +12,7 @@ import { cp, mkdir, readFile, rm, watch, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { desktopDownloads as chooseDownloads } from "./download.mjs";
+import { desktopDownloads as chooseDownloads, testBuilds } from "./download.mjs";
 import { mirrorDownloads } from "./mirror.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -55,7 +55,7 @@ const policyTag = (document) => `<meta http-equiv="Content-Security-Policy" cont
 // Each platform's file can arrive separately. The Mac offers only a complete stable release; Windows and
 // Linux fall back to their newest beta until they have a stable one (download.mjs).
 async function desktopDownloads() {
-  const fallback = { mac: { url: `${repository}/releases`, version: null }, windows: null, linux: null };
+  const fallback = { mac: { url: `${repository}/releases`, version: null }, windows: null, linux: null, tests: {} };
   if (flags.has("--offline")) return fallback;
   try {
     const token = process.env.GITHUB_TOKEN;
@@ -64,8 +64,10 @@ async function desktopDownloads() {
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const found = await mirrorDownloads(chooseDownloads(await response.json()), { upload: flags.has("--mirror") });
-    return { ...found, mac: found.mac ?? fallback.mac };
+    const releases = await response.json();
+    const found = await mirrorDownloads(chooseDownloads(releases), { upload: flags.has("--mirror") });
+    // A test build is linked where it is, on GitHub; the mirror keeps only the page's own downloads.
+    return { ...found, mac: found.mac ?? fallback.mac, tests: testBuilds(releases) };
   } catch (error) {
     console.warn(`Desktop downloads link to the release list: ${error.message}`);
   }
@@ -75,13 +77,17 @@ const downloads = await desktopDownloads();
 const { mac } = downloads;
 const escapeHTML = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const versionLine = (download) => `Version ${escapeHTML(download.version)}, ${download.beta ? "a test build for x64" : "for x64"}.`;
+const testLine = (platform) => {
+  const build = downloads.tests[platform];
+  return build ? `\n<p class="fine">What's shown here comes from the newest test build, <a href="${escapeHTML(build.url)}">version ${escapeHTML(build.version)}</a>. It has more in it, and more that can go wrong.</p>` : "";
+};
 // Windows installers are not code-signed yet, so SmartScreen asks before the first run.
 const additionalDownloads = [
   ["windows", "Windows", "Open the installer to install Moondog for your account. It isn't signed yet, so Windows asks before it runs: choose More info, then Run anyway. Spotify and Apple Music previews play here; whole Apple Music songs need a Mac."],
   ["linux", "Linux", "Make the AppImage executable, then open it to start Moondog."],
 ].map(([platform, label, instructions]) => {
   const download = downloads[platform];
-  return download ? `<h3 id="${platform}">For ${label}</h3>\n<p>${instructions} Updates download only when you ask.</p>\n<p class="actions"><a class="button" href="${escapeHTML(download.url)}">Download for ${label}</a> <span class="fine">${versionLine(download)}</span></p>` : "";
+  return download ? `<h3 id="${platform}">For ${label}</h3>\n<p>${instructions} Updates download only when you ask.</p>\n<p class="actions"><a class="button" href="${escapeHTML(download.url)}">Download for ${label}</a> <span class="fine">${versionLine(download)}</span></p>${testLine(platform)}` : "";
 }).join("\n");
 // The intro's button follows the visitor's system (page.mjs). The Mac's line is the one shown without a
 // script; each line names the other systems the same way, so none reads as the main one. Linux goes to
@@ -124,9 +130,16 @@ const browserPlugin = {
   },
 };
 
-// The documents. The page and the guide name the Mac download. The window's markup is the app's own
-// index.html, with this page's policy and bundle, three resting traffic lights where the app's sit, and
-// its composer set aside from the first frame, where the page's cover speaks (window/host.css).
+// The app's own index.html as one of this site's windows: this page's policy, the named bundle, and three
+// resting traffic lights where the app's sit.
+const appWindow = async (name) => (await readFile(path.join(root, "app", "renderer", "index.html"), "utf8"))
+  .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/u, policyTag("window"))
+  .replace('href="renderer.css"', `href="${name}.css"`)
+  .replace(/(<textarea[^>]*?) autofocus/u, "$1")
+  .replace('<script type="module" src="renderer.js"></script>',
+    `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>\n  <script type="module" src="${name}.js"></script>`);
+// The documents. The page and the guide name the Mac download. The scene's window sets its composer aside
+// from the first frame, where the page's cover speaks (window/host.css).
 const withMac = (html) => html
   .replaceAll("{{mac.url}}", mac.url)
   .replaceAll("{{mac.version}}", mac.version ? `Version ${mac.version}` : "From the releases page");
@@ -134,29 +147,20 @@ const documents = {
   "index.html": async () => withMac(await readFile(path.join(here, "index.html"), "utf8"))
     .replace("<!-- policy -->", policyTag("page"))
     .replace("{{intro.actions}}", introActions)
+    .replace("{{mac.test}}", testLine("mac"))
     .replace("{{desktop.downloads}}", additionalDownloads),
   "start.html": async () => withMac(await readFile(path.join(here, "start.html"), "utf8"))
     .replace("<!-- policy -->", policyTag("guide")),
-  "window.html": async () => (await readFile(path.join(root, "app", "renderer", "index.html"), "utf8"))
-    .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/u, `${policyTag("window")}\n  <meta name="referrer" content="no-referrer">`)
-    .replace('href="renderer.css"', 'href="window.css"')
-    .replace(/(<textarea[^>]*?) autofocus/u, "$1")
-    .replace("<body>", '<body class="waiting">')
-    .replace('<script type="module" src="renderer.js"></script>',
-      '<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>\n  <script type="module" src="window.js"></script>'),
+  "window.html": async () => (await appWindow("window"))
+    .replace(/(<meta http-equiv="Content-Security-Policy"[^>]*>)/u, '$1\n  <meta name="referrer" content="no-referrer">')
+    .replace("<body>", '<body class="waiting">'),
 };
 // The film (film/): its stage, and the app's window on the scene's core and on the harness's core. They
 // are built only when asked for, and nothing on the page links them.
-const filmWindow = (name) => async () => (await readFile(path.join(root, "app", "renderer", "index.html"), "utf8"))
-  .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/u, policyTag("window"))
-  .replace('href="renderer.css"', `href="${name}.css"`)
-  .replace(/(<textarea[^>]*?) autofocus/u, "$1")
-  .replace('<script type="module" src="renderer.js"></script>',
-    `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>\n  <script type="module" src="${name}.js"></script>`);
 if (flags.has("--film")) Object.assign(documents, {
   "film.html": () => readFile(path.join(here, "film", "film.html"), "utf8"),
-  "room.html": filmWindow("room"),
-  "harness.html": filmWindow("harness"),
+  "room.html": () => appWindow("room"),
+  "harness.html": () => appWindow("harness"),
 });
 // Cloudflare keeps scripts and styles for hours, so a published document asks for each one by its
 // content: a new deploy never pairs new markup with an old stylesheet.

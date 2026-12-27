@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 
+import { writePrivateJson } from "../../core/state-directory.mjs";
 import { acquirePrivateFileLock, resolveMoondogAuthFile } from "./persistent-credential-store.mjs";
 
 // Moondog's own model: one model named Moondog, answered by Moondog's gateway (see gateway/). A
@@ -139,12 +139,9 @@ export async function saveInvite(value, environment = process.env, options = {})
   const file = resolveInviteFile(environment);
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const release = await acquirePrivateFileLock(file);
-  const temporary = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, `${JSON.stringify({ version: DOCUMENT_VERSION, code, label: allowance.label }, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    await rename(temporary, file);
+    await writePrivateJson(file, { version: DOCUMENT_VERSION, code, label: allowance.label });
   } finally {
-    await rm(temporary, { force: true });
     await release();
   }
   return allowance;

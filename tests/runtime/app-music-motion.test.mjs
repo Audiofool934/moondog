@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
+import { heardLand } from "../../app/renderer/scenes.mjs";
 
 // Frames run by hand, 16 ms apart, in place of the window's animation frames.
 function frames() {
@@ -62,4 +63,18 @@ test("the composer's lip lowers most where the pitch leans, stays flat at rest a
   assert.ok(at(0.15, { pitch: 0 }) > at(0.5, { pitch: 0 }), "C leans to the left");
   assert.equal(at(0.5, { level: 0 }), 0);
   assert.ok(at(0.5, { level: 1, pulse: 1, tempo: 120 }) <= 8);
+});
+
+test("the hills rise where the notes lie, a fifth apart, and stay flat in silence", () => {
+  const only = (...notes) => Array.from({ length: 12 }, (_, note) => (notes.includes(note) ? 1 : 0));
+  const top = (chroma) => {
+    let best = 0;
+    for (let x = -1.7; x <= 1.7; x += 0.01) if (heardLand(x, { level: 1, chroma }) > heardLand(best, { level: 1, chroma })) best = x;
+    return best;
+  };
+  const [C, G, D] = [0, 7, 2].map((note) => top(only(note)));
+  assert.ok(C < G && G < D, "Fifths run from left to right");
+  assert.ok(Math.abs((G - C) - (D - G)) < 0.021, "Each fifth is the same step");
+  assert.ok(heardLand(C, { level: 0.2, chroma: only(0) }) < heardLand(C, { level: 1, chroma: only(0) }), "Louder is higher");
+  assert.equal(heardLand(C, { level: 1, chroma: only() }), 0);
 });

@@ -4,14 +4,14 @@
 
 <h1 align="center">Moondog</h1>
 
-<p align="center">Version 0.4.0-beta.12</p>
+<p align="center">Version 0.4.0-beta.13</p>
 
 <p align="center"><strong>On the air, just for you.</strong></p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/demo/moondog-desktop-dark.png">
-    <img src="assets/demo/moondog-desktop-light.png" width="1000" alt="Moondog's desktop window: a request for a late train home, the host's answer with three songs, and the player with the cover of Last Tram Home and two songs up next">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/demo/moondog-desktop-dark.webp">
+    <img src="assets/demo/moondog-desktop-light.webp" width="1000" alt="Moondog's desktop window: a request for a late train home, the host's answer with three songs, and the player with the cover of Last Tram Home and two songs up next">
   </picture>
 </p>
 
@@ -33,6 +33,7 @@ The agent is built on [Pi](https://github.com/earendil-works/pi).
 | --- | --- |
 | Mac, Apple silicon | Download the signed, notarized app from the [project page](https://moondog.audiofool.ai) or [Releases](https://github.com/Audiofool934/moondog/releases/latest). |
 | Windows, x64 | A test build from the same places. It is not code-signed yet, so SmartScreen asks before it opens. |
+| Linux, x64 | An AppImage, in beta for now, from the [project page](https://moondog.audiofool.ai). Make it executable, then open it. |
 | Terminal, macOS or Linux | `npm install --global @audiofool/moondog`, then `moondog`. Needs Node.js 22.19.0 or newer. |
 
 The [getting-started guide](https://moondog.audiofool.ai/start.html) goes from the first run to the first song: the music service, the model, and your history.
@@ -89,6 +90,7 @@ Moondog shows you what is inside before anything is saved, and the original file
 | Last.fm | Your scrobbles and loved tracks, read by username. |
 | QQ Music and NetEase | Any public playlist, from its share link. |
 | ListenBrainz | A saved listens file. |
+| Your own music files | A folder of songs, added in Settings › Import, by dropping it on the window, or with `/library add-folder` in the terminal. They join your library, and Moondog plays them itself. |
 
 The [terminal guide](docs/TERMINAL_GUIDE.md#import-and-inspect-listening-history) has every format.
 
@@ -123,7 +125,6 @@ It is kept in the same local database as memory, with every revision, and never 
 A new conversation sees only the practice names and descriptions.
 The full instructions load when the current request needs one.
 Open them with `moondog skills list` and `moondog skills show <name>`, turn one off with `moondog skills archive <name>`, and bring it back with `moondog skills restore <name>`.
-The learned practices note records the transaction, validation, and limits.
 
 ## On the air
 
@@ -173,6 +174,8 @@ The [terminal guide](docs/TERMINAL_GUIDE.md) has every command and key.
 
 Your profile is stored on your computer.
 When you talk, your model gets your messages and the parts of your profile it needs to answer.
+That can include the titles, artists and albums of songs in your library, your own music files among them. The files themselves, and where they are, are not sent.
+While one of your files plays with the player open, Up next can send the model up to 60 of their titles and artists to pick from.
 The profile builder sends it a compact summary of your music evidence when you ask for a build, and again when Moondog refreshes a reading you already have.
 The agent talks only to the services you set up, and to public music catalogs to find songs and similar artists.
 Web search sends the question or the link you give it, and nothing from your profile, history, or files.
@@ -187,6 +190,7 @@ Read the [connection and data details](docs/TERMINAL_GUIDE.md) before you connec
 - [Project page](site/README.md): how the page plays the scene in the app's real window, in a browser, on made-up data.
 - [Private Tasteprint](docs/PRIVATE_TASTEPRINT.md): what the evidence can support, and what a report reveals about you.
 - [Product charter](docs/PRODUCT_CHARTER.md) and [public roadmap](docs/ROADMAP.md): where Moondog is headed, and what it will not do.
+- [Runtime and server spec](docs/RUNTIME_SERVER.md) for sharing live conversations between the desktop and the terminal, and a [vision note](docs/RUNTIME_SERVER_VISION.md) on what could follow.
 - [Evaluating the host](docs/LISTENING_EVAL.md) with fictional listeners and a simulated player.
 - [Contribution guide](CONTRIBUTING.md): local setup, checks, and how private data is kept out.
 - [Release status](docs/PUBLIC_RELEASE_READINESS.md): what is published, and what the checks cover.

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const SCREEN_SOURCES = ["src/surfaces/cli", "src/core/capability-catalog.mjs"];
+const SCREEN_SOURCES = ["src/surfaces/cli", "src/core/capability-catalog.mjs"];
 const literal = String.raw`"((?:[^"\\]|\\.)*)"`;
 const single = new RegExp(String.raw`\btr\(\s*${literal}`, "gu");
 const marked = new RegExp(String.raw`\bN_\(\s*${literal}`, "gu");

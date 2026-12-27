@@ -5,7 +5,9 @@
 .shelf { position: relative; flex: 1; min-height: 0; }
 .shelf, .face { --shelf: 920px; }
 .shelf-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px; container-type: inline-size;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+  /* Rows fade out under the bar, whose own words stand over them, and above the composer. The keyboard keeps its row clear of both. */
+  scroll-padding-block: calc(var(--bar) + 12px) 24px;
+  mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 12px), #000 calc(var(--bar) + 12px), #000 calc(100% - 24px), transparent); }
 .shelf-head, .shelf-tracks, .shelf-empty { max-width: var(--shelf); margin-inline: auto; }
 .shelf-head { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
 /* The sleeve lies on the sheet: a hairline round it and the cast under it. A blank one is a patch of the screen. */
@@ -13,6 +15,20 @@
 .shelf-art img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; animation: cover-in 420ms var(--out) both; }
 .shelf-art:not(.round, .blank-art, .album-art)::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;
   background: var(--cast); -webkit-mask-image: var(--cast-fade); mask-image: var(--cast-fade); -webkit-mask-composite: source-in; mask-composite: intersect; }
+/* The record, pulled part of the way out of its sleeve as the playlist opens. It stands behind the picture. */
+.shelf-art:has(.shelf-record) { isolation: isolate; margin-inline-end: 44px; }
+.shelf-record { position: absolute; z-index: -1; inset: 3px; border-radius: 50%; background: var(--surface); translate: 34% 0; animation: pull 620ms 120ms var(--out) backwards; }
+.shelf-record.out { animation: none; }
+.shelf-record .song-bands { inset: -4%; width: 108%; height: 108%; }
+@keyframes pull { from { translate: 0 0; } }
+@container (max-width: 520px) { .shelf-art:has(.shelf-record) { margin-inline-end: 0; } .shelf-record { display: none; } }
+@media (prefers-reduced-motion: reduce) { .shelf-record { animation: none; } }
+/* A sleeve on its way between the library and its page: over its neighbours, and already printed. */
+.travelling { z-index: 5; }
+.travelling img { animation: none; }
+.shelf-art.travelling ~ .shelf-meta, .shelf-head:has(> .travelling) ~ * { animation: page-in 260ms 60ms var(--soft) backwards; }
+@keyframes page-in { from { opacity: 0; } }
+.shelf.opening > .shelf-scroll { opacity: 0; }
 .shelf-art.blank-art { display: grid; place-items: center; color: var(--text-4); }
 .shelf-art.blank-art .icon { width: 44px; height: 44px; }
 .shelf-meta { min-width: 0; flex: 1; padding-bottom: 2px; }
@@ -34,12 +50,14 @@
 .shelf-play:disabled { opacity: 0.35; transform: none; pointer-events: none; }
 .shelf-play.disc:hover { transform: none; }
 .shelf-play .icon:not(.disc-glyph) { width: 16px; height: 16px; }
-.shelf-tracks { list-style: none; margin-block: 0; padding: 0; display: grid; gap: 1px; min-height: 40px; }
+.shelf-tracks { list-style: none; margin-block: 0; padding: 0; display: grid; gap: 1px; min-height: 40px; outline: 0; }
+/* Only the rows in view are in a long list, so the page stays where it is as they come and go. */
+.shelf-tracks.long { overflow-anchor: none; align-content: start; --index: 40px; }
 .shelf-row { position: relative; display: flex; align-items: center; border-radius: var(--r-2); outline: 0; transition: background-color var(--quick) var(--soft); }
 .shelf-row:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .shelf-row.selected { background: var(--current); }
 .shelf-row:has(.shelf-open:active) { background: var(--press); }
-.shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: 22px 36px minmax(0, 1fr); align-items: center; gap: 12px;
+.shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--index, 22px) 36px minmax(0, 1fr); align-items: center; gap: 12px;
   padding: 6px 38px 6px 6px; text-align: start; border-radius: var(--r-2); }
 /* The row's lead: its number, a play mark under the pointer, and three dots for the song the player holds. */
 .shelf-index { display: grid; place-items: center end; height: 22px; font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -62,7 +80,7 @@
 .shelf-row:not(.gone) .shelf-index:hover .shelf-go { fill: currentColor; }
 .shelf-album { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--t-small); color: var(--text-3); }
 @container (min-width: 700px) {
-  .shelf-open { grid-template-columns: 22px 36px minmax(0, 1.1fr) minmax(0, 1fr); }
+  .shelf-open { grid-template-columns: var(--index, 22px) 36px minmax(0, 1.1fr) minmax(0, 1fr); }
   .shelf-album { display: block; }
 }
 .one-album .shelf-open { min-height: 35px; grid-template-columns: 22px minmax(0, 1fr) minmax(0, auto); }
@@ -73,6 +91,8 @@
 .one-album .shelf-album .icon { width: 14px; height: 14px; flex: none; }
 @media (prefers-reduced-motion: reduce) { .shelf-row.sounding .shelf-bars i { animation: none; } }
 .shelf-row .sleeve { width: 36px; height: 36px; border-radius: var(--r-sleeve); overflow: hidden; background: var(--hover); box-shadow: var(--edge); }
+.small-record { display: block; width: 100%; height: 100%; fill: none; stroke: rgb(var(--ink-rgb) / 0.34); stroke-width: 0.8; }
+.small-record .label { fill: rgb(var(--ink-rgb) / 0.34); stroke: none; }
 .shelf-row .sleeve img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .shelf-words { display: grid; min-width: 0; }
 .shelf-words strong, .shelf-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -84,8 +104,8 @@
 .shelf-row .more:hover { background: var(--surface); box-shadow: var(--edge); color: var(--text); }
 /* A made track whose audio a stream already let go keeps its place and receipt: its name steps back and its sleeve is
    printed thin. */
-.shelf-row.gone .shelf-words strong { color: var(--text-3); }
-.shelf-row.gone .sleeve img { filter: grayscale(1); opacity: 0.55; }
+.shelf-row:is(.gone, .away) .shelf-words strong { color: var(--text-3); }
+.shelf-row:is(.gone, .away) .sleeve img { filter: grayscale(1); opacity: 0.55; }
 /* Up one level, to the library's top: a chevron pointing back, where the playlist's sleeve begins. */
 .shelf-back { display: grid; margin: -14px 0 10px max(-6px, calc((100% - var(--shelf)) / 2 - 6px)); color: var(--mark); }
 .shelf-back .icon { width: 13px; height: 13px; }
@@ -125,6 +145,15 @@
 .tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; animation: cover-in 420ms var(--out) both; }
 .tile-art.blank-art { color: var(--text-4); }
 .tile-art.blank-art .icon { width: 30%; height: 30%; }
+/* An album with no picture has a print of its own (sleeves.mjs), in the ink on paper or in the paper on ink. */
+.printed-sleeve { display: block; width: 100%; height: 100%; border-radius: inherit; }
+.printed-sleeve rect, .printed-sleeve.night path { fill: var(--sleeve-paper); }
+.printed-sleeve path, .printed-sleeve.night rect { fill: var(--sleeve-ink); }
+/* A sleeve with no picture shows its songs as bands of grooves, with the glyph on the label. */
+.song-bands { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: rgb(var(--ink-rgb) / 0.5); stroke-width: 0.9; }
+.song-bands :is(.edge, .bare) { stroke: rgb(var(--ink-rgb) / 0.22); }
+.song-bands + .icon { position: relative; }
+.tile-art .song-bands + .icon, .album-art .song-bands + .icon, .shelf-art .song-bands + .icon { width: 17%; height: 17%; color: var(--text-3); }
 /* A folder's sleeve: a stack, two more sleeves' edges showing above the top one, which carries four of the
    covers inside it once it holds that many. */
 .tile.stack .tile-art { box-shadow: var(--sleeve), 0 -5px 0 -3px rgb(var(--ink-rgb) / 0.34), 0 -10px 0 -7px rgb(var(--ink-rgb) / 0.18); }
@@ -159,8 +188,7 @@
 .face-songs .shelf-go { color: var(--text); }
 .face-songs .shelf-bars i { background: var(--text); }
 @container (min-width: 700px) { .face-songs .shelf-open { grid-template-columns: 36px minmax(0, 1.1fr) minmax(0, 1fr); } }
-.face-note, .face-empty { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
-.face-empty { margin-top: 6px; }
+.face-note { margin: 0; font-size: var(--t-ui); color: var(--text-3); }
 
 /* The switch between the room's two faces holds the middle of the bar alone; a folded record fades out under it. */
 .flip { display: flex; gap: 2px; pointer-events: auto; animation: rise var(--enter) var(--out) both; }
@@ -171,6 +199,15 @@
 /* The conversation's half is the host: the small logo, in the bar's ink. */
 .flip .flip-host { width: 19px; height: 19px; display: block; }
 .flip .flip-host svg { width: 100%; height: 100%; display: block; overflow: visible; }
+/* An artist's albums, in one row above the songs until their heading opens them all. */
+.artist-albums, .shelf-songs { max-width: var(--shelf); margin-inline: auto; }
+.artist-albums { margin-bottom: 28px; }
+.artist-albums-all { display: flex; align-items: center; gap: 6px; padding: 0; font: inherit; color: inherit; border-radius: var(--r-1); }
+.artist-albums-count { font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.artist-albums-all .icon { width: 12px; height: 12px; color: var(--mark); transition: rotate var(--quick) var(--soft); }
+.artist-albums-all[aria-expanded="true"] .icon { rotate: 90deg; }
+.artist-albums-all:disabled .icon { display: none; }
+.artist-albums-all:not(:disabled):hover { color: var(--text); }
 .shelf-empty { margin-top: 6px; padding-inline-start: 6px; font-size: var(--t-ui); color: var(--text-3); }
 /* The host's short answer on the Library, above the composer: a paper slip, so it reads over the room's lower edge. */
 .library-reply { display: block; width: fit-content; max-width: var(--column); margin: 0 auto 6px; padding: 4px 12px; border-radius: var(--r-2); background: var(--surface); box-shadow: var(--edge);

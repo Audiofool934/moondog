@@ -1,10 +1,12 @@
+import { signalWithin } from "../../core/host.mjs";
 import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { MOONDOG_USER_AGENT } from "../user-agent.mjs";
+import { isPlainObject, normalizeForMatch } from "../../core/values.mjs";
 
-export const LISTENBRAINZ_RECORDING_TRACK_NAMESPACE =
+const LISTENBRAINZ_RECORDING_TRACK_NAMESPACE =
   "1ea3cad6-a0a2-58a5-a584-64953336f69f";
 
-export const OPEN_MUSIC_SIMILARITY_LIMITS = Object.freeze({
+const OPEN_MUSIC_SIMILARITY_LIMITS = Object.freeze({
   artistNameLengthMax: 512,
   outputTracksMax: 12,
   wikidataSearchResultsMax: 8,
@@ -36,12 +38,6 @@ export class OpenMusicSimilarityError extends Error {
 
 function fail(code, message, provider) {
   throw new OpenMusicSimilarityError(code, message, provider);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function cleanText(value, maximum) {
@@ -76,15 +72,6 @@ function requiredArtistName(value) {
     );
   }
   return cleaned.replace(/\s+(?:feat\.?|featuring|ft\.?)\s+.+$/iu, "").trim();
-}
-
-function normalizeForMatch(value) {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase("und")
-    .replace(/["'‘’“”`]/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
 }
 
 function languageForArtist(value) {
@@ -233,7 +220,7 @@ export function createWikidataArtistResolver({
           accept: "application/json",
           "user-agent": agent,
         },
-        signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs)]),
+        signal: signalWithin(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs, signal),
       });
       return await responseJson(response, "Wikidata", "wikidata");
     } catch (error) {
@@ -478,7 +465,7 @@ export function createListenBrainzArtistRadioClient({
           accept: "application/json",
           "user-agent": agent,
         },
-        signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs)]),
+        signal: signalWithin(OPEN_MUSIC_SIMILARITY_LIMITS.requestTimeoutMs, signal),
       });
       const resetIn = headerInteger(response, "x-ratelimit-reset-in");
       const retryAfter = headerInteger(response, "retry-after") ?? resetIn;

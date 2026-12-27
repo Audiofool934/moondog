@@ -59,7 +59,13 @@
     </section>
 
     <section class="part" aria-labelledby="history-title">
-      <h2 id="history-title">It starts with what you've played</h2>
+      <div class="part-side">
+        <h2 id="history-title">It starts with what you've played</h2>
+        <figure class="print">
+          <canvas data-poster role="img" aria-label="A record engraved from eleven years of a made-up listener's plays: each band is a year, and its lines thicken in the weeks with more music."></canvas>
+          <figcaption>Eleven years of a made-up listener. Each band is a year, and its lines thicken with the music.</figcaption>
+        </figure>
+      </div>
       <div class="part-body">
         <p>Bring your history from the services you already use. Moondog shows you what's inside before anything is saved, never touches your files, and changes nothing if you import the same file twice.</p>
         <dl class="sources">
@@ -106,7 +112,7 @@
         <p>Moondog names what play counts can never tell it about you. It is just as plain about where your data goes.</p>
         <ul class="ledger">
           <li>Your history, your profile and your conversations are stored on your computer.</li>
-          <li>When you build a profile, Moondog sends a compact summary of your music evidence to the model you picked, and sends it again when it refreshes a reading you already have. When you talk, your messages and the parts of your profile it needs go to that model too.</li>
+          <li>When you build a profile, Moondog sends a compact summary of your music evidence to the model you picked, and sends it again when it refreshes a reading you already have. When you talk, your messages and the parts of your profile and library it needs go to that model too. That can include the titles, artists and albums of your own music files, and Up next sends it some of their titles and artists while one plays. The files themselves are never sent.</li>
           <li>When Moondog looks something up on the web, the question or the link goes to the search service you set up, and nothing else. An image you attach goes to the model that reads it.</li>
           <li>Spotify, Apple Music and NetEase see only what you connect and ask for. Moondog changes playlists only when you ask, removes something from your library only after you confirm it, and never posts or spends money. Each NetEase search sends a short summary of the request.</li>
           <li>For the lyric on the sleeve, Moondog asks LRCLIB for the words to a song in your profile, by its title and artist, and sends nothing else.</li>
@@ -121,7 +127,7 @@
         <p>After the download, the <a href="start.html">getting-started guide</a> goes from the first run to the first song.</p>
         <h3 id="mac">For Mac</h3>
         <p>Open the download and drag Moondog to Applications. It's notarized by Apple. When a new version is out, an Update button appears, and nothing downloads until you click it.</p>
-        <p class="actions"><a class="button" href="{{mac.url}}">Download for Mac</a> <span class="fine">{{mac.version}}, for Apple silicon.</span></p>
+        <p class="actions"><a class="button" href="{{mac.url}}">Download for Mac</a> <span class="fine">{{mac.version}}, for Apple silicon.</span></p>{{mac.test}}
         {{desktop.downloads}}
         <h3 id="terminal">In a terminal</h3>
         <p>On macOS or Linux, with Node.js 22.19 or newer. The terminal and the desktop app share your profile, your sign-ins and your conversations.</p>
@@ -135,6 +141,7 @@ moondog</code></pre>
     </section>
   </main>
 
+  <canvas class="land" aria-hidden="true" data-hills></canvas>
   <footer class="liner">
     <img src="static/moondog-logo.svg" width="72" height="72" alt="The Moondog logo: a dog in headphones inside a moon that is also a record">
     <div>

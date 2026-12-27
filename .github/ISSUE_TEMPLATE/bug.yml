@@ -64,7 +64,7 @@ body:
     id: sanitized_evidence
     attributes:
       label: Sanitized evidence
-      description: Paste only bounded output with personal paths, music history, provider identifiers, and credentials removed.
+      description: Settings › About › Make a report, or `moondog doctor`, gives a short report to paste here. Paste only bounded output with personal paths, music history, provider identifiers, and credentials removed.
       render: shell
     validations:
       required: false

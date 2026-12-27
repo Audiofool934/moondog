@@ -1,11 +1,12 @@
 import { createSpotifyWebApiClient } from "./web-api-client.mjs";
 import { readSpotifyLibrarySnapshot } from "./library-snapshot.mjs";
+import { isPlainObject } from "../../core/values.mjs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
-export const SPOTIFY_SERVICE_LIMITS = Object.freeze({
+const SPOTIFY_SERVICE_LIMITS = Object.freeze({
   deviceIdLengthMax: 256,
   playbackUrisMax: 100,
   positionMsMax: 86_400_000,
@@ -55,12 +56,6 @@ function failDeviceSelection(code, message, devices) {
   const error = new SpotifyServiceError(code, message, { actionNotDispatched: true });
   error.availableDevices = devices.slice(0, 20).map(({ name, type, is_active, is_restricted }) => ({ name, type, is_active, is_restricted }));
   throw error;
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function inputObject(value) {

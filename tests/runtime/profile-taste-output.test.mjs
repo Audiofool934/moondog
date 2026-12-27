@@ -6,6 +6,9 @@ import { buildTasteProfileModel } from "../../src/surfaces/cli/taste-profile-mod
 import { projectListeningProfile } from "../../src/profile/listening-profile-projection.mjs";
 import { createListeningHistoryProfileProjection } from "../../src/profile/spotify-archive-taste.mjs";
 
+// The dates below are read where UTC is the listener's own time.
+process.env.TZ = "UTC";
+
 test("the Taste overview and import report count listening time and plays from the same eligible rows", () => {
   const track = { track_ref_id: "11111111-1111-4111-8111-111111111111", title: "Low Light", artist_credits: [{ name: "Silver Lamp" }] };
   const play = { track, event: { occurred_at: "2021-05-15T12:00:00.000Z", event_type: "play_observed", played_ms: 60000 } };

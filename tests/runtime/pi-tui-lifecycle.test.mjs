@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import { CURSOR_MARKER, TuiAltScreen, getCapabilities, getCellDimensions, setCapabilities, setCellDimensions, visibleWidth } from "@earendil-works/pi-tui";
@@ -1711,10 +1712,11 @@ for (const toolsExecuted of [false, true]) {
     terminal.send("Tell me about this song.");
     terminal.send("\r");
     await failedPrompt;
-    await waitFor(() => terminal.output.includes("ECONNRESET"));
+    const reason = toolsExecuted ? /The connection to the model\s+dropped\./u : /Couldn't reach the model\./u;
+    await waitFor(() => reason.test(stripVTControlCharacters(terminal.output)));
     const output = stripVTControlCharacters(terminal.output);
     assert.match(output, /Trying again \(1\/2\)/u);
-    assert.doesNotMatch(output, /Something went wrong:|The model couldn't answer/u);
+    assert.doesNotMatch(output, /ECONNRESET|Something went wrong:|The model couldn't answer/u);
     assert.equal(prompts.length, 1);
     if (toolsExecuted) {
       assert.match(output, /Check what happened/u);
@@ -2010,6 +2012,8 @@ test("TUI offers API providers before any model is selected", async (context) =>
 
 test("TUI can authorize Spotify and reload Spotify agent tools", async () => {
   const terminal = new FakeTerminal();
+  // In a conversation, only a window this wide has room for Spotify in the header.
+  terminal.columns = 120;
   const signalTarget = new EventEmitter();
   const calls = [];
   let spotifyReady = false;
@@ -2356,7 +2360,7 @@ test("the actual home viewport stays filled through resize and multiline draft r
     assert.equal(frame.previousViewportTop, 0, "home keeps the header on the fixed screen");
     const lines = frame.previousLines.map(stripVTControlCharacters);
     assert.match(lines[0], /^ MOONDOG/u);
-    assert.match(lines[1], /faux-1/u);
+    assert.match(lines[terminal.columns >= 72 ? 0 : 1], /faux-1/u);
     assert.match(lines.at(-1), hasDraft ? /enter send|commands/u : /tab explore|\/resume history/u);
     assert.ok(lines.some((line) => line.includes(" YOU ")), "the input border must remain visible");
     const footerRows = terminal.rows >= 20 ? 2 : 1;
@@ -2499,6 +2503,47 @@ test("a reply that breaks after something happened says what happened and why it
   await breaks({ refusal: { code: "moondog_daily_allowance_used", message: "raw words" } }, "You've used today's Moondog allowance.");
   await breaks({ refusal: { code: "moondog_new_reason", message: "A reason with no words here yet." } }, "A reason with no words here yet.");
   await breaks({ connectionFailed: true }, "The connection to the model dropped.");
+});
+
+test("a reply whose connection breaks keeps its words in the terminal, and holds what waits until one ends well", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  let frame;
+  const doRender = TuiAltScreen.prototype.doRender;
+  context.mock.method(TuiAltScreen.prototype, "doRender", function () {
+    doRender.call(this);
+    frame = this.captureRenderState();
+  });
+  const screen = () => frame?.previousLines.map(stripVTControlCharacters).join(" ").replace(/\s+/gu, " ") ?? "";
+  const prompts = [];
+  const cut = Promise.withResolvers();
+  const running = runMoondogTui({
+    application: { ...fakeApplication(), locale: "en" }, terminal, signalTarget,
+    runtime: { ...configuredFakeRuntime(prompts), async prompt(text, callbacks) {
+      prompts.push(text);
+      if (prompts.length > 1) { callbacks.onTextDelta(`Heard: ${text}`); return { status: "completed", text: `Heard: ${text}` }; }
+      callbacks.onTextDelta("Two candidates so far.");
+      await cut.promise;
+      throw Object.assign(new Error("DeepSeek could not complete the model request (ECONNRESET). Check your connection or proxy settings."), { code: "model_connection_failed" });
+    } },
+    environment: { TERM: "xterm-256color", MOONDOG_ART: "ascii", MOONDOG_MOTION: "off", MOONDOG_LANGUAGE: "en" },
+  });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  await waitForStart(terminal);
+  const say = (text) => { terminal.send(text); terminal.send("\r"); };
+  say("What now?");
+  await waitFor(() => screen().includes("Two candidates so far."));
+  say("And after that?");
+  await waitFor(() => screen().includes("1 queued"));
+  cut.resolve();
+  await waitFor(() => screen().includes("waiting messages go after the next reply"));
+  for (const words of ["Two candidates so far.", "The connection to the model dropped.", "And after that?"]) assert.ok(screen().includes(words), words);
+  assert.ok(!screen().includes("ECONNRESET"));
+  assert.deepEqual(prompts, ["What now?"]);
+  terminal.send("\u001b[A");
+  terminal.send("\r");
+  await waitFor(() => prompts.length === 3);
+  assert.deepEqual(prompts, ["What now?", "What now?", "And after that?"]);
 });
 
 test("the listening room switches its own screen text with /language, including wide Chinese text", async (context) => {
@@ -2644,10 +2689,10 @@ test("home artwork and lyrics animate, pause during interaction, and stop with m
   const expectMotion = async (label) => {
     await delay(25);
     terminal.output = "";
-    await delay(300);
-    const frames = terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? [];
-    assert.ok(frames.length >= 2, `${label}: the idle homepage must display successive animation frames`);
-    assert.ok(new Set(frames).size >= 2, `${label}: successive rendered frames must visibly differ`);
+    // A busy machine can hold a frame back, so wait for two that differ rather than for a set time.
+    const frames = () => new Set(terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? []);
+    await waitFor(() => frames().size >= 2, 10_000).catch(() => {});
+    assert.ok(frames().size >= 2, `${label}: the idle homepage must display successive animation frames that visibly differ`);
   };
   const expectStill = async (label) => {
     await delay(25);
@@ -2693,6 +2738,30 @@ test("home artwork and lyrics animate, pause during interaction, and stop with m
   await running;
   await expectStill("after exit");
   assert.equal(terminal.stopCount, 1);
+});
+
+test("the home record rests when nobody is at the terminal, and turns again when someone is", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  const running = runMoondogTui({ application: fakeApplication(), runtime: fakeRuntime(), terminal, signalTarget, homeRestMs: 600,
+    environment: { TERM: "xterm-256color", COLORTERM: "truecolor", MOONDOG_ART: "braille", MOONDOG_MOTION: "on" } });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  const rests = async () => {
+    for (const deadline = performance.now() + 10_000; ;) {
+      const drawn = terminal.output;
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      if (drawn === terminal.output) return;
+      assert.ok(performance.now() < deadline, "the record must come to rest");
+    }
+  };
+  await waitForStart(terminal);
+  await waitFor(() => terminal.output.length > 0);
+  await rests();
+  terminal.output = "";
+  // The terminal says that it has the focus again.
+  terminal.send("\x1b[I");
+  await waitFor(() => new Set(terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? []).size >= 2, 10_000);
+  await rests();
 });
 
 test('Alt+R rewinds in place before a selected message and sends only after editing, and /branch keeps an original', async context => {
@@ -2947,11 +3016,14 @@ test("update check remains in the room and a late startup notice cannot replace 
 
 test("queued update waits for current listening work, saves later drafts and restores terminal before returning", async () => {
   const terminal = new FakeTerminal(), signalTarget = new EventEmitter();
-  let started = false, release, updateCalls = 0, pending;
+  let started = false, release, updateCalls = 0;
+  const saved = new Map();
   const gate = new Promise(resolve => { release = resolve; });
   const runtime = { ...fakeRuntime(), publicStatus: () => ({ state: "configured", provider: "fixture", model: "fixture" }),
     async prompt() { started = true; await gate; return { status: "completed", text: "Listening work completed." }; } };
-  const running = runMoondogTui({ application: { ...fakeApplication(), conversationPending: value => { pending = value; } }, runtime, terminal, signalTarget,
+  const running = runMoondogTui({ application: { ...fakeApplication(), 
+      acceptInput: ({ runId, text }) => { saved.set(runId, { text, state: "queued" }); return { runId, state: "queued", duplicate: false }; },
+      moveInput: (runId, state) => { saved.get(runId).state = state; return true; } }, runtime, terminal, signalTarget,
     providers: () => [], models: () => [],
     runUpdate: async () => { updateCalls++; assert.ok(started); return { text: "Closing before install.", update: { channel: "beta" } }; },
   });
@@ -2962,9 +3034,28 @@ test("queued update waits for current listening work, saves later drafts and res
     assert.equal(updateCalls, 0); release();
     assert.deepEqual(await running, { update: { channel: "beta" } });
     assert.equal(updateCalls, 1); assert.equal(terminal.stopCount, 1);
-    assert.deepEqual(pending.queued, ["another request to keep"]);
+    assert.deepEqual([...saved.values()].filter(({ state }) => state === "queued").map(({ text }) => text), ["another request to keep"]);
     assert.equal(signalTarget.listenerCount("SIGTERM"), 0);
   } finally { release(); signalTarget.emit("SIGTERM"); await running; }
+});
+
+test("a message the desktop queued with images it lost says so in the terminal, and when Up takes it back", async (context) => {
+  const fixture = await createSavedConversationFixture(context, [{ user: "Something for the walk", assistant: "A slow one." }]);
+  const { runtime, terminal } = fixture;
+  // The desktop is another process, which has ended.
+  const desktop = await openLocalMemoryStore({ databasePath: fixture.databasePath, processId: spawnSync(process.execPath, ["-e", ""]).pid });
+  for (const [runId, text, extras] of [["a", "Then something slower", {}], ["b", "What is this sleeve", { imageNames: ["sleeve.png"] }]]) {
+    desktop.acceptSessionInput({ runId, commandId: runId, sessionId: fixture.saved[0].session_id, text, extras });
+  }
+  desktop.close();
+  await fixture.launch();
+  await fixture.submit("/resume", "Pick up where you left off");
+  terminal.output = "";
+  terminal.send("\r");
+  await fixture.outputIncludes("What is this sleeve · images missing");
+  terminal.send("\x1b[A");
+  await fixture.outputIncludes("images were lost when Moondog closed");
+  assert.deepEqual(runtime.prompts, []);
 });
 
 test("cancelling an update check does not exit the room or dispatch installation", async () => {
@@ -3188,7 +3279,7 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
   application.exportLibraryFiles = async (request, { signal }) => {
     assert.ok(signal instanceof AbortSignal);
     calls.push(request);
-    return { directory: written, entries: 4, catalogLinked: 1, madeCopied: 1, missingAudio: 1, unlinkedSongs: 1 };
+    return { directory: written, entries: 4, catalogLinked: 1, audioCopied: 1, missingAudio: 1, unlinkedSongs: 1 };
   };
   await fixture.launch();
   await fixture.submit("/library export-files", "Use /library export-files");
@@ -3202,7 +3293,7 @@ test("playlist file export uses the open copy or a cancellable picker and keeps 
   await fixture.submit("Late room", "Ask about this music");
   await fixture.submit(`/library export-files "Fictional  O'Brien"`, "Exported Staples.");
   await fixture.outputIncludes(written);
-  await fixture.outputIncludes("Entries 4 · songs with links 1 · made tracks with audio 1");
+  await fixture.outputIncludes("Entries 4 · songs with links 1 · songs with audio 1");
   await fixture.outputIncludes("Missing audio 1 · songs without links 1");
   assert.deepEqual(calls, [{ playlistId: copy.id, directory: destination, savedName: "Saved" }]);
 
@@ -3571,4 +3662,46 @@ test("saving or closing an offline terminal keeps another client's queue and the
   f.terminal.send(" A later terminal edit."); await f.outputIncludes("later terminal edit");
   await f.stop();
   assert.deepEqual(other.conversationPending(id), { draft: words + " For the train. A later terminal edit.", queued });
+});
+
+test("a playlist that goes between players hears of each /spotify command that moves the player", async () => {
+  const terminal = new FakeTerminal();
+  const calls = [];
+  let last = false;
+  const application = Object.assign(fakeApplication(), {
+    followPlayer: (action, { positionMs }) => calls.push(["follow", action, ...(action === "seek" ? [positionMs] : [])]),
+    skipToNextRun: async () => last,
+  });
+  const running = runMoondogTui({ application, runtime: fakeRuntime(), terminal, signalTarget: new EventEmitter(),
+    async runSpotify(args) { calls.push(args); return "Sent."; } });
+  await waitForStart(terminal);
+  const say = async (command, count) => {
+    terminal.send(command);
+    terminal.send("\r");
+    await waitFor(() => calls.length === count);
+  };
+  await say("/spotify pause", 2);
+  await say("/spotify seek 1000", 4);
+  await say("/spotify play", 6);
+  await say("/spotify play spotify:track:Two", 8);
+  await say("/spotify now", 9);
+  await say("/spotify next", 11);
+  // Handed over, the song that plays now is not one the press moved the service to.
+  last = true;
+  let handed = 0;
+  application.skipToNextRun = async () => { handed += 1; return last; };
+  terminal.send("/spotify next");
+  terminal.send("\r");
+  await waitFor(() => handed === 1);
+  // Going back on Spotify would play over the listener's file.
+  application.ownFilePlays = () => true;
+  terminal.send("/spotify previous");
+  terminal.send("\r");
+  await waitFor(() => terminal.output.includes("on a file of your own"));
+  await say("/spotify now", 12);
+  assert.deepEqual(calls, [["pause"], ["follow", "pause"], ["seek", "1000"], ["follow", "seek", 1000], ["play"], ["follow", "resume"],
+    ["play", "spotify:track:Two"], ["follow", "play"], ["now"], ["next"], ["follow", "next"], ["now"]]);
+  terminal.send("/quit");
+  terminal.send("\r");
+  await running;
 });

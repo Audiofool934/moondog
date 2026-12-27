@@ -3,7 +3,8 @@
 // start to end. So one track always has one cover, and a stream that keeps only its newest audio
 // still draws every cover. The loud band across the middle is the track itself; the field behind it
 // takes its shape from the seed and its colour from the track's textures, genres and moods.
-// The window shows the print: paper, one ink and one tint, held by one 45 degree screen of dots. A terminal
+// The window shows the print: an engraving on paper in one ink and one tint, as the record above the words is. Its
+// lines are a record's grooves or hills over water under a moon, and they swell where the track is loud. A terminal
 // shows the same cover as a grid of characters (`lines`), with the track's readout above and below.
 import { open, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,29 +17,29 @@ const ROWS = 24;
 // The rows the art fills; the rows above and below carry the readout.
 const ART_TOP = 2;
 const ART_ROWS = 19;
-// The print: a 600-point square sheet.
+// The print: a 600-point square sheet, and the way from one engraved line to the next. A thumbnail of 40 points still
+// shows about as many lines as it has pixels to draw them, so it settles into even tones.
 const SIZE = 600;
-// Its screen: dots on one 45 degree lattice, two to a square cell of this side. Three dot sizes carry three tones,
-// and under each tone a share of its colour lies flat, as the window's own screen holds a share of every tone flat.
-// The band's dots are the largest and stand in full colour, so at a size where the lattice falls between pixels
-// they would beat into a plaid; a larger flat share under them keeps the band even and the dots as its tooth.
-const CELL = 7;
-const DOTS = { fine: 0.8, field: 1.5, band: 2, grain: 0.5 };
-const FLAT = { sheet: 0.34, field: 0.34, band: 0.6 };
-// A sleeve is shown from 600 points down to 16, where a cell is smaller than a pixel. A pattern tile of one cell is
-// then painted from a picture one pixel wide, and it beats against the pixels as blotches. A tile of this many cells
-// each way keeps the screen even at every size.
-const TILE_CELLS = 4;
-// How strongly each tone prints: the fine screen over the whole sheet, the field, and the loud band.
-const STRENGTH = { sheet: 0.3, field: 0.36, band: 1 };
+const PITCH = 15;
+// The steps a line is drawn in, in points.
+const STEP = 12;
+// How much of the pitch a line fills: on bare paper, what the field adds, and in the loud band at its edge and its middle.
+const WIDTH = { bare: 0.09, field: 0.3, edge: 0.46, middle: 0.86 };
+// The tint that lies flat under the band, so the track reads at any size.
+const FLAT = 0.3;
 // The band's half height as a share of the sheet: the quietest stretch, what the loudest adds, and how much of
 // the sheet's height the whole band may take against the terminal's band.
-const BAND = { least: 0.06, most: 0.36, reach: 0.62 };
-// The print's rings are this much wider than the terminal's, so a small sleeve holds a few calm rings.
-const RING_WIDTH = 2;
-// A shape is cut as a stencil is: its edge is this many points wide, enough to be smooth, and never a soft fade.
-const EDGE = 1.2;
-export const COVER_VERSION = 2;
+const BAND = { least: 0.06, most: 0.36, reach: 0.68 };
+// Where the band's middle lies on the print, and how far it reaches above and below: even across a record, and over
+// water as hills with their shorter reflection.
+const ACROSS = { rings: { middle: 0.5, above: 1, below: 1 }, waves: { middle: 0.7, above: 1, below: 0.5 } };
+// The skyline: its lowest stretch and what its highest adds, as shares of the sheet. A track that hardly changes keeps a low one.
+const HILLS = { low: 0.13, rise: 0.25, least: 0.3 };
+// The reflection's lines against the hills'.
+const REFLECTED = 0.5;
+// How far the lines of the paper run in under the band, and the band's run out past it, before the band's outline cuts both.
+const LAP = STEP * 2;
+const COVER_VERSION = 3;
 
 // ── Loudness ──────────────────────────────────────────────────────────────────────────────────
 
@@ -189,7 +190,7 @@ function backgroundField(next) {
     }
     return (value + 1) / 2;
   };
-  // What the print needs to draw the same field as smooth shapes.
+  // What the print needs to draw the same field as lines.
   field.shape = { kind, waves, center, ringFrequency };
   return field;
 }
@@ -252,30 +253,10 @@ function readout(receipt) {
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
 const short = (value) => String(Math.round(value * 10) / 10);
-// A wave as a gradient that runs from a crest to the next trough and back, on and on. The crest's half prints and the
-// trough's half does not, with a cut edge between them: `span` is the way from crest to trough, in points.
-function stops(span) {
-  const edge = Math.min(0.2, EDGE / 2 / span);
-  return [[0, 1], [0.5 - edge, 1], [0.5 + edge, 0], [1, 0]]
-    .map(([at, level]) => `<stop offset="${Number(at.toFixed(4))}" stop-color="#fff" stop-opacity="${level}"/>`).join("");
-}
-function waveGradient(id, wave) {
-  const [across, down] = [Math.cos(wave.angle), Math.sin(wave.angle)];
-  const crest = (0.5 - wave.phase / Math.PI) / wave.frequency * SIZE;
-  const half = SIZE / wave.frequency;
-  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1="${short(crest * across)}" y1="${short(crest * down)}"`
-    + ` x2="${short((crest + half) * across)}" y2="${short((crest + half) * down)}">${stops(half)}</linearGradient>`;
-}
-function ringGradient(id, { center, ringFrequency }) {
-  const half = SIZE / ringFrequency * RING_WIDTH;
-  return `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" spreadMethod="reflect" cx="${short(center.x * SIZE)}" cy="${short(center.y * SIZE)}"`
-    + ` r="${short(half)}">${stops(half)}</radialGradient>`;
-}
-// The loudness band as one smooth closed shape, mirrored about the middle of the sheet.
-function bandPath(band, jitter) {
-  const halves = band.map((value, column) => (BAND.least + value * BAND.most * jitter[column]) * SIZE * BAND.reach);
+// The loudness band as one smooth closed shape, from its half heights along the sheet.
+function bandPath(halves, { middle, above, below }) {
   const edge = (side) => {
-    const points = halves.map((half, column) => [(column / (halves.length - 1)) * SIZE, SIZE / 2 + side * half]);
+    const points = halves.map((half, column) => [(column / (halves.length - 1)) * SIZE, SIZE * middle + side * half * (side < 0 ? above : below)]);
     if (side > 0) points.reverse();
     // Through the middle of each pair of readings, bent at the reading between them.
     let path = `${short(points[0][0])} ${short(points[0][1])}`;
@@ -289,49 +270,108 @@ function bandPath(band, jitter) {
   };
   return `M${edge(-1)} L${edge(1)}Z`;
 }
-// One tone's dots as a pattern: every cell of the tile holds a dot at each of `sites`.
-function screen(id, radius, fill, sites = [[CELL / 4, CELL / 4], [CELL * 3 / 4, CELL * 3 / 4]]) {
-  const side = CELL * TILE_CELLS;
-  let dots = "";
-  for (let row = 0; row < TILE_CELLS; row += 1) {
-    for (let column = 0; column < TILE_CELLS; column += 1) {
-      for (const [x, y] of sites) dots += `<circle cx="${x + column * CELL}" cy="${y + row * CELL}" r="${radius}"/>`;
+const smooth = (from, to, value) => { const x = Math.max(0, Math.min(1, (value - from) / (to - from))); return x * x * (3 - 2 * x); };
+// A line of changing width as closed shapes: `points` are [x, y, nx, ny, width], and where the width is nothing the
+// line breaks off.
+function swelling(points) {
+  let path = "";
+  let run = [];
+  const close = () => {
+    if (run.length > 1) {
+      const side = (sign) => run.map(([x, y, nx, ny, width]) => `${short(x + sign * nx * width / 2)} ${short(y + sign * ny * width / 2)}`);
+      path += `M${side(1).join("L")}L${side(-1).reverse().join("L")}Z`;
     }
-  }
-  return `<pattern id="${id}" width="${side}" height="${side}" patternUnits="userSpaceOnUse"><g fill="${fill}">${dots}</g></pattern>`;
+    run = [];
+  };
+  for (const point of points) { if (point[4] > 0.15) run.push(point); else close(); }
+  close();
+  return path;
 }
 
-// The cover as a print of flat shapes: the sheet, the field's stripes or rings, and the band. Every dot of every tone
-// stands on one lattice, so a larger dot covers the smaller one under it and the sheet never shows two screens at once.
-function print({ hue, light, shape, band, jitter, grain }) {
-  const paper = light ? hsl(hue, 22, 90) : hsl(hue, 18, 12);
-  const ink = light ? hsl(hue, 30, 22) : hsl(hue, 24, 82);
-  const tint = hsl(hue, 38, 52);
-  const sheet = `width="${SIZE}" height="${SIZE}"`;
-  const mask = (id, shapes) => `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" ${sheet}>${shapes}</mask>`;
-  const loud = band ? bandPath(band, jitter) : null;
-  // The field: the seed's slowest wave as stripes, or its rings. The band is cut out of it, so the band prints on
-  // bare paper and the two never show through each other.
-  const slowest = shape.waves.reduce((first, wave) => (wave.frequency < first.frequency ? wave : first));
-  const defs = [
-    screen("fine", DOTS.fine, ink), screen("mid", DOTS.field, ink),
-    shape.kind === "rings" ? ringGradient("lay", shape) : waveGradient("lay", slowest),
-    mask("field", `<rect ${sheet} fill="url(#lay)"/>${loud ? `<path d="${loud}"/>` : ""}`),
-  ];
-  // Each tone is its dots and, under them, its flat share.
-  const tone = (pattern, colour, strength, flat, cut) => `<g opacity="${strength}"${cut ? ` mask="url(#${cut})"` : ""}>`
-    + `<rect ${sheet} fill="${colour}" opacity="${flat}"/><rect ${sheet} fill="url(#${pattern})"/></g>`;
-  const layers = [`<rect ${sheet} fill="${paper}"/>`, tone("fine", ink, STRENGTH.sheet, FLAT.sheet), tone("mid", ink, STRENGTH.field, FLAT.field, "field")];
-  if (loud) {
-    defs.push(screen("loud", DOTS.band, tint), mask("band", `<path d="${loud}" fill="#fff"/>`));
-    layers.push(tone("loud", tint, STRENGTH.band, FLAT.band, "band"));
+// The lines of the sheet, as points with the way across each: a record's grooves about the field's centre, or water,
+// level lines that the field's waves lift.
+function sheetLines({ kind, waves, center }) {
+  const all = [];
+  const margin = PITCH;
+  const inside = (x, y) => x > -margin && x < SIZE + margin && y > -margin && y < SIZE + margin;
+  if (kind === "rings") {
+    const [cx, cy] = [center.x * SIZE, center.y * SIZE];
+    const far = Math.max(...[[0, 0], [SIZE, 0], [0, SIZE], [SIZE, SIZE]].map(([x, y]) => Math.hypot(x - cx, y - cy)));
+    for (let r = LABEL + PITCH; r < far; r += PITCH) {
+      const steps = Math.max(48, Math.ceil(r * Math.PI * 2 / STEP));
+      let run = [];
+      for (let at = 0; at <= steps; at += 1) {
+        const angle = at / steps * Math.PI * 2, [nx, ny] = [Math.cos(angle), Math.sin(angle)];
+        if (inside(cx + nx * r, cy + ny * r)) run.push([cx + nx * r, cy + ny * r, nx, ny]);
+        else if (run.length) { all.push(run); run = []; }
+      }
+      if (run.length) all.push(run);
+    }
+    return all;
   }
-  if (grain) {
-    // Dust between the screen's dots.
-    defs.push(screen("dust", DOTS.grain, ink, [[CELL * 3 / 4, CELL / 4]]));
-    layers.push(`<rect ${sheet} fill="url(#dust)" opacity="0.25"/>`);
+  const total = waves.reduce((sum, wave) => sum + wave.weight, 0);
+  const lift = (x, y) => waves.reduce((sum, { angle, frequency, phase, weight }) => sum + weight / total
+    * Math.sin((x * Math.cos(angle) + y * Math.sin(angle)) / SIZE * frequency * 0.6 * Math.PI + phase), 0) * SWELL;
+  for (let row = -SWELL; row < SIZE + SWELL; row += PITCH) {
+    const run = [];
+    for (let x = -STEP; x <= SIZE + STEP; x += STEP) {
+      const slope = (lift(x + 1, row) - lift(x - 1, row)) / 2, length = Math.hypot(1, slope);
+      run.push([x, row + lift(x, row), -slope / length, 1 / length]);
+    }
+    all.push(run);
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><defs>${defs.join("")}</defs>${layers.join("")}</svg>`;
+  return all;
+}
+// The record's label, and the moon over the water, in points.
+const LABEL = 44;
+const MOON = 58;
+// How far the waves lift a line. Under a line's pitch over a half wave, so two lines never meet.
+const SWELL = 15;
+
+// The cover as an engraving: the sheet, its lines in ink, and the band's stretch of them in tint. The moon, or the
+// record's label, is the one flat shape.
+function print({ hue, light, shape, field, band, jitter, grain }) {
+  const paper = light ? hsl(hue, 34, 90) : hsl(hue, 30, 12);
+  const ink = light ? hsl(hue, 34, 24) : hsl(hue, 26, 80);
+  const tint = light ? hsl(hue, 56, 46) : hsl(hue, 46, 62);
+  const rings = shape.kind === "rings";
+  const across = ACROSS[shape.kind];
+  // Each column's half height, evened with its neighbours', so the edge rolls and never saws.
+  const even = (values, times) => (times ? even(values.map((value, column) => (value * 2 + (values[column - 1] ?? value) + (values[column + 1] ?? value)) / 4), times - 1) : values);
+  const rough = band && even(band.map((value, column) => (BAND.least + value * BAND.most * jitter[column]) * SIZE * BAND.reach), rings ? 1 : 3);
+  const [low, high] = rough ? [Math.min(...rough), Math.max(...rough)] : [];
+  const halves = rings ? rough : rough?.map((half) => SIZE * (HILLS.low + HILLS.rise * (half - low) / Math.max(high - low, high * HILLS.least)));
+  const halfAt = (x) => {
+    const at = Math.max(0, Math.min(1, x / SIZE)) * (halves.length - 1), column = Math.floor(at);
+    return halves[column] + ((halves[column + 1] ?? halves[column]) - halves[column]) * (at - column);
+  };
+  let quiet = "";
+  let loud = "";
+  for (const line of sheetLines(shape)) {
+    const [bare, full] = [[], []];
+    line.forEach(([x, y, nx, ny], at) => {
+      const from = y - SIZE * across.middle, away = Math.abs(from);
+      const half = band ? halfAt(x) * (from < 0 ? across.above : across.below) : 0;
+      const tone = smooth(0.35, 0.85, field(x / SIZE, y / SIZE));
+      // A tape's or a worn record's line is a little uneven.
+      const wear = grain ? 0.86 + 0.28 * (((at * 7 + Math.round(y)) * 0.618) % 1) : 1;
+      bare.push([x, y, nx, ny, PITCH * (WIDTH.bare + (band ? WIDTH.field : WIDTH.field * 2) * tone) * (band && away < half - LAP ? 0 : wear)]);
+      full.push([x, y, nx, ny, PITCH * (WIDTH.edge + (WIDTH.middle - WIDTH.edge) * Math.max(0, 1 - away / Math.max(1, half))) * (band && away < half + LAP ? wear : 0) * (rings ? 1 : 1 - (1 - REFLECTED) * smooth(-PITCH, PITCH, from))]);
+    });
+    quiet += swelling(bare);
+    loud += swelling(full);
+  }
+  const sheet = `<rect width="${SIZE}" height="${SIZE}" fill="${paper}"/>`;
+  const outline = band ? bandPath(halves, across) : "";
+  const ground = `<path d="${quiet}" fill="${ink}" opacity="0.75"/>`;
+  const track = band ? `<clipPath id="track"><path d="${outline}"/></clipPath><path d="${outline}" fill="${paper}"/>`
+    + `<path d="${outline}" fill="${tint}" opacity="${rings ? FLAT : FLAT / 2}"/><path d="${loud}" fill="${tint}" clip-path="url(#track)"/>` : "";
+  const [mx, my] = rings ? [shape.center.x * SIZE, shape.center.y * SIZE]
+    : [shape.center.x * SIZE, SIZE * (0.13 + 0.16 * shape.center.y)];
+  // The moon stands behind the hills and the lines. The label covers the grooves, with the spindle's hole in it.
+  const disc = rings ? `<circle cx="${short(mx)}" cy="${short(my)}" r="${LABEL}" fill="${ink}"/><circle cx="${short(mx)}" cy="${short(my)}" r="5" fill="${paper}"/>`
+    : `<circle cx="${short(mx)}" cy="${short(my)}" r="${MOON}" fill="${ink}"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">${sheet}${rings ? ground + track + disc : disc + ground + track}</svg>`;
 }
 
 /**
@@ -386,7 +426,7 @@ export function drawCover(receipt, { loudness } = {}) {
   write(ROWS - 2, info.terms, 0);
   write(ROWS - 1, info.facts, 0);
 
-  const svg = print({ hue, light, shape: field.shape, band, jitter, grain: ramp?.name === "grain" });
+  const svg = print({ hue, light, shape: field.shape, field, band, jitter, grain: ramp?.name === "grain" });
   const lines = grid.map((cells) => cells.join("").replace(/\s+$/u, ""));
   return { svg, lines, look: { ramp: ramp?.name ?? "plain", hue: Math.round(((hue % 360) + 360) % 360), light, banded: Boolean(band), version: COVER_VERSION } };
 }

@@ -59,6 +59,8 @@ The same app is also published as the public npm package `@audiofool/moondog`.
 The launcher selects the first Node executable on `PATH` that satisfies Node `>=22.19.0`.
 Set `MOONDOG_NODE` to an explicit compatible Node executable when an override is needed.
 Run `moondog doctor` or `moondog status` to inspect the local runtime.
+`moondog doctor`, or `/doctor` in the listening room, ends with a short report to paste when you report a problem: the versions, the model, and the codes of recent errors.
+It has no messages, songs or keys, and Moondog sends it nowhere.
 
 ## First launch
 
@@ -152,6 +154,8 @@ Command arguments complete as you type, including `/theme`, `/art`, `/motion`, `
 Use Tab or Enter to accept a partial suggestion; a fully typed legal command executes on the first Enter.
 File paths retain Pi's Tab completion and quoting behavior.
 The header identifies the current provider and model when configured, giving the model priority on narrow terminals.
+From 72 columns it takes one line, with a rule under it, unless the model's name is too long for that.
+From 112 columns and 28 rows, the first run shows the record beside its questions, unless `MOONDOG_ART` is `ascii` or `off`.
 Once you leave the opening, it names the conversation from the first thing you asked.
 The listening room is one fixed screen.
 The header, your draft, and the status line stay in place while the conversation scrolls behind them.
@@ -161,6 +165,7 @@ The mouse wheel scrolls it too.
 During a model request, each step appears in the conversation as it starts.
 While that request runs, the status row says Thinking or names the step in progress, and it shows the elapsed time.
 Enter adds the next message to a queue above the draft, and that message sends when the current one finishes.
+If a reply fails, the messages behind it wait until the next reply ends well, so a model out of reach doesn't fail them one by one.
 Up on an empty draft brings the last queued message back so you can change it.
 The hint offers cancel when the work can be stopped.
 When the answer arrives, those steps stay above it, with a count of what finished, what failed, and what was not confirmed.
@@ -195,6 +200,7 @@ Auto uses the terminal's `COLORFGBG` hint when available and otherwise selects c
 The character logo animates on the idle home screen: lunar marks rotate around the record, a small highlight follows the groove, and the needle contact pulses.
 The 64-frame loop lasts eight seconds, while the dog silhouette and wordmark stay still.
 The animation clock stops during typing, navigation, menus, and conversation, then resumes on the idle home screen.
+After five minutes without a key, the pointer or the terminal's focus the record rests, and it turns again as soon as you are back.
 Minimal layouts can still scroll the lyric when there is room to display it.
 `MOONDOG_MOTION=off` or `/motion off` disables animation.
 `NO_COLOR` preserves monochrome character art, and `TERM=dumb` selects ASCII without styling or animation.
@@ -228,6 +234,11 @@ Connect Spotify to open a Spotify link. The other services read public links wit
 On a Mac with a compatible Moondog desktop app, the terminal can read past the first page of a public Apple Music playlist.
 The desktop uses the same reader. If the Mac helper is unavailable or a later page fails, the preview shows the songs it could verify.
 
+`/library import ~/Music/Night.m3u8` reads a playlist file (M3U, M3U8 or PLS) into your library.
+Songs from your music folders play from your own files, even if the files have moved since the playlist was written.
+The others keep their names, so your music service can play them.
+In the desktop app, drop the file on the window or choose **Import a playlist file…** in the Library's new menu.
+
 Use `/library refresh` to choose a linked copy, or `/library refresh Night drive` to find it by name.
 If you already opened a linked playlist in this conversation, `/library refresh` previews that copy directly.
 The preview shows how much of the source Moondog could read, how many songs it would add or remove, and whether their order would change.
@@ -241,8 +252,8 @@ Use an existing destination folder. Spaces in its name are fine.
 If a playlist or Saved is open in this conversation, Moondog exports it directly.
 Otherwise, choose a playlist by name and folder, or press Esc to cancel.
 Moondog shows the new folder's path and counts the entries with and without song links or audio.
-The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made.
-Repeated entries for the same made track share one WAV file.
+The new folder contains `playlist.json`, `playlist.m3u8`, and copies of the available tracks Moondog made and of your own music files.
+Repeated entries for the same track share one file.
 
 `/library export Night drive` sends a playlist to Spotify as a playlist there.
 Spotify decides who can see it: the copy can show as a public playlist, and Spotify's Web API gives Moondog no way to make it private, so change that in Spotify if you want to.
@@ -277,6 +288,44 @@ Stable Audio 3 is under the Stability AI Community License.
 The TUI reads the configured local profile and never loads fictional listening history automatically.
 Profile viewing and correction work without a model or music-service connection.
 Use `/auth` and `/model` only when you want agent conversation.
+
+### Your own music files
+
+`/library add-folder ~/Music/Albums` adds a folder, and every song in it joins the library beside the ones from your music services.
+Its albums, artists and covers come from the files' own tags; a picture named `cover` or `folder` beside them stands in when a file has none.
+When a numbered song's tags leave out the album, its folder's name is used, and `CD 2` or `Disc 2` gives the disc.
+A compilation whose tags name no album artist stays one album, by Various Artists.
+An album kept as one file with a CUE sheet, beside it or inside it, is split into its songs. The file itself stays whole.
+Where nothing can cut it (macOS cuts FLAC, Apple Lossless, WAV, MP3 and AAC itself; other systems and formats need FFmpeg, except WAV), it stays one song.
+They are in a collection called Local music, and any of them can go in Saved or a playlist.
+Moondog only reads the files. It reads a folder again when something in it changes, and a renamed or moved song keeps its place in your playlists.
+
+`/library folders` lists the folders, `/library scan` reads them again now, and `/library remove-folder` takes one out without touching its files.
+In the desktop app, Settings under Import does the same.
+macOS asks before Moondog reads Downloads, Documents, the Desktop or another drive. A folder it refuses keeps its songs in the library, and System Settings › Privacy & Security › Files & Folders is where to allow it later.
+A song on a drive that is not connected stays in the library and plays again when the drive is back.
+
+The titles, artists and albums of your files can go to the model you chose, as the rest of your library can: when you talk about your music, and in the desktop app when Up next picks from up to 60 of their titles and artists.
+The files themselves, and where they are, are not sent.
+
+`/library sound on` lets Moondog find these songs by how they sound.
+It downloads a model once, about 125 MB: LAION's CLAP2-XXS (Apache 2.0) and the ONNX Runtime that runs it.
+Then it listens to three ten-second parts of each song in the background, on this computer. The audio is not uploaded, and new songs are heard as they arrive.
+Ask for your own songs by mood or sound ("something slow with piano from my files"), or for ones like a song you name. In the desktop app, a song's menu also has **Find similar songs**.
+The model hears timbre, instruments and mood. It doesn't know tempo, key, lyrics or who is playing, so treat its picks as suggestions.
+`/library sound` shows how many songs it has heard, and `/library sound off` deletes the model and what it learned.
+A Mac reads the common formats itself; elsewhere anything but WAV needs FFmpeg.
+
+What Moondog plays of your files counts in your listening history. If you have none yet, the first song you hear for 30 seconds or to its end starts one, kept on this computer like the rest.
+
+A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue. In the terminal its songs are 30-second previews; the Mac app plays them whole with a subscription.
+One window or terminal plays at a time: starting music in one stops Moondog's player in the others. `/skip` and `/stop` reach what plays there when this terminal has nothing on.
+With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
+Spotify's repeat setting stays as it is: set to repeat a playlist, it does not hold the list up; set to repeat one song, that song goes on until you turn it off.
+When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
+When your files carry ReplayGain or R128 tags, songs louder than the rest are turned down to match: by the album's tag when an album plays in order, and by the song's own otherwise.
+No song is turned up, and a file without the tags plays as it is. `/library even-loudness off`, or Settings under Playback in the desktop app, turns this off.
+MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
 
 ## Language
 
@@ -1046,6 +1095,8 @@ Do not put credentials in this repository.
 ### Endpoints
 
 `/endpoint add` adds any service that speaks OpenAI's Chat Completions or Anthropic's Messages, by its address, an optional key and its model IDs.
+When no default model is saved yet, the first model ID you type becomes it, or the endpoint's only model when it lists just one.
+A default you already have is never replaced.
 `/endpoint remove <id>` removes it and its key.
 
 ### Auxiliary models and images
@@ -1122,7 +1173,7 @@ Reset rechecks the token, refuses busy databases, moves each selected path to a 
 
 It performs no deletion and attempts to roll back completed moves if a later move fails.
 
-Conversation memory, model settings, OAuth credentials, Spotify client configuration, and original provider ZIPs are excluded from every scope.
+The library and its playlists, the index and covers of your own music files, the tracks Moondog made, lyrics, conversation memory, model settings, OAuth credentials, Spotify client configuration, and original provider ZIPs are excluded from every scope.
 
 If Apple and listening sources resolve to different subjects, export and reset fail closed until the conflict is reviewed.
 
@@ -1276,6 +1327,8 @@ With Spotify connected, the agent plays the full songs on Spotify instead.
 
 NetEase Music (网易云音乐) plays whole songs through NetEase's own command line tool, for listeners in mainland China.
 Install it with `npm install -g @music163/ncm-cli` and `brew install mpv`, and sign in with `ncm-cli login`; then `/service netease` uses it.
+When its player has just come up and will not last, or quits within 15 seconds of a song's start, Moondog starts the song again, so its first seconds can play twice.
+If the song still can't be kept playing, Moondog says so and goes on with the next one.
 Moondog never reads its key or sign-in.
 Songs NetEase marks as not playable are not sent, and Moondog says so.
 Each search sends NetEase a short summary of the request.
@@ -1625,6 +1678,7 @@ Moondog now keeps its initial persistent relationship state in a local SQLite da
 The default path is `~/.local/state/moondog/memory.sqlite`.
 
 `MOONDOG_STATE_HOME`, `MOONDOG_CONFIG_HOME`, and `XDG_STATE_HOME` can redirect that user-state location.
+Keep it out of folders that iCloud Drive, Dropbox, or OneDrive sync: they copy an open database piece by piece, and two computers would overwrite each other's conversations.
 
 The stable local route is `local:main`.
 
@@ -1645,6 +1699,12 @@ The new conversation starts with a copy of every message so far, and the origina
 In the app, Branch under a reply does the same from that reply.
 If a client quits unexpectedly during an answer, reopening the chat keeps the saved portion of that answer.
 You can branch from it or send a follow-up.
+
+On macOS and Linux, the terminal and the desktop app share one background server on your computer.
+It starts when you open either one, and stops a minute after the last one closes and its replies end.
+You can quit while a reply is being written: it goes on, and the other window can show it or stop it.
+`moondog serve --stop` stops the server once its replies end, and closes the desktop app and every terminal that use it; add `--now` to interrupt a reply that is still running.
+Set `MOONDOG_SERVER=off` to keep a terminal or the app on its own, as before. This setting stays for one release.
 
 If a conversation has only queued messages left, it still appears in `/resume`.
 An unnamed conversation uses its first queued message as its title.
@@ -1778,7 +1838,7 @@ The gate runs these steps in order:
 4. `verify:community` checks that every relative link in tracked Markdown files resolves, and checks the private-data boundaries, issue forms, and CI shape.
 5. `verify:package` checks the installed npm package, as described below.
 6. `validate:contracts` compiles every current schema and validates the synthetic fixtures.
-7. `npm test` runs the complete test suite.
+7. `npm test` first runs `npm run lint`, which fails on any name that nothing defines or imports, then the complete test suite.
 
 The package step packs an explicit reviewed runtime allowlist, installs that tarball into an empty consumer project through an isolated temporary npm cache, and exercises the installed `moondog` binary through CLI help, fictional history generation, one- and two-archive in-memory Taste projection, the six-track offline demo, persistent Spotify imports of both export formats, first and repeated ListenBrainz imports, multi-source private Tasteprint rendering, a visible retractable listener correction, read-only data inspection, checksummed export, and recoverable reset.
 

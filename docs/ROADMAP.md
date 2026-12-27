@@ -14,7 +14,7 @@ The product should feel useful before a model or music-service connection is req
 
 - The listening room in the terminal launches with `npm start` from a checkout or `moondog` when installed.
 - The desktop app in [`app/`](../app/README.md) is a native window on the same core, first for the owner's daily use and then for developers.
-  The Mac build is signed and notarized; Windows has a test build since 0.3.0-beta.16, and Linux is built in CI but not offered yet.
+  The Mac build is signed and notarized; Windows (since 0.3.0-beta.16) and Linux have test builds, offered from the newest beta.
 - The project page in [`site/`](../site/README.md) plays a short scene in the desktop app's real window, in a browser, on made-up data.
 - The earlier browser Studio and static showcase were removed on 2026-10-22.
   Git history keeps them for reference.
@@ -41,11 +41,9 @@ The product should feel useful before a model or music-service connection is req
   An Avoid holds on every play path and every credited artist.
 - [x] See how each artist's place in the listening moved across the years: a yearly series and a label such as rising, fading or returning, in the profile dossier, the summary, and the agent's exploration.
 - [x] Keep the songs Moondog chose apart from the listener's own attention, show the agent what it suggested before, and name the mix under each set it plays.
-  The listening loop records the design and its limits.
 - [x] Save the full report or a short recap card as a private page that works offline, with `/taste report`, `moondog taste --html`, or `moondog taste --card`.
 - [x] Talk with an agent through Pi, with bounded profile, evidence, library, and playlist tools, memory kept apart from profile evidence, and `/web` research through DeepSeek, Brave Search, or the Codex CLI.
 - [x] Learn explicit working practices from finished conversations: exact-quote gated, evidence-linked, revisioned, inspectable, archivable, and loaded on demand in later conversations.
-  The learned practices note records the transaction, limits, and controls.
 - [x] Play, queue, and build private Spotify playlists after explicit authorization, and edit an existing playlist only after a preview and a later confirmation.
   Without Spotify, play Apple Music, as 30-second previews in the terminal and whole songs through MusicKit in the desktop app, or NetEase Music through `ncm-cli`.
 - [x] Answer an artist's latest released single from public catalogs without a model, with deterministic identity recovery.
@@ -114,7 +112,8 @@ The product should feel useful before a model or music-service connection is req
 - [x] Bring an imported playlist up to date from its link in the desktop Library or with `/library refresh`.
   The listener previews the change, and a partial read can only add songs.
 - [x] Export a playlist as open files in the desktop Library and terminal.
-  Each export includes a UTF-8 M3U8, ordered JSON, and available WAV files for tracks made in Moondog.
+  Each export includes a UTF-8 M3U8, ordered JSON, and the audio of made tracks and of the listener's own files.
+  M3U, M3U8 and PLS files come in the same way they go out.
 - [ ] Export a playlist directly to the Music app.
 - [ ] Play a mixed playlist's made tracks between Spotify or NetEase songs, instead of leaving them out.
   The desktop playlist menu and `/library play-mix` can play the mix once using Apple's catalog and local audio.
@@ -170,7 +169,7 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The selected name appears above the input.
   `/library close` leaves that selection.
 
-Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis and a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
+Later layers, not in 0.4.0: local files and their playback, finding them by sound, a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
 
 ### First-run journey
 
@@ -188,7 +187,6 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
   Open **Import history** in Taste or run `/sources` to see the receipts and saved collection snapshots.
 - [x] Compare incoming archives with saved history before confirmation, including richer replacements, duplicate records and newly covered UTC dates.
   Large histories show the overlap Moondog could verify.
-  The import experience describes this slice and the recovery slice after it.
 - [ ] Decide whether people who only want playback must create their own Spotify developer app.
 - [ ] Evaluate recommendation quality with people, then publish the method and aggregate results only.
 - [ ] Show album covers where the listener already looks (the sleeve lyric, a recommendation, now playing), as character art by default.
@@ -203,7 +201,7 @@ Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis a
   Next for it are Likes on generated tracks, a listener's replay counted as their attention, and an analysis stack that can score a stream's candidates.
 - [ ] Carry listener intent and selected references into creative work without uploading raw history by default.
 - [ ] Write a SQLite schema migration path before any release that changes stored data.
-- [ ] Sign the Windows installer, so SmartScreen stops warning, and add an arm64 AppImage so Linux can be tested on an ARM machine and then offered.
+- [ ] Sign the Windows installer, so SmartScreen stops warning, and add an arm64 AppImage for Linux on ARM.
 
 ## Owner gates
 
@@ -231,6 +229,5 @@ Do not attach Spotify exports, Apple Music Library XML, OAuth credentials, perso
 ## Supporting documents
 
 - The [Product Charter](PRODUCT_CHARTER.md) defines the long-term thesis and non-goals.
-- The import experience sets the direction and acceptance rules for each music service.
 - [Release readiness](PUBLIC_RELEASE_READINESS.md) records the current release status and the checks behind it.
 - The [DJ Claw lineage boundary](DJ_CLAW_LINEAGE.md) records which predecessor lessons carry forward.

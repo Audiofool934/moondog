@@ -45,6 +45,10 @@ final class Player {
   var generation = 0
   // The last song seen playing and how far into it, to tell the end of the queue from a pause.
   var lastPlayed: (id: String, seconds: TimeInterval, duration: TimeInterval)?
+  // Where the window last jumped to and when, as the player can still give the old place for a moment.
+  var sought: (seconds: TimeInterval, at: Date)?
+  // When the window paused. A song paused in its last seconds, or put back to its start, has not ended.
+  var pausedAt: Date?
   var stateWatch: AnyCancellable?
   var queueWatch: AnyCancellable?
   var timer: Timer?
@@ -142,6 +146,8 @@ final class Player {
     started = false
     stopped = false
     lastPlayed = nil
+    sought = nil
+    pausedAt = nil
     let found = try await MusicCatalogResourceRequest<Song>(matching: \.id, memberOf: ids.map { MusicItemID($0) }).response().items
     guard mine == generation else { return }
     let byId = Dictionary(found.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
@@ -155,6 +161,9 @@ final class Player {
     queued = playing.map { $0.id.rawValue }
     player.queue = ApplicationMusicPlayer.Queue(for: playing)
     watchQueue()
+    // The window gives the order, and every song of it once. This player's settings are its own, not the Music app's.
+    player.state.repeatMode = MusicPlayer.RepeatMode.none
+    player.state.shuffleMode = MusicPlayer.ShuffleMode.off
     loaded = true
     try await player.play()
     // A stop that came while the music started stops it again; a newer play replaces the queue itself.
@@ -195,7 +204,11 @@ final class Player {
     let seconds = player.playbackTime
     var state: [String: Any] = ["type": "state", "status": word(status), "positionMs": seconds.isFinite ? Int(max(0, seconds) * 1000) : 0]
     if let token { state["token"] = token }
-    if status == .playing { started = true }
+    if status == .playing {
+      started = true
+      // A report from just before the pause took hold still says playing.
+      if let since = pausedAt, Date().timeIntervalSince(since) > 1 { pausedAt = nil }
+    }
     guard let entry = player.queue.currentEntry else {
       // The queue ran out: the window hears it once, and the helper lets the queue go.
       if started { end(&state); write(state) }
@@ -213,11 +226,12 @@ final class Player {
       if let url = item.artwork?.url(width: 600, height: 600) { song["artwork"] = url.absoluteString }
       if let link = item.url { song["link"] = link.absoluteString }
       if let index = requested.firstIndex(of: id) { state["index"] = index }
-      if status == .playing, let duration { lastPlayed = (id, seconds, duration) }
+      let stale = sought.map { Date().timeIntervalSince($0.at) < 1.5 && abs(seconds - $0.seconds) > 3 } == true
+      if status == .playing, let duration { lastPlayed = (id, stale ? sought?.seconds ?? seconds : seconds, duration) }
       // At the end of the queue MusicKit pauses, at the end of the last song or back at the start of
       // the first one. Reports come every 5 seconds, so the last one seen playing the last song is
       // within its final seconds.
-      if started, status != .playing {
+      if started, status != .playing, pausedAt == nil {
         let atEnd = id == queued.last && duration.map { seconds >= $0 - 1 } == true
         let wrapped = seconds < 1 && lastPlayed.map { $0.id == queued.last && $0.seconds >= $0.duration - 7 } == true
         if atEnd || wrapped { end(&state) }
@@ -245,12 +259,25 @@ final class Player {
         return
       case "stop": stop()
       // The rest act only on a queue of ours, never on whatever MusicKit held before.
-      case "pause" where loaded: player.pause()
-      case "resume" where loaded: try await player.play(); keepReporting()
-      case "next" where loaded: try await player.skipToNextEntry()
+      case "pause" where loaded:
+        pausedAt = Date()
+        player.pause()
+      case "resume" where loaded:
+        pausedAt = nil
+        try await player.play()
+        keepReporting()
+      case "next" where loaded:
+        sought = nil
+        try await player.skipToNextEntry()
       case "previous" where loaded:
+        sought = nil
+        lastPlayed = nil
         if player.playbackTime > 3 { player.restartCurrentEntry() } else { try await player.skipToPreviousEntry() }
-      case "seek" where loaded: player.playbackTime = max(0, (command["ms"] as? Double ?? 0) / 1000)
+      case "seek" where loaded:
+        let seconds = max(0, (command["ms"] as? Double ?? 0) / 1000)
+        sought = (seconds, Date())
+        if let last = lastPlayed { lastPlayed = (last.id, seconds, last.duration) }
+        player.playbackTime = seconds
       case "pause", "resume", "next", "previous", "seek": answer["error"] = "nothingLoaded"
       default: answer["error"] = "unknownCommand"
       }

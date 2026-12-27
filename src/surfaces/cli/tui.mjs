@@ -1,14 +1,14 @@
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../core/library-draft.mjs";
+import { createListenerRuntime } from "../../runtime/listener-runtime.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { homedir } from "node:os";
-import { resolve, sep } from "node:path";
+import { basename, resolve, sep } from "node:path";
 import { LOCALES, N_, intlLocale, liveScreenTranslator, normalizeLocale, translator } from "../../i18n/index.mjs";
 import {
   CombinedAutocompleteProvider,
   Container,
   getCapabilities,
   hyperlink,
-  Markdown,
   matchesKey,
   ProcessTerminal,
   ScrollView,
@@ -43,6 +43,7 @@ import { SeasonsChart } from "./seasons-chart.mjs";
 import { LOGO_MOTION_INTERVAL_MS } from "./terminal-art.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "./taste-profile-model.mjs";
 import { TasteProfileView } from "./taste-profile-view.mjs";
+import { PLAYLIST_FILE } from "../../integrations/local-music/playlist-file.mjs";
 import { lyricTrackKey } from "../../core/lyric-profile.mjs";
 import { matchLibraryNames } from "../../core/library-names.mjs";
 import { draftWithProfileTrack, profileSeedForDraft } from "../../core/profile-discovery-draft.mjs";
@@ -56,12 +57,14 @@ import {
   ListeningEditor,
   ListeningHeader,
   ListeningMenu,
+  PrintedMarkdown,
   RecordSleeve,
   homeActions,
   listeningHelp,
   paintBrandLine,
   setBrandText,
 } from "./brand-components.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 // What making a track says in the footer, stage by stage (src/integrations/stable-audio).
 const generationStages = { starting: N_("warming up"), reading: N_("reading your taste"), composing: N_("composing"),
@@ -102,11 +105,19 @@ class ListeningRoom extends TuiAltScreen {
   }
 
   handleViewportInput(data) {
+    this.onInput?.();
     if (this.passViewportKeys()) return undefined;
     return super.handleViewportInput(data);
   }
 
-  doRender() {
+  // A terminal that shares its process with others draws and reads keys with its own settings.
+  within(work) { return this.terminal.within ? this.terminal.within(work) : work(); }
+
+  start() { this.within(() => super.start()); }
+
+  doRender() { this.within(() => this.drawFrame()); }
+
+  drawFrame() {
     super.doRender();
     if (this.pendingReveal == null || this.conversationVisible?.() === false) return;
     const line = this.pendingReveal;
@@ -215,6 +226,12 @@ export function parseTuiArguments(text) {
   return values;
 }
 
+// A path as a listener types or drags it into the terminal: in quotes, or with its spaces escaped.
+function typedPath(text) {
+  const quoted = /^["']/u.test(text) ? parseTuiArguments(text) : null;
+  return quoted?.length === 1 ? quoted[0] : text.replace(/\\(?=[ ()'&])/gu, "");
+}
+
 function offlineDraftHint(status, tr) {
   if (status.reason === "provider_authentication_required") return tr("Sign in with `/auth {provider}`.", { provider: status.provider ?? "openai" }).replaceAll("`", "");
   if (status.reason && status.reason !== "model_not_configured") {
@@ -269,6 +286,16 @@ export async function runMoondogTui({
   previewPlayer,
   // Making music on this Mac with Stable Audio 3: { status, check, save }, or nothing where the room can't play it.
   generation,
+  // The replies other clients of this process are giving, which show here as they grow and can be stopped.
+  replies = null,
+  // For a terminal whose replies outlive it: { signal, interrupt, left(request) }. Aborting signal, or quitting, takes
+  // the room off the terminal and calls left; the reply under way then ends by itself, or at once when interrupt aborts.
+  leave = null,
+  // A saved conversation to open instead of a new one.
+  resume = null,
+  // How long the home screen's record turns without a key, the pointer or the terminal's focus.
+  homeRestMs = 5 * 60_000,
+  cwd = process.cwd(),
   environment = process.env,
 }) {
   if (providers === listPiProviders && models === listPiModels) {
@@ -282,7 +309,8 @@ export async function runMoondogTui({
   const tr = liveScreenTranslator(() => application.locale);
   // Import text follows the screen's language, so one screen is never two; Traditional Chinese keeps its own script.
   const importLocale = () => application.locale === "zh-Hant" ? "zh-Hant" : tr.locale;
-  setBrandText(tr);
+  // A terminal that shares its process takes these settings over whenever its turn to draw comes.
+  if (terminal.onEnter) terminal.onEnter(() => setBrandText(tr)); else setBrandText(tr);
   // A terminal can control the selected music service even without a local preview player.
   const previewControls = typeof previewPlayer?.subscribe === "function" &&
     typeof previewPlayer.skip === "function" && typeof previewPlayer.stop === "function";
@@ -295,9 +323,14 @@ export async function runMoondogTui({
     (name !== "library" || application.libraryReady?.() === true));
   const localizedCommands = commands.map(({ name, description }) => ({ name, get description() { return tr.marked(description); } }));
   let activeRuntime = runtime;
-  application.startNewSession?.("tui_start");
-  activeRuntime.reset();
+  let resumed = false;
+  if (resume) try { application.resumeSession(resume); resumed = true; } catch { /* It was deleted, or never held a message. */ }
+  if (resumed) activeRuntime.restoreSession(); else { application.startNewSession?.("tui_start"); activeRuntime.reset(); }
   let runtimeStatus = activeRuntime.publicStatus();
+  // The reply under way and the messages waiting behind it, saved with their conversation. Slash commands
+  // wait in the same line, so the terminal starts each one itself.
+  const room = createListenerRuntime({ application, agent: runtime, commands: true, autoStart: false, maxSessions: 1, replies });
+  const waiting = () => room.waitingOf(room.sessionOf(room.slots[0]));
   // Read before the room opens, so a first launch opens on the first run rather than the sleeve.
   const firstRunAtLaunch = firstRun ? await firstRun.state({ modelReady: runtimeStatus.state === "configured" }).catch(() => null) : null;
   const sourceStatusTask = Promise.resolve().then(() => application.sourceStatus?.()).then(
@@ -307,7 +340,6 @@ export async function runMoondogTui({
   let theme = createMoondogTheme({ environment });
   const getTheme = () => theme;
   const color = (name) => (text) => theme[name](text);
-  const accent = color("accent");
   // Status stays black and white; prism colors mark only success, caution, and failure.
   const success = color("success");
   const warning = color("warning");
@@ -317,7 +349,7 @@ export async function runMoondogTui({
   const selectListTheme = Object.fromEntries(
     Object.keys(theme.selectListTheme).map((key) => [key, (text) => theme.selectListTheme[key](text)]),
   );
-  const editorTheme = { borderColor: color("faint"), selectList: selectListTheme };
+  const editorTheme = { borderColor: color("line"), selectList: selectListTheme };
   const markdownTheme = Object.fromEntries(
     Object.keys(theme.markdownTheme).map((key) => [key, (text) => theme.markdownTheme[key](text)]),
   );
@@ -355,7 +387,7 @@ export async function runMoondogTui({
   let profileSnapshot = null;
   let profileNeedsRefresh = false;
   let profileDiscoveryDraft = null;
-  let savedPending = { draft: "", queued: [] };
+  let savedPending = { draft: "" };
   let libraryLocation = null;
   let homeFocused = false;
   let homeSelected = 0;
@@ -369,10 +401,15 @@ export async function runMoondogTui({
   let activeSubmission = null;
   let rewindPending = false;
   let queuePaused = false;
-  const messageQueue = [];
-  const queuedLineCount = () => messageQueue.length === 0
+  // The conversation whose last reply failed here. Its waiting messages stay until one ends well, as in the
+  // window, so a model out of reach doesn't fail them one by one.
+  let failedIn = null;
+  const queueHeld = () => failedIn !== null && failedIn.session === sessionId() && waiting().length > 0;
+  // A message the desktop queued with images, which were lost when it closed, stays until it is taken back.
+  const imagesLost = (input) => input.missingImages.length > 0;
+  const queuedLineCount = () => waiting().length === 0
     ? 0
-    : Math.min(messageQueue.length, 4) + (messageQueue.length > 4 ? 1 : 0);
+    : Math.min(waiting().length, 4) + (waiting().length > 4 ? 1 : 0);
   // The preview now playing sits on its own line above the draft.
   let nowPlaying = null;
   // Moondog's stream as the core shows it: null, or { phase, started_at, ends_at, tracks_made }.
@@ -398,6 +435,7 @@ export async function runMoondogTui({
   let workStartedAt = 0;
   let indicator = null;
   let homeMotion = null;
+  let lastInput = performance.now();
   let lyricController = null;
   let lyricTask = Promise.resolve();
   let homeLyric = null;
@@ -495,7 +533,8 @@ export async function runMoondogTui({
   const renderHeader = () => { header.invalidate(); tui.requestRender(); };
   const synchronizeHomeMotion = () => {
     const shouldRun = startAttempted && !cleanedUp && motionEnabled && !theme.plain &&
-      !busy && !profileView && !importView && !firstRunView && homeVisible && !homeFocused && !tui.hasOverlay() && !editor.getText() && sleeve.canAnimate;
+      !busy && !profileView && !importView && !firstRunView && homeVisible && !homeFocused && !tui.hasOverlay() && !editor.getText() && sleeve.canAnimate &&
+      performance.now() - lastInput < homeRestMs;
     if (!shouldRun) {
       clearInterval(homeMotion);
       homeMotion = null;
@@ -503,6 +542,11 @@ export async function runMoondogTui({
       homeMotion = setInterval(() => { sleeve.advance(); tui.requestRender(); }, LOGO_MOTION_INTERVAL_MS);
       homeMotion.unref?.();
     }
+  };
+  // A terminal left open for days draws nothing until someone is back at it.
+  tui.onInput = () => {
+    lastInput = performance.now();
+    if (!homeMotion && homeVisible) synchronizeHomeMotion();
   };
   const conversation = new BrandSurface(transcript, getTheme);
   const transcriptPane = {
@@ -519,7 +563,7 @@ export async function runMoondogTui({
     follow: "end",
     primary: true,
     scrollbar: "auto",
-    scrollbarStyle: (text) => getTheme().faint(text),
+    scrollbarStyle: (text) => getTheme().line(text),
   });
   const stage = {
     invalidate() {
@@ -554,7 +598,7 @@ export async function runMoondogTui({
         const { track, position, count, type } = nowPlaying ?? {};
         const prefix = `  ${theme.plain ? ">" : "♪"} `;
         // Where the terminal can't open links, the note in the conversation shows the address.
-        const apple = nowPlaying && getCapabilities().hyperlinks ? hyperlink("Apple Music", track.catalog_url) : "Apple Music";
+        const apple = nowPlaying && track.catalog_url && getCapabilities().hyperlinks ? hyperlink("Apple Music", track.catalog_url) : "Apple Music";
         const state = type === "loading" ? tr("loading") : type === "paused" ? tr("paused") : "";
         // Once its first track plays, a made track is the stream's, which goes on to the next with /skip.
         const onAirTrack = track?.generated && onAir && onAir.phase !== "starting";
@@ -562,7 +606,7 @@ export async function runMoondogTui({
         const controls = !nowPlaying ? `  · ${onAirUntil()} · /stop`
           : onAirTrack ? `${state ? `  ${state}` : ""}  · ${onAirUntil()} · /skip · /stop`
           : track.generated ? `${state ? `  ${state}` : ""}  · /stop`
-          : `  ${position}/${count}${state ? ` · ${state}` : ""} · ${apple} · /skip · /stop`;
+          : `  ${position}/${count}${state ? ` · ${state}` : ""}${track.local ? "" : ` · ${apple}`} · /skip · /stop`;
         const song = !nowPlaying ? tr("Cutting the next record")
           : sanitizeTerminalText(`${track.title} · ${track.generated ? tr("Made by Moondog") : track.artist_credit}`).replace(/\s+/gu, " ").trim();
         const room = width - visibleWidth(prefix) - visibleWidth(controls);
@@ -571,17 +615,18 @@ export async function runMoondogTui({
           : theme.accent(prefix) + theme.text(truncateToWidth(song, Math.max(1, width - visibleWidth(prefix)), "…")), width, theme));
       }
       if (downloadRows()) lines.push(paintBrandLine(downloadLine(width), width, theme));
-      if (messageQueue.length) {
-        const hidden = Math.max(0, messageQueue.length - 4);
-        const shown = messageQueue.slice(-4);
-        const firstNumber = messageQueue.length - shown.length + 1;
+      if (waiting().length) {
+        const hidden = Math.max(0, waiting().length - 4);
+        const shown = waiting().slice(-4);
+        const firstNumber = waiting().length - shown.length + 1;
         if (hidden) lines.push(paintBrandLine(theme.faint(`  ${tr.n(hidden, "{count} more queued", "{count} more queued")}`), width, theme));
-        shown.forEach((text, index) => {
+        shown.forEach((input, index) => {
           const number = String(firstNumber + index);
           const prefix = `  ${number}  `;
-          const message = text.replace(/\s+/gu, " ").trim();
+          const message = sanitizeTerminalText(input.text || input.missingImages.join(", ")).replace(/\s+/gu, " ").trim();
+          const lost = imagesLost(input) ? ` · ${tr("images missing")}` : "";
           lines.push(paintBrandLine(
-            theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix)), "…")),
+            theme.faint(prefix) + theme.muted(truncateToWidth(message, Math.max(1, width - visibleWidth(prefix) - visibleWidth(lost)), "…")) + theme.text(lost),
             width,
             theme,
           ));
@@ -636,6 +681,7 @@ export async function runMoondogTui({
       if (updateNotice && homeVisible && [tr("Ready."), tr("New conversation · /resume history")].includes(footerText) && !editor.getText() && !busy && !profileView && !importView && !firstRunView && !tui.hasOverlay() && !editor.isShowingAutocomplete()) statusText = updateNotice;
       const lines = [paintBrandLine(` ${markerInk(marker)} ${footerColor(statusText)}`, width, theme)];
       if (terminal.rows >= 20) {
+        const queuedCount = waiting().length;
         const keys = firstRunView
           ? tui.hasOverlay() ? "" : busy ? tr("One moment...") : tr("↑↓ choose · enter select · esc skip setup")
           : importView
@@ -649,21 +695,22 @@ export async function runMoondogTui({
             : width >= 76 ? tr("type filter · ↑↓ select · enter actions · tab views · esc back") : tr("↑↓ select · enter actions · tab views · esc back")
           : tui.hasOverlay() ? tr("Enter chooses · Esc back")
           : busy ? cancellationRequested
-            ? messageQueue.length ? tr("stopping · the queue waits") : tr("stopping")
-            : messageQueue.length
-              ? cancelWork ? tr.n(messageQueue.length, "{count} queued · up edits the last · ctrl+c cancel", "{count} queued · up edits the last · ctrl+c cancel")
-                : elsewhere ? tr.n(messageQueue.length, "{count} queued · up edits the last · answering in another window", "{count} queued · up edits the last · answering in another window")
-                : tr.n(messageQueue.length, "{count} queued · up edits the last · waiting for command", "{count} queued · up edits the last · waiting for command")
+            ? queuedCount ? tr("stopping · the queue waits") : tr("stopping")
+            : queuedCount
+              ? cancelWork ? tr.n(queuedCount, "{count} queued · up edits the last · ctrl+c cancel", "{count} queued · up edits the last · ctrl+c cancel")
+                : elsewhere ? tr.n(queuedCount, "{count} queued · up edits the last · answering in another window", "{count} queued · up edits the last · answering in another window")
+                : tr.n(queuedCount, "{count} queued · up edits the last · waiting for command", "{count} queued · up edits the last · waiting for command")
               : cancelWork ? tr("enter queues the next one · ctrl+c cancel")
                 : elsewhere ? tr("enter queues the next one · answering in another window")
                 : tr("enter queues the next one · waiting for command")
           : editor.isShowingAutocomplete() ? tr("↑↓ choose · tab/enter complete · esc dismiss") : homeFocused
           ? tr("↑ ↓ choose · enter open · esc type")
-          : queuePaused && messageQueue.length ? tr("queued drafts paused · up edits the last")
+          : queuePaused && queuedCount ? tr("queued drafts paused · up edits the last")
+          : queueHeld() ? tr("waiting messages go after the next reply")
           : homeVisible && !editor.getText()
-            ? width >= 60 ? tr("tab explore · ctrl+p commands       enter send · shift+enter newline") : tr("tab explore · ctrl+p commands")
+            ? [tr("tab explore · ctrl+p commands       enter send · shift+enter newline"), tr("tab explore · ctrl+p commands")].find((text, index) => index || visibleWidth(text) <= width - 2)
             : width >= 72 ? tr("enter send · shift+enter newline · alt+r rewind") : tr("enter send · /rewind");
-        lines.push(paintBrandLine(` ${theme.faint(keys)}`, width, theme));
+        lines.push(paintBrandLine(` ${theme.faint(truncateToWidth(keys, Math.max(1, width - 1), "…"))}`, width, theme));
       }
       return lines;
     },
@@ -673,7 +720,7 @@ export async function runMoondogTui({
       // Service keys, such as Brave Search, have no models, so only /auth offers them.
       providers: () => [...providers(), ...serviceKeyProviders], models, authProviderIds: supportedAuthProviderIds, tr,
       generationSetup: typeof generation?.setup?.install === "function",
-    }), process.cwd(), null),
+    }), cwd, null),
   );
   tui.setFocus(editor);
 
@@ -738,7 +785,7 @@ export async function runMoondogTui({
     const before = conversation.render(width).length;
     addLabel("Moondog");
     for (const part of Array.isArray(message) ? message : [message]) {
-      transcript.addChild(typeof part === "string" ? new Markdown(sanitizeTerminalText(part), 1, 1, markdownTheme, textStyle) : part);
+      transcript.addChild(typeof part === "string" ? new PrintedMarkdown(sanitizeTerminalText(part), 1, 1, markdownTheme, textStyle) : part);
     }
     revealMessageStart(Math.max(0, conversation.render(width).length - before));
     tui.requestRender();
@@ -786,7 +833,7 @@ export async function runMoondogTui({
   const addPreviewNote = ({ tracks = [], album = null, firstPosition = 1 } = {}) => {
     const previewNote = { tracks, album, firstPosition, failed: new Map() };
     previewNotes.push(previewNote);
-    previewNote.markdown = new Markdown(previewNoteText(previewNote), 1, 1, markdownTheme, textStyle);
+    previewNote.markdown = new PrintedMarkdown(previewNoteText(previewNote), 1, 1, markdownTheme, textStyle);
     transcript.addChild(previewNote.markdown);
     tui.requestRender();
   };
@@ -802,9 +849,10 @@ export async function runMoondogTui({
   const stopWatchingPreviews = previewControls ? previewPlayer.subscribe((event) => {
     if (cleanedUp) return;
     // A track Moondog made needs no preview note: the reply names it, and the host's line says where it was made.
+    // Neither does a song from the listener's own files, which has no page to link to.
     if (event?.type === "queue" || event?.type === "append") {
       if (event.type === "queue") previewNotes = [];
-      if (event.tracks?.length && !event.tracks.some(track => track.generated)) addPreviewNote(event);
+      if (event.tracks?.length && !event.tracks.some(track => track.generated || track.local)) addPreviewNote(event);
     } else if (event?.type === "failed") {
       if (nowPlaying?.position === event.position) nowPlaying = null;
       markPreviewFailed(event);
@@ -821,13 +869,18 @@ export async function runMoondogTui({
     if (ended === "failed") setFooter(tr("Off air: the next record couldn't be made."), failure);
     tui.requestRender();
   }) ?? null;
+  const stopWatchingLost = application.neteasePlayer?.onSongLost?.((song) => {
+    if (cleanedUp) return;
+    setFooter(tr("NetEase's player stopped twice, so {title} was passed over.", { title: safeInlineText(song.title) }), failure);
+    tui.requestRender();
+  }) ?? null;
   const transportController = new AbortController();
   let remoteControls = Promise.resolve();
   let latestControl = 0;
   const controlPlayback = (command) => {
     const request = ++latestControl;
     const stream = application.streamView?.() ?? onAir;
-    const isSong = nowPlaying?.track?.generated || previewPlayer?.wholeSongs?.() === true;
+    const isSong = nowPlaying?.track?.generated || nowPlaying?.track?.local || previewPlayer?.wholeSongs?.() === true;
     // Cancel a pending Apple lookup before stopping the local player, including while a reply is running.
     const pendingStopped = command === "stop" && application.cancelPendingMusicPreviews?.() === true;
     const streamStopped = command === "stop" && application.stopStream?.()?.state === "stopped";
@@ -853,6 +906,7 @@ export async function runMoondogTui({
         if (result.state === "idle" && selected === "apple_music" && previewControls && previewPlayer.wholeSongs?.() !== true) {
           return setFooter(tr("No previews are playing."));
         }
+        if (result.own && result.state !== "unavailable") return setFooter(result.state === "skipped" ? tr("Skipped.") : tr("Playback stopped."));
         const service = ["spotify", "netease", "apple_music"].includes(selected) ? playbackServiceName(selected, tr) : selected;
         setFooter(tr.marked(serviceControlNotices[result.state] ?? serviceControlNotices.unavailable, { service }));
       } catch (error) {
@@ -1283,13 +1337,107 @@ export async function runMoondogTui({
     const result = await application.exportLibraryFiles({ playlistId: selected.value, directory, savedName: tr("Saved") }, { signal });
     if (cleanedUp) return;
     const receipt = tr("Exported {name}.", { name: safeInlineText(selected.label) });
-    const counts = tr("Entries {entries} · songs with links {linked} · made tracks with audio {copied}", {
-      entries: tr.number(result.entries), linked: tr.number(result.catalogLinked), copied: tr.number(result.madeCopied),
+    const counts = tr("Entries {entries} · songs with links {linked} · songs with audio {copied}", {
+      entries: tr.number(result.entries), linked: tr.number(result.catalogLinked), copied: tr.number(result.audioCopied),
     });
     const unavailable = result.missingAudio || result.unlinkedSongs ? tr("Missing audio {missing} · songs without links {unlinked}", {
       missing: tr.number(result.missingAudio), unlinked: tr.number(result.unlinkedSongs),
     }) : "";
     addMoondogMessage([receipt, new Text(sanitizeTerminalText(result.directory), 1, 0), [counts, unavailable].filter(Boolean).join("\n\n")]);
+    setFooter(tr("Ready."), success);
+  };
+
+  // The folders of the listener's own music files, whose songs are in the library with the rest.
+  const manageMusicFolders = async (action, words) => {
+    const music = application.localMusic;
+    if (!music) throw new Error(tr("Your own music files can't be read here."));
+    const songs = (count) => tr.n(count, "{count} song", "{count} songs");
+    const list = () => music.folders().map((folder, index) => `${index + 1}. ${safeInlineText(folder.path)} · ${folder.refused ? tr("Moondog may not read it") : folder.available ? songs(folder.songs) : tr("not connected")}${
+      folder.unreadable ? ` · ${tr.n(folder.unreadable, "{count} file couldn't be read", "{count} files couldn't be read")}` : ""}`);
+    const allowAccess = () => tr("Allow Moondog, or the terminal it runs in, under System Settings › Privacy & Security › Files & Folders, then try again.");
+    const sayWaiting = ({ waiting }) => {
+      if (waiting && !cleanedUp) setFooter(process.platform === "darwin"
+        ? tr("Waiting to open {folder}. macOS may be asking you to let Moondog read it.", { folder: safeInlineText(basename(waiting)) })
+        : tr("Waiting to open {folder}…", { folder: safeInlineText(basename(waiting)) }));
+    };
+    if (action === "even-loudness") {
+      if (words && !["on", "off"].includes(words)) throw new Error(tr("Use /library even-loudness on or off."));
+      if (words) music.setEvenLoudness(words === "on");
+      addMoondogMessage(music.status().evenLoudness ? tr("Songs of your own that are louder than the rest are turned down, when their files say how loud they are.")
+        : tr("Your own songs play as loud as their files are."));
+      setFooter(tr("Ready."), success);
+      return;
+    }
+    if (action === "remove-folder") {
+      const folders = music.folders();
+      const items = folders.map((folder) => ({ value: folder.id, label: folder.path, description: songs(folder.songs) }));
+      const chosen = folders[Number(words) - 1]?.id ?? (items.length ? (await choose(items, undefined, tr("Choose a music folder to take out")))?.value : null);
+      if (!chosen || cleanedUp) { setFooter(items.length ? tr("Cancelled.") : tr("No music folders yet.")); return; }
+      const { folder } = await music.removeFolder(chosen);
+      if (cleanedUp) return;
+      addMoondogMessage(tr("Took out {folder}. Its files are untouched.", { folder: safeInlineText(folder.path) }));
+      setFooter(tr("Ready."), success);
+      return;
+    }
+    if (action === "add-folder") {
+      const folder = typedPath(words);
+      if (!folder) throw new Error(tr("Use /library add-folder <folder of music files>."));
+      const stop = music.subscribe(sayWaiting);
+      try { await music.addFolder(folder, { cwd }); }
+      catch (error) { throw error?.code === "local_music_folder_refused" ? new Error(`${tr("macOS isn't letting Moondog read that folder.")} ${allowAccess()}`) : error; }
+      finally { stop(); }
+    }
+    if (action !== "folders") {
+      const stop = music.subscribe((status) => {
+        const { scanning } = status;
+        sayWaiting(status);
+        if (scanning?.total && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
+      });
+      try { await music.scan(); } finally { stop(); }
+      if (cleanedUp) return;
+    }
+    const lines = list();
+    if (process.platform === "darwin" && music.folders().some((folder) => folder.refused)) lines.push("", allowAccess());
+    addMoondogMessage(lines.length ? [tr("Your music folders:"), "", ...lines].join("\n") : tr("No music folders yet. Add one with `/library add-folder <folder>`."));
+    setFooter(tr("Ready."), success);
+  };
+
+  // Finding those songs by how they sound: how far it is, its download, or its removal.
+  const manageSound = async (choice) => {
+    const sound = application.soundAnalysis;
+    if (!sound) throw new Error(tr("Your own music files can't be read here."));
+    if (choice && !["on", "off"].includes(choice)) throw new Error(tr("Use `/library sound on` or `/library sound off`."));
+    if (choice === "off") {
+      await sound.turnOff();
+      if (cleanedUp) return;
+      addMoondogMessage(tr("Deleted the sound model and what it learned. Your files are untouched."));
+      setFooter(tr("Ready."), success);
+      return;
+    }
+    const megabytes = (bytes) => tr("{size} MB", { size: tr.number(Math.round(bytes / 1e6)) });
+    if (choice === "on" && sound.status().state === "off") {
+      const showDownload = ({ state, download }) => {
+        if (state === "downloading" && !cleanedUp) setFooter(tr("Downloading the sound model… {received} of {total}", { received: megabytes(download.received), total: megabytes(download.total) }));
+      };
+      const stop = sound.subscribe(showDownload);
+      const signal = localCommandController?.signal;
+      const cancel = () => void sound.cancel();
+      signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        await sound.turnOn();
+        await sound.downloaded();
+      } finally { stop(); signal?.removeEventListener("abort", cancel); }
+      if (cleanedUp) return;
+      signal?.throwIfAborted();
+    }
+    const { state, download, songs, listening, error } = sound.status();
+    if (error) throw new Error(error.message);
+    const counts = { heard: tr.number(songs.heard), total: tr.number(songs.total) };
+    addMoondogMessage(state === "off"
+      ? tr("Moondog can listen to a little of each of your files, to find songs that sound alike or fit a description. It runs on this computer and uploads no audio. Turn it on with `/library sound on`, a download of {size}.", { size: megabytes(download.total) })
+      : state === "downloading" ? tr("Downloading the sound model… {received} of {total}", { received: megabytes(download.received), total: megabytes(download.total) })
+        : [listening ? tr("Listening to your files in the background: {heard} of {total} songs so far.", counts) : tr("Moondog has listened to {heard} of {total} songs.", counts),
+          songs.undecoded ? tr("Install FFmpeg so it can hear the others.") : "", tr("Ask for one of your own songs by its mood or sound, or for songs like another.")].filter(Boolean).join(" "));
     setFooter(tr("Ready."), success);
   };
 
@@ -1309,6 +1457,8 @@ export async function runMoondogTui({
     }
     if (action === "refresh") return refreshLinkedPlaylist(words);
     if (action === "export-files") return exportLibraryFiles(rest[0] ?? "");
+    if (["folders", "add-folder", "remove-folder", "scan", "even-loudness"].includes(action)) return manageMusicFolders(action, words);
+    if (action === "sound") return manageSound(words);
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");
@@ -1357,6 +1507,8 @@ export async function runMoondogTui({
       if (played.queued) detail.push(tr.n(played.queued, "{count} track is queued.", "{count} tracks are queued."));
       if (played.not_found && (mix || played.failed_to_play !== undefined)) detail.push(tr.n(played.not_found, "{count} track was unavailable.", "{count} tracks were unavailable."));
       if (played.unreached && played.state !== "service_unreachable") detail.push(tr.n(played.unreached, "{count} song couldn't be looked up just now.", "{count} songs couldn't be looked up just now."));
+      if (played.needs_service) detail.push(tr.n(played.needs_service, "{count} song needs a connected music service.", "{count} songs need a connected music service."));
+      if (played.files_away) detail.push(tr.n(played.files_away, "{count} song's file isn't here right now.", "{count} songs' files aren't here right now."));
       if (played.remaining_count) detail.push(tr.n(played.remaining_count, "{count} later track is outside this queue.", "{count} later tracks are outside this queue."));
       if (played.state !== "playing") {
         const reason = played.state === "empty" ? tr("{name} has nothing in it yet.", { name: nameOf(playlist) })
@@ -1379,7 +1531,7 @@ export async function runMoondogTui({
     }
     if (action === "save") {
       const target = words ? application.findLibraryPlaylists(words).find((playlist) => playlist.name.toLocaleLowerCase() === words.toLocaleLowerCase() || (playlist.saved && /^saved$/iu.test(words))) : null;
-      const saved = await application.saveToLibrary({ from: "now_playing", ...(target ? { playlistId: target.id } : words ? { playlistName: words } : {}) });
+      const saved = await application.saveToLibrary({ from: "now_playing", ...(target ? { playlistId: target.id } : words ? { playlistName: words } : {}) }, { repeats: false });
       const where = saved.playlist.saved ? tr("Saved") : saved.playlist.name;
       const text = !saved.added ? tr("Already in {name}.", { name: where }) : saved.playlist.saved ? tr("Saved.") : tr("Saved to {name}.", { name: where });
       addMoondogMessage(text);
@@ -1388,10 +1540,18 @@ export async function runMoondogTui({
     }
     // A playlist link: a copy in the library, and its songs in the listener's taste when they made it or say taste.
     if (action === "import") {
-      const choice = rest.find((word) => ["taste", "no-taste"].includes(word));
-      const link = rest.filter((word) => word !== choice).join(" ").trim();
-      if (!link) throw new Error(tr("Paste a playlist link after /library import."));
+      const parts = words.split(/\s+/u);
+      const choice = parts.find((word) => ["taste", "no-taste"].includes(word));
+      const link = parts.filter((word) => word !== choice).join(" ").trim();
+      if (!link) throw new Error(tr("Add a playlist link or file after /library import."));
       setFooter(tr("Reading the playlist…"));
+      if (PLAYLIST_FILE.test(typedPath(words)) && !/^https?:/iu.test(words)) {
+        const { playlist, added, on_device: here, left_out: leftOut } = await application.importPlaylistFile({ file: typedPath(words) }, { cwd });
+        addMoondogMessage([tr("Imported {name}.", { name: playlist.name }), tr.n(added, "{count} song came in.", "{count} songs came in."),
+          tr("From your own files: {count}.", { count: tr.number(here) }), leftOut ? tr("Songs that couldn't be recognized: {count}.", { count: tr.number(leftOut) }) : ""].filter(Boolean).join(" "));
+        setFooter(tr("Imported {name}.", { name: playlist.name }), success);
+        return;
+      }
       const imported = await application.importPlaylistFromLink({ link, ...(choice ? { taste: choice === "taste" } : {}) });
       let counted;
       if (imported.partial && (imported.total === null || imported.total === imported.read)) {
@@ -1448,11 +1608,13 @@ export async function runMoondogTui({
     try { savePendingConversation(); } catch { /* Terminal cleanup must still run when storage is unavailable. */ }
     cleanedUp = true;
     clearTimeout(watchTimer);
+    stopFollowingReplies?.();
     stopWatchingModel?.();
     stopModelSwitch?.();
     stopWatchingFirstRun?.();
     stopWatchingPreviews?.();
     stopWatchingStream?.();
+    stopWatchingLost?.();
     stopWatchingSetup?.();
     clearInterval(indicator);
     indicator = null;
@@ -1486,10 +1648,11 @@ export async function runMoondogTui({
   const shutdown = (request) => {
     exitRequest = request;
     // A reply still running stops with the room, and so does a track it is making.
-    try { activeRuntime.abort(); } catch { /* Nothing was running. */ }
+    if (!leave) try { activeRuntime.abort(); } catch { /* Nothing was running. */ }
     cleanup();
     // The spoken line that closes Eclipse, the last thing on The Dark Side of the Moon.
     try {
+      if (leave && room.slots[0].turn) terminal.write(`\n ${tr("The reply goes on. Open Moondog again to read it.")}\n`);
       terminal.write(`\n ${theme.faint("\"There is no dark side of the moon, really. Matter of fact, it's all dark.\"")}\n\n`);
     } catch {}
   };
@@ -1520,6 +1683,8 @@ export async function runMoondogTui({
     } catch {}
   }
 
+  leave?.signal.addEventListener("abort", () => { if (!cleanedUp) shutdown(); }, { once: true });
+  leave?.interrupt.addEventListener("abort", () => void room.close({ mode: "interrupt" }), { once: true });
   signalTarget.once("SIGTERM", handleSigterm);
   signalTarget.once("SIGHUP", handleSighup);
   signalTarget.once("uncaughtExceptionMonitor", handleUncaughtFailure);
@@ -1730,7 +1895,7 @@ export async function runMoondogTui({
     const nextRuntime = await rebuildRuntime(selection);
     const nextStatus = nextRuntime.publicStatus();
     const previousRuntime = activeRuntime;
-    activeRuntime = nextRuntime;
+    activeRuntime = room.slots[0].runtime = nextRuntime;
     runtimeStatus = nextStatus;
     try {
       previousRuntime.reset();
@@ -2075,7 +2240,9 @@ export async function runMoondogTui({
     }
     await refreshEndpoints?.();
     if (action === "add") {
-      addMoondogMessage(tr("Saved {name}. Type `/model {id}` to pick one of its models.", { name: result.name, id: result.id }));
+      addMoondogMessage(result.defaultModel
+        ? tr("Saved {name}. `{model}` now answers. Type `/model {id}` to pick another.", { name: result.name, model: result.defaultModel, id: result.id })
+        : tr("Saved {name}. Type `/model {id}` to pick one of its models.", { name: result.name, id: result.id }));
       setFooter(tr("Endpoint saved."), success);
     } else {
       addMoondogMessage(tr("Removed {name} and its key.", { name: result.name }));
@@ -2472,7 +2639,7 @@ export async function runMoondogTui({
       importReturnHome = homeVisible;
       homeFocused = false;
       importView = new HistoryImportView({
-        tui, getTheme, getText: () => tr, getLocale: importLocale,
+        tui, getTheme, cwd, getText: () => tr, getLocale: importLocale,
         getRows: () => Math.max(1, terminal.rows - 2 - (terminal.rows >= 20 ? 2 : 1)),
         profileReady: application.profileServicesReady?.() ?? false,
         onAction: (action) => {
@@ -2498,7 +2665,16 @@ export async function runMoondogTui({
     if (leavesTui) tui.stop({ preserveScreen: true });
     let markdown;
     try {
-      markdown = await runSpotify(args);
+      // Past the last song Spotify has of a playlist that goes on elsewhere, the next one is on the other player.
+      const handed = action === "next" && args.length === 1 && await application.skipToNextRun?.();
+      if (action === "previous" && application.ownFilePlays?.()) {
+        throw new Error(tr("The playlist is on a file of your own, so Spotify stays quiet. /spotify next moves the playlist on."));
+      }
+      if (handed) markdown = tr("Skipped.");
+      else markdown = await runSpotify(args);
+      if (!handed && ["pause", "seek", "next", "previous", "repeat", "shuffle", "transfer", "play"].includes(action)) {
+        application.followPlayer?.(action === "play" && args.length === 1 ? "resume" : action, { positionMs: Number(args[1]) });
+      }
     } finally {
       if (leavesTui && !cleanedUp) {
         tui.start();
@@ -2649,6 +2825,7 @@ export async function runMoondogTui({
     firstRunView = new FirstRunView({
       getTheme, getText: () => tr,
       getRows: () => Math.max(1, terminal.rows - 2 - (terminal.rows >= 20 ? 2 : 1)),
+      showsRecord: () => ["auto", "braille"].includes(sleeve.artMode) && environment.TERM !== "dumb",
       onAction: (action) => {
         void handleFirstRunAction(action).catch((error) => {
           if (!cleanedUp) setFooter(tr("That didn't work: {error}", { error: error.message }), failure);
@@ -2663,18 +2840,21 @@ export async function runMoondogTui({
     if (!state.service && neteaseState() === "unknown") void application.neteasePlayer.check().then(() => refreshFirstRun(), () => {});
   };
 
+  // The waiting messages are the runtime's; only the draft is kept here.
+  const savedDraft = () => {
+    const pending = application.conversationPending?.();
+    if (!pending) return null;
+    const { queued: _queued, ...draft } = pending;
+    return draft;
+  };
   // Last writer wins: words edited here replace the saved draft; an untouched editor leaves it as it is.
   function savePendingConversation(words = editor.getText()) {
     const profileSeed = profileSeedForDraft(words, profileDiscoveryDraft);
     const location = words && !words.startsWith("/") && !profileSeed && libraryLocation?.session === sessionId() ? libraryDraftLocation(libraryLocation) : null;
     const draft = location ? libraryDraftText(words, location) : words;
-    const pending = { draft, queued: [...messageQueue], ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) };
+    const pending = { draft, ...(profileSeed ? { profileSeed } : {}), ...(location ? { libraryLocation: location } : {}) };
     if (JSON.stringify(pending) === JSON.stringify(savedPending)) return;
-    const { queued, ...draftFields } = pending;
-    const { queued: savedQueue, ...savedDraft } = savedPending;
-    const draftEdited = JSON.stringify(draftFields) !== JSON.stringify(savedDraft);
-    const queueChanged = JSON.stringify(queued) !== JSON.stringify(savedQueue);
-    application.conversationPending?.({ ...(draftEdited ? draftFields : application.conversationPending()), ...(queueChanged ? { queued } : {}) });
+    application.conversationPending?.(pending);
     savedPending = pending;
   }
 
@@ -2682,9 +2862,9 @@ export async function runMoondogTui({
   const saveBeforeLeaving = () => { try { savePendingConversation(); } catch { /* Nothing left to save it in. */ } };
 
   const restorePendingConversation = ({ rewound = false } = {}) => {
-    const pending = application.conversationPending?.();
+    const pending = savedDraft();
     profileDiscoveryDraft = profileSeedForDraft(pending?.draft, pending?.profileSeed);
-    savedPending = pending ?? { draft: "", queued: [] };
+    savedPending = pending ?? { draft: "" };
     if (!pending) return;
     const location = libraryDraftLocation(pending.libraryLocation);
     if (location && hasLibraryDraftHeader(pending.draft, location)) {
@@ -2696,8 +2876,8 @@ export async function runMoondogTui({
     }
     // A draft merely mirrored from the store should follow the next conversation until edited here.
     composingDraft = rewound && Boolean(editor.getText());
-    messageQueue.splice(0, messageQueue.length, ...pending.queued);
-    queuePaused = pending.queued.length > 0;
+    room.restore(room.slots[0]);
+    queuePaused = waiting().length > 0;
     releaseQueue = !queuePaused;
   };
   const rewindConversation = async (args) => {
@@ -2779,7 +2959,7 @@ export async function runMoondogTui({
         setFooter(tr("No saved conversations yet."));
         return;
       }
-      const formatTime = new Intl.DateTimeFormat(undefined, {
+      const formatTime = new Intl.DateTimeFormat(intlLocale(tr.locale), {
         year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
       });
       const items = sessions.map((session) => ({
@@ -3095,11 +3275,10 @@ export async function runMoondogTui({
       drawn = { session: sessionId(), ids: new Set() };
       seenVersion = null;
       editor.setText('');
-      messageQueue.splice(0);
       queuePaused = false;
       installRecall(sessionId(), []);
       activeRuntime.reset();
-      savedPending = { draft: "", queued: [] };
+      savedPending = { draft: "" };
       profileDiscoveryDraft = null;
       libraryLocation = null;
       conversationTitle = "";
@@ -3149,12 +3328,24 @@ export async function runMoondogTui({
 
   let releaseQueue = true;
   const settleQueue = () => {
-    if (busy || cleanedUp || !releaseQueue || messageQueue.length === 0) return;
-    const next = messageQueue.shift();
-    void editor.onSubmit(next, { fromQueue: true });
+    if (busy || cleanedUp || !releaseQueue || queueHeld() || waiting().length === 0) return;
+    const next = room.next(sessionId());
+    if (!next) return;
+    void editor.onSubmit(next.text, { fromQueue: next });
   };
-  const submitListeningTurn = async (rawValue, { fromQueue = false } = {}) => {
+  // Draws the reply under way. The model names a new conversation after its first reply; the header shows
+  // that name from then on.
+  let turnView = null;
+  room.subscribe({}, ({ type, ...event }) => {
+    turnView?.[type]?.(event);
+    if (type !== "session.named" || cleanedUp || application.memorySession?.session_id !== event.named.session_id) return;
+    conversationTitle = Array.from(event.named.title).slice(0, 160).join("");
+    renderHeader();
+  });
+  const submitListeningTurn = async (rawValue, { fromQueue = null } = {}) => {
     const value = sanitizeTerminalText(rawValue).trim();
+    // A command leaves the queue as it runs; it never reaches the agent.
+    if (fromQueue && (!value || value.startsWith("/"))) room.finish(sessionId(), fromQueue);
     if (!value) return;
 
     if (value.startsWith("/")) {
@@ -3193,7 +3384,7 @@ export async function runMoondogTui({
         setFooter(`/${command}...`);
         const argumentText = value.slice(1).trim().slice(rawCommand.length).trim();
         const parsedArgs = command === "import" ? argumentText ? [argumentText] : []
-          : command === "library" && args[0] === "export-files" ? [args[0], argumentText.slice(args[0].length).trimStart()]
+          : command === "library" && ["export-files", "add-folder", "import"].includes(args[0]) ? [args[0], argumentText.slice(args[0].length).trimStart()]
           : ["profile", "spotify", "web", "generation"].includes(command)
           ? parseTuiArguments(argumentText)
           : args;
@@ -3226,9 +3417,12 @@ export async function runMoondogTui({
     // A queued request must not replace newer words the listener is already editing.
     const holdBack = () => {
       releaseQueue = false;
-      if (fromQueue && editor.getText()) messageQueue.unshift(rawValue);
-      else editor.setText(rawValue);
-      queuePaused = messageQueue.length > 0;
+      if (fromQueue && editor.getText()) room.putBack(sessionId(), fromQueue);
+      else {
+        editor.setText(rawValue);
+        if (fromQueue) room.finish(sessionId(), fromQueue);
+      }
+      queuePaused = waiting().length > 0;
     };
     if (location && application.libraryLocationAvailable?.(location.ref) === false) {
       holdBack();
@@ -3249,6 +3443,7 @@ export async function runMoondogTui({
       if (!fromQueue && savedPending.draft && !editor.getText()) savePendingConversation(rawValue);
     } catch (error) {
       if (!editor.getText()) editor.setText(rawValue);
+      if (fromQueue) room.putBack(sessionId(), fromQueue);
       setFooter(tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) }), failure);
       return;
     }
@@ -3259,7 +3454,8 @@ export async function runMoondogTui({
     addUserMessage(said);
     enterConversation();
 
-    setBusy(true, () => activeRuntime.abort());
+    let running = null;
+    setBusy(true, () => { if (running) room.cancel({ runId: running }); });
     // While the model thinks, the host's own line from behind the decks, a new one each time it goes back to thinking.
     const lines = hostLines(tr);
     let thoughts = Math.floor(Math.random() * lines.length);
@@ -3269,7 +3465,7 @@ export async function runMoondogTui({
     addLabel("Moondog");
     const work = new AgentWork(getTheme, () => phase);
     transcript.addChild(work);
-    const response = new Markdown("", 1, 1, markdownTheme, textStyle);
+    const response = new PrintedMarkdown("", 1, 1, markdownTheme, textStyle);
     transcript.addChild(response);
     let streamedText = "";
     const toolCalls = new Map();
@@ -3300,43 +3496,31 @@ export async function runMoondogTui({
       // An image path in the message goes with it, as Hermes Agent's terminal does; the words stay.
       const images = await imagesFromText(value);
       if (images.length) setFooter(tr("Looking at the attached images... Ctrl+C cancels."));
-      const result = await activeRuntime.prompt(said, {
-        ...(location ? { libraryRef: location.ref } : {}),
-        ...(profileSeed ? { profileSeed } : {}),
-        ...(images.length ? { images } : {}),
-        onTextDelta: (delta) => {
+      turnView = {
+        "run.started": ({ runId }) => { running = runId; },
+        "run.text": ({ append, replace }) => {
           if (cleanedUp) return;
-          work.quiet();
-          streamedText += sanitizeTerminalText(delta);
+          streamedText = replace === undefined ? streamedText + sanitizeTerminalText(append) : sanitizeTerminalText(replace);
+          if (replace === undefined || streamedText.trim()) work.quiet();
           response.setText(streamedText);
           tui.requestRender();
         },
-        onTextReplace: (replacement) => {
-          if (cleanedUp) return;
-          streamedText = sanitizeTerminalText(replacement);
-          if (streamedText.trim()) work.quiet();
-          response.setText(streamedText);
-          tui.requestRender();
-        },
-        onModelRetry: ({ attempt, maxRetries }) => {
+        "run.retry": ({ attempt, maxRetries }) => {
           if (!cancellationRequested) setFooter(tr("Can't reach the model. Trying again ({attempt}/{max})...", { attempt, max: maxRetries }), warning);
         },
-        onToolStart: (tool) => updateTool(tool, "running"),
-        // Making a track says where it is, from warming up to saving it.
-        onToolUpdate: (tool) => {
-          const stage = generationStages[tool?.stage];
-          if (cleanedUp || cancellationRequested || !stage) return;
-          setFooter(`${sanitizeTerminalText(tr.marked(tool.label ?? "Music tool"))} · ${tr.marked(stage)}...`);
+        "run.tool": ({ stage, tool }) => {
+          if (stage !== "update") return updateTool(tool, stage === "start" ? "running" : tool?.isError ? "failed" : "completed");
+          // Making a track says where it is, from warming up to saving it.
+          const step = generationStages[tool?.stage];
+          if (cleanedUp || cancellationRequested || !step) return;
+          setFooter(`${sanitizeTerminalText(tr.marked(tool.label ?? "Music tool"))} · ${tr.marked(step)}...`);
         },
-        onToolEnd: (tool) => updateTool(tool, tool?.isError ? "failed" : "completed"),
-        // The model names a new conversation after its first reply; the header shows that name from then on.
-        onConversationNamed: ({ session_id, title }) => {
-          if (cleanedUp || application.memorySession?.session_id !== session_id) return;
-          conversationTitle = Array.from(title).slice(0, 160).join("");
-          renderHeader();
-        },
-      });
+      };
+      const { result, error } = await room.send({ sessionId: sessionId(), input: fromQueue, text: said, images,
+        extras: { ...(location ? { libraryRef: location.ref } : {}), ...(profileSeed ? { profileSeed } : {}) } }).done;
+      if (error) throw error;
       if (cleanedUp) return;
+      failedIn = result.refusal || result.connectionFailed ? { session: sessionId() } : null;
       if (result.status === "aborted") {
         if (streamedText.length === 0 && result.text) {
           streamedText = sanitizeTerminalText(result.text);
@@ -3351,13 +3535,16 @@ export async function runMoondogTui({
         response.setText([result.text, reason].filter(Boolean).map(sanitizeTerminalText).join("\n\n"));
         setFooter(tr("Response interrupted. What already happened is shown."), warning);
       } else {
-        setFooter(tr("Up recalls this conversation."), success);
+        setFooter(tr("Up recalls this conversation."));
       }
     } catch (error) {
       if (cleanedUp) return;
+      failedIn = { session: sessionId() };
       const connectionFailed = error.code === "model_connection_failed";
+      if (!connectionFailed) noteProblem("reply", error);
       const errorText = connectionFailed
-        ? `${sanitizeTerminalText(error.message)}\n\n${error.toolsExecuted
+        ? `${streamedText.length > 0 || error.toolsExecuted ? tr("The connection to the model dropped.")
+          : tr("Couldn't reach the model. Check your connection or proxy settings.")}\n\n${error.toolsExecuted
           ? tr("Something already ran before the connection dropped. Check what happened before you ask again.")
           : tr("Press ↑ to bring your message back, then Enter to try again.")}`
         : tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) });
@@ -3372,6 +3559,7 @@ export async function runMoondogTui({
           : tr("Lost the model. ↑ brings your message back.")
         : tr("The model couldn't answer."), failure);
     } finally {
+      turnView = null;
       // The local reply is already drawn. Other entries still belong to the transcript watcher.
       if (!cleanedUp) {
         try {
@@ -3383,7 +3571,7 @@ export async function runMoondogTui({
         } catch { /* A missing journal must not leave the terminal busy. */ }
       }
       if (savedPending.libraryLocation?.ref === location?.ref && savedPending.draft.trim() === said &&
-        application.conversationPending?.()?.draft === "") savedPending = { draft: "", queued: savedPending.queued };
+        application.conversationPending?.()?.draft === "") savedPending = { draft: "" };
       if (!cleanedUp && work.calls.length) work.settle(elapsedTime(workStartedAt));
       setBusy(false);
       if (!cleanedUp) tui.requestRender();
@@ -3395,7 +3583,7 @@ export async function runMoondogTui({
       if (rewindPending) return;
       rewindPending = true;
       releaseQueue = false;
-      queuePaused = messageQueue.length > 0;
+      queuePaused = waiting().length > 0;
       let timer;
       try {
         if (busy) {
@@ -3427,11 +3615,17 @@ export async function runMoondogTui({
       }
       // /onair stops a stream at once; the request to go on air waits in the queue like any message.
       const queued = onAirControls && pending === "/onair" ? onAirRequest() : pending;
-      if (queued) {
-        if (messageQueue.length >= 30) editor.setText(queued);
-        else messageQueue.push(queued);
-        if (rewindPending) queuePaused = true;
+      if (options?.fromQueue) room.putBack(sessionId(), options.fromQueue);
+      else if (queued) {
+        try {
+          room.queue({ sessionId: sessionId(), text: queued, kind: queued.startsWith("/") ? "command" : "message" });
+        } catch (error) {
+          // A full queue, or one that can't be saved, gives the words back.
+          editor.setText(queued);
+          if (error?.code !== "queue_full") setFooter(tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) }), failure);
+        }
       }
+      if (queued && rewindPending) queuePaused = true;
       if (!cleanedUp) tui.requestRender();
       return;
     }
@@ -3487,7 +3681,7 @@ export async function runMoondogTui({
   };
   const followElsewhere = () => {
     const id = application.activeConversationId?.();
-    if (!id || id === sessionId() || composingDraft || (elsewhere && !queuePaused && messageQueue.length)) return;
+    if (!id || id === sessionId() || composingDraft || (elsewhere && !queuePaused && waiting().length)) return;
     storeRecall();
     savePendingConversation();
     if (!application.followActiveConversation?.()) return;
@@ -3522,18 +3716,21 @@ export async function runMoondogTui({
       enterConversation();
       addUserMessage(sanitizeTerminalText(reply.user_text));
       addLabel("Moondog");
-      const response = new Markdown(sanitizeTerminalText(reply.assistant_text), 1, 1, markdownTheme, textStyle);
+      const near = replies?.get(reply.entry_id) ?? null;
+      const text = near?.live.text ?? reply.assistant_text;
+      const response = new PrintedMarkdown(sanitizeTerminalText(text), 1, 1, markdownTheme, textStyle);
       transcript.addChild(response);
       transcriptScroll.scrollToEnd();
-      elsewhere = { id: reply.entry_id, response, text: reply.assistant_text };
-      setBusy(true);
+      elsewhere = { id: reply.entry_id, response, text };
+      setBusy(true, near ? () => replies.cancel(reply.entry_id) : null);
       setFooter(tr("Answering in another Moondog window..."));
     }
     if (!elsewhere) return;
     if (reply?.entry_id === elsewhere.id) {
-      if (reply.assistant_text !== elsewhere.text) {
-        elsewhere.text = reply.assistant_text;
-        elsewhere.response.setText(sanitizeTerminalText(reply.assistant_text));
+      const text = replies?.get(elsewhere.id)?.live.text ?? reply.assistant_text;
+      if (text !== elsewhere.text) {
+        elsewhere.text = text;
+        elsewhere.response.setText(sanitizeTerminalText(text));
         tui.requestRender();
       }
       return;
@@ -3544,6 +3741,7 @@ export async function runMoondogTui({
     elsewhere.response.setText(sanitizeTerminalText(answer?.text ?? elsewhere.text));
     drawn.ids.add(elsewhere.id);
     endElsewhere();
+    if (saved?.outcome === "completed") failedIn = null;
     settleQueue();
   };
   const syncShownConversation = () => {
@@ -3554,7 +3752,7 @@ export async function runMoondogTui({
       seenVersion = version;
       showElsewhere();
       // A draft only mirrored here follows the saved one, so a draft sent or cleared in another window leaves this editor too.
-      if (!composingDraft && JSON.stringify(messageQueue) === JSON.stringify(savedPending.queued) &&
+      if (!composingDraft && (queuePaused || !waiting().length) &&
         application.conversationPending?.()?.draft !== savedPending.draft) {
         restorePendingConversation();
         tui.requestRender();
@@ -3568,6 +3766,11 @@ export async function runMoondogTui({
     syncShownConversation();
     return elsewhere ? LOOK_MS.answering : LOOK_MS.idle;
   };
+  // One in this process is drawn as it happens, not at the next look.
+  const stopFollowingReplies = replies?.subscribe(({ owner, sessionId: session }) => {
+    if (cleanedUp || owner === room.slots || session !== sessionId()) return;
+    try { lookElsewhere(); } catch { /* A busy or closing store; the next look tries again. */ }
+  });
   const watchElsewhere = () => {
     if (cleanedUp) return;
     let wait = LOOK_MS.idle;
@@ -3652,8 +3855,10 @@ export async function runMoondogTui({
         }
       }
     }
-    if ((busy || queuePaused) && !editor.isShowingAutocomplete() && matchesKey(data, "up") && !editor.getText() && messageQueue.length) {
-      editor.setText(messageQueue.pop());
+    if ((busy || queuePaused) && !editor.isShowingAutocomplete() && matchesKey(data, "up") && !editor.getText() && waiting().length) {
+      const taken = room.withdraw(waiting().at(-1));
+      editor.setText(taken?.text ?? "");
+      if (taken && imagesLost(taken)) setFooter(tr("This message's images were lost when Moondog closed. Add their file paths before you send it."), warning);
       tui.requestRender();
       return { consume: true };
     }
@@ -3674,13 +3879,18 @@ export async function runMoondogTui({
     return { consume: true };
   });
 
-  setFooter(tr("New conversation · /resume history"));
+  setFooter(resumed ? tr("Ready.") : tr("New conversation · /resume history"));
   void sourceStatusTask.then((error) => {
     if (cleanedUp || !error || footerText !== tr("New conversation · /resume history")) return;
     setFooter(tr("Couldn't read the music library: {error}", { error: sanitizeTerminalText(error.message) }), warning);
   });
   try {
     startAttempted = true;
+    if (resumed) {
+      drawSavedConversation();
+      restorePendingConversation();
+      markDrawn();
+    }
     tui.start();
     // The first frame draws after this, so a first launch never shows the sleeve before the first run.
     if (firstRunAtLaunch?.needed) openFirstRun(firstRunAtLaunch);
@@ -3692,11 +3902,15 @@ export async function runMoondogTui({
       tui.requestRender();
     }).catch(() => {});
     void updateHomeLyrics();
+    // The client may have gone while the room was opening.
+    if (leave?.signal.aborted && !cleanedUp) shutdown();
     await stoppedPromise;
   } finally {
     cleanup();
+    leave?.left(exitRequest);
     await lyricTask;
     await firstRunSaving;
+    if (leave) await room.close({ mode: "drain" });
   }
   return exitRequest;
 }

@@ -3,11 +3,12 @@
 // levels deep; a folder folds like a conversation folder, and its rows step in under its icon. Rows look and act
 // like conversation rows: a click opens the playlist in the room, the ⋯ button or a right-click opens its menu,
 // and dragging moves it, or drops songs dragged from a playlist into it.
+import { mirrorsSource } from "../../src/core/library-names.mjs";
 import { primaryModifier } from "./platform.mjs";
 import { drawCover, coverUrl, libraryActions, menuKey, nameField as typedName, reconcile } from "./library-parts.mjs";
 import { icon, make } from "./ui.mjs";
 
-export const NODE_DRAG = "application/x-moondog-library-node";
+const NODE_DRAG = "application/x-moondog-library-node";
 export const ENTRY_DRAG = "application/x-moondog-library-entries";
 
 export function createLibrary({ root, state, send, t, open, store, menuPoint, onBusy = () => {}, onExport = () => {} }) {
@@ -148,7 +149,7 @@ export function createLibrary({ root, state, send, t, open, store, menuPoint, on
       item.addEventListener("contextmenu", (event) => { event.preventDefault(); void playlistMenu(entry.playlist, event); });
       // Saved stays first, so it takes songs but never moves.
       if (!playlist.saved) draggable(item, () => ({ kind: "playlist", id: entry.playlist.id }));
-      const accepts = (kind, data) => (kind === "entries" ? (data?.playlistId === entry.playlist.id ? null : "into")
+      const accepts = (kind, data) => (kind === "entries" ? (data?.playlistId === entry.playlist.id || mirrorsSource(entry.playlist.id) ? null : "into")
         : !entry.playlist.saved && data && data.id !== entry.playlist.id && fits(data, entry.playlist.folderId) ? "before" : null);
       accepts.drop = (kind, data) => (kind === "entries"
         ? send({ type: "library-entries-copy", fromPlaylistId: data.playlistId, ids: data.ids, playlistId: entry.playlist.id })

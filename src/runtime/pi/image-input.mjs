@@ -60,10 +60,10 @@ export function normalizeImages(images) {
 }
 
 // Local image paths in a terminal message, as Hermes Agent's gateway finds them: an absolute or ~/
-// path ending in an image extension, quoted when it has spaces, or with the "\ " a Finder drag writes.
+// path, or a Windows one with its drive, ending in an image extension, quoted when it has spaces, or with the "\ " a Finder drag writes.
 const EXTENSION_TYPES = Object.freeze({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" });
-const QUOTED_PATH = /(["'])((?:~\/|\/)[^"'\n]+?\.(?:png|jpe?g|webp|gif))\1/giu;
-const BARE_PATH = /(?<![\w./:])((?:~\/|\/)(?:\\ |[^\s"'])+?\.(?:png|jpe?g|webp|gif))(?=[\s,.;:!?)]*(?:\s|$))/giu;
+const QUOTED_PATH = /(["'])((?:~\/|\/|[a-z]:[\\/])[^"'\n]+?\.(?:png|jpe?g|webp|gif))\1/giu;
+const BARE_PATH = /(?<![\w./:])((?:~\/|\/|[a-z]:[\\/])(?:\\ |[^\s"'])+?\.(?:png|jpe?g|webp|gif))(?=[\s,.;:!?)]*(?:\s|$))/giu;
 
 /** The image files a message names, read from disk; paths that aren't readable images are left as words. */
 export async function imagesFromText(text, { readFile = readFileFromDisk, home = os.homedir() } = {}) {

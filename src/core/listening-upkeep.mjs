@@ -1,9 +1,11 @@
 // Spotify keeps only a listener's last 50 plays, about three hours of listening. The
-// room runs its listening upkeep when it opens and every half hour while it runs: it
+// room runs its listening upkeep just after it opens and every half hour while it runs: it
 // reads recent plays before they fall out, then rebuilds the saved reading when due.
 export const LISTENING_UPKEEP_INTERVAL_MS = 30 * 60_000;
+// The room draws before its upkeep starts, since a long history takes a while to read.
+export const LISTENING_UPKEEP_DELAY_MS = 1_500;
 
-export function startListeningUpkeep({ run, intervalMs = LISTENING_UPKEEP_INTERVAL_MS }) {
+export function startListeningUpkeep({ run, intervalMs = LISTENING_UPKEEP_INTERVAL_MS, delayMs = LISTENING_UPKEEP_DELAY_MS }) {
   let running = null;
   let stopped = false;
   const tick = async () => {
@@ -20,11 +22,13 @@ export function startListeningUpkeep({ run, intervalMs = LISTENING_UPKEEP_INTERV
   };
   const timer = setInterval(tick, intervalMs);
   timer.unref?.();
-  tick();
+  const first = setTimeout(tick, delayMs);
+  first.unref?.();
   return {
     stop() {
       stopped = true;
       clearInterval(timer);
+      clearTimeout(first);
       running?.abort();
     },
   };

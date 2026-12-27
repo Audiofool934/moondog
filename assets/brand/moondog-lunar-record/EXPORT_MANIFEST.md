@@ -2,13 +2,16 @@
 
 ## Key visual
 
-File: `moondog-key-visual-1x1.png`, named `moondog-logo-1x1.png` until 2026-10-27.
+File: `moondog-key-visual-1x1.webp`, a lossless copy of `moondog-key-visual-1x1.png`, which was named `moondog-logo-1x1.png` until 2026-10-27.
 
 Dimensions: 1024 x 1024 pixels.
 
-Color mode: 8-bit RGB PNG.
+Color mode: 8-bit RGB, lossless WebP.
 
-SHA-256: `c77e1d05232a95014fee5e1a6a2a9490e52c5c7264a77c6cf960dbc65b9e5b52`
+SHA-256: `1f35d49254184c1c4658e32249da558af112d02ae85bc6be958929dd7270d2a9`
+
+The WebP replaced the PNG on 2026-12-26 to make the repository smaller. Every pixel is the same.
+Git history keeps the PNG at commit `eceee76`, with SHA-256 `c77e1d05232a95014fee5e1a6a2a9490e52c5c7264a77c6cf960dbc65b9e5b52`
 
 The key visual was exported from the selected 1024 x 1536 poster using the source rectangle at x 0, y 68, width 1024, and height 1024.
 The offset centers the record and dog assembly within the square while keeping the wordmark outside the crop.
@@ -36,4 +39,4 @@ The final repository exports were copied and cropped deterministically on 2026-0
 ## Verification
 
 Both PNG files were opened and visually inspected after they were copied into the Moondog repository on 2026-09-02.
-The stored checksums match the approved source exports.
+The PNG checksums match the approved source exports.

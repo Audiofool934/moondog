@@ -29,7 +29,7 @@ export function assertPublishedPackage(metadata, expected, bytes) {
   }
 }
 
-export function assertNotOlder(version, current, label) {
+function assertNotOlder(version, current, label) {
   if (current == null) return;
   if (!releaseVersion(current)) throw new Error(`${label} has an unsupported version.`);
   if (compareReleaseVersions(version, current) < 0) throw new Error(`Refusing to promote ${version}: ${label} is already ${current}.`);

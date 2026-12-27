@@ -1,17 +1,17 @@
-import { createHash } from "node:crypto";
 
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 import { SPOTIFY_TRACK_NAMESPACE } from "./recent-activity.mjs";
+import { hashParts, isPlainObject } from "../../core/values.mjs";
 
-export const SPOTIFY_ACCOUNT_PROFILE_SOURCE =
+const SPOTIFY_ACCOUNT_PROFILE_SOURCE =
   "spotify.account_data.music_profile";
-export const SPOTIFY_ACCOUNT_PROFILE_FORMAT =
+const SPOTIFY_ACCOUNT_PROFILE_FORMAT =
   "spotify_account_data_music_profile_v1";
-export const SPOTIFY_ACCOUNT_PROFILE_IMPORT_NAMESPACE =
+const SPOTIFY_ACCOUNT_PROFILE_IMPORT_NAMESPACE =
   "643b1d15-9104-5ddd-9c76-9427b43e4729";
-export const SPOTIFY_ACCOUNT_PROFILE_EVIDENCE_NAMESPACE =
+const SPOTIFY_ACCOUNT_PROFILE_EVIDENCE_NAMESPACE =
   "96ebeff8-f432-55aa-80d2-415986d7795f";
-export const SPOTIFY_ACCOUNT_PROFILE_ENTITY_NAMESPACE =
+const SPOTIFY_ACCOUNT_PROFILE_ENTITY_NAMESPACE =
   "df2fe6d6-3769-5dfd-a4cb-47bd33da4035";
 
 export const SPOTIFY_ACCOUNT_PROFILE_MEMBERS = Object.freeze([
@@ -31,7 +31,7 @@ const unsafeTextPattern =
   /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
 const sha256Pattern = /^[a-f0-9]{64}$/u;
 
-export class SpotifyAccountProfileError extends Error {
+class SpotifyAccountProfileError extends Error {
   constructor(message, code = "spotify_account_profile_invalid") {
     super(message);
     this.name = "SpotifyAccountProfileError";
@@ -41,12 +41,6 @@ export class SpotifyAccountProfileError extends Error {
 
 function fail(message, code) {
   throw new SpotifyAccountProfileError(message, code);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function cleanText(value, maximum, label, { optional = false } = {}) {
@@ -83,12 +77,6 @@ function requiredArray(value, label, maximum = 100_000) {
     fail(`${label} is invalid.`);
   }
   return value;
-}
-
-function hashParts(...parts) {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(String(part)).update("\0");
-  return hash.digest("hex");
 }
 
 /** One key per logical item, so an export and a live library read describe the same save. */

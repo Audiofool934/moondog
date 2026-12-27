@@ -16,7 +16,7 @@ const MAX_REPLY_TOKENS = 8192;
 const MAX_LABEL = 80;
 // A web search or page read costs about as much as this many model tokens, so it counts this much
 // against the code's daily allowance and the day's total.
-export const WEB_CALL_TOKENS = 20_000;
+const WEB_CALL_TOKENS = 20_000;
 const WEB_TIMEOUT_MS = 30_000;
 const MAX_WEB_TEXT = 200_000;
 const MAX_NOTE = 1000;
@@ -108,7 +108,7 @@ function withoutPaidExtras({ n: _n, web_search_options: _search, ...body }) {
 const MODEL_FIELD = /"model"\s*:\s*"(?:[^"\\]|\\.)*"/gu;
 const USAGE_FIELD = /"usage"\s*:\s*\{/u;
 
-export function relayEventStream(body, settle) {
+function relayEventStream(body, settle) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();

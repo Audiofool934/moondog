@@ -2,6 +2,7 @@
 // The window's scene runs in its own frame (window/host.mjs).
 import { startScreen } from "../app/renderer/halftone.mjs";
 import { moodColours } from "../app/renderer/mood.mjs";
+import { colourArt } from "./art.mjs";
 import "./copy.mjs";
 
 // The cover that is playing lights the whole page, as it lights the window in the app: its colours, read
@@ -131,7 +132,7 @@ cover.addEventListener("click", (event) => begin({ sound: !event.target.closest(
 addEventListener("message", (event) => {
   if (event.origin !== location.origin || event.data?.source !== "moondog-scene") return;
   if (event.data.ready) { for (const sound of event.data.sounds ?? []) load(sound); ready(); }
-  if ("mood" in event.data) { palette = event.data.mood; paintMood(); }
+  if ("mood" in event.data) { palette = event.data.mood; paintMood(); colourArt(palette); }
   if ("song" in event.data) { song = event.data.song; follow(); }
 });
 new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; follow(); }, { threshold: 0.35 }).observe(document.querySelector(".stage"));

@@ -24,6 +24,7 @@ import {
   listAppleMusicImportBatches,
   openAppleMusicSqliteProjection,
 } from "../importers/apple-music-library/index.mjs";
+import { isPlainObject } from "./values.mjs";
 
 export { defaultAppleMusicProjectionPath };
 
@@ -36,7 +37,7 @@ export function resolveAppleMusicProjectionPath(environment = process.env) {
   return path.resolve(configured);
 }
 
-export const APPLE_DOMAIN_LIMITS = Object.freeze({
+const APPLE_DOMAIN_LIMITS = Object.freeze({
   searchDefault: 8,
   searchMax: 12,
   searchOffsetMax: 10_000,
@@ -107,12 +108,6 @@ export class AppleProjectionDomainError extends Error {
 
 function fail(code, message, options) {
   throw new AppleProjectionDomainError(code, message, options);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function modelArguments(value, allowedKeys) {
@@ -996,7 +991,7 @@ function preferenceSignalLabel(observation = {}) {
 
 const avoidGates = new WeakMap();
 
-export function listenerAssertionAvoids(
+function listenerAssertionAvoids(
   listening,
   entityType,
   label,
@@ -1227,7 +1222,8 @@ export class AppleProjectionDomainServices {
   #listeningHistoryStore;
   #subjectId;
   #candidateSets = new Map();
-  #profileBuildInput;
+  // A fork reads the same evidence, so the build input is made once for all of them.
+  #profileBuild = { version: null, input: null };
   #avoids = {};
   #status = {};
   #ownsStores = true;
@@ -1252,6 +1248,7 @@ export class AppleProjectionDomainServices {
       subjectId: this.#subjectId,
     });
     fork.#ownsStores = false;
+    fork.#profileBuild = this.#profileBuild;
     return fork;
   }
 
@@ -1313,12 +1310,20 @@ export class AppleProjectionDomainServices {
     return readImportSourceHistory({ ...options, listeningHistoryStore: this.#listeningHistoryStore, subjectId: this.#subjectId });
   }
 
+  profileState() {
+    return "ready";
+  }
+
+  async readAhead(options) {
+    return await this.#listeningHistoryStore?.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? null;
+  }
+
   recentAttention() {
     return this.#listeningHistoryStore?.recentAttention?.({ subjectId: this.#subjectId }) ?? null;
   }
 
-  listeningDays() {
-    return this.#listeningHistoryStore?.listeningDays?.({ subjectId: this.#subjectId }) ?? null;
+  async listeningDays() {
+    return await this.#listeningHistoryStore?.readListeningDays?.({ subjectId: this.#subjectId }) ?? null;
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
@@ -1466,6 +1471,40 @@ export class AppleProjectionDomainServices {
     };
   }
 
+  /** Keeps the tracks as one of the prompt's candidate sets and answers in the shape every history list shares. */
+  #historyCandidateResult(tracks, { limit, referenceDate, details }) {
+    let candidateSetId = null;
+    if (tracks.length > 0) {
+      if (referenceDate === null) {
+        fail("history_candidate_invalid", "Listening-history candidates are invalid.");
+      }
+      if (this.#candidateSets.size >= APPLE_DOMAIN_LIMITS.candidateSetsMax) {
+        fail(
+          "candidate_set_capacity_reached",
+          "The prompt has reached its candidate set limit.",
+        );
+      }
+      candidateSetId = randomUUID();
+      this.#candidateSets.set(
+        candidateSetId,
+        new Map(
+          tracks.map((track) => [track.track_ref_id, structuredClone(track)]),
+        ),
+      );
+    }
+    return {
+      state: tracks.length > 0 ? "ready" : "empty",
+      candidate_set_id: candidateSetId,
+      candidate_scope: "private_history",
+      result_count: tracks.length,
+      limit_applied: limit,
+      reference_date: referenceDate,
+      ...details,
+      expires_on: "prompt_end",
+      tracks: tracks.map(publicHistoryTrack),
+    };
+  }
+
   async getRediscoveryCandidates(argumentsValue) {
     const input = modelArguments(argumentsValue, new Set(["limit"]));
     const limit = boundedLimit(
@@ -1501,52 +1540,12 @@ export class AppleProjectionDomainServices {
     if (new Set(tracks.map((track) => track.track_ref_id)).size !== tracks.length) {
       fail("history_candidate_invalid", "Listening-history candidates are duplicated.");
     }
-    if (tracks.length === 0) {
-      return {
-        state: "empty",
-        candidate_set_id: null,
-        candidate_scope: "private_history",
-        result_count: 0,
-        limit_applied: limit,
-        reference_date: referenceDate,
-        quiet_days: quietDays,
-        minimum_plays: minimumPlays,
-        minimum_engaged_plays: minimumEngagedPlays,
-        minimum_listening_minutes: minimumListeningMinutes,
-        expires_on: "prompt_end",
-        tracks: [],
-      };
-    }
-    if (referenceDate === null) {
-      fail("history_candidate_invalid", "Listening-history candidates are invalid.");
-    }
-    if (this.#candidateSets.size >= APPLE_DOMAIN_LIMITS.candidateSetsMax) {
-      fail(
-        "candidate_set_capacity_reached",
-        "The prompt has reached its candidate set limit.",
-      );
-    }
-    const candidateSetId = randomUUID();
-    this.#candidateSets.set(
-      candidateSetId,
-      new Map(
-        tracks.map((track) => [track.track_ref_id, structuredClone(track)]),
-      ),
-    );
-    return {
-      state: "ready",
-      candidate_set_id: candidateSetId,
-      candidate_scope: "private_history",
-      result_count: tracks.length,
-      limit_applied: limit,
-      reference_date: referenceDate,
+    return this.#historyCandidateResult(tracks, { limit, referenceDate, details: {
       quiet_days: quietDays,
       minimum_plays: minimumPlays,
       minimum_engaged_plays: minimumEngagedPlays,
       minimum_listening_minutes: minimumListeningMinutes,
-      expires_on: "prompt_end",
-      tracks: tracks.map(publicHistoryTrack),
-    };
+    } });
   }
 
   async getHistoricalReturnCandidates(argumentsValue) {
@@ -1584,52 +1583,12 @@ export class AppleProjectionDomainServices {
     if (new Set(tracks.map((track) => track.track_ref_id)).size !== tracks.length) {
       fail("history_candidate_invalid", "Listening-history candidates are duplicated.");
     }
-    if (tracks.length === 0) {
-      return {
-        state: "empty",
-        candidate_set_id: null,
-        candidate_scope: "private_history",
-        result_count: 0,
-        limit_applied: limit,
-        reference_date: referenceDate,
-        minimum_gap_days: minimumGapDays,
-        minimum_plays: minimumPlays,
-        minimum_engaged_plays: minimumEngagedPlays,
-        minimum_listening_minutes: minimumListeningMinutes,
-        expires_on: "prompt_end",
-        tracks: [],
-      };
-    }
-    if (referenceDate === null) {
-      fail("history_candidate_invalid", "Listening-history candidates are invalid.");
-    }
-    if (this.#candidateSets.size >= APPLE_DOMAIN_LIMITS.candidateSetsMax) {
-      fail(
-        "candidate_set_capacity_reached",
-        "The prompt has reached its candidate set limit.",
-      );
-    }
-    const candidateSetId = randomUUID();
-    this.#candidateSets.set(
-      candidateSetId,
-      new Map(
-        tracks.map((track) => [track.track_ref_id, structuredClone(track)]),
-      ),
-    );
-    return {
-      state: "ready",
-      candidate_set_id: candidateSetId,
-      candidate_scope: "private_history",
-      result_count: tracks.length,
-      limit_applied: limit,
-      reference_date: referenceDate,
+    return this.#historyCandidateResult(tracks, { limit, referenceDate, details: {
       minimum_gap_days: minimumGapDays,
       minimum_plays: minimumPlays,
       minimum_engaged_plays: minimumEngagedPlays,
       minimum_listening_minutes: minimumListeningMinutes,
-      expires_on: "prompt_end",
-      tracks: tracks.map(publicHistoryTrack),
-    };
+    } });
   }
 
   async getBackToBackCandidates(argumentsValue) {
@@ -1673,50 +1632,11 @@ export class AppleProjectionDomainServices {
     if (new Set(tracks.map((track) => track.track_ref_id)).size !== tracks.length) {
       fail("history_candidate_invalid", "Listening-history candidates are duplicated.");
     }
-    if (tracks.length === 0) {
-      return {
-        state: "empty",
-        candidate_set_id: null,
-        candidate_scope: "private_history",
-        result_count: 0,
-        limit_applied: limit,
-        reference_date: referenceDate,
-        minimum_consecutive_plays: minimumConsecutivePlays,
-        minimum_played_seconds: minimumPlayedSeconds,
-        maximum_gap_minutes: maximumGapMinutes,
-        expires_on: "prompt_end",
-        tracks: [],
-      };
-    }
-    if (referenceDate === null) {
-      fail("history_candidate_invalid", "Listening-history candidates are invalid.");
-    }
-    if (this.#candidateSets.size >= APPLE_DOMAIN_LIMITS.candidateSetsMax) {
-      fail(
-        "candidate_set_capacity_reached",
-        "The prompt has reached its candidate set limit.",
-      );
-    }
-    const candidateSetId = randomUUID();
-    this.#candidateSets.set(
-      candidateSetId,
-      new Map(
-        tracks.map((track) => [track.track_ref_id, structuredClone(track)]),
-      ),
-    );
-    return {
-      state: "ready",
-      candidate_set_id: candidateSetId,
-      candidate_scope: "private_history",
-      result_count: tracks.length,
-      limit_applied: limit,
-      reference_date: referenceDate,
+    return this.#historyCandidateResult(tracks, { limit, referenceDate, details: {
       minimum_consecutive_plays: minimumConsecutivePlays,
       minimum_played_seconds: minimumPlayedSeconds,
       maximum_gap_minutes: maximumGapMinutes,
-      expires_on: "prompt_end",
-      tracks: tracks.map(publicHistoryTrack),
-    };
+    } });
   }
 
   async getTimeCapsuleCandidates(argumentsValue) {
@@ -1782,64 +1702,27 @@ export class AppleProjectionDomainServices {
     ) {
       fail("history_candidate_invalid", "Listening-history candidates are invalid.");
     }
-    if (tracks.length === 0) {
-      return {
-        state: "empty",
-        candidate_set_id: null,
-        candidate_scope: "private_history",
-        result_count: 0,
-        limit_applied: limit,
-        reference_date: referenceDate,
-        history_start_year: historyStartYear,
-        history_end_year: historyEndYear,
-        minimum_years: minimumYears,
-        minimum_engaged_plays: minimumEngagedPlays,
-        minimum_listening_minutes: minimumListeningMinutes,
-        represented_years: [],
-        expires_on: "prompt_end",
-        tracks: [],
-      };
-    }
     if (
-      tracks.length < minimumYears ||
-      referenceDate === null ||
-      historyStartYear === null ||
-      historyEndYear === null ||
-      historyStartYear > historyEndYear ||
-      trackYears[0] < historyStartYear ||
-      trackYears.at(-1) > historyEndYear
+      tracks.length > 0 && (
+        tracks.length < minimumYears ||
+        referenceDate === null ||
+        historyStartYear === null ||
+        historyEndYear === null ||
+        historyStartYear > historyEndYear ||
+        trackYears[0] < historyStartYear ||
+        trackYears.at(-1) > historyEndYear
+      )
     ) {
       fail("history_candidate_invalid", "Listening-history candidates are invalid.");
     }
-    if (this.#candidateSets.size >= APPLE_DOMAIN_LIMITS.candidateSetsMax) {
-      fail(
-        "candidate_set_capacity_reached",
-        "The prompt has reached its candidate set limit.",
-      );
-    }
-    const candidateSetId = randomUUID();
-    this.#candidateSets.set(
-      candidateSetId,
-      new Map(
-        tracks.map((track) => [track.track_ref_id, structuredClone(track)]),
-      ),
-    );
-    return {
-      state: "ready",
-      candidate_set_id: candidateSetId,
-      candidate_scope: "private_history",
-      result_count: tracks.length,
-      limit_applied: limit,
-      reference_date: referenceDate,
+    return this.#historyCandidateResult(tracks, { limit, referenceDate, details: {
       history_start_year: historyStartYear,
       history_end_year: historyEndYear,
       minimum_years: minimumYears,
       minimum_engaged_plays: minimumEngagedPlays,
       minimum_listening_minutes: minimumListeningMinutes,
       represented_years: representedYears,
-      expires_on: "prompt_end",
-      tracks: tracks.map(publicHistoryTrack),
-    };
+    } });
   }
 
   // Every play path asks for each candidate, so the gate is kept until the data changes.
@@ -2110,21 +1993,22 @@ export class AppleProjectionDomainServices {
   getProfileBuildContext(readingThrough = null) {
     const appleDigest = this.#projection.logicalDigest();
     const version = `${appleDigest}:${listeningVersion(this.#listeningHistoryStore)}`;
-    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
+    if (!this.#profileBuild.input || this.#profileBuild.version !== version ||
+      (readingThrough && !this.#profileBuild.input.historyDigests[readingThrough])) {
       const listening = this.#listeningHistoryStore.profileCatalog({ subjectId: this.#subjectId, readingThrough });
       const normalized = normalizeAppleCorrectionLabels({ listener_assertions: {
         preferences: listening.sections.listener_preferences, avoids: listening.sections.listener_avoids,
       } }, this.#projection).listener_assertions;
       listening.sections.listener_preferences = normalized.preferences;
       listening.sections.listener_avoids = normalized.avoids;
-      this.#profileBuildInput = { version, input: createListenerProfileInput({
+      Object.assign(this.#profileBuild, { version, input: createListenerProfileInput({
         subjectId: this.#subjectId,
         evidenceRevision: [appleDigest,
           this.#listeningHistoryStore.profileEvidenceRevision({ subjectId: this.#subjectId })],
         listening, apple: this.#appleProfileCatalog(listening.sections.listener_avoids), appleRevision: appleDigest,
-      }) };
+      }) });
     }
-    return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
+    return { store: this.getListenerProfileStore(), input: this.#profileBuild.input };
   }
 
   async getProfileSummary(argumentsValue, { includeReviewTracks = false } = {}) {

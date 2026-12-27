@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
+import { clippedText } from "../../core/values.mjs";
 
 export const SPOTIFY_RECENT_ACTIVITY_SOURCE = "spotify.recently_played";
 export const SPOTIFY_TRACK_NAMESPACE =
   "e76578a4-0c61-50e2-91f9-b312ea986a92";
-export const SPOTIFY_LISTENING_EVENT_NAMESPACE =
+const SPOTIFY_LISTENING_EVENT_NAMESPACE =
   "b8c8dbbf-2e67-51ae-99e5-744daf9f8c10";
 
 const isrcPattern = /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/u;
@@ -32,10 +33,6 @@ function cleanText(value, maximum, label) {
     fail(`${label} is invalid`);
   }
   return cleaned;
-}
-
-function clippedText(value, maximum) {
-  return Array.from(value).slice(0, maximum).join("");
 }
 
 function validReleaseDate(value) {

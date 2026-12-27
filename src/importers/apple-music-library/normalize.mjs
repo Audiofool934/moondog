@@ -22,6 +22,7 @@ import {
   isUuid,
   uuidV5,
 } from "./stable-ids.mjs";
+import { isPlainObject } from "../../core/values.mjs";
 
 const snapshotSchema = JSON.parse(
   await readFile(new URL("./track-snapshot.schema.json", import.meta.url), "utf8"),
@@ -43,12 +44,6 @@ async function validators() {
 
 function fail(code, message) {
   throw new AppleMusicImportError(code, message);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function sourceKeyOrder([left], [right]) {

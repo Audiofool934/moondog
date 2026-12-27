@@ -1,9 +1,10 @@
+import { signalWithin } from "../../core/host.mjs";
 import { lyricIdentity } from "../../core/lyric-profile.mjs";
 import { MOONDOG_USER_AGENT as userAgent } from "../user-agent.mjs";
 
 const origin = "https://lrclib.net";
 
-export class LyricsProviderError extends Error {
+class LyricsProviderError extends Error {
   constructor(message, retryAfterMs = 60_000) {
     super(message);
     this.name = "LyricsProviderError";
@@ -21,7 +22,7 @@ export function createLrclibProvider({ fetchImpl = fetch } = {}) {
       if (track.durationSeconds) url.searchParams.set("duration", String(track.durationSeconds));
       const response = await fetchImpl(url, {
         headers: { "User-Agent": userAgent, Accept: "application/json" },
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000),
+        signal: signalWithin(8_000, signal),
         redirect: "error",
       });
       if (response.status === 404) return { state: "not_found" };

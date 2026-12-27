@@ -1,5 +1,5 @@
 import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
-import { utcDay } from "../import-source-history.mjs";
+import { listenerDay, utcDay } from "../import-source-history.mjs";
 import { collectionCoverageLines, profiledListeningMetrics, sanitizeTerminalText } from "./format-output.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 
@@ -43,10 +43,7 @@ function amount(value, locale = "en") {
     : undefined;
 }
 
-function date(value) {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}/u.test(value) &&
-    Number.isFinite(Date.parse(value)) ? inline(value).slice(0, 10) : "";
-}
+const date = (value) => listenerDay(value) ?? "";
 
 function playsInMultipleYears(item) {
   const first = utcDay(item?.first_played_at);
@@ -128,6 +125,7 @@ function overview(profile, tr, { playCount, timedCount, hours }) {
     lastfm: "Last.fm",
     apple_music: "Apple Music",
     youtube_music: "YouTube Music",
+    local: tr("Local music"),
   })[provider] ?? provider);
   const earliest = date(source.listening_range?.earliest);
   const latest = date(source.listening_range?.latest);

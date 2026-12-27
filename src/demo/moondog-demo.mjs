@@ -2,7 +2,7 @@ import { MoondogApplication } from "../core/moondog-application.mjs";
 import { createSyntheticDomainServices } from "../core/synthetic-domain-services.mjs";
 import { createConfiguredRuntime } from "../runtime/pi/configured-runtime.mjs";
 
-export const MOONDOG_DEMO_PROMPT =
+const MOONDOG_DEMO_PROMPT =
   "Build a six-track late-night drive playlist from the demo library. Start familiar, then add a measured amount of surprise. Inspect and explain at least one key profile evidence record before planning. Explain the ordering. Do not save or play anything.";
 
 const demoSubjectId = "10000000-0000-4000-8000-000000000000";

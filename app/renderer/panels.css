@@ -130,7 +130,7 @@
    and the artists and tracks it rests on. Spacing groups it; nothing has a ground or a line of its own. */
 .taste { position: relative; flex: 1; min-height: 0; }
 /* The page fades under the title bar as the conversation does, so its words never run under the bar's controls. */
-.taste-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px;
+.taste-scroll { height: 100%; overflow-y: auto; scroll-padding-block: calc(var(--bar) + 14px) 24px; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px;
   mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 14px), #000 calc(var(--bar) + 14px), #000 calc(100% - 24px), transparent); }
 /* One left edge for the whole page: the column is as wide as the record and its notes, and the words in it
    keep a reading width. */
@@ -159,6 +159,12 @@
 .taste-findings p { margin: 0; text-wrap: pretty; }
 .taste-findings span { display: block; margin-top: 2px; font-size: var(--t-small); color: var(--text-3); }
 .taste-note { margin: 0; font-size: var(--t-small); line-height: 1.5; color: var(--text-3); }
+.taste-empty { display: grid; justify-items: center; text-align: center; margin: 6vh auto 0; }
+.taste-empty .blank-record { width: min(260px, 60%, 100vh - 380px); margin-bottom: 26px; }
+/* Shown only when reading takes long enough to notice. */
+.taste-waiting { animation: page-in 400ms 250ms var(--soft) backwards; }
+.taste-waiting + .taste-reading { margin-top: 40px; }
+.taste-empty .button { margin-top: 18px; }
 .taste-empty p { margin: 0 0 4px; font-size: var(--t-ui); color: var(--text-3); }
 .taste-filters { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; margin-inline-start: -8px; }
 .taste-filter { height: 26px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-2); font-size: var(--t-small);
@@ -283,6 +289,9 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 24px), transparent); }
 /* The sleeve lies on the sheet: a hairline about it and the screen's dotted lip under it. The picture is never screened. */
 .art { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r-1); overflow: visible; background: var(--hover); box-shadow: var(--sleeve); }
+.art-record { position: absolute; inset: 0; display: grid; place-items: center; }
+.art-record .icon { position: relative; width: 17%; height: 17%; color: var(--text-3); }
+.art:is(.unplayed, :has(.blank-record)) .art-record { display: none; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .art img, .art .blank { border-radius: inherit; }
 .art:not(.unplayed)::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;
@@ -296,6 +305,13 @@
 .art.unplayed { background: var(--hover); box-shadow: none; }
 .art .blank { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 24px; text-align: center; text-wrap: balance;
   font-size: var(--t-small); color: var(--text-3); }
+/* A record with nothing on it yet, and one being cut: the groove appears in ink from the rim in, as the lathe would cut it. */
+.blank-record { display: block; width: 100%; height: auto; fill: none; stroke: rgb(var(--ink-rgb) / 0.3); stroke-width: 0.7; }
+.blank-record .spindle { fill: rgb(var(--ink-rgb) / 0.6); stroke: none; }
+.blank-record .cut { stroke: rgb(var(--ink-rgb) / 0.85); stroke-width: 1.3; stroke-dasharray: 1 1; stroke-dashoffset: 0.4; }
+.art .blank-record { position: absolute; inset: 9%; width: 82%; }
+@media (prefers-reduced-motion: no-preference) { .blank-record .cut { animation: cut 48s linear infinite; } }
+@keyframes cut { from { stroke-dashoffset: 1; opacity: 1; } 96% { stroke-dashoffset: 0; opacity: 1; } to { stroke-dashoffset: 0; opacity: 0; } }
 .song:has(h2:empty) { display: none; }
 .song { position: relative; margin-top: 18px; min-width: 0; }
 /* The heart keeps the song in Saved; it sits at the title's end and the title shortens before it. */
@@ -386,6 +402,8 @@
 .next li.proposal img, .next li.proposal .thumb { opacity: 0.5; filter: grayscale(0.6); box-shadow: none; }
 .next li.proposal:is(:hover, :focus-visible) strong { color: var(--text); }
 .next li.proposal:is(:hover, :focus-visible) :is(img, .thumb) { opacity: 1; filter: none; }
-/* The record On Air is cutting: a blank sleeve in the second tone and its words, quieter than a record that exists. */
+.next li.further span { grid-column: 2; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* The record On Air is cutting: a bare record in the second tone and its words, quieter than a record that exists. */
 .next li.making strong { font-weight: 400; color: var(--text-3); }
-.next li.making .thumb { background: var(--press); box-shadow: none; }
+.next li.making .thumb { display: grid; place-items: center; background: var(--press); box-shadow: none; }
+.next li.making .icon { width: 26px; height: 26px; color: var(--text-3); }

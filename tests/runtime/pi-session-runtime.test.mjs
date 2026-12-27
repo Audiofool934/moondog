@@ -37,6 +37,7 @@ function fixture() {
     ),
     sourceStatus: async () => ({ state: "missing", latest: null }),
     profileStatus: async () => ({ state: "not_materialized" }),
+    replyProfile: async () => ({ state: "not_materialized" }),
     memoryStatus: () => ({ state: "ready", long_term_memory: "explicit_only" }),
     memoryContext: () => ({ durable_memories: [], recent_episodes: [], recent_sessions: [] }),
     beginPrompt() { state.promptActive = true; },

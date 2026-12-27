@@ -7,6 +7,16 @@ import {
 } from "@earendil-works/pi-tui";
 import { screenTranslator } from "../../i18n/index.mjs";
 
+/** Pi's list, except that a description too long for its row ends in an ellipsis instead of mid-word. */
+class PrintedList extends SelectList {
+  renderItem(item, isSelected, width, description, primaryColumnWidth) {
+    // Pi's own columns: a two-cell mark, the label's column, and two cells of air at the end.
+    const room = width - 4 - Math.min(primaryColumnWidth, Math.max(1, width - 6));
+    return super.renderItem(item, isSelected, width,
+      description && room > 0 ? truncateToWidth(description, room, "…") : description, primaryColumnWidth);
+  }
+}
+
 function paintLine(value, width, theme) {
   const clipped = truncateToWidth(value, width, "");
   const padded = clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
@@ -58,7 +68,7 @@ export class ListeningMenu {
         (key) => [key, (text) => this.getTheme().selectListTheme[key](text)],
       ),
     );
-    this.select = new SelectList(this.filteredItems, this.capacity, theme, {
+    this.select = new PrintedList(this.filteredItems, this.capacity, theme, {
       minPrimaryColumnWidth: 16,
       maxPrimaryColumnWidth: 34,
     });
@@ -159,7 +169,7 @@ export class ListeningMenu {
         labels = [label + " ".repeat(Math.max(1, labelWidth - visibleWidth(label) + 1)) + this.input.render(Math.max(1, inner - labelWidth - 1))[0]];
       }
       lines = [...labels,
-        ...(separator ? [theme.faint("─".repeat(inner))] : []),
+        ...(separator ? [theme.line("─".repeat(inner))] : []),
         ...candidates, hint];
     }
     if (boxed) {
@@ -167,9 +177,9 @@ export class ListeningMenu {
       const body = lines.map((line) => {
         const clipped = truncateToWidth(line, inner, "");
         const padded = clipped + " ".repeat(Math.max(0, inner - visibleWidth(clipped)));
-        return theme.faint("│") + " " + padded + " " + theme.faint("│");
+        return theme.line("│") + " " + padded + " " + theme.line("│");
       });
-      return [theme.faint(`╭${edge}╮`), ...body, theme.faint(`╰${edge}╯`)]
+      return [theme.line(`╭${edge}╮`), ...body, theme.line(`╰${edge}╯`)]
         .map((line) => paintLine(line, columns, theme));
     }
     return lines.map((line) => paintLine(" ".repeat(inset) + line, columns, theme));

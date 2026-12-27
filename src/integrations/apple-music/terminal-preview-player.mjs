@@ -1,13 +1,16 @@
 // Plays the agent's Apple Music previews from the terminal. Each 30-second preview is
 // downloaded to a temporary file and played by the system's own player, one after another.
-// A track Moondog made on this Mac plays the same way, from its own folder.
+// A track Moondog made on this Mac, or a song from the listener's own files, plays the same way from where it is.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { access, constants, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { signalWithin } from "../../core/host.mjs";
 import { createPlayerNow } from "../../core/listening-now.mjs";
+import { levelOf } from "../../core/loudness.mjs";
+import { playableFile } from "../local-music/playable-file.mjs";
 
 // Players that play one file without a window and exit at its end, in order of preference.
 // None of them may read or write the terminal: the listening room owns it.
@@ -56,6 +59,15 @@ function firstStartReceipt(sources, timeoutMs) {
     },
   };
 }
+
+// What the room and the agent see of a queued track; a file's path stays here.
+const shownTrack = ({ title, artist_credit, catalog_url, generated, local, id, album, artwork_url }) => (generated ? { title, artist_credit: "", generated: true, id }
+  : local ? { title, artist_credit, local: true, id, album, artwork_url } : { title, artist_credit, catalog_url });
+const absoluteFile = (file) => (typeof file === "string" && path.isAbsolute(file) ? file : null);
+const localTrack = (track) => ({ title: String(track.title ?? "").trim(), artist_credit: String(track.artist_credit ?? "").trim(), local: true,
+  id: String(track.id ?? ""), album: track.album ?? null, artwork_url: track.artwork_url ?? null, file: absoluteFile(track.file), part: track.part ?? null, loudness: track.loudness ?? null });
+// Each player's own way to play at a part of full volume.
+const volumeArgs = { ffplay: (level) => ["-af", `volume=${level}`], mpv: (level) => [`--af=lavfi=[volume=${level}]`], afplay: (level) => ["-v", String(level)] };
 
 // The same addresses the website's player accepts.
 const https = (value, allowed) => {
@@ -140,7 +152,7 @@ export async function createTerminalPreviewPlayer({
     signal.throwIfAborted();
     folder ??= mkdtempSync(path.join(temporaryRoot, "moondog-previews-"));
     const file = path.join(folder, `${(files += 1)}.m4a`);
-    const response = await fetchImpl(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(downloadTimeoutMs)]) });
+    const response = await fetchImpl(url, { signal: signalWithin(downloadTimeoutMs, signal) });
     if (!response.ok || !response.body) throw new Error(`Apple Music answered ${response.status}`);
     const chunks = [];
     let size = 0;
@@ -155,14 +167,14 @@ export async function createTerminalPreviewPlayer({
 
   // Resolves "ended" when the song played to its end, "stopped" when /skip or /stop ended it, and
   // "failed" when the player could not play it (no audio device, an unreadable file).
-  const playFile = (file, onStart, confirmStart) => new Promise((resolve) => {
+  const playFile = (file, onStart, confirmStart, level = 1) => new Promise((resolve) => {
     const chosen = confirmStart ? confirmingPlayer : player;
     const backend = path.basename(chosen.command);
     const ffplay = confirmStart && backend === "ffplay";
     const mpv = confirmStart && backend === "mpv";
     const args = ffplay ? ["-nodisp", "-autoexit", "-hide_banner", "-loglevel", "level+info", "-stats"]
       : mpv ? ["--no-video", "--no-input-terminal", "--terminal=yes", "--term-playing-msg=MOONDOG_AUDIO_STARTED", "--term-status-msg="] : chosen.args;
-    const playing = spawn(chosen.command, [...args, file], { stdio: ["ignore", mpv ? "pipe" : "ignore", ffplay ? "pipe" : "ignore"] });
+    const playing = spawn(chosen.command, [...args, ...(level < 1 ? volumeArgs[backend]?.(level) ?? [] : []), file], { stdio: ["ignore", mpv ? "pipe" : "ignore", ffplay ? "pipe" : "ignore"] });
     child = playing;
     let started = false, audioStream = false, decoderError = false;
     const start = () => {
@@ -225,13 +237,24 @@ export async function createTerminalPreviewPlayer({
       }
       return downloads.get(index);
     };
+    // A song kept inside a longer file is cut out of it first, and the copy stays for the next time.
+    const cuts = new Map();
+    const cutPart = (index) => {
+      if (!cuts.has(index)) {
+        const own = new AbortController();
+        const given = new Promise((resolve) => { AbortSignal.any([controller.signal, own.signal]).addEventListener("abort", () => resolve(null), { once: true }); });
+        cuts.set(index, { ready: false, abort: () => own.abort(), skipped: () => own.signal.aborted,
+          file: Promise.race([playableFile(tracks[index].part, { environment }).then((found) => found?.file ?? null, () => null), given]) });
+      }
+      return cuts.get(index);
+    };
     void (async () => {
       try {
         for (let index = 0; index < tracks.length; index += 1) {
-          const { title, artist_credit, catalog_url, generated, id } = tracks[index];
-          const song = { track: generated ? { title, artist_credit, generated: true, id } : { title, artist_credit, catalog_url }, position: index + 1, count: tracks.length };
-          // A track Moondog made plays from its own folder, which outlives the queue.
-          const pending = tracks[index].file
+          const { generated } = tracks[index];
+          const song = { track: shownTrack(tracks[index]), position: index + 1, count: tracks.length };
+          // Audio already on this computer plays from where it is and outlives the queue.
+          const pending = tracks[index].part ? cutPart(index) : tracks[index].file
             ? { ready: true, file: Promise.resolve(tracks[index].file), abort: () => {}, skipped: () => false }
             : fetchFile(index);
           // Even a prefetched or local file waits for its player process to start.
@@ -242,14 +265,16 @@ export async function createTerminalPreviewPlayer({
           current.skipDownload = null;
           if (controller.signal.aborted) break;
           // The next preview downloads while this one plays.
-          if (index + 1 < tracks.length && !tracks[index + 1].file) void fetchFile(index + 1);
+          if (tracks[index + 1]?.part) cutPart(index + 1);
+          else if (index + 1 < tracks.length && !tracks[index + 1].file) void fetchFile(index + 1);
           if (!file) {
             // An error, a timeout, or an oversized file; a listener's /skip is not a failure.
             if (!pending.skipped()) emit({ type: "failed", reason: "download", ...song });
             receipt?.advance(pending.skipped() ? "stopped" : "failed");
             continue;
           }
-          const how = await playFile(file, () => { receipt?.playing(); emit({ type: "playing", ...song }); }, confirmStart);
+          const how = await playFile(file, () => { receipt?.playing(); emit({ type: "playing", ...song }); }, confirmStart,
+            levelOf(tracks[index].loudness, tracks[index - 1]?.loudness, tracks[index + 1]?.loudness));
           // A made track that played to its end, that /skip ended, or that could not play, as the loop
           // back from listening and Moondog's stream count it; /stop aborts the queue first.
           if (!controller.signal.aborted) {
@@ -268,7 +293,7 @@ export async function createTerminalPreviewPlayer({
         }));
         if (queue === current) {
           queue = null;
-          emit({ type: "stopped" });
+          emit({ type: "stopped", reason: "ended" });
         }
       }
     })();
@@ -318,26 +343,26 @@ export async function createTerminalPreviewPlayer({
         return true;
       });
       if (accepted.length) emit({ type: "append", firstPosition,
-        tracks: queue.tracks.slice(firstPosition - 1).map(({ title, artist_credit, catalog_url }) => ({ title, artist_credit, catalog_url })) });
+        tracks: queue.tracks.slice(firstPosition - 1).map(shownTrack) });
       return accepted;
     },
-    // A playlist from the listener's library: Apple Music previews and tracks Moondog made, in one queue.
-    // A song is { title, artist_credit, catalog_url, preview_url }; a made track { generated: true, id, title, file }.
+    // A playlist from the listener's library: Apple Music previews, their own files and tracks Moondog made, in one queue.
+    // A song is { title, artist_credit, catalog_url, preview_url }; a file { local: true, id, title, artist_credit, file };
+    // a made track { generated: true, id, title, file }.
     playList(tracks, { confirmStart = false, signal } = {}) {
       if (confirmStart) signal?.throwIfAborted();
       if (closed) return confirmStart ? { started: null, queued: [], failed: [] } : [];
       const accepted = (Array.isArray(tracks) ? tracks : []).map(source => {
         const song = source?.generated === true
           ? { title: String(source.title ?? "").trim(), artist_credit: "", generated: true, id: String(source.id ?? ""),
-            file: typeof source.file === "string" && path.isAbsolute(source.file) ? source.file : null }
-          : previewTrack(source);
+            file: absoluteFile(source.file) }
+          : source?.local === true ? localTrack(source) : previewTrack(source);
         return { source, song };
-      }).filter(({ song }) => song?.title && (!song.generated || song.file)).slice(0, longestPlaylist);
+      }).filter(({ song }) => song?.title && (!(song.generated || song.local) || song.file)).slice(0, longestPlaylist);
       if (!accepted.length) return confirmStart ? { started: null, queued: [], failed: [] } : [];
       const songs = accepted.map(item => item.song);
       stop();
-      emit({ type: "queue", tracks: songs.map(({ title, artist_credit, catalog_url, generated, id }) => (generated
-        ? { title, artist_credit: "", generated: true, id } : { title, artist_credit, catalog_url })), album: null });
+      emit({ type: "queue", tracks: songs.map(shownTrack), album: null });
       const sources = accepted.map(item => item.source);
       return start(songs, { sources, confirmStart, signal }) ?? sources;
     },
@@ -370,8 +395,8 @@ export async function createTerminalPreviewPlayer({
     nowPlaying: () => (closed ? null : now.read()),
     // The song playing and every one after it, for keeping the whole queue in the library.
     remaining: () => (closed ? [] : now.remaining()),
-    // Leaving Apple Music stops its previews here, never the tracks Moondog made.
-    holdsCatalogSongs: () => Boolean(queue?.tracks.some((track) => !track.generated)),
+    // Leaving Apple Music stops its previews here, never what plays from this computer.
+    holdsCatalogSongs: () => Boolean(queue?.tracks.some((track) => !track.generated && !track.local)),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

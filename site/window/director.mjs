@@ -79,8 +79,8 @@ export function createPointer(clock) {
 }
 
 // A point on the record's arm, by the art module's own geometry (as app/check-ui.mjs aims): where it rests
-// while nothing plays, or on the record while music plays. The full-window record keeps a fixed number
-// of dots across (app/renderer/renderer.mjs, immerse).
+// while nothing plays, or on the record while music plays. The full-window record keeps its disc where one
+// drawn 160 dots across has it (app/renderer/engraving.mjs, PLACE).
 export const RESTING = [1.07, -0.6];
 export const PLAYING = [0.864, -0.706];
 export function armPoint(canvas = $("record"), across = null, [ux, uy] = RESTING, box = canvas.getBoundingClientRect()) {

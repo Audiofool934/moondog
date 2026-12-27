@@ -4,21 +4,24 @@
 // keeps going when the window hides.
 import { app, autoUpdater as squirrel, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, nativeTheme, protocol, screen, shell, utilityProcess } from "electron";
 import electronUpdater from "electron-updater";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
-import os from "node:os";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { readLoginShellPath } from "../src/core/host.mjs";
 import { resolveMoondogStateDirectory } from "../src/core/state-directory.mjs";
+import { createLocalMedia } from "../src/integrations/local-music/media-request.mjs";
 import { trackFolderCover } from "../src/integrations/stable-audio/cover.mjs";
 import { windowLocale, windowStrings } from "./strings.mjs";
 import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
-import { accelerators, choosePlaylistExport, needsLoginShell, playlistExportResult, windowChrome } from "./platform.mjs";
+import { accelerators, choosePlaylistExport, lightsAt, needsLoginShell, playlistExportResult, savePicture, smallestWindow, windowChrome, zoomOf, zoomStep } from "./platform.mjs";
 import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
+import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
+import { openServerCore, prepareServer, stopServerForUpdate } from "./server-core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const isMac = process.platform === "darwin";
@@ -44,10 +47,18 @@ if (process.env.MOONDOG_APP_DEBUG_PORT) app.commandLine.appendSwitch("remote-deb
 // holds a path or reads a folder; it answers byte ranges, so the listener can move in a track.
 // moondog-media://generated/<id>/cover.svg is the track's cover, drawn from its receipt (cover.mjs);
 // it allows a cross-origin read, so the window can take its colours as it does any cover's.
+// moondog-media://local/ serves the listener's own songs and their covers the same way (media-request.mjs).
 protocol.registerSchemesAsPrivileged([{ scheme: "moondog-media", privileges: { standard: true, secure: true, stream: true, corsEnabled: true } }]);
 const generatedTrackId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-async function generatedTrack(request) {
+let localMedia = null;
+async function mediaResponse(request) {
   const url = new URL(request.url);
+  if (url.hostname === "local") {
+    localMedia ??= createLocalMedia({ environment: { ...process.env, PATH: await loginShellPath ?? process.env.PATH } });
+    const found = await localMedia.find(request.url).catch(() => null);
+    return found ? serveFile(request, found.file, found.type, found.immutable ? { "Access-Control-Allow-Origin": "*", "Cache-Control": "max-age=31536000, immutable" } : {})
+      : new Response(null, { status: 404 });
+  }
   const cover = /^\/([^/]+)\/cover\.svg$/u.exec(url.pathname);
   if (cover) {
     const svg = url.hostname === "generated" && generatedTrackId.test(cover[1])
@@ -58,6 +69,10 @@ async function generatedTrack(request) {
   const id = url.pathname.slice(1);
   if (url.hostname !== "generated" || !generatedTrackId.test(id)) return new Response(null, { status: 404 });
   const file = path.join(resolveMoondogStateDirectory(), "generated", id, "track.wav");
+  return serveFile(request, file, "audio/wav");
+}
+// A file as the page's players ask for it, whole or by a byte range.
+async function serveFile(request, file, type, headers = {}) {
   let size;
   try {
     const info = await stat(file);
@@ -76,7 +91,7 @@ async function generatedTrack(request) {
   }
   return new Response(Readable.toWeb(createReadStream(file, { start, end })), {
     status: range ? 206 : 200,
-    headers: { "Content-Type": "audio/wav", "Content-Length": String(end - start + 1), "Accept-Ranges": "bytes",
+    headers: { ...headers, "Content-Type": type, "Content-Length": String(end - start + 1), "Accept-Ranges": "bytes",
       ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}) },
   });
 }
@@ -87,10 +102,26 @@ let locale = "en";
 
 // Opened from Finder or the Dock, the app gets a minimal PATH, and the core couldn't find
 // programs such as codex for web research. The packaged app gives it the PATH a login shell sets.
-const loginShellPath = !needsLoginShell(process.platform, app.isPackaged) ? Promise.resolve(null) : new Promise((resolve) => {
-  execFile(os.userInfo().shell || "/bin/zsh", ["-lc", 'printf "\\n__MOONDOG_PATH__%s\\n" "$PATH"'], { timeout: 3000 },
-    (_error, stdout) => resolve(String(stdout ?? "").match(/__MOONDOG_PATH__(.+)/u)?.[1] ?? null));
-});
+const loginShellPath = needsLoginShell(process.platform, app.isPackaged) ? readLoginShellPath() : Promise.resolve(null);
+
+// Asking the shell can take longer than everything else at launch, so the core starts with the PATH it
+// gave last time, and hears of a different one when the shell answers.
+const shellPathFile = () => path.join(app.getPath("userData"), "shell-path.json");
+function lastShellPath() {
+  try { return JSON.parse(readFileSync(shellPathFile(), "utf8")); } catch { return null; /* The first launch waits for the shell. */ }
+}
+async function startingShellPath() {
+  if (!needsLoginShell(process.platform, app.isPackaged)) return null;
+  const last = lastShellPath();
+  const now = loginShellPath.then((found) => {
+    if (found && found !== last) {
+      try { writeFileSync(shellPathFile(), JSON.stringify(found)); } catch { /* The next launch waits again. */ }
+      if (typeof last === "string") core?.postMessage({ type: "shell-path", path: found });
+    }
+    return found;
+  });
+  return typeof last === "string" && last ? last : now;
+}
 
 function coreEnvironment(shellPath) {
   const environment = { ...process.env };
@@ -101,6 +132,7 @@ function coreEnvironment(shellPath) {
   return {
     ...environment,
     ...(shellPath ? { PATH: shellPath } : {}),
+    MOONDOG_CODE_CACHE: path.join(app.getPath("userData"), "core-cache"),
     // The Mac's own region, which LANG above may not carry, for the Apple Music storefront.
     ...(app.getLocaleCountryCode() ? { MOONDOG_SYSTEM_REGION: app.getLocaleCountryCode() } : {}),
     // The packaged app updates as a whole, so the npm update notice doesn't apply.
@@ -170,7 +202,10 @@ const updates = createUpdates({
   onRestart: () => { quitting = true; },
   beforeInstall: async () => {
     quitting = true;
-    try { await shutdownCore(); } catch (error) { quitting = false; throw error; }
+    try {
+      await shutdownCore();
+      if (servesWindow) await stopServerForUpdate(process.env);
+    } catch (error) { quitting = false; throw error; }
   },
   // macOS installs through Squirrel after the app quits. Windows and Linux install once the core has
   // stopped, and quit.
@@ -244,6 +279,12 @@ function buildMenu() {
       { label: t("menuPlayer"), accelerator: keys.player, click: command("toggle-inspector") },
       { label: t("menuRecord"), accelerator: keys.record, click: command("toggle-record") },
       { type: "separator" },
+      { label: t("menuZoomNone"), accelerator: keys.zoomNone, click: () => setZoom(1) },
+      { label: t("menuZoomIn"), accelerator: keys.zoomIn, click: () => setZoom(zoomStep(zoom, 1)) },
+      // The same key without Shift, which is the one most hands press.
+      { label: t("menuZoomIn"), accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom(zoomStep(zoom, 1)) },
+      { label: t("menuZoomOut"), accelerator: keys.zoomOut, click: () => setZoom(zoomStep(zoom, -1)) },
+      { type: "separator" },
       ...(dev ? [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }] : []),
       { label: t("menuFullScreen"), role: "togglefullscreen" },
     ] },
@@ -265,11 +306,43 @@ function buildMenu() {
   app.dock?.setMenu(dockMenu);
 }
 
-async function openCore() {
-  const shellPath = await loginShellPath;
+// Whether the window's room runs in the server the terminal shares, instead of a process of its own.
+const servesWindow = usesServer(process.env) && process.env.MOONDOG_APP_SIMULATED !== "1";
+const appVersion = () => JSON.parse(readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+// Starting the server takes longer than the window, so it does not wait for Electron to be ready.
+let serverClient;
+if (servesWindow && primary && (lastShellPath() || !needsLoginShell(process.platform, app.isPackaged))) {
+  locale = windowLocale(app.getPreferredSystemLanguages());
+  serverClient = prepareServer({ version: appVersion(), environment: coreEnvironment(lastShellPath()) });
+}
+/** Gives the page a port to its room and returns the room's end. The page gets it once it is there, and what the room sent before then waits. */
+function connectPage(pageReady) {
+  const { port1, port2 } = new MessageChannelMain();
+  void pageReady.then(() => window?.webContents.postMessage("room", null, [port1]));
+  return port2;
+}
+const reloadPage = () => new Promise((resolve) => { window.webContents.once("did-finish-load", resolve); window.webContents.reload(); });
+
+// The core starts while the page loads, since each takes about as long.
+async function openCore(pageReady) {
+  const shellPath = await startingShellPath();
   // A quit in the moments the login shell takes needs no core.
   if (quitting || !window) return;
-  const { port1, port2 } = new MessageChannelMain();
+  if (servesWindow) {
+    core = openServerCore({ version: appVersion(), environment: coreEnvironment(shellPath), client: serverClient,
+      connectPage: ({ again }) => connectPage(again ? reloadPage() : pageReady) });
+    watchCore(core, (error) => error?.message, (error) => {
+      if (!runsWithoutServer(error)) return false;
+      // Such as beside an older terminal, which keeps its own memory open. This app joins it as before the server.
+      process.stderr.write(`${error.message}\n`);
+      if (window) forkCore(shellPath, connectPage(pageReady.then(reloadPage)));
+      return true;
+    });
+    return;
+  }
+  forkCore(shellPath, connectPage(pageReady));
+}
+function forkCore(shellPath, port) {
   let errors = "";
   const debugPort = Number(process.env.MOONDOG_APP_DEBUG_PORT);
   // Development can run the window on a simulated Spotify (core-sim.mjs, not packaged).
@@ -282,33 +355,38 @@ async function openCore() {
     execArgv: debugPort ? [`--inspect=127.0.0.1:${debugPort + 1}`] : [],
   });
   core.stdout.on("data", (chunk) => process.stdout.write(chunk));
-  core.on("message", (message) => {
-    if (message?.type === "library-export-files-result" && !quitting && window) {
-      void dialog.showMessageBox(window, playlistExportResult(message, windowStrings(locale)));
-    }
-  });
   core.stderr.on("data", (chunk) => {
     process.stderr.write(chunk);
     errors = `${errors}${chunk}`.slice(-4000);
   });
-  core.once("exit", (code) => {
+  watchCore(core, () => errors.trim());
+  core.postMessage({ type: "port" }, [port]);
+}
+function watchCore(running, reason, replaced = () => false) {
+  running.on("message", (message) => {
+    if (message?.type === "library-export-files-result" && !quitting && window) {
+      void dialog.showMessageBox(window, playlistExportResult(message, windowStrings(locale)));
+    }
+  });
+  running.once("exit", (code, error) => {
     core = null;
-    if (quitting) return;
-    if (code) dialog.showErrorBox("Moondog stopped", errors.trim() || `The core process exited with code ${code}.`);
+    if (quitting || replaced(error)) return;
+    if (code) dialog.showErrorBox("Moondog stopped", reason(error) || `The core process exited with code ${code}.`);
     app.quit();
   });
-  core.postMessage({ type: "port" }, [port2]);
-  window.webContents.postMessage("room", null, [port1]);
 }
 
 // The window opens where it was, if that place is still on a screen.
 const boundsFile = () => path.join(app.getPath("userData"), "window.json");
+// How large the page is drawn is kept with it.
+let zoom = 1;
 function savedBounds() {
   try {
     const bounds = JSON.parse(readFileSync(boundsFile(), "utf8"));
+    zoom = zoomOf(bounds.zoom);
     const visible = screen.getAllDisplays().some(({ workArea: area }) =>
       bounds.x < area.x + area.width - 80 && bounds.x + bounds.width > area.x + 80 && bounds.y >= area.y - 10 && bounds.y < area.y + area.height - 80);
-    return visible && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isInteger) ? bounds : null;
+    return visible && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isInteger) ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : null;
   } catch { return null; }
 }
 let boundsTimer = null;
@@ -317,9 +395,23 @@ const saveBounds = () => {
   // A window shrunk to a floating record opens at its usual size next time.
   if (immersed) return;
   boundsTimer = setTimeout(() => {
-    try { writeFileSync(boundsFile(), JSON.stringify(window.getNormalBounds())); } catch { /* The next launch uses the default size. */ }
+    try { writeFileSync(boundsFile(), JSON.stringify({ ...window.getNormalBounds(), zoom })); } catch { /* The next launch uses the default size. */ }
   }, 400);
 };
+
+const smallest = () => smallestWindow(MIN_SIZE, zoom, window && screen.getDisplayMatching(window.getBounds()).workArea);
+function setZoom(next) {
+  if (!window || next === zoom) return;
+  zoom = next;
+  window.webContents.setZoomFactor(zoom);
+  if (isMac) window.setWindowButtonPosition(lightsAt(zoom));
+  if (!immersed) {
+    const { width, height } = smallest(), [wide, high] = window.getSize();
+    window.setMinimumSize(width, height);
+    if (wide < width || high < height) window.setSize(Math.max(wide, width), Math.max(high, height));
+  }
+  saveBounds();
+}
 
 // The window's look and the Dock's icon, chosen in Settings and kept beside the window's place.
 // The theme is what the page's prefers-color-scheme sees. The Dock shows the chosen icon while
@@ -356,19 +448,21 @@ function contextMenu(params) {
 
 function createWindow() {
   const bounds = savedBounds();
+  const least = smallestWindow(MIN_SIZE, zoom, bounds ? screen.getDisplayMatching(bounds).workArea : screen.getPrimaryDisplay().workArea);
   window = new BrowserWindow({
     ...(bounds ?? { width: 1240, height: 800 }),
-    minWidth: MIN_SIZE.width,
-    minHeight: MIN_SIZE.height,
+    minWidth: least.width,
+    minHeight: least.height,
     title: "Moondog",
     backgroundColor: background(),
-    ...windowChrome(process.platform),
+    ...windowChrome(process.platform, zoom),
     icon: iconFile("light"),
     show: false,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       contextIsolation: true,
       sandbox: true,
+      zoomFactor: zoom,
       spellcheck: true,
       // The agent starts previews from the core, without a click in the window.
       autoplayPolicy: "no-user-gesture-required",
@@ -388,9 +482,11 @@ function createWindow() {
   // Automated checks open the window without taking focus from the listener.
   window.once("ready-to-show", () => (process.env.MOONDOG_APP_DEBUG_PORT ? window.showInactive() : window.show()));
   for (const change of ["show", "hide", "minimize", "restore", "closed"]) window.on(change, () => setImmediate(updateHearing));
+  const pageReady = Promise.withResolvers();
   window.webContents.once("did-finish-load", () => {
     pageLoaded = true;
-    void openCore();
+    window.webContents.setZoomFactor(zoom);
+    pageReady.resolve();
     if (waitingInvite) { window.webContents.send("invite", waitingInvite); waitingInvite = null; }
   });
   window.webContents.on("render-process-gone", (_event, { reason }) => {
@@ -424,6 +520,7 @@ function createWindow() {
     dragging = null;
   });
   void window.loadFile(path.join(here, "dist", "index.html"));
+  void openCore(pageReady.promise);
 }
 
 // Native menus for the page: a conversation's actions, and the model, device and service pickers.
@@ -441,7 +538,7 @@ const menuTemplate = (items, choose) => items.map((item) => item.type === "separ
 ipcMain.handle("menu", (_event, { items, x, y, positioningItem }) => new Promise((resolve) => {
   const list = Array.isArray(items) ? items : [];
   const menu = Menu.buildFromTemplate(menuTemplate(list, (id) => resolve(id)));
-  menu.popup({ window, ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.round(x), y: Math.round(y) } : {}),
+  menu.popup({ window, ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.round(x * zoom), y: Math.round(y * zoom) } : {}),
     ...(Number.isInteger(positioningItem) && positioningItem >= 0 && positioningItem < list.length ? { positioningItem } : {}),
     callback: () => setTimeout(() => resolve(null), 150) });
 }));
@@ -458,9 +555,13 @@ ipcMain.handle("ask", async (_event, { message, detail, confirm, cancel, checkbo
     ...(checkbox ? { checkboxLabel: String(checkbox), checkboxChecked: checked === true } : {}) });
   return { confirmed: response === 0, checked: checkboxChecked === true };
 });
-ipcMain.handle("choose-file", async (_event, { title, filterName } = {}) => {
+ipcMain.handle("choose-file", async (_event, { title, filterName, playlists } = {}) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: String(title ?? ""), properties: ["openFile"],
-    filters: [{ name: String(filterName ?? "Listening history"), extensions: ["zip", "json", "xml", "csv"] }] });
+    filters: [{ name: String(filterName ?? "Listening history"), extensions: playlists === true ? ["m3u", "m3u8", "pls"] : ["zip", "json", "xml", "csv"] }] });
+  return canceled ? null : filePaths[0] ?? null;
+});
+ipcMain.handle("choose-folder", async (_event, { title } = {}) => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: String(title ?? ""), message: String(title ?? ""), properties: ["openDirectory"] });
   return canceled ? null : filePaths[0] ?? null;
 });
 ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
@@ -470,6 +571,9 @@ ipcMain.handle("export-playlist-files", async (_event, playlistId) => {
     if (window && !quitting) await dialog.showMessageBox(window, playlistExportResult({ error: String(error?.message ?? error) }, t));
   }
 });
+ipcMain.handle("save-picture", (_event, picture) => savePicture({ dialog, window, picture,
+  // An app told to quit under the open dialog gets an answer nobody gave.
+  write: async (...file) => { if (!quitting) await writeFile(...file); } }));
 ipcMain.handle("version", () => app.getVersion());
 ipcMain.handle("appearance", () => appearance);
 // The page asks once, before it draws, so the window never shows another theme first.
@@ -632,12 +736,13 @@ ipcMain.on("immersive", (_event, on, mini) => {
   if (!window) return;
   if (on === true && !immersed) {
     immersed = { bounds: window.getBounds(), timer: null, inside: null, mini: false };
-    window.setMinimumSize(RECORD_MIN, RECORD_MIN);
+    const side = Math.round(RECORD_MIN * zoom), size = Math.round(MINI_SIZE * zoom);
+    window.setMinimumSize(side, side);
     // A full-screen window has no corner to shrink to, so there the mini player is the record alone.
     if (mini === true && !window.isFullScreen()) {
       const { x, y, width } = immersed.bounds;
       immersed.mini = true;
-      void resizeFaded({ x: x + width - MINI_SIZE, y, width: MINI_SIZE, height: MINI_SIZE });
+      void resizeFaded({ x: x + width - size, y, width: size, height: size });
     }
     if (mini === true) window.setAlwaysOnTop(true, "floating");
     const watch = () => {
@@ -660,10 +765,11 @@ ipcMain.on("immersive", (_event, on, mini) => {
     immersed = null;
     window.setAlwaysOnTop(false);
     if (isMac) window.setWindowButtonVisibility(true);
-    window.setMinimumSize(MIN_SIZE.width, MIN_SIZE.height);
+    const least = smallest();
+    window.setMinimumSize(least.width, least.height);
     // A window shrunk while it held only the record goes back to the size it had.
     const now = window.getBounds();
-    if (now.width < MIN_SIZE.width || now.height < MIN_SIZE.height) void resizeFaded(bounds);
+    if (now.width < least.width || now.height < least.height) void resizeFaded(bounds);
   }
 });
 // In the record alone the page moves the window itself, so a click can return to the conversation:
@@ -765,7 +871,7 @@ app.on("second-instance", (_event, argv) => {
 app.on("activate", () => window?.show());
 app.whenReady().then(() => {
   if (!primary) return;
-  protocol.handle("moondog-media", generatedTrack);
+  protocol.handle("moondog-media", mediaResponse);
   // Only an installed Moondog answers moondog:// links; a development run would point them at Electron.
   if (app.isPackaged) app.setAsDefaultProtocolClient("moondog");
   locale = windowLocale(app.getPreferredSystemLanguages());

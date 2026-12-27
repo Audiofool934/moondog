@@ -4,7 +4,7 @@
 // that artist across the record here. The composer stays below.
 import { importSourcePage } from "../../src/surfaces/import-source-history.mjs";
 import { createPressing } from "./pressing.mjs";
-import { make, scrollbar } from "./ui.mjs";
+import { blankRecord, make, scrollbar } from "./ui.mjs";
 
 const KIND_LABELS = { observation: "tasteMeasured", hypothesis: "tasteInterpretation", listener_assertion: "tasteYourChoice" };
 const BUILD_PHASES = { synthesis: "tasteBuildSynthesis", check: "tasteBuildCheck", revision: "tasteBuildRevision", complete: "tasteBuildComplete" };
@@ -66,7 +66,7 @@ function importHistory({ state, send }) {
   };
 }
 
-export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
+export function createTaste({ root, state, send, t, onClose, onChooseModel, onImport, onPoster }) {
   const say = (key, params) => t()(key, params);
   const scroller = make("div", "taste-scroll");
   const column = make("div", "taste-column");
@@ -74,8 +74,9 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
   root.append(scroller);
   scrollbar(scroller, { inset: 50 });
   // The record of the listener's history, built once so its needle and range stay while the page redraws.
-  const pressing = createPressing({ t, locale: () => state.locale });
+  const pressing = createPressing({ t, locale: () => state.locale, onPoster });
   const imports = importHistory({ state, send });
+  const waiting = make("div", "taste-empty taste-waiting");
   const readingHeading = make("h2", "taste-heading");
   readingHeading.tabIndex = -1;
   const controls = make("div");
@@ -210,11 +211,21 @@ export function createTaste({ root, state, send, t, onClose, onChooseModel }) {
     const reportFocused = active?.dataset.key === "taste:report";
     const nodes = [head(data)];
     if (data?.importSourceHistory) { imports.update(data.importSourceHistory); nodes.push(imports.node); }
-    if (!data) nodes.push(make("p", "taste-note", say("loading")));
+    if (!data || data.state === "reading") {
+      // A long history takes a few seconds to read. A record being cut stands where theirs will.
+      if (!waiting.firstChild) waiting.append(blankRecord({ cutting: true }), make("p", ""));
+      waiting.lastChild.textContent = say("loading");
+      nodes.push(waiting);
+    }
     else if (data.state !== "ready") {
       if ((!data.importSourceHistory?.total && !data.importSourceHistory?.collectionState) || state.tasteBuild?.reason === "no_evidence") {
         const empty = make("div", "taste-empty");
+        empty.append(blankRecord());
         for (const line of data.lines ?? []) empty.append(make("p", "", line));
+        const bring = make("button", "button", say("importHistory"));
+        bring.type = "button";
+        bring.addEventListener("click", onImport);
+        empty.append(bring);
         nodes.push(empty);
       }
     } else {
