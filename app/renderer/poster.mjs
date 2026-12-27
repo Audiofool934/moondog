@@ -2,6 +2,7 @@
 // and what is on it. Everything is drawn here in the logo's own shapes, at the size it is saved, so a line in the
 // picture is as sharp on paper as on the screen. The sheet is laid out 1000 wide and 1414 high, a page of ISO paper.
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
+import { drawTonearm } from "./tonearm.mjs";
 import { entryCover } from "./library-parts.mjs";
 import { coverPalette, grooveColours } from "./mood.mjs";
 import { moonPhase, sunlit } from "./moon.mjs";
@@ -145,13 +146,8 @@ function dog(ctx, plate) {
   for (const r of cup.rings) { ctx.beginPath(); ctx.arc(cup.cx, cup.cy, r, 0, TAU); ctx.stroke(); }
   ctx.globalCompositeOperation = "source-over";
 }
-function arm(ctx, plate) {
-  for (const part of plate.arm.parts) ctx.fill(new Path2D(part));
-  ctx.beginPath(); ctx.arc(...plate.arm.liftEnd, 4.25, 0, TAU); ctx.fill();
-  ctx.globalCompositeOperation = "destination-out";
-  ctx.lineWidth = 1.8;
-  ctx.beginPath(); ctx.arc(...plate.arm.screw, 7.5, 0, TAU); ctx.stroke();
-  for (const hole of plate.arm.holes) { ctx.beginPath(); ctx.arc(...hole, 5.5, 0, TAU); ctx.fill(); }
+function arm(ctx) {
+  drawTonearm(ctx, (part) => { ctx.globalCompositeOperation = part === "ink" ? "source-over" : "destination-out"; });
   ctx.globalCompositeOperation = "source-over";
 }
 
@@ -176,7 +172,7 @@ function titleLines(ctx, words, room, font) {
 
 // The logo's record on the sheet, its grooves pressed with `bands`.
 function record(canvas, ctx, scale, { bands, ink, dark }) {
-  const plate = logoPlate({ reach: 420 });
+  const plate = logoPlate();
   // The grooves stop short of the dog, the craters and the arm, as in the logo.
   const disc = layer(canvas);
   onPage(disc, scale);
@@ -185,9 +181,10 @@ function record(canvas, ctx, scale, { bands, ink, dark }) {
   disc.globalCompositeOperation = "destination-out";
   disc.lineJoin = "round";
   disc.lineWidth = plate.halo * 2;
-  for (const path of [plate.head, plate.band, ...plate.arm.parts]) { const shape = new Path2D(path); disc.fill(shape); disc.stroke(shape); }
+  for (const path of [plate.head, plate.band]) { const shape = new Path2D(path); disc.fill(shape); disc.stroke(shape); }
   disc.beginPath(); disc.arc(plate.cup.cx, plate.cup.cy, plate.cup.r + plate.halo, 0, TAU); disc.fill();
   for (const { cx, cy, r } of plate.craters) { disc.beginPath(); disc.arc(cx, cy, r + 9, 0, TAU); disc.fill(); }
+  drawTonearm(disc, () => {}, { halo: plate.halo });
   disc.globalCompositeOperation = "source-over";
   disc.strokeStyle = disc.fillStyle = css(ink);
   craters(disc, plate);
@@ -195,7 +192,7 @@ function record(canvas, ctx, scale, { bands, ink, dark }) {
   for (const draw of [dog, arm]) {
     const over = layer(canvas);
     onDisc(over, scale, plate.record);
-    over.fillStyle = css(ink);
+    over.fillStyle = over.strokeStyle = css(ink);
     draw(over, plate);
     ctx.drawImage(over.canvas, 0, 0);
   }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createMotionSwitch } from "../../app/renderer/motion-switch.mjs";
 import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
 import { heardLand } from "../../app/renderer/scenes.mjs";
 
@@ -17,12 +18,14 @@ function frames() {
   };
 }
 
+const everyFrame = { again: (fn) => globalThis.requestAnimationFrame(fn) };
+
 const E = [0, 0, 0, 0, 1, 0.1, 0, 0, 0, 0, 0, 0];
 const sound = (fields) => ({ type: "sound", level: 0.8, pulse: 0, tempo: 120, chroma: E, ...fields });
 
 test("the music's motion follows the sound smoothly, leans toward its pitch class and rests after silence", () => {
   const clock = frames();
-  const motion = createMusicMotion({});
+  const motion = createMusicMotion({}, everyFrame);
   const seen = [];
   motion.draw((values) => seen.push({ ...values }));
   assert.equal(motion.drawn, true);
@@ -48,7 +51,7 @@ test("the music's motion follows the sound smoothly, leans toward its pitch clas
 
 test("nothing draws until something asks to, and messages that are not sound are ignored", () => {
   const clock = frames();
-  const motion = createMusicMotion({});
+  const motion = createMusicMotion({}, everyFrame);
   motion.hear(sound());
   assert.equal(clock.pending, 0);
   assert.equal(motion.drawn, false);
@@ -77,4 +80,42 @@ test("the hills rise where the notes lie, a fifth apart, and stay flat in silenc
   assert.ok(Math.abs((G - C) - (D - G)) < 0.021, "Each fifth is the same step");
   assert.ok(heardLand(C, { level: 0.2, chroma: only(0) }) < heardLand(C, { level: 1, chroma: only(0) }), "Louder is higher");
   assert.equal(heardLand(C, { level: 1, chroma: only() }), 0);
+});
+
+test("the record's switch turns moving with the music on, and says so when nothing can be heard", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  frames();
+  const build = async ({ can = true, playing = true } = {}) => {
+    const attributes = {}, classes = new Set(), kept = new Map(), notices = [], asked = [];
+    let press = null;
+    const button = { hidden: false, dataset: {}, setAttribute: (key, value) => { attributes[key] = value; },
+      classList: { toggle: (key, on) => (on ? classes.add(key) : classes.delete(key)) }, addEventListener: (_type, fn) => { press = fn; } };
+    const native = { appearanceNow: { motion: false }, hearsMusic: async () => can, setAppearance: async (choice) => { asked.push(choice); return choice; } };
+    const music = createMusicMotion(native, everyFrame);
+    const control = createMotionSwitch({ button, t: () => (key) => key, native, music, playing: () => playing, notice: (words) => notices.push(words),
+      store: { get: (key) => kept.get(key) ?? null, set: (key, value) => kept.set(key, value) } });
+    await new Promise(setImmediate);
+    return { button, attributes, classes, notices, asked, music, control, press: () => press() };
+  };
+  const none = await build({ can: false });
+  assert.equal(none.button.hidden, true, "it is not there where the music cannot be heard");
+
+  const silent = await build();
+  assert.equal(silent.button.hidden, false);
+  assert.ok(silent.classes.has("invites"), "it stands in view until it has been used");
+  await silent.press();
+  assert.deepEqual(silent.asked, [{ motion: true }]);
+  assert.equal(silent.attributes["aria-pressed"], "true");
+  assert.equal(silent.classes.has("invites"), false);
+  context.mock.timers.tick(15_000);
+  assert.deepEqual(silent.notices, ["motionQuiet"]);
+
+  const loud = await build();
+  await loud.press();
+  loud.music.hear(sound());
+  frames().run(1);
+  await loud.press();
+  assert.equal(loud.attributes["aria-pressed"], "false");
+  context.mock.timers.tick(15_000);
+  assert.deepEqual(loud.notices, [], "turned off again, it says nothing");
 });

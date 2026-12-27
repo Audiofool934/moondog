@@ -241,13 +241,11 @@ export function logoFigure({ reach = 190 } = {}) {
  * record: paths and numbers in the logo's own 1024 px square, with the record's place and its grooves' pitch.
  * `gap` parts the head, the band and the earcup, and `halo` is the margin the grooves keep from them.
  */
-export function logoPlate({ reach = 200 } = {}) {
+export function logoPlate() {
   const gap = 11;
   const { head, band, bandGap } = figure(gap);
-  const arm = tonearm(reach);
   return {
     record: RECORD, cup: CUP, craters: CRATERS, gap, halo: 6,
     head: toPath(head), band: toPath(band), bandGap: toPath(bandGap),
-    arm: { ...arm, pivot: toArm(-reach, 0), stylus: toArm(104, -2.5) },
   };
 }

@@ -33,6 +33,7 @@ import { createSidebarViews } from "./views.mjs";
 import { discButton } from "./disc.mjs";
 import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
+import { createMotionSwitch } from "./motion-switch.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
 import { printedSleeve, thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
@@ -122,7 +123,7 @@ window.addEventListener("pagehide", () => {
 const sendDisc = discButton($("send"), { size: 30, glyph: "send", label: 0.3 });
 const playerDisc = discButton($("toggle"), { size: 46, glyph: "pause", fill: true });
 const settings = createSettings({ state, send, t: tr,
-  appleMusic: { status: () => previews.fullStatus(), check: (command) => previews.check(command) }, onHide: () => firstRun.update() });
+  appleMusic: { status: () => previews.fullStatus(), check: (command) => previews.check(command) }, onHide: () => firstRun.update(), onMotion: (on) => motionSwitch.set(on) });
 // The one-time first run asks for a music service, then a model, in the Settings sheet (first-run.mjs).
 const firstRun = createFirstRun({ settings, send, read: () => ({ run: state.firstRun, modelReady: state.model?.state === "configured" }),
   onOwnMusic: () => flip("library") });
@@ -215,6 +216,7 @@ function applyLanguage(next) {
   // These self-explanatory controls keep accessible names without floating labels over the record.
   recordButton.setAttribute("aria-label", t("foldRecord"));
   fullWindow.language();
+  motionSwitch.language();
   name($("settings-button"), t("settings"), shortcuts.settings);
   renderUpdate();
   name($("previous"), t("previous"), shortcuts.previous);
@@ -1019,6 +1021,7 @@ const recordFrame = $("record-frame");
 const recordButton = $("record-button");
 const expand = $("expand");
 const miniPlayer = $("mini-player");
+const motionSwitch = createMotionSwitch({ button: $("motion-switch"), t: tr, store, notice, playing: () => Boolean(nowPlaying()?.playing) });
 const lead = $("lead");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const BAR = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar")) || 44;
@@ -1229,7 +1232,7 @@ function placeRecord() {
     recordButton.style.opacity = (1 - fading).toFixed(3);
     recordFrame.style.visibility = fading > 0.999 ? "hidden" : "";
     recordButton.classList.toggle("away", away);
-    expand.tabIndex = miniPlayer.tabIndex = away ? -1 : 0;
+    expand.tabIndex = miniPlayer.tabIndex = $("motion-switch").tabIndex = away ? -1 : 0;
     recordButton.tabIndex = away ? -1 : 0;
     // The words fade out just under the record.
     scroller.style.setProperty("--veil", `${Math.max(BAR, bottom + 10).toFixed(1)}px`);
@@ -1272,7 +1275,7 @@ const asks = createAsks({ state, t: tr, send, button: $("on-air"), reduced, nowP
   submit: (words) => submitText(words), redraw: () => renderInspector(), settle() { record?.near(null); fullWindow.rest(); } });
 const { armDown, onArm, nearArm, setArm } = asks;
 recordFrame.addEventListener("click", (event) => {
-  if (event.target.closest("[data-expand], [data-mini-player]")) return;
+  if (event.target.closest("[data-expand], [data-mini-player], [data-motion-switch]")) return;
   // A key on the focused record has no place to point at; it folds.
   if (event.detail && onArm(record, event)) setArm();
   else if (event.target.closest("[data-record-button]")) foldRecord(true);
@@ -1392,7 +1395,7 @@ function renderEmpty(empty) {
     room.style.removeProperty("--record");
     recordButton.classList.remove("away");
     recordButton.tabIndex = -1;
-    expand.tabIndex = miniPlayer.tabIndex = 0;
+    expand.tabIndex = miniPlayer.tabIndex = $("motion-switch").tabIndex = 0;
     leadHeight = 0;
     lead.style.height = "";
     scroller.style.removeProperty("--veil");
@@ -2136,6 +2139,7 @@ function renderInspector() {
   const down = armDown(now);
   record?.needle(down);
   fullWindow.needle(down);
+  motionSwitch.render();
   renderMood(now);
   tick();
   syncMenu();
