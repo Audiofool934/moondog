@@ -3685,10 +3685,17 @@ test("a playlist that goes between players hears of each /spotify command that m
   await say("/spotify play", 6);
   await say("/spotify play spotify:track:Two", 8);
   await say("/spotify now", 9);
+  await say("/spotify next", 11);
+  // Handed over, the song that plays now is not one the press moved the service to.
   last = true;
-  await say("/spotify next", 10);
+  let handed = 0;
+  application.skipToNextRun = async () => { handed += 1; return last; };
+  terminal.send("/spotify next");
+  terminal.send("\r");
+  await waitFor(() => handed === 1);
+  await say("/spotify now", 12);
   assert.deepEqual(calls, [["pause"], ["follow", "pause"], ["seek", "1000"], ["follow", "seek", 1000], ["play"], ["follow", "resume"],
-    ["play", "spotify:track:Two"], ["follow", "play"], ["now"], ["follow", "next"]]);
+    ["play", "spotify:track:Two"], ["follow", "play"], ["now"], ["next"], ["follow", "next"], ["now"]]);
   terminal.send("/quit");
   terminal.send("\r");
   await running;

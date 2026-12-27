@@ -257,3 +257,113 @@ test("what the listener does here is known before the service says so", async ()
   await end.run(4_000);
   assert.deepEqual(end.played, ["D"], "paused and resumed just before the end");
 });
+
+test("a skip in the first seconds of a service's last song goes on, however the song was reached", async () => {
+  const one = stage(runsOf(song("A", true), song("B", false), song("D", true)));
+  one.relay.localStopped("ended");
+  await one.run(500);
+  assert.equal(one.at.reads, 0, "before the service was ever read");
+  assert.equal(await one.relay.skip(), true);
+  assert.deepEqual(one.played, ["B", "D"]);
+
+  const start = async () => {
+    const each = stage(runsOf(song("A", true), song("B", false), song("C", false), song("D", true)));
+    each.relay.localStopped("ended");
+    await each.run(500);
+    return each;
+  };
+  const itself = await start();
+  await itself.run(60_500);
+  assert.equal(await itself.relay.skip(), true, "it came up by itself a second ago");
+  assert.deepEqual(itself.played, ["B+C", "D"]);
+
+  const pressed = await start();
+  assert.equal(await pressed.relay.skip(), false, "the service has C after B");
+  pressed.service.from = pressed.at.now - 60_000;
+  pressed.relay.did("next");
+  await pressed.run(200);
+  assert.equal(await pressed.relay.skip(), true, "pressed twice in a row");
+  assert.deepEqual(pressed.played, ["B+C", "D"]);
+
+  const back = await start();
+  await back.run(62_000);
+  back.service.from = back.at.now;
+  back.relay.did("previous");
+  assert.equal(await back.relay.skip(), false, "it went back to B");
+  assert.deepEqual(back.played, ["B+C"]);
+});
+
+test("a song is not ended by the clock of the one before it", async () => {
+  // While the player loads C it gives B's position and length, or none.
+  for (const loading of [{ state: "playing", position_ms: 59_500, duration_ms: 60_000 }, { state: "playing", position_ms: 0, duration_ms: 0 }, { state: "paused", position_ms: 59_500, duration_ms: 60_000 }]) {
+    for (const alone of [true, false]) {
+      const each = stage(alone ? runsOf(song("C", false), song("D", true)) : runsOf(song("B", false), song("C", false), song("D", true)));
+      const from = alone ? 2_800 : 61_800;
+      const at = alone ? 0 : 1;
+      each.service.override = () => {
+        const { now } = each.at;
+        if (now < from - 1_000) return alone ? { state: "stopped", at: -1 } : { state: "playing", at: 0, position_ms: Math.min(now, 60_000), duration_ms: 60_000 };
+        if (now < from + 400) return { at, ...loading };
+        const passed = now - from - 400;
+        return passed < 60_000 ? { state: "playing", at, position_ms: passed, duration_ms: 60_000 } : { state: "stopped", at: -1 };
+      };
+      await each.run(from + 55_000);
+      assert.deepEqual([each.played, each.relay.active], [[], true], `${loading.state} ${loading.position_ms} alone ${alone}`);
+      await each.run(10_000);
+      assert.deepEqual(each.played, ["D"]);
+    }
+  }
+});
+
+test("a service with nothing on between two of its songs keeps the list, and Stop ends it", async () => {
+  const each = stage(runsOf(song("B", false), song("C", false), song("D", true)));
+  each.service.override = () => {
+    const { now } = each.at;
+    if (now < 60_000) return { state: "playing", at: 0, position_ms: now, duration_ms: 60_000 };
+    if (now < 65_000) return { state: "stopped", at: -1 };
+    return now < 125_000 ? { state: "playing", at: 1, position_ms: now - 65_000, duration_ms: 60_000 } : { state: "stopped", at: -1 };
+  };
+  await each.run(120_000);
+  assert.deepEqual([each.played, each.relay.active, each.relay.ahead()?.left], [[], true, 0]);
+  await each.run(10_000);
+  assert.deepEqual(each.played, ["D"]);
+
+  const stopped = stage(runsOf(song("B", false), song("D", true)));
+  stopped.service.state = "playing";
+  await stopped.run(58_000);
+  stopped.relay.did("stop");
+  await stopped.run(60_000);
+  assert.deepEqual([stopped.played, stopped.relay.active], [[], false], "also just before the song's end");
+});
+
+test("an answer dropped for a press does not leave the service unwatched, and a song being found is known", async () => {
+  let answer = null;
+  const timers = [];
+  let now = 0;
+  const played = [];
+  let found = null;
+  const relay = createSongRelay({ runs: runsOf(song("B", false), song("D", true), song("E", false)), clock: () => now,
+    setTimer: (fn) => { const timer = { fn }; timers.push(timer); return timer; }, clearTimer: (timer) => { if (timers.includes(timer)) timers.splice(timers.indexOf(timer), 1); },
+    read: () => new Promise((resolve) => { answer = resolve; }),
+    play: (run) => { played.push(run.songs[0].title); return run.local ? true : new Promise((resolve) => { found = resolve; }); } });
+  const wake = async () => { timers.shift().fn(); await settle(); };
+  await wake();
+  now = 3_000;
+  relay.did("seek", { position_ms: 1_000 });
+  await wake();
+  assert.equal(timers.length, 0, "the look after the seek waits for the first answer");
+  answer({ state: "playing", at: 0, position_ms: 3_000, duration_ms: 60_000 });
+  await settle();
+  assert.equal(timers.length, 1);
+
+  assert.equal(await relay.skip(), true);
+  assert.equal(relay.starting, null);
+  relay.localStopped("ended");
+  await settle();
+  assert.equal(relay.starting?.title, "E");
+  assert.equal(await relay.skip(), true, "the next song is on its way");
+  found(true);
+  await settle();
+  assert.deepEqual([relay.starting, played], [null, ["D", "E"]]);
+  relay.cancel();
+});

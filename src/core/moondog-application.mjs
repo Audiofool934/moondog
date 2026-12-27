@@ -1694,7 +1694,13 @@ export class MoondogApplication {
     this.atmosphereStream = null;
   }
 
-  /** Calls the listener each time songsAfter() changes. */
+  /** The song of a mixed playlist that a music service is being asked for, until it plays there. */
+  startingSong() {
+    const entry = this.#relays.relay?.starting?.entry;
+    return entry ? { title: entry.title, artists: entry.artist_credit ? [entry.artist_credit] : [], album: entry.album ?? null, image: entry.refs?.artwork_url ?? null } : null;
+  }
+
+  /** Calls the listener each time songsAfter() or startingSong() changes. */
   onSongsAfter(listener) {
     const { listeners } = this.#relays;
     listeners.add(listener);
@@ -2451,7 +2457,7 @@ export class MoondogApplication {
         const player = this.neteasePlayer;
         if (command === "skip" && await this.skipToNextRun()) return result("skipped");
         const state = await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player);
-        this.followPlayer(command);
+        if (state === "skipped" || state === "stopped") this.followPlayer(command === "skip" ? "next" : command);
         return result(state);
       }
       if (service !== "spotify" || !this.spotifyPlaybackReady()) return result("unavailable");

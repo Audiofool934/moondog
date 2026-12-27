@@ -426,6 +426,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const spotifyPicks = createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service: "spotify", ...play,
     providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists, ended_at: play.ended_at }) });
   const keepRecordings = createKeepRecordings();
+  // While a mixed playlist waits for a service to find its next song, that song is shown and not the service's last one.
+  function readStarting() {
+    const song = base.startingSong?.();
+    return song ? { type: "player", spotify: base.spotifyReady?.() === true ? "ready" : "unavailable",
+      now: { ...song, link: null, durationMs: null, ...(base.playbackService === "netease" ? { service: "netease" } : {}), keepRef: null, canQueue: false, playing: false, progressMs: 0,
+        device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() }, next: [] } : null;
+  }
   async function readNetease() {
     const spotify = base.spotifyReady?.() === true ? "ready" : "unavailable";
     if (base.neteaseReady?.() !== true) return { type: "player", spotify, now: null, next: [] };
@@ -453,6 +460,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let playingNow = false;
   // The chosen service's player: Spotify's active device, or NetEase.
   async function readChosen() {
+    // A read that was on its way when the wait began still names the last song.
+    return readStarting() ?? await readService().then((read) => readStarting() ?? read);
+  }
+  async function readService() {
     if (base.playbackService === "netease") return readNetease();
     const service = base.spotifyConnection?.service;
     if (base.spotifyReady?.() !== true || !service) return { type: "player", spotify: "unavailable", now: null, next: [] };
@@ -634,6 +645,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (action === "stop" && !netease) return;
     toolTrace?.record({ source: "window", tool: "player_control", state: "start", args: { action, via: via ?? "button" } });
     hold = { source: shownSource, at: Date.now() };
+    let handed = false;
     const act = async () => {
       if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
@@ -641,7 +653,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       else if (action === "remove") service.remove({ ahead });
       else if (action === "jump" && netease) await service.jump({ ahead });
       else if (action === "jump") for (let skip = 0; skip < ahead; skip += 1) await service.next({});
-      else if (action === "next" && !musicApp && await base.skipToNextRun?.()) return;
+      else if (action === "next" && !musicApp && await base.skipToNextRun?.()) handed = true;
       else if (action === "resume" && !musicApp && !netease) await service.resume({}, { onPlaybackStarted: base.spotifyPlaybackStarted });
       else await service[action]({});
     };
@@ -649,7 +661,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     controlLine = done.catch(() => {});
     try {
       await done;
-      if (!musicApp) base.followPlayer?.(action, { positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
+      if (!musicApp && !handed) base.followPlayer?.(action, { positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
     } catch (error) {
       if (noteLimit(error)) { send(limited()); schedulePlayer(); return; }
       send({ type: "player-error", action, message: errorText(error) });

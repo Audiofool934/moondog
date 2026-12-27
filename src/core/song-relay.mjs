@@ -54,11 +54,15 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
   // Counts what the listener did to the service's player here, so an answer from before it is not taken for one after.
   let doings = 0;
   let seen = false;
+  // A song's own clock is believed from the second look at it: while a player loads a song, it can still give
+  // the one before's position and length, whose end is not this song's.
+  let settled = false;
+  let fresh = false;
   let startedAt = clock();
   let pausedAt = null;
   let misses = 0;
   let handing = false;
-  let looking = false;
+  let looking = null;
   let timer = null;
 
   const change = () => { try { onChange(); } catch { /* A surface's redraw can't stop the music. */ } };
@@ -71,14 +75,19 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
   function lookIn(ms) {
     clearTimer(timer);
     if (signal.aborted) return;
-    timer = setTimer(() => { void look(); }, Math.max(500, ms));
+    timer = setTimer(() => { timer = null; void look(); }, Math.max(500, ms));
     timer?.unref?.();
   }
   const left = () => (shuffled ? runs[current].songs.length - heard.size : runs[current].songs.length - 1 - index);
-  function begin() {
+  function toStart() {
     index = 0;
     heard = new Set();
     shuffled = false;
+  }
+  function begin() {
+    toStart();
+    settled = false;
+    fresh = false;
     endsAt = null;
     position = 0;
     duration = null;
@@ -97,6 +106,9 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
     try {
       while (current + 1 < runs.length) {
         current += 1;
+        toStart();
+        // Finding a song on a service can take seconds, and what the service played before is not what comes.
+        if (!runs[current].local) change();
         let started = false;
         try { started = await play(runs[current], { signal }); } catch { /* It is passed over. */ }
         if (signal.aborted) return false;
@@ -107,14 +119,22 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
     return false;
   }
 
-  async function look() {
-    if (signal.aborted || handing || looking || runs[current].local) return;
-    looking = true;
+  function look() {
+    looking ??= lookNow().finally(() => { looking = null; });
+    return looking;
+  }
+  async function lookNow() {
+    if (signal.aborted || handing || runs[current].local) return;
     const run = current;
     const done = doings;
     let now;
-    try { now = await read(runs[run], { signal, index }); } catch { now = null; } finally { looking = false; }
-    if (signal.aborted || handing || run !== current || done !== doings) return;
+    try { now = await read(runs[run], { signal, index }); } catch { now = null; }
+    if (signal.aborted || handing || run !== current) return;
+    if (done !== doings) {
+      // The look the listener's own doing asked for may have come due while this one was still waiting.
+      if (timer === null) lookIn(SETTLES_MS);
+      return;
+    }
     if (!now) {
       misses += 1;
       if (misses >= MAX_MISSES) cancel(); else lookIn(RETRY_MS * misses);
@@ -131,21 +151,31 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
     // One the listener had paused before is only where they put it.
     const rewound = atStart && now.at >= 0 && playingAt !== null && position + time - playingAt > BEGUN_MS && (onLast || (shuffled && now.at !== index && heard.has(now.at)));
     // With its repeat on, the service starts the run over. A run of one song shows that only by its position.
-    const again = onLast && now.state === "playing" && now.at === index && endsAt !== null && time >= endsAt - BEGUN_MS && now.position_ms <= time - endsAt + AGAIN_MS;
+    const again = settled && onLast && now.state === "playing" && now.at === index && endsAt !== null && time >= endsAt - BEGUN_MS && now.position_ms <= time - endsAt + AGAIN_MS;
     // A shuffled song skipped between two looks is never heard here, so the service stopping of itself is the end too.
-    if (seen && !now.repeats && (rewound || (due && (onLast ? halted || again || now.at !== index : shuffled && halted)))) { await advance(); return; }
+    if (seen && !now.repeats && (rewound || (due && (onLast ? halted || again || now.at !== index : shuffled && halted)))) {
+      if (settled) { await advance(); return; }
+      // Seen once only, the song may be one that is still loading.
+      settled = true;
+      lookIn(SETTLES_MS);
+      return;
+    }
+    // Between two of its songs a service can have nothing on for a moment.
+    if (seen && due && !onLast && now.state === "stopped") { lookIn(SETTLES_MS); return; }
     if (now.state === "stopped" || now.at < 0) {
       // A service takes a moment to report a start. After that, a song from elsewhere is the listener's own choice.
       if (!seen && time - startedAt < START_GRACE_MS) lookIn(2_000); else cancel();
       return;
     }
     const moved = now.at !== index || !seen;
+    settled = !moved && !fresh;
+    fresh = false;
     seen = true;
     index = now.at;
     heard.add(index);
     shuffled = now.shuffled === true;
     position = now.position_ms ?? 0;
-    duration = Number.isFinite(now.duration_ms) ? now.duration_ms : null;
+    duration = now.duration_ms > 0 && Number.isFinite(now.duration_ms) ? now.duration_ms : null;
     playingAt = now.state === "playing" ? time : null;
     if (now.state === "paused") {
       pausedAt ??= time;
@@ -155,7 +185,7 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
       return;
     }
     pausedAt = null;
-    const rest = Number.isFinite(now.duration_ms) ? Math.max(0, now.duration_ms - (now.position_ms ?? 0)) : null;
+    const rest = duration === null ? null : Math.max(0, duration - position);
     endsAt = rest === null ? null : time + rest;
     // Only the end of the run needs to be met on time. Before its last song, a look a minute keeps the place.
     lookIn(rest === null ? RETRY_MS : Math.min(left() <= 0 ? LAST_LOOK_MS : LOOK_MS, rest + (left() <= 0 ? AFTER_END_MS : 2_000)));
@@ -174,9 +204,19 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
     },
     /** A skip past the last song of a service's run starts the next run. Answers false when the service should skip. */
     async skip() {
-      if (signal.aborted || handing || runs[current].local || !seen || left() > 0 || current + 1 >= runs.length) return false;
-      return advance();
+      if (signal.aborted) return false;
+      // The next song is on its way already.
+      if (handing) return true;
+      if (runs[current].local || current + 1 >= runs.length) return false;
+      const run = current;
+      // The service may have gone on to its last song since it was last read.
+      if (left() > 0 && (!seen || fresh || endsAt === null || clock() >= endsAt)) await look();
+      if (signal.aborted) return false;
+      if (handing || run !== current) return true;
+      return left() > 0 ? false : advance();
     },
+    /** The song a service is being asked for, until it plays. */
+    get starting() { return !signal.aborted && handing && !runs[current].local ? runs[current].songs[0] ?? null : null; },
     /** What follows the run that plays: how many of its own songs are left on a service, and the songs of later runs. */
     ahead() {
       if (signal.aborted) return null;
@@ -189,6 +229,7 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
      */
     did(action, { position_ms: to } = {}) {
       if (signal.aborted || handing || runs[current].local) return;
+      if (action === "stop") { cancel(); return; }
       const time = clock();
       doings += 1;
       if (action === "pause" && pausedAt === null) {
@@ -203,6 +244,17 @@ export function createSongRelay({ runs, read, play, onChange = () => {}, clock =
       } else if (action === "resume" && pausedAt !== null) {
         pausedAt = null;
         endsAt = duration === null ? null : time + Math.max(0, duration - position);
+      } else if (["next", "previous", "jump", "play"].includes(action)) {
+        // Another song plays, or this one from its start, and only the service can say how long it is.
+        if (action === "next" && !shuffled) index = Math.min(index + 1, runs[current].songs.length - 1);
+        if (action === "previous" && !shuffled) index = Math.max(index - 1, 0);
+        fresh = true;
+        settled = false;
+        position = 0;
+        duration = null;
+        playingAt = null;
+        pausedAt = null;
+        endsAt = null;
       }
       lookIn(SETTLES_MS);
       // It may have been done in another window or terminal than the ones that show the player.
