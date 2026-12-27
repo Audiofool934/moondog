@@ -18,9 +18,14 @@
 const LEVEL_UP = 40, LEVEL_DOWN = 260, PULSE_FADE = 190, CHROMA_EASE = 450, BEAT_PULL = 0.12;
 /** How many bands the helper hears (native/listen.swift), about three to an octave. */
 export const BANDS = 29;
-const BAND_UP = 18, BAND_DOWN = 170, PEAK_HOLD = 420, PEAK_FALL = 0.9 / 1000;
+const BAND_UP = 28, BAND_DOWN = 260, PEAK_HOLD = 500, PEAK_FALL = 0.6 / 1000;
 
-export function createMusicMotion(app = globalThis.window?.moondogApp) {
+// About thirty frames a second, as many as the messages: the frame after next on a common screen. Waiting it out leaves
+// the frames between to rest, where asking for each and passing over half would wake the window for all of them.
+const FRAME_WAIT_MS = 20;
+const everyOther = (fn, now) => setTimeout(() => requestAnimationFrame(fn), Math.max(0, now + FRAME_WAIT_MS - performance.now()));
+
+export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
   const target = { level: 0, chroma: new Array(12).fill(0), bands: new Array(BANDS).fill(0) };
   const held = new Array(BANDS).fill(0);
@@ -94,7 +99,7 @@ export function createMusicMotion(app = globalThis.window?.moondogApp) {
     const resting = values.quiet && values.level < 0.002 && values.pulse < 0.002 && values.peaks.every((peak) => peak < 0.002);
     if (resting) { values.level = 0; values.pulse = 0; values.focus = 0; values.bands.fill(0); values.peaks.fill(0); }
     for (const draw of drawings) draw(values, now);
-    if (!resting) frame = requestAnimationFrame(tick);
+    if (!resting) frame = again(tick, now);
   }
 
   app?.onSound?.(hear);

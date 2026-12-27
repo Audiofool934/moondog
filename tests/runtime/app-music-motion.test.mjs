@@ -19,12 +19,14 @@ function frames() {
   };
 }
 
+const everyFrame = { again: (fn) => requestAnimationFrame(fn) };
+
 const E = [0, 0, 0, 0, 1, 0.1, 0, 0, 0, 0, 0, 0];
 const sound = (fields) => ({ type: "sound", level: 0.8, pulse: 0, tempo: 120, chroma: E, ...fields });
 
 test("the music's motion follows the sound smoothly, leans toward its pitch class and rests after silence", () => {
   const clock = frames();
-  const motion = createMusicMotion({});
+  const motion = createMusicMotion({}, everyFrame);
   const seen = [];
   motion.draw((values) => seen.push({ ...values }));
   assert.equal(motion.drawn, true);
@@ -50,7 +52,7 @@ test("the music's motion follows the sound smoothly, leans toward its pitch clas
 
 test("nothing draws until something asks to, and messages that are not sound are ignored", () => {
   const clock = frames();
-  const motion = createMusicMotion({});
+  const motion = createMusicMotion({}, everyFrame);
   motion.hear(sound());
   assert.equal(clock.pending, 0);
   assert.equal(motion.drawn, false);
@@ -83,13 +85,13 @@ test("the hills rise where the notes lie, a fifth apart, and stay flat in silenc
 
 test("a band of the meter rises at once, falls slowly, and leaves its peak standing for a moment", () => {
   const clock = frames();
-  const motion = createMusicMotion({});
+  const motion = createMusicMotion({}, everyFrame);
   motion.draw(() => {});
   const bands = (value) => Array.from({ length: BANDS }, (_, band) => (band === 3 ? value : 0));
   for (let i = 0; i < 6; i += 1) { motion.hear(sound({ bands: bands(0.9) })); clock.run(1); }
   assert.ok(motion.values.bands[3] > 0.85);
   assert.equal(motion.values.bands[4], 0, "each band moves alone");
-  for (let i = 0; i < 12; i += 1) { motion.hear(sound({ bands: bands(0) })); clock.run(1); }
+  for (let i = 0; i < 20; i += 1) { motion.hear(sound({ bands: bands(0) })); clock.run(1); }
   assert.ok(motion.values.bands[3] < 0.4 && motion.values.bands[3] > 0.1, "it falls as a needle does");
   assert.ok(motion.values.peaks[3] > 0.85, "the peak is held");
   motion.hear(sound({ bands: [1, 1] }));
@@ -114,7 +116,7 @@ test("the record's switch turns moving with the music on, and says so when nothi
     const button = { hidden: false, dataset: {}, setAttribute: (key, value) => { attributes[key] = value; },
       classList: { toggle: (key, on) => (on ? classes.add(key) : classes.delete(key)) }, addEventListener: (_type, fn) => { press = fn; } };
     const native = { appearanceNow: { motion: false }, hearsMusic: async () => can, setAppearance: async (choice) => { asked.push(choice); return choice; } };
-    const music = createMusicMotion(native);
+    const music = createMusicMotion(native, everyFrame);
     const control = createMotionSwitch({ button, t: () => (key) => key, native, music, playing: () => playing, notice: (words) => notices.push(words),
       store: { get: (key) => kept.get(key) ?? null, set: (key, value) => kept.set(key, value) } });
     await new Promise(setImmediate);
