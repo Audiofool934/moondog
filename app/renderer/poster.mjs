@@ -2,6 +2,7 @@
 // and what is on it. Everything is drawn here in the logo's own shapes, at the size it is saved, so a line in the
 // picture is as sharp on paper as on the screen. The sheet is laid out 1000 wide and 1414 high, a page of ISO paper.
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
+import { drawCrescent } from "./earcup.mjs";
 import { drawTonearm } from "./tonearm.mjs";
 import { entryCover } from "./library-parts.mjs";
 import { coverPalette, grooveColours } from "./mood.mjs";
@@ -140,11 +141,7 @@ function dog(ctx, plate) {
   ctx.stroke(new Path2D(plate.bandGap));
   ctx.beginPath(); ctx.arc(cup.cx, cup.cy, cup.r + gap, 0, TAU); ctx.fill();
   ctx.globalCompositeOperation = "source-over";
-  ctx.beginPath(); ctx.arc(cup.cx, cup.cy, cup.r, 0, TAU); ctx.fill();
-  ctx.globalCompositeOperation = "destination-out";
-  ctx.lineWidth = 3.2;
-  for (const r of cup.rings) { ctx.beginPath(); ctx.arc(cup.cx, cup.cy, r, 0, TAU); ctx.stroke(); }
-  ctx.globalCompositeOperation = "source-over";
+  drawCrescent(ctx, cup);
 }
 function arm(ctx) {
   drawTonearm(ctx, (part) => { ctx.globalCompositeOperation = part === "ink" ? "source-over" : "destination-out"; });

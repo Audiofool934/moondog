@@ -23,7 +23,7 @@ const everyFrame = { again: (fn) => globalThis.requestAnimationFrame(fn) };
 const E = [0, 0, 0, 0, 1, 0.1, 0, 0, 0, 0, 0, 0];
 const sound = (fields) => ({ type: "sound", level: 0.8, pulse: 0, tempo: 120, chroma: E, ...fields });
 
-test("the music's motion follows the sound smoothly, leans toward its pitch class and rests after silence", () => {
+test("the music's motion follows the sound over seconds, leans toward its pitch class and rests after silence", () => {
   const clock = frames();
   const motion = createMusicMotion({}, everyFrame);
   const seen = [];
@@ -34,19 +34,42 @@ test("the music's motion follows the sound smoothly, leans toward its pitch clas
   clock.run(1);
   const first = seen.at(-1);
   assert.ok(first.level > 0 && first.level < 0.8, "level rises toward the sound, not at once");
-  assert.ok(first.pulse > 0.9, "an attack shows at once");
   for (let i = 0; i < 60; i += 1) { motion.hear(sound()); clock.run(1); }
+  assert.ok(seen.at(-1).level < 0.4, "after a second it is not yet half way");
+  for (let i = 0; i < 700; i += 1) { motion.hear(sound()); clock.run(1); }
   const settled = seen.at(-1);
   assert.ok(Math.abs(settled.level - 0.8) < 0.02);
-  assert.ok(settled.pulse < 0.01, "an attack fades");
   assert.ok(Math.abs(settled.pitch - 4 / 12) < 0.03, "E leans the pitch to E");
   assert.ok(settled.focus > 0.7);
-  assert.ok(settled.beat >= 0 && settled.beat < 1);
 
   motion.hear({ type: "sound", quiet: true });
-  clock.run(400);
+  clock.run(600);
   assert.equal(clock.pending, 0, "frames stop once the music has come to rest");
-  assert.deepEqual([seen.at(-1).level, seen.at(-1).pulse, seen.at(-1).focus], [0, 0, 0]);
+  assert.deepEqual([seen.at(-1).level, seen.at(-1).focus], [0, 0]);
+});
+
+test("no drawing can follow a beat, and a fast song moves the window no more than a slow one", () => {
+  const swing = (tempo) => {
+    const clock = frames();
+    const motion = createMusicMotion({}, everyFrame);
+    const steps = [], chroma = [];
+    let before = null;
+    motion.draw((values) => {
+      assert.deepEqual(Object.keys(values).sort(), ["chroma", "focus", "level", "pitch", "quiet"], "no beat, tempo or attack to follow");
+      if (before) { steps.push(Math.abs(values.level - before.level)); chroma.push(Math.abs(values.chroma[4] - before.chroma[4])); }
+      before = { level: values.level, chroma: [...values.chroma] };
+    });
+    // A drum on each beat: loud as it is struck, silent before the next, and the note comes and goes with it.
+    for (let i = 0; i < 1200; i += 1) {
+      const into = (i * 0.016 * tempo / 60) % 1;
+      motion.hear(sound({ level: 1 - into, pulse: into < 0.05 ? 1 : 0, tempo, chroma: into < 0.5 ? E : Array(12).fill(0) }));
+      clock.run(1);
+    }
+    return Math.max(...steps.slice(900), ...chroma.slice(900));
+  };
+  const slow = swing(60), fast = swing(180);
+  assert.ok(fast <= slow * 1.05, `${fast} at 180 beats a minute, ${slow} at 60`);
+  assert.ok(slow < 0.006, "a frame changes too little to be seen as a flicker");
 });
 
 test("nothing draws until something asks to, and messages that are not sound are ignored", () => {
@@ -60,12 +83,12 @@ test("nothing draws until something asks to, and messages that are not sound are
 });
 
 test("the composer's lip lowers most where the pitch leans, stays flat at rest and never goes past its depth", () => {
-  const values = { level: 0.8, pulse: 0, beat: 0, tempo: 0, pitch: 0.5, focus: 1 };
+  const values = { level: 0.8, pitch: 0.5, focus: 1 };
   const at = (x, change = {}) => lipLift(x, { ...values, ...change });
   assert.ok(at(0.5) > at(0.2) && at(0.5) > at(0.8), "the crest sits where the pitch leans");
   assert.ok(at(0.15, { pitch: 0 }) > at(0.5, { pitch: 0 }), "C leans to the left");
   assert.equal(at(0.5, { level: 0 }), 0);
-  assert.ok(at(0.5, { level: 1, pulse: 1, tempo: 120 }) <= 8);
+  assert.ok(at(0.5, { level: 1 }) <= 8);
 });
 
 test("the hills rise where the notes lie, a fifth apart, and stay flat in silence", () => {
