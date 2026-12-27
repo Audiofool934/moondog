@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld("moondogApp", {
   exportPlaylistFiles: (playlistId) => ipcRenderer.invoke("export-playlist-files", playlistId),
   // A PNG drawn in the window, saved where the listener chooses. Answers whether it was saved.
   savePicture: ({ name, bytes }) => ipcRenderer.invoke("save-picture", { name: String(name ?? ""), bytes }),
+  // Why the graphics process ended, the last few times, as lines for a problem report.
+  graphicsReport: () => ipcRenderer.invoke("graphics-report"),
   version: () => ipcRenderer.invoke("version"),
   // The window's light, dark or the system's, and the Dock's icon: { theme, icon }.
   appearance: () => ipcRenderer.invoke("appearance"),

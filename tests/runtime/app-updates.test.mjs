@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { createUpdates } from "../../app/updates.mjs";
-import { installDownloadedUpdate, pageGone, restartOptions } from "../../app/lifecycle.mjs";
+import { graphicsEnded, graphicsReport, installDownloadedUpdate, pageGone, restartOptions } from "../../app/lifecycle.mjs";
 import { createCoreShutdown } from "../../app/shutdown.mjs";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -441,4 +441,12 @@ test("a channel change during a running check drops its offer and checks the cho
   release();
   assert.equal(await first, "current");
   assert.equal(updates.state().phase, "idle");
+});
+
+test("a problem report says why the graphics process ended, the last few times", () => {
+  let ended = null;
+  for (let time = 0; time < 12; time += 1) ended = graphicsEnded(ended, { reason: "oom", exitCode: 5 }, { at: time * 60_000, uptime: 330.4 });
+  assert.equal(ended.length, 10);
+  assert.equal(graphicsReport(ended.slice(-1), 13 * 60_000), "Graphics process ended: oom, exit code 5, 2 min ago, 6 min after Moondog opened");
+  assert.equal(graphicsReport([], 0), "");
 });

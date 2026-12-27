@@ -49,6 +49,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The dog is a mosaic of bars. With Move with the music on (Settings › Appearance, or the switch at the record's upper left corner), they are a level meter: each column is a band of the sound, from 50 Hz at the back of the neck to 14 kHz at the nose, filled from its foot up to the level, with its last peak held a moment. The grooves show the harmony: the twelve notes stand round the record a fifth apart, from C at the top, and the grooves swell where the music's notes are, so a chord stands as petals, a change of key turns them, and drums alone leave it even. Without it, a slow swell passes through while music plays.
   It draws at most thirty frames a second here and sixty in the full window, and none while nothing moves.
   Where the window has no WebGL it draws the terminal's own record in dots instead, and on a screen too slow for smooth motion the engraving turns in eight steps a second.
+  When the graphics process ends or the Mac changes graphics cards, the record is drawn again by itself; if WebGL stays away, the dotted record stands in until it is back.
+  A closed full window gives back its graphics memory after a few seconds, and a problem report says why the graphics process last ended.
   It turns while music plays and rests when it stops, coming up to speed and running down like a platter.
   On a Mac that can hear the music, that switch stands in view while a song plays until it has once been used, and then shows with the record's other corner buttons. Turned on with nothing heard for fifteen seconds of a playing song, the window says what macOS has to allow and that the song has to play on this Mac.
   Its tonearm is set in the dog's bars, the grooves' lines and the earcup's rings. It rests on the record while music plays and swings off when the music stops; a click on the arm pauses, and another plays.
@@ -395,6 +397,7 @@ The installer installs for the current Windows account and preserves personal da
 On Linux, make the AppImage executable before opening it; distributions without FUSE can use AppImage's extract-and-run mode.
 `npm run pack:dir` leaves an unpacked app under `release/qa.noindex/<version>/` for `npm run smoke` to check.
 The smoke check opens the packaged renderer and core with empty temporary data, imports fictional history, and quits.
+`npm run recovery` ends the same app's graphics process twice under the record and under each full-window scene, and checks that each is drawn again; both run on Windows and Linux before every release.
 It removes provider credentials from its environment and disables the system Music app and MusicKit helper with `MOONDOG_SYSTEM_MUSIC=off`.
 
 `MOONDOG_SMOKE_EXECUTABLE` points the smoke check at an installed `Moondog.exe` or an AppImage instead.

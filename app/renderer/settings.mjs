@@ -1667,7 +1667,11 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
 
   // What a problem report needs, shown whole before anything is copied.
   function reportGroup() {
-    if (!data.report) return group(say("reportProblem"), button(say("makeReport"), "button small", () => send({ type: "problem-report" }), "make-report"));
+    if (!data.report) return group(say("reportProblem"), button(say("makeReport"), "button small", async () => {
+      // Only the app knows of its graphics process; the room writes the rest.
+      data.graphics = await Promise.resolve(window.moondogApp?.graphicsReport?.()).catch(() => null);
+      send({ type: "problem-report" });
+    }, "make-report"));
     const text = make("pre", "report", data.report);
     text.tabIndex = 0;
     text.setAttribute("aria-label", say("reportProblem"));
@@ -1841,7 +1845,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       data.devicesLoading = false;
       warn("devices", message.error);
     }
-    if (message.type === "problem-report") data.report = message.text;
+    if (message.type === "problem-report") data.report = [message.text, data.graphics].filter(Boolean).join("\n");
     if (message.type === "memories") data.memories = message.memories ?? [];
     if (message.type === "music-folders") {
       data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting, evenLoudness: message.evenLoudness };

@@ -11,6 +11,7 @@
     "pack": "node pack.mjs",
     "pack:dir": "node pack.mjs --dir",
     "smoke": "node smoke.mjs",
+    "recovery": "node check-recovery.mjs",
     "release": "node pack.mjs --sign",
     "publish-app": "node publish.mjs",
     "simulated": "node build.mjs && electron . --simulated",

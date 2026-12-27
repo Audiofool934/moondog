@@ -17,6 +17,7 @@
 //
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
+import { keepContext } from "./keep-context.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
 
@@ -45,6 +46,8 @@ const DROP_EVERY = 2.7;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
+// Out of sight this long, a scene gives its bitmap back, which at a large window's size is many megabytes.
+const KEPT_MS = 4000;
 const OPEN_MS = 1100;
 
 const HEAD = `#version 300 es
@@ -465,8 +468,9 @@ export function heardLand(x, { level, chroma }) {
 /**
  * Draws a scene over the whole of `canvas`, with the controls the record has where they mean something here: turn, along,
  * tint, open and stop; show(name) changes the scene. Returns null where WebGL 2 isn't there.
+ * Where it goes away later, `lost` says so, and `onGone` is called if it stays away.
  */
-export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) {
+export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone } = {}) {
   // With no WebGL, or none that can draw the scene, there is only the record.
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
@@ -479,6 +483,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   let raf = 0;
   let last = 0;
   let settle = 0;
+  let kept = 0;
   let stopped = false;
   let turning = false;
   let speed = 0;
@@ -681,8 +686,11 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   const paint = () => { if (!raf && !stopped) raf = requestAnimationFrame(step); };
   const wake = () => { if (!document.hidden) paint(); };
 
+  function release() { if (!stopped && !canvas.clientWidth) canvas.width = canvas.height = 1; }
   function resize() {
-    if (stopped || !canvas.clientWidth) return;
+    clearTimeout(kept);
+    if (stopped) return;
+    if (!canvas.clientWidth) { kept = setTimeout(release, KEPT_MS); return; }
     const { clientWidth: width, clientHeight: height } = canvas;
     const scale = Math.min(devicePixelRatio || 1, Math.sqrt(MOST / (width * height)));
     const [wide, high] = [Math.round(width * scale), Math.round(height * scale)];
@@ -701,13 +709,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
     if (canvas.clientWidth) paint();
   });
-  const lost = (event) => event.preventDefault();
-  const restored = () => { build(); resize(); };
+  const context = keepContext(canvas, { restore() { build(); resize(); }, gone: onGone });
   observer.observe(canvas);
   document.addEventListener("visibilitychange", wake);
   reduced.addEventListener("change", wake);
-  canvas.addEventListener("webglcontextlost", lost);
-  canvas.addEventListener("webglcontextrestored", restored);
   resize();
 
   return {
@@ -718,6 +723,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       along = next;
       wake();
     },
+    get lost() { return context.lost; },
     show(name) { if (SCENES.includes(name)) scene = name; wake(); },
     /** What the Sleeve scene shows: { picture, upright, numbers }, as an album's title chooses them. */
     sleeve(next) {
@@ -726,13 +732,13 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       if (scene === "sleeve") opened = performance.now();
       wake();
     },
-    open() { opened = performance.now(); wake(); },
+    open() { opened = performance.now(); if (canvas.width === 1) resize(); wake(); },
     // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
     // Cleared after, as this canvas still shows until the next scene is drawn, and the picture would stand there twice.
-    printOn(context) {
-      if (!colour) return;
+    printOn(print) {
+      if (!colour || context.lost) return;
       draw(performance.now());
-      context.drawImage(canvas, 0, 0, context.canvas.width, context.canvas.height);
+      print.drawImage(canvas, 0, 0, print.canvas.width, print.canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
@@ -747,13 +753,13 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       stopped = true;
       cancelAnimationFrame(raf);
       clearTimeout(settle);
+      clearTimeout(kept);
       observer.disconnect();
       unlook();
       unhear();
       document.removeEventListener("visibilitychange", wake);
       reduced.removeEventListener("change", wake);
-      canvas.removeEventListener("webglcontextlost", lost);
-      canvas.removeEventListener("webglcontextrestored", restored);
+      context.stop();
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     },
   };
