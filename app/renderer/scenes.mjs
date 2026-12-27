@@ -380,6 +380,7 @@ void main() {
   vec2 w = vec2(p.x, -1.4) / near;
   float high = .012 * sin(w.x * 5. + w.y * 4. + clock * .7) + .009 * sin(w.x * -8. + w.y * 6. + clock * .9);
   vec2 lean = vec2(.05 * cos(w.x * 5. + w.y * 4. + clock * .7), .09 * cos(w.x * -8. + w.y * 6. + clock * .9));
+  float rings = 0., slope = 0.;
   for (int at = 0; at < fallen; at++) {
     vec4 drop = drops[at];
     vec2 v = w - drop.xy;
@@ -388,11 +389,15 @@ void main() {
     float wide = .085 + .03 * drop.z;
     if (abs(behind - wide) > wide * 2.4) continue;
     float there = (behind - wide) / wide;
-    float strong = drop.w * exp(-there * there) * smoothstep(0., .22, drop.z) * exp(-drop.z * .42) * (1. - smoothstep(${(DROP_LASTS - 1.5).toFixed(1)}, ${DROP_LASTS.toFixed(1)}, drop.z));
+    float strong = drop.w * smoothstep(0., .05, r) * exp(-there * there) * smoothstep(0., .22, drop.z) * exp(-drop.z * .42) * (1. - smoothstep(${(DROP_LASTS - 1.5).toFixed(1)}, ${DROP_LASTS.toFixed(1)}, drop.z));
     float turn = behind * 52.;
-    high += .034 * strong * sin(turn);
+    rings += .034 * strong * sin(turn);
+    slope += strong * abs(v.y) / max(r, .02);
     lean += v / max(r, .02) * strong * cos(turn) * smoothstep(.34, .62, near);
   }
+  // Where strong rings meet, together they lift the lines less than they would, or one line would fold over the next.
+  slope *= .79 / near;
+  high += rings / sqrt(1. + slope * slope * 3.6);
   float pitch = 6. * unit / size.y;
   float level_ = p.y + high * .32 * near;
   float at = level_ / pitch, steep = max(length(vec2(dFdx(level_), dFdy(level_))) * size.y, .3), gap = pitch * size.y / steep;
