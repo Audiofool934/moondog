@@ -57,7 +57,7 @@ export function createWindowPreviewPlayer(port) {
     if (track.local === true) {
       const id = String(track.id ?? "");
       return generatedTrackId.test(id) ? { title, artist_credit: String(track.artist_credit ?? "").trim(), local: true, id, media_url: `moondog-media://local/${id}`,
-        album: track.album ?? null, artwork_url: track.artwork_url ?? null,
+        album: track.album ?? null, artwork_url: track.artwork_url ?? null, ...(track.loudness ? { loudness: track.loudness } : {}),
         ...(Number.isFinite(track.seconds) && track.seconds > 0 ? { duration_seconds: track.seconds } : {}) } : null;
     }
     const preview_url = https(track.preview_url, "audio-ssl.itunes.apple.com");

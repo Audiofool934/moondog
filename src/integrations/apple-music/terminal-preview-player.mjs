@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { signalWithin } from "../../core/host.mjs";
 import { createPlayerNow } from "../../core/listening-now.mjs";
+import { levelOf } from "../../core/loudness.mjs";
 import { playableFile } from "../local-music/playable-file.mjs";
 
 // Players that play one file without a window and exit at its end, in order of preference.
@@ -64,7 +65,9 @@ const shownTrack = ({ title, artist_credit, catalog_url, generated, local, id, a
   : local ? { title, artist_credit, local: true, id, album, artwork_url } : { title, artist_credit, catalog_url });
 const absoluteFile = (file) => (typeof file === "string" && path.isAbsolute(file) ? file : null);
 const localTrack = (track) => ({ title: String(track.title ?? "").trim(), artist_credit: String(track.artist_credit ?? "").trim(), local: true,
-  id: String(track.id ?? ""), album: track.album ?? null, artwork_url: track.artwork_url ?? null, file: absoluteFile(track.file), part: track.part ?? null });
+  id: String(track.id ?? ""), album: track.album ?? null, artwork_url: track.artwork_url ?? null, file: absoluteFile(track.file), part: track.part ?? null, loudness: track.loudness ?? null });
+// Each player's own way to play at a part of full volume.
+const volumeArgs = { ffplay: (level) => ["-af", `volume=${level}`], mpv: (level) => [`--af=lavfi=[volume=${level}]`], afplay: (level) => ["-v", String(level)] };
 
 // The same addresses the website's player accepts.
 const https = (value, allowed) => {
@@ -164,14 +167,14 @@ export async function createTerminalPreviewPlayer({
 
   // Resolves "ended" when the song played to its end, "stopped" when /skip or /stop ended it, and
   // "failed" when the player could not play it (no audio device, an unreadable file).
-  const playFile = (file, onStart, confirmStart) => new Promise((resolve) => {
+  const playFile = (file, onStart, confirmStart, level = 1) => new Promise((resolve) => {
     const chosen = confirmStart ? confirmingPlayer : player;
     const backend = path.basename(chosen.command);
     const ffplay = confirmStart && backend === "ffplay";
     const mpv = confirmStart && backend === "mpv";
     const args = ffplay ? ["-nodisp", "-autoexit", "-hide_banner", "-loglevel", "level+info", "-stats"]
       : mpv ? ["--no-video", "--no-input-terminal", "--terminal=yes", "--term-playing-msg=MOONDOG_AUDIO_STARTED", "--term-status-msg="] : chosen.args;
-    const playing = spawn(chosen.command, [...args, file], { stdio: ["ignore", mpv ? "pipe" : "ignore", ffplay ? "pipe" : "ignore"] });
+    const playing = spawn(chosen.command, [...args, ...(level < 1 ? volumeArgs[backend]?.(level) ?? [] : []), file], { stdio: ["ignore", mpv ? "pipe" : "ignore", ffplay ? "pipe" : "ignore"] });
     child = playing;
     let started = false, audioStream = false, decoderError = false;
     const start = () => {
@@ -270,7 +273,8 @@ export async function createTerminalPreviewPlayer({
             receipt?.advance(pending.skipped() ? "stopped" : "failed");
             continue;
           }
-          const how = await playFile(file, () => { receipt?.playing(); emit({ type: "playing", ...song }); }, confirmStart);
+          const how = await playFile(file, () => { receipt?.playing(); emit({ type: "playing", ...song }); }, confirmStart,
+            levelOf(tracks[index].loudness, tracks[index - 1]?.loudness, tracks[index + 1]?.loudness));
           // A made track that played to its end, that /skip ended, or that could not play, as the loop
           // back from listening and Moondog's stream count it; /stop aborts the queue first.
           if (!controller.signal.aborted) {

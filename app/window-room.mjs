@@ -1517,6 +1517,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       send({ type: "music-folder-added", name: path.basename(folder.path) });
     },
     "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },
+    "music-loudness": (data) => localMusic?.setEvenLoudness(data.even === true),
     "playlist-file-import": async (data) => {
       const imported = await base.importPlaylistFile({ file: String(data.path ?? ""), ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
       if (!closed) send({ type: "library-imported", ...imported });

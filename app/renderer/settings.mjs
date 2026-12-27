@@ -1110,7 +1110,19 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       panel.append(...inside[row.id]().filter(Boolean));
       list.push(panel);
     }
-    return [group(say("musicService"), sectionError(), choices(list)), musicGeneration()].filter(Boolean);
+    return [group(say("musicService"), sectionError(), choices(list)), ownMusic(), musicGeneration()].filter(Boolean);
+  }
+  // How the listener's own files play. A computer without a folder of them shows no group.
+  function ownMusic() {
+    if (!data.musicFolders?.folders.length) return null;
+    const even = data.musicFolders.evenLoudness !== false;
+    const change = () => {
+      data.musicFolders.evenLoudness = !even;
+      send({ type: "music-loudness", even: !even });
+      render();
+    };
+    return group(say("localMusic"), choices([choice({ label: say("evenLoudness"), detail: say("evenLoudnessNote"), chosen: even, key: "loudness:even",
+      trailing: button(say(even ? "turnOff" : "turnOn"), "button small reveal", change, "loudness:switch"), onChoose: change })]));
   }
   // Music generation sits beside the music services, not among them: what Moondog makes plays in its
   // own player whatever service is in use. One row, Stable Audio 3, on this Mac; at its right, while
@@ -1785,7 +1797,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     if (message.type === "problem-report") data.report = message.text;
     if (message.type === "memories") data.memories = message.memories ?? [];
     if (message.type === "music-folders") {
-      data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
+      data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting, evenLoudness: message.evenLoudness };
       const read = data.folderTaken && folderRead(message, data.folderName, say, state.locale);
       if (read) data.folderTaken = read;
     }

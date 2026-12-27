@@ -1,6 +1,7 @@
 // What an audio file says about itself: its names, its sound, and its cover. The file is only read.
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { gainsFrom } from "../../core/loudness.mjs";
 
 /** The files a scan looks at. Some play only through another decoder; see playable-file.mjs. */
 const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".aifc", ".ogg", ".oga", ".opus",
@@ -149,7 +150,8 @@ export async function readTags(file, { root = path.dirname(file) } = {}) {
   // Discs tagged "Harbour (Disc 1)" and "Harbour (Disc 2)" are one album.
   const disc = tagged && /^(.*\S)\s*[([](?:cd|dis[ck])\s*(\d{1,2})[)\]]$/iu.exec(tagged);
   const album = disc ? disc[1] : tagged ?? (track ? around.album : null);
-  const cue = Object.values(native ?? {}).flat().find((tag) => /^(?:TXXX:)?cuesheet$/iu.test(tag.id) && typeof tag.value === "string")?.value ?? null;
+  const tags = Object.values(native ?? {}).flat();
+  const cue = tags.find((tag) => /^(?:TXXX:)?cuesheet$/iu.test(tag.id) && typeof tag.value === "string")?.value ?? null;
   return {
     // A title from the tags with no artist keeps the title; the file name may still say who it is by.
     title: title ?? named.title,
@@ -169,6 +171,7 @@ export async function readTags(file, { root = path.dirname(file) } = {}) {
     bitrate: Number.isFinite(format.bitrate) ? Math.round(format.bitrate) : null,
     sample_rate: whole(format.sampleRate),
     bits: whole(format.bitsPerSample),
+    ...gainsFrom(tags),
     cue,
     cover: picture?.data?.length && picture.data.length <= LARGEST_COVER ? { data: picture.data, type: picture.format } : null,
   };

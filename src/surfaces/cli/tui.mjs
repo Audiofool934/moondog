@@ -1354,6 +1354,14 @@ export async function runMoondogTui({
         ? tr("Waiting to open {folder}. macOS may be asking you to let Moondog read it.", { folder: safeInlineText(basename(waiting)) })
         : tr("Waiting to open {folder}…", { folder: safeInlineText(basename(waiting)) }));
     };
+    if (action === "even-loudness") {
+      if (words && !["on", "off"].includes(words)) throw new Error(tr("Use /library even-loudness on or off."));
+      if (words) music.setEvenLoudness(words === "on");
+      addMoondogMessage(music.status().evenLoudness ? tr("Songs of your own that are louder than the rest are turned down, when their files say how loud they are.")
+        : tr("Your own songs play as loud as their files are."));
+      setFooter(tr("Ready."), success);
+      return;
+    }
     if (action === "remove-folder") {
       const folders = music.folders();
       const items = folders.map((folder) => ({ value: folder.id, label: folder.path, description: songs(folder.songs) }));
@@ -1404,7 +1412,7 @@ export async function runMoondogTui({
     }
     if (action === "refresh") return refreshLinkedPlaylist(words);
     if (action === "export-files") return exportLibraryFiles(rest[0] ?? "");
-    if (["folders", "add-folder", "remove-folder", "scan"].includes(action)) return manageMusicFolders(action, words);
+    if (["folders", "add-folder", "remove-folder", "scan", "even-loudness"].includes(action)) return manageMusicFolders(action, words);
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");

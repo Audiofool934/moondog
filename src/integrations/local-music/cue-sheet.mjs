@@ -102,6 +102,7 @@ export function songsInFile(sheet, file, tags) {
     return { ...tags, start_ms: track.start_ms, end_ms: end, duration_ms: (end ?? tags.duration_ms) - track.start_ms,
       title: track.title ?? `Track ${track.number ?? index + 1}`, artist: track.performer ?? albumArtist, lead_artist: null,
       album: sheet.title ?? tags.album ?? tags.title, album_artist: albumArtist, disc: sheet.disc ?? tags.disc, track: track.number ?? index + 1,
-      year: sheet.year ?? tags.year, genre: sheet.genre ?? tags.genre, isrc: track.isrc?.replace(/[\s-]/gu, "").toUpperCase() ?? null };
+      year: sheet.year ?? tags.year, genre: sheet.genre ?? tags.genre, // The file's loudness is the whole album's.
+      song_gain: null, album_gain: tags.album_gain ?? tags.song_gain ?? null, isrc: track.isrc?.replace(/[\s-]/gu, "").toUpperCase() ?? null };
   });
 }

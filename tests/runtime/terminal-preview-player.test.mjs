@@ -317,3 +317,15 @@ test("appending previews keeps the terminal player process and plays existing an
   player.stop();
   assert.equal(player.enqueuePreviews([song("five")]), null);
 });
+
+test("the terminal's player is told to turn a loud file down, and is told nothing for the rest", async (t) => {
+  const players = await silentPlayers(t, ["afplay"]);
+  await writeFile(path.join(players.bin, "afplay"), `#!/bin/sh\nprintf '1|%s|%s\\n' "$#" "$1 $2" >> "${path.join(players.bin, "..", "played.log")}"\n`);
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  const file = (title, loudness) => ({ title, artist_credit: "Mara Vale", local: true, id: title, file: `/music/${title}.flac`, loudness });
+  player.playList([file("one", { on: true, song: -6, album: null, of: null, disc: 1, track: 1 }), file("two", null)]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.deepEqual((await players.played()).map(({ args, bytes }) => [args, bytes.trim()]), [[3, "-v 0.501"], [1, "/music/two.flac"]]);
+});

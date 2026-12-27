@@ -644,3 +644,29 @@ test("a CUE sheet made to be slow to read is read at once", () => {
   assert.ok(performance.now() - began < 1000);
   assert.equal(sheet.title, "Harbour");
 });
+
+test("a song carries the loudness its file gives, which the listener can turn off, and an older index reads it again", async (context) => {
+  const { album, environment, local, library, idOf, add } = await room(context);
+  const tags = (title, track) => [`TITLE=${title}`, "ARTIST=Mara Vale", "ALBUM=Glass Highway", `TRACKNUMBER=${track}`];
+  await writeFile(path.join(album, "01.flac"), flac([...tags("Midnight Lines", 1), "REPLAYGAIN_TRACK_GAIN=-7.20 dB", "REPLAYGAIN_ALBUM_GAIN=-6.10 dB"], 1));
+  await writeFile(path.join(album, "02.flac"), flac(tags("Last Tram", 2), 2));
+  await add();
+  const { of, ...loudness } = (await local.track(idOf("Midnight Lines"))).loudness;
+  assert.deepEqual(loudness, { on: true, song: -7.2, album: -6.1, disc: 1, track: 1 });
+  assert.match(of, /^[0-9a-f]{16}$/u, "the album, without the folder it is in");
+  assert.equal((await local.track(idOf("Last Tram"))).loudness, null);
+  local.setEvenLoudness(false);
+  assert.equal(local.status().evenLoudness, false);
+  assert.equal((await local.track(idOf("Midnight Lines"))).loudness.on, false);
+
+  const id = idOf("Midnight Lines");
+  await local.close();
+  const { DatabaseSync } = await import("node:sqlite");
+  const old = new DatabaseSync(path.join(environment.MOONDOG_STATE_HOME, "local-music", "index.sqlite"));
+  old.exec("ALTER TABLE local_tracks DROP COLUMN song_gain; ALTER TABLE local_tracks DROP COLUMN album_gain");
+  old.close();
+  const again = await createLocalMusic({ libraryStore: library, environment });
+  context.after(() => again.close());
+  await again.scan();
+  assert.equal((await again.track(id)).loudness.song, -7.2);
+});
