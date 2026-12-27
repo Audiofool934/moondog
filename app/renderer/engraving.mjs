@@ -15,6 +15,7 @@ import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { drawCrescent } from "./earcup.mjs";
 import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
+import { everyOther, forget } from "./frames.mjs";
 import { motion } from "./music-motion.mjs";
 import { mountRecord } from "./record.mjs";
 import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
@@ -367,6 +368,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let near = { p: 0, x: 0, y: 0 };
   let late = 0;
   let timer = 0;
+  let shared = false;
 
   function build() {
     const falls = compile(gl, LOOSE);
@@ -476,10 +478,12 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - Math.max(REACH, HALF + 10 / at.one)) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
     if (draw(now)) moving = true;
     if (!moving || document.hidden) last = 0;
-    else if (late < LATE && fps > 30) paint();
-    else timer = setTimeout(() => { timer = 0; paint(); }, late < LATE ? Math.max(0, now + 1000 / fps - 13 - performance.now()) : STEP_MS);
+    else if (late >= LATE) timer = setTimeout(() => { timer = 0; paint(); }, STEP_MS);
+    else if (fps > 30) paint();
+    else shared = everyOther(inTurn);
   }
-  const paint = () => { if (!raf && !timer && !stopped) raf = requestAnimationFrame(step); };
+  const inTurn = (now) => { shared = false; step(now); };
+  const paint = () => { if (!raf && !timer && !shared && !stopped) raf = requestAnimationFrame(step); };
 
   // Draws the record as it is now, and says whether its opening or its colours are still on their way.
   function draw(now) {
@@ -607,8 +611,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     printOn(print) { if (size && !context.lost) { draw(performance.now()); print.drawImage(canvas, 0, 0, print.canvas.width, print.canvas.height); } },
     // How far the record has turned, so another drawing of it can take over in place.
     get turned() { return angle; },
-    // Drawn at once, before the next frame shows it, or that frame would have it as it was left.
-    set turned(next) { angle = next; if (size) draw(performance.now()); else resize(); wake(); },
+    // Drawn at once and at its new size, before the next frame shows it, or that frame would have it as it was left.
+    set turned(next) { angle = next; resize(); if (size) draw(performance.now()); wake(); },
     near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; dots?.record.near(x, y); wake(); },
     spin(distance) {
       if (!size || !distance) return;
@@ -648,6 +652,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       stopped = true;
       cancelAnimationFrame(raf);
       clearTimeout(timer);
+      forget(inTurn);
       clearTimeout(lifting);
       clearTimeout(settle);
       clearTimeout(kept);
