@@ -178,7 +178,7 @@ test("a jump near the end of a service's last song still hands over, and a song 
       if (now < 20_000) return { state: "playing", at: 0, position_ms: now, duration_ms: 60_000 };
       return now < 34_000 ? { state: "playing", at: 0, position_ms: now + 26_000, duration_ms: 60_000 } : { state: "paused", at: 0, position_ms: 0, duration_ms: 60_000 };
     };
-    each.start = async () => { await each.run(20_000); if (told) each.relay.lookSoon(); };
+    each.start = async () => { await each.run(20_000); if (told) each.relay.did("seek", { position_ms: 46_000 }); };
     return each;
   };
   const here = jumped(true);
@@ -198,10 +198,62 @@ test("a jump near the end of a service's last song still hands over, and a song 
   put.service.override = () => ({ state: position === null ? "playing" : "paused", at: 0, position_ms: position ?? put.at.now, duration_ms: 60_000 });
   await put.run(20_000);
   position = 20_000;
-  put.relay.lookSoon();
-  await put.run(2_000);
+  await put.run(16_000);
   position = 0;
-  put.relay.lookSoon();
   await put.run(300_000);
   assert.deepEqual([put.played, put.relay.active], [[], true]);
+});
+
+test("what the listener does here is known before the service says so", async () => {
+  // The service answers with what was so a second ago.
+  const late = (repeats = false) => {
+    const each = stage(runsOf(song("B", false), song("D", true)));
+    each.service.state = "playing";
+    const states = [{ at: -1e9, from: 0, playing: true }];
+    const state = (now) => {
+      const { from, playing, position } = states.findLast((one) => one.at <= now);
+      const passed = playing ? now - from : position;
+      if (passed < 60_000) return { state: playing ? "playing" : "paused", at: 0, position_ms: passed, duration_ms: 60_000 };
+      return repeats ? { state: "playing", at: 0, position_ms: passed - 60_000, duration_ms: 60_000 } : { state: "paused", at: 0, position_ms: 0, duration_ms: 60_000 };
+    };
+    each.service.override = () => state(each.at.now - 1_000);
+    each.seek = (to) => {
+      const { playing } = states.at(-1);
+      states.push({ at: each.at.now, playing, from: each.at.now - to, position: to });
+      each.relay.did("seek", { position_ms: to });
+    };
+    each.pause = () => { states.push({ at: each.at.now, playing: false, position: each.at.now - states.at(-1).from }); each.relay.did("pause"); };
+    each.resume = () => { states.push({ at: each.at.now, playing: true, from: each.at.now - states.at(-1).position }); each.relay.did("resume"); };
+    return each;
+  };
+  for (const repeats of [false, true]) {
+    for (const left of [14_000, 5_000, 1_500, 300]) {
+      const each = late(repeats);
+      await each.run(20_000);
+      each.seek(60_000 - left);
+      await each.run(left - 100);
+      assert.deepEqual(each.played, []);
+      await each.run(4_000);
+      assert.deepEqual(each.played, ["D"], `${left} ms before the end, repeat ${repeats ? "on" : "off"}`);
+    }
+  }
+  for (const gap of [0, 500, 3_000, 12_000]) {
+    const each = late();
+    await each.run(20_000);
+    each.pause();
+    await each.run(gap);
+    each.seek(0);
+    await each.run(60_000);
+    assert.deepEqual([each.played, each.relay.active], [[], true], `put back ${gap} ms after the pause`);
+    each.resume();
+    await each.run(64_000);
+    assert.deepEqual(each.played, ["D"], "and it goes on once resumed");
+  }
+  const end = late();
+  await end.run(58_500);
+  end.pause();
+  await end.run(5_000);
+  end.resume();
+  await end.run(4_000);
+  assert.deepEqual(end.played, ["D"], "paused and resumed just before the end");
 });

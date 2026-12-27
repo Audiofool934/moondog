@@ -649,11 +649,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     controlLine = done.catch(() => {});
     try {
       await done;
+      if (!musicApp) base.followPlayer?.(action, { positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
     } catch (error) {
       if (noteLimit(error)) { send(limited()); schedulePlayer(); return; }
       send({ type: "player-error", action, message: errorText(error) });
     }
-    base.followPlayer?.();
     // Spotify takes a moment to report a skip.
     await refreshPlayer({ chosen: !musicApp });
     setTimeout(() => void refreshPlayer({ chosen: !musicApp }), 900);

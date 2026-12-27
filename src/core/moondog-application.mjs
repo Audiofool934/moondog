@@ -1625,8 +1625,8 @@ export class MoondogApplication {
   }
 
   /** The listener did something to a service's player, so a playlist that goes between players looks where it is now. */
-  followPlayer() {
-    relayBoardOf(this.musicPreviewPlayer).relay?.lookSoon();
+  followPlayer(action, { positionMs } = {}) {
+    relayBoardOf(this.musicPreviewPlayer).relay?.did(action, { position_ms: positionMs });
   }
 
   /** A skip past the last song a service has for now goes on to the next player's. False leaves the skip to the service. */
@@ -2346,6 +2346,7 @@ export class MoondogApplication {
     else if (action === "next" || action === "previous") await player[action]({ beforePlay: quiet });
     else if (["pause", "resume", "stop"].includes(action)) await player[action]();
     else throw Object.assign(new Error(`Unknown NetEase action: ${action}`), { code: "netease_failed" });
+    this.followPlayer(action, { positionMs: Math.max(0, Number(positionSeconds) || 0) * 1000 });
     return await player.nowPlaying();
   }
 
@@ -2368,7 +2369,9 @@ export class MoondogApplication {
       if (service === "netease" && this.neteaseReady()) {
         const player = this.neteasePlayer;
         if (command === "skip" && await this.skipToNextRun()) return result("skipped");
-        return result(await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player));
+        const state = await player.controlOwnedPlayback(command, () => current() && player.ready() && this.neteasePlayer === player);
+        this.followPlayer(command);
+        return result(state);
       }
       if (service !== "spotify" || !this.spotifyPlaybackReady()) return result("unavailable");
       const spotify = this.requireSpotifyService();
@@ -2384,6 +2387,7 @@ export class MoondogApplication {
       if (command === "skip" && await this.skipToNextRun()) return result("skipped");
       const receipt = command === "skip" ? await spotify.next(target, { signal }) : await spotify.pause(target, { signal });
       if (receipt?.ok !== true || receipt.state !== "accepted") return result("unavailable");
+      this.followPlayer(command === "skip" ? "next" : "pause");
       if (receipt.already) return result("idle");
       return result(command === "skip" ? "skipped" : "paused");
     } catch {
@@ -4040,7 +4044,12 @@ export class MoondogApplication {
   }
 
   spotifyControl(request, options) {
-    return Promise.resolve(this.#controlSpotify(request, options)).finally(() => this.followPlayer());
+    return Promise.resolve(this.#controlSpotify(request, options)).then((receipt) => {
+      // Resuming something named is a choice of other music.
+      const { action, positionMs, deviceId: _deviceId, ...named } = request;
+      this.followPlayer(action === "resume" && Object.keys(named).length ? "play" : action, { positionMs });
+      return receipt;
+    });
   }
 
   #controlSpotify({ action, ...parameters }, { signal } = {}) {
