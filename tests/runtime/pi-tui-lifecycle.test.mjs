@@ -2012,6 +2012,8 @@ test("TUI offers API providers before any model is selected", async (context) =>
 
 test("TUI can authorize Spotify and reload Spotify agent tools", async () => {
   const terminal = new FakeTerminal();
+  // In a conversation, only a window this wide has room for Spotify in the header.
+  terminal.columns = 120;
   const signalTarget = new EventEmitter();
   const calls = [];
   let spotifyReady = false;
@@ -2358,7 +2360,7 @@ test("the actual home viewport stays filled through resize and multiline draft r
     assert.equal(frame.previousViewportTop, 0, "home keeps the header on the fixed screen");
     const lines = frame.previousLines.map(stripVTControlCharacters);
     assert.match(lines[0], /^ MOONDOG/u);
-    assert.match(lines[1], /faux-1/u);
+    assert.match(lines[terminal.columns >= 72 ? 0 : 1], /faux-1/u);
     assert.match(lines.at(-1), hasDraft ? /enter send|commands/u : /tab explore|\/resume history/u);
     assert.ok(lines.some((line) => line.includes(" YOU ")), "the input border must remain visible");
     const footerRows = terminal.rows >= 20 ? 2 : 1;

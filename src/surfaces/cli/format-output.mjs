@@ -670,9 +670,12 @@ function formatDoctor(value, tr) {
       continue;
     }
     const state = check.ok ? tr("ok") : check.optional_for_local_commands ? tr("not set up (optional)") : tr("not working");
-    const detail = words(check.actual ?? check.state ?? "unknown");
+    const actual = check.actual ?? check.state ?? "unknown";
+    // "Spotify: not set up · not configured" says one thing twice, and the second time only in English.
+    const repeats = (check.ok ? ["ready", "configured"] : check.optional_for_local_commands ? ["missing", "offline", "off", "not_configured"] : []).includes(actual);
+    const detail = repeats ? "" : ` · ${["disabled", "off"].includes(actual) ? tr("off") : words(actual)}`;
     const label = doctorLabels[check.id] ? tr.marked(doctorLabels[check.id]) : check.id;
-    rows.push(`- ${label}: ${state} · ${detail}`);
+    rows.push(`- ${label}: ${state}${detail}`);
   }
   return [
     `# ${tr("Checkup")}`,

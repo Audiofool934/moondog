@@ -154,6 +154,8 @@ Command arguments complete as you type, including `/theme`, `/art`, `/motion`, `
 Use Tab or Enter to accept a partial suggestion; a fully typed legal command executes on the first Enter.
 File paths retain Pi's Tab completion and quoting behavior.
 The header identifies the current provider and model when configured, giving the model priority on narrow terminals.
+From 72 columns it takes one line, with a rule under it, unless the model's name is too long for that.
+From 112 columns and 28 rows, the first run shows the record beside its questions, unless `MOONDOG_ART` is `ascii` or `off`.
 Once you leave the opening, it names the conversation from the first thing you asked.
 The listening room is one fixed screen.
 The header, your draft, and the status line stay in place while the conversation scrolls behind them.
