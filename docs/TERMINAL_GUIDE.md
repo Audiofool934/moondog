@@ -59,6 +59,8 @@ The same app is also published as the public npm package `@audiofool/moondog`.
 The launcher selects the first Node executable on `PATH` that satisfies Node `>=22.19.0`.
 Set `MOONDOG_NODE` to an explicit compatible Node executable when an override is needed.
 Run `moondog doctor` or `moondog status` to inspect the local runtime.
+`moondog doctor`, or `/doctor` in the listening room, ends with a short report to paste when you report a problem: the versions, the model, and the codes of recent errors.
+It has no messages, songs or keys, and Moondog sends it nowhere.
 
 ## First launch
 
@@ -161,6 +163,7 @@ The mouse wheel scrolls it too.
 During a model request, each step appears in the conversation as it starts.
 While that request runs, the status row says Thinking or names the step in progress, and it shows the elapsed time.
 Enter adds the next message to a queue above the draft, and that message sends when the current one finishes.
+If a reply fails, the messages behind it wait until the next reply ends well, so a model out of reach doesn't fail them one by one.
 Up on an empty draft brings the last queued message back so you can change it.
 The hint offers cancel when the work can be stopped.
 When the answer arrives, those steps stay above it, with a count of what finished, what failed, and what was not confirmed.
