@@ -161,6 +161,9 @@ test("only a typed plist marker launches the one-shot helper, with bounded outpu
   const module = path.join(fixture.own, "Resources/src/integrations/apple-music/catalog-playlist-reader.mjs");
   await mkdir(path.dirname(module), { recursive: true });
   await copyFile(new URL("../../src/integrations/apple-music/catalog-playlist-reader.mjs", import.meta.url), module);
+  const host = path.join(fixture.own, "Resources/src/core/host.mjs");
+  await mkdir(path.dirname(host), { recursive: true });
+  await copyFile(new URL("../../src/core/host.mjs", import.meta.url), host);
   const packaged = await import(pathToFileURL(module));
   const options = { applications: [], environment: {} };
   const read = packaged.createCatalogPlaylistReader(options);

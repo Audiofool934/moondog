@@ -6,6 +6,9 @@ import { listenerProfileCandidate, searchListenerProfileEvidence, validateListen
   from "../../src/profile/listener-profile-verification.mjs";
 import { formatReadingChoiceChanges, runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
 
+// The dates below are read where UTC is the listener's own time.
+process.env.TZ = "UTC";
+
 const subjectId = "11111111-1111-4111-8111-111111111111";
 
 test("saved and explain show the current choice beside the original numbered finding", async () => {
