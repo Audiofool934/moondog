@@ -20,6 +20,7 @@ import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
+import { wander } from "./wander.mjs";
 
 export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve", "water"]);
 const FPS = 30;
@@ -49,7 +50,7 @@ precision highp float;
 uniform vec2 size;      // the bitmap, in pixels
 uniform float unit;     // pixels to a CSS pixel
 uniform vec3 ink, rings[3];
-uniform float dark, song, open, clock, phase;
+uniform float dark, song, open, clock, phase, luck;
 float covered(float away, float half_) { return clamp(half_ - away + .5, 0., 1.); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
@@ -173,17 +174,17 @@ void main() {
   float away = abs(r - middle);
   float around = atan(v.x, -v.y) / 6.28319 + .5;
   // Each ring holds a few stars, more of them further out, each with room for its trail.
-  float room = 1. + floor(hash(ring + 3.) * 2. + min(2., middle / (size.y * .28)));
-  float spin = fract(around - clock / 420. + hash(ring * 1.7)) * room;
+  float room = 1. + floor(hash(ring + 3. + luck) * 2. + min(2., middle / (size.y * .28)));
+  float spin = fract(around - clock / 420. + hash(ring * 1.7 + luck)) * room;
   float star = floor(spin), at = fract(spin);
-  float seed = ring * 7.31 + star * 3.17;
+  float seed = ring * 7.31 + star * 3.17 + luck;
   float bright = pow(hash(seed), 2.6);
   // The exposure: the same angle for every star, a third of a turn for a whole song, as far as its room allows.
   float trail = min(.94, (.006 + .33 * song) * room * mix(.8, 1., hash(seed + 1.)));
   float since = (trail - at) / max(trail, 1e-4);      // 0 where the star is now, 1 where the song began
   float end = min(at, trail - at) / room * 6.28319 * middle;
   float half_ = pitch * mix(.07, .36, bright) * mix(1., .55, smoothstep(0., 1., since));
-  half_ *= 1. + .22 * sin(at / room * 38. + ring * .35);
+  half_ *= 1. + .22 * sin(at / room * 38. + hash(ring + luck) * 6.3);
   float shown = step(at, trail) * clamp(end / max(half_, .5) + .5, 0., 1.) * step(1., ring);
   float a = line(away, min(half_, pitch * .42)) * shown * mix(.45, 1., bright);
   // The star itself, at the head of its trail.
@@ -230,7 +231,7 @@ void main() {
   float age = r / pitch;
   float away = abs(at - row) * pitch;
   float around = fract(atan(v.x, -v.y) / 6.28319);
-  float quiet = .5 + .5 * sin(row * .55 + noise(v / max(r, 1.) * 1.6 + vec2(row * .11, 7.)) * 5.);
+  float quiet = noise(vec2(row * .43 + luck, 2.)) * .6 + noise(v / max(r, 1.) * 1.6 + vec2(row * .11, luck)) * .4;
   float half_ = pitch * mix(.09, .15, quiet * quiet);
   int back = born - int(row);
   if (back >= 0 && back < ${RINGS}) {
@@ -352,7 +353,7 @@ void main() {
   // The far side is at the top, and smaller: where this point lies on the water.
   float near = p.y + .3;
   vec2 w = vec2(p.x, -1.4) / near;
-  float high = .012 * sin(w.x * 5. + w.y * 4. + clock * .35) + .009 * sin(w.x * -8. + w.y * 6. + clock * .45);
+  float high = .02 * (noise(w * vec2(1.7, 1.1) + vec2(clock * .06, luck)) - .5) + .012 * sin(w.x * 5. + w.y * 4. + clock * .35) + .009 * sin(w.x * -8. + w.y * 6. + clock * .45);
   vec2 lean = vec2(.05 * cos(w.x * 5. + w.y * 4. + clock * .35), .09 * cos(w.x * -8. + w.y * 6. + clock * .45));
   float pitch = 6. * unit / size.y;
   float level_ = p.y + high * .32 * near;
@@ -440,7 +441,11 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   let stopped = false;
   let turning = false;
   let speed = 0;
-  let clock = 0;
+  // Everything drifts at a rate that wanders, from another start each time.
+  const luck = Math.random() * 40;
+  const early = Math.floor(Math.random() * 9000);
+  const [drifts, rolls, sends] = [wander(0.5, 1.5, 11), wander(0.6, 1.4, 13), wander(0.6, 1.4, 12)];
+  let clock = Math.random() * 400;
   let place = 0;      // rows gone by
   let born = 0;       // the newest row's number
   let sentPlace = RINGS;
@@ -457,7 +462,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   const slotOf = (row) => ((row % ROWS) + ROWS) % ROWS;
   function lay(row) {
     const slot = slotOf(row) * COLUMNS;
-    for (let at = 0; at < COLUMNS; at += 1) { raisedBy[slot + at] = 0; heights[slot + at] = quietLand(across[at], row); }
+    for (let at = 0; at < COLUMNS; at += 1) { raisedBy[slot + at] = 0; heights[slot + at] = quietLand(across[at], row + early); }
   }
   // The rows still near rise and fall with the music; the further back, the less they change.
   function raise(lapse) {
@@ -469,7 +474,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       if (pull <= 0) continue;
       for (let at = 0; at < COLUMNS; at += 1) {
         raisedBy[slot + at] += (shape[at] - raisedBy[slot + at]) * pull;
-        heights[slot + at] = quietLand(across[at], row) * (1 - 0.4 * Math.min(1, raisedBy[slot + at] * 3)) + raisedBy[slot + at];
+        heights[slot + at] = quietLand(across[at], row + early) * (1 - 0.4 * Math.min(1, raisedBy[slot + at] * 3)) + raisedBy[slot + at];
       }
     }
   }
@@ -524,6 +529,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       // A sleeve's picture is large and plain, and drifts slower still.
       gl.uniform1f(places.clock, scene === "sleeve" ? clock / 4 : clock);
       gl.uniform1f(places.phase, moonPhase());
+      gl.uniform1f(places.luck, luck);
       return places;
     };
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -587,10 +593,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
     speed = reduced.matches ? 0 : ease(speed, turning ? 1 : 0, 700, 0.01);
     if (speed) {
       moving = true;
-      clock += lapse / 1000 * speed;
-      place += lapse / ROW_MS * speed;
+      clock += lapse / 1000 * speed * drifts(lapse / 1000);
+      place += lapse / ROW_MS * speed * rolls(lapse / 1000);
       while (place >= born + 1) { born += 1; lay(born); }
-      sentPlace += lapse / RING_MS * speed;
+      sentPlace += lapse / RING_MS * speed * sends(lapse / 1000);
       while (sentPlace >= sentBorn + 1) { sentBorn += 1; sent.fill(0, sentBorn % RINGS * HEARD, (sentBorn % RINGS + 1) * HEARD); }
       carries = ease(carries, heard ? 1 : 0, 1500);
       send();

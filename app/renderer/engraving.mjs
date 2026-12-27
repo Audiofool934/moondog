@@ -5,6 +5,7 @@
 //   The moon   One groove, spiralling in from the rim, its turns far enough apart that no screen makes moiré of them. Only
 //              the craters ride the record as it turns; the light on the vinyl stays where the lamp is.
 //   The dog    The key visual's mosaic of bars, always whole and always still, with a slim crescent moon for an earcup.
+//   The neck   It has no cut edge: bars come loose there and fall across the grooves (waterfall.mjs).
 //   The light  Always the same. Nothing on the record grows brighter or darker while it plays: not with the music, not
 //              with the song's place, not on a timer. It only turns, slowly.
 //   The arm    Long, slim and straight, its headshell set at an angle, with the key visual's own parts (tonearm.mjs).
@@ -14,8 +15,11 @@ import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { drawCrescent } from "./earcup.mjs";
 import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
+import { motion } from "./music-motion.mjs";
 import { mountRecord } from "./record.mjs";
 import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
+import { wander } from "./wander.mjs";
+import { createWaterfall } from "./waterfall.mjs";
 
 const TAU = Math.PI * 2;
 // The disc's place in the canvas's square, as shares of its side: the same as the dotted record's, so the
@@ -27,10 +31,31 @@ const unit = ([x, y]) => [(x - RECORD.cx) / RECORD.rim, (y - RECORD.cy) / RECORD
 const PIVOT = unit(ARM_PIVOT);
 const STYLUS = unit(ARM_STYLUS);
 const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
+// A bar of the dog's mosaic with the gaps round it, in the plate's units, and how much of it the bar fills.
+const BAR = Object.freeze([18.2, 8.3]);
+const FILLS = Object.freeze([0.8, 0.56]);
+// The neck's columns, `wide` apart, each with its lower edge and the way from there to the rim.
+const neckColumns = (wide) => {
+  const edge = (x) => {
+    const at = Math.max(1, PLATE.neck.findIndex(([to]) => to >= x)), [from, to] = [PLATE.neck[at - 1], PLATE.neck[at]];
+    return from[1] + (to[1] - from[1]) * (x - from[0]) / (to[0] - from[0]);
+  };
+  const [left, right] = [PLATE.neck[0][0], PLATE.neck.at(-1)[0]];
+  return Array.from({ length: Math.ceil(right / wide) }, (_, column) => (column + 0.5) * wide).filter((x) => x > left && x < right).map((x) => {
+    const low = edge(x);
+    return { x, low, room: RECORD.cy + Math.sqrt((RECORD.rim - 4) ** 2 - (x - RECORD.cx) ** 2) - low };
+  });
+};
+// All records in the window share one waterfall, so it goes on where it was when one takes over from another. It falls
+// in rows of BAR, whatever the size of the record; a small one, whose bars are coarser, shows only some of its columns.
+const NECK = neckColumns(BAR[0]);
+let waterfall = null;
+// Where the light falls on the vinyl, another place each time the window opens.
+const LUCK = 5 + Math.random() * 40;
 // The arm is drawn once, in this box of the record's unit coordinates, and turned about its pivot.
 const ARM_BOX = { x: 0.3, y: -1.1, side: 1.5 };
-// One turn takes this long. Turning faster, the craters' blank rounds pass a place on the record often enough to look
-// like a light that comes and goes.
+// One turn takes about this long, now a little more and now a little less. Turning faster, the craters' blank rounds
+// pass a place on the record often enough to look like a light that comes and goes.
 const TURN_MS = 40000;
 // The platter comes up to speed and runs down like one, each over about this long.
 const SPIN_UP_MS = 420;
@@ -76,7 +101,7 @@ const SHEEN = 0.1;
 
 const FRAGMENT = `#version 300 es
 precision highp float;
-uniform float side, turn, pitch, dark, depth, open;
+uniform float side, turn, pitch, dark, depth, open, luck;
 uniform vec3 ink, rings[3];
 uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
@@ -147,7 +172,7 @@ void main() {
     float away = abs(count - index) * pitch;
     float along = index + round_;
     // The lines thicken and thin a little with the light on the vinyl, which stays where it is as the record turns.
-    float sea = noise(p * 2.6 + 7.) * .62 + noise(p * 6.1 + 3.) * .38;
+    float sea = noise(p * 2.6 + luck) * .62 + noise(p * 6.1 + luck) * .38;
     float grain = noise(vec2(along, 4.5));
     float fan = pow(abs(cos(atan(p.y, p.x) + .86 + (grain - .5) * .16)), 14.);
     float light = clamp(.5 + (sea - .5) * 1.2 + fan * ${SHEEN}, 0., 1.);
@@ -171,7 +196,7 @@ void main() {
     vec2 bar = (floor(plot / tile) + .5) * tile;
     float scale = RIM * pixel;
     vec2 off = abs(plot - bar);
-    float mosaic = covered(off.x, tile.x * .4, scale) * covered(off.y, tile.y * .28, scale);
+    float mosaic = covered(off.x, tile.x * ${FILLS[0] / 2}, scale) * covered(off.y, tile.y * ${FILLS[1] / 2}, scale);
     dog = shape.r * mix(mosaic, 1., shape.b);
   }
 
@@ -186,9 +211,37 @@ void main() {
   paint = vec4(colour, a * (1. - over) + over);
 }`;
 
-function compile(gl) {
+// The loose bars, one rectangle each: its middle and half its size in the plate's units, and how strong it is.
+const LOOSE = [`#version 300 es
+uniform float side;
+uniform float clear;   // how far round it the grooves are cleared, in the plate's units; 0 for the bar itself
+in vec4 box;
+in float strong;
+out vec2 off;
+out vec3 bar;
+void main() {
+  float scale = side * ${PLACE.radius} / ${RECORD.rim.toFixed(3)};
+  vec2 reach = (box.zw + clear) * scale;
+  vec2 corner = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2. - 1.;
+  off = corner * (reach + 1.);
+  bar = vec3(reach, strong);
+  vec2 at = (box.xy - ${RECORD.cx.toFixed(1)}) * scale + vec2(${PLACE.x}, ${PLACE.y}) * side + off;
+  gl_Position = vec4(at.x / side * 2. - 1., 1. - at.y / side * 2., 0., 1.);
+}`, `#version 300 es
+precision highp float;
+uniform vec3 ink;
+in vec2 off;
+in vec3 bar;
+out vec4 paint;
+void main() {
+  vec2 inside = clamp(bar.xy - abs(off) + .5, 0., 1.);
+  float a = inside.x * inside.y * bar.z;
+  paint = vec4(ink * a, a);
+}`];
+
+function compile(gl, sources = [VERTEX, FRAGMENT]) {
   const program = gl.createProgram();
-  for (const [kind, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+  for (const [kind, source] of [[gl.VERTEX_SHADER, sources[0]], [gl.FRAGMENT_SHADER, sources[1]]]) {
     const shader = gl.createShader(kind);
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
@@ -212,7 +265,7 @@ function mask(side, scale, x, y, draw) {
   draw(context, pass);
   return canvas;
 }
-function dogMask(side) {
+function dogMask(side, tile, ends) {
   const scale = side * PLACE.radius / RECORD.rim;
   const { cup, gap, halo } = PLATE;
   return mask(side, scale, side * PLACE.x - RECORD.cx * scale, side * PLACE.y - RECORD.cy * scale, (context, pass) => {
@@ -233,6 +286,32 @@ function dogMask(side) {
     circle(cup.r + halo); context.fill();
     pass("#00f");
     circle(cup.r + gap / 2); context.fill();
+    // The neck's edge, cut anew: each column of bars ends whole, at its own height, and the grooves run up to it.
+    const head = new Path2D(PLATE.head);
+    for (const { x, end, falls } of ends) {
+      const kept = [];
+      for (let y = end - tile[1] / 2; y > end - 100; y -= tile[1]) if (context.isPointInPath(head, side * PLACE.x + (x - RECORD.cx) * scale, side * PLACE.y + (y - RECORD.cy) * scale)) kept.push(y);
+      pass("#000", "source-over");
+      context.fillRect(x - tile[0] / 2, end - Math.floor(100 / tile[1]) * tile[1], tile[0], 220);
+      // Under it the grooves are quiet, each column a different way down, so the falling bars stand clear of them.
+      const quiet = context.createLinearGradient(0, end, 0, end + falls);
+      quiet.addColorStop(0, "#0f0");
+      quiet.addColorStop(0.35, "#0c0");
+      quiet.addColorStop(1, "#000");
+      context.fillStyle = quiet;
+      context.fillRect(x - tile[0] / 2, end, tile[0], falls);
+      pass("#ff0", "source-over");
+      for (const y of kept) context.fillRect(x - tile[0] / 2, y - tile[1] / 2, tile[0], tile[1]);
+    }
+  });
+}
+// Where each column of the neck ends, on the mosaic's own rows, how far down the grooves give way to it, and which
+// column of the waterfall it shows.
+function neckEnds(tile) {
+  waterfall ??= createWaterfall({ room: NECK.map(({ room }) => room / BAR[1]) });
+  return neckColumns(tile[0]).map(({ x, low }) => {
+    const column = NECK.reduce((best, { x: at }, index) => (Math.abs(at - x) < Math.abs(NECK[best].x - x) ? index : best), 0);
+    return { column, x, falls: waterfall.falls[column] * BAR[1], end: Math.floor((low - waterfall.ends[column] * BAR[1]) / tile[1]) * tile[1] };
   });
 }
 function armMask(side) {
@@ -248,19 +327,21 @@ function armMask(side) {
  * comes into view, and turned is how far round it is. `fps` is the most frames it draws a second. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
  * Where WebGL goes away later and stays away, the dotted record, `across` dots wide, stands in until it is back.
  */
-export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
+export function mountEngraving(canvas, { fps = 60, sound = motion, across = null } = {}) {
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let program = null;
   let places = {};
+  let loose = null;
   let size = 0;
   // The bitmap's side as the box is laid out and as a transform shows it, so the screen never resamples the lines.
   let full = 0;
   let pixels = 0;
   let scale = 1;
   // The mosaic's bars and the grooves' pitch, chosen for the laid-out size and kept while the record shrinks.
-  let tile = [18.2, 8.3];
+  let tile = [...BAR];
+  let ends = [];
   let pitch = RECORD.pitch / RECORD.rim;
   const frameMs = 1000 / fps - 3;
   let colour = { ink: [0, 0, 0], dark: false, coverLight: 1 };
@@ -269,7 +350,8 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
   let settle = 0;
   let kept = 0;
   let stopped = false;
-  let angle = 0;
+  let angle = Math.random() * TAU;
+  const pace = wander(0.65, 1.4, 9);
   let speed = 0;
   let turning = false;
   let heldUntil = 0;
@@ -287,6 +369,17 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
   let timer = 0;
 
   function build() {
+    const falls = compile(gl, LOOSE);
+    loose = { program: falls, shape: gl.createVertexArray(), boxes: gl.createBuffer(), ...Object.fromEntries(["side", "clear", "ink"].map((name) => [name, gl.getUniformLocation(falls, name)])) };
+    gl.bindVertexArray(loose.shape);
+    gl.bindBuffer(gl.ARRAY_BUFFER, loose.boxes);
+    for (const [name, count, from] of [["box", 4, 0], ["strong", 1, 16]]) {
+      const slot = gl.getAttribLocation(falls, name);
+      gl.enableVertexAttribArray(slot);
+      gl.vertexAttribPointer(slot, count, gl.FLOAT, false, 20, from);
+      gl.vertexAttribDivisor(slot, 1);
+    }
+    gl.bindVertexArray(null);
     program = compile(gl);
     gl.useProgram(program);
     places = {};
@@ -307,18 +400,19 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
     });
   }
   function press() {
-    [dogMask(full), armMask(Math.ceil(2 * full * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
+    // Whole rows of pixels, so every bar is as sharp as the next; too fine for the screen, the bars are twice the size.
+    const radius = full * PLACE.radius;
+    const plate = radius / RECORD.rim;
+    const coarse = plate * BAR[1] < 4.6 ? 2 : 1;
+    tile = [BAR[0] * coarse, Math.max(3, Math.round(BAR[1] * coarse * plate)) / plate];
+    ends = neckEnds(tile);
+    [dogMask(full, tile, ends), armMask(Math.ceil(2 * full * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
       gl.activeTexture(gl.TEXTURE0 + index);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, art);
       gl.generateMipmap(gl.TEXTURE_2D);
     });
     // Fewer grooves than the logo's, and never so close that a screen's own pixels could make a pattern with them.
-    const radius = full * PLACE.radius;
     pitch = Math.max(1.35 * RECORD.pitch / RECORD.rim, GROOVE_PX / (size * PLACE.radius));
-    // Whole rows of pixels, so every bar is as sharp as the next; too fine for the screen, the bars are twice the size.
-    const plate = radius / RECORD.rim;
-    const coarse = plate * 8.3 < 4.6 ? 2 : 1;
-    tile = [18.2 * coarse, Math.max(3, Math.round(8.3 * coarse * plate)) / plate];
   }
   function fit() {
     pixels = Math.max(1, Math.round(full * scale));
@@ -368,9 +462,10 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
       return next;
     };
     speed = reduced.matches ? 0 : ease(speed, turning ? 1 : 0, turning ? SPIN_UP_MS : SPIN_DOWN_MS, 0.01);
-    if (speed) { moving = true; if (now >= heldUntil) angle = (angle + lapse / TURN_MS * TAU * speed) % (TAU * 8); }
+    if (speed) { moving = true; if (now >= heldUntil) angle = (angle + lapse / TURN_MS * TAU * speed * pace(lapse / 1000)) % (TAU * 8); }
+    if (speed) waterfall?.step(lapse / 1000 * speed, sound.values?.tempo);
     if (swingTo) {
-      const k = Math.min(1, (now - swingTo.start) / SWING_MS);
+      const k = Math.min(1, (now - swingTo.start) / swingTo.long);
       const soft = (at) => { const to = Math.min(1, Math.max(0, at)); return to * to * (3 - 2 * to); };
       swing = swingTo.from + (resting() - swingTo.from) * soft((k - RISE) / (1 - 2 * RISE));
       raised = Math.min(1, swingTo.raised + soft(k / RISE)) * soft((1 - k) / RISE);
@@ -398,6 +493,7 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
     gl.uniform1f(places.turn, angle);
     gl.uniform1f(places.dark, colour.dark ? 1 : 0);
     gl.uniform1f(places.depth, rings.to && colour.coverLight > 0 ? 0.95 : 0.72);
+    gl.uniform1f(places.luck, LUCK);
     gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
     gl.uniform3fv(places.ink, share(colour.ink));
     gl.uniform3fv(places.rings, colours.flatMap(share));
@@ -405,7 +501,32 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
     gl.uniform3f(places.near, near.x, near.y, near.p);
     gl.uniform3f(places.swing, Math.cos(swing), Math.sin(swing), 1 + RAISED * raised);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    pour(opening);
     return opening < 1 || !done;
+  }
+
+  // The loose bars, over the record: first each clears the grooves round it, as the dog does, then its ink.
+  function pour(opening) {
+    const boxes = [], bars = Map.groupBy(waterfall.bars(), ({ column }) => column);
+    for (const { column, x, end } of ends) for (const { fallen, strong, wide } of bars.get(column) ?? []) {
+      boxes.push(x, end + fallen * BAR[1] + 0.5 * tile[1], tile[0] * FILLS[0] / 2 * wide, tile[1] * FILLS[1] / 2, strong * opening);
+    }
+    if (!boxes.length) return;
+    gl.useProgram(loose.program);
+    gl.bindVertexArray(loose.shape);
+    gl.bindBuffer(gl.ARRAY_BUFFER, loose.boxes);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boxes), gl.DYNAMIC_DRAW);
+    gl.uniform1f(loose.side, pixels);
+    gl.uniform3fv(loose.ink, colour.ink.map((value) => value / 255));
+    gl.enable(gl.BLEND);
+    for (const [clear, from] of [[3, gl.ZERO], [0, gl.ONE]]) {
+      gl.uniform1f(loose.clear, clear);
+      gl.blendFunc(from, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, boxes.length / 5);
+    }
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.useProgram(program);
   }
 
   function release() {
@@ -462,7 +583,7 @@ export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
     clearTimeout(lifting);
     lifting = 0;
     down = on;
-    swingTo = instant || reduced.matches ? null : { from: swing, raised, start: performance.now() };
+    swingTo = instant || reduced.matches ? null : { from: swing, raised, start: performance.now(), long: SWING_MS * (0.9 + Math.random() * 0.3) };
     if (!swingTo) { swing = resting(); raised = 0; }
     dots?.record.needle(on, instant);
     wake();

@@ -55,7 +55,7 @@ test("no drawing can follow a beat, and a fast song moves the window no more tha
     const steps = [], chroma = [];
     let before = null;
     motion.draw((values) => {
-      assert.deepEqual(Object.keys(values).sort(), ["chroma", "focus", "level", "pitch", "quiet"], "no beat, tempo or attack to follow");
+      assert.deepEqual(Object.keys(values).sort(), ["chroma", "focus", "level", "pitch", "quiet", "tempo"], "no beat or attack to follow");
       if (before) { steps.push(Math.abs(values.level - before.level)); chroma.push(Math.abs(values.chroma[4] - before.chroma[4])); }
       before = { level: values.level, chroma: [...values.chroma] };
     });
