@@ -10,6 +10,7 @@ import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mj
 import { formatImportReceipt, formatLocalResult, problemReportText } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
+import { listenerDay } from "../src/surfaces/import-source-history.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
 import { within } from "../src/core/host.mjs";
@@ -1335,13 +1336,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const value = await base.getListenerProfile?.(input);
     const resumeBuildId = value?.resumable_build?.build_id;
     const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
-    const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
+    const lastFailure = failure?.at ? { failedOn: listenerDay(failure.at), failureReason: failure.message } : {};
     if (!value || value.state === "missing") return { state: "missing", ...lastFailure };
     const findings = [...new Map([...(value.highlights ?? []), ...(value.listener_assertions ?? [])]
       .map((claim) => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
-      version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
-      listeningThrough: value.coverage?.coverage?.latest_played_at?.slice(0, 10), ...lastFailure,
+      version: value.sequence ?? null, builtAt: listenerDay(value.built_at), summary: value.summary ?? "",
+      listeningThrough: listenerDay(value.coverage?.coverage?.latest_played_at), ...lastFailure,
       choiceChanges: formatReadingChoiceChanges(value, tr),
       ...(resumeBuildId ? { resumeBuildId } : {}),
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };

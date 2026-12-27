@@ -7,6 +7,14 @@ export function utcDay(value) {
   return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : null;
 }
 
+/** The day a moment fell on where the listener is, as the record on the Taste page counts it. A date without a time stays. */
+export function listenerDay(value) {
+  const day = utcDay(value);
+  if (!day || value === day) return day;
+  const at = new Date(value), pad = (number) => String(number).padStart(2, "0");
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
 function sourceTitle(record, labels) {
   switch (record.sourceFormat) {
     case "apple-music-library": return labels.apple;

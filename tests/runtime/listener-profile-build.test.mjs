@@ -21,6 +21,9 @@ import { PROFILE_REPLY_ROOM, ProfileBuildRuntime } from "../../src/runtime/pi/pr
 import { PiAgentRuntime } from "../../src/runtime/pi/agent-runtime.mjs";
 import { runListenerProfileCommand } from "../../src/surfaces/cli/listener-profile-command.mjs";
 
+// The dates below are read where UTC is the listener's own time.
+process.env.TZ = "UTC";
+
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const modelStatus = { state: "configured", provider: "faux", model: "faux-1", worker_version: "profile-investigation/2" };
 

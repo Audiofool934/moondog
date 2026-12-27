@@ -1,7 +1,7 @@
 import { N_, intlLocale, screenTranslator } from "../../i18n/index.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
-import { importSourcePage, utcDay } from "../import-source-history.mjs";
+import { importSourcePage, listenerDay, utcDay } from "../import-source-history.mjs";
 
 export function sanitizeTerminalText(value) {
   return String(value)
@@ -347,7 +347,7 @@ function formatTaste(profile, tr) {
   const range =
     typeof listeningRange?.earliest === "string" &&
     typeof listeningRange?.latest === "string"
-      ? tr("{first} to {last}", { first: listeningRange.earliest.slice(0, 10), last: listeningRange.latest.slice(0, 10) })
+      ? tr("{first} to {last}", { first: listenerDay(listeningRange.earliest), last: listenerDay(listeningRange.latest) })
       : null;
   const oneOff = profile.preview_source?.persistent_import === false;
   const lines = [
@@ -370,7 +370,7 @@ function formatTaste(profile, tr) {
   if (summary.length > 0 && !collectionOnly) lines.push(`- ${summary.join(" · ")}`);
   if (range) lines.push(`- ${range}`);
   lines.push(...collection.map(line => `- ${line}`));
-  const snapshotDate = coverage.tracks_observed > 0 && utcDay(profile.source?.captured_at);
+  const snapshotDate = coverage.tracks_observed > 0 && listenerDay(profile.source?.captured_at);
   if (snapshotDate) lines.push(`- ${tr("Library as of {date}", { date: snapshotDate })}`);
   if (timedCount > 0 && timedCount < playCount) {
     lines.push(`- ${tr("Listening time is known for {count} of those plays", { count: tr.number(timedCount) })}`);
