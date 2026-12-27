@@ -50,20 +50,24 @@ export async function writePrivateJson(file, value) {
  * compared once more, one interval later, with what it was when the watch began.
  */
 export function watchSharedFile(file, { interval = 2000, onChange }) {
-  const stampOf = (stat) => (stat?.mtimeMs ? `${stat.mtimeMs}:${stat.size}` : "missing");
-  const look = () => stampOf(statSync(file, { throwIfNoEntry: false }));
+  const look = () => {
+    let stat;
+    try { stat = statSync(file, { throwIfNoEntry: false }); } catch { /* One that can't be read is as good as missing. */ }
+    return stat ? `${stat.mtimeMs}:${stat.size}` : "missing";
+  };
   let seen = look();
-  const notice = (stamp) => {
+  // What watchFile found can be older than what was seen since, so either way the file as it is now counts.
+  const compare = () => {
+    const stamp = look();
     if (stamp === seen) return;
     seen = stamp;
     onChange();
   };
-  const listener = (now) => notice(stampOf(now));
-  watchFile(file, { interval, persistent: false }, listener);
-  const secondLook = setTimeout(() => notice(look()), interval);
+  watchFile(file, { interval, persistent: false }, compare);
+  const secondLook = setTimeout(compare, interval);
   secondLook.unref();
   return () => {
     clearTimeout(secondLook);
-    unwatchFile(file, listener);
+    unwatchFile(file, compare);
   };
 }
