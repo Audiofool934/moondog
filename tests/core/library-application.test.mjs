@@ -1279,7 +1279,8 @@ test("windows and terminals on one server act on the same mixed playlist, wherev
     const libraryStore = shared;
     const join = () => {
       const listeners = new Set();
-      const player = { ...ownPlayer(), stopped: 0, stop() { this.stopped += 1; }, skip() { for (const listener of [...listeners]) listener({ type: "stopped", reason: "ended" }); return true; }, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+      const own = ownPlayer();
+      const player = { ...own, stopped: 0, stop() { this.stopped += 1; return own.stop(); }, skip() { for (const listener of [...listeners]) listener({ type: "stopped", reason: "ended" }); return true; }, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
       const app = new MoondogApplication({ libraryStore, playbackSelection, musicPreviewPlayer: player, ownsServices: false,
         localMusic: { has: () => true, track: async (id) => ({ id, duration_ms: 5000, file: `/fictional/${id[0]}.flac` }) } });
       Object.assign(app, { avoidAllows: () => true, spotifyPlaybackReady: () => true, spotifyReady: () => true, requireSpotifyService: () => spotify, requireSpotifyNonRemovalAction() {} });
@@ -1381,4 +1382,38 @@ test("windows and terminals on one server act on the same mixed playlist, wherev
   assert.equal(left.app.songsAfter(), null);
   await pass(120_000);
   assert.deepEqual([old.files(), left.files()], [["1.flac"], []]);
+});
+
+test("one window or terminal's music gives way to another's, and /skip and /stop reach it", async (t) => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  t.after(() => libraryStore.close());
+  const list = (name, id) => libraryStore.savePlaylist({ name, entries: [{ title: name, artist: "Mara Vale", refs: { local_id: `${id}2345678-1234-4234-8234-123456789abc` } }] }).id;
+  const [first, second] = [list("First", 1), list("Second", 2)];
+  for (const service of ["apple_music", "spotify"]) {
+    const playbackSelection = createPlaybackSelection({ service });
+    const join = () => {
+      const own = ownPlayer();
+      const calls = [];
+      const player = { ...own, stop() { calls.push("stop"); return own.stop(); }, skip() { calls.push("skip"); return own.nowPlaying() !== null; }, subscribe: () => () => {} };
+      const app = new MoondogApplication({ libraryStore, playbackSelection, playbackService: service, musicPreviewPlayer: player, ownsServices: false,
+        localMusic: { has: () => true, track: async (id) => ({ id, duration_ms: 5000, file: `/fictional/${id[0]}.flac` }) } });
+      t.after(() => app.close());
+      app.avoidAllows = () => true;
+      return { app, player, calls };
+    };
+    const [here, there] = [join(), join()];
+    assert.equal((await here.app.playLibrary({ playlistId: first })).state, "playing");
+    assert.deepEqual(await there.app.controlSelectedPlayback("skip"), { state: "skipped", service: there.app.playbackService, own: true });
+    assert.deepEqual(here.calls, ["skip"]);
+    await there.app.playLibrary({ playlistId: second });
+    assert.deepEqual([here.calls, here.player.nowPlaying(), there.calls, there.player.nowPlaying()?.song.title], [["skip", "stop"], null, [], "Second"]);
+    assert.equal((await here.app.controlSelectedPlayback("stop")).own, true);
+    assert.equal(there.player.nowPlaying(), null);
+    assert.equal((await here.app.controlSelectedPlayback("stop")).own, undefined, "nothing plays anywhere");
+    await there.app.playLibrary({ playlistId: second });
+    there.app.leavePlayer();
+    there.calls.length = 0;
+    await here.app.playLibrary({ playlistId: first });
+    assert.deepEqual(there.calls, [], "one that has left is not asked");
+  }
 });

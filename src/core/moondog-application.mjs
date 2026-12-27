@@ -85,7 +85,7 @@ const minimumNodeVersion = [22, 19, 0];
 // hands songs between a player and a service, wherever it was started, and each of them can act on it.
 const relayBoards = new WeakMap();
 const relayBoardOf = (shared) => {
-  if (!relayBoards.has(shared)) relayBoards.set(shared, { relay: null, listeners: new Set() });
+  if (!relayBoards.has(shared)) relayBoards.set(shared, { relay: null, listeners: new Set(), players: new Set() });
   return relayBoards.get(shared);
 };
 // The conversations on each player, any of which can carry its relay on.
@@ -440,6 +440,7 @@ export class MoondogApplication {
     // A playlist that goes between players outlives the conversation that started it, as long as the player is here.
     applicationsOn(musicPreviewPlayer).add(this);
     this.#relays = relayBoardOf(playbackSelection ?? musicPreviewPlayer ?? this);
+    if (musicPreviewPlayer) this.#relays.players.add(musicPreviewPlayer);
     // The Music app on this Mac (src/integrations/apple-music/music-app.mjs), read for what the
     // listener plays there themselves.
     this.musicApp = musicApp;
@@ -1686,10 +1687,21 @@ export class MoondogApplication {
       artists: entry.artist_credit ? [entry.artist_credit] : [], album: entry.album ?? null, image: entry.refs?.artwork_url ?? null, ...(entry.kind === "made" ? { generated: true } : {}) })) } : null;
   }
 
+  #offPlayer() {
+    const applications = applicationsOn(this.musicPreviewPlayer);
+    applications.delete(this);
+    if (!applications.size) this.#relays.players.delete(this.musicPreviewPlayer);
+  }
+
+  // Moondog's players in the other windows and terminals of this server that have something on.
+  #playersElsewhere() {
+    return [...this.#relays.players].filter((player) => player !== this.musicPreviewPlayer && player.nowPlaying?.());
+  }
+
   /** The player's window or terminal is gone: a playlist that goes between two players ends, and nothing starts here again. */
   leavePlayer() {
     this.#ownRelay()?.cancel();
-    applicationsOn(this.musicPreviewPlayer).delete(this);
+    this.#offPlayer();
     this.musicPreviewPlayer = null;
     this.atmosphereStream = null;
   }
@@ -2351,6 +2363,7 @@ export class MoondogApplication {
     if (this.closed || signal?.aborted) return;
     if (this.spotifyOnThisMac(device)) return this.quietOtherPlayers("spotify", { signal });
     if (this.ownFilePlays() && this.#relays.relay.signal !== signal) this.#endRelay();
+    for (const player of this.#playersElsewhere()) player.stop?.();
     this.atmosphereStream?.stop?.("other_music");
     this.musicPreviewPlayer?.stop?.();
   };
@@ -2484,6 +2497,10 @@ export class MoondogApplication {
         relay.player.stop?.();
         return result("stopped");
       }
+      // What this one's own player has on was asked first. Then what another window or terminal plays, unless that
+      // is paused and the chosen service may be playing.
+      const elsewhere = this.#playersElsewhere().find((player) => service === "apple_music" || player.nowPlaying().state !== "paused");
+      if (elsewhere?.[command]?.() === true) return { ...result(command === "skip" ? "skipped" : "stopped"), own: true };
       if (service === "apple_music") {
         const local = this.musicPreviewPlayer;
         const idle = typeof local?.[command] === "function" && local.nowPlaying?.() === null;
@@ -2605,6 +2622,8 @@ export class MoondogApplication {
     // reads what plays there, and lets go by itself when that is something else.
     const { relay } = this.#relays;
     if (relay && relay.signal !== signal && (relay.ahead()?.local !== false || relay.service !== starting)) this.#endRelay();
+    // One thing plays at a time, whichever window or terminal it is in.
+    for (const player of this.#playersElsewhere()) player.stop?.();
     await Promise.allSettled([
       (async () => {
         if (starting !== "music_app" && (await this.musicApp?.nowPlaying?.())?.state === "playing" && !signal?.aborted) await this.musicApp.pause();
@@ -6287,7 +6306,7 @@ export class MoondogApplication {
     // Another conversation on the same player carries the playlist on; the services' own application is the last to close.
     const relay = this.#ownRelay();
     const applications = applicationsOn(this.musicPreviewPlayer);
-    applications.delete(this);
+    this.#offPlayer();
     const heir = this.ownsServices ? null : [...applications].at(-1);
     if (relay && !heir) relay.cancel();
     else if (relay?.owner === this) relay.owner = heir;

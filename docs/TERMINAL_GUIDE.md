@@ -318,7 +318,8 @@ A Mac reads the common formats itself; elsewhere anything but WAV needs FFmpeg.
 
 What Moondog plays of your files counts in your listening history. If you have none yet, the first song you hear for 30 seconds or to its end starts one, kept on this computer like the rest.
 
-A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.
+A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue. In the terminal its songs are 30-second previews; the Mac app plays them whole with a subscription.
+One window or terminal plays at a time: starting music in one stops Moondog's player in the others. `/skip` and `/stop` reach what plays there when this terminal has nothing on.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
 Spotify's repeat setting stays as it is: set to repeat a playlist, it does not hold the list up; set to repeat one song, that song goes on until you turn it off.
 When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
