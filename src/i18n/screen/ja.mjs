@@ -1089,6 +1089,7 @@ export default {
   "No endpoints yet. `/endpoint add` adds any service that speaks OpenAI's or Anthropic's API, by its address.": "まだエンドポイントがありません。`/endpoint add` で、OpenAI か Anthropic の API に対応したサービスをアドレスで追加できます。",
   "Endpoints listed.": "エンドポイントを一覧にしました。",
   "Saved {name}. Type `/model {id}` to pick one of its models.": "{name} を保存しました。`/model {id}` でそのモデルを選んでください。",
+  "Saved {name}. `{model}` now answers. Type `/model {id}` to pick another.": "{name} を保存しました。これからは `{model}` が答えます。別のモデルを選ぶには `/model {id}` と入力してください。",
   "Endpoint saved.": "エンドポイントを保存しました。",
   "Removed {name} and its key.": "{name} とそのキーを削除しました。",
   "Endpoint removed.": "エンドポイントを削除しました。",

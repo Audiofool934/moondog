@@ -1089,6 +1089,7 @@ export default {
   "No endpoints yet. `/endpoint add` adds any service that speaks OpenAI's or Anthropic's API, by its address.": "Todavía no hay endpoints. `/endpoint add` añade, por su dirección, cualquier servicio que hable la API de OpenAI o de Anthropic.",
   "Endpoints listed.": "Endpoints listados.",
   "Saved {name}. Type `/model {id}` to pick one of its models.": "{name} guardado. Escribe `/model {id}` para elegir uno de sus modelos.",
+  "Saved {name}. `{model}` now answers. Type `/model {id}` to pick another.": "Se guardó {name}. Ahora responde `{model}`. Escribe `/model {id}` para elegir otro.",
   "Endpoint saved.": "Endpoint guardado.",
   "Removed {name} and its key.": "Se quitaron {name} y su clave.",
   "Endpoint removed.": "Endpoint quitado.",
