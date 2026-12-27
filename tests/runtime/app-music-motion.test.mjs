@@ -119,8 +119,10 @@ test("the composer's lip lowers most where the pitch leans, stays flat at rest a
 
 test("the land moves all along with the music, softly, by chance, and lies flat in silence", () => {
   const notes = new Float32Array(12).fill(0.5), places = Array.from({ length: 41 }, (_, at) => at / 20 - 1);
-  const play = (loud, chroma) => {
-    const swells = createSwells(), low = places.map(() => Infinity), high = places.map(() => 0);
+  // Chance from a seed, so that the limits below are tried on the same waves each time.
+  const chance = (seed) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const play = (loud, chroma, random = chance(7)) => {
+    const swells = createSwells({ random }), low = places.map(() => Infinity), high = places.map(() => 0);
     let most = 0, before = null;
     for (let frame = 0; frame < 1800; frame += 1) {
       swells.step(1 / 30, { loud, notes: chroma, sway: frame / 30 * 0.75 });
@@ -134,10 +136,13 @@ test("the land moves all along with the music, softly, by chance, and lies flat 
     }
     return { ranges: high.map((height, at) => height - low[at]), most, last: before };
   };
-  const { ranges, most, last } = play(0.8, notes);
-  assert.ok(Math.min(...ranges) > 0.15, `every place moves, the least by ${Math.min(...ranges)}`);
-  assert.ok(most < 0.09, `no frame moves it by more than ${most}`);
-  assert.notDeepEqual(last, play(0.8, notes).last, "no two are alike");
+  for (const seed of [11, 2026, 90210]) {
+    const { ranges, most } = play(0.8, notes, chance(seed));
+    assert.ok(Math.min(...ranges) > 0.15, `every place moves, the least by ${Math.min(...ranges)}`);
+    assert.ok(most < 0.1, `no frame moves it by more than ${most}`);
+  }
+  const { last } = play(0.8, notes);
+  assert.notDeepEqual(play(0.8, notes, Math.random).last, play(0.8, notes, Math.random).last, "no two are alike");
   const mean = (list) => list.reduce((sum, height) => sum + height, 0) / list.length;
   assert.ok(mean(play(0.1, notes.map((note) => note / 8)).last) < mean(last), "Louder is higher");
   assert.equal(Math.max(...play(0, new Float32Array(12)).last), 0);

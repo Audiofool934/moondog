@@ -24,7 +24,7 @@ export function needleGrains(random = Math.random) {
       next -= seconds * rate(seconds);
       for (; next <= 0; next += lot()) {
         grains.push({
-          age: 0, behind: between(0, 0.006), reach: Math.min(0.42, 0.02 + 0.1 * lot()), slips: between(-0.5, 0.6),
+          age: 0, behind: between(0, 0.006), reach: Math.min(0.42, 0.045 + 0.09 * lot()), slips: between(-0.5, 0.6),
           from: spread() * 0.011, to: spread() * (random() < 0.25 ? 0.13 : 0.05), size: 0.5 + 0.8 * random() ** 2.5, long: between(0.8, 1.5), ink: between(0.6, 1),
         });
       }
