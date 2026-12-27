@@ -499,6 +499,16 @@ test("the library keeps what plays now and plays songs and made tracks as one qu
   const onAir = await onSpotify.playLibrary({ playlistId: set.playlist.id });
   assert.deepEqual([onAir.state, onAir.playing, onAir.left_out_made, onAir.not_found], ["playing", 2, 1, 0]);
   assert.deepEqual(resumed, [["spotify:track:0", "spotify:track:1"]]);
+  // A Stop just after the playlist's first song was accepted takes that start back.
+  const taken = [];
+  const ready = onSpotify.requireSpotifyService;
+  onSpotify.requireSpotifyService = () => ({ async resume(_request, { onAccepted }) { onAccepted("this start"); return { state: "accepted" }; },
+    async pauseStart(start, { stoppedAt }) { taken.push([start, stoppedAt]); return true; } });
+  await onSpotify.playLibrary({ playlistId: set.playlist.id });
+  assert.equal(await onSpotify.stopStartingSpotify({ stoppedAt: 5 }), true);
+  assert.equal(await onSpotify.stopStartingSpotify({ stoppedAt: 5 }), false);
+  assert.deepEqual(taken, [["this start", 5]]);
+  onSpotify.requireSpotifyService = ready;
   assert.equal(libraryStore.playlist(set.playlist.id).entries[1].refs.spotify_uri, "spotify:track:1");
   // An Avoid added later holds against the cached recording's own credit, with no new search.
   onSpotify.avoidAllows = (track) => track.title !== "Road";

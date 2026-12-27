@@ -98,6 +98,7 @@ export default {
   "write.renamed": ({ name }) => `Spotify가 플레이리스트 이름 변경을 받아들였습니다. 새 이름: "${name}".`,
   "write.trackRemoved": ({ name }) => `Spotify가 "${name}"에서 곡 하나를 삭제하는 것을 받아들였습니다.`,
   "write.accepted": ({ action, count, targets }) => `Spotify가 다음 작업을 받아들였습니다: ${action}${count === null ? "" : ` (${count}곡)`}${targets ? ` - ${targets}` : ""}.`,
+  "write.stopped": ({ targets }) => `Spotify가 재생을 시작하는 중에 중지하셔서 일시정지했습니다${targets ? `: ${targets}` : ""}.`,
 
   "plan.heading.private_library": ({ count }) => `내 라이브러리에서 고른 ${count}곡 구성:`,
   "plan.heading.private_history": ({ count }) => `청취 기록에서 다시 들어 볼 ${count}곡:`,

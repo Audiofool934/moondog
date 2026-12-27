@@ -98,6 +98,7 @@ export default {
   "write.renamed": ({ name }) => `Spotify a accepté de renommer la playlist en « ${name} ».`,
   "write.trackRemoved": ({ name }) => `Spotify a accepté le retrait d'un morceau de « ${name} ».`,
   "write.accepted": ({ action, count, targets }) => `Spotify a accepté l'opération « ${action} »${count === null ? "" : ` (${count} morceaux)`}${targets ? ` : ${targets}` : ""}.`,
+  "write.stopped": ({ targets }) => `Vous avez arrêté pendant que Spotify lançait ${targets || "la musique"} : j'ai mis la lecture en pause.`,
 
   "plan.heading.private_library": ({ count }) => `Sélection de ${count} morceaux tirée de votre bibliothèque :`,
   "plan.heading.private_history": ({ count }) => `${count} morceaux à réécouter, tirés de votre historique :`,
