@@ -83,6 +83,8 @@ function readSong(track, albumArt, wholeSongs, keepSentPosition) {
 // The next song kept on this computer is opened this long before it is due, so that it starts at once: one that a
 // window can't play as it is has to be converted first.
 const READY_AHEAD_S = 30;
+// A change of volume in the middle of a song is spread over this long, since a jump can be heard as a tick.
+const FADE_MS = 120;
 
 // How long a press of play or pause outranks the helper's reports that were already on their way.
 const HOLD_MS = 1500;
@@ -216,6 +218,18 @@ export function createPreviews({ send, onChange }) {
     const before = position > 0 ? queue[preceding(position)] : null;
     return levelOf(queue[position]?.loudness, before?.loudness, queue[following(position)]?.loudness);
   };
+  let fading = null;
+  const fadeTo = (level) => {
+    clearInterval(fading);
+    const element = audio;
+    const from = element.volume;
+    const since = performance.now();
+    fading = setInterval(() => {
+      const part = Math.min(1, (performance.now() - since) / FADE_MS);
+      element.volume = from + (level - from) * part;
+      if (part === 1) clearInterval(fading);
+    }, 4);
+  };
   // The song after the one playing, already opened: { track, element }.
   let ready = null;
   const open = (track) => {
@@ -246,6 +260,7 @@ export function createPreviews({ send, onChange }) {
     const opened = ready?.track === current() && !ready.element.error ? ready.element : null;
     if (opened) ready = null; else dropReady();
     audio = opened ?? open(current());
+    clearInterval(fading);
     audio.volume = levelAt(index);
     observeAudio(audio);
     if (previous.src) shut(previous);
@@ -522,7 +537,7 @@ export function createPreviews({ send, onChange }) {
     evenOut(on) {
       let changed = false;
       for (const { loudness } of queue) if (loudness && loudness.on !== on) { loudness.on = on; changed = true; }
-      if (changed && mode === "preview") audio.volume = levelAt(index);
+      if (changed && mode === "preview") fadeTo(levelAt(index));
     },
     seek(ms) {
       if (!queue.length || !Number.isFinite(ms)) return;

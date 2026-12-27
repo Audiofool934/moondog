@@ -272,7 +272,7 @@ test("a confirmed batch keeps its place before a Library row added while its rep
   assert.deepEqual(player.remaining().map(song => song.title), ["Midnight Lines", "First pick", "Second pick", "Later selection"]);
 });
 
-test("the window opens the next song of the listener's own before it is due, and plays each at its even loudness", (t) => {
+test("the window opens the next song of the listener's own before it is due, and plays each at its even loudness", async (t) => {
   const original = { Audio: globalThis.Audio, window: globalThis.window };
   const made = [];
   globalThis.Audio = class extends EventTarget {
@@ -305,8 +305,14 @@ test("the window opens the next song of the listener's own before it is due, and
   playing()[0].dispatchEvent(new Event("ended"));
   assert.deepEqual([made.at(-1) === opened, playing().map((audio) => audio.src)], [true, [address(3)]], "the opened one plays");
   assert.equal(opened.volume, 0.1, "no neighbour of its album is left, so by its own");
+  const steps = [];
+  let volume = opened.volume;
+  Object.defineProperty(opened, "volume", { get: () => volume, set(value) { volume = value; steps.push(value); } });
   view.evenOut(false);
-  assert.equal(opened.volume, 1);
+  assert.equal(volume, 0.1, "no jump");
+  for (let wait = 0; volume !== 1 && wait < 200; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.equal(volume, 1);
+  assert.ok(steps.length > 2 && steps.every((value, at) => !at || value >= steps[at - 1]), "it rises in steps");
   view.evenOut(true);
   reach(190);
   view.stop();
