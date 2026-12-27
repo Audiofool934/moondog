@@ -27,6 +27,23 @@ Three excerpts beat one clearly, for every size.
 MuQ-MuLan was measured with one excerpt only. There it led CLAP2-S on likeness, and it reads Chinese, which CLAP2 does not.
 Its weights are for non-commercial use only.
 
+### Models that read more languages
+
+Measured on 2026-12-27 with one or two 10-second excerpts, as marked. **Chinese** is Found for 50 of the captions translated into Chinese.
+
+| Model | Excerpts | Found | Same artist | Chinese |
+|---|---|---|---|---|
+| CLAP2-XXS | 2 | 48.9% | 48.9% | not measured |
+| CLAP2-S | 2 | 48.0% | 54.1% | 2% (1 excerpt) |
+| MuQ-MuLan | 1 | 41.6% | 50.6% | 38% |
+| WeMM-Embedding-Omni 0.9B (Tencent, Apache 2.0) | 1 | 50.1% | 36.5% | 42% |
+| WeMM-Embedding-Omni 0.9B | 2 | 56.4% | 45.7% | not measured |
+| EmbeddingGemma 2 (Google, Apache 2.0) | 1 | 13.2% | 21.7% | 14% |
+
+The two excerpts here are centered on seconds 30 and 60 of the clip; the table above used 30 and 90.
+WeMM finds more by description and reads Chinese, but its weights are 1.9 GB, it took about 1.6 seconds per excerpt on four threads in PyTorch, and the converted builds checked (GGUF, LiteRT-LM, MLX) leave its audio part out, so it would need Python.
+It is the one to look at again if a small build with audio appears.
+
 ## Speed and size
 
 Milliseconds for one 10-second excerpt in ONNX Runtime's WebAssembly build, on a 4-core cloud machine:

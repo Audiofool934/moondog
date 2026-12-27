@@ -129,7 +129,11 @@ test("too little space is refused before anything is fetched, and a cancelled do
   assert.equal((await sound.wait()).error.code, "setup_disk_full");
   assert.deepEqual(asked.fetched, []);
 
-  const waiting = await open({ freeSpace: async () => 1e12, fetchImpl: (_url, { signal }) => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason)); }) });
+  const waiting = await open({ freeSpace: async () => { await new Promise((r) => setTimeout(r, 60)); return 1e12; }, fetchImpl: (_url, { signal }) => new Promise((_resolve, reject) => {
+    // As fetch does, also for a request that was cancelled before it was made.
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason));
+  }) });
   context.after(() => waiting.close());
   await waiting.turnOn();
   assert.equal(waiting.status().state, "downloading");
