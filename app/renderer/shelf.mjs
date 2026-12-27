@@ -84,6 +84,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   let pulled = null;
   let cameFrom = null;
   let renaming = false;
+  // A playlist made from songs opens with its name ready to be typed over, once it is read.
+  let toName = null;
   const playlist = () => state.shelf?.playlist ?? null;
   // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
   const gathered = () => Boolean(playlist()?.collection);
@@ -342,6 +344,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       travel(art, cameFrom);
       cameFrom = null;
     }
+    if (toName === current.id && !root.hidden) { toName = null; rename(); }
   }
   return {
     render,
@@ -352,6 +355,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       editions.hidden = true;
       selected.clear(); shownArt = undefined; scroller.scrollTop = 0;
     },
+    nameNew() { toName = state.shelf?.id ?? null; if (playlist()) render(); },
     focus() { play.focus({ preventScroll: true }); },
     // The song playing now belongs to this playlist: its play button's glints turn. A paused song stills them.
     // The playlist can arrive after the player's news, so each draw of the playlist looks again.

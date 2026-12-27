@@ -19,7 +19,7 @@ import { dropHint, droppedPaths, IMAGE_TYPES, onlyImages } from "./drops.mjs";
 import { isMac, platform, primaryModifier, shortcuts } from "./platform.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from "../../src/core/library-draft.mjs";
 import { createLibrary } from "./library.mjs";
-import { confirmPlaylistRefresh, coverUrl, drawCover, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
+import { addedReceipt, addTargets, confirmPlaylistRefresh, coverUrl, drawCover, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
@@ -2449,10 +2449,9 @@ $("keep").addEventListener("contextmenu", async (event) => {
   event.preventDefault();
   const selection = displayedKeepRef;
   if (!selection) return;
-  const playlists = state.library.playlists.filter((each) => !each.saved).sort((a, b) => a.name.localeCompare(b.name));
-  const chosen = await menu([{ id: "saved", label: t("saved") }, ...(playlists.length ? [{ type: "separator" }] : []),
-    ...playlists.map((each) => ({ id: `to:${each.id}`, label: each.name }))], event);
+  const chosen = await menu([{ id: "saved", label: t("saved") }, { type: "separator" }, ...addTargets(state.library.playlists, t)], event);
   if (chosen === "saved") send({ type: "library-save", selection });
+  if (chosen === "new") send({ type: "library-save", playlistName: t("newPlaylist"), selection });
   if (chosen?.startsWith("to:")) send({ type: "library-save", playlistId: chosen.slice(3), selection });
 });
 scrollbar($("sessions"), { left: true });
@@ -2650,7 +2649,7 @@ function receive({ data }) {
   // Until the core says how far it is, the folder just taken counts as being read.
   if (data.type === "music-folder-added") { state.musicScan ??= { read: 0, total: 0 }; face.scanned(); }
   if (data.type === "music-folder-added") notice(t("musicFolderAdded", { name: data.name }));
-  if (data.type === "library-made" && data.id) openPlaylist(data.id);
+  if (data.type === "library-made" && data.id) { openPlaylist(data.id); if (data.unnamed) shelf.nameNew(); }
   // A playlist link read: one question, with whether it shapes the listener's taste beside it. A playlist they made
   // starts checked; one a service or someone else made starts unchecked.
   if (data.type === "library-import-preview") void askImport(data);
@@ -2664,9 +2663,15 @@ function receive({ data }) {
   }
   if (data.type === "notice") library.importDone();
   if (data.type === "library-saved") {
-    const where = data.playlist?.saved ? t("saved") : data.playlist?.name ?? "";
-    notice(data.added ? (data.playlist?.saved ? t("keptInSaved") : t("savedTo", { name: where })) : t("alreadyIn", { name: where }));
+    if (data.playlist?.created) { openPlaylist(data.playlist.id); shelf.nameNew(); }
+    void addedReceipt({ ...data, name: data.playlist?.saved ? t("saved") : data.playlist?.name ?? "" }, { t, notice,
+      again: data.selection && (() => send({ type: "library-save", playlistId: data.playlist.id, selection: data.selection, again: true })) });
     renderInspector();
+  }
+  if (data.type === "library-copied") {
+    const playlist = state.library.playlists.find((each) => each.id === data.request.playlistId);
+    void addedReceipt({ ...data, playlist, name: playlist?.saved ? t("saved") : playlist?.name ?? "" }, { t, notice,
+      again: () => send({ type: "library-entries-copy", ...data.request, again: true }) });
   }
   if (data.type === "library-exported") void exported(data);
   if (data.type === "library-queued") {

@@ -1,6 +1,7 @@
 // What the library's three places share: the sidebar's list (library.mjs), the room's library face (face.mjs)
 // and a playlist open on it (shelf.mjs). Covers, one song row, and what a playlist or folder can be asked to do,
 // so a row and a menu read the same wherever the listener meets them.
+import { mirrorsSource } from "../../src/core/library-names.mjs";
 import { printedSleeve } from "./sleeves.mjs";
 import { icon, make, smallRecord, songBands } from "./ui.mjs";
 
@@ -178,6 +179,24 @@ export function playingFinder() {
     last = { entries, count: entries.length, song, ids };
     return ids;
   };
+}
+
+/** The menu of places a song can be added to: a new playlist, then the listener's own by name. */
+export function addTargets(playlists, t, from = null) {
+  const own = playlists.filter((each) => each.id !== from && !each.saved && !mirrorsSource(each.id)).sort((a, b) => a.name.localeCompare(b.name));
+  return [{ id: "new", label: t("newPlaylist") }, ...(own.length ? [{ type: "separator" }] : []), ...own.map((each) => ({ id: `to:${each.id}`, label: each.name }))];
+}
+
+/**
+ * Says what became of songs added to a playlist. When it already has all of them, asks whether to add them once more,
+ * and `again` does. Saved holds a song once.
+ */
+export async function addedReceipt({ added, already, playlist, name }, { t, notice, again }) {
+  if (added && already) notice(t("addedSome", { added, already, name }));
+  else if (added) notice(playlist?.saved ? t("keptInSaved") : t("savedTo", { name }));
+  else if (!playlist?.saved && again && window.moondogApp?.confirm) {
+    if (await window.moondogApp.confirm({ message: t("alreadyIn", { name }), confirm: t("addAgain"), cancel: t("cancel") })) again();
+  } else notice(t("alreadyIn", { name }));
 }
 
 // ── What a playlist or a folder can be asked to do ─────────────────────────────────────────
@@ -407,12 +426,11 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, onPo
   }
   async function entryMenu(entry, event, { from, now, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
     const where = entry.catalogOnly ? null : queuePlayer(entry, now);
-    const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
     const chosen = await menu([
       ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) },
         { id: "queue", label: t()("addToUpNext"), enabled: Boolean(where) }, { type: "separator" }] : []),
       ...(saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
-      { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
+      { id: "add", label: t()("addToPlaylist"), submenu: addTargets(library().playlists, t(), from) },
       ...(removable ? [{ type: "separator" },
         { id: "remove", label: ids.length > 1 ? t()("removeEntries", { count: ids.length }) : saved ? t()("removeFromSaved") : t()("removeFromPlaylist") }] : []),
     ], event);
@@ -420,6 +438,7 @@ export function libraryActions({ state, send, t, menu, onExport = () => {}, onPo
     if (chosen === "play") play(from, { entryId: entry.id });
     if (chosen === "queue" && where) send({ type: "library-queue", playlistId: from, entryId: entry.id, where });
     if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: "saved" });
+    if (chosen === "new") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistName: t()("newPlaylist") });
     if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: chosen.slice(3) });
     if (chosen === "remove") onRemove(ids);
     return chosen;
