@@ -115,6 +115,33 @@ test("the host finds the listener's own files by name and plays the ones it pick
   assert.deepEqual(played[0].songIds, [idOf("Last Tram"), idOf("Midnight Lines")]);
 });
 
+test("the host lists every song in the library without a query, a page at a time", async t => {
+  const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
+  const song = (number) => ({ kind: "song", title: `Song ${number}`, artist_credit: "Mara Vale", album: "Glass Highway" });
+  const all = Array.from({ length: 60 }, (_, index) => song(index + 1));
+  libraryStore.savePlaylist({ name: "Morning", entries: all.slice(0, 40) });
+  libraryStore.savePlaylist({ name: "Evening", entries: all.slice(30) });
+  const app = new MoondogApplication({ libraryStore });
+  t.after(() => app.close());
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = new PiAgentRuntime({ application: app, models, model: faux.getModel(), provider: "faux", modelId: "faux-1" });
+  const pages = [];
+  const list = (args) => fauxAssistantMessage([fauxToolCall("moondog_collection_list", { group: "songs", ...args })]);
+  const keep = (context) => pages.push(context.messages.at(-1).details);
+  faux.setResponses([
+    () => list({}),
+    (context) => { keep(context); return list({ query: " ", offset: 50 }); },
+    (context) => { keep(context); return list({ offset: 60 }); },
+    (context) => { keep(context); return fauxAssistantMessage([fauxText("Sixty songs.")]); },
+  ]);
+  await runtime.prompt("List the songs in my library.");
+  assert.deepEqual(pages.map((page) => [page.songs.length, page.offset, page.total]), [[50, 0, 60], [10, 50, 60], [0, 60, 60]]);
+  assert.deepEqual(new Set(pages.flatMap((page) => page.songs.map((each) => each.title))), new Set(all.map((each) => each.title)));
+  assert.equal(new Set(pages.flatMap((page) => page.songs.map((each) => each.id))).size, 60);
+});
+
 test("the host finds the listener's own files by sound, and plays them by the same short ids", async t => {
   const libraryStore = await openLibraryStore({ databasePath: ":memory:" });
   const own = (title, id) => ({ title, artist_credit: "Mara Vale", album: "Glass Highway", refs: { local_id: `${id}2345678-1234-4234-8234-123456789abc` } });

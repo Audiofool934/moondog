@@ -638,6 +638,14 @@ class LibraryStore {
     return ids.map((id) => read.get(String(id))).filter(Boolean).map(entryOf);
   }
 
+  /** A page of every song and made track the library holds, each once: Saved first, then the playlists in their order. */
+  async songs(offset, limit) {
+    await this.readAhead();
+    if (this.#closed) return { entries: [], total: 0 };
+    const { entries } = this.#holdings();
+    return { entries: entries.slice(offset, offset + limit).map(({ playlist_ids, ...entry }) => ({ ...entry, refs: { ...entry.refs } })), total: entries.length };
+  }
+
   /** The songs of a playlist that are these files of the listener's own (refs.local_id), without reading the rest of it. */
   entriesOfFiles(playlistId, localIds) {
     this.#open();

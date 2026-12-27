@@ -1424,8 +1424,12 @@ export class MoondogApplication {
     return { [group]: items.slice(offset, offset + 20).map(({ cover, ...item }) => item), offset, total: items.length };
   }
 
-  /** The library's songs and made tracks whose title, artist or album has every word of the query, a page at a time. */
+  /** The library's songs and made tracks whose title, artist or album has every word of the query, a page at a time. Without words, all of them. */
   async findLibrarySongs(query, offset = 0) {
+    if (!query?.trim()) {
+      const { entries, total } = await this.requireLibrary().songs(offset, 50);
+      return { songs: await this.#markOnDevice(entries), offset, total };
+    }
     const found = await this.#markOnDevice(this.requireLibrary().playlist(`search:${String(query ?? "")}`)?.entries ?? []);
     return { songs: found.slice(offset, offset + 50), offset, total: found.length };
   }
