@@ -1,6 +1,6 @@
 // The music's motion, for whatever in the window moves with it. With Settings › Appearance › Move with
 // the music on, the app hears the music playing (app/native/listen.swift) and sends about thirty
-// messages a second; this turns them into values that change slowly, over seconds:
+// messages a second; this turns them into values that change slowly, over many seconds:
 //
 //   level   0-1, how loud
 //   pitch   0-1, where the music's pitch classes lean, C at 0 rising to B, read around the circle so B
@@ -13,10 +13,10 @@
 // A drawing calls motion.draw(fn): fn(values, now) runs every frame while the music moves, and once
 // more with everything at rest when it stops. Settings offers the choice only while something draws.
 
-// How long a change in the sound takes to show: at two beats a second, less than a twentieth of a beat's swing is left.
-const EASE_MS = 2400;
+// How long a change in the sound takes to show: longer than a bar, so neither a beat nor a phrase does.
+const EASE_MS = 7000;
 // Once the sound has gone, everything comes to rest sooner, and the frames stop.
-const REST_MS = 900;
+const REST_MS = 1800;
 
 // About thirty frames a second, as many as the messages: the frame after next on a common screen. Waiting it out leaves
 // the frames between to rest, where asking for each and passing over half would wake the window for all of them.

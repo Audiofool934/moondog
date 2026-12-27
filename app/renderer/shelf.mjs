@@ -47,7 +47,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const buttons = make("div", "shelf-actions");
   const play = make("button", "shelf-play");
   play.type = "button";
-  // A record button (disc.mjs): its glints turn while this playlist plays.
+  // A record button (disc.mjs): its glints show while this playlist plays.
   const playDisc = discButton(play, { size: 36, glyph: "play-disc", fill: true });
   let playingNow = null;
   const findPlaying = playingFinder();
@@ -358,7 +358,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     },
     nameNew() { toName = state.shelf?.id ?? null; if (playlist()) render(); },
     focus() { play.focus({ preventScroll: true }); },
-    // The song playing now belongs to this playlist: its play button's glints turn. A paused song stills them.
+    // The song playing now belongs to this playlist: its play button shows its glints. A paused song puts them out.
     // The playlist can arrive after the player's news, so each draw of the playlist looks again.
     syncPlaying(now) { playingNow = now ?? null; turnIfPlaying(); },
   };

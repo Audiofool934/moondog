@@ -35,15 +35,15 @@ test("the music's motion follows the sound over seconds, leans toward its pitch 
   const first = seen.at(-1);
   assert.ok(first.level > 0 && first.level < 0.8, "level rises toward the sound, not at once");
   for (let i = 0; i < 60; i += 1) { motion.hear(sound()); clock.run(1); }
-  assert.ok(seen.at(-1).level < 0.4, "after a second it is not yet half way");
-  for (let i = 0; i < 700; i += 1) { motion.hear(sound()); clock.run(1); }
+  assert.ok(seen.at(-1).level < 0.2, "after a second it has barely begun");
+  for (let i = 0; i < 2200; i += 1) { motion.hear(sound()); clock.run(1); }
   const settled = seen.at(-1);
   assert.ok(Math.abs(settled.level - 0.8) < 0.02);
   assert.ok(Math.abs(settled.pitch - 4 / 12) < 0.03, "E leans the pitch to E");
   assert.ok(settled.focus > 0.7);
 
   motion.hear({ type: "sound", quiet: true });
-  clock.run(600);
+  clock.run(1000);
   assert.equal(clock.pending, 0, "frames stop once the music has come to rest");
   assert.deepEqual([seen.at(-1).level, seen.at(-1).focus], [0, 0]);
 });
@@ -60,12 +60,12 @@ test("no drawing can follow a beat, and a fast song moves the window no more tha
       before = { level: values.level, chroma: [...values.chroma] };
     });
     // A drum on each beat: loud as it is struck, silent before the next, and the note comes and goes with it.
-    for (let i = 0; i < 1200; i += 1) {
+    for (let i = 0; i < 3000; i += 1) {
       const into = (i * 0.016 * tempo / 60) % 1;
       motion.hear(sound({ level: 1 - into, pulse: into < 0.05 ? 1 : 0, tempo, chroma: into < 0.5 ? E : Array(12).fill(0) }));
       clock.run(1);
     }
-    return Math.max(...steps.slice(900), ...chroma.slice(900));
+    return Math.max(...steps.slice(2400), ...chroma.slice(2400));
   };
   const slow = swing(60), fast = swing(180);
   assert.ok(fast <= slow * 1.05, `${fast} at 180 beats a minute, ${slow} at 60`);

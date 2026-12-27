@@ -5,18 +5,15 @@
 //   The moon   One groove, spiralling in from the rim, its turns far enough apart that no screen makes moiré of them. Only
 //              the craters ride the record as it turns; the light on the vinyl stays where the lamp is.
 //   The dog    The key visual's mosaic of bars, always whole and always still, with a slim crescent moon for an earcup.
-//   The music  With Move with the music on, the cover's colours come up a little in a loud passage, over seconds. The
-//              lines never move with it.
+//   The light  Always the same. Nothing on the record grows brighter or darker while it plays: not with the music, not
+//              with the song's place, not on a timer. It only turns, slowly.
 //   The arm    Long, slim and straight, its headshell set at an angle, with the key visual's own parts (tonearm.mjs).
-//   The song   Where the needle is: one turn of the groove in ink, its head running round from the needle and in from
-//              the rim as the song goes, its tail fading where the needle has been.
 //
 // Colour is a trace of the cover's, in the grooves alone; the dog and the arm stay in ink.
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { drawCrescent } from "./earcup.mjs";
 import { look, onLook } from "./halftone.mjs";
 import { keepContext } from "./keep-context.mjs";
-import { motion } from "./music-motion.mjs";
 import { mountRecord } from "./record.mjs";
 import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
 
@@ -32,8 +29,9 @@ const STYLUS = unit(ARM_STYLUS);
 const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
 // The arm is drawn once, in this box of the record's unit coordinates, and turned about its pivot.
 const ARM_BOX = { x: 0.3, y: -1.1, side: 1.5 };
-// One turn takes eight seconds, as the dotted record's does.
-const TURN_MS = 8000;
+// One turn takes this long. Turning faster, the craters' blank rounds pass a place on the record often enough to look
+// like a light that comes and goes.
+const TURN_MS = 40000;
 // The platter comes up to speed and runs down like one, each over about this long.
 const SPIN_UP_MS = 420;
 const SPIN_DOWN_MS = 620;
@@ -74,14 +72,11 @@ in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
 
 // The record is a print in one ink: the cover leaves a trace of its colours in the grooves, and the lamp a trace of light.
 const TRACE = 0.18;
-// With Move with the music on, a loud passage brings that trace up by this much at the most, over seconds, never on a beat.
-const WARMTH = 0.24;
-const WARM_MS = 2600;
 const SHEEN = 0.1;
 
 const FRAGMENT = `#version 300 es
 precision highp float;
-uniform float side, turn, pitch, dark, depth, open, trace, song;
+uniform float side, turn, pitch, dark, depth, open;
 uniform vec3 ink, rings[3];
 uniform vec2 tile;    // a bar of the mosaic with its gaps, in the plate's units
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
@@ -125,7 +120,7 @@ void main() {
   // detail by along the edge, and a GPU may take its coarsest there, which shows as a hairline.
   vec2 needle = texture(arm, cell).rg * float(all(greaterThan(cell, vec2(0))) && all(lessThan(cell, vec2(1))));
 
-  float grooves = 0., played = 0.;
+  float grooves = 0.;
   if (r < 1.02 && shape.g < .999) {
     float c = cos(turn), s = sin(turn);
     vec2 m = vec2(p.x * c + p.y * s, p.y * c - p.x * s);   // the same place on the turning moon
@@ -159,16 +154,11 @@ void main() {
     float half_ = pitch * mix(.09, .25, mix(1. - light, light, dark));
     // It starts from nothing under the rim, and its last turns thin out before the label.
     half_ *= smoothstep(.7, 1.15, along) * smoothstep(INNER, INNER + .11, r);
-    // The turn the needle is in: how long ago, in turns, it was here.
-    float since = song - along;
-    float here = song > 0. && since > 0. ? pow(max(0., 1. - since), .7) : 0.;
-    half_ = mix(half_, max(half_, pitch * .24), here);
     float drawn = step(.7, along) * step(INNER, r);
     // Under a pixel a line keeps its width and gives up strength instead, so it never breaks.
     float thin = min(1., half_ * 2. / pixel);
     float groove = covered(away, max(half_, pixel * .5), pixel) * thin * drawn * clear;
     grooves = max(max(grooves, groove), covered(abs(r - 1.), .0026, pixel));
-    played = here * groove;
     // Opening, the record is cut from the rim inward.
     grooves *= smoothstep(0., .12, open * 1.4 - (1. - r) * 1.6);
     grooves *= (1. - shape.g) * (1. - needle.y);
@@ -190,7 +180,7 @@ void main() {
 
   vec3 tint = r > .78 ? mix(rings[1], rings[0], smoothstep(.78, .98, r)) : mix(rings[2], rings[1], smoothstep(.52, .78, r));
   float a = grooves * depth;
-  vec3 colour = mix(mix(ink, tint, trace), ink, played * .9) * a;
+  vec3 colour = mix(ink, tint, ${TRACE}) * a;
   float over = max(dog * .93, held);
   colour = colour * (1. - over) + ink * over;
   paint = vec4(colour, a * (1. - over) + over);
@@ -258,7 +248,7 @@ function armMask(side) {
  * comes into view, and turned is how far round it is. `fps` is the most frames it draws a second. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
  * Where WebGL goes away later and stays away, the dotted record, `across` dots wide, stands in until it is back.
  */
-export function mountEngraving(canvas, { fps = 60, sound = motion, across = null } = {}) {
+export function mountEngraving(canvas, { fps = 60, across = null } = {}) {
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -283,9 +273,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let speed = 0;
   let turning = false;
   let heldUntil = 0;
-  // The needle: on the record or off it, how far into the song it is, and its swing as drawn.
+  // The needle: on the record or off it, and its swing as drawn.
   let down = true;
-  let along = 0;
   let swing = 0;
   let raised = 0;
   let swingTo = null;
@@ -294,9 +283,6 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let opened = -Infinity;
   let pointer = null;
   let near = { p: 0, x: 0, y: 0 };
-  // Heard: the music's own motion, while Move with the music is on.
-  let heard = null;
-  let warm = 0;
   let late = 0;
   let timer = 0;
 
@@ -365,15 +351,12 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   }
   const resting = () => (down ? 0 : LIFTED);
 
-  // At thirty frames a second or fewer, a record that hears the music is drawn in the motion's own frames, so the window
-  // wakes once for both.
-  const led = () => Boolean(heard) && fps <= 30;
   function step(now) {
     raf = 0;
     if (stopped || !size) return;
     // Out of sight, nothing is drawn until something asks again.
     if (!canvas.clientWidth) { last = 0; return; }
-    if (last && now - last < frameMs) { if (!led()) paint(); return; }
+    if (last && now - last < frameMs) { paint(); return; }
     if (last && late < LATE) late = now - last > SLOW_MS ? late + 1 : Math.max(0, late - 1);
     const lapse = last ? Math.min(200, now - last) : 16;
     last = now;
@@ -396,10 +379,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     const at = pointer && measure(pointer.x, pointer.y);
     if (at) { near.x = at.nx; near.y = at.ny; }
     near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - Math.max(REACH, HALF + 10 / at.one)) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
-    warm = ease(warm, heard ? heard.level : 0, WARM_MS);
-    if (draw(now) || heard) moving = true;
+    if (draw(now)) moving = true;
     if (!moving || document.hidden) last = 0;
-    else if (led()) return;
     else if (late < LATE && fps > 30) paint();
     else timer = setTimeout(() => { timer = 0; paint(); }, late < LATE ? Math.max(0, now + 1000 / fps - 13 - performance.now()) : STEP_MS);
   }
@@ -413,14 +394,11 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.viewport(0, 0, pixels, pixels);
     const share = (list) => list.map((value) => value / 255);
     gl.uniform1f(places.pitch, pitch);
-    // The song runs over the grooves that show, and leaves the thin last ones to its end.
-    gl.uniform1f(places.song, along && 0.9 + along * (0.9 - RECORD.inner / RECORD.rim) / pitch);
     gl.uniform1f(places.side, pixels);
     gl.uniform1f(places.turn, angle);
     gl.uniform1f(places.dark, colour.dark ? 1 : 0);
     gl.uniform1f(places.depth, rings.to && colour.coverLight > 0 ? 0.95 : 0.72);
     gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
-    gl.uniform1f(places.trace, TRACE + WARMTH * warm);
     gl.uniform3fv(places.ink, share(colour.ink));
     gl.uniform3fv(places.rings, colours.flatMap(share));
     gl.uniform2f(places.tile, tile[0], tile[1]);
@@ -459,17 +437,6 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   // While the window is being resized the last drawing scales with its box; it is drawn again once the size settles.
   const observer = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(resize, size ? 140 : 0); });
   const unlook = onLook(() => { if (!size) return; resize(); });
-  const unhear = sound.draw((values, now) => {
-    const on = !values.quiet || values.level > 0;
-    heard = on && turning && !reduced.matches ? { level: values.level } : null;
-    if (!size || !canvas.clientWidth || !(heard || warm)) return;
-    if (!led()) { paint(); return; }
-    if (late >= LATE && now - last < STEP_MS) return;
-    cancelAnimationFrame(raf);
-    clearTimeout(timer);
-    raf = timer = 0;
-    step(now);
-  });
   const wake = () => { if (!document.hidden && size) paint(); };
   // The dotted record in this one's place, on a canvas of its own: a canvas that had WebGL can't be drawn on any other way.
   let dots = null;
@@ -513,12 +480,6 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       if (on === down && !instant) { clearTimeout(lifting); lifting = 0; return; }
       if (!on && !instant) { lifting ||= setTimeout(() => move(false, false), STAYS_MS); return; }
       move(on, instant);
-    },
-    along(fraction) {
-      const next = Math.min(1, Math.max(0, Number(fraction) || 0));
-      if (next === along) return;
-      along = next;
-      wake();
     },
     open() { opened = performance.now(); if (!size) resize(); wake(); },
     // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
@@ -571,7 +532,6 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       clearTimeout(kept);
       observer.disconnect();
       unlook();
-      unhear();
       document.removeEventListener("visibilitychange", wake);
       reduced.removeEventListener("change", wake);
       context.stop();

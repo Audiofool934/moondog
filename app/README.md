@@ -45,9 +45,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Settings opened while it asks takes the sheet, and the first run returns when Settings closes.
 - Before anything is said, the lunar record stands alone over the composer: the brand's key visual as a living engraving, drawn at the screen's own resolution at any size.
   Its one groove winds in from the rim. It is printed in one ink with a trace of the cover's colours, and its turns are never closer than five of the window's pixels, so they make no moiré on a screen; the light on the vinyl stays still while the craters ride by.
-  One turn of the groove shows in ink: its head is the song's place, running in from the rim as the song goes.
-  The dog is a mosaic of bars, always whole and always still, and its earcup is blank with a slim, pale crescent moon in it (`earcup.mjs`). With Move with the music on (Settings › Appearance, or the switch at the record's upper left corner), the cover's colours come up a little in the grooves over a loud passage and sink back over a quiet one; the grooves themselves never move.
-  Whatever answers the music in the window does so over seconds. Nothing follows a beat, so a fast song moves it as calmly as a slow one (`music-motion.mjs`).
+  Its light never changes while it plays: not with the music, not with the song's place, not on a timer. It only turns, once in forty seconds.
+  The dog is a mosaic of bars, always whole and always still, and its earcup is blank with a slim, pale crescent moon in it (`earcup.mjs`). With Move with the music on (Settings › Appearance, or the switch at the record's upper left corner), the record stays as it is; the dotted lip under the composer and two of the full window's scenes, Hills and Signal, answer.
+  Whatever answers the music in the window does so over many seconds, and in its shape, never its brightness. Nothing follows a beat, so a fast song moves it as calmly as a slow one (`music-motion.mjs`).
   It draws at most thirty frames a second here and sixty in the full window, and none while nothing moves.
   Where the window has no WebGL it draws the terminal's own record in dots instead, and on a screen too slow for smooth motion the engraving turns in eight steps a second.
   When the graphics process ends or the Mac changes graphics cards, the record is drawn again by itself; if WebGL stays away, the dotted record stands in until it is back.
@@ -75,11 +75,11 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
   It can show one of five scenes in the record's place, engraved in the cover's colours and moved by the same music. The buttons in its corner, or the left and right arrow keys, choose between them, and the choice is kept.
   The picture that leaves breaks into halftone dots that shrink away while the next is drawn, also when a new album changes the sleeve. With reduced motion it changes at once.
-  Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last minute of the song lies behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes. The moon, here, over the mast and on a song's poster, wears its phase of the day, worked out from the date (`moon.mjs`).
-  Stars is the sky about its pole, exposed for as long as the song lasts: each trail grows from where its star was at the first note. Trails swell where the notes lie.
+  Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last few minutes of the song lie behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes. The moon, here, over the mast and on a song's poster, wears its phase of the day, worked out from the date (`moon.mjs`).
+  Stars is the sky about its pole, exposed for as long as the song lasts: each trail grows from where its star was at the first note.
   Signal is a radio mast on a hill: a ring leaves its tip for each moment of the music and carries that moment's notes outward, thick where they lie. The moon crosses the sky once in a song.
-  Sleeve is the playing album's own print, the picture an album without a cover wears in the Library, over the whole window: its ridges and towers rise with the notes, its rays and arches fill, its water runs higher. The sheet is inked line by line as the song goes.
-  Water is still water with the moon in it: every few seconds while music plays a drop falls, with Move with the music where the loudest note lies, and its rings cross the others and break the moon. The moon goes over once in a song.
+  Sleeve is the playing album's own print, the picture an album without a cover wears in the Library, over the whole window, drifting slowly. The sheet is inked line by line as the song goes.
+  Water is still water with the moon in it, swaying a little and slowly. The moon goes over once in a song.
   A scene draws at most thirty frames a second and none while nothing moves; with reduced motion it is a still picture that follows the song's place. The mini player is always the record.
   The full-window view can shrink to a small square; the pin turns upright and solid when it keeps the window on top.
   The arm and the wheel work there as above the words. A click anywhere else in it, or Esc, returns to the conversation; a drag moves the window. The pin also locks the view: while it is on, clicks and Esc stay on the record, and a second click on the pin releases it. The page moves the window itself, because a native drag region never passes it the click.
@@ -238,7 +238,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Type `/playlist` to name a new playlist.
   The search field finds playlists, albums, artists and songs at once; a click on a song's sleeve, a double-click or Enter plays it from the results.
   A playlist, an album or an artist opens one level down, as wide as the face, with a back arrow and Escape to go up; the face comes back where you left it.
-  Its rows show each song's album when there is room, a play mark on the number under the pointer, and moving bars on the song that plays; an album names its artist, and the name opens that artist.
+  Its rows show each song's album when there is room, a play mark on the number under the pointer, and three dots on the song that plays, dark while it sounds; an album names its artist, and the name opens that artist.
   Open a song's menu and choose **Add to Up next** to put it after the songs already queued.
   This works on an active Spotify device, in Moondog's Apple Music player, or in a NetEase queue started by Moondog.
   The current song keeps its position, including when paused.
