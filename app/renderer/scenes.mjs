@@ -46,6 +46,8 @@ const DROP_EVERY = 2.7;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
+// Out of sight this long, a scene gives its bitmap back, which at a large window's size is many megabytes.
+const KEPT_MS = 4000;
 const OPEN_MS = 1100;
 
 const HEAD = `#version 300 es
@@ -481,6 +483,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   let raf = 0;
   let last = 0;
   let settle = 0;
+  let kept = 0;
   let stopped = false;
   let turning = false;
   let speed = 0;
@@ -683,8 +686,11 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
   const paint = () => { if (!raf && !stopped) raf = requestAnimationFrame(step); };
   const wake = () => { if (!document.hidden) paint(); };
 
+  function release() { if (!stopped && !canvas.clientWidth) canvas.width = canvas.height = 1; }
   function resize() {
-    if (stopped || !canvas.clientWidth) return;
+    clearTimeout(kept);
+    if (stopped) return;
+    if (!canvas.clientWidth) { kept = setTimeout(release, KEPT_MS); return; }
     const { clientWidth: width, clientHeight: height } = canvas;
     const scale = Math.min(devicePixelRatio || 1, Math.sqrt(MOST / (width * height)));
     const [wide, high] = [Math.round(width * scale), Math.round(height * scale)];
@@ -726,7 +732,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       if (scene === "sleeve") opened = performance.now();
       wake();
     },
-    open() { opened = performance.now(); wake(); },
+    open() { opened = performance.now(); if (canvas.width === 1) resize(); wake(); },
     // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
     // Cleared after, as this canvas still shows until the next scene is drawn, and the picture would stand there twice.
     printOn(print) {
@@ -747,6 +753,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, onGone 
       stopped = true;
       cancelAnimationFrame(raf);
       clearTimeout(settle);
+      clearTimeout(kept);
       observer.disconnect();
       unlook();
       unhear();

@@ -110,13 +110,27 @@ try {
       await browser.send("Browser.crashGpuProcess").catch(() => {});
       await until(async () => {
         const state = await stateOf(canvas);
-        assert(!state.box, `${name} shows a white box after the graphics process ended`);
+        // A context is lost an instant before the page is told; a box that is still there after that stays.
+        if (state.box) {
+          await delay(250);
+          assert(!(await stateOf(canvas)).box, `${name} shows a white box after the graphics process ended (${time})`);
+        }
         return state.losses > losses && state.drawn;
       }, `${name} to be drawn again after the graphics process ended (${time})`, 20_000);
     }
     await delay(300);
     await picture(name);
   }
+  // Closed, the full window gives its graphics memory back; opened again, it is drawn as before.
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await until(() => evaluate(`["immersive-record", "scene"].every((name) => document.querySelector(\`[data-\${name}]\`).width === 1)`), "the closed full window to give back its memory", 10_000);
+  await evaluate('document.querySelector("[data-expand]").click()');
+  await until(async () => (await stateOf("scene")).drawn && evaluate('document.querySelector("[data-scene]").width > 1'), "the last scene to be drawn on opening again", 5_000);
+  await evaluate(`document.querySelector('[data-scene-button="record"]').click()`);
+  await until(async () => (await stateOf("immersive-record")).drawn && evaluate('document.querySelector("[data-immersive-record]").width > 1'), "the record to be drawn on opening again", 5_000);
+  await delay(1200);
+  await picture("record-again");
+  assert.match(await evaluate("window.moondogApp.graphicsReport()"), /^Graphics process ended: /u);
   console.log(`The record and every scene came back each time on ${process.platform}/${process.arch}.`);
 } catch (error) {
   if (page) await picture("failure").catch(() => {});

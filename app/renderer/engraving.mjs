@@ -45,6 +45,8 @@ const OPEN_MS = 900;
 const SLOW_MS = 45;
 const STEP_MS = 125;
 const LATE = 24;
+// Out of sight this long, the record gives its bitmap and masks back: at the full window's size they are many megabytes.
+const KEPT_MS = 4000;
 // The pitch classes in fifths from C.
 const FIFTHS = Array.from({ length: 12 }, (_, at) => at * 7 % 12);
 // The arm's swing off the record, about its pivot.
@@ -297,6 +299,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let raf = 0;
   let last = 0;
   let settle = 0;
+  let kept = 0;
   let stopped = false;
   let angle = 0;
   let speed = 0;
@@ -448,9 +451,21 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     return opening < 1 || !done;
   }
 
+  function release() {
+    if (stopped || canvas.clientWidth) return;
+    size = full = 0;
+    canvas.width = canvas.height = 1;
+    for (const index of [0, 1]) {
+      gl.activeTexture(gl.TEXTURE0 + index);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+  }
   function resize() {
+    clearTimeout(kept);
     const next = Math.floor(Math.min(canvas.clientWidth, canvas.clientHeight));
-    if (!next || stopped) return;
+    if (stopped) return;
+    if (!next) { kept = setTimeout(release, KEPT_MS); return; }
     const wanted = Math.min(4096, Math.round(next * (devicePixelRatio || 1)));
     size = next;
     if (wanted !== full) {
@@ -467,8 +482,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   const unlook = onLook(() => { if (!size) return; resize(); });
   const unhear = sound.draw((values) => {
     const on = !values.quiet || values.level > 0 || values.pulse > 0;
-    heard = on && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
-    if (size && canvas.clientWidth) paint();
+    heard = on && turning && !reduced.matches ? { level: values.level, pulse: values.pulse, chroma: values.chroma } : null;
+    if (size && canvas.clientWidth && (heard || hears)) paint();
   });
   const wake = () => { if (!document.hidden && size) paint(); };
   // The dotted record in this one's place, on a canvas of its own: a canvas that had WebGL can't be drawn on any other way.
@@ -514,13 +529,13 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       along = next;
       wake();
     },
-    open() { opened = performance.now(); wake(); },
+    open() { opened = performance.now(); if (!size) resize(); wake(); },
     // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
     printOn(print) { if (size && !context.lost) { draw(performance.now()); print.drawImage(canvas, 0, 0, print.canvas.width, print.canvas.height); } },
     // How far the record has turned, so another drawing of it can take over in place.
     get turned() { return angle; },
     // Drawn at once, before the next frame shows it, or that frame would have it as it was left.
-    set turned(next) { angle = next; if (size) draw(performance.now()); wake(); },
+    set turned(next) { angle = next; if (size) draw(performance.now()); else resize(); wake(); },
     near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; dots?.record.near(x, y); wake(); },
     spin(distance) {
       if (!size || !distance) return;
@@ -561,6 +576,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       cancelAnimationFrame(raf);
       clearTimeout(timer);
       clearTimeout(settle);
+      clearTimeout(kept);
       observer.disconnect();
       unlook();
       unhear();

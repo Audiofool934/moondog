@@ -50,6 +50,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   It draws at most thirty frames a second here and sixty in the full window, and none while nothing moves.
   Where the window has no WebGL it draws the terminal's own record in dots instead, and on a screen too slow for smooth motion the engraving turns in eight steps a second.
   When the graphics process ends or the Mac changes graphics cards, the record is drawn again by itself; if WebGL stays away, the dotted record stands in until it is back.
+  A closed full window gives back its graphics memory after a few seconds, and a problem report says why the graphics process last ended.
   It turns while music plays and rests when it stops, coming up to speed and running down like a platter.
   Its tonearm rests on it while music plays and swings off when the music stops; a click on the arm pauses, and another plays.
   A pointer near the arm lights it without moving it: the arm darkens as the pointer comes closer, most around the pointer, so the light follows it along the arm.
