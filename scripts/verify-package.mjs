@@ -22,13 +22,13 @@ const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-// The package was 1.63 MB packed, 5.99 MB unpacked and 233 files on 2026-12-26, all of it in use. These
+// The package was 1.81 MB packed, 6.44 MB unpacked and 248 files on 2026-12-27, all of it in use. These
 // ceilings leave about a tenth above that, so that pull requests which each pass also pass together. They
 // catch bulk accidents, such as a build folder; the paths and the size of each file are checked below. When
 // the package comes near one, first look for what it no longer needs, then raise it by about a tenth.
-const maximumPackedBytes = 1_800_000;
-const maximumUnpackedBytes = 6_600_000;
-const maximumEntries = 260;
+const maximumPackedBytes = 2_000_000;
+const maximumUnpackedBytes = 7_100_000;
+const maximumEntries = 270;
 // The largest file of Moondog's own was 462 KB. The bundled score renderer is 1.17 MB.
 const maximumFileBytes = 600_000;
 const largeFiles = new Map([["src/integrations/score/vendor/dawn-sdk.mjs", 1_300_000]]);
