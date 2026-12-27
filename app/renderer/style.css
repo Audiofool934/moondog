@@ -276,8 +276,8 @@
 .send .icon:not(.disc-glyph) { width: 15px; height: 15px; stroke-width: 2; }
 
 /* A record button (disc.mjs): no ground of its own. Its grooves and label are ink, its glyph is paper, and the
-   label's edge is crisp against the dots around it. While what it started is going, two glints turn round the
-   grooves; with reduced motion they stay where they are. A disabled one is a pale blank disc. */
+   label's edge is crisp against the dots around it. While what it started is going, two glints
+   lie on the grooves, still. A disabled one is a pale blank disc. */
 .disc, .disc:hover, .disc:disabled { background: none; }
 .disc { color: var(--solid); }
 .disc-art { display: block; overflow: visible; }
@@ -285,10 +285,8 @@
 .disc-art .disc-label { fill: var(--solid); transition: fill 140ms var(--soft); }
 .disc .disc-glyph { color: var(--on-solid); }
 .disc-glyph.icon { stroke-width: 1.6; }
-.disc-glints { opacity: 0; transform-box: view-box; transform-origin: 50% 50%; transition: opacity 400ms var(--soft); }
-.disc.turning .disc-glints { opacity: 1; animation: disc-turn 4.8s linear infinite; }
-@keyframes disc-turn { to { rotate: 1turn; } }
-@media (prefers-reduced-motion: reduce) { .disc.turning .disc-glints { animation: none; } }
+.disc-glints { opacity: 0; transition: opacity 400ms var(--soft); }
+.disc.turning .disc-glints { opacity: 1; }
 .disc:disabled .disc-grooves, .disc:disabled .disc-glints { opacity: 0; }
 .disc:disabled .disc-label { fill: rgb(var(--ink-rgb) / 0.12); }
 .disc:disabled .disc-glyph { color: var(--surface); }
@@ -356,7 +354,8 @@ button.mention:is(:hover, :focus-visible) { text-decoration: underline; text-und
 .corner { position: absolute; right: 12px; color: var(--text-2); opacity: 0; -webkit-app-region: no-drag;
   transition: opacity 420ms var(--soft), background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .corner[data-pin] { top: 10px; }
-.corner[data-song-poster] { top: 10px; right: 174px; }
+/* Beside the scenes' six buttons, which begin 48px from the edge. */
+.corner[data-song-poster] { top: 10px; right: calc(48px + 6 * 28px + 5 * 2px + 8px); }
 .corner[hidden] { display: none; }
 .corner.scenes { top: 10px; right: 48px; display: flex; gap: 2px; }
 .scenes .tool { color: var(--text-3); }

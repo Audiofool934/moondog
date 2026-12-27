@@ -80,7 +80,7 @@ export { menuKey };
 
 /**
  * A song's row: its place or its sound, its sleeve, its name over who made it, and the album at the row's end
- * when there is room. The number turns into a play mark under the pointer, and into moving bars while the song
+ * when there is room. The number turns into a play mark under the pointer, and into three dots while the song
  * plays. `update` redraws it for an entry; the caller adds what is its own (selection, dragging).
  */
 export function songRow({ t, onPlay, onMenu }) {

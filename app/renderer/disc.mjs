@@ -2,7 +2,7 @@
 // conversation is drawn, in dots. A ring of grooves in dots at the record's own pitch runs round a solid label, and
 // the glyph sits whole on the label, as the dog does on the record. A pointer near the button lights the dots
 // closest to it, as a pointer near the tonearm lights the arm. While what the button started is going (music from
-// this playlist, a reply being written), two glints travel the grooves, as they do on the logo while music plays.
+// this playlist, a reply being written), two glints lie on the grooves. They stay where they are: light that sweeps round is tiring beside words.
 import { SCREEN } from "./halftone.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -27,7 +27,7 @@ const GLINTS = [[-0.91, 0.5], [2.44, 0.42]];
 
 /**
  * Makes button a record button of size px, with the glyph (an icon symbol's name) on its label. Returns
- * { setTurning(on) }: turning shows the glints and sends them round the grooves.
+ * { setTurning(on) }: turning shows the glints.
  */
 export function discButton(button, { size, glyph, label = 0.32, fill = false }) {
   const center = size / 2;
@@ -44,7 +44,7 @@ export function discButton(button, { size, glyph, label = 0.32, fill = false }) 
       const x = center + Math.cos(angle) * ring;
       const y = center + Math.sin(angle) * ring;
       dots.push({ node: shape("circle", { cx: x.toFixed(2), cy: y.toFixed(2), r: DOT, "fill-opacity": strength }, grooves), x, y, strength });
-      // The glints are the same dots lit along two arcs; they turn with their group.
+      // The glints are the same dots lit along two arcs.
       const lit = Math.max(0, ...GLINTS.map(([at, width]) => 1 - Math.abs(Math.atan2(Math.sin(angle - at), Math.cos(angle - at))) / width));
       if (lit > 0) shape("circle", { cx: x.toFixed(2), cy: y.toFixed(2), r: DOT * 1.15, "fill-opacity": (lit * (1 - strength) + 0.05).toFixed(2) }, glints);
     }

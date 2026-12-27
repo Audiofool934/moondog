@@ -50,8 +50,9 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   function change(next, resized) {
     const record = room.record();
     // The record grows out of its place above the words and goes back to it, unless the window itself changes size.
-    const passes = !resized && view === "record" && !room.recordAway();
-    const from = passes ? (next ? $("record") : canvas).getBoundingClientRect() : null;
+    // Either way it goes on from where the other has turned to.
+    const same = (resized || view === "record") && !room.recordAway();
+    const from = same && !resized ? (next ? $("record") : canvas).getBoundingClientRect() : null;
     root.hidden = !next;
     root.querySelector(".leaving")?.remove();
     $("window").classList.toggle("immersed", next);
@@ -67,15 +68,16 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
       }
       deep.tint(room.colours(), true);
       renderView();
-      // One record: it takes over where the other has turned to. Only a record with no place to come from is cut afresh.
-      if (from) { if (record?.turned !== undefined) deep.turned = record.turned; } else deep.open?.();
+      // Only a record with no other to take over from is cut afresh.
+      if (!same) deep.open?.();
+      else if (record?.turned !== undefined) deep.turned = record.turned;
       root.classList.add("hovered");
       root.focus({ preventScroll: true });
       travel(canvas, from);
     } else {
       root.classList.remove("hovered");
       room.onLeave();
-      if (from && deep?.turned !== undefined && record) record.turned = deep.turned;
+      if (same && deep?.turned !== undefined && record) record.turned = deep.turned;
       if (from) requestAnimationFrame(() => { if (!on()) travel($("record"), from); });
     }
     turn();
