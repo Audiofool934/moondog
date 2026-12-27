@@ -3,6 +3,7 @@
 // above lends the page.
 import { look, onLook } from "../app/renderer/halftone.mjs";
 import { grooveColours } from "../app/renderer/mood.mjs";
+import { motion } from "../app/renderer/music-motion.mjs";
 import { playsBand, printPoster, songBand } from "../app/renderer/poster.mjs";
 import { mountScenes } from "../app/renderer/scenes.mjs";
 import { PICTURES, sleeveShape } from "../app/renderer/sleeves.mjs";
@@ -72,16 +73,25 @@ dark.addEventListener("change", tint);
 // A scene is made when it comes near the window's edge, and moves only while it is in it.
 function mountNear(canvas, { first, ready = () => {}, missing }) {
   let scenes = null;
+  let near = false;
+  // Off the screen a scene hears that it is quiet, once, and then nothing, or it would be drawn on while the music plays.
+  let told = false;
+  const sound = { draw: (fn) => motion.draw((values, now) => {
+    if (near) fn(values, now);
+    else if (!told) fn({ ...values, level: 0, quiet: true }, now);
+    told = !near;
+  }) };
   const watch = new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting && !scenes) {
-      scenes = mountScenes(canvas, { scene: first });
+    near = entry.isIntersecting;
+    if (near && !scenes) {
+      scenes = mountScenes(canvas, { scene: first, sound });
       if (!scenes) { missing(); watch.disconnect(); return; }
       drawn.push(scenes);
       tint();
       ready(scenes);
       scenes.open();
     }
-    scenes?.turn(entry.isIntersecting);
+    scenes?.turn(near);
   }, { rootMargin: "80px" });
   watch.observe(canvas);
 }

@@ -183,6 +183,7 @@ main, .liner { width: var(--page); margin-inline: auto; }
   text-decoration: underline transparent 1px; text-underline-offset: 0.35em; transition: color 300ms ease, text-decoration-color 300ms ease; }
 .scene-names button:hover { color: var(--text); }
 .scene-names button[aria-pressed="true"] { color: var(--text); text-decoration-color: currentColor; }
+.scenes .sound { display: flex; margin: 14px auto 0; }
 .scene-line { margin: 6px 0 0; padding: 0 var(--gutter); color: var(--text-3); font: 14px/1.5 var(--sans); text-align: center; }
 
 /* The page ends on the hills from the app's full window, from one edge of the screen to the other. */
