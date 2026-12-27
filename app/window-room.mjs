@@ -18,6 +18,7 @@ import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
+import { mirrorsSource } from "../src/core/library-names.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { createListenerRuntime } from "../src/runtime/listener-runtime.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
@@ -1529,7 +1530,16 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const wanted = new Set(idsOf(data));
       const entries = (source?.entries ?? []).filter((entry) => wanted.has(entry.id)).map((entry) => (entry.kind === "made"
         ? { kind: "made", id: entry.made_id, title: entry.title } : { ...entry, refs: entry.refs }));
-      if (entries.length) library.addEntries(String(data.playlistId ?? ""), entries, { addedBy: "listener" });
+      if (!entries.length) return;
+      const name = typeof data.playlistName === "string" ? data.playlistName.trim() : "";
+      if (name) {
+        send({ type: "library-made", id: library.savePlaylist({ name, entries }).id, unnamed: true });
+        return;
+      }
+      const playlistId = String(data.playlistId ?? "");
+      if (mirrorsSource(playlistId)) return;
+      const { added, already } = library.addEntries(playlistId, entries, { addedBy: "listener", repeats: data.again === true });
+      send({ type: "library-copied", added, already, request: { fromPlaylistId: from, ids: [...wanted], playlistId } });
     },
     // The listener's own save: the song or made track playing now, into Saved or a playlist.
     "library-save": async (data) => {
@@ -1541,7 +1551,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
           ...(entry?.kind === "made" ? { madeTrackId: entry.id } : {}),
           ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
           ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {})
-        }, { by: "listener", ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
+        }, { by: "listener", repeats: data.again === true, ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
         send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already,
           ...(entry ? { selection: data.selection } : {}) });
       } catch (error) { libraryNotice(error); }

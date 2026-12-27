@@ -13,7 +13,7 @@ import { MoondogApplication } from "../../src/core/moondog-application.mjs";
 import { createLocalMusic } from "../../src/integrations/local-music/local-music.mjs";
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { addedReceipt, addTargets, confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
 import { dropHint, droppedPaths } from "../../app/renderer/drops.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
@@ -929,6 +929,14 @@ test("Keep saves the selected recording after playback advances, using only obse
   const generated = last("preview").tracks[0].keepRef;
   await post({ type: "library-save", selection: catalog, playlistId: playlist.id });
   assert.deepEqual(store.playlist(playlist.id).entries[0].refs, { apple_music_id: ids[0] });
+  await post({ type: "library-save", selection: catalog, playlistId: playlist.id });
+  assert.deepEqual([last("library-saved").added, last("library-saved").already, store.playlist(playlist.id).entries.length], [0, 1, 1]);
+  await post({ type: "library-save", selection: catalog, playlistId: playlist.id, again: true });
+  assert.equal(store.playlist(playlist.id).entries.length, 2);
+  store.removeEntries(playlist.id, store.playlist(playlist.id).entries[1].id);
+  store.saveSourceLibrary("local", [{ title: "Mine", artist_credit: "Jon Oak", refs: { local_id: made.id } }], { name: "Local music" });
+  await post({ type: "library-save", selection: catalog, playlistId: "library:local" });
+  assert.deepEqual([last("notice").code, store.playlist("library:local").entries.length], ["library_mirrors_source", 1]);
   await post({ type: "library-save", selection: generated });
   assert.equal(store.playlist("saved").entries[0].made_id, made.id);
   retained = false;
@@ -937,6 +945,58 @@ test("Keep saves the selected recording after playback advances, using only obse
   assert.equal(store.playlist(playlist.id).entries.length, 1);
   await post({ type: "library-save" });
   assert.equal(last("notice").code, "library_recording_gone");
+});
+
+test("a song is added to a playlist with an answer, once unless asked again, whether it is a file or a service's", async (t) => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const file = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
+  store.saveSourceLibrary("local", [{ title: "Pocket rain", artist_credit: "Mara Vale", refs: { local_id: file } }], { name: "Local music" });
+  store.addEntries("saved", [{ title: "First Light", artist_credit: "Luna Vale", refs: { spotify_uri: "spotify:track:one" } }]);
+  const target = store.savePlaylist({ name: "Evening" });
+  const messages = [];
+  let receive;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: application(store), runtime }, {
+    port: { on(_type, fn) { receive = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget() });
+  t.after(async () => { quit.abort(); await room; store.close(); });
+  await tick();
+  const last = (type) => messages.findLast((message) => message.type === type);
+  const send = (data) => receive({ data });
+  const count = () => store.playlist(target.id).entries.length;
+  const asked = [], notices = [];
+  const words = windowStrings("en");
+  const original = globalThis.window;
+  let accept = false;
+  globalThis.window = { moondogApp: { confirm: async (question) => { asked.push(question); return accept; } } };
+  t.after(() => { globalThis.window = original; });
+  const receipt = (data) => addedReceipt({ ...data, name: "Evening" }, { t: words, notice: (text) => notices.push(text), again: () => send({ type: "library-entries-copy", ...data.request, again: true }) });
+
+  let expected = 0;
+  for (const from of ["library:local", "saved"]) {
+    const [entry] = store.playlist(from).entries;
+    let offered;
+    const actions = libraryActions({ state: { library: store.view() }, t: () => words, send, menu: async (items) => { offered = items.find((item) => item.id === "add").submenu; return `to:${target.id}`; } });
+    const add = async () => { await actions.entryMenu(entry, null, { from, now: null }); await tick(); await receipt(last("library-copied")); await tick(); };
+    await add();
+    assert.deepEqual(offered.filter((item) => item.id).map((item) => item.label), ["New playlist", "Evening"], "a list that mirrors a folder is not offered");
+    assert.deepEqual([count(), notices.at(-1)], [expected += 1, "Saved to Evening."]);
+    accept = false;
+    await add();
+    assert.deepEqual([count(), asked.at(-1).message, asked.at(-1).confirm], [expected, "Already in Evening.", "Add again"]);
+    accept = true;
+    await add();
+    assert.equal(count(), expected += 1);
+  }
+  send({ type: "library-entries-copy", fromPlaylistId: "saved", ids: [store.playlist("saved").entries[0].id], playlistId: "library:local" });
+  await tick();
+  assert.equal(store.playlist("library:local").entries.length, 1);
+  send({ type: "library-entries-copy", fromPlaylistId: "library:local", ids: [store.playlist("library:local").entries[0].id], playlistName: "New playlist" });
+  await tick();
+  const made = last("library-made");
+  assert.deepEqual([made.unnamed, store.playlist(made.id).name, store.playlist(made.id).entries.map((entry) => entry.title)], [true, "New playlist", ["Pocket rain"]]);
+  assert.deepEqual(addTargets([], words).map((item) => item.label), ["New playlist"], "with no playlist yet there is still one to make");
+  await receipt({ added: 2, already: 1 });
+  assert.equal(notices.at(-1), "Added 2 to Evening. Already there: 1.");
 });
 
 test("the window gets the library, edits it, and hears the terminal's changes", async () => {

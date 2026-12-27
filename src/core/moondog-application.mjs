@@ -25,7 +25,7 @@ import { drawnMusicMap, placeMusicMap, readMusicMap } from "./music-map.mjs";
 
 // How many artists the host is asked to place in one answer; the rest are placed beside these.
 const MUSIC_MAP_ASKED = 240;
-import { albumFamily, albumSleeves, albumTitle, matchLibraryNames } from "./library-names.mjs";
+import { albumFamily, albumSleeves, albumTitle, matchLibraryNames, mirrorsSource } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
@@ -1185,7 +1185,7 @@ export class MoondogApplication {
    * Keeps songs or made tracks in the library: in Saved when no playlist is named, in a playlist by id, or
    * in a new playlist by name. by says who chose to keep them: the listener, or Moondog at their request.
    */
-  async saveToLibrary({ from = "now_playing", songs, madeTrackId, playlistId, playlistName, folderId, artwork } = {}, { by = "listener", signal, observedSong } = {}) {
+  async saveToLibrary({ from = "now_playing", songs, madeTrackId, playlistId, playlistName, folderId, artwork } = {}, { by = "listener", signal, observedSong, repeats = true } = {}) {
     const library = this.requireLibrary();
     // The window may still be choosing a destination for a song its player already observed.
     const entries = observedSong ? [observedSong] : await this.#entriesToSave({ from, songs, madeTrackId }, { signal });
@@ -1206,7 +1206,8 @@ export class MoondogApplication {
         titles: entries.map((entry) => entry.title) };
     }
     const target = playlistId ?? SAVED_PLAYLIST_ID;
-    const added = library.addEntries(target, entries, { addedBy: by });
+    if (mirrorsSource(target)) throw Object.assign(new Error("That list follows a music folder or service. Choose another playlist."), { code: "library_mirrors_source" });
+    const added = library.addEntries(target, entries, { addedBy: by, repeats });
     const playlist = library.playlist(target);
     fillAlbums(playlist, added);
     return { playlist: { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name, ...(playlist.saved ? { saved: true } : {}) },
