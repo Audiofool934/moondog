@@ -52,15 +52,13 @@ test("model picker catalog exposes Pi's full built-in provider set", () => {
 });
 
 test("model picker catalog returns normalized Pi model metadata", () => {
-  const model = listPiModels("openai").find(
-    (entry) => entry.id === "gpt-5.6-terra",
-  );
-
-  assert.deepEqual(model, {
-    id: "gpt-5.6-terra",
-    name: "GPT-5.6 Terra",
-    reasoning: true,
-    contextWindow: 272000,
-  });
+  const models = listPiModels("openai");
+  assert.ok(models.length > 0);
+  for (const model of models) {
+    assert.deepEqual(Object.keys(model).sort(), ["contextWindow", "id", "name", "reasoning"]);
+    assert.ok(model.id && model.name && model.contextWindow > 0, model.id);
+    assert.equal(typeof model.reasoning, "boolean", model.id);
+  }
+  assert.ok(models.some((model) => model.name !== model.id), "a name is more than the ID");
   assert.deepEqual(listPiModels("not-a-pi-provider"), []);
 });

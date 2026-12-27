@@ -702,96 +702,43 @@ test("private-history rediscovery becomes a prompt-local plan without exposing p
   services.close();
 });
 
-test("private historical returns become a prompt-local plan without exposing provider IDs", async () => {
-  const services = createAppleProjectionDomainServices({
-    projection: fakeProjection(),
-    listeningHistoryStore: fakeListeningHistoryStore(),
-    subjectId: "11111111-1111-4111-8111-111111111111",
+for (const { name, method, title, facts, externalId, context } of [
+  { name: "historical returns", method: "getHistoricalReturnCandidates", title: "Recurring Light", externalId: "0VjIjW4GlUZAMYd2vXMi3b",
+    context: "historical_return", facts: { return_count: 3, longest_gap_days: 730 } },
+  { name: "back-to-back sequences", method: "getBackToBackCandidates", title: "Fictional Echo", externalId: "6rqhFgbbKwnb9MLmUQDhG6",
+    context: "back_to_back", facts: { burst_count: 2, maximum_consecutive_plays: 4 } },
+]) {
+  test(`private ${name} become a prompt-local plan without exposing provider IDs`, async () => {
+    const services = createAppleProjectionDomainServices({
+      projection: fakeProjection(),
+      listeningHistoryStore: fakeListeningHistoryStore(),
+      subjectId: "11111111-1111-4111-8111-111111111111",
+    });
+    services.beginPrompt();
+
+    const candidates = await services[method]({ limit: 1 });
+    assert.equal(candidates.state, "ready");
+    assert.equal(candidates.candidate_scope, "private_history");
+    if (context === "back_to_back") assert.equal(candidates.minimum_consecutive_plays, 2);
+    const [track] = candidates.tracks;
+    assert.equal(track.title, title);
+    for (const [fact, value] of Object.entries(facts)) assert.equal(track[context][fact], value, fact);
+    assert.equal("external_refs" in track, false);
+    assert.equal(JSON.stringify(candidates).includes(externalId), false);
+
+    const [trusted] = services.getTrustedTracks([track.track_ref_id]);
+    assert.equal(trusted.external_refs[0].external_id, externalId);
+    const plan = await services.buildPlaylistPlan({
+      intent: "Plan 1 track from my history.",
+      requestedTrackCount: 1,
+      candidateSetIds: [candidates.candidate_set_id],
+      trackRefs: [{ trackRefId: track.track_ref_id, selectionReason: "It fits the request." }],
+      orderingNotes: "One track stands alone.",
+    });
+    assert.deepEqual(plan.tracks[0].history_context, { kind: context });
+    services.close();
   });
-  services.beginPrompt();
-
-  const candidates = await services.getHistoricalReturnCandidates({ limit: 1 });
-
-  assert.equal(candidates.state, "ready");
-  assert.equal(candidates.candidate_scope, "private_history");
-  assert.equal(candidates.tracks[0].title, "Recurring Light");
-  assert.equal(candidates.tracks[0].historical_return.return_count, 3);
-  assert.equal(candidates.tracks[0].historical_return.longest_gap_days, 730);
-  assert.equal("external_refs" in candidates.tracks[0], false);
-  assert.doesNotMatch(JSON.stringify(candidates), /0VjIjW4GlUZAMYd2vXMi3b/u);
-
-  const [trustedTrack] = services.getTrustedTracks([
-    candidates.tracks[0].track_ref_id,
-  ]);
-  assert.equal(
-    trustedTrack.external_refs[0].external_id,
-    "0VjIjW4GlUZAMYd2vXMi3b",
-  );
-  const plan = await services.buildPlaylistPlan({
-    intent: "Plan 1 track that returned after a long gap.",
-    requestedTrackCount: 1,
-    candidateSetIds: [candidates.candidate_set_id],
-    trackRefs: [
-      {
-        trackRefId: candidates.tracks[0].track_ref_id,
-        selectionReason: "It reappeared after multiple bounded long gaps.",
-      },
-    ],
-    orderingNotes: "One historical return stands alone.",
-  });
-  assert.deepEqual(plan.tracks[0].history_context, {
-    kind: "historical_return",
-  });
-
-  services.close();
-});
-
-test("private back-to-back sequences become a prompt-local plan without exposing provider IDs", async () => {
-  const services = createAppleProjectionDomainServices({
-    projection: fakeProjection(),
-    listeningHistoryStore: fakeListeningHistoryStore(),
-    subjectId: "11111111-1111-4111-8111-111111111111",
-  });
-  services.beginPrompt();
-
-  const candidates = await services.getBackToBackCandidates({ limit: 1 });
-
-  assert.equal(candidates.state, "ready");
-  assert.equal(candidates.candidate_scope, "private_history");
-  assert.equal(candidates.minimum_consecutive_plays, 2);
-  assert.equal(candidates.tracks[0].title, "Fictional Echo");
-  assert.equal(candidates.tracks[0].back_to_back.burst_count, 2);
-  assert.equal(
-    candidates.tracks[0].back_to_back.maximum_consecutive_plays,
-    4,
-  );
-  assert.equal("external_refs" in candidates.tracks[0], false);
-  assert.doesNotMatch(JSON.stringify(candidates), /6rqhFgbbKwnb9MLmUQDhG6/u);
-
-  const [trustedTrack] = services.getTrustedTracks([
-    candidates.tracks[0].track_ref_id,
-  ]);
-  assert.equal(
-    trustedTrack.external_refs[0].external_id,
-    "6rqhFgbbKwnb9MLmUQDhG6",
-  );
-  const plan = await services.buildPlaylistPlan({
-    intent: "Plan 1 track played in an adjacent sequence.",
-    requestedTrackCount: 1,
-    candidateSetIds: [candidates.candidate_set_id],
-    trackRefs: [
-      {
-        trackRefId: candidates.tracks[0].track_ref_id,
-        selectionReason: "It appears in a bounded adjacent playback sequence.",
-      },
-    ],
-    orderingNotes: "One sequence stands alone.",
-  });
-  assert.deepEqual(plan.tracks[0].history_context, {
-    kind: "back_to_back",
-  });
-  services.close();
-});
+}
 
 test("private-history Time Machine spans years without exposing provider IDs", async () => {
   const services = createAppleProjectionDomainServices({

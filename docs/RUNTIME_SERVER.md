@@ -395,7 +395,7 @@ The desktop's are reached over the client's connection, by the same [player brid
 - **Logging out or shutting down** interrupts the run and saves it, within the time the system allows.
 - **A crash of the server** takes the rooms with it. The clients start another one and open the same conversation, with the saved text marked interrupted. The desktop's page loads again, so its music stops. Pictures not sent yet stay in its composer.
 
-[Tests](../tests/runtime/server-rooms.test.mjs) run real servers with both kinds of client, temporary state, and a made-up model:
+Tests of [shared rooms](../tests/runtime/server-rooms.test.mjs) and of [restarts](../tests/runtime/server-rooms-restart.test.mjs) run real servers with both kinds of client, temporary state, and a made-up model:
 
 - A reply asked for in the terminal grows in the desktop at the same time, and either stops it.
 - A reply outlives the terminal and the window that asked for it, and is saved whole.

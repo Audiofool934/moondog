@@ -66,7 +66,7 @@
     "doctor": "node --disable-warning=ExperimentalWarning scripts/moondog.mjs doctor",
     "validate:contracts": "node scripts/validate-contracts.mjs",
     "lint": "oxlint app gateway scripts site src tests",
-    "test": "npm run lint && node --test --test-shard=${MOONDOG_TEST_SHARD:-1/1} tests/contracts/*.test.mjs tests/core/*.test.mjs tests/importers/*.test.mjs tests/runtime/*.test.mjs gateway/tests/*.test.mjs"
+    "test": "npm run lint && node --test --test-concurrency=$(node -p 'os.availableParallelism() + 1') --test-shard=${MOONDOG_TEST_SHARD:-1/1} tests/contracts/*.test.mjs tests/core/*.test.mjs tests/importers/*.test.mjs tests/runtime/*.test.mjs gateway/tests/*.test.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.0",
