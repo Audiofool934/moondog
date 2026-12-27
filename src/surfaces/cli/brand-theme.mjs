@@ -194,8 +194,8 @@ export function createMoondogTheme({ mode = "auto", environment = process.env } 
   const accent = foreground("accent");
   const success = foreground("success");
   // Sixteen colors have no orange, and their yellow can't be read on white, so there a caution is bold ink.
-  const onWhite = light || (terminal && detectedMode(env) === "paper");
-  const warning = depth === 0 || !onWhite || (depth !== 4 && !terminal) ? foreground("warning") : bold;
+  // A terminal that keeps its own colors may be white without saying so.
+  const warning = depth && (terminal || (light && depth === 4)) ? bold : foreground("warning");
   const error = foreground("error");
   const prism = Object.freeze(prismOrder.map(foreground));
   let background = plain;

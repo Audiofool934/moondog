@@ -37,6 +37,7 @@ test("a caution is never yellow on white, and a terminal's own colors still prin
   const warning = (mode, environment) => createMoondogTheme({ mode, environment }).warning("careful");
   assert.equal(warning("paper", { TERM: "xterm" }), "\x1b[1mcareful\x1b[22m");
   assert.equal(warning("terminal", { TERM: "xterm-256color", COLORFGBG: "0;15" }), "\x1b[1mcareful\x1b[22m");
+  assert.equal(warning("terminal", { TERM: "xterm-256color" }), "\x1b[1mcareful\x1b[22m");
   assert.equal(warning("charcoal", { TERM: "xterm" }), "\x1b[33mcareful\x1b[39m");
   assert.equal(warning("paper", { TERM: "xterm", NO_COLOR: "1" }), "careful");
   assert.equal(createMoondogTheme({ mode: "terminal", environment: { TERM: "xterm" } }).faint("keys"), "\x1b[2mkeys\x1b[22m");
