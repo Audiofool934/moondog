@@ -1,6 +1,19 @@
 // Screen text in Brazilian Portuguese (informal você).
 // Keys are the English sentences in the source; scripts/i18n-strings.mjs lists them.
 export default {
+  "Find your own files by how they sound": "Encontre seus arquivos pelo som",
+  "Download the sound model and listen to your files": "Baixe o modelo de som e ouça seus arquivos",
+  "Delete the sound model and what it learned": "Exclua o modelo de som e o que ele aprendeu",
+  "Use `/library sound on` or `/library sound off`.": "Use `/library sound on` ou `/library sound off`.",
+  "Deleted the sound model and what it learned. Your files are untouched.": "O modelo de som e o que ele aprendeu foram excluídos. Seus arquivos continuam intactos.",
+  "{size} MB": "{size} MB",
+  "Downloading the sound model… {received} of {total}": "Baixando o modelo de som… {received} de {total}",
+  "Moondog can listen to a little of each of your files, to find songs that sound alike or fit a description. It runs on this computer and uploads no audio. Turn it on with `/library sound on`, a download of {size}.": "O Moondog pode ouvir um trecho de cada arquivo para encontrar músicas que soam parecidas ou combinam com uma descrição. Roda neste computador e não envia áudio. Ative com `/library sound on`, um download de {size}.",
+  "Listening to your files in the background: {heard} of {total} songs so far.": "Ouvindo seus arquivos em segundo plano: {heard} de {total} músicas até agora.",
+  "Moondog has listened to {heard} of {total} songs.": "O Moondog ouviu {heard} de {total} músicas.",
+  "Install FFmpeg so it can hear the others.": "Instale o FFmpeg para que ele possa ouvir as outras.",
+  "Ask for one of your own songs by its mood or sound, or for songs like another.": "Peça uma das suas músicas pelo clima ou som, ou músicas parecidas com outra.",
+  "Listen for a sound": "Procurar pelo som",
   "List your music folders": "Ver suas pastas de música",
   "Add a folder of your own music files": "Adicionar uma pasta com seus arquivos de música",
   "Take out a music folder": "Remover uma pasta de música",

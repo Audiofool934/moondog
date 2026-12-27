@@ -194,9 +194,11 @@ test("a scan leaves songs that are only in iCloud where they are, and reads them
   const id = idOf("Midnight Lines");
   assert.equal(library.playlist(LOCAL_LIBRARY_ID).entries[0].artist_credit, "Mara Vale");
   assert.equal(local.has(id), true, "it can be played, which downloads it");
+  assert.equal(await local.onlyInCloud(file), true);
   const { mtime } = await stat(file);
   await writeFile(file, sound);
   await utimes(file, mtime, mtime);
+  assert.equal(await local.onlyInCloud(file), false);
   await local.scan();
   assert.deepEqual([songs(), idOf("Midnight Lines (2019)")], [["Midnight Lines (2019)"], id]);
   // Taken off the Mac again, it keeps what was read.

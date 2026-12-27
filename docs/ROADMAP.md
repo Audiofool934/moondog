@@ -169,7 +169,7 @@ This is not a wall-first or collection-first app like Roon: the flip raises the 
   The selected name appears above the input.
   `/library close` leaves that selection.
 
-Later layers, not in 0.4.0: local files and their playback, MuQ-MuLan analysis and a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
+Later layers, not in 0.4.0: local files and their playback, finding them by sound, a layout by sound, music databases such as MusicBrainz, and the flip in the iPhone app ([MUSIC_DECENTRALIZATION.md](MUSIC_DECENTRALIZATION.md)).
 
 ### First-run journey
 

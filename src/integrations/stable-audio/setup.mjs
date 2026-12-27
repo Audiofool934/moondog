@@ -5,13 +5,14 @@
 // The terminal and the window are separate processes on that folder: a lock file names the process
 // that runs the job, and that process writes its progress to a status file the other one reads.
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
-import { access, constants, lstat, mkdir, open, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { access, constants, lstat, mkdir, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { checkStableAudioInstall, createLocalGenerator, readGenerationSettings, readSavedSettings, resolveGenerationSettingsFile, resolveStableAudioManagedRoot, stableAudioPrompt, stableAudioPython, writeGenerationSettings } from "./local-generator.mjs";
+import { downloadVerified, sha256File, setupCancelled as cancelled, setupError } from "../verified-download.mjs";
 import { DEFAULT_STABLE_AUDIO_MODEL, isStableAudioModel, STABLE_AUDIO_SOURCES, stableAudioRuntime, stableAudioRuntimeModels, stableAudioSources } from "./sources.mjs";
 
 const MB = 1024 ** 2;
@@ -26,8 +27,6 @@ const POLL_MS = 1000;
 // A lock file still being written is unreadable for a moment; one unreadable for longer is left over.
 const LOCK_WRITE_MS = 5000;
 
-const setupError = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
-const cancelled = () => setupError("setup_cancelled", "The download was cancelled.");
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /** The listener's agreement to the licenses, kept with the settings so removing the install keeps it. */
@@ -72,15 +71,6 @@ async function writeJson(file, value) {
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   await rename(temporary, file);
 }
-async function sha256File(file, signal) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) {
-    if (signal?.aborted) throw cancelled();
-    hash.update(chunk);
-  }
-  return hash.digest("hex");
-}
-
 /**
  * The setup both surfaces share. status() reads the folder each time, so it also shows a job the
  * other process runs; install() starts a job in the background; subscribe() hears its progress.
@@ -285,84 +275,9 @@ export function createStableAudioSetup({
     });
   });
 
-  /**
-   * Downloads one file into downloads/<name>.part, resuming with an HTTP Range request, checks its
-   * size and sha256, and renames it into place. A file that fails the check is deleted; one cut off
-   * by a dropped connection or a cancel stays, so the next install resumes it.
-   */
-  const download = async ({ url, name, size, sha256, target, onBytes }) => {
-    const { signal } = job.controller;
-    const partial = part(name);
-    await mkdir(files.downloads, { recursive: true, mode: 0o700 });
-    let offset = sizeOf(partial) ?? 0;
-    if (size !== undefined && offset > size) {
-      await rm(partial, { force: true });
-      offset = 0;
-    }
-    let hash = createHash("sha256");
-    if (offset > 0) {
-      for await (const chunk of createReadStream(partial, { end: offset - 1 })) {
-        if (signal.aborted) throw cancelled();
-        hash.update(chunk);
-      }
-    }
-    const host = new URL(url).host;
-    let response;
-    try {
-      response = await fetchImpl(url, { headers: offset > 0 ? { Range: `bytes=${offset}-` } : {}, redirect: "follow", signal });
-    } catch {
-      if (signal.aborted) throw cancelled();
-      throw setupError("setup_offline", `Moondog could not reach ${host}. Check the connection, then try again.`);
-    }
-    const finished = offset > 0 && response.status === 416 && size !== undefined && offset === size;
-    if (offset > 0 && response.status === 416 && !finished) {
-      // A partial file the server no longer accepts cannot be continued.
-      await rm(partial, { force: true });
-      throw setupError("setup_download_failed", `The download from ${host} could not continue. Try again.`);
-    }
-    if (offset > 0 && !finished && response.status !== 206) {
-      // The server sent the whole file again, or nothing usable: start over.
-      offset = 0;
-      hash = createHash("sha256");
-    }
-    if (!finished && !response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw setupError("setup_download_failed", `The download from ${host} failed (HTTP ${response.status}). Try again later.`);
-    }
-    let received = offset;
-    const length = Number(response.headers.get("content-length"));
-    const total = size ?? (Number.isFinite(length) && length > 0 ? offset + length : 0);
-    onBytes?.(received, total);
-    if (finished) await response.body?.cancel().catch(() => {});
-    else {
-      const handle = await open(partial, offset > 0 ? "a" : "w", 0o600);
-      try {
-        for await (const chunk of response.body) {
-          if (signal.aborted) throw cancelled();
-          await handle.write(chunk);
-          hash.update(chunk);
-          received += chunk.length;
-          if (size !== undefined && received > size) break;
-          onBytes?.(received, total);
-        }
-      } catch (error) {
-        if (signal.aborted || error?.code === "setup_cancelled") throw cancelled();
-        throw setupError("setup_download_failed", `The download from ${host} stopped. Try again to continue it.`);
-      } finally {
-        await handle.close();
-      }
-    }
-    if (size !== undefined && received < size) {
-      throw setupError("setup_download_failed", `The download from ${host} stopped. Try again to continue it.`);
-    }
-    if ((size !== undefined && received !== size) || (sha256 && hash.digest("hex") !== sha256)) {
-      await rm(partial, { force: true });
-      throw setupError("setup_verification_failed", `${name} did not match the file Moondog expects, so it was deleted. Try again.`, { file: name });
-    }
-    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    await rename(partial, target);
-    return target;
-  };
+  /** Downloads one file into downloads/<name>.part, checks it, and renames it into place (verified-download.mjs). */
+  const download = ({ url, name, size, sha256, target, onBytes }) =>
+    downloadVerified({ url, name, size, sha256, target, onBytes, partial: part(name), signal: job.controller.signal, fetchImpl });
 
   // Checks an unpacked tree against the code's manifest: every file there, the same bytes, and
   // nothing else, links included, so the run never loads a file that was not checked.

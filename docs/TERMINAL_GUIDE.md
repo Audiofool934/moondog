@@ -308,6 +308,14 @@ A song on a drive that is not connected stays in the library and plays again whe
 The titles, artists and albums of your files can go to the model you chose, as the rest of your library can: when you talk about your music, and in the desktop app when Up next picks from up to 60 of their titles and artists.
 The files themselves, and where they are, are not sent.
 
+`/library sound on` lets Moondog find these songs by how they sound.
+It downloads a model once, about 125 MB: LAION's CLAP2-XXS (Apache 2.0) and the ONNX Runtime that runs it.
+Then it listens to three ten-second parts of each song in the background, on this computer. The audio is not uploaded, and new songs are heard as they arrive.
+Ask for your own songs by mood or sound ("something slow with piano from my files"), or for ones like a song you name. In the desktop app, a song's menu also has **Find similar songs**.
+The model hears timbre, instruments and mood. It doesn't know tempo, key, lyrics or who is playing, so treat its picks as suggestions.
+`/library sound` shows how many songs it has heard, and `/library sound off` deletes the model and what it learned.
+A Mac reads the common formats itself; elsewhere anything but WAV needs FFmpeg.
+
 What Moondog plays of your files counts in your listening history. If you have none yet, the first song you hear for 30 seconds or to its end starts one, kept on this computer like the rest.
 
 A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.

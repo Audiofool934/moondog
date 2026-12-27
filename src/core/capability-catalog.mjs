@@ -620,6 +620,18 @@ const catalog = [
     },
   },
   {
+    id: "collection.sound",
+    version: "1",
+    state: "enabled",
+    effect: "read_local",
+    description: "Find the listener's own music files by how they sound: ones that fit a description, or ones like another song.",
+    requires_sound_search: true,
+    agent_tool: {
+      name: "moondog_collection_sound",
+      label: N_("Listen for a sound"),
+    },
+  },
+  {
     id: "collection.show",
     version: "1",
     state: "enabled",
@@ -797,7 +809,11 @@ function withRuntimeAvailability(
   tasteChoicesReady,
   localGenerationReady,
   scoreGenerationReady,
+  soundSearchReady,
 ) {
+  if (capability.requires_sound_search && !soundSearchReady) {
+    return { ...capability, state: "blocked", blocked_by: "sound_search_not_ready" };
+  }
   if (capability.requires_local_generation && !localGenerationReady) {
     return { ...capability, state: "blocked", blocked_by: "local_generation_not_ready" };
   }
@@ -942,6 +958,7 @@ export function listCapabilities({
   tasteChoicesReady = false,
   localGenerationReady = false,
   scoreGenerationReady = false,
+  soundSearchReady = false,
 } = {}) {
   return structuredClone(
     catalog.map((capability) =>
@@ -966,6 +983,7 @@ export function listCapabilities({
         tasteChoicesReady,
         localGenerationReady,
         scoreGenerationReady,
+        soundSearchReady,
       ),
     ),
   );

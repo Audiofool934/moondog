@@ -1396,6 +1396,45 @@ export async function runMoondogTui({
     setFooter(tr("Ready."), success);
   };
 
+  // Finding those songs by how they sound: how far it is, its download, or its removal.
+  const manageSound = async (choice) => {
+    const sound = application.soundAnalysis;
+    if (!sound) throw new Error(tr("Your own music files can't be read here."));
+    if (choice && !["on", "off"].includes(choice)) throw new Error(tr("Use `/library sound on` or `/library sound off`."));
+    if (choice === "off") {
+      await sound.turnOff();
+      if (cleanedUp) return;
+      addMoondogMessage(tr("Deleted the sound model and what it learned. Your files are untouched."));
+      setFooter(tr("Ready."), success);
+      return;
+    }
+    const megabytes = (bytes) => tr("{size} MB", { size: tr.number(Math.round(bytes / 1e6)) });
+    if (choice === "on" && sound.status().state === "off") {
+      const showDownload = ({ state, download }) => {
+        if (state === "downloading" && !cleanedUp) setFooter(tr("Downloading the sound model… {received} of {total}", { received: megabytes(download.received), total: megabytes(download.total) }));
+      };
+      const stop = sound.subscribe(showDownload);
+      const signal = localCommandController?.signal;
+      const cancel = () => void sound.cancel();
+      signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        await sound.turnOn();
+        await sound.downloaded();
+      } finally { stop(); signal?.removeEventListener("abort", cancel); }
+      if (cleanedUp) return;
+      signal?.throwIfAborted();
+    }
+    const { state, download, songs, listening, error } = sound.status();
+    if (error) throw new Error(error.message);
+    const counts = { heard: tr.number(songs.heard), total: tr.number(songs.total) };
+    addMoondogMessage(state === "off"
+      ? tr("Moondog can listen to a little of each of your files, to find songs that sound alike or fit a description. It runs on this computer and uploads no audio. Turn it on with `/library sound on`, a download of {size}.", { size: megabytes(download.total) })
+      : state === "downloading" ? tr("Downloading the sound model… {received} of {total}", { received: megabytes(download.received), total: megabytes(download.total) })
+        : [listening ? tr("Listening to your files in the background: {heard} of {total} songs so far.", counts) : tr("Moondog has listened to {heard} of {total} songs.", counts),
+          songs.undecoded ? tr("Install FFmpeg so it can hear the others.") : "", tr("Ask for one of your own songs by its mood or sound, or for songs like another.")].filter(Boolean).join(" "));
+    setFooter(tr("Ready."), success);
+  };
+
   // /library lists Saved and the listener's folders and playlists, plays one by name, or keeps the song
   // playing now, in Saved or in a playlist by name (made when there is none). The window shares this library.
   const manageLibrary = async (args) => {
@@ -1413,6 +1452,7 @@ export async function runMoondogTui({
     if (action === "refresh") return refreshLinkedPlaylist(words);
     if (action === "export-files") return exportLibraryFiles(rest[0] ?? "");
     if (["folders", "add-folder", "remove-folder", "scan", "even-loudness"].includes(action)) return manageMusicFolders(action, words);
+    if (action === "sound") return manageSound(words);
     if (!action) {
       const { folders, playlists } = application.libraryView();
       const count = (playlist) => tr.n(playlist.count, "{count} song", "{count} songs");
