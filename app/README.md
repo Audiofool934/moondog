@@ -49,6 +49,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The dog is a mosaic of bars. With Move with the music on (Settings › Appearance), sound enters at the earcup: the bars thicken with the loudness, and an attack sends a ring out through them. The grooves show the harmony: the twelve notes stand round the record a fifth apart, from C at the top, and the grooves swell where the music's notes are, so a chord stands as petals, a change of key turns them, and drums alone leave it even. Without it, a slow swell passes through while music plays.
   It draws at most thirty frames a second here and sixty in the full window, and none while nothing moves.
   Where the window has no WebGL it draws the terminal's own record in dots instead, and on a screen too slow for smooth motion the engraving turns in eight steps a second.
+  When the graphics process ends or the Mac changes graphics cards, the record is drawn again by itself; if WebGL stays away, the dotted record stands in until it is back.
+  A closed full window gives back its graphics memory after a few seconds, and a problem report says why the graphics process last ended.
   It turns while music plays and rests when it stops, coming up to speed and running down like a platter.
   Its tonearm rests on it while music plays and swings off when the music stops; a click on the arm pauses, and another plays.
   A pointer near the arm lights it without moving it: the arm darkens as the pointer comes closer, most around the pointer, so the light follows it along the arm.
@@ -394,6 +396,7 @@ The installer installs for the current Windows account and preserves personal da
 On Linux, make the AppImage executable before opening it; distributions without FUSE can use AppImage's extract-and-run mode.
 `npm run pack:dir` leaves an unpacked app under `release/qa.noindex/<version>/` for `npm run smoke` to check.
 The smoke check opens the packaged renderer and core with empty temporary data, imports fictional history, and quits.
+`npm run recovery` ends the same app's graphics process twice under the record and under each full-window scene, and checks that each is drawn again; both run on Windows and Linux before every release.
 It removes provider credentials from its environment and disables the system Music app and MusicKit helper with `MOONDOG_SYSTEM_MUSIC=off`.
 
 `MOONDOG_SMOKE_EXECUTABLE` points the smoke check at an installed `Moondog.exe` or an AppImage instead.

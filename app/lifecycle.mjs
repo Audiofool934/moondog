@@ -12,6 +12,16 @@ export function restartOptions({ appImage, argv }) {
   return appImage ? { execPath: appImage, args: [] } : { args: argv.slice(1).filter((value) => !value.toLowerCase().startsWith("moondog://")) };
 }
 
+// The graphics process, which draws the record, can end by itself or for want of memory, and Chromium starts another.
+// Why it ended is kept for a problem report, the last few times, since the listener may restart before making one.
+export function graphicsEnded(before, { reason, exitCode }, { at, uptime }) {
+  return [...(Array.isArray(before) ? before : []), { at, reason: String(reason), exitCode: Number(exitCode) || 0, uptime: Math.round(uptime) }].slice(-10);
+}
+export function graphicsReport(ended, now) {
+  return ended.map(({ at, reason, exitCode, uptime }) =>
+    `Graphics process ended: ${reason}, exit code ${exitCode}, ${Math.max(0, Math.round((now - at) / 60_000))} min ago, ${Math.round(uptime / 60)} min after Moondog opened`).join("\n");
+}
+
 // Windows and Linux install a downloaded update after beforeInstall has stopped the core, and the
 // app then quits. Linux leaves the relaunch to Electron, which starts the new build only after this
 // process exits: the AppImage updater would start it at once, and the new one would find this

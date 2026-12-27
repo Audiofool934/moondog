@@ -18,7 +18,7 @@ import { windowLocale, windowStrings } from "./strings.mjs";
 import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, lightsAt, needsLoginShell, playlistExportResult, savePicture, smallestWindow, windowChrome, zoomOf, zoomStep } from "./platform.mjs";
-import { installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
+import { graphicsEnded, graphicsReport, installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
 import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
 import { openServerCore, prepareServer, stopServerForUpdate } from "./server-core.mjs";
@@ -39,6 +39,17 @@ if (process.platform === "win32") app.setAppUserModelId("ai.audiofool.moondog");
 // the same conversations; macOS's own launcher already does this for an app opened from Finder.
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
+// Chromium stops giving a page WebGL once the graphics process has ended a few times, which a Mac's sleep or a change of
+// cards can bring about, and the record would stay lost until the next start. This page draws only Moondog's own shaders.
+app.disableDomainBlockingFor3DAPIs();
+const graphicsFile = () => path.join(app.getPath("userData"), "graphics-ended.json");
+const graphicsEnds = () => { try { return JSON.parse(readFileSync(graphicsFile(), "utf8")); } catch { return []; } };
+app.on("child-process-gone", (_event, details) => {
+  if (details.type !== "GPU" || quitting) return;
+  process.stderr.write(`The graphics process ended: ${details.reason}, exit code ${details.exitCode}.\n`);
+  try { writeFileSync(graphicsFile(), JSON.stringify(graphicsEnded(graphicsEnds(), details, { at: Date.now(), uptime: process.uptime() }))); } catch { /* Only a report is the poorer. */ }
+});
+ipcMain.handle("graphics-report", () => graphicsReport(graphicsEnds(), Date.now()));
 // For automated checks: lets a DevTools client drive the window.
 if (process.env.MOONDOG_APP_DEBUG_PORT) app.commandLine.appendSwitch("remote-debugging-port", process.env.MOONDOG_APP_DEBUG_PORT);
 

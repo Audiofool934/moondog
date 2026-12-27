@@ -61,6 +61,8 @@ jobs:
           if (-not $installed) { throw 'The installer did not install Moondog.exe.' }
           $env:MOONDOG_SMOKE_EXECUTABLE = $installed.FullName
           npm run smoke
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run recovery
       - name: Exercise the Linux AppImage
         if: runner.os == 'Linux'
         working-directory: app
@@ -69,6 +71,7 @@ jobs:
           chmod +x "$appimage"
           # Runners have no FUSE; the AppImage runtime can extract itself and run instead.
           MOONDOG_SMOKE_EXECUTABLE="$appimage" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a npm run smoke
+          MOONDOG_SMOKE_EXECUTABLE="$appimage" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a npm run recovery
       - name: Save desktop smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
