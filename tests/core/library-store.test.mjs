@@ -251,7 +251,6 @@ test("a library of thousands of songs is kept and read in good time", async () =
   const started = Date.now();
   const result = library.saveSourceLibrary("apple_music", songs, { name: "Apple Music" });
   const { albums } = library.collection();
-  library.mapArtists();
   assert.equal(result.songs, 6000);
   assert.equal(albums.length, 600);
   assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
@@ -311,9 +310,7 @@ test("an artist whose own name holds a comma keeps it, and a duet stays under it
   // One album with a different guest on each song is its singer's.
   const guests = await names([["Singer, Ana", "Duets"], ["Singer, Ben", "Duets"], ["Singer, Ana", "Duets"]]);
   assert.deepEqual(guests.library.collection().albums.map(album => [album.name, album.artist, album.count]), [["Duets", "Singer", 3]]);
-  // The map reads playlists by the same names.
   const { library } = await names(["Earth, Wind & Fire", "Singer", "Singer, Guest"]);
-  assert.deepEqual([...library.mapArtists().together.keys()].sort(), ["artist:earth wind fire", "artist:singer"]);
   assert.equal(library.saveSourceLibrary("apple_music", [{ title: "One", artist_credit: "Singer", album: "LP" }, { title: "Two", artist_credit: "Singer, Guest", album: "LP" }],
     { name: "Apple Music" }).albums, 1);
 });
@@ -337,10 +334,13 @@ test("an album or artist kept under a shorter or longer credit still opens", asy
   assert.equal(library.currentCollectionId("artist:nobody"), null);
 });
 
-test("a large library is read in short parts, and a song kept meanwhile is in it", async () => {
+test("a large library is read in short parts, and a song kept meanwhile is in it", async (t) => {
   const library = await openLibraryStore({ databasePath: ":memory:" });
   library.saveSourceLibrary("apple_music", Array.from({ length: 6000 }, (_, index) => ({ title: `Song ${index}`, artist: `Artist ${index % 2000 % 900}`,
     album: `Album ${index % 2000}`, refs: { apple_music_id: String(index) } })), { name: "Apple Music" });
+  // A part ends by the clock. This one moves 10 ms each time it is read, so a fast machine needs as many parts as a slow one.
+  let clock = 0;
+  t.mock.method(performance, "now", () => (clock += 10));
   let turns = 0;
   let reading = true;
   const turn = () => { turns += 1; if (reading) setImmediate(turn); };

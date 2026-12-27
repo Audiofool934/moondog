@@ -2,25 +2,13 @@ import { CURSOR_MARKER, Editor, Markdown, Text, getCellDimensions, getKeybinding
 import { stripVTControlCharacters } from "node:util";
 import { sanitizeTerminalText } from "./format-output.mjs";
 import { LOGO_MOTION_FRAMES, renderLunarRecordLayers, renderMoondogWordmark } from "./terminal-art.mjs";
+import { fitLine, paintLine } from "./paint-line.mjs";
 import { N_, screenTranslator } from "../../i18n/index.mjs";
 export { ListeningMenu } from "./listening-menu.mjs";
 
 // The TUI sets its live translator once; components read it while rendering.
 let tr = screenTranslator("en");
 export function setBrandText(translator) { tr = translator; }
-
-export function paintBrandLine(line, width, theme) {
-  const clipped = truncateToWidth(line, Math.max(1, width), "");
-  const padding = " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-  // NO_COLOR affects styling, not Pi's zero-width cursor marker or IME placement.
-  if (theme.plain) return (clipped + padding).replace(/\u001b\[[\d;:]*m/g, "");
-  return theme.background(theme.text(clipped + padding));
-}
-
-function pad(text, width) {
-  const clipped = truncateToWidth(text, Math.max(1, width), "");
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-}
 
 export class BrandSurface {
   constructor(component, getTheme, padding = 0) {
@@ -47,7 +35,7 @@ export class BrandSurface {
     return lines.map((line) => {
       const painted = this.paintCache.get(line);
       if (painted !== undefined) return painted;
-      const next = paintBrandLine(prefix + line, width, theme);
+      const next = paintLine(prefix + line, width, theme);
       if (this.paintCache.size > 4000) this.paintCache.clear();
       this.paintCache.set(line, next);
       return next;
@@ -102,13 +90,13 @@ export class ListeningHeader {
       const room = cells - brand - visibleWidth(lead) - 3;
       const name = placeName ? truncateToWidth(placeName, room, "…") : visibleWidth(tr("your listening room")) <= room ? tr("your listening room") : "";
       return [
-        paintBrandLine(pad(` ${theme.bold("MOONDOG")}${name && theme.muted(lead + name)}`, cells) + theme.faint(beside), width, theme),
-        paintBrandLine(theme.line("─".repeat(width)), width, theme),
+        paintLine(fitLine(` ${theme.bold("MOONDOG")}${name && theme.muted(lead + name)}`, cells) + theme.faint(beside), width, theme),
+        paintLine(theme.line("─".repeat(width)), width, theme),
       ];
     }
     return [
-      paintBrandLine(` ${title}`, width, theme),
-      paintBrandLine(` ${theme.faint(status)}`, width, theme),
+      paintLine(` ${title}`, width, theme),
+      paintLine(` ${theme.faint(status)}`, width, theme),
     ];
   }
 }
@@ -410,7 +398,7 @@ export class RecordSleeve {
       this.frame = { key: frameKey, theme, lines, canAnimate: this.canAnimate, lyricColumns: this.lyricColumns };
       return lines;
     };
-    const paint = (line) => paintBrandLine(line, width, theme);
+    const paint = (line) => paintLine(line, width, theme);
     this.canAnimate = false;
     this.lyricColumns = 0;
     const withNote = (lines, columns, budget) => {
@@ -544,7 +532,7 @@ export class RecordSleeve {
       const at = row - originRow;
       const left = art.lines[at] ?? "";
       const right = layout.copy[at - copyTop] ?? "";
-      return " ".repeat(originColumn) + pad(left, artWidth) + " " + right;
+      return " ".repeat(originColumn) + fitLine(left, artWidth) + " " + right;
     });
     return finish(lines.map(paint));
   }

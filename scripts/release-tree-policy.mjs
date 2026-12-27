@@ -136,19 +136,17 @@ const forbiddenBasenames = new Set([
   "secrets.json",
 ]);
 
-// The tree had 682 files and 17.4 MiB on 2026-12-26. The count leaves about a tenth above that, so that pull
-// requests which each pass also pass together. It catches bulk accidents, such as a data dump or a build
-// folder; every path, file type and content is checked on its own.
-export const maximumReleaseEntries = 750;
+// The tree had 722 files and 18.2 MiB on 2026-12-27. These catch bulk accidents, such as a data dump or a
+// build folder, so they sit at about twice that and ordinary work never meets them. Every path, file type,
+// file size and content is checked on its own.
+export const maximumReleaseEntries = 1500;
 export const maximumReleaseFileBytes = 5 * 1024 * 1024;
-export const maximumReleaseTreeBytes = 20 * 1024 * 1024;
+export const maximumReleaseTreeBytes = 40 * 1024 * 1024;
 
 export const requiredReleasePaths = new Set([
   "app/check-albums.mjs",
   "app/renderer/albums.css",
   "app/renderer/albums.mjs",
-  "app/renderer/divider.webp",
-  "app/renderer/note.webp",
   "app/renderer/patina.webp",
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/ISSUE_TEMPLATE/bug.yml",

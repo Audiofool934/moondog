@@ -5,6 +5,7 @@ import {
   truncateToWidth,
   visibleWidth,
 } from "@earendil-works/pi-tui";
+import { paintLine } from "./paint-line.mjs";
 import { screenTranslator } from "../../i18n/index.mjs";
 
 /** Pi's list, except that a description too long for its row ends in an ellipsis instead of mid-word. */
@@ -15,14 +16,6 @@ class PrintedList extends SelectList {
     return super.renderItem(item, isSelected, width,
       description && room > 0 ? truncateToWidth(description, room, "…") : description, primaryColumnWidth);
   }
-}
-
-function paintLine(value, width, theme) {
-  const clipped = truncateToWidth(value, width, "");
-  const padded = clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-  // Retain Pi's zero-width cursor marker, including in NO_COLOR terminals.
-  if (theme.plain) return padded.replace(/\u001b\[[\d;:]*m/g, "");
-  return theme.background(theme.text(padded));
 }
 
 /** A searchable Pi menu that keeps its own contents inside the viewport. */

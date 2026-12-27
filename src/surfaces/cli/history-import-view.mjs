@@ -6,14 +6,13 @@ import {
   getCapabilities,
   getKeybindings,
   hyperlink,
-  truncateToWidth,
-  visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 
 import { FreshCompletionEditor } from "./brand-components.mjs";
 import { sanitizeTerminalText } from "./format-output.mjs";
 import { IMPORT_GUIDE_URLS } from "./import-guides.mjs";
+import { fitLine, paintLine } from "./paint-line.mjs";
 import { SPOTIFY_LIBRARY_SCOPES } from "../../integrations/spotify/library-snapshot.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
@@ -22,17 +21,6 @@ import { utcDay } from "../import-source-history.mjs";
 function clean(value) {
   return sanitizeTerminalText(stripVTControlCharacters(String(value ?? "")))
     .replace(/\s+/gu, " ").trim();
-}
-
-function fit(value, width) {
-  const clipped = truncateToWidth(value, width, "");
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-}
-
-function paint(value, width, theme) {
-  const line = fit(value, width);
-  // Keep Pi's zero-width hardware cursor marker in NO_COLOR terminals.
-  return theme.plain ? line.replace(/\u001b\[[\d;:]*m/g, "") : theme.background(theme.text(line));
 }
 
 function safeEditorLine(value) {
@@ -695,7 +683,7 @@ export class HistoryImportView {
       this.selected = Math.min(this.selected, page.actions.length - 1);
       const actions = page.actions.map(({ label }, index) => {
         const selected = index === this.selected;
-        const text = fit((selected ? "◉ " : "  ") + label, inner);
+        const text = fitLine((selected ? "◉ " : "  ") + label, inner);
         return selected ? theme.selected(text) : theme.text(text);
       });
       const hint = this.contentMaxOffset > 0
@@ -704,6 +692,6 @@ export class HistoryImportView {
       lines = [...header, ...paragraphs.slice(this.contentOffset, this.contentOffset + capacity),
         ...(spacious ? [""] : []), ...actions, ...(keys ? [theme.faint(hint)] : [])];
     }
-    return Array.from({ length: height }, (_, row) => paint(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
+    return Array.from({ length: height }, (_, row) => paintLine(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
   }
 }

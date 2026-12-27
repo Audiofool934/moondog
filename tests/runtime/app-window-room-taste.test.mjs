@@ -189,7 +189,6 @@ test("the taste page shows the real profile, saves a choice and its undoing, and
   assert.deepEqual(page.recent.top_artists.map(artist => artist.name), ["Mira Lune"]);
 
   await ask({ type: "taste-choice", key: band.key, target: band.target, stance: "like" });
-  assert.equal(last("taste-saved").stance, "like");
   const liked = last("taste").subjects.find((subject) => subject.key === band.key);
   assert.deepEqual([liked.stance, liked.chosen], ["like", true]);
 

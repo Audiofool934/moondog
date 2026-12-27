@@ -9,7 +9,6 @@ import { within } from "../../core/host.mjs";
 import { createPlayFollower } from "../../core/play-follower.mjs";
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
 
-export { COUNTED_PLAY_MS } from "../../core/play-follower.mjs";
 const MUSIC_APP = { key: "apple_music.music_app", system: "apple_music", track: "apple_music.music_app_track", play: "apple_music.music_app_play", id: "library" };
 const TRACK_NAMESPACE = "5c4f693a-f35c-40e6-a9f6-653067b014c7";
 const EVENT_NAMESPACE = "4943e59e-6f5f-4e47-a055-d233a687eae8";

@@ -4,7 +4,8 @@ import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import { CURSOR_MARKER, TuiAltScreen, getCapabilities, getCellDimensions, setCapabilities, setCellDimensions, visibleWidth } from "@earendil-works/pi-tui";
 import { createMoondogTheme } from "../../src/surfaces/cli/brand-theme.mjs";
-import { RecordSleeve, paintBrandLine } from "../../src/surfaces/cli/brand-components.mjs";
+import { RecordSleeve } from "../../src/surfaces/cli/brand-components.mjs";
+import { paintLine } from "../../src/surfaces/cli/paint-line.mjs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -2408,7 +2409,7 @@ for (const environment of [{ TERM: "xterm-256color", NO_COLOR: "" }, { TERM: "du
 
 test("plain terminal styling preserves Pi's cursor marker", () => {
   const theme = createMoondogTheme({ environment: { NO_COLOR: "" } });
-  const line = paintBrandLine(` ${CURSOR_MARKER}\x1b[7m \x1b[0m`, 40, theme);
+  const line = paintLine(` ${CURSOR_MARKER}\x1b[7m \x1b[0m`, 40, theme);
   assert.ok(line.includes(CURSOR_MARKER));
   assert.equal(visibleWidth(line), 40);
   assert.doesNotMatch(line, /\x1b\[[\d;]*m/u);
