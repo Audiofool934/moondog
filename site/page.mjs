@@ -94,8 +94,8 @@ function setSound(next) {
 button.addEventListener("click", () => setSound(!on));
 
 // The cover. The scene waits on the record until the visitor lets it begin, with sound, or chooses to
-// watch without it; after a while on screen it begins on its own, silently, and the sound switch shows
-// itself once. Then it plays on, again and again. The record doesn't answer the visitor's pointer: the
+// watch without it; after a while on screen it begins on its own, silently, and the sound switch stands
+// out until it is used. Then it plays on, again and again. The record doesn't answer the visitor's pointer: the
 // scene's own pointer clicks the record's arm.
 const frame = document.querySelector(".stage iframe");
 const cover = document.querySelector("[data-cover]");

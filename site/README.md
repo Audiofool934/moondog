@@ -2,7 +2,11 @@
 
 This folder builds Moondog's project page at <https://moondog.audiofool.ai>.
 It opens on Moondog's own window, the desktop app's renderer, playing a short scene with a made-up listener and made-up songs, with music made by Stable Audio 3.
-The poster beside the history and the hills at the foot are drawn in the page by the app's own `poster.mjs` and `scenes.mjs` (`art.mjs`).
+The posters, the full window's scenes and the hills at the foot are drawn in the page by the app's own `poster.mjs` and `scenes.mjs` (`art.mjs`).
+The song's poster is the land of the scene's second song: `node song-land-data.mjs` reads the notes from its sound file into `land.json`, and needs ffmpeg. Run it again if that song changes.
+The names under the scenes choose which one shows. Each scene is made as it comes near the screen, and moves only while it is on it.
+Nothing on the page blinks or pulses.
+The picture a shared link shows, `static/moondog-og.png`, is the app's record (`engraving.mjs`) beside the page's first line, at 1200 by 630.
 The window fills the first screen; what Moondog is, and the download, come right under it.
 The page loads only its own files, and Cloudflare's Web Analytics, which Cloudflare adds to the pages it serves; its content security policy allows nothing else.
 
@@ -38,7 +42,7 @@ As in the app, the click asks for "Play something for right now", and the needle
 Then a request for a late train home is typed and answered, and the record takes the whole window.
 The needle lifts, the music stops, and the pointer goes back to where it came in and clicks there, beside the record; the record glides back to a new conversation, where the scene began, so the scene plays again in place, with no reload.
 The pointer fades in wherever it shows and fades out wherever it hides.
-Without a click, the scene begins silently after ten seconds on screen, the scene's pointer clicks the arm, and the Sound switch shows itself once.
+Without a click, the scene begins silently after ten seconds on screen, the scene's pointer clicks the arm, and the Sound switch stands out until it is used.
 The window is the real one: `app/renderer` and `app/window-room.mjs` run unchanged, so a change to the app's window shows here too.
 
 - `window/host.mjs` stands in for the app's preload and core process, and starts the scene.
