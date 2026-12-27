@@ -12,7 +12,7 @@ const STEPS = [0.5, 1, 1, 2];
 // The pace with no song to hear, in beats a minute.
 const UNHEARD = 84;
 // How many rows a column may end above the neck's edge.
-const RAGGED = 13;
+const RAGGED = 6;
 // Seconds, on average, before a column that is free lets go of its next bar, and how many bars fall past the usual reach.
 const GAP = 0.5, SPILL = 0.8;
 // Seconds a bar takes to appear, and then to come up to its pace.
