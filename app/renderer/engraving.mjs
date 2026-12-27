@@ -15,7 +15,9 @@
 // Colour is the cover's, in the grooves alone; the dog and the arm stay in ink.
 import { logoPlate } from "../../src/surfaces/brand/logo.mjs";
 import { look, onLook } from "./halftone.mjs";
+import { keepContext } from "./keep-context.mjs";
 import { motion } from "./music-motion.mjs";
+import { mountRecord } from "./record.mjs";
 
 const TAU = Math.PI * 2;
 // The disc's place in the canvas's square, as shares of its side: the same as the dotted record's, so the
@@ -274,8 +276,9 @@ function armMask(side) {
  * Draws the engraved record into `canvas`, sized by its CSS box, with the controls mountRecord returns, and three of
  * its own: along(fraction) says how far into the song the needle is, open() cuts the record afresh as it
  * comes into view, and turned is how far round it is. `fps` is the most frames it draws a second. Returns null where WebGL 2 isn't there, and the caller draws the dotted record instead.
+ * Where WebGL goes away later and stays away, the dotted record, `across` dots wide, stands in until it is back.
  */
-export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
+export function mountEngraving(canvas, { fps = 60, sound = motion, across = null } = {}) {
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -468,25 +471,41 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
     if (size && canvas.clientWidth) paint();
   });
   const wake = () => { if (!document.hidden && size) paint(); };
-  // A lost context comes back empty: the program and the masks are made again.
-  const lost = (event) => event.preventDefault();
-  const restored = () => { build(); full = 0; resize(); };
+  // The dotted record in this one's place, on a canvas of its own: a canvas that had WebGL can't be drawn on any other way.
+  let dots = null;
+  function standIn() {
+    const node = document.createElement("canvas");
+    node.className = `${canvas.className} stand-in`;
+    node.setAttribute("aria-hidden", "true");
+    canvas.after(node);
+    const record = mountRecord(node, { across });
+    record.shown(scale);
+    record.needle(down, true);
+    record.tint(rings.to, true);
+    record.turn(turning);
+    dots = { record, leave() { record.stop(); node.remove(); dots = null; } };
+  }
+  const context = keepContext(canvas, {
+    // A lost context comes back empty: the program and the masks are made again.
+    restore() { build(); full = size = 0; resize(); },
+    gone: standIn,
+    back() { dots?.leave(); },
+  });
   build();
   observer.observe(canvas);
   document.addEventListener("visibilitychange", wake);
   reduced.addEventListener("change", wake);
-  canvas.addEventListener("webglcontextlost", lost);
-  canvas.addEventListener("webglcontextrestored", restored);
   resize();
 
   return {
-    turn(on) { turning = Boolean(on); wake(); },
+    turn(on) { turning = Boolean(on); dots?.record.turn(on); wake(); },
     needle(on, instant = false) {
       on = Boolean(on);
       if (on === down && !instant) return;
       down = on;
       swingTo = instant || reduced.matches ? null : { from: swing, start: performance.now() };
       if (!swingTo) swing = resting();
+      dots?.record.needle(on, instant);
       wake();
     },
     along(fraction) {
@@ -497,21 +516,23 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
     },
     open() { opened = performance.now(); wake(); },
     // Drawn again first: a WebGL canvas keeps no picture once the frame that drew it has been shown.
-    printOn(context) { if (size) { draw(performance.now()); context.drawImage(canvas, 0, 0, context.canvas.width, context.canvas.height); } },
+    printOn(print) { if (size && !context.lost) { draw(performance.now()); print.drawImage(canvas, 0, 0, print.canvas.width, print.canvas.height); } },
     // How far the record has turned, so another drawing of it can take over in place.
     get turned() { return angle; },
     // Drawn at once, before the next frame shows it, or that frame would have it as it was left.
     set turned(next) { angle = next; if (size) draw(performance.now()); wake(); },
-    near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; wake(); },
+    near(x, y) { pointer = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; dots?.record.near(x, y); wake(); },
     spin(distance) {
       if (!size || !distance) return;
       angle += distance / (size * scale * PLACE.radius);
       heldUntil = performance.now() + HELD_MS;
+      dots?.record.spin(distance);
       wake();
     },
     shown(next) {
       if (Math.abs(next - scale) < 0.0005) return;
       scale = next;
+      dots?.record.shown(next);
       if (!size) return;
       // A new size empties the bitmap, so it is drawn at once, in the same frame as the transform.
       fit();
@@ -532,6 +553,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
       if (JSON.stringify(next) === JSON.stringify(rings.to)) return;
       const now = performance.now();
       rings = { from: instant ? null : blend(now).colours, to: next, start: now };
+      dots?.record.tint(colours, instant);
       wake();
     },
     stop() {
@@ -544,8 +566,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion } = {}) {
       unhear();
       document.removeEventListener("visibilitychange", wake);
       reduced.removeEventListener("change", wake);
-      canvas.removeEventListener("webglcontextlost", lost);
-      canvas.removeEventListener("webglcontextrestored", restored);
+      context.stop();
+      dots?.leave();
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     },
   };

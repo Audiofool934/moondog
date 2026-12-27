@@ -39,6 +39,9 @@ if (process.platform === "win32") app.setAppUserModelId("ai.audiofool.moondog");
 // the same conversations; macOS's own launcher already does this for an app opened from Finder.
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
+// Chromium stops giving a page WebGL once the graphics process has ended a few times, which a Mac's sleep or a change of
+// cards can bring about, and the record would stay lost until the next start. This page draws only Moondog's own shaders.
+app.disableDomainBlockingFor3DAPIs();
 // For automated checks: lets a DevTools client drive the window.
 if (process.env.MOONDOG_APP_DEBUG_PORT) app.commandLine.appendSwitch("remote-debugging-port", process.env.MOONDOG_APP_DEBUG_PORT);
 

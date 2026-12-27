@@ -61,7 +61,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     if (next) {
       record?.turn(false);
       if (!deep) {
-        deep = mountEngraving(canvas) ?? mountRecord(canvas, { across: 160 });
+        deep = mountEngraving(canvas, { across: 160 }) ?? mountRecord(canvas, { across: 160 });
         room.renderProgress();
         deep.needle(room.armDown(), true);
       }
@@ -126,13 +126,19 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     turn();
     if (view === "record") deep?.open?.();
   }
+  function sceneGone() {
+    if (view === "record" || mini) return;
+    renderView();
+    turn();
+  }
   function renderView() {
     if (!mini && view !== "record" && !scenes) {
       land.hidden = false;
-      scenes = mountScenes(land, { scene: view });
-      if (!scenes) view = "record";
-      else room.renderProgress();
+      scenes = mountScenes(land, { scene: view, onGone: sceneGone });
+      if (scenes) room.renderProgress();
     }
+    // Without WebGL, or while it is lost, there is only the record. The listener's choice is kept for next time.
+    if (!mini && view !== "record" && (!scenes || scenes.lost)) view = "record";
     const scene = !mini && view !== "record";
     land.hidden = !scene;
     canvas.hidden = scene;
