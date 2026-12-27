@@ -6922,7 +6922,7 @@ function createToolFactories(
         name: descriptor.tool_name,
         label: descriptor.label,
         description:
-          "Browse the listener's own library. By default find playlists by name, or list the newest. Saved holds the individual tracks they kept. Set group to albums or artists for those shelves, 20 at a time. Set group to songs with a query to find single songs by title, artist or album. on_device marks a song that is the listener's own audio file, which plays whichever service they use; the collection library:local holds all of them. Each song's id works in moondog_collection_play during this turn. Read saved songs in order with playlist_id from a Library message, a playlist, or an album id from this turn, 200 at a time. Use offset to read the next page.",
+          "Browse the listener's own library. By default find playlists by name, or list the newest. Saved holds the individual tracks they kept. Set group to albums or artists for those shelves, 20 at a time. Set group to songs to find single songs by title, artist or album with a query, or to list every song without one, 50 at a time. on_device marks a song that is the listener's own audio file, which plays whichever service they use; the collection library:local holds all of them. Each song's id works in moondog_collection_play during this turn. Read saved songs in order with playlist_id from a Library message, a playlist, or an album id from this turn, 200 at a time. Use offset to read the next page.",
         parameters: Type.Object(
           {
             query: Type.Optional(Type.String({ maxLength: 120 })),
@@ -6936,7 +6936,6 @@ function createToolFactories(
           async (_toolCallId, parameters) => {
             const songRow = (entry) => librarySongRow(entry, currentPrompt().songIds);
             if (parameters.group === "songs" && !parameters.playlist_id) {
-              if (!parameters.query?.trim()) throw Object.assign(new Error("Finding songs needs a query. To read a whole collection, give its playlist_id."), { code: "library_invalid" });
               const page = await application.findLibrarySongs(parameters.query, parameters.offset);
               return { ...page, songs: page.songs.map((entry) => ({ ...songRow(entry), ...(entry.album ? { album: entry.album } : {}) })) };
             }
