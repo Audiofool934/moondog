@@ -55,7 +55,7 @@ test("no drawing can follow a beat, and a fast song moves the window no more tha
     const steps = [], chroma = [];
     let before = null;
     motion.draw((values) => {
-      assert.deepEqual(Object.keys(values).sort(), ["chroma", "focus", "level", "pitch", "quiet", "tempo"], "no beat or attack to follow");
+      assert.deepEqual(Object.keys(values).sort(), ["chroma", "depths", "focus", "level", "pitch", "quiet", "sway", "tempo"], "no beat or attack to follow");
       if (before) { steps.push(Math.abs(values.level - before.level)); chroma.push(Math.abs(values.chroma[4] - before.chroma[4])); }
       before = { level: values.level, chroma: [...values.chroma] };
     });
@@ -70,6 +70,32 @@ test("no drawing can follow a beat, and a fast song moves the window no more tha
   const slow = swing(60), fast = swing(180);
   assert.ok(fast <= slow * 1.05, `${fast} at 180 beats a minute, ${slow} at 60`);
   assert.ok(slow < 0.006, "a frame changes too little to be seen as a flicker");
+});
+
+test("the distance answers soonest and what is near slowly, and neither snaps to a beat", () => {
+  for (const tempo of [60, 180]) {
+    const clock = frames();
+    const motion = createMusicMotion({}, everyFrame);
+    const most = [0, 0, 0], rose = [null, null, null];
+    let before = null, sway = 0, frame = 0;
+    motion.draw((values) => {
+      frame += 1;
+      values.depths.forEach((notes, depth) => {
+        if (before) most[depth] = Math.max(most[depth], Math.abs(notes[4] - before[depth]));
+        if (rose[depth] === null && notes[4] > 0.2) rose[depth] = frame;
+      });
+      before = values.depths.map((notes) => notes[4]);
+      sway = values.sway;
+    });
+    for (let i = 0; i < 1500; i += 1) {
+      const into = (i * 0.016 * tempo / 60) % 1;
+      motion.hear(sound({ level: 0.9, pulse: into < 0.05 ? 1 : 0, tempo }));
+      clock.run(1);
+    }
+    assert.ok(rose[2] < rose[1] && rose[1] < rose[0], `${rose}`);
+    assert.ok(most[2] < 0.045, `a frame moves the distance by ${most[2]} at most, at ${tempo} beats a minute`);
+    assert.ok(sway < 1500 * 0.016 * 0.75 * 1.3, "it never sways oftener than its limit");
+  }
 });
 
 test("nothing draws until something asks to, and messages that are not sound are ignored", () => {
