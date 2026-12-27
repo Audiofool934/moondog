@@ -639,7 +639,7 @@ if (scenePicked() !== "record") {
   assert(document.querySelectorAll(".leaving").length === 1, "The picture that leaves should go dot by dot");
   document.querySelector('[data-scene-button="stars"]').click();
   assert(scenePicked() === "stars" && localStorage.getItem("moondog.room.scene") === "stars", "A scene's button should show it and keep the choice");
-  for (const next of ["signal", "sleeve", "record"]) {
+  for (const next of ["signal", "sleeve", "water", "record"]) {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     assert(scenePicked() === next, `The right arrow should bring ${next} next`);
   }

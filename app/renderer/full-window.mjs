@@ -14,7 +14,7 @@ import { name, setIcon, travel } from "./ui.mjs";
 
 const MINI_FADE = 120;
 const VIEWS = ["record", ...SCENES];
-const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve" };
+const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve", water: "sceneWater" };
 
 /**
  * `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
@@ -129,7 +129,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   function renderView() {
     if (!mini && view !== "record" && !scenes) {
       land.hidden = false;
-      scenes = mountScenes(land);
+      scenes = mountScenes(land, { scene: view });
       if (!scenes) view = "record";
       else room.renderProgress();
     }

@@ -248,7 +248,7 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
 }
 
 /** The collection of the listener's own music files (src/integrations/local-music). Its name is Moondog's until they give it another. */
-export const LOCAL_MUSIC = "library:local";
+const LOCAL_MUSIC = "library:local";
 export const localName = (playlist, t) => (playlist?.id === LOCAL_MUSIC && (playlist.unnamed || playlist.name === "Local music")
   ? { ...playlist, unnamed: true, name: t("localMusic") } : playlist);
 /** Asks for a folder of the listener's own music and adds it; answers whether one was chosen. */

@@ -12,13 +12,15 @@
 //           thick where that moment's notes lay round the circle of fifths. The moon crosses the sky once in a song.
 //   Sleeve  The playing album's own print (sleeves.mjs), over the whole window and alive: each of its eight pictures
 //           answers the notes in its own way. It is inked line by line as the song goes.
+//   Water   Still water with the moon in it. Each attack is a drop, which falls where the loudest note lies, in fifths
+//           from left to right, and its rings break the moon and cross the others. The moon goes over once in a song.
 //
 // The moon wears its phase of the day (moon.mjs). None draws while nothing moves, and with reduced motion each is a still picture that follows the song's place.
 import { look, onLook } from "./halftone.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
 
-export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve"]);
+export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve", "water"]);
 const FPS = 30;
 // The most pixels a scene draws; a larger window is drawn a little softer rather than at more cost.
 const MOST = 3_600_000;
@@ -34,6 +36,12 @@ const ROW_MS = 700;
 const RING_MS = 460;
 const RINGS = 256;
 const HEARD = 14;
+// The water keeps the rings of this many drops, each for as many seconds as DROP_LASTS, and none falls so soon after another
+// that one still there must give way. With no sound to hear, one
+// falls every few seconds while the music plays.
+const DROPS = 12;
+const DROP_LASTS = 4.5;
+const DROP_EVERY = 2.7;
 // A line still answers the music while it is this near, then keeps its shape.
 const LIVE = 9;
 const DRIFT_MS = 2400;
@@ -360,6 +368,63 @@ void main() {
   paint = vec4(tint(clamp(1.1 - reach * 1.2, 0., 1.)) * a, a);
 }`;
 
+// Water seen from its edge, in level lines. A drop's rings lift them, and lean the moon's light aside.
+const WATER = `${HEAD}
+uniform int fallen;
+uniform vec4 drops[${DROPS}];   // where each fell, how many seconds ago, and how hard
+out vec4 paint;
+void main() {
+  vec2 p = vec2(gl_FragCoord.x - size.x * .5, size.y - gl_FragCoord.y) / size.y;
+  // The far side is at the top, and smaller: where this point lies on the water.
+  float near = p.y + .3;
+  vec2 w = vec2(p.x, -1.4) / near;
+  float high = .012 * sin(w.x * 5. + w.y * 4. + clock * .7) + .009 * sin(w.x * -8. + w.y * 6. + clock * .9);
+  vec2 lean = vec2(.05 * cos(w.x * 5. + w.y * 4. + clock * .7), .09 * cos(w.x * -8. + w.y * 6. + clock * .9));
+  float rings = 0., slope = 0.;
+  for (int at = 0; at < fallen; at++) {
+    vec4 drop = drops[at];
+    vec2 v = w - drop.xy;
+    float r = length(v), behind = drop.z * .3 - r;
+    // The rings are a few waves wide, wider as they go, and weaker.
+    float wide = .085 + .03 * drop.z;
+    if (abs(behind - wide) > wide * 2.4) continue;
+    float there = (behind - wide) / wide;
+    float strong = drop.w * smoothstep(0., .05, r) * exp(-there * there) * smoothstep(0., .22, drop.z) * exp(-drop.z * .42) * (1. - smoothstep(${(DROP_LASTS - 1.5).toFixed(1)}, ${DROP_LASTS.toFixed(1)}, drop.z));
+    float turn = behind * 52.;
+    rings += .034 * strong * sin(turn);
+    slope += strong * abs(v.y) / max(r, .02);
+    lean += v / max(r, .02) * strong * cos(turn) * smoothstep(.34, .62, near);
+  }
+  // Where strong rings meet, together they lift the lines less than they would, or one line would fold over the next.
+  slope *= .79 / near;
+  high += rings / sqrt(1. + slope * slope * 3.6);
+  float pitch = 6. * unit / size.y;
+  float level_ = p.y + high * .32 * near;
+  float at = level_ / pitch, steep = max(length(vec2(dFdx(level_), dFdy(level_))) * size.y, .3), gap = pitch * size.y / steep;
+
+  // The moon stands in the water, and below it lies its light, in pieces.
+  vec2 over = vec2(p.x - mix(-.3, .3, song) * size.x / size.y, p.y - .36) + lean * vec2(.05, .075) * near;
+  float radius = min(.135, size.x / size.y * .15), d = length(over) / radius;
+  float row = floor(at);
+  float path = exp(-pow(over.x / (radius * mix(.55, 1.5, smoothstep(.3, 1., p.y))), 2.)) * smoothstep(.9, 1.5, d) * step(0., over.y);
+  if (path > .01) path *= smoothstep(.38, .62, noise(vec2(p.x * 11. + row * 5.3, row * .7 + clock * .5)) + lean.y * .3);
+  float edge = .5 * fwidth(d), face = 0.;
+  if (d < 1. + edge) {
+    float seas = noise(over / radius * 2.3 + 9.) * .65 + noise(over / radius * 5.7 + 2.) * .35;
+    face = clamp(.84 + (seas - .5) * .9, .45, 1.) * sunlit(over / radius);
+  }
+  float light = mix(.42, .27, dark) - .1 * p.y + .7 * lean.y + .15 * lean.x + .62 * path;
+  light = clamp(mix(face, light, smoothstep(1. - edge, 1. + edge, d)), 0., 1.);
+  float a = line(abs(fract(at) - .5) * gap, gap * mix(.04, .44, mix(1. - light, light, dark))) * .92;
+  float reach = length(p - vec2(0., .4));
+  a *= smoothstep(0., .25, open * 1.5 - reach);
+  vec3 colour = mix(tint(clamp(reach * 1.15, 0., 1.)), ink, d < 1. ? .3 : .35 * path);
+  paint = vec4(colour * a, a);
+}`;
+
+const SHADERS = { sky: [FLAT, SKY], land: [LAND, LINE], night: [FLAT, NIGHT], air: [FLAT, AIR], sleeve: [FLAT, SLEEVE], water: [FLAT, WATER] };
+const PROGRAMS = { hills: ["sky", "land"], stars: ["night"], signal: ["air"], sleeve: ["sleeve"], water: ["water"] };
+
 function program(gl, vertex, fragment) {
   const made = gl.createProgram();
   for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -432,6 +497,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
   let carries = 0;
   let opened = -Infinity;
   let print = null;
+  // A few have fallen already, so the water is never blank, also with reduced motion.
+  const drops = Array.from({ length: DROPS }, (_, at) => ({ x: [-0.42, 0.5, 0.06][at] ?? 0, y: [-1.35, -1.9, -1.6][at] ?? 0, at: at < 3 ? -[2.4, 1.5, 0.7][at] : -Infinity, hard: 0.8 }));
+  let fell = 3;
+  let before = 0;     // the pulse a frame ago
   let rings = { from: null, to: null, start: 0 };
 
   const slotOf = (row) => ((row % ROWS) + ROWS) % ROWS;
@@ -465,8 +534,25 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     sent[slot + 13] = carries;
   }
 
+  // A drop for each attack, where the loudest note lies; with nothing to hear, one now and then.
+  function rain() {
+    const last = Math.max(...drops.map((drop) => drop.at)), pulse = heard?.pulse ?? 0;
+    const falls = heard ? pulse > before + 0.2 && clock - last > 0.36 : clock - last > DROP_EVERY;
+    before = pulse;
+    if (!falls) return;
+    // D is in the middle, as in the hills.
+    const sounds = FIFTHS.map((_, at) => heard?.chroma[(at * 7 + 8) % 12] ?? 0);
+    const loudest = heard ? sounds.indexOf(Math.max(...sounds)) : fell * 5 % 12;
+    const aside = (fell * 0.618034) % 1;
+    drops[fell % DROPS] = { x: (loudest - 6) * 0.15 + (aside - 0.5) * 0.4, y: -1.2 - 0.95 * ((aside * 7.3) % 1), at: clock, hard: heard ? 0.45 + 0.55 * heard.level : 0.7 };
+    fell += 1;
+  }
+
+  // Each scene's shaders are prepared the first time it is shown, not all of them at once, which holds a frame up.
+  const ready = (each) => (programs[each] ??= program(gl, ...SHADERS[each]));
   function build() {
-    programs = { sky: program(gl, FLAT, SKY), land: program(gl, LAND, LINE), night: program(gl, FLAT, NIGHT), air: program(gl, FLAT, AIR), sleeve: program(gl, FLAT, SLEEVE) };
+    programs = {};
+    for (const each of PROGRAMS[scene]) ready(each);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -511,12 +597,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enableVertexAttribArray(0);
     if (scene === "stars") {
-      const places = use(programs.night);
+      const places = use(ready("night"));
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "sleeve") {
-      const places = use(programs.sleeve);
+      const places = use(ready("sleeve"));
       gl.uniform1f(places.hears, hears);
       gl.uniform1fv(places.notes, FIFTHS.map((note) => (heard ? heard.chroma[note] : 0) ** 2));
       gl.uniform1f(places.swell, Math.min(1, swell * 1.7));
@@ -525,16 +611,22 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
       gl.uniform1fv(places.n, Array.from({ length: NUMBERS }, (_, at) => print?.numbers[at] ?? 0));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else if (scene === "signal") {
-      const places = use(programs.air);
+      const places = use(ready("air"));
       gl.uniform1f(places.place, sentPlace);
       gl.uniform1i(places.born, sentBorn);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEARD, RINGS, 0, gl.RED, gl.FLOAT, sent);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+    } else if (scene === "water") {
+      const places = use(ready("water"));
+      const falling = drops.filter(({ at }) => clock - at < DROP_LASTS);
+      gl.uniform1i(places.fallen, falling.length);
+      if (falling.length) gl.uniform4fv(places.drops, falling.flatMap(({ x, y, at, hard }) => [x, y, clock - at, hard]));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
-      use(programs.sky);
+      use(ready("sky"));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disableVertexAttribArray(0);
-      const places = use(programs.land);
+      const places = use(ready("land"));
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS, 0, gl.RED, gl.FLOAT, heights);
       // From the back to the front, each line first clearing what it hides.
       for (let back = ROWS - 1; back >= 0; back -= 1) {
@@ -582,6 +674,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion } = {}) 
     swell = ease(swell, rise, 60);
     drawnAlong = ease(drawnAlong, along, 260, 0.0004);
     if (scene === "hills") raise(lapse);
+    if (scene === "water" && speed) rain();
     if (draw(now) || heard) moving = true;
     if (moving && !document.hidden) paint(); else last = 0;
   }
