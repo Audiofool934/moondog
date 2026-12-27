@@ -254,7 +254,7 @@ export class TasteProfileView {
       const searchLabel = inner >= 26 ? theme.faint(`${tr("Search")} `) : "";
       lines.push(searchLabel + this.input.render(Math.max(1, inner - visibleWidth(searchLabel)))[0]);
     }
-    if (height >= 7) lines.push(theme.faint("─".repeat(inner)));
+    if (height >= 7) lines.push(theme.line("─".repeat(inner)));
     const remaining = Math.max(0, height - lines.length);
     if (!this.filtered.length) {
       lines.push(...this.renderEmpty(inner, remaining, theme));
@@ -264,12 +264,12 @@ export class TasteProfileView {
       const list = this.renderList(leftWidth, remaining, theme);
       const detail = this.renderDetail(rightWidth, remaining, theme);
       for (let row = 0; row < remaining; row += 1) {
-        lines.push(fit(list[row], leftWidth) + theme.faint(" │ ") + fit(detail[row], rightWidth));
+        lines.push(fit(list[row], leftWidth) + theme.line(" │ ") + fit(detail[row], rightWidth));
       }
     } else if (remaining >= 6) {
       const listHeight = Math.max(2, Math.min(5, Math.floor(remaining * 0.32)));
       lines.push(...this.renderList(inner, listHeight, theme, { compact: true }));
-      lines.push(theme.faint("─".repeat(inner)));
+      lines.push(theme.line("─".repeat(inner)));
       lines.push(...this.renderDetail(inner, remaining - listHeight - 1, theme));
     } else {
       lines.push(...this.renderList(inner, remaining, theme, { compact: true }));
