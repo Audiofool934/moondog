@@ -311,6 +311,8 @@ What Moondog plays of your files counts in your listening history. If you have n
 A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
 When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
+When your files carry ReplayGain or R128 tags, songs louder than the rest are turned down to match: by the album's tag when an album plays in order, and by the song's own otherwise.
+No song is turned up, and a file without the tags plays as it is. `/library even-loudness off`, or Settings under Playback in the desktop app, turns this off.
 MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
 
 ## Language

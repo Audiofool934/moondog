@@ -54,6 +54,8 @@ const schema = `
     bitrate INTEGER,
     sample_rate INTEGER,
     bits INTEGER,
+    song_gain REAL,
+    album_gain REAL,
     cover TEXT,
     cue TEXT,
     added_at TEXT NOT NULL,
@@ -97,6 +99,10 @@ export async function openLocalMusicIndex({ databasePath = localMusicIndexPath()
     database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF");
     database.exec(schema);
     if (!database.prepare("SELECT 1 FROM pragma_table_info('local_tracks') WHERE name = 'cue'").get()) database.exec("ALTER TABLE local_tracks ADD COLUMN cue TEXT");
+    if (!database.prepare("SELECT 1 FROM pragma_table_info('local_tracks') WHERE name = 'song_gain'").get()) {
+      // Every file counts as changed, so that its loudness is read.
+      database.exec("ALTER TABLE local_tracks ADD COLUMN song_gain REAL; ALTER TABLE local_tracks ADD COLUMN album_gain REAL; UPDATE local_tracks SET modified_ms = 0");
+    }
     if (version < SCHEMA_VERSION) database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     if (process.platform !== "win32") chmodSync(file, 0o600);
     return database;

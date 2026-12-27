@@ -3,6 +3,7 @@
 // change goes back to the core, which reports it as the terminal's player would. When the Apple Music
 // helper can play the catalog (native/music.swift, through MusicKit), the same queue plays whole
 // songs; until it can, or if it fails, the window plays 30-second previews as before.
+import { levelOf } from "../../src/core/loudness.mjs";
 import { COUNTED_PLAY_MS } from "../../src/core/play-follower.mjs";
 import { appleMusicSongId } from "../../src/integrations/apple-music/song-id.mjs";
 
@@ -66,7 +67,7 @@ function readSong(track, albumArt, wholeSongs, keepSentPosition) {
   if (track.local === true) {
     const media = localMedia(track.media_url);
     return media ? { title, artist_credit: String(track.artist_credit ?? ""), album: track.album ?? null, preview_url: media, catalog_url: null, local: true,
-      local_id: media.split("/").at(-1), image: localCover(track.artwork_url) ?? artwork(track.artwork_url), keepRef: track.keepRef,
+      local_id: media.split("/").at(-1), loudness: track.loudness ?? null, image: localCover(track.artwork_url) ?? artwork(track.artwork_url), keepRef: track.keepRef,
       duration_seconds: Number.isFinite(track.duration_seconds) ? track.duration_seconds : null } : null;
   }
   const preview = allowed(track.preview_url, "audio-ssl.itunes.apple.com");
@@ -78,6 +79,10 @@ function readSong(track, albumArt, wholeSongs, keepSentPosition) {
     catalog_id, catalog_url: allowed(track.catalog_url, "music.apple.com"), image: artwork(track.artwork_url ?? albumArt), keepRef: track.keepRef,
     observeOutcome: track.observeOutcome === true } : null;
 }
+
+// The next song kept on this computer is opened this long before it is due, so that it starts at once: one that a
+// window can't play as it is has to be converted first.
+const READY_AHEAD_S = 30;
 
 // How long a press of play or pause outranks the helper's reports that were already on their way.
 const HOLD_MS = 1500;
@@ -207,6 +212,26 @@ export function createPreviews({ send, onChange }) {
     }
     onChange();
   };
+  const levelAt = (position) => {
+    const before = position > 0 ? queue[preceding(position)] : null;
+    return levelOf(queue[position]?.loudness, before?.loudness, queue[following(position)]?.loudness);
+  };
+  // The song after the one playing, already opened: { track, element }.
+  let ready = null;
+  const open = (track) => {
+    const element = new Audio();
+    element.preload = "auto";
+    element.src = track.preview_url;
+    return element;
+  };
+  const shut = (element) => { element.pause(); element.removeAttribute("src"); element.load(); };
+  const dropReady = () => { if (ready) shut(ready.element); ready = null; };
+  const makeReady = () => {
+    const next = queue[following(index)] ?? null;
+    if (ready && ready.track !== next) dropReady();
+    if (ready || !next || !(next.local || next.generated) || !(audio.duration - audio.currentTime < READY_AHEAD_S)) return;
+    ready = { track: next, element: open(next) };
+  };
   const load = (position) => {
     index = Math.max(0, Math.min(queue.length - 1, position));
     audioPlaying = false;
@@ -218,11 +243,12 @@ export function createPreviews({ send, onChange }) {
     // Events already queued by the previous file belong to its occurrence, even if the same
     // URL is requested again. Give the next file its own element before retiring the old one.
     const previous = audio;
-    audio = new Audio();
-    audio.preload = "auto";
+    const opened = ready?.track === current() && !ready.element.error ? ready.element : null;
+    if (opened) ready = null; else dropReady();
+    audio = opened ?? open(current());
+    audio.volume = levelAt(index);
     observeAudio(audio);
-    if (previous.src) { previous.pause(); previous.removeAttribute("src"); previous.load(); }
-    audio.src = current().preview_url;
+    if (previous.src) shut(previous);
     report("loading");
     void audio.play().catch(() => {});
     describe();
@@ -294,9 +320,8 @@ export function createPreviews({ send, onChange }) {
     full.state = null;
     full.token = null;
     audioPlaying = false;
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
+    dropReady();
+    shut(audio);
     if (session) { session.metadata = null; session.playbackState = "none"; }
     onChange();
   };
@@ -316,7 +341,7 @@ export function createPreviews({ send, onChange }) {
     on("playing", () => { if (!element.paused) reportAudio("playing"); });
     on("waiting", () => { if (!element.paused) reportAudio("loading"); });
     on("pause", () => { if (element.paused && !element.ended) reportAudio("paused"); });
-    on("timeupdate", onChange);
+    on("timeupdate", () => { makeReady(); onChange(); });
     on("ended", () => {
       if (current()?.generated) report("finished");
       return following(index) < queue.length ? playAt(following(index)) : finish();
@@ -493,6 +518,12 @@ export function createPreviews({ send, onChange }) {
       finish();
     },
     stop() { stop(); },
+    // The listener turned even loudness on or off: the song playing changes with it.
+    evenOut(on) {
+      let changed = false;
+      for (const { loudness } of queue) if (loudness && loudness.on !== on) { loudness.on = on; changed = true; }
+      if (changed && mode === "preview") audio.volume = levelAt(index);
+    },
     seek(ms) {
       if (!queue.length || !Number.isFinite(ms)) return;
       if (mode === "full") {

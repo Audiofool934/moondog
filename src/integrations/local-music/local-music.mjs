@@ -178,13 +178,13 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     retire: database.prepare("UPDATE local_tracks SET missing = 1, cue = 'gone' WHERE track_id = ?"),
     leaveFolder: database.prepare("UPDATE local_tracks SET missing = 1 WHERE folder_id = ?"),
     put: database.prepare(`INSERT INTO local_tracks(track_id, folder_id, path, start_ms, end_ms, size, modified_ms, fingerprint, missing, problem, title, artist, album,
-        album_artist, lead_artist, disc, track, year, genre, isrc, duration_ms, container, codec, lossless, bitrate, sample_rate, bits, cover, cue, added_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        album_artist, lead_artist, disc, track, year, genre, isrc, duration_ms, container, codec, lossless, bitrate, sample_rate, bits, song_gain, album_gain, cover, cue, added_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(track_id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, start_ms = excluded.start_ms, end_ms = excluded.end_ms, size = excluded.size, modified_ms = excluded.modified_ms,
         fingerprint = excluded.fingerprint, missing = 0, problem = excluded.problem, title = excluded.title, artist = excluded.artist, album = excluded.album,
         album_artist = excluded.album_artist, lead_artist = excluded.lead_artist, disc = excluded.disc, track = excluded.track, year = excluded.year, genre = excluded.genre, isrc = excluded.isrc,
         duration_ms = excluded.duration_ms, container = excluded.container, codec = excluded.codec, lossless = excluded.lossless, bitrate = excluded.bitrate,
-        sample_rate = excluded.sample_rate, bits = excluded.bits, cover = excluded.cover, cue = excluded.cue
+        sample_rate = excluded.sample_rate, bits = excluded.bits, song_gain = excluded.song_gain, album_gain = excluded.album_gain, cover = excluded.cover, cue = excluded.cue
       ON CONFLICT(path, start_ms) DO NOTHING`),
     songs: database.prepare(`SELECT t.track_id, t.title, t.artist, t.album, t.album_artist, t.lead_artist, t.disc, t.track, t.isrc, t.duration_ms, t.lossless, t.bitrate, t.sample_rate, t.bits, t.cover, t.path, t.start_ms, t.rowid AS place
       FROM local_tracks t WHERE t.rowid > ? AND t.missing = 0 AND t.problem IS NULL AND t.folder_id IS NOT NULL ORDER BY t.rowid LIMIT 1000`),
@@ -220,9 +220,21 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   const folders = () => sql.folders.all().map((row) => ({ id: row.id, path: row.path, available: row.available === 1, refused: row.available === REFUSED, scanned_at: row.scanned_at ?? null,
     songs: row.songs, unreadable: row.unreadable }));
 
+  // Kept here, so that the window and the terminal share it.
+  const evenLoudness = () => sql.meta.get("even_loudness")?.value !== "off";
+  /** Whether songs whose files say how loud they are play at an even loudness. */
+  function setEvenLoudness(on) {
+    sql.setMeta.run("even_loudness", on ? "on" : "off");
+    notify();
+  }
+  const albumFolder = (file) => { const folder = path.dirname(file); return DISC_FOLDER.test(path.basename(folder)) ? path.dirname(folder) : folder; };
+  // What levelOf in core/loudness.mjs takes. of tells one album from another without saying where it is.
+  const loudnessOf = (row) => (row.song_gain === null && row.album_gain === null ? null : { on: evenLoudness(), song: row.song_gain, album: row.album_gain,
+    of: row.album ? createHash("sha256").update(JSON.stringify([folded(row.album), albumFolder(row.path)])).digest("hex").slice(0, 16) : null, disc: row.disc ?? 1, track: row.track });
+
   function status() {
     // Listing a large folder takes a moment, and until then there is nothing to count.
-    return { scanning: progress ? { ...progress } : scanning ? { folder: null, read: 0, total: 0 } : null, waiting: [...opening][0] ?? null, folders: folders() };
+    return { scanning: progress ? { ...progress } : scanning ? { folder: null, read: 0, total: 0 } : null, waiting: [...opening][0] ?? null, evenLoudness: evenLoudness(), folders: folders() };
   }
 
   /**
@@ -378,7 +390,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
             for (const row of before) if (!ids.includes(row.track_id)) sql.retire.run(row.track_id);
             songs.forEach((t, at) => sql.put.run(ids[at], folder.id, file, t.start_ms, t.end_ms, info.size, modified, fingerprint, problem, t.title ?? null, t.artist ?? null, t.album ?? null,
               t.album_artist ?? null, t.lead_artist ?? null, t.disc ?? null, t.track ?? null, t.year ?? null, t.genre ?? null, t.isrc ?? null, t.duration_ms ?? null, t.container ?? null,
-              t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, cover, cue, now()));
+              t.codec ?? null, t.lossless ? 1 : 0, t.bitrate ?? null, t.sample_rate ?? null, t.bits ?? null, t.song_gain ?? null, t.album_gain ?? null, cover, cue, now()));
           });
         }
         if (batch.length >= BATCH) {
@@ -555,7 +567,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
     if (!here) return null;
     const { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } = row;
     return { id: track_id, file: whole, part: start_ms > 0 || end_ms !== null ? { track_id, path: whole, modified_ms, start_ms, end_ms, codec, lossless, bits, sample_rate } : null, title: row.title, artist_credit: row.artist ?? UNKNOWN_ARTIST,
-      album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
+      album: row.album ?? null, duration_ms: row.duration_ms, codec: row.codec, container: row.container, loudness: loudnessOf(row), artwork_url: row.cover ? `moondog-media://local/cover/${row.cover}` : null };
   }
 
   /** A file with just this song in it, to copy: its own, or one cut out of an album's. Null when it is not here. */
@@ -662,7 +674,7 @@ export async function createLocalMusic({ libraryStore, environment = process.env
   }
 
   return {
-    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, track, describe, songFile, readPlaylist, find, some,
+    libraryId: LOCAL_LIBRARY_ID, status, folders, addFolder, removeFolder, removeAll, scan, watch, setEvenLoudness, track, describe, songFile, readPlaylist, find, some,
     /** Whether a song's file was here at the last reading. track() looks at the file itself. */
     has: (id) => Boolean(id && sql.here.get(id)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
