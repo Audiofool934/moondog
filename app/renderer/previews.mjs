@@ -88,6 +88,8 @@ const FADE_MS = 120;
 
 // How long a press of play or pause outranks the helper's reports that were already on their way.
 const HOLD_MS = 1500;
+// Skips the helper has not reported yet count for this long.
+const SKIPS_MS = 3000;
 // The MusicKit helper samples every five seconds and itself allows seven seconds to recognize the end.
 const END_WINDOW_MS = 7000;
 
@@ -305,7 +307,7 @@ export function createPreviews({ send, onChange }) {
       run = { start: index, end: runEnd(index) };
       mode = "full";
       const token = `${id}:${++nativeRun}`;
-      Object.assign(full, { state: null, started: false, reported: "", hold: null, token });
+      Object.assign(full, { state: null, started: false, reported: "", hold: null, skipped: null, token });
       report("loading");
       // A helper that can't play this run stops whatever it began and hands the run to the previews.
       void bridge({ type: "play", ids: queue.slice(run.start, run.end).map(each => each.catalog_id), start: 0, token })
@@ -406,6 +408,7 @@ export function createPreviews({ send, onChange }) {
     if (Number.isInteger(message.index)) index = Math.max(run.start, Math.min(run.end - 1, run.start + message.index));
     // The helper reached a song taken out after its run was loaded: the queue goes on past it.
     if (queue[index]?.removed) { following(index) < queue.length ? playAt(following(index)) : finish(); return; }
+    if (full.skipped && index >= full.skipped.to) full.skipped = null;
     const key = `${message.status}|${index}`;
     if (key !== full.reported) {
       full.reported = key;
@@ -516,16 +519,22 @@ export function createPreviews({ send, onChange }) {
     next() {
       if (!queue.length) return;
       if (mode === "full") {
-        if (!full.state) return;
+        // Pressed again before the helper told of the first skip, it goes on from where that one leads.
+        const from = full.skipped && Date.now() < full.skipped.until ? full.skipped.to : index;
         // Past the run's last song the queue goes on with the made track after it, or ends, as it does for previews;
-        // a song taken out after the run was loaded is passed over.
-        if (index + 1 >= run.end || queue[index + 1].removed) {
+        // a song taken out after the run was loaded is passed over. A song still loading has nothing to skip in the helper.
+        if (!full.state || from + 1 >= run.end || queue[from + 1].removed) {
           finishHearing("skip");
-          return following(index) < queue.length ? playAt(following(index)) : finish();
+          return following(from) < queue.length ? playAt(following(from)) : finish();
         }
+        full.skipped = { to: from + 1, until: Date.now() + SKIPS_MS };
         const play = hearing;
         if (play) play.skipRequested = true;
-        return void bridge({ type: "next" }).then(answer => { if (answer?.error && play) play.skipRequested = false; });
+        return void bridge({ type: "next" }).then(answer => {
+          if (!answer?.error) return;
+          full.skipped = null;
+          if (play) play.skipRequested = false;
+        });
       }
       if (following(index) < queue.length) return playAt(following(index));
       // A made track skipped past the end of its queue: Moondog's stream moves on once its next track is made.
@@ -555,6 +564,7 @@ export function createPreviews({ send, onChange }) {
       if (mode === "full") {
         if (!full.state) return;
         hearing = null;
+        full.skipped = null;
         // At the run's first song, early on, back goes to the made track before it.
         if (index === run.start && index > 0 && (api.state()?.progressMs ?? 0) < 3000) return playAt(preceding(index));
         return void bridge({ type: "previous" });
