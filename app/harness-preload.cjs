@@ -941,6 +941,15 @@ const STATES = {
     send({ type: "turn", state: "error", id: "f1", connection: true, session: "s1" });
     player({ playing: false });
   },
+  // The connection broke in the middle of a reply, with a message waiting behind it.
+  dropped() {
+    ready({ transcript: [{ role: "user", text: "Play something new" }] });
+    send({ type: "turn", state: "start", id: "f2", text: "What should I hear before the last train?", session: "s1" });
+    send({ type: "text", id: "f2", session: "s1", delta: "Two candidates so far. The first is a record you have never played," });
+    send({ type: "queued", session: "s1", items: [{ id: "q1", text: "Keep it instrumental if you can", images: [] }] });
+    send({ type: "turn", state: "error", id: "f2", connection: true, session: "s1" });
+    player({ playing: false });
+  },
   // A Like or Avoid said in chat: the host's own line under the reply, and the save step while it runs.
   "taste-choice"() {
     ready({ transcript: conversation([["Never play The Paper Comets again", "Understood. Staying with the quiet side tonight: *Pink Moon*, then Bill Evans.\n\nSaved: I'll keep The Paper Comets out of what I play and suggest. Tell me any time to change it."]]),
@@ -958,6 +967,7 @@ const STATES = {
   "settings-general"() { STATES.reply(); slash("language"); },
   "settings-about"() { STATES.reply(); slash("help"); },
   "settings-about-beta"() { updateChannel.beta = true; STATES["settings-about"](); },
+  "settings-about-report"() { STATES["settings-about"](); setTimeout(() => document.querySelector('[data-key="make-report"]')?.click(), 300); },
   "settings-about-current"() {
     STATES["settings-about"]();
     setTimeout(() => document.querySelector('.sheet [data-key="update-check"]')?.click(), 300);
@@ -1281,6 +1291,7 @@ core.onmessage = ({ data }) => {
   if (["label", "delete", "folder-save"].includes(data.type)) relabel(data);
   if (data.type.startsWith("library-")) library(data);
   if (data.type === "models") send({ type: "models", providers });
+  if (data.type === "problem-report") send({ type: "problem-report", text: "Moondog 0.4.0-beta.13\nSystem: darwin 27.3.0 arm64, Node 24.22.0\nServer: running, this process open for 312 min\nModel: deepseek/deepseek-chat\nMusic service: apple_music\nRecent errors:\n  4 min ago, model: ECONNRESET (2 times)\n  51 min ago, tool: library_not_ready\nLog: ~/.local/state/moondog/server.log" });
   if (data.type === "provider-models") send({ type: "provider-models", provider: data.provider,
     models: (PROVIDER_MODELS[data.provider] ?? []).map(([id, name]) => ({ id, name })) });
   if (data.type === "model-list") sendList();

@@ -10,7 +10,7 @@ import { importHistoryStrings } from "../../src/i18n/import-history.mjs";
 import { SCRATCH_MS, scratchMark } from "./mark.mjs";
 import { isMac, platform, shortcuts } from "./platform.mjs";
 import { motion } from "./music-motion.mjs";
-import { chooseMusicFolder } from "./library-parts.mjs";
+import { chooseMusicFolder, folderRead } from "./library-parts.mjs";
 
 const SECTIONS = ["general", "appearance", "model", "playback", "library", "memory", "about"];
 // The thinking levels offered for every model that thinks; the core gives each model the nearest it has.
@@ -155,10 +155,11 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   // The first run (first-run.mjs) asks in this sheet: one place at a time, with no others beside it,
   // and the close button skips the rest. { step, at, of, answer, skip } while it asks.
   let asking = null;
+  let openedFor = null;
   let content = null;
   let copiedTimer = 0;
   // What the core told this sheet; the sheet asks again each time a section opens.
-  const data = { providers: null, providersError: false, models: new Map(), modelsFailed: new Set(), expanded: undefined, signingOut: new Set(),
+  const data = { providers: null, providersError: null, folderTaken: null, folderName: null, models: new Map(), modelsFailed: new Set(), expanded: undefined, signingOut: new Set(),
     list: null, listError: false, toggles: new Map(), order: null, dragging: false, listPending: new Map(), endpoint: null, invite: { busy: false, error: null },
     roles: null, rolesError: false, rolePending: new Map(), expandedRole: null,
     devices: null, devicesError: false, devicesLoading: false, memories: null, auth: null, error: null, importing: null, version: null, appearance: null, copied: null, focus: null, phaseOffset: null,
@@ -177,8 +178,10 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   }
 
   // Settings opened while the first run asks takes the sheet; the first run comes back when it closes.
-  function show(name = section) {
+  // `why` is a line over the section for a sheet that opened in the way of something else.
+  function show(name = section, { why = null } = {}) {
     asking = null;
+    openedFor = why;
     open(name);
   }
   // The first run's step, or nothing to let it go. A step already in view is only redrawn, since
@@ -194,7 +197,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     const next = sections.includes(name) ? name : "general";
     const wasOpen = isOpen;
     const moved = next !== section;
-    if (moved) { data.error = null; scroller.scrollTop = 0; }
+    if (moved) { data.error = null; data.report = null; scroller.scrollTop = 0; }
     section = next;
     clearTimeout(closing);
     delete sheet.dataset.state;
@@ -226,6 +229,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     if (!isOpen) return;
     isOpen = false;
     asking = null;
+    openedFor = null;
     if (windowNode) windowNode.inert = false;
     sheet.dataset.state = "closing";
     // The first run's shape stays until the sheet has faded, so it never turns into Settings on the way out.
@@ -330,6 +334,14 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     marks.setAttribute("aria-hidden", "true");
     for (let at = 0; at < asking.of; at += 1) marks.append(make("i", at === asking.at ? "on" : ""));
     return marks;
+  };
+  // The folder chosen a step ago: the notice about it is in the composer, which the first run hides.
+  const folderTaken = () => {
+    if (!data.folderTaken) return null;
+    const line = note(data.folderTaken);
+    line.classList.add("ask-taken");
+    line.setAttribute("role", "status");
+    return line;
   };
   // Something still on its way shows the working mark, never the word "Loading".
   const waiting = () => {
@@ -620,8 +632,8 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     const saved = data.list?.default ?? null;
     const chosen = listExpected("default", saved && { provider: saved.provider, model: saved.model });
     // The first run asks for a model over the same providers; a model chosen there is the default.
-    if (asking) return [question("firstRunModel"), sectionError(), group(null, providerList(chosen)), steps()].filter(Boolean);
-    const parts = [sectionError(), group(say("models"), menuList(chosen))];
+    if (asking) return [question("firstRunModel"), folderTaken(), sectionError(), group(null, providerList(chosen)), steps()].filter(Boolean);
+    const parts = [openedFor && state.model?.state !== "configured" ? note(say(openedFor)) : null, sectionError(), group(say("models"), menuList(chosen))];
     if (saved?.reasoning && sameModel(chosen, saved)) parts.push(group(say("effort"), efforts(saved)));
     parts.push(group(say("modelRoles"), rolesList()));
     parts.push(group(say("providers"), providerList(chosen)));
@@ -842,7 +854,13 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   // and have none yet, wait folded under one row, so the list stays short; a key moves one up.
   function providerList(chosen) {
     if (!data.providers) return waiting();
-    if (data.providersError) return failure("noProviders");
+    if (data.providersError) {
+      // The store's own words say what is wrong with it, such as a folder that others can read.
+      const stack = make("div", "stack");
+      stack.append(failure("noProviders"), note(data.providersError),
+        button(say("checkAgain"), "button small", () => { data.providers = null; data.providersError = null; send({ type: "models" }); render(); }, "providers:check"));
+      return stack;
+    }
     const usable = data.providers.filter((provider) => provider.signedIn === true || provider.signIn !== "environment_only");
     const more = usable.filter((provider) => provider.more === true);
     const rows = [];
@@ -1092,7 +1110,19 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       panel.append(...inside[row.id]().filter(Boolean));
       list.push(panel);
     }
-    return [group(say("musicService"), sectionError(), choices(list)), musicGeneration()].filter(Boolean);
+    return [group(say("musicService"), sectionError(), choices(list)), ownMusic(), musicGeneration()].filter(Boolean);
+  }
+  // How the listener's own files play. A computer without a folder of them shows no group.
+  function ownMusic() {
+    if (!data.musicFolders?.folders.length) return null;
+    const even = data.musicFolders.evenLoudness !== false;
+    const change = () => {
+      data.musicFolders.evenLoudness = !even;
+      send({ type: "music-loudness", even: !even });
+      render();
+    };
+    return group(say("localMusic"), choices([choice({ label: say("evenLoudness"), detail: say("evenLoudnessNote"), chosen: even, key: "loudness:even",
+      trailing: button(say(even ? "turnOff" : "turnOn"), "button small reveal", change, "loudness:switch"), onChoose: change })]));
   }
   // Music generation sits beside the music services, not among them: what Moondog makes plays in its
   // own player whatever service is in use. One row, Stable Audio 3, on this Mac; at its right, while
@@ -1632,7 +1662,27 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       pair.append(term, make("dd", "", say(label)));
       keys.append(pair);
     }
-    return [group(null, title, link(SITE.replace("https://", ""), SITE)), updatesGroup(), group(say("shortcuts"), keys)].filter(Boolean);
+    return [group(null, title, link(SITE.replace("https://", ""), SITE)), updatesGroup(), reportGroup(), group(say("shortcuts"), keys)].filter(Boolean);
+  }
+
+  // What a problem report needs, shown whole before anything is copied.
+  function reportGroup() {
+    if (!data.report) return group(say("reportProblem"), button(say("makeReport"), "button small", () => send({ type: "problem-report" }), "make-report"));
+    const text = make("pre", "report", data.report);
+    text.tabIndex = 0;
+    text.setAttribute("aria-label", say("reportProblem"));
+    const copy = button(say(data.copied === "report" ? "copied" : "copyReport"), "button small", async () => {
+      try { await navigator.clipboard.writeText(data.report); } catch (error) {
+        warn("copy", error?.message);
+        getSelection()?.selectAllChildren(text);
+        return;
+      }
+      data.copied = "report";
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => { data.copied = null; render(); }, 1600);
+      render();
+    }, "copy-report");
+    return group(say("reportProblem"), note(say("reportNote")), text, copy);
   }
 
   // Updates: stable or beta, and a check that answers here. The window's update button and the
@@ -1737,9 +1787,11 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
 
   // Messages from the core that this sheet draws.
   function receive(message) {
+    if (message.type === "music-folder-waiting") data.folderTaken = say(isMac ? "musicFolderAsking" : "musicFolderWaiting", { name: message.name });
+    if (message.type === "music-folder-added") { data.folderTaken = say("musicFolderAdded", { name: message.name }); data.folderName = message.name; }
     if (message.type === "models") {
       data.providers = message.providers ?? [];
-      data.providersError = Boolean(message.error);
+      data.providersError = message.error || null;
       data.signingOut.clear();
       warn("providers", message.error);
     }
@@ -1789,8 +1841,13 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
       data.devicesLoading = false;
       warn("devices", message.error);
     }
+    if (message.type === "problem-report") data.report = message.text;
     if (message.type === "memories") data.memories = message.memories ?? [];
-    if (message.type === "music-folders") data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting };
+    if (message.type === "music-folders") {
+      data.musicFolders = { folders: message.folders, scanning: message.scanning, waiting: message.waiting, evenLoudness: message.evenLoudness };
+      const read = data.folderTaken && folderRead(message, data.folderName, say, state.locale);
+      if (read) data.folderTaken = read;
+    }
     if (message.type === "sound-analysis") {
       data.sound = message.sound;
       if (data.sound.state !== "ready") data.soundRemoving = false;

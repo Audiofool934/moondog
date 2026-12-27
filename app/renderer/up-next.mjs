@@ -1,5 +1,6 @@
 // Up next in the player: the songs queued, then the host's picks, then the record On Air is cutting.
-import { icon, make, name, thumb } from "./ui.mjs";
+import { thumb } from "./sleeves.mjs";
+import { icon, make, name } from "./ui.mjs";
 
 /**
  * `room` is what the player lends: `now()`, the song and its queue; `can(now, action)`, whether the service allows it;
@@ -14,7 +15,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     const item = make("li");
     item.dataset.at = String(at);
     item.tabIndex = at === 0 ? 0 : -1;
-    item.append(thumb(track.image, true));
+    item.append(thumb(track.image, true, track.album));
     const words = make("div");
     words.append(make("strong", "", track.title), make("span", "", track.generated ? t()("madeByMoondog") : track.artists.join(", ")));
     const play = make("button", "queue-action");
@@ -39,7 +40,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     send({ type: "control", action: "jump", ahead: track.ahead, via: "queue" });
     // The song shows at once; the next read from the player confirms it.
     const rest = state.player.next.slice(at + 1).map((each) => (Number.isInteger(each.ahead) ? { ...each, ahead: each.ahead - track.ahead } : each));
-    state.player = { now: { ...state.player.now, ...track, playing: true, progressMs: 0, observedAt: Date.now() }, next: rest, after: state.player.after };
+    state.player = { ...state.player, now: { ...state.player.now, ...track, playing: true, progressMs: 0, observedAt: Date.now() }, next: rest };
     room.redraw({ jump: true });
   }
   function removeAt(at) {
@@ -132,7 +133,7 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     const item = make("li", "proposal");
     item.dataset.ref = song.ref;
     item.tabIndex = -1;
-    item.append(thumb(song.image, true));
+    item.append(thumb(song.image, true, song.album));
     const words = make("div");
     words.append(make("strong", "", song.title), make("span", "", song.artists.join(", ")));
     item.append(words, icon("plus", "icon queue-action"));
@@ -157,6 +158,12 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     item.append(words);
     return item;
   }
+  // Songs that wait past the ones shown, so one added at the end is not taken for lost.
+  function furtherItem(count) {
+    const item = make("li", "further");
+    item.append(make("span", "", t()("upNextFurther", { count: count.toLocaleString() })));
+    return item;
+  }
   // The core's answer. One that comes after the song or the direction changed is dropped.
   function receive({ key, songs }) {
     if (key !== askedKey) return;
@@ -179,13 +186,13 @@ export function createUpNext({ list, panel, state, send, t, menu, previews, room
     const empty = !next.length && !cutting && !picks.length;
     if (panel.hidden !== empty) panel.hidden = empty;
     list.classList.toggle("can-jump", canJump(now));
-    const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.image]), cutting && t()("makingNext"), picks.map((song) => song.ref)]);
+    const shownQueue = JSON.stringify([next.map((track) => [track.title, track.artists, track.album, track.image]), now?.further ?? 0, cutting && t()("makingNext"), picks.map((song) => song.ref)]);
     if (shownQueue !== drawnQueue) {
       drawnQueue = shownQueue;
       // A row chosen from the keyboard keeps the focus, or the row now in its place.
       const before = [...list.querySelectorAll(QUEUE_ROWS)];
       const at = before.indexOf(document.activeElement?.closest?.(QUEUE_ROWS));
-      list.replaceChildren(...next.map(queueItem), ...(cutting ? [cuttingItem()] : []), ...picks.map(proposalItem));
+      list.replaceChildren(...next.map(queueItem), ...(now?.further ? [furtherItem(now.further)] : []), ...(cutting ? [cuttingItem()] : []), ...picks.map(proposalItem));
       const rows = [...list.querySelectorAll(QUEUE_ROWS)];
       const to = at >= 0 ? rows[Math.min(at, rows.length - 1)] : rows[0];
       for (const each of rows) each.tabIndex = each === to ? 0 : -1;

@@ -37,3 +37,6 @@ export function albumSleeves(albums) {
     return { ...primary, name: albumTitle(primary.name), cover: primary.cover ?? editions.find(album => album.cover)?.cover, editions };
   });
 }
+
+/** Whether a playlist is the songs of a folder or a service, kept in step with it, so the listener adds none there. */
+export const mirrorsSource = (id) => String(id ?? "").startsWith("library:");

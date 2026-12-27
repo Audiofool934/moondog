@@ -46,17 +46,21 @@ export function createPickers({ fields, state, send, t, menu, settings, previews
   // The level asked for, and the one the model gets when it lacks that one.
   const effortSaid = (model) => (model.thinking && model.thinking !== model.effort ? `${effortName(model.effort)} → ${effortName(model.thinking)}` : effortName(model.effort));
   const serviceAsked = () => state.firstRun?.needed === true && !state.firstRun.service;
+  // Spotify is what the core falls back to. Until one is chosen or Spotify is connected, no service is named as theirs.
+  const unchosen = () => !sourceWanted && Boolean(state.firstRun) && !state.firstRun.service && (state.playbackService ?? "spotify") === "spotify" && state.spotify !== "ready";
   function drawPick(button, { mark, label, words }) {
     button.classList.toggle("needed", Boolean(words));
     set(button.lastChild, "textContent", words ?? "");
     const glyph = button.querySelector("svg.icon");
-    glyph.classList.toggle("fill", mark !== "model");
+    glyph.classList.toggle("fill", mark !== "model" && mark !== "speaker");
     setIcon(button, mark);
     if (words) { delete button.dataset.tip; button.setAttribute("aria-label", words); } else name(button, label);
   }
   function render() {
     const service = sourceWanted ?? state.playbackService ?? "spotify";
-    drawPick(fields.service, { mark: SERVICE_MARKS[service] ?? "spotify", label: serviceName(service), words: serviceAsked() && !sourceWanted ? t()("chooseService") : null });
+    const chosen = !unchosen();
+    drawPick(fields.service, { mark: chosen ? SERVICE_MARKS[service] ?? "spotify" : "speaker", label: chosen ? serviceName(service) : t()("chooseService"),
+      words: serviceAsked() && !sourceWanted ? t()("chooseService") : null });
     const model = state.model;
     set(fields.model, "hidden", !model);
     if (!model) return;
@@ -96,7 +100,7 @@ export function createPickers({ fields, state, send, t, menu, settings, previews
   let sourceWanted = null;
   let wantedTimer = 0;
   async function pickService(event) {
-    const now = sourceWanted ?? state.playbackService ?? "spotify";
+    const now = unchosen() ? null : sourceWanted ?? state.playbackService ?? "spotify";
     const items = playableServices(now).map((service) => ({ id: `service:${service}`, label: serviceName(service), checked: service === now }));
     items.push({ type: "separator" }, { id: "settings", label: t()("playbackSettings") });
     const chosen = await menu(items, event, popUp(fields.service, items));
@@ -109,7 +113,7 @@ export function createPickers({ fields, state, send, t, menu, settings, previews
   // Moondog's own records are no music service's.
   const holdsSongs = () => previews.active() && !previews.state()?.generated && !previews.state()?.file;
   function chooseService(service) {
-    if (service === (sourceWanted ?? state.playbackService)) return;
+    if (!unchosen() && service === (sourceWanted ?? state.playbackService)) return;
     if (holdsSongs() && service === "spotify") previews.stop();
     sourceWanted = service;
     clearTimeout(wantedTimer);

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { savePicture } from "../../app/platform.mjs";
-import { chance, playsBand, pressLines, songBand } from "../../app/renderer/poster.mjs";
+import { playsBand, pressLines, songBand } from "../../app/renderer/poster.mjs";
+import { chance } from "../../app/renderer/sleeves.mjs";
 
 test("every song has its own band on a poster's record, in order, however many there are", () => {
   for (const count of [1, 2, 9, 22, 34, 66, 120]) {

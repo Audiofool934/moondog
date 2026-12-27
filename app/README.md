@@ -32,6 +32,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 ## The window
 
 - The first launch asks once, over the empty room, where you listen and which model Moondog uses.
+  In a window 980 points wide or more, with the sidebar closed, it reads as an open sleeve: the record on the left, clear, and the question on the same sheet beside it. The composer and the bar step aside meanwhile, and the last answer sends the record home over the composer. In a narrower window the question is a sheet over the pale room.
   Each step shows the same rows as Settings, under a question and without Settings' other places.
   First come Spotify, Apple Music, and NetEase Music once it is ready, each by its mark; then the model's accounts, with sign-in in the browser or with an API key.
   Choosing a service saves it and moves on; the model step ends once a model can answer, and the core then ends the first run by itself.
@@ -39,6 +40,8 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The close button, or Esc, skips the rest; a click beside the sheet does not.
   Spotify's account and NetEase's setup stay in Settings › Playback.
   The terminal shares the first run (`first-run.json` beside `playback.json`), so one finished or skipped there closes it here within a few seconds, and it never comes back on either side.
+  After a music folder, the model's step says under its question that the folder is being read, and the Library opens once nothing is asked any more; until the first album is there, a record is cut in the empty Library with how far reading has come.
+  Until a service is chosen or Spotify is connected, the composer shows a loudspeaker in the service's place, and names none.
   Settings opened while it asks takes the sheet, and the first run returns when Settings closes.
 - Before anything is said, the lunar record stands alone over the composer: the brand's key visual as a living engraving, drawn at the screen's own resolution at any size.
   Its one groove winds in from the rim. It takes the cover's colours, swells and thins with the moon's surface, and bends round the craters as they ride by; the light on the vinyl stays still.
@@ -66,10 +69,13 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   `⌥⌘R` again, or the conversation half of the switch while the conversation shows, opens it and returns home under it.
   Where the bar has no room between its controls, the title gives way first, then the mark.
   Hovering the record offers a full-window view at the lower-right corner of its square, clear of the disc: two arrows with no frame, which darken and open a little under the pointer.
-  It can show one of three scenes in the record's place, engraved in the cover's colours and moved by the same music. Four buttons in its corner, or the left and right arrow keys, choose between them, and the choice is kept.
+  It can show one of five scenes in the record's place, engraved in the cover's colours and moved by the same music. The buttons in its corner, or the left and right arrow keys, choose between them, and the choice is kept.
+  The picture that leaves breaks into halftone dots that shrink away while the next is drawn, also when a new album changes the sleeve. With reduced motion it changes at once.
   Hills is land under a moon: with Move with the music on, the nearest lines rise where the music's notes lie, a fifth apart from left to right, and keep that shape as they recede, so the last half minute of the song lies behind them; without it, quiet land rolls by while music plays. A ring closes round the moon as the song goes. The moon, here, over the mast and on a song's poster, wears its phase of the day, worked out from the date (`moon.mjs`).
   Stars is the sky about its pole, exposed for as long as the song lasts: each trail grows from where its star was at the first note. Trails swell where the notes lie, and an attack runs out through them.
   Signal is a radio mast on a hill: a ring leaves its tip for each moment of the music and carries that moment's notes outward, thick where they lie. The moon crosses the sky once in a song.
+  Sleeve is the playing album's own print, the picture an album without a cover wears in the Library, over the whole window: its ridges and towers rise with the notes, its rays and arches fill, its water runs higher. The sheet is inked line by line as the song goes.
+  Water is still water with the moon in it: each attack is a drop that falls where the loudest note lies, and its rings cross the others and break the moon. Without Move with the music a drop falls every few seconds while music plays. The moon goes over once in a song.
   A scene draws at most thirty frames a second and none while nothing moves; with reduced motion it is a still picture that follows the song's place. The mini player is always the record.
   The full-window view can shrink to a small square; the pin turns upright and solid when it keeps the window on top.
   The arm and the wheel work there as above the words. A click anywhere else in it, or Esc, returns to the conversation; a drag moves the window. The pin also locks the view: while it is on, clicks and Esc stay on the record, and a second click on the pin releases it. The page moves the window itself, because a native drag region never passes it the click.
@@ -177,7 +183,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Your own folder is the last row: it unfolds to its folder field and Check again, and is never removed.
   The [terminal guide](../docs/TERMINAL_GUIDE.md#use-the-listening-room) says how to install Stable Audio 3 and its Medium model.
   A track Moondog made plays in the window and reads "Made by Moondog" in now playing and the mini player; during a stream, Up next shows the track Moondog made next.
-- On Air: once music generation is on and a model is set up, a mark beside the mini player starts Moondog's stream.
+- On Air: once music generation is on and a model is set up, a mark beside the mini player starts Moondog's stream (`asks.mjs`).
   A click sends "Go on air: make new music for right now and keep it going" into the open conversation, and the agent starts the stream from your taste and the moment.
   The mark is lit while the stream runs; its tooltip says when the stream ends at the latest, and it dips once every few seconds while a record is being cut and nothing of the stream plays.
   Another click, `⌃⌘O`, the Playback menu, the Dock menu or the player's stop button takes it off the air at once, without the agent; nothing that the stream paused starts again, and that song waits in the player, paused.
@@ -199,8 +205,11 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Press Down from search to focus the first album, use the arrow keys to browse and press Enter to open a sleeve.
   Switch between **Albums** and **Playlists** at the upper left.
   Playlists holds Saved, tracks Moondog made, your folders and your playlists.
-  An album or playlist without a cover shows a drawn record instead, with a band for each song up to twelve.
+  An album without a cover shows a printed sleeve, one of eight pictures cut from its title, so it looks the same everywhere.
+  Albums that join the wall while it shows are printed onto it down the sheet, one just after another, as they do while a music folder is read; with reduced motion they are simply there.
+  A playlist without one shows a drawn record, with a band for each song up to twelve.
   A cover travels to its page as you open it and back as you leave, and the page shows its record partly out of the sleeve.
+  An artist's page shows their albums above their songs: one row, or all of them from its heading. An album opened there goes back there.
   The back arrow inside a folder takes you up one level.
   Search albums and artists with ⌘K, switch between covers and rows, or jump to an initial at the right.
   Drag the slider beside search to resize covers in the grid and list.

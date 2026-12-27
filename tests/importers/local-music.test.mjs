@@ -104,6 +104,19 @@ test("the first folder added while Moondog is already watching is read", { timeo
   assert.deepEqual(songs(), ["Midnight Lines"]);
 });
 
+test("a folder counts as being read from the moment it is added, before its files are listed", async (context) => {
+  const { album, local, music } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Midnight Lines"));
+  const told = [];
+  context.after(local.subscribe((status) => { if (status.folders.length) told.push(status.scanning); }));
+  assert.equal(local.status().scanning, null);
+  await local.addFolder(music);
+  await local.scan();
+  // Nothing in between says that no folder is being read, or the window would call the library empty.
+  assert.deepEqual([told[0], told.at(-1)], [{ folder: null, read: 0, total: 0 }, null]);
+  assert.equal(told.indexOf(null), told.length - 1);
+});
+
 test("an album whose songs name every member goes by the first, in track order, with two songs of one name", async (context) => {
   const { album, library, songs, add } = await room(context);
   const tags = (title, track, isrc) => [`TITLE=${title}`, "ARTIST=Mara Vale", "ARTIST=Ilse Brandt", "ARTIST=Jon Oak", "ALBUM=Harbour", `TRACKNUMBER=${track}`, "DISCNUMBER=1", `ISRC=${isrc}`];
@@ -599,4 +612,63 @@ test("the listener's own file is found for a song named elsewhere, and other rec
   const some = local.some({ artist: "Mara Vale", limit: 2 });
   assert.equal(some.length, 2);
   assert.ok(some.every((each) => each.artist === "Mara Vale" && each.title));
+});
+
+test("a file's words can't move a terminal's cursor, turn a line around or run on for ever", async (context) => {
+  const { album, local, library, songs, add, idOf } = await room(context);
+  await writeFile(path.join(album, "01.wav"), song("Pier\x1b]0;Taken over\x07\x1b[2J\nLights \u202edne", { tags: { IART: "Mara\x1b[5m Vale" } }));
+  await writeFile(path.join(album, "02.wav"), song("L".repeat(100_000), { hz: 550 }));
+  await writeFile(path.join(album, "03.wav"), song("Gap", { hz: 660, tags: { IPRD: `A${" ".repeat(200_000)}B` } }));
+  if (process.platform !== "win32") {
+    await writeFile(path.join(album, "\x1b\x07.wav"), wave({ hz: 770 }));
+    await writeFile(path.join(album, "Rain\x1b[31m\nred.wav"), wave({ hz: 880 }));
+  }
+  const began = performance.now();
+  await add();
+  assert.ok(performance.now() - began < 5000);
+  const held = library.playlist(LOCAL_LIBRARY_ID).entries;
+  assert.equal(held.length, process.platform === "win32" ? 3 : 5);
+  for (const { id } of held.map(({ refs }) => ({ id: refs.local_id }))) {
+    const { title, artist_credit: artist, album: name } = await local.track(id);
+    for (const text of [title, artist, name].filter(Boolean)) {
+      assert.doesNotMatch(text, /[\p{Cc}\p{Bidi_Control}]/u);
+      assert.ok(text.length <= 500);
+    }
+  }
+  assert.equal((await local.track(idOf("Pier ]0;Taken over [2J Lights dne"))).artist_credit, "Mara [5m Vale");
+  if (process.platform !== "win32") assert.ok(songs().includes("Untitled"));
+});
+
+test("a CUE sheet made to be slow to read is read at once", () => {
+  const gap = " ".repeat(200_000);
+  const began = performance.now();
+  const sheet = parseCueSheet(`TITLE Harbour${gap}Lights\nFILE a${gap}b.wav WAVE\nREM GENRE x${gap}y\n  TRACK 01 AUDIO${gap}`);
+  assert.ok(performance.now() - began < 1000);
+  assert.equal(sheet.title, "Harbour");
+});
+
+test("a song carries the loudness its file gives, which the listener can turn off, and an older index reads it again", async (context) => {
+  const { album, environment, local, library, idOf, add } = await room(context);
+  const tags = (title, track) => [`TITLE=${title}`, "ARTIST=Mara Vale", "ALBUM=Glass Highway", `TRACKNUMBER=${track}`];
+  await writeFile(path.join(album, "01.flac"), flac([...tags("Midnight Lines", 1), "REPLAYGAIN_TRACK_GAIN=-7.20 dB", "REPLAYGAIN_ALBUM_GAIN=-6.10 dB"], 1));
+  await writeFile(path.join(album, "02.flac"), flac(tags("Last Tram", 2), 2));
+  await add();
+  const { of, ...loudness } = (await local.track(idOf("Midnight Lines"))).loudness;
+  assert.deepEqual(loudness, { on: true, song: -7.2, album: -6.1, disc: 1, track: 1 });
+  assert.match(of, /^[0-9a-f]{16}$/u, "the album, without the folder it is in");
+  assert.equal((await local.track(idOf("Last Tram"))).loudness, null);
+  local.setEvenLoudness(false);
+  assert.equal(local.status().evenLoudness, false);
+  assert.equal((await local.track(idOf("Midnight Lines"))).loudness.on, false);
+
+  const id = idOf("Midnight Lines");
+  await local.close();
+  const { DatabaseSync } = await import("node:sqlite");
+  const old = new DatabaseSync(path.join(environment.MOONDOG_STATE_HOME, "local-music", "index.sqlite"));
+  old.exec("ALTER TABLE local_tracks DROP COLUMN song_gain; ALTER TABLE local_tracks DROP COLUMN album_gain");
+  old.close();
+  const again = await createLocalMusic({ libraryStore: library, environment });
+  context.after(() => again.close());
+  await again.scan();
+  assert.equal((await again.track(id)).loudness.song, -7.2);
 });

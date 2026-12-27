@@ -24,7 +24,8 @@ const SPOTIFY_EXTENDED_HISTORY_LIMITS = Object.freeze({
   maximumArchiveBytes: 512 * 1024 * 1024,
   maximumHistoryMembers: 100,
   maximumMemberBytes: 64 * 1024 * 1024,
-  maximumTotalJsonBytes: 256 * 1024 * 1024,
+  // One file is read at a time. A play with every field Spotify writes takes 700 to 1,000 bytes, so this holds the most plays with room to spare.
+  maximumTotalJsonBytes: 768 * 1024 * 1024,
   maximumRecords: 500_000,
 });
 
@@ -93,18 +94,34 @@ function standardOccurredAt(occurredAt) {
   return `${occurredAt.slice(0, 16)}:00.000Z`;
 }
 
-function normalizedMusicRows(records, capturedAt) {
-  if (!Array.isArray(records)) {
-    fail("Spotify Extended History records are invalid.");
-  }
-  if (records.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
-    fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
-  }
+// Takes the plays file by file, so only what the import keeps outlives its file. The device and the network address, say, do not.
+function musicRowCollector(capturedAt) {
   const capturedMilliseconds = Date.parse(capturedAt);
   const rows = [];
   const excluded = { non_music: 0, unidentified: 0 };
-  for (let index = 0; index < records.length; index += 1) {
-    const record = records[index];
+  // The same songs come back thousands of times. One copy of each text serves every play.
+  const texts = new Map();
+  const shared = (text) => {
+    if (text === null) return null;
+    if (!texts.has(text)) texts.set(text, text);
+    return texts.get(text);
+  };
+  let taken = 0;
+  return {
+    add(records) {
+      if (!Array.isArray(records)) {
+        fail("Spotify Extended History records are invalid.");
+      }
+      if (taken + records.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
+        fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
+      }
+      records.forEach((record, offset) => addRecord(record, taken + offset));
+      taken += records.length;
+    },
+    finish: () => ({ rows: rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple)), excluded }),
+  };
+
+  function addRecord(record, index) {
     if (!record || typeof record !== "object" || Array.isArray(record)) {
       fail(`Spotify Extended History record ${index + 1} is invalid.`);
     }
@@ -116,7 +133,7 @@ function normalizedMusicRows(records, capturedAt) {
         .some(value => typeof value === "string" && /^spotify:(?:episode|audiobook|chapter):[A-Za-z0-9]{22}$/u.test(value));
       if (named || identified) excluded.non_music += 1;
       else excluded.unidentified += 1;
-      continue;
+      return;
     }
     const uri = cleanText(
       record.spotify_track_uri,
@@ -132,7 +149,7 @@ function normalizedMusicRows(records, capturedAt) {
     }
     if (isBlank(record.master_metadata_track_name) || isBlank(record.master_metadata_album_artist_name)) {
       excluded.unidentified += 1;
-      continue;
+      return;
     }
     const occurredAt = timestamp(
       record.ts,
@@ -197,20 +214,19 @@ function normalizedMusicRows(records, capturedAt) {
     rows.push({
       occurredAt,
       playedMs: record.ms_played,
-      title,
-      artist,
-      album,
-      reasonStart,
-      reasonEnd,
+      title: shared(title),
+      artist: shared(artist),
+      album: shared(album),
+      reasonStart: shared(reasonStart),
+      reasonEnd: shared(reasonEnd),
       shuffle,
       skipped,
       offline,
       incognitoMode,
-      trackId,
+      trackId: shared(trackId),
       tuple,
     });
   }
-  return { rows: rows.sort((left, right) => lexicalCompare(left.tuple, right.tuple)), excluded };
 }
 
 function historyMemberParts(name) {
@@ -250,14 +266,20 @@ function normalizedMemberNames(memberNames) {
   return [...memberNames].sort(lexicalCompare);
 }
 
-export function projectSpotifyExtendedStreamingHistory({
+export function projectSpotifyExtendedStreamingHistory({ records, capturedAt = new Date().toISOString(), ...archive } = {}) {
+  const collected = musicRowCollector(timestamp(capturedAt, "Spotify Extended History import timestamp"));
+  collected.add(records);
+  return projectMusicRows({ ...archive, collected, capturedAt });
+}
+
+function projectMusicRows({
   subjectId,
-  records,
+  collected,
   archiveSha256,
   archiveSizeBytes,
   memberNames,
-  capturedAt = new Date().toISOString(),
-} = {}) {
+  capturedAt,
+}) {
   if (!isUuid(subjectId)) fail("A trusted subject ID is required.");
   const normalizedSubjectId = subjectId.toLowerCase();
   const normalizedCapturedAt = timestamp(
@@ -275,7 +297,10 @@ export function projectSpotifyExtendedStreamingHistory({
     fail("Spotify Extended History archive size is invalid.");
   }
   const normalizedMembers = normalizedMemberNames(memberNames);
-  const { rows, excluded } = normalizedMusicRows(records, normalizedCapturedAt);
+  const { rows, excluded } = collected.finish();
+  const inputRecords = rows.length;
+  const earliestOccurredAt = rows[0]?.occurredAt ?? null;
+  const latestOccurredAt = rows.at(-1)?.occurredAt ?? null;
   const importBatchId = uuidV5(
     `${normalizedSubjectId}\0${archiveSha256}`,
     SPOTIFY_EXTENDED_HISTORY_BATCH_NAMESPACE,
@@ -283,11 +308,19 @@ export function projectSpotifyExtendedStreamingHistory({
   const trackRefs = new Map();
   const listeningEvents = [];
   const reconciliationCandidates = [];
-  const eventOrdinals = new Map();
+  // The rows are in order of time, so a repeated play follows its first, and plays of the same minute are together.
+  let previousTuple = null;
+  let duplicateOrdinal = 0;
+  let standardMinute = null;
   const standardOrdinals = new Map();
+  const trackRefIds = new Map();
 
-  for (const row of rows) {
-    const trackRefId = uuidV5(row.trackId, SPOTIFY_TRACK_NAMESPACE);
+  for (let index = 0; index < inputRecords; index += 1) {
+    const row = rows[index];
+    // Each row is let go once its event is made, so the two never stand in memory whole together.
+    rows[index] = null;
+    if (!trackRefIds.has(row.trackId)) trackRefIds.set(row.trackId, uuidV5(row.trackId, SPOTIFY_TRACK_NAMESPACE));
+    const trackRefId = trackRefIds.get(row.trackId);
     if (!trackRefs.has(trackRefId)) {
       const trackRef = {
         schema_version: 1,
@@ -311,8 +344,8 @@ export function projectSpotifyExtendedStreamingHistory({
       trackRefs.set(trackRefId, trackRef);
     }
 
-    const duplicateOrdinal = (eventOrdinals.get(row.tuple) ?? 0) + 1;
-    eventOrdinals.set(row.tuple, duplicateOrdinal);
+    duplicateOrdinal = row.tuple === previousTuple ? duplicateOrdinal + 1 : 1;
+    previousTuple = row.tuple;
     const eventFingerprint = hashParts(
       "spotify-extended-history-play-v1",
       normalizedSubjectId,
@@ -364,6 +397,8 @@ export function projectSpotifyExtendedStreamingHistory({
     listeningEvents.push(event);
 
     const standardTime = standardOccurredAt(row.occurredAt);
+    if (standardTime !== standardMinute) standardOrdinals.clear();
+    standardMinute = standardTime;
     const standardTuple = [
       standardTime,
       row.artist.normalize("NFKC").toLowerCase(),
@@ -386,8 +421,6 @@ export function projectSpotifyExtendedStreamingHistory({
     });
   }
 
-  const earliestOccurredAt = rows[0]?.occurredAt ?? null;
-  const latestOccurredAt = rows.at(-1)?.occurredAt ?? null;
   return {
     source_key: SPOTIFY_EXTENDED_HISTORY_SOURCE,
     captured_at: normalizedCapturedAt,
@@ -405,7 +438,7 @@ export function projectSpotifyExtendedStreamingHistory({
       archive_sha256: archiveSha256,
       archive_size_bytes: archiveSizeBytes,
       member_names: normalizedMembers,
-      input_records: rows.length,
+      input_records: inputRecords,
       earliest_occurred_at: earliestOccurredAt,
       latest_occurred_at: latestOccurredAt,
       imported_at: normalizedCapturedAt,
@@ -487,7 +520,7 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
   const archive = await openArchive(resolvedPath);
   let members;
   let archiveSha256;
-  const records = [];
+  const collected = musicRowCollector(timestamp(capturedAt, "Spotify Extended History import timestamp"));
   try {
     members = selectedHistoryMembers(archive.names);
     let totalJsonBytes = 0;
@@ -512,10 +545,7 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
           `Spotify Extended History file ${member.basename} is not an array.`,
         );
       }
-      if (records.length + parsed.length > SPOTIFY_EXTENDED_HISTORY_LIMITS.maximumRecords) {
-        fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
-      }
-      for (const record of parsed) records.push(record);
+      collected.add(parsed);
       onProgress?.({ stage: "files", count: index + 1, total: members.length });
     }
     archiveSha256 = await archive.digest(file);
@@ -523,9 +553,9 @@ export async function readSpotifyExtendedStreamingHistoryArchive({
     archive.close();
   }
 
-  return projectSpotifyExtendedStreamingHistory({
+  return projectMusicRows({
     subjectId,
-    records,
+    collected,
     archiveSha256,
     archiveSizeBytes: file.size,
     memberNames: members.map(({ basename }) => basename),

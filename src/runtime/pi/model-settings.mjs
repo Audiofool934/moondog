@@ -160,6 +160,19 @@ export function createModelSettings({
   const fitting = (added) => (entries) => adding(added)(entries).slice(0, MAX_MODELS);
   const removing = (test) => (entries) => entries.some(test) ? entries.filter(entry => !test(entry)) : entries;
 
+  // The first model a listener adds becomes the default, so a new conversation has one to start on.
+  // A saved default is never replaced, even one that can't answer now or can't be read.
+  const adopt = async (selection) => {
+    if ((await current().catch(() => undefined)) !== null) return false;
+    try {
+      await writePiRuntimeSelection(selection, environment);
+      await followChatModel(selection, environment);
+    } catch (error) {
+      throw moondogError(error) ?? failure("runtime_settings_invalid", "Moondog could not save runtime settings.");
+    }
+    return true;
+  };
+
   const assertSignInProvider = (providerId) => {
     if (!supportedAuthProviderIds.includes(providerId)) {
       throw failure("auth_provider_unsupported", "Moondog can't save a sign-in for this provider. Set its API key in the environment instead.");
@@ -291,12 +304,15 @@ export function createModelSettings({
     conversationModels: () => readConversationModels(environment),
     setConversationModel: (session, selection) => writeConversationModel(String(session), selection ?? null, environment),
 
-    // Adds a model to the menu or takes it off. The default stays.
+    // Adds a model to the menu or takes it off. The default stays; with none yet, one added that can
+    // answer becomes it.
     async setListed(provider, model, listed) {
       const selection = await current();
       const entry = { provider: String(provider ?? "").trim().toLowerCase(), model: String(model ?? "").trim() };
       if (!listed && sameModel(entry, selection)) return;
       await changeMenu(selection, listed ? adding([entry]) : removing(kept => sameModel(kept, entry)));
+      if (!listed || selection) return;
+      if (await withAuth(await catalog()).checkAuth(entry.provider).catch(() => undefined)) await adopt(entry);
     },
 
     // Puts the menu's models in the order given. A model the order leaves out keeps its place after
@@ -311,7 +327,8 @@ export function createModelSettings({
     },
 
     // A new endpoint whose model IDs were typed goes straight into the menu with them; listed ones
-    // wait to be chosen, since an endpoint such as OpenRouter lists hundreds.
+    // wait to be chosen, since an endpoint such as OpenRouter lists hundreds. With no default yet, the
+    // first typed model becomes it, or the only listed one; defaultModel names it then.
     async saveEndpoint(input) {
       let saved;
       try {
@@ -322,8 +339,11 @@ export function createModelSettings({
       if (!input?.id && saved.typedModels) {
         await changeMenu(await current(), fitting(saved.endpoint.models.map(model => ({ provider: saved.endpoint.id, model }))));
       }
+      const { id, models } = saved.endpoint;
+      const first = !input?.id && (saved.typedModels || models.length === 1) ? models[0] : undefined;
+      const becameDefault = Boolean(first) && await adopt({ provider: id, model: first });
       await (await catalog()).readEndpoints?.();
-      return saved.endpoint;
+      return { ...saved.endpoint, ...(becameDefault ? { defaultModel: first } : {}) };
     },
 
     // Saves an invite code for Moondog's own model once the gateway takes it, and puts the model in

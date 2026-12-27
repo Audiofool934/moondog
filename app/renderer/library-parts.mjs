@@ -1,6 +1,8 @@
 // What the library's three places share: the sidebar's list (library.mjs), the room's library face (face.mjs)
 // and a playlist open on it (shelf.mjs). Covers, one song row, and what a playlist or folder can be asked to do,
 // so a row and a menu read the same wherever the listener meets them.
+import { mirrorsSource } from "../../src/core/library-names.mjs";
+import { printedSleeve } from "./sleeves.mjs";
 import { icon, make, smallRecord, songBands } from "./ui.mjs";
 
 export const MAX_DEPTH = 4;
@@ -17,6 +19,22 @@ export function reconcile(parent, wanted) {
   while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
 }
 
+/** Draws a long run of tiles a part at a time: `step` at first, and as many again whenever the last one comes near the view. */
+export function inParts({ scroller, step, draw }) {
+  let shown = step;
+  const end = new IntersectionObserver((seen) => {
+    if (!seen.some((each) => each.isIntersecting)) return;
+    shown += step;
+    draw();
+  }, { root: scroller, rootMargin: "0px 0px 800px" });
+  return {
+    reset() { shown = step; },
+    part: (all) => all.slice(0, shown),
+    /** Waits for `last`, the last tile drawn, unless the whole of `all` is; with no tile it waits for nothing. */
+    watch(last, all) { end.disconnect(); if (last && all.length > shown) end.observe(last); },
+  };
+}
+
 // ── Covers ─────────────────────────────────────────────────────────────────────────────────
 const madeCover = (id) => `moondog-media://generated/${id}/cover.svg`;
 // A playlist's cover: its own or the first song's artwork, or the first made track's drawn cover.
@@ -24,15 +42,27 @@ export function coverUrl(cover) {
   if (cover?.made_id) return madeCover(cover.made_id);
   return cover?.artwork_url ?? null;
 }
+/** Once the music folders are read, what was found in the one called `name`, in place of the word that it is being read; null before. */
+export function folderRead({ folders = [], scanning, waiting }, name, t, locale) {
+  const folder = !scanning && !waiting && folders.find((each) => each.path.split(/[\\/]/u).filter(Boolean).at(-1) === name);
+  return folder ? `${name} · ${folder.songs === 1 ? t("oneEntry") : t("entries", { count: new Intl.NumberFormat(locale).format(folder.songs) })}` : null;
+}
+/** The title a sleeve is printed for, when a collection is an album; an artist, a playlist and the made tracks have none. */
+export const albumTitle = (collection) => (String(collection?.id).startsWith("album:") ? collection.name ?? "" : "");
 export const entryCover = (entry) => (entry.kind === "made" ? madeCover(entry.made_id) : entry.refs?.artwork_url ?? null);
 
 /**
  * Draws a cover into its holder, lazily; one that is missing or fails leaves the glyph, or nothing. `now` is for a
  * cover the window has already read and shows this instant: it is not put off. `songs` is how many a large sleeve
- * holds: with no picture it shows their record about the glyph; `bare` draws what a small sleeve shows instead.
+ * holds: with no picture it shows their record about the glyph. An album says its title in `album` and shows a print of
+ * its own instead; `small` is for a sleeve the size of a song's row, which without either shows a small record.
  */
-export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "", bare = null } = {}) {
-  const blank = () => { holder.replaceChildren(...(bare ? [bare()] : []), ...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : [])); holder.classList.toggle("blank-art", Boolean(glyph)); };
+export function drawCover(holder, url, glyph = null, { now = false, songs = null, name = "", album = "", small = false } = {}) {
+  const blank = () => {
+    if (album || small) { holder.classList.remove("blank-art"); holder.replaceChildren(album ? printedSleeve(album, { small }) : smallRecord()); return; }
+    holder.replaceChildren(...(glyph && songs !== null ? [songBands(songs, name)] : []), ...(glyph ? [icon(glyph)] : []));
+    holder.classList.toggle("blank-art", Boolean(glyph));
+  };
   if (!url) { blank(); return; }
   const image = make("img");
   image.alt = "";
@@ -102,15 +132,14 @@ export function songRow({ t, onPlay, onMenu }) {
     const away = isAway(entry);
     item.classList.toggle("away", away);
     if (gone || away) item.dataset.tip = t()(gone ? "receiptOnly" : "songAway"); else delete item.dataset.tip;
-    const cover = entryCover(entry);
-    if (row.cover !== cover) { row.cover = cover; drawCover(thumb, cover, null, { bare: smallRecord }); }
+    const cover = entryCover(entry), shown = cover ?? `album:${entry.album ?? ""}`;
+    if (row.cover !== shown) { row.cover = shown; drawCover(thumb, cover, null, { album: entry.album ?? "", small: true }); }
     more.setAttribute("aria-label", t()("entryActions"));
   };
   // The song the player holds: its bars show, and move while it sounds.
-  row.setPlaying = (now) => {
-    const mine = Boolean(now && row.entry && sameSong(row.entry, now));
+  row.setPlaying = (mine, sounding) => {
     item.classList.toggle("current", mine);
-    item.classList.toggle("sounding", mine && Boolean(now.playing));
+    item.classList.toggle("sounding", mine && sounding);
   };
   return row;
 }
@@ -118,12 +147,61 @@ export function songRow({ t, onPlay, onMenu }) {
 const SERVICE_REFS = ["spotify_uri", "apple_music_id", "netease_id", "qq_music_id"];
 export const isAway = (entry) => Boolean(entry.refs?.local_id && !entry.on_device && !SERVICE_REFS.some((ref) => entry.refs[ref]));
 const told = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim();
-/** Whether the player's song is this entry: the same name, and one of its artists when the player names any. */
-export function sameSong(entry, now) {
-  if (!now?.title || told(now.title) !== told(entry.title)) return false;
-  if (entry.kind === "made") return Boolean(now.generated);
+// How surely an entry is the player's song: 0 when it is not, 1 by its name alone, 2 by its album too, 3 by the recording.
+function matchOf(entry, now) {
+  const [, key, id] = /^(\w+):(.+)$/su.exec(now.keepRef ?? "") ?? [];
+  const own = entry.kind === "made" ? key === "made" && entry.made_id : key && entry.refs?.[key];
+  if (own && String(own) === id) return 3;
+  if (own && (key === "made" || key === "local_id")) return 0;
+  if (!now.title || told(now.title) !== told(entry.title)) return 0;
+  if (entry.kind === "made" || now.generated) return entry.kind === "made" && now.generated ? 1 : 0;
   const artists = (now.artists ?? []).map(told).filter(Boolean);
-  return !artists.length || artists.some((artist) => told(entry.artist_credit).includes(artist));
+  if (artists.length && !artists.some((artist) => told(entry.artist_credit).includes(artist))) return 0;
+  if (now.album && entry.album && told(now.album) === told(entry.album)) return 2;
+  // A service can play its own copy of a recording under another id, but then the album is the same.
+  return own ? 0 : 1;
+}
+
+/**
+ * Finds which entries of a list the player's song is, as a set of their ids: the closest matches only. A song that is in
+ * the list twice is one row when the player says which it plays, and otherwise both. The answer is kept until the list or
+ * the song changes, because a window asks several times a second.
+ */
+export function playingFinder() {
+  let last = { entries: null };
+  return (entries, now) => {
+    const song = now ? JSON.stringify([now.entryId, now.keepRef, now.title, now.artists, now.album]) : null;
+    if (last.entries === entries && last.count === entries.length && last.song === song) return last.ids;
+    let best = 1;
+    let ids = new Set();
+    for (const entry of now ? entries : []) {
+      const match = matchOf(entry, now);
+      if (match < best) continue;
+      if (match > best) { best = match; ids = new Set(); }
+      ids.add(entry.id);
+    }
+    if (ids.has(now?.entryId)) ids = new Set([now.entryId]);
+    last = { entries, count: entries.length, song, ids };
+    return ids;
+  };
+}
+
+/** The menu of places a song can be added to: a new playlist, then the listener's own by name. */
+export function addTargets(playlists, t, from = null) {
+  const own = playlists.filter((each) => each.id !== from && !each.saved && !mirrorsSource(each.id)).sort((a, b) => a.name.localeCompare(b.name));
+  return [{ id: "new", label: t("newPlaylist") }, ...(own.length ? [{ type: "separator" }] : []), ...own.map((each) => ({ id: `to:${each.id}`, label: each.name }))];
+}
+
+/**
+ * Says what became of songs added to a playlist. When it already has all of them, asks whether to add them once more,
+ * and `again` does. Saved holds a song once.
+ */
+export async function addedReceipt({ added, already, playlist, name }, { t, notice, again }) {
+  if (added && already) notice(t("addedSome", { added, already, name }));
+  else if (added) notice(playlist?.saved ? t("keptInSaved") : t("savedTo", { name }));
+  else if (!playlist?.saved && again && window.moondogApp?.confirm) {
+    if (await window.moondogApp.confirm({ message: t("alreadyIn", { name }), confirm: t("addAgain"), cancel: t("cancel") })) again();
+  } else notice(t("alreadyIn", { name }));
 }
 
 // ── What a playlist or a folder can be asked to do ─────────────────────────────────────────
@@ -194,7 +272,7 @@ export async function confirmPlaylistRefresh(preview, { t, confirm, send, notice
 }
 
 /** The collection of the listener's own music files (src/integrations/local-music). Its name is Moondog's until they give it another. */
-export const LOCAL_MUSIC = "library:local";
+const LOCAL_MUSIC = "library:local";
 export const localName = (playlist, t) => (playlist?.id === LOCAL_MUSIC && (playlist.unnamed || playlist.name === "Local music")
   ? { ...playlist, unnamed: true, name: t("localMusic") } : playlist);
 // Room for a title inside another heading.
@@ -358,13 +436,12 @@ export function libraryActions({ state, send, t, menu, open = () => {}, onExport
   }
   async function entryMenu(entry, event, { from, now, ids = [entry.id], saved = false, removable = false, onRemove = () => {} }) {
     const where = entry.catalogOnly ? null : queuePlayer(entry, now);
-    const others = library().playlists.filter((each) => each.id !== from && !each.saved).sort((a, b) => a.name.localeCompare(b.name));
     const chosen = await menu([
       ...(ids.length === 1 ? [{ id: "play", label: t()("playFromHere"), enabled: entry.kind === "song" || Boolean(entry.audio_kept) },
         { id: "queue", label: t()("addToUpNext"), enabled: Boolean(where) },
         ...(entry.on_device && entry.refs?.local_id && state.sound?.state === "ready" ? [{ id: "similar", label: t()("similarSongs") }] : []), { type: "separator" }] : []),
       ...(saved ? [] : [{ id: "keep", label: t()("saveToSaved") }]),
-      { id: "add", label: t()("addToPlaylist"), enabled: others.length > 0, submenu: others.map((each) => ({ id: `to:${each.id}`, label: each.name })) },
+      { id: "add", label: t()("addToPlaylist"), submenu: addTargets(library().playlists, t(), from) },
       ...(removable ? [{ type: "separator" },
         { id: "remove", label: ids.length > 1 ? t()("removeEntries", { count: ids.length }) : saved ? t()("removeFromSaved") : t()("removeFromPlaylist") }] : []),
     ], event);
@@ -373,6 +450,7 @@ export function libraryActions({ state, send, t, menu, open = () => {}, onExport
     if (chosen === "similar") open(`similar:${entry.refs.local_id}`);
     if (chosen === "queue" && where) send({ type: "library-queue", playlistId: from, entryId: entry.id, where });
     if (chosen === "keep") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: "saved" });
+    if (chosen === "new") send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistName: t()("newPlaylist") });
     if (chosen.startsWith("to:")) send({ type: "library-entries-copy", fromPlaylistId: from, ids, playlistId: chosen.slice(3) });
     if (chosen === "remove") onRemove(ids);
     return chosen;

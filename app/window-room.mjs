@@ -7,18 +7,22 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
-import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
+import { formatImportReceipt, formatLocalResult, problemReportText } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
+import { listenerDay } from "../src/surfaces/import-source-history.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
+import { within } from "../src/core/host.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
+import { mirrorsSource } from "../src/core/library-names.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
 import { createListenerRuntime } from "../src/runtime/listener-runtime.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
+import { noteProblem } from "../src/core/recent-problems.mjs";
 
 // Every Spotify read counts against the listener's app quota, and a used-up quota blocks player reads
 // for hours. The window's clock runs on its own between reads, so a showing window reads just after
@@ -56,6 +60,10 @@ export function upNext(queue, current) {
   return queue.filter((item, index) => !uri(item) || (uri(item) !== uri(current) && uri(item) !== uri(queue[index - 1])));
 }
 
+// Up next shows this many songs, and `further` says how many wait after them where the whole queue is known. Spotify lists
+// 20 at most, filled up with songs of its own choosing, and the Music app a part of its playlist, so theirs is left out.
+const UP_NEXT_SHOWN = 8;
+const further = (total) => (total > UP_NEXT_SHOWN ? { further: total - UP_NEXT_SHOWN } : {});
 const upNextAhead = (queue, current) => {
   const shown = new Set(upNext(queue, current));
   return queue.flatMap((entry, at) => (shown.has(entry) ? [{ entry, ahead: at + 1 }] : []));
@@ -430,7 +438,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       now: now.song ? { ...track(now.song), service: "netease", keepRef: rememberKeepSong(keepRecordings, now.song, "netease_id", recording),
         canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
         device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() } : null,
-      next: now.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })) };
+      next: now.next.slice(0, UP_NEXT_SHOWN).map((song, at) => ({ ...track(song), ahead: at + 1 })), ...further(now.next.length) };
   }
   // While Spotify has asked Moondog to wait, the window reads nothing from it and says until when.
   let spotifyLimitedUntil = 0;
@@ -463,7 +471,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     playingNow = player?.is_playing === true && Boolean(item);
     // Spotify on another device, such as a phone, plays nothing on this Mac.
     heard("spotify", playingNow && base.spotifyOnThisMac?.(player.device) === true, startedAt);
-    if (item && (queueStale || item.uri !== queueRead.uri || Date.now() - queueRead.at >= QUEUE_READ_MS)) {
+    if (item && (queueStale || item.uri !== queueRead.uri || !within(queueRead.at, QUEUE_READ_MS))) {
       queueStale = false;
       queueRead = { uri: item.uri, at: Date.now(), queue: await service.queue?.().catch(() => null) };
     }
@@ -481,7 +489,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         // What Spotify won't do right now, such as skip on a free account, so the window can say so before a press fails.
         disallows: player.disallowed_actions ?? [], observedAt: Date.now() } : null,
       // Each with how many skips reach it, counting the repeats of the playing song that the list leaves out.
-      next: upNextAhead(queue?.queue ?? [], item).slice(0, 8).map(({ entry, ahead }) => ({ ...trackOf(entry), ahead })) };
+      next: upNextAhead(queue?.queue ?? [], item).slice(0, UP_NEXT_SHOWN).map(({ entry, ahead }) => ({ ...trackOf(entry), ahead })) };
   }
   // The Music app on this Mac, which the listener plays themselves. A new song reads its cover and,
   // without shuffle, the songs after it in its playlist.
@@ -516,7 +524,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return {
       now: { ...song, keepRef: rememberKeepSong(keepRecordings, song, "music_app_persistent_id", persistentId), service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
         device: "Apple Music", deviceType: "computer", repeat: now.repeat, shuffle: now.shuffle, disallows: [], observedAt: Date.now() },
-      next: musicAppSong.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })),
+      next: musicAppSong.next.slice(0, UP_NEXT_SHOWN).map((song, at) => ({ ...track(song), ahead: at + 1 })),
     };
   }
   // What the window shows: a song that plays wins over a paused one; between the two players, the
@@ -526,7 +534,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let chosenLast = null;
   let chosenReadAt = 0;
   let shownSource = null;
-  let hold = { source: null, until: 0 };
+  let hold = { source: null, at: 0 };
   async function readPlayer({ chosen = true } = {}) {
     const music = await readMusicApp();
     let own = chosenLast;
@@ -540,7 +548,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     const musicFirst = base.playbackService === "apple_music";
     const rank = (now, first) => (now?.playing ? 0 : now ? 2 : 4) + (first ? 0 : 1);
-    const holding = Date.now() < hold.until;
+    const holding = within(hold.at, CONTROL_HOLD_MS);
     const showMusic = Boolean(music) && (holding && hold.source === "apple_music" ? true
       : holding && hold.source === "chosen" && own?.now ? false
         : rank(music.now, musicFirst) < rank(own?.now, !musicFirst));
@@ -569,7 +577,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const after = base.songsAfter?.();
     if (!after) return read;
     const own = !after.local && read.now?.service !== "apple_music";
-    return { ...read, ...(own ? { next: (read.next ?? []).slice(0, after.left) } : {}), after: after.songs.slice(0, 8) };
+    const next = own ? (read.next ?? []).slice(0, after.left) : read.next;
+    const past = after.songs.length - UP_NEXT_SHOWN;
+    // Its part is `left` songs long, so what waits past the ones shown is known for any service.
+    return { ...read, ...(own ? { next, further: after.left - next.length } : {}), after: after.songs.slice(0, UP_NEXT_SHOWN), ...(past > 0 ? { afterFurther: past } : {}) };
   }
   // One read at a time; a request while one runs reads again right after it.
   let again = false;
@@ -594,10 +605,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const now = Date.now();
     const netease = base.playbackService === "netease";
     const songLeftMs = playingNow && last?.durationMs ? last.durationMs - (last.progressMs ?? 0) - (now - last.at) : Infinity;
-    const chosenDue = netease ? chosenReadAt + (visible ? NETEASE_POLL_MS : PLAYER_POLL_MS.hidden)
+    // A clock that was set back leaves the last read still to come.
+    const readAt = Math.min(chosenReadAt, now);
+    const chosenDue = netease ? readAt + (visible ? NETEASE_POLL_MS : PLAYER_POLL_MS.hidden)
       : spotifyLimitedUntil > now ? spotifyLimitedUntil + 1000
-        : !visible ? chosenReadAt + PLAYER_POLL_MS.hidden
-          : Math.max(now + 1_000, Math.min(chosenReadAt + PLAYER_POLL_MS.showing, now + songLeftMs + SONG_END_SLACK_MS));
+        : !visible ? readAt + PLAYER_POLL_MS.hidden
+          : Math.max(now + 1_000, Math.min(readAt + PLAYER_POLL_MS.showing, now + songLeftMs + SONG_END_SLACK_MS));
     // While the Music app runs, it is read more often than Spotify; it is local and costs no quota.
     const musicDue = musicAppRunning ? now + (visible ? MUSIC_APP_POLL_MS : PLAYER_POLL_MS.hidden) : Infinity;
     pollTimer = setTimeout(() => void refreshPlayer({ chosen: Date.now() >= chosenDue - 500 }), Math.max(0, Math.min(chosenDue, musicDue) - now));
@@ -620,7 +633,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     // Only NetEase's player, which Moondog runs, stops; Spotify and the Music app pause instead.
     if (action === "stop" && !netease) return;
     toolTrace?.record({ source: "window", tool: "player_control", state: "start", args: { action, via: via ?? "button" } });
-    hold = { source: shownSource, until: Date.now() + CONTROL_HOLD_MS };
+    hold = { source: shownSource, at: Date.now() };
     const act = async () => {
       if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
@@ -755,8 +768,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     send({ type: "library-draft-unavailable", key: commandId, session: sessionOf(slot), gone: true, pending: composerOf(slot) });
     return true;
   }
-  const takeDraft = (slot, { context }) => { if (context?.origin) slot.application.conversationPending({ draft: "" },
-    { expectedDraft: context.origin.draft, expectedLibraryRef: context.origin.libraryLocation.ref }); };
+  // The message is already accepted here, so a draft that can't be cleared must not make it look refused.
+  const takeDraft = (slot, { context }) => {
+    if (!context?.origin) return;
+    try { slot.application.conversationPending({ draft: "" }, { expectedDraft: context.origin.draft, expectedLibraryRef: context.origin.libraryLocation.ref }); }
+    catch { /* The words stay as a draft too. */ }
+  };
   function beforeStart(slot, input, { waited }) {
     if (originGone(slot, input, { waited })) return false;
     if (!waited) takeDraft(slot, input);
@@ -1217,6 +1234,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     sendStatus();
     send({ type: "branched", session: sessionOf(slot) });
   }
+  function problemReport() {
+    send({ type: "problem-report", text: problemReportText(base.problemReport(current.runtime.publicStatus?.() ?? null)) });
+  }
   function memories() {
     const summary = base.memorySummary?.({ limit: 100 });
     send({ type: "memories", state: summary?.state ?? "unavailable", memories: (summary?.memories ?? []).map((memory) => ({
@@ -1317,13 +1337,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const value = await base.getListenerProfile?.(input);
     const resumeBuildId = value?.resumable_build?.build_id;
     const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
-    const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
+    const lastFailure = failure?.at ? { failedOn: listenerDay(failure.at), failureReason: failure.message } : {};
     if (!value || value.state === "missing") return { state: "missing", ...lastFailure };
     const findings = [...new Map([...(value.highlights ?? []), ...(value.listener_assertions ?? [])]
       .map((claim) => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
-      version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
-      listeningThrough: value.coverage?.coverage?.latest_played_at?.slice(0, 10), ...lastFailure,
+      version: value.sequence ?? null, builtAt: listenerDay(value.built_at), summary: value.summary ?? "",
+      listeningThrough: listenerDay(value.coverage?.coverage?.latest_played_at), ...lastFailure,
       choiceChanges: formatReadingChoiceChanges(value, tr),
       ...(resumeBuildId ? { resumeBuildId } : {}),
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };
@@ -1509,6 +1529,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     "sound-off": async () => {
       try { await soundAnalysis?.turnOff(); } catch (error) { send({ type: "notice", code: "sound-analysis", error: String(error?.code ?? ""), message: errorText(error) }); }
     },
+    "music-loudness": (data) => localMusic?.setEvenLoudness(data.even === true),
     "playlist-file-import": async (data) => {
       const imported = await base.importPlaylistFile({ file: String(data.path ?? ""), ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
       if (!closed) send({ type: "library-imported", ...imported });
@@ -1522,7 +1543,16 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const wanted = new Set(idsOf(data));
       const entries = (source?.entries ?? []).filter((entry) => wanted.has(entry.id)).map((entry) => (entry.kind === "made"
         ? { kind: "made", id: entry.made_id, title: entry.title } : { ...entry, refs: entry.refs }));
-      if (entries.length) library.addEntries(String(data.playlistId ?? ""), entries, { addedBy: "listener" });
+      if (!entries.length) return;
+      const name = typeof data.playlistName === "string" ? data.playlistName.trim() : "";
+      if (name) {
+        send({ type: "library-made", id: library.savePlaylist({ name, entries }).id, unnamed: true });
+        return;
+      }
+      const playlistId = String(data.playlistId ?? "");
+      if (mirrorsSource(playlistId)) return;
+      const { added, already } = library.addEntries(playlistId, entries, { addedBy: "listener", repeats: data.again === true });
+      send({ type: "library-copied", added, already, request: { fromPlaylistId: from, ids: [...wanted], playlistId } });
     },
     // The listener's own save: the song or made track playing now, into Saved or a playlist.
     "library-save": async (data) => {
@@ -1534,7 +1564,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
           ...(entry?.kind === "made" ? { madeTrackId: entry.id } : {}),
           ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
           ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {})
-        }, { by: "listener", ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
+        }, { by: "listener", repeats: data.again === true, ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
         send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already,
           ...(entry ? { selection: data.selection } : {}) });
       } catch (error) { libraryNotice(error); }
@@ -1661,7 +1691,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         ...(taken.missingImages.length ? { imagesLost: true } : {}),
         ...(taken.extras.profileSeed ? { profileSeed: taken.extras.profileSeed } : {}), ...(taken.extras.libraryRef ? { libraryRef: taken.extras.libraryRef } : {}) });
     },
-    cancel: () => { if (current.turn) runtime.cancel({ runId: current.turn.id }); else if (remote?.session === sessionOf(current)) replies?.cancel(remote.live.id); },
+    // The window may have moved on to another conversation since the listener pressed Stop.
+    cancel: ({ session = sessionOf(current) }) => {
+      const turn = slots.find((slot) => sessionOf(slot) === session)?.turn;
+      if (turn) runtime.cancel({ runId: turn.id }); else if (remote?.session === session) replies?.cancel(remote.live.id);
+    },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
     edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
@@ -1699,7 +1733,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const model = String(data.model ?? "");
       if (!(await known(provider, model))) return send({ type: "notice", code: "model_unknown" });
       const effort = (picks.get(sessionOf(current)) ?? defaults)?.effort;
-      await pick({ provider, model, ...(effort ? { effort } : {}) });
+      const chosen = { provider, model, ...(effort ? { effort } : {}) };
+      // The first model ever picked is the default too, or every new conversation would ask again.
+      if (!defaults && (await modelSettings?.current?.().catch(() => undefined)) === null) {
+        await setDefault(chosen);
+        // This conversation may still hold a model picked for it alone.
+        if (!picks.has(sessionOf(current))) return;
+      }
+      await pick(chosen);
     },
     effort: async (data) => {
       const model = picks.get(sessionOf(current)) ?? defaults ?? current.runtime.publicStatus?.() ?? {};
@@ -1724,21 +1765,28 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     },
     "list-model": async (data) => {
       await modelSettings?.setListed?.(String(data.provider ?? ""), String(data.model ?? ""), data.listed === true);
+      const before = defaults;
       await sendList();
+      // The first model added became the default, so conversations without one get it.
+      if (!before && defaults) await rebuildAll();
     },
     "order-models": async (data) => {
       await modelSettings?.setOrder?.(Array.isArray(data.models) ? data.models.slice(0, 40) : []);
       await sendList();
     },
     "endpoint-save": async (data) => {
+      let endpoint;
       try {
-        const endpoint = await modelSettings?.saveEndpoint?.(data.endpoint ?? {});
+        endpoint = await modelSettings?.saveEndpoint?.(data.endpoint ?? {});
         send({ type: "endpoint", state: "saved", id: endpoint?.id ?? null });
       } catch (error) {
         return send({ type: "endpoint", state: "error", code: error?.code ?? null, message: errorText(error) });
       }
+      // With no default yet, the endpoint's first model became it.
+      if (endpoint?.defaultModel) defaults = { provider: endpoint.id, model: endpoint.defaultModel };
       // An edited endpoint may have a new address or key, so its conversations get new agents.
       await rebuildAll();
+      if (endpoint?.defaultModel) await refreshFirstRun();
       await sendModels();
       await sendList();
     },
@@ -1848,6 +1896,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     devices: () => devices(),
     transfer: (data) => transfer(data.ref),
     memories: () => memories(),
+    "problem-report": () => problemReport(),
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
@@ -1991,7 +2040,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     else quit?.addEventListener("abort", () => void stop(), { once: true });
     let focusReadAt = -Infinity;
     focus?.addEventListener("focus", () => {
-      if (Date.now() - focusReadAt < FOCUS_READ_MS) return;
+      if (within(focusReadAt, FOCUS_READ_MS)) return;
       focusReadAt = Date.now();
       void refreshPlayer();
     });
@@ -2001,8 +2050,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         if (data.type === "quit") return void await stop();
         await handlers[data.type]?.(data);
       } catch (error) {
-        const picture = data.type === "prompt" && data.images?.length && data.session && data.key;
-        send({ type: "notice", code: data.type, message: errorText(error), ...(picture ? { session: data.session, key: data.key, text: data.text } : {}) });
+        noteProblem(data.type, error);
+        // A message that could not be saved, as on a full disk, goes back to the composer whole.
+        const { session, key, text, images, libraryRef, profileSeed } = data;
+        send({ type: "notice", code: data.type, message: errorText(error), ...(data.type === "prompt" && session ? { session, text,
+          ...(key && (images?.length || libraryRef || profileSeed) ? { key } : {}), ...(libraryRef ? { libraryRef } : {}), ...(profileSeed ? { profileSeed } : {}) } : {}) });
       }
     });
     port.start();

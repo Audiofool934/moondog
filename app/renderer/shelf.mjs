@@ -5,7 +5,8 @@
 // they hold comes from the playlists. The composer stays below, so the listener can go on talking to Moondog.
 import { albumFamily } from "../../src/core/library-names.mjs";
 import { ENTRY_DRAG } from "./library.mjs";
-import { collectionName, coverUrl, drawCover, entryCover, libraryActions, reconcile, sameSong, songRow } from "./library-parts.mjs";
+import { albumTitle, collectionName, coverUrl, drawCover, entryCover, libraryActions, playingFinder, reconcile, songRow } from "./library-parts.mjs";
+import { createArtistAlbums } from "./artist-albums.mjs";
 import { discButton } from "./disc.mjs";
 import { createLongList } from "./long-list.mjs";
 import { primaryModifier } from "./platform.mjs";
@@ -18,7 +19,9 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   const back = make("button", "tool shelf-back");
   back.type = "button";
   back.append(icon("chevron", "icon chevron back"));
-  back.addEventListener("click", () => onClose());
+  // An album opened from its artist's page goes back there; every other page goes back to the library.
+  const leave = () => { const from = state.shelf?.from; if (from) open(from.id); else onClose(); };
+  back.addEventListener("click", leave);
   const head = make("header", "shelf-head");
   const art = make("div", "shelf-art");
   const meta = make("div", "shelf-meta");
@@ -47,11 +50,13 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   // A record button (disc.mjs): its glints turn while this playlist plays.
   const playDisc = discButton(play, { size: 36, glyph: "play-disc", fill: true });
   let playingNow = null;
-  const turnIfPlaying = () => {
-    const current = playlist();
-    playDisc.setTurning(Boolean(playingNow?.playing && current?.entries.some((entry) => sameSong(entry, playingNow))));
-    for (const row of rows.values()) row.setPlaying(playingNow);
+  const findPlaying = playingFinder();
+  const markPlaying = () => {
+    const ids = findPlaying(playlist()?.entries ?? [], playingNow);
+    for (const [id, row] of rows) row.setPlaying(ids.has(id), Boolean(playingNow?.playing));
+    return ids;
   };
+  const turnIfPlaying = () => playDisc.setTurning(markPlaying().size > 0 && Boolean(playingNow?.playing));
   const shuffle = make("button", "tool");
   shuffle.type = "button";
   shuffle.append(icon("shuffle"));
@@ -63,7 +68,13 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   head.append(art, meta);
   const list = make("ol", "shelf-tracks");
   const empty = make("p", "shelf-empty");
-  scroller.append(back, head, list, empty);
+  const records = createArtistAlbums({ scroller, state, t, actions, below: () => firstRow()?.focus(), open: (id) => {
+    const { id: artist, name: called } = playlist();
+    open(id);
+    if (state.shelf?.id === id) state.shelf.from = { id: artist, name: called };
+  } });
+  const songsHead = make("h2", "face-head shelf-songs");
+  scroller.append(back, head, records.section, songsHead, list, empty);
   root.append(scroller);
 
   const rows = new Map();
@@ -73,6 +84,8 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   let pulled = null;
   let cameFrom = null;
   let renaming = false;
+  // A playlist made from songs opens with its name ready to be typed over, once it is read.
+  let toName = null;
   const playlist = () => state.shelf?.playlist ?? null;
   // An album, artist, the made tracks or a search: read from the playlists, so nothing in it is renamed, moved or removed.
   const gathered = () => Boolean(playlist()?.collection);
@@ -86,7 +99,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
   more.addEventListener("click", (event) => void playlistMenu(event));
   title.addEventListener("dblclick", () => { if (playlist() && !playlist().saved && !gathered()) rename(); });
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !renaming && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    if (event.key === "Escape" && !renaming && !event.defaultPrevented) { event.preventDefault(); leave(); }
   });
 
   // Play and shuffle stand beside the menu, so it holds only the rest; a gathered playlist has no rest.
@@ -219,7 +232,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     reconcile(list, items);
     if (focused && !focused.isConnected) list.focus({ preventScroll: true });
     paint();
-    for (const id of ids) rows.get(id).setPlaying(playingNow);
+    markPlaying();
   }
   // Up and Down go from a row to the next, which a long list may not have drawn.
   function step(id, by) {
@@ -250,12 +263,16 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     for (const [id, row] of rows) row.item.classList.toggle("selected", selected.has(id));
   }
 
+  const firstRow = () => list.querySelector(".shelf-open");
+
   function render() {
     const current = playlist();
     root.hidden = !state.shelf?.id || state.face !== "library" || Boolean(state.taste);
     // Until the playlist arrives, the page doesn't show the one it held before.
     root.classList.toggle("opening", !current);
-    name(back, t()("backToLibrary"));
+    name(back, state.shelf?.from?.name ?? t()("backToLibrary"));
+    songsHead.hidden = !records.render(root.hidden ? null : current);
+    songsHead.textContent = t()("faceSongs");
     if (!current) {
       rows.clear();
       list.replaceChildren();
@@ -283,21 +300,22 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
     shuffle.disabled = songs < 2;
     name(play, t()("play"));
     name(shuffle, t()("shufflePlaylist"));
-    name(more, t()("playlistActions"));
+    // An album, an artist or the made songs are no playlist.
+    name(more, t()(current.collection ? "moreActions" : "playlistActions"));
     more.hidden = !actions.hasPlaylistMenu(current, { gathered: gathered() });
     // The sleeve is its own cover from where it was imported, or the first cover in it, as in the sidebar; a playlist
     // with none shows the blank record.
     art.classList.toggle("round", current.collection === "artist");
     art.classList.toggle("album-art", current.collection === "album");
     const first = current.source?.cover ?? current.entries.map(entryCover).find(Boolean) ?? coverUrl(state.library?.playlists?.find((each) => each.id === current.id)?.cover);
-    // With no picture the sleeve shows a band for each song, so it is drawn again as songs come and go.
+    // With no picture a playlist's sleeve shows a band for each song, so it is drawn again as songs come and go.
     if ((first ?? songs) !== shownArt) {
       shownArt = first ?? songs;
-      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs, name: current.id });
+      drawCover(art, first, current.saved ? "saved" : current.collection ? "record" : "playlist", { songs, name: current.id, album: albumTitle(current) });
       pulled = null;
     }
     // Its record stands half out of the sleeve, a band for each song. An artist's round picture has none.
-    const bands = first && songs && current.collection !== "artist" ? Math.min(12, songs) : 0;
+    const bands = (first || albumTitle(current)) && songs && current.collection !== "artist" ? Math.min(12, songs) : 0;
     if (bands !== pulled) {
       pulled = bands;
       const had = art.querySelector(".shelf-record");
@@ -327,6 +345,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       travel(art, cameFrom);
       cameFrom = null;
     }
+    if (toName === current.id && !root.hidden) { toName = null; rename(); }
   }
   return {
     render,
@@ -337,6 +356,7 @@ export function createShelf({ root, state, send, t, menuPoint, onClose, open = (
       editions.hidden = true;
       selected.clear(); shownArt = undefined; scroller.scrollTop = 0;
     },
+    nameNew() { toName = state.shelf?.id ?? null; if (playlist()) render(); },
     focus() { play.focus({ preventScroll: true }); },
     // The song playing now belongs to this playlist: its play button's glints turn. A paused song stills them.
     // The playlist can arrive after the player's news, so each draw of the playlist looks again.

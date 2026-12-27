@@ -41,6 +41,12 @@ export function createWindowPreviewPlayer(port) {
   };
   // The same recordings can start a Library playlist or be appended to an existing queue.
   const playable = (track) => {
+    const song = playableSong(track);
+    // Its row in the playlist it plays from.
+    if (song && typeof track.entry_id === "string") song.entry_id = track.entry_id;
+    return song;
+  };
+  const playableSong = (track) => {
     const title = String(track?.title ?? "").trim();
     if (!title) return null;
     if (track.generated === true) {
@@ -51,7 +57,7 @@ export function createWindowPreviewPlayer(port) {
     if (track.local === true) {
       const id = String(track.id ?? "");
       return generatedTrackId.test(id) ? { title, artist_credit: String(track.artist_credit ?? "").trim(), local: true, id, media_url: `moondog-media://local/${id}`,
-        album: track.album ?? null, artwork_url: track.artwork_url ?? null,
+        album: track.album ?? null, artwork_url: track.artwork_url ?? null, ...(track.loudness ? { loudness: track.loudness } : {}),
         ...(Number.isFinite(track.seconds) && track.seconds > 0 ? { duration_seconds: track.seconds } : {}) } : null;
     }
     const preview_url = https(track.preview_url, "audio-ssl.itunes.apple.com");

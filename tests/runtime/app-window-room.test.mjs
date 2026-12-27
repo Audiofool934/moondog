@@ -394,6 +394,28 @@ test("a waiting message whose images were lost says so in the window, and when i
   }
 });
 
+test("a message that can't be saved comes back whole, and Stop reaches the conversation it was pressed in", async () => {
+  const held = gatedRuntime();
+  const base = application("A");
+  const harness = await openRoom({ runtime: held, application: base });
+  try {
+    harness.post({ type: "prompt", session: "A", text: "first" });
+    await tick();
+    base.acceptInput = () => { throw Object.assign(new Error("There is no space left."), { code: "storage_full" }); };
+    await harness.post({ type: "prompt", session: "A", text: "second", key: "k2" });
+    assert.deepEqual(harness.messages.at(-1), { type: "notice", code: "prompt", message: "There is no space left.", session: "A", text: "second" });
+    await harness.post({ type: "prompt", session: "A", text: "@Saved\nWhich?", key: "k3", images: [{}], libraryRef: "library:saved" });
+    assert.deepEqual(harness.messages.at(-1), { type: "notice", code: "prompt", message: "There is no space left.", session: "A", text: "@Saved\nWhich?", key: "k3", libraryRef: "library:saved" });
+    await harness.post({ type: "open", id: "B" });
+    await harness.post({ type: "cancel", session: "B" });
+    assert.equal(held.calls[0].done, false);
+    await harness.post({ type: "cancel", session: "A" });
+    assert.equal(held.calls[0].done, true);
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("a waiting message can be dropped or taken back, the queue stays with its conversation, and a full one gives the message back", async () => {
   const held = gatedRuntime();
   const harness = await openRoom({ runtime: held });
@@ -488,6 +510,46 @@ test("a model chosen in the menu is that conversation's alone, and a new convers
     await harness.post({ type: "open", id: "A" });
     assert.deepEqual(harness.built, ["opus", null, "opus"]);
     assert.equal(status().model, "opus");
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("the first model ever picked in the menu is the default too, and a later pick is not", async () => {
+  const first = application("A");
+  first.startNewSession = function (reason) { if (reason === "user_new") this.sessionId = "B"; };
+  let selection = null;
+  const writes = [];
+  const harness = await openRoom({ application: first, services: {
+    modelSettings: { async models() { return { models: [{ id: "opus" }, { id: "sonnet" }] }; }, current: async () => selection },
+    saveRuntimeSelection: async (chosen) => { selection = chosen; writes.push(chosen.model); },
+  } });
+  const status = () => harness.messages.findLast((message) => message.type === "status")?.model;
+  try {
+    await harness.post({ type: "model", provider: "p", model: "opus" });
+    assert.deepEqual(writes, ["opus"]);
+    assert.equal(status().own, false, "the conversation follows the default");
+    await harness.post({ type: "new" });
+    await harness.post({ type: "model", provider: "p", model: "sonnet" });
+    assert.deepEqual(writes, ["opus"], "a default that exists stays");
+    assert.equal(status().own, true);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("an endpoint that brings the first model gives it to the open conversation", async () => {
+  const harness = await openRoom({ services: { modelSettings: {
+    async models() { return { models: [{ id: "opus" }] }; },
+    saveEndpoint: async () => ({ id: "endpoint-first", models: ["house-model"], defaultModel: "house-model" }),
+  } } });
+  try {
+    await harness.post({ type: "endpoint-save", endpoint: { name: "First" } });
+    assert.deepEqual(harness.messages.findLast((message) => message.type === "endpoint"), { type: "endpoint", state: "saved", id: "endpoint-first" });
+    assert.deepEqual(harness.built, [null], "rebuilt from the saved default");
+    // The menu now offers it as the default, so choosing another is this conversation's alone.
+    await harness.post({ type: "model", provider: "p", model: "opus" });
+    assert.deepEqual(harness.saved, []);
   } finally {
     await harness.stop();
   }
@@ -1386,6 +1448,29 @@ test("a check that ends after the room closed neither reads its conversation nor
   checked.resolve();
   await tick();
   assert.equal(read, 0);
+});
+
+test("Up next counts the songs that wait past the ones it shows", async () => {
+  const desk = application("A");
+  let count = 20;
+  desk.playbackService = "netease";
+  desk.neteaseReady = () => true;
+  desk.neteasePlayer = { status: () => ({ state: "ready" }), async nowPlaying() {
+    return { state: "playing", song: { id: "1", title: "Here", artists: ["N"], duration_ms: 200_000 }, position_ms: 0,
+      next: Array.from({ length: count }, (_, at) => ({ id: String(at + 2), title: `Song ${at}`, artists: ["N"] })) };
+  }, async next() {} };
+  const harness = await openRoom({ application: desk });
+  try {
+    await tick();
+    const shown = () => { const { next, further } = harness.messages.findLast((message) => message.type === "player"); return [next.length, further]; };
+    assert.deepEqual(shown(), [8, 12]);
+    count = 8;
+    await harness.post({ type: "control", action: "next" });
+    await tick();
+    assert.deepEqual(shown(), [8, undefined]);
+  } finally {
+    await harness.stop();
+  }
 });
 
 test("transport presses reach NetEase one at a time, and the window's stop ends NetEase only", async () => {

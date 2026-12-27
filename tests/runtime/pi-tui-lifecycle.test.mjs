@@ -1712,10 +1712,11 @@ for (const toolsExecuted of [false, true]) {
     terminal.send("Tell me about this song.");
     terminal.send("\r");
     await failedPrompt;
-    await waitFor(() => terminal.output.includes("ECONNRESET"));
+    const reason = toolsExecuted ? /The connection to the model\s+dropped\./u : /Couldn't reach the model\./u;
+    await waitFor(() => reason.test(stripVTControlCharacters(terminal.output)));
     const output = stripVTControlCharacters(terminal.output);
     assert.match(output, /Trying again \(1\/2\)/u);
-    assert.doesNotMatch(output, /Something went wrong:|The model couldn't answer/u);
+    assert.doesNotMatch(output, /ECONNRESET|Something went wrong:|The model couldn't answer/u);
     assert.equal(prompts.length, 1);
     if (toolsExecuted) {
       assert.match(output, /Check what happened/u);
@@ -2011,6 +2012,8 @@ test("TUI offers API providers before any model is selected", async (context) =>
 
 test("TUI can authorize Spotify and reload Spotify agent tools", async () => {
   const terminal = new FakeTerminal();
+  // In a conversation, only a window this wide has room for Spotify in the header.
+  terminal.columns = 120;
   const signalTarget = new EventEmitter();
   const calls = [];
   let spotifyReady = false;
@@ -2357,7 +2360,7 @@ test("the actual home viewport stays filled through resize and multiline draft r
     assert.equal(frame.previousViewportTop, 0, "home keeps the header on the fixed screen");
     const lines = frame.previousLines.map(stripVTControlCharacters);
     assert.match(lines[0], /^ MOONDOG/u);
-    assert.match(lines[1], /faux-1/u);
+    assert.match(lines[terminal.columns >= 72 ? 0 : 1], /faux-1/u);
     assert.match(lines.at(-1), hasDraft ? /enter send|commands/u : /tab explore|\/resume history/u);
     assert.ok(lines.some((line) => line.includes(" YOU ")), "the input border must remain visible");
     const footerRows = terminal.rows >= 20 ? 2 : 1;
@@ -2500,6 +2503,47 @@ test("a reply that breaks after something happened says what happened and why it
   await breaks({ refusal: { code: "moondog_daily_allowance_used", message: "raw words" } }, "You've used today's Moondog allowance.");
   await breaks({ refusal: { code: "moondog_new_reason", message: "A reason with no words here yet." } }, "A reason with no words here yet.");
   await breaks({ connectionFailed: true }, "The connection to the model dropped.");
+});
+
+test("a reply whose connection breaks keeps its words in the terminal, and holds what waits until one ends well", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  let frame;
+  const doRender = TuiAltScreen.prototype.doRender;
+  context.mock.method(TuiAltScreen.prototype, "doRender", function () {
+    doRender.call(this);
+    frame = this.captureRenderState();
+  });
+  const screen = () => frame?.previousLines.map(stripVTControlCharacters).join(" ").replace(/\s+/gu, " ") ?? "";
+  const prompts = [];
+  const cut = Promise.withResolvers();
+  const running = runMoondogTui({
+    application: { ...fakeApplication(), locale: "en" }, terminal, signalTarget,
+    runtime: { ...configuredFakeRuntime(prompts), async prompt(text, callbacks) {
+      prompts.push(text);
+      if (prompts.length > 1) { callbacks.onTextDelta(`Heard: ${text}`); return { status: "completed", text: `Heard: ${text}` }; }
+      callbacks.onTextDelta("Two candidates so far.");
+      await cut.promise;
+      throw Object.assign(new Error("DeepSeek could not complete the model request (ECONNRESET). Check your connection or proxy settings."), { code: "model_connection_failed" });
+    } },
+    environment: { TERM: "xterm-256color", MOONDOG_ART: "ascii", MOONDOG_MOTION: "off", MOONDOG_LANGUAGE: "en" },
+  });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  await waitForStart(terminal);
+  const say = (text) => { terminal.send(text); terminal.send("\r"); };
+  say("What now?");
+  await waitFor(() => screen().includes("Two candidates so far."));
+  say("And after that?");
+  await waitFor(() => screen().includes("1 queued"));
+  cut.resolve();
+  await waitFor(() => screen().includes("waiting messages go after the next reply"));
+  for (const words of ["Two candidates so far.", "The connection to the model dropped.", "And after that?"]) assert.ok(screen().includes(words), words);
+  assert.ok(!screen().includes("ECONNRESET"));
+  assert.deepEqual(prompts, ["What now?"]);
+  terminal.send("\u001b[A");
+  terminal.send("\r");
+  await waitFor(() => prompts.length === 3);
+  assert.deepEqual(prompts, ["What now?", "What now?", "And after that?"]);
 });
 
 test("the listening room switches its own screen text with /language, including wide Chinese text", async (context) => {
@@ -2694,6 +2738,30 @@ test("home artwork and lyrics animate, pause during interaction, and stop with m
   await running;
   await expectStill("after exit");
   assert.equal(terminal.stopCount, 1);
+});
+
+test("the home record rests when nobody is at the terminal, and turns again when someone is", async (context) => {
+  const terminal = new FakeTerminal();
+  const signalTarget = new EventEmitter();
+  const running = runMoondogTui({ application: fakeApplication(), runtime: fakeRuntime(), terminal, signalTarget, homeRestMs: 600,
+    environment: { TERM: "xterm-256color", COLORTERM: "truecolor", MOONDOG_ART: "braille", MOONDOG_MOTION: "on" } });
+  context.after(async () => { signalTarget.emit("SIGTERM"); await running; });
+  const rests = async () => {
+    for (const deadline = performance.now() + 10_000; ;) {
+      const drawn = terminal.output;
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      if (drawn === terminal.output) return;
+      assert.ok(performance.now() < deadline, "the record must come to rest");
+    }
+  };
+  await waitForStart(terminal);
+  await waitFor(() => terminal.output.length > 0);
+  await rests();
+  terminal.output = "";
+  // The terminal says that it has the focus again.
+  terminal.send("\x1b[I");
+  await waitFor(() => new Set(terminal.output.match(/\x1b\[\?2026h[\s\S]*?\x1b\[\?2026l/gu) ?? []).size >= 2, 10_000);
+  await rests();
 });
 
 test('Alt+R rewinds in place before a selected message and sends only after editing, and /branch keeps an original', async context => {

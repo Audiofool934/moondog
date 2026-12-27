@@ -38,3 +38,19 @@ jobs:
         run: npm install --global npm@11.16.0
       - name: Rebuild and verify the public source tree
         run: npm run verify:clean-source
+
+  # Some tests run only on macOS, such as those for the Music app's helpers.
+  mac:
+    name: Tests on macOS
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test

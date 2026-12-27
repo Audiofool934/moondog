@@ -305,3 +305,16 @@ test("the conversation keeps working without a memory store", async () => {
   assert.deepEqual(application.conversationPending().queued, []);
   assert.equal(application.conversationEntries()[1].entry_id, agent.calls[1].entry);
 });
+
+test("a message that can't be started is given back to its sender, or kept, but never both", async (t) => {
+  const { start } = await fixture(t);
+  let full = true;
+  const { runtime, agent, session } = await start({ beforeStart: () => { if (full) throw new Error("There is no space left."); return true; } });
+  await assert.rejects(runtime.submit({ sessionId: session, commandId: "c1", text: "Something quiet" }).done, /no space/u);
+  assert.deepEqual(runtime.snapshot({ sessionId: session }).waiting, []);
+  full = false;
+  runtime.submit({ sessionId: session, commandId: "c2", text: "Something quiet" });
+  await tick();
+  assert.deepEqual(agent.calls.map((call) => call.text), ["Something quiet"]);
+  agent.calls[0].end();
+});

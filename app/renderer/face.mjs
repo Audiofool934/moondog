@@ -1,7 +1,7 @@
 // Library opens on albums. The same two buttons stay at the start of both toolbars.
 import { primaryModifier } from "./platform.mjs";
 import { matchLibraryNames } from "../../src/core/library-names.mjs";
-import { coverUrl, drawCover, libraryActions, menuKey, nameField, reconcile, songRow } from "./library-parts.mjs";
+import { coverUrl, drawCover, inParts, libraryActions, menuKey, nameField, playingFinder, reconcile, songRow } from "./library-parts.mjs";
 import { icon, make, name } from "./ui.mjs";
 import { albumBrowser } from "./albums.mjs";
 const SEARCH_WAIT_MS = 140;
@@ -61,7 +61,6 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
   let query = "";
   let found = { query: "", entries: [] };
   let searchTimer = 0;
-  let artistsShown = ARTISTS_AT_A_TIME;
   let draft = null;
   let field = null;
   let filing = false;
@@ -75,7 +74,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
       clearTimeout(searchTimer);
       query = next;
       found = { query: "", entries: [] };
-      artistsShown = ARTISTS_AT_A_TIME;
+      artistParts.reset();
       // Filter albums immediately. Wait for a pause before building the other results.
       searchTimer = query ? setTimeout(() => {
         searchTimer = 0;
@@ -85,21 +84,16 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     }
     renderMatches();
   }
-  const artistsEnd = new IntersectionObserver((seen) => {
-    if (!seen.some((each) => each.isIntersecting)) return;
-    artistsShown += ARTISTS_AT_A_TIME;
-    artistSection(matchLibraryNames(query));
-  }, { root: browser.pane, rootMargin: "0px 0px 800px" });
+  const artistParts = inParts({ scroller: browser.pane, step: ARTISTS_AT_A_TIME, draw: () => artistSection(matchLibraryNames(query)) });
   function artistSection(matches) {
     const all = collection().artists.filter((artist) => matches(artist.name));
-    const node = section("faceArtists", all.slice(0, artistsShown)
+    const node = section("faceArtists", artistParts.part(all)
       .map((artist) => gatheredTile({ key: artist.id, cover: coverUrl(artist.cover), glyph: "record", round: true, title: artist.name, sub: songsLine(artist.count) })));
-    artistsEnd.disconnect();
-    if (all.length > artistsShown) artistsEnd.observe(node.lastChild.lastChild);
+    artistParts.watch(node?.lastChild.lastChild, all);
     return node;
   }
   function renderMatches() {
-    artistsEnd.disconnect();
+    artistParts.watch(null);
     if (!query || searchTimer) {
       browser.showMatches([], Boolean(query));
       resultSections.clear();
@@ -339,7 +333,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     if (!query || found.query !== query) return [];
     const wanted = new Set(found.entries.map((entry) => entry.id));
     for (const id of [...rows.keys()]) if (!wanted.has(id)) rows.delete(id);
-    return found.entries.map((entry) => {
+    const items = found.entries.map((entry) => {
       let row = rows.get(entry.id);
       if (!row) {
         row = songRow({ t, onPlay: (each) => actions.play(from(), { entryId: each.id }), onMenu: (each, event) => actions.entryMenu(each, event, { from: from(), now: playingNow }) });
@@ -349,11 +343,17 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
         rows.set(entry.id, row);
       }
       row.update(entry, null);
-      row.setPlaying(playingNow);
       return row.item;
     });
+    markPlaying();
+    return items;
   }
   let playingNow = null;
+  const findPlaying = playingFinder();
+  function markPlaying() {
+    const ids = findPlaying(found.entries, playingNow);
+    for (const [id, row] of rows) row.setPlaying(ids.has(id), Boolean(playingNow?.playing));
+  }
 
   function render() {
     root.hidden = state.face !== "library" || Boolean(state.shelf) || Boolean(state.taste);
@@ -399,6 +399,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
 
   return {
     render,
+    scanned: browser.scanned,
     release() { render(); onLocationChange(); },
     tray: browser.tray,
     setPickWaiting: browser.setWaiting,
@@ -427,7 +428,7 @@ export function createFace({ root, state, send, t, store, menuPoint, open, onPic
     focusSearch() { if (filing) showAlbums(); browser.search.focus(); browser.search.select(); },
     syncPlaying(now) {
       playingNow = now ?? null;
-      for (const row of rows.values()) row.setPlaying(playingNow);
+      markPlaying();
     },
     setBusy(value) {
       for (const button of [add, browser.add]) button.classList.toggle("busy", Boolean(value));

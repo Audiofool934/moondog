@@ -86,6 +86,9 @@
   --lift: var(--edge);
   --float: var(--edge);
   --sleeve: var(--edge);
+  /* An album's printed sleeve: both colours are solid, so a print looks the same over any light. */
+  --sleeve-paper: var(--raised);
+  --sleeve-ink: color-mix(in srgb, rgb(var(--ink-rgb)) 76%, var(--canvas));
   /* The scrim is a flat veil of the ground, so words behind it stay whole. */
   --scrim: color-mix(in srgb, var(--canvas) 80%, transparent);
 
@@ -103,6 +106,7 @@
   --t-reply: 16px;
   --t-song: 16px;
   --t-title: 16px;
+  --t-question: 22px;
 
   /* Corners: the sleeve is nearly square and the record is round. */
   --r-1: 4px;

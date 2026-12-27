@@ -59,6 +59,8 @@ The same app is also published as the public npm package `@audiofool/moondog`.
 The launcher selects the first Node executable on `PATH` that satisfies Node `>=22.19.0`.
 Set `MOONDOG_NODE` to an explicit compatible Node executable when an override is needed.
 Run `moondog doctor` or `moondog status` to inspect the local runtime.
+`moondog doctor`, or `/doctor` in the listening room, ends with a short report to paste when you report a problem: the versions, the model, and the codes of recent errors.
+It has no messages, songs or keys, and Moondog sends it nowhere.
 
 ## First launch
 
@@ -152,6 +154,8 @@ Command arguments complete as you type, including `/theme`, `/art`, `/motion`, `
 Use Tab or Enter to accept a partial suggestion; a fully typed legal command executes on the first Enter.
 File paths retain Pi's Tab completion and quoting behavior.
 The header identifies the current provider and model when configured, giving the model priority on narrow terminals.
+From 72 columns it takes one line, with a rule under it, unless the model's name is too long for that.
+From 112 columns and 28 rows, the first run shows the record beside its questions, unless `MOONDOG_ART` is `ascii` or `off`.
 Once you leave the opening, it names the conversation from the first thing you asked.
 The listening room is one fixed screen.
 The header, your draft, and the status line stay in place while the conversation scrolls behind them.
@@ -161,6 +165,7 @@ The mouse wheel scrolls it too.
 During a model request, each step appears in the conversation as it starts.
 While that request runs, the status row says Thinking or names the step in progress, and it shows the elapsed time.
 Enter adds the next message to a queue above the draft, and that message sends when the current one finishes.
+If a reply fails, the messages behind it wait until the next reply ends well, so a model out of reach doesn't fail them one by one.
 Up on an empty draft brings the last queued message back so you can change it.
 The hint offers cancel when the work can be stopped.
 When the answer arrives, those steps stay above it, with a count of what finished, what failed, and what was not confirmed.
@@ -195,6 +200,7 @@ Auto uses the terminal's `COLORFGBG` hint when available and otherwise selects c
 The character logo animates on the idle home screen: lunar marks rotate around the record, a small highlight follows the groove, and the needle contact pulses.
 The 64-frame loop lasts eight seconds, while the dog silhouette and wordmark stay still.
 The animation clock stops during typing, navigation, menus, and conversation, then resumes on the idle home screen.
+After five minutes without a key, the pointer or the terminal's focus the record rests, and it turns again as soon as you are back.
 Minimal layouts can still scroll the lyric when there is room to display it.
 `MOONDOG_MOTION=off` or `/motion off` disables animation.
 `NO_COLOR` preserves monochrome character art, and `TERM=dumb` selects ASCII without styling or animation.
@@ -315,6 +321,8 @@ What Moondog plays of your files counts in your listening history. If you have n
 A playlist that is all files plays on any service. When the service you chose isn't connected, the files in a mixed playlist play and its other songs wait. With Apple Music chosen, files and Apple Music songs play in one queue.
 With Spotify or NetEase, Moondog plays the files and passes to the service for its songs and back, in the playlist's order.
 When Spotify is playing on another device, such as a speaker, the whole playlist plays there, with Spotify's own recording of each song it has.
+When your files carry ReplayGain or R128 tags, songs louder than the rest are turned down to match: by the album's tag when an album plays in order, and by the song's own otherwise.
+No song is turned up, and a file without the tags plays as it is. `/library even-loudness off`, or Settings under Playback in the desktop app, turns this off.
 MP3, AAC, FLAC, WAV, Ogg and Opus play as they are. Apple Lossless and AIFF are converted by macOS, and other formats need FFmpeg installed.
 
 ## Language
@@ -1085,6 +1093,8 @@ Do not put credentials in this repository.
 ### Endpoints
 
 `/endpoint add` adds any service that speaks OpenAI's Chat Completions or Anthropic's Messages, by its address, an optional key and its model IDs.
+When no default model is saved yet, the first model ID you type becomes it, or the endpoint's only model when it lists just one.
+A default you already have is never replaced.
 `/endpoint remove <id>` removes it and its key.
 
 ### Auxiliary models and images

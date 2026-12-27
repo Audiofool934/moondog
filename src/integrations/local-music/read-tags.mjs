@@ -1,6 +1,7 @@
 // What an audio file says about itself: its names, its sound, and its cover. The file is only read.
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { gainsFrom } from "../../core/loudness.mjs";
 
 /** The files a scan looks at. Some play only through another decoder; see playable-file.mjs. */
 const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".aifc", ".ogg", ".oga", ".opus",
@@ -70,18 +71,23 @@ function strictPairs(bytes) {
   return pairs;
 }
 
-const clean = (value) => {
-  const text = repairedText(value);
-  return typeof text === "string" && text ? text : null;
-};
+// A name in a file is anybody's words, of any length. What could move a terminal's cursor or turn a line around is
+// taken out, and the rest is cut before anything looks for a pattern in it.
+const LONGEST_NAME = 500;
+/** A name from a file as one plain line, or null. */
+export function nameFrom(value) {
+  if (typeof value !== "string") return null;
+  const text = repairedText(value.slice(0, LONGEST_NAME * 4)).toWellFormed().replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, " ").replace(/\s+/gu, " ").trim();
+  return Array.from(text).slice(0, LONGEST_NAME).join("") || null;
+}
 // What rippers and players write when they do not know.
 const PLACEHOLDER = /^<?(?:unknown(?: (?:artist|album|title))?|未知(?:艺术家|艺人|歌手|专辑|標題|标题)?|untitled album|no (?:artist|title))>?$/iu;
-const said = (value) => { const text = clean(value); return text && !PLACEHOLDER.test(text) ? text : null; };
+const said = (value) => { const text = nameFrom(value); return text && !PLACEHOLDER.test(text) ? text : null; };
 const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
 
 /** A name for a file without tags: "03 - Mara Vale - Midnight Lines.flac" gives its number, artist and title. */
 export function namesFromFile(file) {
-  const base = path.basename(file, path.extname(file)).replace(/_/gu, " ").replace(/\s+/gu, " ").trim();
+  const base = nameFrom(path.basename(file, path.extname(file)).replace(/_/gu, " ")) ?? "Untitled";
   const numbered = /^(\d{1,3})(?:\s*[-.、]\s*|\s+)(?=\S)(.+)$/u.exec(base);
   const track = numbered ? Number(numbered[1]) : /^\d{1,2}$/u.test(base) ? Number(base) : null;
   const rest = numbered ? numbered[2] : base;
@@ -101,7 +107,7 @@ export function namesFromFolders(file, root) {
   const disc = DISC_FOLDER.exec(folders.at(-1) ?? "");
   if (disc) folders.pop();
   const year = String.raw`(?:19|20)\d{2}`;
-  const name = (folders.at(-1) ?? "").replace(/_/gu, " ").replace(/\s*[[(](?:flac|mp3|ape|wav|m4a|alac|aac|\d+\s*k(?:bps)?|\d+bit)[^\])]*[\])]/giu, "")
+  const name = (nameFrom(folders.at(-1)) ?? "").replace(/_/gu, " ").replace(/\s*[[(](?:flac|mp3|ape|wav|m4a|alac|aac|\d+\s*k(?:bps)?|\d+bit)[^\])]*[\])]/giu, "")
     // A year is taken off only when it is set apart, so "Live 1998" keeps its own.
     .replace(new RegExp(String.raw`^(?:[[(]${year}[\])]|${year}\s*[-–—.])\s*`, "u"), "").replace(new RegExp(String.raw`\s*(?:[[(]${year}[\])]|[-–—]\s*${year})$`, "u"), "").trim();
   const parted = new RegExp(String.raw`^(.+?)\s+[-–—]\s+(?:[[(]?${year}[\])]?\s+[-–—]\s+)?(.+)$`, "u").exec(name);
@@ -144,7 +150,8 @@ export async function readTags(file, { root = path.dirname(file) } = {}) {
   // Discs tagged "Harbour (Disc 1)" and "Harbour (Disc 2)" are one album.
   const disc = tagged && /^(.*\S)\s*[([](?:cd|dis[ck])\s*(\d{1,2})[)\]]$/iu.exec(tagged);
   const album = disc ? disc[1] : tagged ?? (track ? around.album : null);
-  const cue = Object.values(native ?? {}).flat().find((tag) => /^(?:TXXX:)?cuesheet$/iu.test(tag.id) && typeof tag.value === "string")?.value ?? null;
+  const tags = Object.values(native ?? {}).flat();
+  const cue = tags.find((tag) => /^(?:TXXX:)?cuesheet$/iu.test(tag.id) && typeof tag.value === "string")?.value ?? null;
   return {
     // A title from the tags with no artist keeps the title; the file name may still say who it is by.
     title: title ?? named.title,
@@ -155,15 +162,16 @@ export async function readTags(file, { root = path.dirname(file) } = {}) {
     disc: disc ? Number(disc[2]) : whole(common.discNumber) ?? around.disc,
     track,
     year: whole(common.year),
-    genre: clean(common.genres?.[0]),
-    isrc: clean(common.isrcs?.[0])?.replace(/[\s-]/gu, "").toUpperCase() ?? null,
+    genre: nameFrom(common.genres?.[0]),
+    isrc: nameFrom(common.isrcs?.[0])?.replace(/[\s-]/gu, "").toUpperCase() ?? null,
     duration_ms: Math.round(seconds * 1000),
-    container: clean(format.container),
-    codec: clean(format.codec),
+    container: nameFrom(format.container),
+    codec: nameFrom(format.codec),
     lossless: format.lossless === true,
     bitrate: Number.isFinite(format.bitrate) ? Math.round(format.bitrate) : null,
     sample_rate: whole(format.sampleRate),
     bits: whole(format.bitsPerSample),
+    ...gainsFrom(tags),
     cue,
     cover: picture?.data?.length && picture.data.length <= LARGEST_COVER ? { data: picture.data, type: picture.format } : null,
   };
@@ -179,6 +187,8 @@ export async function readFolderCover(directory, files) {
   // A lone picture is the cover whatever it is called; among several, only a name that says so.
   const [name] = pictures.length === 1 ? pictures : pictures.filter((each) => rank(each) < COVER_NAMES.length).sort((a, b) => rank(a) - rank(b));
   if (!name) return null;
-  const data = await readFile(path.join(directory, name)).catch(() => null);
-  return data?.length && data.length <= LARGEST_COVER ? { data } : null;
+  const file = path.join(directory, name);
+  if (!((await stat(file).catch(() => null))?.size <= LARGEST_COVER)) return null;
+  const data = await readFile(file).catch(() => null);
+  return data?.length ? { data } : null;
 }

@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 
+const MOST_CHUNKS = 1000;
 // Where a WAV keeps its format and its sound, or null when it is not uncompressed sound.
 export async function waveLayout(file) {
   const handle = await open(file, "r");
@@ -12,7 +13,7 @@ export async function waveLayout(file) {
     const head = await read(0, 12);
     if (head.length < 12 || head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WAVE") return null;
     let format = null;
-    for (let at = 12; at + 8 <= size;) {
+    for (let at = 12, step = 0; at + 8 <= size && step < MOST_CHUNKS; step += 1) {
       const chunk = await read(at, 8);
       const id = chunk.toString("latin1", 0, 4);
       const length = chunk.readUInt32LE(4);

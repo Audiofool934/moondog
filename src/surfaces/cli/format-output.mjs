@@ -1,7 +1,7 @@
 import { N_, intlLocale, screenTranslator } from "../../i18n/index.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
 import { recentListeningPeriod, recordedHistoryThrough } from "./taste-period.mjs";
-import { importSourcePage, utcDay } from "../import-source-history.mjs";
+import { importSourcePage, listenerDay, utcDay } from "../import-source-history.mjs";
 
 export function sanitizeTerminalText(value) {
   return String(value)
@@ -347,7 +347,7 @@ function formatTaste(profile, tr) {
   const range =
     typeof listeningRange?.earliest === "string" &&
     typeof listeningRange?.latest === "string"
-      ? tr("{first} to {last}", { first: listeningRange.earliest.slice(0, 10), last: listeningRange.latest.slice(0, 10) })
+      ? tr("{first} to {last}", { first: listenerDay(listeningRange.earliest), last: listenerDay(listeningRange.latest) })
       : null;
   const oneOff = profile.preview_source?.persistent_import === false;
   const lines = [
@@ -370,7 +370,7 @@ function formatTaste(profile, tr) {
   if (summary.length > 0 && !collectionOnly) lines.push(`- ${summary.join(" · ")}`);
   if (range) lines.push(`- ${range}`);
   lines.push(...collection.map(line => `- ${line}`));
-  const snapshotDate = coverage.tracks_observed > 0 && utcDay(profile.source?.captured_at);
+  const snapshotDate = coverage.tracks_observed > 0 && listenerDay(profile.source?.captured_at);
   if (snapshotDate) lines.push(`- ${tr("Library as of {date}", { date: snapshotDate })}`);
   if (timedCount > 0 && timedCount < playCount) {
     lines.push(`- ${tr("Listening time is known for {count} of those plays", { count: tr.number(timedCount) })}`);
@@ -640,6 +640,23 @@ const doctorLabels = {
   "spotify.connected_action_scopes": N_("Spotify permissions"),
 };
 
+const SERVER = { running: "running", not_in_use: "not in use here", not_running: "not running", cut_off: "not running, and the last one ended without closing", off: "off" };
+const ago = (minutes) => (minutes < 120 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} hours` : `${Math.round(minutes / 1440)} days`);
+
+/** The report as plain lines, in English for whoever reads it. */
+export function problemReportText(report) {
+  return [
+    `Moondog ${report.version}`,
+    `System: ${report.system}, Node ${report.node}`,
+    `Server: ${SERVER[report.server]}${report.running_minutes === null ? "" : `, this process open for ${ago(report.running_minutes)}`}`,
+    `Model: ${report.model}`,
+    `Music service: ${report.music_service}`,
+    ...(report.problems.length ? ["Recent errors:", ...report.problems.map(({ minutes_ago: minutes, area, code, count }) => `  ${ago(minutes)} ago, ${area}: ${code}${count > 1 ? ` (${count} times)` : ""}`)]
+      : ["Recent errors: none"]),
+    ...(report.log ? [`Log: ${report.log}`] : []),
+  ].join("\n");
+}
+
 function formatDoctor(value, tr) {
   const rows = [];
   for (const check of value.checks) {
@@ -653,15 +670,20 @@ function formatDoctor(value, tr) {
       continue;
     }
     const state = check.ok ? tr("ok") : check.optional_for_local_commands ? tr("not set up (optional)") : tr("not working");
-    const detail = words(check.actual ?? check.state ?? "unknown");
+    const actual = check.actual ?? check.state ?? "unknown";
+    // "Spotify: not set up · not configured" says one thing twice, and the second time only in English.
+    const repeats = (check.ok ? ["ready", "configured"] : check.optional_for_local_commands ? ["missing", "offline", "off", "not_configured"] : []).includes(actual);
+    const detail = repeats ? "" : ` · ${["disabled", "off"].includes(actual) ? tr("off") : words(actual)}`;
     const label = doctorLabels[check.id] ? tr.marked(doctorLabels[check.id]) : check.id;
-    rows.push(`- ${label}: ${state} · ${detail}`);
+    rows.push(`- ${label}: ${state}${detail}`);
   }
   return [
     `# ${tr("Checkup")}`,
     "",
     ...rows.map((row) => row ?? `- ${tr("No library yet")}\n  ${tr("Type `/import` in `moondog` to bring in your listening from Spotify, Apple Music, Last.fm or a playlist link.")}\n  ${
       tr("To try it first, `moondog demo-history --output <absolute-file.zip>` makes a fictional Spotify history to import.")}`),
+    ...(value.report ? ["", `## ${tr("If something goes wrong")}`, "",
+      tr("Copy this into your report. It has no messages, songs or keys, and Moondog sends it nowhere."), "", "```", problemReportText(value.report), "```"] : []),
   ].join("\n");
 }
 

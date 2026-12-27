@@ -9,15 +9,16 @@
 import { mountEngraving } from "./engraving.mjs";
 import { mountRecord } from "./record.mjs";
 import { mountScenes, SCENES } from "./scenes.mjs";
+import { PICTURES, sleeveShape } from "./sleeves.mjs";
 import { name, setIcon, travel } from "./ui.mjs";
 
 const MINI_FADE = 120;
 const VIEWS = ["record", ...SCENES];
-const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal" };
+const LABELS = { record: "sceneRecord", hills: "sceneHills", stars: "sceneStars", signal: "sceneSignal", sleeve: "sceneSleeve", water: "sceneWater" };
 
 /**
  * `room` is what the conversation's side of the window lends: `record()`, the one above the words; `recordAway()`, whether
- * it is folded; `playing()`, `armDown()` and `colours()` now; `renderProgress()`, which places the song; `arm`, how a
+ * it is folded; `album()`, the title of the album playing, or of the song when it names none; `playing()`, `armDown()` and `colours()` now; `renderProgress()`, which places the song; `arm`, how a
  * record answers the pointer; `land()`, the land the song has made so far, if enough of it was heard, and `onPoster()`,
  * which prints it; and `onLeave()`, which lays the conversation out again.
  */
@@ -32,6 +33,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   let mini = false;
   let miniSwitch = 0;
   const on = () => !root.hidden;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
   function renderPin() {
     pin.setAttribute("aria-pressed", String(pinned));
@@ -51,6 +53,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     const passes = !resized && view === "record" && !room.recordAway();
     const from = passes ? (next ? $("record") : canvas).getBoundingClientRect() : null;
     root.hidden = !next;
+    root.querySelector(".leaving")?.remove();
     $("window").classList.toggle("immersed", next);
     pinChange += 1;
     pinned = mini;
@@ -82,11 +85,41 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     const playing = on() && room.playing();
     deep?.turn(playing && view === "record");
     scenes?.turn(playing && view !== "record");
+    wearSleeve();
+  }
+
+  // What stood in the window goes dot by dot, as a halftone lightens, while what comes next is drawn over it.
+  function dissolve() {
+    const gone = root.querySelector(".leaving");
+    gone?.remove();
+    const [from, art] = canvas.hidden ? [land, scenes] : [canvas, deep];
+    if (!on() || from.hidden || !art?.printOn || reduced.matches || document.hidden) return;
+    const leaving = document.createElement("canvas");
+    leaving.className = "leaving";
+    leaving.setAttribute("aria-hidden", "true");
+    leaving.width = from.width;
+    leaving.height = from.height;
+    const box = from.getBoundingClientRect();
+    Object.assign(leaving.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    art.printOn(leaving.getContext("2d"));
+    leaving.addEventListener("animationend", () => leaving.remove());
+    land.before(leaving);
+  }
+  let worn = "";
+  function wearSleeve() {
+    if (!scenes || view !== "sleeve") return;
+    const album = room.album();
+    if (worn !== album && !land.hidden && worn) dissolve();
+    worn = album;
+    const { kind, upright, numbers } = sleeveShape(album);
+    scenes.sleeve({ picture: PICTURES.indexOf(kind), upright, numbers });
   }
 
   // The choice between the record and the scenes is kept; the mini player is always the record.
   function choose(next) {
     if (next === view || mini) return;
+    dissolve();
+    worn = "";
     view = next;
     store.set("moondog.room.scene", next);
     renderView();
@@ -96,7 +129,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
   function renderView() {
     if (!mini && view !== "record" && !scenes) {
       land.hidden = false;
-      scenes = mountScenes(land);
+      scenes = mountScenes(land, { scene: view });
       if (!scenes) view = "record";
       else room.renderProgress();
     }
@@ -107,6 +140,7 @@ export function createFullWindow({ $, t, store, room, native = globalThis.window
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.sceneButton === view));
     if (!scene) return;
     scenes.tint(room.colours(), true);
+    wearSleeve();
     scenes.show(view);
     scenes.open();
   }

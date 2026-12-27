@@ -6,5 +6,7 @@ export const existsSync = () => false;
 export const mkdirSync = () => {};
 export const appendFileSync = () => {};
 export const writeFileSync = () => {};
+export const renameSync = () => {};
+export const rmSync = () => {};
 export const readFileSync = unavailable("fs.readFileSync");
-export default { constants, statSync, readdirSync, existsSync, mkdirSync, appendFileSync, writeFileSync, readFileSync };
+export default { constants, statSync, readdirSync, existsSync, mkdirSync, appendFileSync, writeFileSync, renameSync, rmSync, readFileSync };

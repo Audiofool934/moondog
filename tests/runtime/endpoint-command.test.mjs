@@ -54,6 +54,7 @@ test("an endpoint added in the terminal keeps its key out of sight and out of th
   assert.equal(result.id, "endpoint-gateway");
   assert.deepEqual(result.models, ["house-model", "deepseek-flash"]);
   assert.match(printed, /Saved Gateway as endpoint-gateway, with 2 models and its key/u);
+  assert.match(printed, /Moondog now talks through house-model\. Pick another with \/model endpoint-gateway\./u);
   assert.equal(`${printed}${screen.shown()}`.includes("SENTINEL"), false, "the key is never shown");
   assert.equal((await readEndpoints(environment))[0].key, "sk-ENDPOINT-SENTINEL");
 

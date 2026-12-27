@@ -1,5 +1,6 @@
 import { MoondogApplication } from "../core/moondog-application.mjs";
 import { openLocalMemoryStore } from "../memory/local-memory-store.mjs";
+import { followTimeZone } from "../core/host.mjs";
 import { openLibraryStore } from "../core/library-store.mjs";
 import { openAppleProjectionDomainServices, resolveAppleMusicSubjectId } from "../core/apple-projection-domain-services.mjs";
 import { readAppleMusicSourceStatus } from "../core/apple-library-source-status.mjs";
@@ -30,6 +31,8 @@ import { createMusicAppPlayer } from "../integrations/apple-music/music-app.mjs"
 import { createOpenMusicSimilarity, createWikidataArtistResolver } from "../integrations/open-music-similarity/artist-radio.mjs";
 import { createLanguageSelection, resolveListenerLocale, writeLanguagePreference } from "../i18n/preferences.mjs";
 import { createModelSwitch } from "./pi/model-switch.mjs";
+import { createProblemReport, problemsFile } from "./problem-report.mjs";
+import { keepProblems } from "../core/recent-problems.mjs";
 import { createPlaybackSelection, resolvePlaybackService, watchPlaybackPreference, writePlaybackPreference } from "../core/playback-preferences.mjs";
 
 // A playlist imported into the library adds its songs to the listener's taste evidence, as a kept playlist, the
@@ -376,10 +379,11 @@ export async function createListenerServices({ room = false, server = false, hos
     webResearch: client.webResearch, memoryStore: client.memoryStore, musicCatalog, musicPreviewPlayer: client.playing.previewPlayer, neteasePlayer,
     localGenerator: client.playing.localGenerator, atmosphereStream: client.playing.atmosphereStream, musicSimilarity, artistIdentityResolver,
     appleCatalogPlaylistReader: readCatalogPlaylist,
-    spotifyTopArtists, musicApp, libraryStore, localMusic, soundAnalysis,
+    spotifyTopArtists, musicApp, libraryStore, localMusic, soundAnalysis, problemReport,
     // A playlist that shapes the taste reloads the profile services at once, so the evidence counts in this session.
     playlistTaste: async (found) => { const receipt = await addPlaylistToTaste(found); replaceDomainServices(await loadDomainServices()); return receipt; },
   });
+  const problemReport = createProblemReport({ server });
   const application = main.application = new MoondogApplication(applicationOptions({
     ...domainState, spotifyConnection, locale: await resolveListenerLocale(), playbackService,
   }));
@@ -412,9 +416,12 @@ export async function createListenerServices({ room = false, server = false, hos
   const createAgent = agentsOf(main);
 
   let lyrics = null;
+  let unfollowTimeZone = null;
   let listeningUpkeep = null;
   /** What only a room needs: lyrics, the Music app's plays, and the background upkeep. */
   async function startRoom() {
+    keepProblems(problemsFile(process.env));
+    unfollowTimeZone = followTimeZone();
     lyrics = await createLyricService().catch(() => null);
     musicAppListening?.watch();
     localMusic?.watch();
@@ -505,6 +512,7 @@ export async function createListenerServices({ room = false, server = false, hos
       clients.delete(client);
       for (const conversation of conversations) if (conversation.client === client) conversation.application.leavePlayer();
       await client.playing.close();
+      player?.close?.();
     })();
     return { application: client.application, webResearch: client.webResearch, previewPlayer: player, localGenerator: client.playing.localGenerator,
       generationSetup, modelSettings: settings, toolTrace, environment, lyrics,
@@ -525,6 +533,7 @@ export async function createListenerServices({ room = false, server = false, hos
   async function close() {
     closing = true;
     unwatchPlayback();
+    unfollowTimeZone?.();
     // A download or uv run this process owns would keep it alive after the room closes; it stops and
     // resumes next time. One owned by the other window or terminal runs on.
     await generationSetup?.close?.();

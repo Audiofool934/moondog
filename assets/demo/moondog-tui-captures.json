@@ -1,6 +1,6 @@
 {
   "schema": "moondog.tui-public-media.v1",
-  "captured_on": "2026-12-26",
+  "captured_on": "2026-12-27",
   "source": "Actual Moondog TUI output in a private tmux session, rendered cell by cell in headless Chrome",
   "terminal": {
     "columns": 100,
@@ -17,15 +17,15 @@
       "path": "moondog-tui-profile.png",
       "width": 956,
       "height": 740,
-      "bytes": 86470,
-      "sha256": "e58bf62301923f471e4fb75e7704c3803df5bc3f72a1f214e7de855717923cd9"
+      "bytes": 86443,
+      "sha256": "55a54835ce7d2479887a75d0c86396097d0b3703b42f9148f2086fde06966528"
     },
     {
       "path": "moondog-tui-home.png",
       "width": 956,
       "height": 740,
-      "bytes": 59119,
-      "sha256": "307ed6d4bc2d4fba89c30cde7269d35994e17b2dc97139fee33d535411f0db53"
+      "bytes": 58794,
+      "sha256": "f1c508a8027dddb85ec105976ad4faa33ecc1d53bbe395b34659e0ceb0d48f06"
     }
   ]
 }

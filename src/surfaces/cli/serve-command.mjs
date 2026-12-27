@@ -2,11 +2,14 @@
 // stays in the foreground.
 import { existsSync, statSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { setTimeout as wait } from "node:timers/promises";
 
+import { noteProblem } from "../../core/recent-problems.mjs";
 import { readLoginShellPath } from "../../core/host.mjs";
 import { openLocalMemoryStore, resolveMoondogMemoryPath } from "../../memory/local-memory-store.mjs";
 import { createListenerServices } from "../../runtime/listener-services.mjs";
+import { serverWasCutOff } from "../../runtime/problem-report.mjs";
 import { MEMORY_IN_USE_EXIT, RUN_VARIABLES, SERVER_OWNS_EXIT, serverPaths } from "../../runtime/server/protocol.mjs";
 import { createRoomHost } from "../../runtime/server/room-host.mjs";
 import { askServer, stopServer } from "../../runtime/server/runtime-client.mjs";
@@ -66,6 +69,8 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   }
   // Written before anything slow, so that a server which finds the memory in use can tell that a server has it.
   const own = () => writeFile(paths.owner, String(process.pid), { mode: 0o600 });
+  // Asked before this server writes its own. One that is closing lets go of the memory a moment before it takes its file away.
+  const cutOff = serverWasCutOff(environment);
   await own();
   const memoryFile = resolveMoondogMemoryPath(environment);
   const memory = fileId(memoryFile);
@@ -79,6 +84,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
   catch (error) { memoryStore.close(); throw error; }
   try {
     const { lyrics } = await services.startRoom();
+    if (cutOff) noteProblem("server", "ended_without_closing");
     const windows = existsSync(WINDOW);
     const rooms = createRoomHost({ services, lyrics, window: windows ? loadWindow : null });
     // A reply that does not stop is found as interrupted by the next server.
@@ -87,7 +93,7 @@ export async function runServeCommand({ args, version, output = process.stdout, 
       paths, version, idleMs, windows, outdated: () => fileId(LAUNCHER) !== launcher, displaced: () => fileId(memoryFile) !== memory, onListen: own, onInterrupt: limit, settings: Object.keys(environment).filter((name) => name.startsWith("MOONDOG_")).sort() });
     await server.listen();
     containErrors();
-    output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket}\n`);
+    output.write(`Moondog ${version} server, process ${process.pid}, at ${paths.socket.replace(homedir(), "~")}\n`);
     const interrupt = () => void server.stop({ mode: "interrupt" });
     process.on("SIGTERM", interrupt);
     process.on("SIGINT", interrupt);

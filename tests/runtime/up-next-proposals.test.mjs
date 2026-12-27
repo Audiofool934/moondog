@@ -49,7 +49,7 @@ test("when Up next runs low on NetEase, the host's picks found there are offered
   }]);
 
   const picks = await runtime.proposeNextSongs({ playing: { title: "晴天", artists: ["周杰伦"] }, next: [], offered: [{ title: "七里香", artists: ["周杰伦"] }], where: "netease" });
-  assert.deepEqual(picks.map(({ title, artists, image }) => ({ title, artists, image })), [{ title: "稻香", artists: ["Jay"], image: "https://p1.music.126.net/cover.jpg" }],
+  assert.deepEqual(picks.map(({ title, artists, album, image }) => ({ title, artists, album, image })), [{ title: "稻香", artists: ["Jay"], album: "稻香", image: "https://p1.music.126.net/cover.jpg" }],
     "the song playing and a song NetEase doesn't have are left out");
 
   assert.deepEqual(await app.queueUpNextProposal(picks[0].ref), { state: "queued" });
@@ -216,7 +216,7 @@ test("Apple Up next honors an avoided guest in the catalog credit both before an
 
 test("while a file plays, Up next offers the listener's own songs on any service, and adds them as files", async t => {
   const id = "12345678-1234-4234-8234-123456789abc";
-  const own = { title: "Last Tram", artist_credit: "Mara Vale", refs: { local_id: id, artwork_url: `moondog-media://local/cover/${"a".repeat(40)}.jpg` } };
+  const own = { title: "Last Tram", artist_credit: "Mara Vale", album: "Night Lines", refs: { local_id: id, artwork_url: `moondog-media://local/cover/${"a".repeat(40)}.jpg` } };
   const added = [];
   const app = new MoondogApplication({ playbackService: "spotify", musicPreviewPlayer: { enqueue: async (track) => { added.push(track); return true; } },
     localMusic: { some: () => [{ title: "Last Tram", artist: "Mara Vale" }], find: ({ title }) => (title === own.title ? own : null), has: () => true,
@@ -226,7 +226,7 @@ test("while a file plays, Up next offers the listener's own songs on any service
   const picks = await app.upNextProposals({ where: "moondog", playing: { title: "Pier", artists: ["Mara Vale"] } },
     { choose: async context => { asked = context; return [{ title: "Not Here", artist: "Jon Oak" }, { title: "Last Tram", artist: "Mara Vale" }]; } });
   assert.deepEqual([asked.own.length, asked.ownOnly], [1, true]);
-  assert.deepEqual(picks.map(({ title, artists, image }) => [title, artists, image]), [["Last Tram", ["Mara Vale"], own.refs.artwork_url]]);
+  assert.deepEqual(picks.map(({ title, artists, album, image }) => [title, artists, album, image]), [["Last Tram", ["Mara Vale"], "Night Lines", own.refs.artwork_url]]);
   assert.deepEqual(await app.queueUpNextProposal(picks[0].ref), { state: "queued" });
   assert.deepEqual([added[0].local, added[0].file, added[0].id], [true, "/fictional/tram.flac", id]);
 });

@@ -56,6 +56,18 @@ for (const selector of [".album-open", ".album-select"]) {
   push(() => {});
   await waitFor(() => document.activeElement !== node && document.activeElement.isConnected, "The collection did not come back");
 }
+// Changes that arrive all through a scroll leave it alone.
+document.activeElement.blur();
+const from = pane.scrollTop;
+for (let step = 1; step <= 5; step += 1) {
+  pane.scrollTop = from + step * 200;
+  push((albums) => { albums.at(-1).cover = null; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+check(Math.abs(pane.scrollTop - from - 1000) < 2, `A changed collection took the wall back while it scrolled, to ${pane.scrollTop} from ${from + 1000}`);
+pane.scrollTop = from;
+push(() => {});
+await new Promise((resolve) => setTimeout(resolve, 200));
 const removed = onto(".album-open");
 push((albums) => { albums.splice(albums.findIndex((album) => album.id === removed), 1); });
 await waitFor(() => !albums().includes(removed), "The removed album stayed");
@@ -280,4 +292,31 @@ await waitFor(() => artistTiles().length > drawn, "The end of the artists brough
 check(artistTiles().length < 600, "Nearing the end drew too many artists");
 key(document.activeElement, "ArrowRight");
 check(document.activeElement === artistTiles()[drawn], "The keyboard stopped at the artists first drawn");
+// An album that joins the wall is printed onto it, and one that was there stays as it is.
+type(search, "");
+await waitFor(() => albums().length, "The wall did not come back after a search");
+await new Promise((resolve) => setTimeout(resolve, 200));
+find("[data-face] .album-pane").scrollTop = 0;
+push((list) => { list.unshift({ ...list[0], id: "album:joined", name: "\u0000 Joined", cover: null }); });
+await waitFor(() => find('[data-album="album:joined"]'), "The new album is not on the wall");
+check(all(".joining").map((item) => item.dataset.album).join() === "album:joined", "Only the new album should be printed onto the wall");
+// A cover is read at once, though its print hides it, and the print begins when the picture is there.
+const covered = collectionNow.albums.find((album) => album.cover);
+push((list) => { list.unshift({ ...covered, id: "album:covered", name: "\u0000 Covered" }); });
+await waitFor(() => find('[data-album="album:covered"]'), "The album with a cover is not on the wall");
+const coveredItem = find('[data-album="album:covered"]');
+const picture = coveredItem.querySelector(".album-art img");
+check(picture.loading === "eager" && coveredItem.matches(".joining") && (picture.complete || coveredItem.matches(".awaiting")), "The print did not wait for its cover");
+await waitFor(() => picture.complete && !coveredItem.matches(".awaiting"), "The print did not begin when its cover was there");
+// A folder's albums can come after the word that it has been read, and are printed all the same.
+const before = structuredClone(collectionNow.albums);
+push((list) => { list.length = 0; });
+await waitFor(() => !albums().length, "The wall did not empty");
+send({ type: "music-folder-added", name: "Records" });
+await waitFor(() => find("[data-notice]").textContent.startsWith("Reading"), "Nothing said that the folder is being read");
+send({ type: "music-folders", folders: [{ id: "f", path: "/Users/example/Music/Records", songs: 400, available: true }], scanning: null });
+await waitFor(() => find("[data-notice]").textContent === "Records · 400 songs", "The notice still says that the folder is being read");
+push((list) => { list.push(...before); });
+await waitFor(() => albums().length, "The folder's albums are not on the wall");
+check(all(".joining").length === albums().length && albums().length, "The albums of a folder just read were not printed");
 return { mounted: albums().length, returned: true, sampled: whole.albumCandidates.length };

@@ -2,9 +2,10 @@
 // a tag inside it. Only a sheet that gives one file several songs is of use here; one that lists a file for each
 // song says nothing the files do not.
 import path from "node:path";
-import { repairedText } from "./read-tags.mjs";
+import { nameFrom, repairedText } from "./read-tags.mjs";
 
 const FRAMES = 75;
+const LONGEST_PATH = 4096;
 const strict = (label, bytes) => { try { return new TextDecoder(label, { fatal: true }).decode(bytes); } catch { return null; } };
 
 /** The text of a sheet or a playlist file. Few say how they are written: UTF-8, then Japanese when kana says so, then line by line. */
@@ -33,13 +34,15 @@ export function parseCueSheet(sheet) {
   const album = { title: null, performer: null, year: null, genre: null, disc: null, files: [] };
   let file = null;
   let track = null;
-  for (const line of (typeof sheet === "string" ? sheet : sheetText(sheet)).replace(/^\ufeff/u, "").split(/\r\n|\r|\n/u)) {
-    const [, word, rest] = /^\s*(\S+)\s+(.*?)\s*$/u.exec(line) ?? [];
+  for (const each of (typeof sheet === "string" ? sheet : sheetText(sheet)).replace(/^\ufeff/u, "").split(/\r\n|\r|\n/u)) {
+    const line = each.trim();
+    const [, word, rest] = /^(\S+)\s+(.*)$/u.exec(line) ?? [];
     if (!word) continue;
-    const value = repairedText(/^"(.*)"$/u.exec(rest)?.[1] ?? rest) || null;
+    const value = nameFrom(/^"(.*)"$/u.exec(rest)?.[1] ?? rest);
     switch (word.toUpperCase()) {
       case "FILE":
-        file = { name: repairedText(/^"(.*)"/u.exec(rest)?.[1] ?? rest.replace(/\s+\S+$/u, "")), tracks: [] };
+        // The word after the name is the file's type.
+        file = { name: repairedText((/^"(.*)"/u.exec(rest)?.[1] ?? rest.slice(0, LONGEST_PATH).replace(/\s+\S+$/u, "")).slice(0, LONGEST_PATH)), tracks: [] };
         track = null;
         album.files.push(file);
         break;
@@ -60,7 +63,7 @@ export function parseCueSheet(sheet) {
         const [, name, said] = /^(\S+)\s+"?(.*?)"?$/u.exec(rest) ?? [];
         if (track || !name) break;
         if (name.toUpperCase() === "DATE") album.year = number(/\d{4}/u.exec(said)?.[0]);
-        else if (name.toUpperCase() === "GENRE") album.genre = repairedText(said) || null;
+        else if (name.toUpperCase() === "GENRE") album.genre = nameFrom(said);
         else if (name.toUpperCase() === "DISCNUMBER") album.disc = number(said);
         break;
       }
@@ -99,6 +102,7 @@ export function songsInFile(sheet, file, tags) {
     return { ...tags, start_ms: track.start_ms, end_ms: end, duration_ms: (end ?? tags.duration_ms) - track.start_ms,
       title: track.title ?? `Track ${track.number ?? index + 1}`, artist: track.performer ?? albumArtist, lead_artist: null,
       album: sheet.title ?? tags.album ?? tags.title, album_artist: albumArtist, disc: sheet.disc ?? tags.disc, track: track.number ?? index + 1,
-      year: sheet.year ?? tags.year, genre: sheet.genre ?? tags.genre, isrc: track.isrc?.replace(/[\s-]/gu, "").toUpperCase() ?? null };
+      year: sheet.year ?? tags.year, genre: sheet.genre ?? tags.genre, // The file's loudness is the whole album's.
+      song_gain: null, album_gain: tags.album_gain ?? tags.song_gain ?? null, isrc: track.isrc?.replace(/[\s-]/gu, "").toUpperCase() ?? null };
   });
 }

@@ -1149,10 +1149,11 @@ class LibraryStore {
     });
   }
 
-  #add(playlistId, entries, { addedBy = "listener", beforeId = null } = {}) {
+  #add(playlistId, entries, { addedBy = "listener", beforeId = null, repeats = true } = {}) {
     const list = (Array.isArray(entries) ? entries : [entries]).map(normalizeLibraryEntry);
     // Saved holds each song once; a playlist may hold one twice, as a set can.
-    const once = playlistId === SAVED_PLAYLIST_ID;
+    const saved = playlistId === SAVED_PLAYLIST_ID;
+    const once = saved || !repeats;
     const rows = this.#database.prepare(`SELECT ${once ? "*" : "entry_id"} FROM library_entries WHERE playlist_id = ? ORDER BY position`).all(playlistId);
     const known = new LibraryRecordings();
     if (once) for (const row of rows) known.register(entryOf(row));
@@ -1162,7 +1163,7 @@ class LibraryStore {
       const kept = once ? known.keep(entry) : entry;
       if (kept !== entry) {
         already++;
-        if (kept.id && entry.kind === "song") this.#database.prepare("UPDATE library_entries SET refs_json = ?, album = ?, isrc = ? WHERE entry_id = ?")
+        if (saved && kept.id && entry.kind === "song") this.#database.prepare("UPDATE library_entries SET refs_json = ?, album = ?, isrc = ? WHERE entry_id = ?")
           .run(JSON.stringify(kept.refs), kept.album ?? null, kept.isrc ?? null, kept.id);
         continue;
       }
@@ -1181,7 +1182,7 @@ class LibraryStore {
     // Saved shows the newest first; a playlist adds at the end, or before the entry it was dropped on.
     const order = rows.map((row) => row.entry_id);
     const before = beforeId ? order.indexOf(beforeId) : -1;
-    if (playlistId === SAVED_PLAYLIST_ID && !beforeId) order.unshift(...ids);
+    if (saved && !beforeId) order.unshift(...ids);
     else order.splice(before < 0 ? order.length : before, 0, ...ids);
     this.#renumberEntries(order);
     this.#touch(playlistId);
@@ -1192,12 +1193,12 @@ class LibraryStore {
     order.forEach((entryId, index) => update.run(index, entryId));
   }
 
-  /** Adds songs or made tracks to a playlist (Saved when none is named). */
-  addEntries(playlistId = SAVED_PLAYLIST_ID, entries, { addedBy = "listener", beforeId = null } = {}) {
+  /** Adds songs or made tracks to a playlist (Saved when none is named). Without repeats, one it already has is left out. */
+  addEntries(playlistId = SAVED_PLAYLIST_ID, entries, { addedBy = "listener", beforeId = null, repeats = true } = {}) {
     return this.#transaction(() => {
       const id = cleanId(playlistId ?? SAVED_PLAYLIST_ID, "Playlist");
       this.#requirePlaylist(id);
-      return { playlist_id: id, ...this.#add(id, entries, { addedBy, beforeId }) };
+      return { playlist_id: id, ...this.#add(id, entries, { addedBy, beforeId, repeats }) };
     });
   }
 

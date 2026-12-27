@@ -9,7 +9,6 @@ import {
   Container,
   getCapabilities,
   hyperlink,
-  Markdown,
   matchesKey,
   ProcessTerminal,
   ScrollView,
@@ -58,12 +57,14 @@ import {
   ListeningEditor,
   ListeningHeader,
   ListeningMenu,
+  PrintedMarkdown,
   RecordSleeve,
   homeActions,
   listeningHelp,
   paintBrandLine,
   setBrandText,
 } from "./brand-components.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 // What making a track says in the footer, stage by stage (src/integrations/stable-audio).
 const generationStages = { starting: N_("warming up"), reading: N_("reading your taste"), composing: N_("composing"),
@@ -104,6 +105,7 @@ class ListeningRoom extends TuiAltScreen {
   }
 
   handleViewportInput(data) {
+    this.onInput?.();
     if (this.passViewportKeys()) return undefined;
     return super.handleViewportInput(data);
   }
@@ -291,6 +293,8 @@ export async function runMoondogTui({
   leave = null,
   // A saved conversation to open instead of a new one.
   resume = null,
+  // How long the home screen's record turns without a key, the pointer or the terminal's focus.
+  homeRestMs = 5 * 60_000,
   cwd = process.cwd(),
   environment = process.env,
 }) {
@@ -345,7 +349,7 @@ export async function runMoondogTui({
   const selectListTheme = Object.fromEntries(
     Object.keys(theme.selectListTheme).map((key) => [key, (text) => theme.selectListTheme[key](text)]),
   );
-  const editorTheme = { borderColor: color("faint"), selectList: selectListTheme };
+  const editorTheme = { borderColor: color("line"), selectList: selectListTheme };
   const markdownTheme = Object.fromEntries(
     Object.keys(theme.markdownTheme).map((key) => [key, (text) => theme.markdownTheme[key](text)]),
   );
@@ -397,6 +401,10 @@ export async function runMoondogTui({
   let activeSubmission = null;
   let rewindPending = false;
   let queuePaused = false;
+  // The conversation whose last reply failed here. Its waiting messages stay until one ends well, as in the
+  // window, so a model out of reach doesn't fail them one by one.
+  let failedIn = null;
+  const queueHeld = () => failedIn !== null && failedIn.session === sessionId() && waiting().length > 0;
   // A message the desktop queued with images, which were lost when it closed, stays until it is taken back.
   const imagesLost = (input) => input.missingImages.length > 0;
   const queuedLineCount = () => waiting().length === 0
@@ -427,6 +435,7 @@ export async function runMoondogTui({
   let workStartedAt = 0;
   let indicator = null;
   let homeMotion = null;
+  let lastInput = performance.now();
   let lyricController = null;
   let lyricTask = Promise.resolve();
   let homeLyric = null;
@@ -524,7 +533,8 @@ export async function runMoondogTui({
   const renderHeader = () => { header.invalidate(); tui.requestRender(); };
   const synchronizeHomeMotion = () => {
     const shouldRun = startAttempted && !cleanedUp && motionEnabled && !theme.plain &&
-      !busy && !profileView && !importView && !firstRunView && homeVisible && !homeFocused && !tui.hasOverlay() && !editor.getText() && sleeve.canAnimate;
+      !busy && !profileView && !importView && !firstRunView && homeVisible && !homeFocused && !tui.hasOverlay() && !editor.getText() && sleeve.canAnimate &&
+      performance.now() - lastInput < homeRestMs;
     if (!shouldRun) {
       clearInterval(homeMotion);
       homeMotion = null;
@@ -532,6 +542,11 @@ export async function runMoondogTui({
       homeMotion = setInterval(() => { sleeve.advance(); tui.requestRender(); }, LOGO_MOTION_INTERVAL_MS);
       homeMotion.unref?.();
     }
+  };
+  // A terminal left open for days draws nothing until someone is back at it.
+  tui.onInput = () => {
+    lastInput = performance.now();
+    if (!homeMotion && homeVisible) synchronizeHomeMotion();
   };
   const conversation = new BrandSurface(transcript, getTheme);
   const transcriptPane = {
@@ -548,7 +563,7 @@ export async function runMoondogTui({
     follow: "end",
     primary: true,
     scrollbar: "auto",
-    scrollbarStyle: (text) => getTheme().faint(text),
+    scrollbarStyle: (text) => getTheme().line(text),
   });
   const stage = {
     invalidate() {
@@ -691,10 +706,11 @@ export async function runMoondogTui({
           : editor.isShowingAutocomplete() ? tr("↑↓ choose · tab/enter complete · esc dismiss") : homeFocused
           ? tr("↑ ↓ choose · enter open · esc type")
           : queuePaused && queuedCount ? tr("queued drafts paused · up edits the last")
+          : queueHeld() ? tr("waiting messages go after the next reply")
           : homeVisible && !editor.getText()
-            ? width >= 60 ? tr("tab explore · ctrl+p commands       enter send · shift+enter newline") : tr("tab explore · ctrl+p commands")
+            ? [tr("tab explore · ctrl+p commands       enter send · shift+enter newline"), tr("tab explore · ctrl+p commands")].find((text, index) => index || visibleWidth(text) <= width - 2)
             : width >= 72 ? tr("enter send · shift+enter newline · alt+r rewind") : tr("enter send · /rewind");
-        lines.push(paintBrandLine(` ${theme.faint(keys)}`, width, theme));
+        lines.push(paintBrandLine(` ${theme.faint(truncateToWidth(keys, Math.max(1, width - 1), "…"))}`, width, theme));
       }
       return lines;
     },
@@ -769,7 +785,7 @@ export async function runMoondogTui({
     const before = conversation.render(width).length;
     addLabel("Moondog");
     for (const part of Array.isArray(message) ? message : [message]) {
-      transcript.addChild(typeof part === "string" ? new Markdown(sanitizeTerminalText(part), 1, 1, markdownTheme, textStyle) : part);
+      transcript.addChild(typeof part === "string" ? new PrintedMarkdown(sanitizeTerminalText(part), 1, 1, markdownTheme, textStyle) : part);
     }
     revealMessageStart(Math.max(0, conversation.render(width).length - before));
     tui.requestRender();
@@ -817,7 +833,7 @@ export async function runMoondogTui({
   const addPreviewNote = ({ tracks = [], album = null, firstPosition = 1 } = {}) => {
     const previewNote = { tracks, album, firstPosition, failed: new Map() };
     previewNotes.push(previewNote);
-    previewNote.markdown = new Markdown(previewNoteText(previewNote), 1, 1, markdownTheme, textStyle);
+    previewNote.markdown = new PrintedMarkdown(previewNoteText(previewNote), 1, 1, markdownTheme, textStyle);
     transcript.addChild(previewNote.markdown);
     tui.requestRender();
   };
@@ -1338,6 +1354,14 @@ export async function runMoondogTui({
         ? tr("Waiting to open {folder}. macOS may be asking you to let Moondog read it.", { folder: safeInlineText(basename(waiting)) })
         : tr("Waiting to open {folder}…", { folder: safeInlineText(basename(waiting)) }));
     };
+    if (action === "even-loudness") {
+      if (words && !["on", "off"].includes(words)) throw new Error(tr("Use /library even-loudness on or off."));
+      if (words) music.setEvenLoudness(words === "on");
+      addMoondogMessage(music.status().evenLoudness ? tr("Songs of your own that are louder than the rest are turned down, when their files say how loud they are.")
+        : tr("Your own songs play as loud as their files are."));
+      setFooter(tr("Ready."), success);
+      return;
+    }
     if (action === "remove-folder") {
       const folders = music.folders();
       const items = folders.map((folder) => ({ value: folder.id, label: folder.path, description: songs(folder.songs) }));
@@ -1361,7 +1385,7 @@ export async function runMoondogTui({
       const stop = music.subscribe((status) => {
         const { scanning } = status;
         sayWaiting(status);
-        if (scanning && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
+        if (scanning?.total && !cleanedUp) setFooter(tr("Reading your music files… {read} of {total}", { read: tr.number(scanning.read), total: tr.number(scanning.total) }));
       });
       try { await music.scan(); } finally { stop(); }
       if (cleanedUp) return;
@@ -1427,7 +1451,7 @@ export async function runMoondogTui({
     }
     if (action === "refresh") return refreshLinkedPlaylist(words);
     if (action === "export-files") return exportLibraryFiles(rest[0] ?? "");
-    if (["folders", "add-folder", "remove-folder", "scan"].includes(action)) return manageMusicFolders(action, words);
+    if (["folders", "add-folder", "remove-folder", "scan", "even-loudness"].includes(action)) return manageMusicFolders(action, words);
     if (action === "sound") return manageSound(words);
     if (!action) {
       const { folders, playlists } = application.libraryView();
@@ -1501,7 +1525,7 @@ export async function runMoondogTui({
     }
     if (action === "save") {
       const target = words ? application.findLibraryPlaylists(words).find((playlist) => playlist.name.toLocaleLowerCase() === words.toLocaleLowerCase() || (playlist.saved && /^saved$/iu.test(words))) : null;
-      const saved = await application.saveToLibrary({ from: "now_playing", ...(target ? { playlistId: target.id } : words ? { playlistName: words } : {}) });
+      const saved = await application.saveToLibrary({ from: "now_playing", ...(target ? { playlistId: target.id } : words ? { playlistName: words } : {}) }, { repeats: false });
       const where = saved.playlist.saved ? tr("Saved") : saved.playlist.name;
       const text = !saved.added ? tr("Already in {name}.", { name: where }) : saved.playlist.saved ? tr("Saved.") : tr("Saved to {name}.", { name: where });
       addMoondogMessage(text);
@@ -2209,7 +2233,9 @@ export async function runMoondogTui({
     }
     await refreshEndpoints?.();
     if (action === "add") {
-      addMoondogMessage(tr("Saved {name}. Type `/model {id}` to pick one of its models.", { name: result.name, id: result.id }));
+      addMoondogMessage(result.defaultModel
+        ? tr("Saved {name}. `{model}` now answers. Type `/model {id}` to pick another.", { name: result.name, model: result.defaultModel, id: result.id })
+        : tr("Saved {name}. Type `/model {id}` to pick one of its models.", { name: result.name, id: result.id }));
       setFooter(tr("Endpoint saved."), success);
     } else {
       addMoondogMessage(tr("Removed {name} and its key.", { name: result.name }));
@@ -2783,6 +2809,7 @@ export async function runMoondogTui({
     firstRunView = new FirstRunView({
       getTheme, getText: () => tr,
       getRows: () => Math.max(1, terminal.rows - 2 - (terminal.rows >= 20 ? 2 : 1)),
+      showsRecord: () => ["auto", "braille"].includes(sleeve.artMode) && environment.TERM !== "dumb",
       onAction: (action) => {
         void handleFirstRunAction(action).catch((error) => {
           if (!cleanedUp) setFooter(tr("That didn't work: {error}", { error: error.message }), failure);
@@ -2916,7 +2943,7 @@ export async function runMoondogTui({
         setFooter(tr("No saved conversations yet."));
         return;
       }
-      const formatTime = new Intl.DateTimeFormat(undefined, {
+      const formatTime = new Intl.DateTimeFormat(intlLocale(tr.locale), {
         year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
       });
       const items = sessions.map((session) => ({
@@ -3285,7 +3312,7 @@ export async function runMoondogTui({
 
   let releaseQueue = true;
   const settleQueue = () => {
-    if (busy || cleanedUp || !releaseQueue || waiting().length === 0) return;
+    if (busy || cleanedUp || !releaseQueue || queueHeld() || waiting().length === 0) return;
     const next = room.next(sessionId());
     if (!next) return;
     void editor.onSubmit(next.text, { fromQueue: next });
@@ -3422,7 +3449,7 @@ export async function runMoondogTui({
     addLabel("Moondog");
     const work = new AgentWork(getTheme, () => phase);
     transcript.addChild(work);
-    const response = new Markdown("", 1, 1, markdownTheme, textStyle);
+    const response = new PrintedMarkdown("", 1, 1, markdownTheme, textStyle);
     transcript.addChild(response);
     let streamedText = "";
     const toolCalls = new Map();
@@ -3477,6 +3504,7 @@ export async function runMoondogTui({
         extras: { ...(location ? { libraryRef: location.ref } : {}), ...(profileSeed ? { profileSeed } : {}) } }).done;
       if (error) throw error;
       if (cleanedUp) return;
+      failedIn = result.refusal || result.connectionFailed ? { session: sessionId() } : null;
       if (result.status === "aborted") {
         if (streamedText.length === 0 && result.text) {
           streamedText = sanitizeTerminalText(result.text);
@@ -3491,13 +3519,16 @@ export async function runMoondogTui({
         response.setText([result.text, reason].filter(Boolean).map(sanitizeTerminalText).join("\n\n"));
         setFooter(tr("Response interrupted. What already happened is shown."), warning);
       } else {
-        setFooter(tr("Up recalls this conversation."), success);
+        setFooter(tr("Up recalls this conversation."));
       }
     } catch (error) {
       if (cleanedUp) return;
+      failedIn = { session: sessionId() };
       const connectionFailed = error.code === "model_connection_failed";
+      if (!connectionFailed) noteProblem("reply", error);
       const errorText = connectionFailed
-        ? `${sanitizeTerminalText(error.message)}\n\n${error.toolsExecuted
+        ? `${streamedText.length > 0 || error.toolsExecuted ? tr("The connection to the model dropped.")
+          : tr("Couldn't reach the model. Check your connection or proxy settings.")}\n\n${error.toolsExecuted
           ? tr("Something already ran before the connection dropped. Check what happened before you ask again.")
           : tr("Press ↑ to bring your message back, then Enter to try again.")}`
         : tr("Something went wrong: {error}", { error: sanitizeTerminalText(error.message) });
@@ -3671,7 +3702,7 @@ export async function runMoondogTui({
       addLabel("Moondog");
       const near = replies?.get(reply.entry_id) ?? null;
       const text = near?.live.text ?? reply.assistant_text;
-      const response = new Markdown(sanitizeTerminalText(text), 1, 1, markdownTheme, textStyle);
+      const response = new PrintedMarkdown(sanitizeTerminalText(text), 1, 1, markdownTheme, textStyle);
       transcript.addChild(response);
       transcriptScroll.scrollToEnd();
       elsewhere = { id: reply.entry_id, response, text };
@@ -3694,6 +3725,7 @@ export async function runMoondogTui({
     elsewhere.response.setText(sanitizeTerminalText(answer?.text ?? elsewhere.text));
     drawn.ids.add(elsewhere.id);
     endElsewhere();
+    if (saved?.outcome === "completed") failedIn = null;
     settleQueue();
   };
   const syncShownConversation = () => {

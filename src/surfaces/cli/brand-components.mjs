@@ -1,4 +1,4 @@
-import { CURSOR_MARKER, Editor, Text, getCellDimensions, getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { CURSOR_MARKER, Editor, Markdown, Text, getCellDimensions, getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import { sanitizeTerminalText } from "./format-output.mjs";
 import { LOGO_MOTION_FRAMES, renderLunarRecordLayers, renderMoondogWordmark } from "./terminal-art.mjs";
@@ -92,6 +92,20 @@ export class ListeningHeader {
     ].map((parts) => parts.join("  ·  "));
     const status = candidates.find((candidate) => visibleWidth(candidate) <= available)
       ?? truncateToWidth(modelLabel, available, "…");
+    // With room for both on one line, a rule under them closes the header, as one opens the draft.
+    // A conversation's name keeps 24 cells; the home's line gives way to the status.
+    const brand = 1 + visibleWidth("MOONDOG");
+    const kept = brand + (placeName ? visibleWidth(lead) + 24 : 0);
+    const beside = width >= 72 && [candidates[0], candidates[1], identity].find((candidate) => visibleWidth(candidate) <= width - kept - 4);
+    if (beside) {
+      const cells = width - visibleWidth(beside) - 1;
+      const room = cells - brand - visibleWidth(lead) - 3;
+      const name = placeName ? truncateToWidth(placeName, room, "…") : visibleWidth(tr("your listening room")) <= room ? tr("your listening room") : "";
+      return [
+        paintBrandLine(pad(` ${theme.bold("MOONDOG")}${name && theme.muted(lead + name)}`, cells) + theme.faint(beside), width, theme),
+        paintBrandLine(theme.line("─".repeat(width)), width, theme),
+      ];
+    }
     return [
       paintBrandLine(` ${title}`, width, theme),
       paintBrandLine(` ${theme.faint(status)}`, width, theme),
@@ -161,6 +175,30 @@ export class AgentWork {
     }));
     if (this.settled) lines.push(...line(this.summary(), theme.faint));
     return lines;
+  }
+}
+
+/** Pi's Markdown, with tables set as a printed sheet sets them: a rule under the heads, no boxes. */
+export class PrintedMarkdown extends Markdown {
+  renderTable(token, ...rest) {
+    const lines = super.renderTable(token, ...rest);
+    const rule = lines.findIndex((line) => line.startsWith("├"));
+    const end = lines.findIndex((line) => line.startsWith("└"));
+    // Too narrow for a table, or drawn some other way.
+    if (!lines[0]?.startsWith("┌") || rule < 0 || end < 0) return lines;
+    const widths = lines[0].slice(2, -2).split("─┬─").map((cell) => cell.length);
+    const cells = (line) => {
+      const parts = line.slice(2, -2).split(" │ ");
+      return parts.length === widths.length ? parts.join("   ") : line.slice(2, -2);
+    };
+    const under = this.theme.hr(widths.map((width) => "─".repeat(width)).join("   "));
+    // Rows that wrap keep a blank line between them, so it stays clear which line belongs to which.
+    const wrapped = lines.slice(rule, end).filter((line) => line.startsWith("│")).length > token.rows.length;
+    return [
+      ...lines.slice(1, rule).map(cells), under,
+      ...lines.slice(rule + 1, end).flatMap((line) => line.startsWith("│") ? [cells(line)] : wrapped ? [""] : []),
+      ...lines.slice(end + 1),
+    ];
   }
 }
 
@@ -246,8 +284,8 @@ export class ListeningEditor extends FreshCompletionEditor {
       const label = libraryLabel ? truncateToWidth(` ${who} · @${libraryLabel} `, Math.max(1, width - 4), "…") : ` ${who} `;
       const cells = visibleWidth(label);
       lines[0] = width >= cells + 4
-        ? theme.faint("─ ") + theme.muted(label) + theme.faint("─".repeat(width - cells - 2))
-        : theme.faint("─".repeat(width));
+        ? theme.line("─ ") + theme.muted(label) + theme.line("─".repeat(width - cells - 2))
+        : theme.line("─".repeat(width));
     }
     if (!busy && !this.getText() && lines.length === 3 && width >= 28) {
       const hint = homeFocused ? tr("Esc returns to your next thought.") : homeVisible ? tr("What have you been listening to?") : tr("A song, a playlist, or what to play next.");
@@ -513,8 +551,8 @@ export class RecordSleeve {
 }
 
 /** Ink each record layer separately: faint grooves, a grey surface, and the dog at full strength. */
-function toneRecord({ lines, tones }, theme) {
-  const inks = [theme.faint, theme.faint, theme.muted, theme.accent];
+export function toneRecord({ lines, tones }, theme) {
+  const inks = [theme.line, theme.line, theme.muted, theme.accent];
   return lines.map((line, row) => {
     let result = "";
     let run = "";
@@ -546,7 +584,7 @@ function tracklist(theme, { focused, selected, columns }) {
     if (!key) return marker + name;
     const command = `/${action.command}`;
     const leader = "·".repeat(width - 4 - visibleWidth(label) - command.length);
-    return `${marker}${name} ${(active ? theme.accent : theme.faint)(leader)} ${(active ? theme.accent : theme.muted)(command)}`;
+    return `${marker}${name} ${(active ? theme.accent : theme.line)(leader)} ${(active ? theme.accent : theme.muted)(command)}`;
   });
 }
 

@@ -115,6 +115,8 @@ test("the window plays the listener's own files by id, never by path, and does n
     artwork_url: `moondog-media://local/cover/${"a".repeat(40)}.jpg`, file: "/fictional/Music/01.flac" };
   assert.deepEqual(player.playList([{ ...file, id: "../secret" }, file]), [file]);
   assert.equal(sent[0].tracks[0].media_url, `moondog-media://local/${file.id}`);
+  player.playList([{ ...file, entry_id: "row" }]);
+  assert.equal(sent.at(-1).tracks[0].entry_id, "row");
   assert.doesNotMatch(JSON.stringify(sent), /fictional/u);
   assert.equal(player.holdsCatalogSongs(), false);
   assert.deepEqual(player.recordingForKeep(sent[0].tracks[0].keepRef).refs, { local_id: file.id, artwork_url: file.artwork_url });
@@ -140,6 +142,9 @@ test("the window says whether its queue ran out or was stopped", (t) => {
   start(3);
   view.stop();
   assert.deepEqual([sent.at(-1).id, reason()], [3, undefined]);
+  const file = (title, album) => ({ title, album, artist_credit: "Mara Vale", local: true, entry_id: `row-${title}`, media_url: "moondog-media://local/12345678-1234-4234-8234-123456789abc" });
+  view.receive({ type: "preview", id: 4, tracks: [file("One", "Tidewater"), file("Two", "Glass Highway")] });
+  assert.deepEqual([view.state().entryId, view.state().next.map((track) => track.album)], ["row-One", ["Glass Highway"]], "a list knows its row, and Up next the album");
 });
 
 test("Library enqueues catalog and made tracks after existing songs without playing or resuming the current song", (t) => {
@@ -265,4 +270,51 @@ test("a confirmed batch keeps its place before a Library row added while its rep
   port.emit("message", { data: { type: "preview-appended", id, request, result: "queued", position: 2, added: [0, 1] } });
   assert.deepEqual(await receipt, batch);
   assert.deepEqual(player.remaining().map(song => song.title), ["Midnight Lines", "First pick", "Second pick", "Later selection"]);
+});
+
+test("the window opens the next song of the listener's own before it is due, and plays each at its even loudness", async (t) => {
+  const original = { Audio: globalThis.Audio, window: globalThis.window };
+  const made = [];
+  globalThis.Audio = class extends EventTarget {
+    paused = true; volume = 1; duration = 200; currentTime = 0; plays = 0;
+    constructor() { super(); made.push(this); }
+    async play() { this.paused = false; this.plays += 1; }
+    pause() { this.paused = true; } load() {} removeAttribute() { this.src = ""; }
+  };
+  globalThis.window = {};
+  t.after(() => Object.assign(globalThis, original));
+  const view = createPreviews({ onChange() {}, send() {} });
+  const address = (n) => `moondog-media://local/12345678-1234-4234-8234-12345678900${n}`;
+  const file = (track) => ({ title: `Song ${track}`, artist_credit: "Mara Vale", local: true, media_url: address(track),
+    loudness: { on: true, song: -20, album: -6, of: "glass-highway", disc: 1, track } });
+  const playing = () => made.filter((audio) => audio.src && !audio.paused);
+  const reach = (seconds) => { playing()[0].currentTime = seconds; playing()[0].dispatchEvent(new Event("timeupdate")); };
+  view.receive({ type: "preview", id: 1, tracks: [file(1), file(2), file(3), file(9)] });
+  assert.deepEqual([made.at(-1).src, made.at(-1).volume], [address(1), 0.501], "by the album, in its order");
+  reach(100);
+  const before = made.length;
+  reach(175);
+  assert.deepEqual([made.length, made.at(-1).src, made.at(-1).plays], [before + 1, address(2), 0], "opened, not playing");
+  reach(180);
+  assert.equal(made.length, before + 1, "once");
+  // The song it opened is taken out, so the one after it is opened instead.
+  view.remove(1);
+  reach(185);
+  const opened = made.at(-1);
+  assert.equal(opened.src, address(3));
+  playing()[0].dispatchEvent(new Event("ended"));
+  assert.deepEqual([made.at(-1) === opened, playing().map((audio) => audio.src)], [true, [address(3)]], "the opened one plays");
+  assert.equal(opened.volume, 0.1, "no neighbour of its album is left, so by its own");
+  const steps = [];
+  let volume = opened.volume;
+  Object.defineProperty(opened, "volume", { get: () => volume, set(value) { volume = value; steps.push(value); } });
+  view.evenOut(false);
+  assert.equal(volume, 0.1, "no jump");
+  for (let wait = 0; volume !== 1 && wait < 200; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.equal(volume, 1);
+  assert.ok(steps.length > 2 && steps.every((value, at) => !at || value >= steps[at - 1]), "it rises in steps");
+  view.evenOut(true);
+  reach(190);
+  view.stop();
+  assert.equal(made.some((audio) => audio.src), false, "nothing stays open");
 });

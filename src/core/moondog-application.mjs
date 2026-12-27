@@ -25,7 +25,7 @@ import { drawnMusicMap, placeMusicMap, readMusicMap } from "./music-map.mjs";
 
 // How many artists the host is asked to place in one answer; the rest are placed beside these.
 const MUSIC_MAP_ASKED = 240;
-import { albumFamily, albumSleeves, albumTitle, matchLibraryNames } from "./library-names.mjs";
+import { albumFamily, albumSleeves, albumTitle, matchLibraryNames, mirrorsSource } from "./library-names.mjs";
 import { writePortablePlaylist } from "./portable-playlist.mjs";
 import { parsePlaylistLink, readApplePlaylist, readPublicPlaylistLink } from "../integrations/playlist-links.mjs";
 import { emptyListeningMoment, localPlayerSelection, momentQuotes, restoreListeningMoment, updateListeningMoment } from "./listening-moment.mjs";
@@ -75,6 +75,7 @@ export function nameFitsLanguage(name, locale) {
   if (locale === "ja" && (guess === "zh" || guess === "zh-Hant") && !/\p{Script=Hangul}/u.test(text)) return true;
   return guess === locale;
 }
+import { signalWithin } from "./host.mjs";
 import { createSongRelay, relayRuns } from "./song-relay.mjs";
 import { createPlaybackSelection, DEFAULT_PLAYBACK_SERVICE, normalizePlaybackService } from "./playback-preferences.mjs";
 
@@ -368,6 +369,8 @@ export class MoondogApplication {
     soundAnalysis = null,
     // Adds an imported playlist's songs to the listener's taste evidence: async ({ provider, id, url, name, tracks }) => receipt.
     playlistTaste = null,
+    // What a listener can paste into a problem report (src/runtime/problem-report.mjs).
+    problemReport = null,
     agentHostNotes = [],
     artistIdentityResolver = null,
     webResearch = null,
@@ -434,6 +437,7 @@ export class MoondogApplication {
     this.localMusic = localMusic;
     this.soundAnalysis = soundAnalysis;
     this.playlistTaste = playlistTaste;
+    this.problemReport = (runtime = null) => problemReport?.({ runtime, playbackService: this.playbackService }) ?? null;
     // Playlists read from links and waiting for the listener's yes, by token, newest last.
     this.pendingPlaylistPreviews = new Map();
     // Hosts can tell the agent where it runs; the terminal passes none.
@@ -542,7 +546,7 @@ export class MoondogApplication {
 
   /**
    * Reads a long listening history in small steps before a reply or the Taste page needs it. True once it
-   * is read, false when it stopped or is too long to keep, and null with no history to read.
+   * is read, false when it stopped, and null with no history to read.
    */
   async readListeningAhead(options) {
     return await this.domainServices?.readAhead?.(options) ?? null;
@@ -1230,7 +1234,7 @@ export class MoondogApplication {
    * Keeps songs or made tracks in the library: in Saved when no playlist is named, in a playlist by id, or
    * in a new playlist by name. by says who chose to keep them: the listener, or Moondog at their request.
    */
-  async saveToLibrary({ from = "now_playing", songs, madeTrackId, playlistId, playlistName, folderId, artwork } = {}, { by = "listener", signal, observedSong } = {}) {
+  async saveToLibrary({ from = "now_playing", songs, madeTrackId, playlistId, playlistName, folderId, artwork } = {}, { by = "listener", signal, observedSong, repeats = true } = {}) {
     const library = this.requireLibrary();
     // The window may still be choosing a destination for a song its player already observed.
     const entries = observedSong ? [observedSong] : await this.#entriesToSave({ from, songs, madeTrackId }, { signal });
@@ -1251,7 +1255,8 @@ export class MoondogApplication {
         titles: entries.map((entry) => entry.title) };
     }
     const target = playlistId ?? SAVED_PLAYLIST_ID;
-    const added = library.addEntries(target, entries, { addedBy: by });
+    if (mirrorsSource(target)) throw Object.assign(new Error("That list follows a music folder or service. Choose another playlist."), { code: "library_mirrors_source" });
+    const added = library.addEntries(target, entries, { addedBy: by, repeats });
     const playlist = library.playlist(target);
     fillAlbums(playlist, added);
     return { playlist: { id: playlist.id, name: playlist.saved ? "Saved" : playlist.name, ...(playlist.saved ? { saved: true } : {}) },
@@ -1562,7 +1567,8 @@ export class MoondogApplication {
         return { ...song.track };
       });
       signal?.throwIfAborted();
-      const tracks = found.filter(Boolean);
+      // The player says which row plays, for a list that holds a song twice.
+      const tracks = found.map((track, at) => track && { ...track, entry_id: list[at].id }).filter(Boolean);
       const notFound = missingMade + found.length - tracks.length - avoidedFound.length - unreached.length;
       const skipped = avoided.length + avoidedFound.length;
       Object.assign(extra, skipped ? { skipped_avoided_count: skipped } : {}, unreached.length ? { unreached: unreached.length } : {});
@@ -1749,9 +1755,12 @@ export class MoondogApplication {
     if (!run.songs.length) return false;
     if (run.local) {
       const tracks = await Promise.all(run.songs.map(async ({ entry }) => {
-        if (entry.kind !== "made") return this.#localTrack(entry);
+        if (entry.kind !== "made") {
+          const own = await this.#localTrack(entry);
+          return own && { ...own, entry_id: entry.id };
+        }
         const file = await this.localGenerator?.trackFile?.(entry.made_id);
-        return file ? { generated: true, id: entry.made_id, title: entry.title, file } : null;
+        return file ? { generated: true, id: entry.made_id, title: entry.title, file, entry_id: entry.id } : null;
       }));
       if (chosen && !tracks[0]) return false;
       run.songs = run.songs.filter((_, index) => tracks[index]);
@@ -1802,7 +1811,7 @@ export class MoondogApplication {
   async #localTrack(entry) {
     const found = entry.kind === "song" && entry.refs?.local_id ? await this.localMusic?.track(entry.refs.local_id) : null;
     return found ? { local: true, id: found.id, title: entry.title, artist_credit: entry.artist_credit, album: entry.album ?? found.album,
-      artwork_url: entry.refs.artwork_url ?? found.artwork_url, seconds: found.duration_ms / 1000, file: found.file, part: found.part } : null;
+      artwork_url: entry.refs.artwork_url ?? found.artwork_url, seconds: found.duration_ms / 1000, loudness: found.loudness ?? null, file: found.file, part: found.part } : null;
   }
 
   // The same for a song kept from a service, when one of the listener's files is that recording.
@@ -2009,7 +2018,7 @@ export class MoondogApplication {
         const pick = picks[index++];
         if (taken.has(pick.title.toLowerCase()) || !this.avoidAllows({ title: pick.title, artist_credit: pick.artist })) continue;
         const file = own.length ? this.localMusic.find({ title: pick.title, artist_credit: pick.artist }) : null;
-        if (file) batch.push({ title: file.title, artists: [file.artist_credit], image: file.refs.artwork_url ?? null, entry: { ...file, kind: "song" } });
+        if (file) batch.push({ title: file.title, artists: [file.artist_credit], album: file.album ?? null, image: file.refs.artwork_url ?? null, entry: { ...file, kind: "song" } });
         else if (where !== "moondog" || catalog) batch.push(this.#findUpNext(where, pick, { signal }).catch(() => null));
       }
       const songs = await Promise.all(batch);
@@ -2020,7 +2029,7 @@ export class MoondogApplication {
         const ref = randomUUID();
         this.#proposals.set(ref, { where, ...song });
         while (this.#proposals.size > 30) this.#proposals.delete(this.#proposals.keys().next().value);
-        found.push({ ref, title: song.title, artists: song.artists, image: song.image ?? null });
+        found.push({ ref, title: song.title, artists: song.artists, album: song.album ?? null, image: song.image ?? null });
       }
     }
     return found;
@@ -2040,17 +2049,17 @@ export class MoondogApplication {
         ...(this.musicPreviewPlayer?.wholeSongs?.() === true ? { allowCatalogOnly: true } : {}) }, { signal });
       if (result?.state !== "resolved") return null;
       const track = result.track;
-      return { title: track.title, artists: [track.artist_credit].filter(Boolean), image: track.artwork_url ?? null, track };
+      return { title: track.title, artists: [track.artist_credit].filter(Boolean), album: track.release ?? null, image: track.artwork_url ?? null, track };
     }
     if (where === "spotify") {
       const { matched } = await this.spotifyResolveSongs([{ title, artist }], { signal });
       const { known, uri } = this.#hostSpotifyMatch(matched[0]);
       if (!uri) return null;
-      return { title: known?.name ?? matched[0].name ?? title, artists: known?.artists ?? matched[0].artists ?? [artist], image: known?.image ?? null, uri };
+      return { title: known?.name ?? matched[0].name ?? title, artists: known?.artists ?? matched[0].artists ?? [artist], album: known?.album ?? null, image: known?.image ?? null, uri };
     }
     const song = await this.requireNetease().find({ title, artist, ...(refs?.netease_id ? { recordingId: refs.netease_id } : {}),
       intent: refs ? "把资料库里选的歌加入接下来" : "为听者挑接下来的歌" });
-    return song ? { title: song.title, artists: song.artists, image: song.image ?? null, id: song.id } : null;
+    return song ? { title: song.title, artists: song.artists, album: song.album ?? null, image: song.image ?? null, id: song.id } : null;
   }
 
   /** One of Up next's picks, added after what is queued on its player; it goes in the ledger as Moondog's suggestion. */
@@ -2218,7 +2227,7 @@ export class MoondogApplication {
   async #titleInSettingLanguage(compiled, nameRecord, signal) {
     if (typeof nameRecord !== "function" || nameFitsLanguage(compiled.title, this.locale)) return compiled.title;
     const terms = compiled.descriptors.map((descriptor) => descriptor.term);
-    const timeout = AbortSignal.timeout(TITLE_LANGUAGE_TIMEOUT_MS);
+    const timeout = signalWithin(TITLE_LANGUAGE_TIMEOUT_MS);
     try {
       const name = await Promise.race([
         this.#streamNamer(nameRecord, compiled)({ draft: compiled.title, featured: terms.slice(0, 3), sound: terms.slice(3),
@@ -6236,6 +6245,7 @@ export class MoondogApplication {
     // A new install has imported nothing yet. That is a state to explain, not a failed check.
     const noLibrary = !this.profileServicesReady() && source.state === "missing" &&
       [null, "projection_subject_unavailable"].includes(this.domainServicesError);
+    const report = this.problemReport(runtime);
     const similarityReady = this.musicSimilarityReady();
     const similarityWaits = noLibrary && !similarityReady && this.musicSimilarity !== null;
     const checks = [
@@ -6316,6 +6326,7 @@ export class MoondogApplication {
         .every((check) => check.ok),
       ...(noLibrary ? { library: "none" } : {}),
       checks,
+      ...(report ? { report } : {}),
     };
   }
 

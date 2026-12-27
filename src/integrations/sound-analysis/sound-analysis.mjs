@@ -8,8 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, open, rename, rm, statfs, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { beforeComputerStarted } from "../../core/host.mjs";
 import { resolveMoondogStateDirectory } from "../../core/state-directory.mjs";
 import { localMusicIndexPath, openLocalMusicIndex } from "../local-music/index-store.mjs";
 import { downloadVerified, setupError } from "../verified-download.mjs";
@@ -38,9 +38,7 @@ const alive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
 };
-// The process that wrote a lock: one from before this computer started is gone, though its number can be another's now.
-const START_MARGIN_MS = 60_000;
-const holds = (lock, file) => alive(lock.pid) && (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.now() - os.uptime() * 1000 - START_MARGIN_MS;
+const holds = (lock, file) => alive(lock.pid) && !beforeComputerStarted(statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0);
 const plain = (text) => String(text ?? "").normalize("NFKC").trim().toLowerCase();
 const unit = (vector) => { const length = Math.hypot(...vector) || 1; return vector.map((value) => value / length); };
 

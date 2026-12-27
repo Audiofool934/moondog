@@ -145,6 +145,10 @@
 .tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; animation: cover-in 420ms var(--out) both; }
 .tile-art.blank-art { color: var(--text-4); }
 .tile-art.blank-art .icon { width: 30%; height: 30%; }
+/* An album with no picture has a print of its own (sleeves.mjs), in the ink on paper or in the paper on ink. */
+.printed-sleeve { display: block; width: 100%; height: 100%; border-radius: inherit; }
+.printed-sleeve rect, .printed-sleeve.night path { fill: var(--sleeve-paper); }
+.printed-sleeve path, .printed-sleeve.night rect { fill: var(--sleeve-ink); }
 /* A sleeve with no picture shows its songs as bands of grooves, with the glyph on the label. */
 .song-bands { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: rgb(var(--ink-rgb) / 0.5); stroke-width: 0.9; }
 .song-bands :is(.edge, .bare) { stroke: rgb(var(--ink-rgb) / 0.22); }
@@ -195,6 +199,15 @@
 /* The conversation's half is the host: the small logo, in the bar's ink. */
 .flip .flip-host { width: 19px; height: 19px; display: block; }
 .flip .flip-host svg { width: 100%; height: 100%; display: block; overflow: visible; }
+/* An artist's albums, in one row above the songs until their heading opens them all. */
+.artist-albums, .shelf-songs { max-width: var(--shelf); margin-inline: auto; }
+.artist-albums { margin-bottom: 28px; }
+.artist-albums-all { display: flex; align-items: center; gap: 6px; padding: 0; font: inherit; color: inherit; border-radius: var(--r-1); }
+.artist-albums-count { font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.artist-albums-all .icon { width: 12px; height: 12px; color: var(--mark); transition: rotate var(--quick) var(--soft); }
+.artist-albums-all[aria-expanded="true"] .icon { rotate: 90deg; }
+.artist-albums-all:disabled .icon { display: none; }
+.artist-albums-all:not(:disabled):hover { color: var(--text); }
 .shelf-empty { margin-top: 6px; padding-inline-start: 6px; font-size: var(--t-ui); color: var(--text-3); }
 /* The host's short answer on the Library, above the composer: a paper slip, so it reads over the room's lower edge. */
 .library-reply { display: block; width: fit-content; max-width: var(--column); margin: 0 auto 6px; padding: 4px 12px; border-radius: var(--r-2); background: var(--surface); box-shadow: var(--edge);
