@@ -98,6 +98,7 @@ export default {
   "write.renamed": ({ name }) => `Spotify でプレイリスト名を「${name}」に変更しました。`,
   "write.trackRemoved": ({ name }) => `Spotify で「${name}」から 1 曲削除しました。`,
   "write.accepted": ({ action, count, targets }) => `Spotify が${action}を受け付けました${count === null ? "" : `（${count} 曲）`}${targets ? `: ${targets}` : ""}。`,
+  "write.stopped": ({ targets }) => `Spotify が${targets || "音楽"}の再生を始めるところで停止されたので、一時停止しました。`,
 
   "plan.heading.private_library": ({ count }) => `あなたのライブラリから選んだ ${count} 曲のプラン:`,
   "plan.heading.private_history": ({ count }) => `再生履歴からもう一度聴きたい ${count} 曲のプラン:`,

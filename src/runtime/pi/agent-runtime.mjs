@@ -33,6 +33,7 @@ import {
   createModelConnectionError,
   createModelFetch,
   isModelConnectionFailure,
+  isModelSignInRefusal,
   safeProviderErrorMessage,
 } from "./model-transport.mjs";
 import { noteProblem } from "../../core/recent-problems.mjs";
@@ -3464,6 +3465,8 @@ function projectSpotifyReceipt(value) {
   Object.assign(result, projectSkippedAvoided(value));
   // Nothing needed to change: the player was already in the requested state.
   if (value.already === true) result.already = true;
+  // Stop came while the song was starting, so it was paused again.
+  if (value.stopped === true) result.stopped = true;
   if (value.method === "play_on_device") result.method = "play_on_device";
   if (value.action === "playback.queue.add") Object.assign(result, projectQueueOutcome(value));
   if (value.recovered_no_active_device === true) {
@@ -5126,7 +5129,8 @@ function createToolFactories(
   };
   const retainPlaybackFailure = (action) => (error) => {
     for (const receipt of error?.playbackPreparation ?? []) onSpotifyWriteReceipt?.(projectSpotifyReceipt(receipt));
-    if (error?.name === "AbortError" && error?.outcomeUnknown !== true && !error?.playbackPreparation?.length) return;
+    // Stop is not a failure. An accepted device change is reported above; no song was sent.
+    if (error?.name === "AbortError" && error?.outcomeUnknown !== true) return;
     if (["playback.transfer", "playback.resume"].includes(error?.playbackAction)) action = error.playbackAction;
     const details = spotifyFailureDetails(error);
     retainUnknownSpotifyWrite(action)({ ...error, outcomeUnknown: details.outcome_unknown });
@@ -7899,6 +7903,7 @@ function renderSpotifyWriteReceipt(receipt, t) {
   if (receipt.action === "playlist.remove_track" && receipt.playlist) return t("write.trackRemoved", { name: receipt.playlist.name });
   const count = Number.isInteger(receipt.track_count) ? receipt.track_count : null;
   const targets = (receipt.targets ?? []).map(item => `${JSON.stringify(item.title)} - ${item.artist_credit}`).join("; ");
+  if (receipt.stopped === true) return t("write.stopped", { targets });
   return [t("write.accepted", { action, count, targets }), renderSkippedAvoided(receipt, t)].filter(Boolean).join("\n\n");
 }
 
@@ -9217,7 +9222,11 @@ export class PiAgentRuntime {
 
       if (finalStopReason === "aborted" || promptState.abortRequested) {
         this.application.cancelSpotifyQueueRequest?.();
-        const receipts = [...spotifyEffectTexts(), ...playedTexts(), ...generatedTexts(), ...choiceTexts()];
+        const songPaused = await this.application.stopStartingSpotify?.({ stoppedAt: promptState.abortedAt }) === true;
+        const startReceipt = songPaused ? promptState.spotifyWriteReceipts.findLast((receipt) =>
+          receipt.action === "playback.resume" && receipt.state === "accepted") : null;
+        if (startReceipt) startReceipt.stopped = true;
+        const receipts = [...spotifyEffectTexts(), ...(songPaused && !startReceipt ? [t("write.stopped", { targets: "" })] : []), ...playedTexts(), ...generatedTexts(), ...choiceTexts()];
         const abortedText = receipts.length > 0
           ? [t("turn.cancelled"), ...receipts].join("\n\n")
           : promptState.toolExecutionStarted ? "" : streamedText || finalText;
@@ -9250,7 +9259,8 @@ export class PiAgentRuntime {
             toolsExecuted: promptState.toolExecutionStarted,
           });
         }
-        throw new Error(providerMessage);
+        throw isModelSignInRefusal(this.agent.state.errorMessage)
+          ? Object.assign(new Error(providerMessage), { code: "model_sign_in_refused" }) : new Error(providerMessage);
       }
 
       if (promptState.spotifyRemovalPreview) {
@@ -9388,7 +9398,7 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
       conversationOutcome = { status: 'interrupted', text: interruptedText };
       // Why the reply stopped travels beside the receipt, so each surface says it in its own words.
       return { status: "interrupted", text: interruptedText, ...spotifyEffectDetails(),
-        ...(error && error === promptState.modelRefusal ? { refusal: { code: error.code, message: error.message } } : {}),
+        ...(error && (error === promptState.modelRefusal || error.code === "model_sign_in_refused") ? { refusal: { code: error.code, message: error.message } } : {}),
         ...(error?.code === "model_connection_failed" ? { connectionFailed: true } : {}),
         memory_recorded: false, messages_in_process: this.agent.state.messages.length };
     } finally {
@@ -9442,6 +9452,7 @@ To confirm, reply: ${preview.confirmation}`].join("\n\n");
     if (this.activePromptState) {
       if (!this.activePromptState.abortRequested) this.activePromptState.abortUnasked = unasked;
       this.activePromptState.abortRequested = true;
+      this.activePromptState.abortedAt ??= performance.now();
       this.activePromptState.restatement?.abort();
     }
     this.agent.abort();
