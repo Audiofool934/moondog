@@ -46,6 +46,8 @@ const HELD_MS = 220;
 const SWING_MS = 900;
 const RISE = 0.2;
 const RAISED = 0.05;
+// A seek stops the music for a moment. The arm waits this long before it lifts, so then it only slides to the new place.
+const STAYS_MS = 220;
 // Resting on a song it drifts inward, this far by the song's end, and follows a seek over about FOLLOW_MS.
 const DRIFT = 8 / 180 * Math.PI;
 const FOLLOW_MS = 500;
@@ -347,6 +349,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let swing = 0;
   let raised = 0;
   let swingTo = null;
+  let lifting = 0;
   let rings = { from: null, to: null, start: 0 };
   let opened = -Infinity;
   let pointer = null;
@@ -461,7 +464,8 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     if (at) { near.x = at.nx; near.y = at.ny; }
     near.p = ease(near.p, at ? Math.min(1, Math.max(0, 1 - (at.gap - Math.max(REACH, HALF + 10 / at.one)) * at.one / NEAR_PX)) : 0, NEAR_MS, 0.01);
     idle = ease(idle, turning && !heard && !reduced.matches ? 1 : 0, 700);
-    hears = ease(hears, heard ? 1 : 0, heard ? 200 : 600);
+    // A stall is no longer than a frame here, or the meter would show before its bars had time to rise.
+    hears = ease(hears, heard ? 1 : 0, heard ? 200 * Math.max(1, lapse / 34) : 600);
     if (draw(now) || heard) moving = true;
     if (!moving || document.hidden) last = 0;
     else if (led()) return;
@@ -562,6 +566,15 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gone: standIn,
     back() { dots?.leave(); },
   });
+  function move(on, instant) {
+    clearTimeout(lifting);
+    lifting = 0;
+    down = on;
+    swingTo = instant || reduced.matches ? null : { from: swing, raised, start: performance.now() };
+    if (!swingTo) { swing = resting(); raised = 0; }
+    dots?.record.needle(on, instant);
+    wake();
+  }
   build();
   observer.observe(canvas);
   document.addEventListener("visibilitychange", wake);
@@ -572,12 +585,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     turn(on) { turning = Boolean(on); dots?.record.turn(on); wake(); },
     needle(on, instant = false) {
       on = Boolean(on);
-      if (on === down && !instant) return;
-      down = on;
-      swingTo = instant || reduced.matches ? null : { from: swing, raised, start: performance.now() };
-      if (!swingTo) { swing = resting(); raised = 0; }
-      dots?.record.needle(on, instant);
-      wake();
+      if (on === down && !instant) { clearTimeout(lifting); lifting = 0; return; }
+      if (!on && !instant) { lifting ||= setTimeout(() => move(false, false), STAYS_MS); return; }
+      move(on, instant);
     },
     along(fraction) {
       const next = Math.min(1, Math.max(0, Number(fraction) || 0));
@@ -631,6 +641,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
       stopped = true;
       cancelAnimationFrame(raf);
       clearTimeout(timer);
+      clearTimeout(lifting);
       clearTimeout(settle);
       clearTimeout(kept);
       observer.disconnect();
