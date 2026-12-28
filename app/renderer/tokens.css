@@ -106,7 +106,7 @@
   --t-question: 22px;
 
   /* Corners: the sleeve is nearly square and the record is round. --r-1 is for a sleeve and for what sits inside
-     a control, --r-2 for a control or a row, --r-3 for a small sheet, --r-4 for a large one and the composer.
+     a control, --r-2 for a control or a row, --r-3 for a small sheet, --r-4 for a large one.
      A shape set in from another's corner takes that corner less the gap, so the two curves run side by side. */
   --r-1: 4px;
   --r-2: 6px;

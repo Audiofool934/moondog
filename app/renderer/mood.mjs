@@ -21,6 +21,32 @@ export function coverPalette(src) {
   return cache.get(src);
 }
 
+/**
+ * A cover's own light and dark, stretched from its darkest part to its lightest: (u, v), each 0 to 1 across and down it,
+ * gives { light: 0 to 1, colour: [r, g, b] }. null where the cover can't be read.
+ */
+export async function coverTones(src) {
+  if (!src) return null;
+  try {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.src = src;
+    await image.decode();
+    const side = 96, canvas = document.createElement("canvas");
+    canvas.width = canvas.height = side;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(image, 0, 0, side, side);
+    const { data } = context.getImageData(0, 0, side, side);
+    const light = Float32Array.from({ length: side * side }, (_, at) => (data[at * 4] * 0.3 + data[at * 4 + 1] * 0.59 + data[at * 4 + 2] * 0.11) / 255);
+    const order = light.toSorted(), low = order[Math.floor(order.length * 0.03)], high = order[Math.floor(order.length * 0.97)];
+    const cell = (share) => Math.min(side - 1, Math.max(0, Math.floor(share * side)));
+    return (u, v) => {
+      const at = cell(v) * side + cell(u), k = Math.min(1, Math.max(0, (light[at] - low) / (high - low || 1)));
+      return { light: k * k * (3 - 2 * k), colour: [data[at * 4], data[at * 4 + 1], data[at * 4 + 2]] };
+    };
+  } catch { return null; }
+}
+
 function hsl(r, g, b) {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);

@@ -128,6 +128,11 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Click the marked paragraph again, click empty space in the conversation or press Esc to clear the mark.
   Your own saved messages also have Edit, as `/rewind` in the terminal: the message opens in its own place, Enter sends the new words there and the replies after it go, and Esc leaves it as it was.
   Moondog's saved replies also have Branch, as `/branch`: a new conversation goes on from that reply, and the original stays among the conversations.
+- The composer is the edge of a giant record that rises from the window's lower edge, in the same place before the first message and after it (`record-edge.mjs`).
+  Your words stand centred on the smooth band between its grooves and follow its curve, with the caret, the selection and an input method's underline; the buttons beside them do too. In a narrow window the same curve is nearly flat.
+  The words centre on the record, with the + and the music service on their left and the model and the send button on their right.
+  The grooves are the main record's, on the same old picture tube, with a trace of the playing cover's colours; they are wider where the cover is light. Nothing in them moves.
+  A real text area lies unseen under the words, so the keys, input methods, the pointer and screen readers work as in any other. The system's red line under a misspelt word is not drawn. Past six lines the words scroll.
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
   The name stays in your words, and Moondog reads what it holds as it stands now, for each reply in that conversation, and can rename a playlist, take songs out or reorder it when you ask.
   In a sent message, a playlist's name opens it.
@@ -138,7 +143,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   The reply goes on: Enter never stops it. Stopping a reply lets the next waiting message go; after a reply that failed, the rest wait until the next reply that ends.
   Up in an empty composer takes the last waiting message back to be changed, a click on one takes that one back, and the mark at its right, shown under the pointer, drops it.
   The queue belongs to its conversation and goes on while another one shows. It is kept until the app quits, not after.
-- Paste or drop up to four PNG, JPEG, WebP or GIF images, and they wait above the composer and go with the next message.
+- Paste or drop up to four PNG, JPEG, WebP or GIF images, and they wait in a row at the top of the composer, on its curve over the words, and go with the next message.
   A vision model chosen in Settings describes them for the chat model; otherwise a chat model that can see gets them as they are; otherwise the message comes back with what to change.
   The conversation keeps only text: the description, or a short stand-in for the image.
 - On the right, the player shows the cover, song, progress line and playback controls.
@@ -302,7 +307,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - No accent color.
   The song playing tints the window and the record's grooves with its strongest colours, faintly, and they drift into the next song's over a few seconds.
   In the Library the color comes from the album artwork under a worn paper texture.
-  The window is one pane: no panel has a ground of its own, and the composer and your words sit on the light as a thin film, not as cards.
+  The window is one pane: no panel has a ground of its own, your words sit on the light as a thin film, and the composer has no box: it is the edge of a giant record.
   Icon buttons name themselves, with their keys, after 650 ms of hovering, in a quiet tooltip matched to the light or dark theme.
   Moving to another button waits again; the record, expand, restore and pin controls keep accessible names without explanatory tooltips.
 - Controls for the whole window sit in the title bar, which never folds: the conversations and new conversation at the top left, Settings and the player at the top right.
@@ -334,7 +339,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Every read counts against the listener's Spotify app quota; when Spotify answers that the quota is used up, the window reads nothing until the time Spotify gave and says so.
   Each conversation that answers beside the first gets its own application and agent from `openConversation`, on the same memory and Spotify.
   Settings go through the services the terminal uses: `modelSettings` for providers, sign-in, the menu's list and endpoints, `rebuildRuntime`, `saveRuntimeSelection` for the default, `saveLanguage`, `savePlaybackService` and the import services.
-- `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs`, `face.mjs` and `shelf.mjs` (the library in the sidebar, the room's library face and a playlist open on it) with `library-parts.mjs` (the covers, song row and menus they share), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
+- `renderer/` draws the window: `views.mjs` (the sidebar's views, as tabs or split), `sidebar.mjs` (conversations and folders), `library.mjs`, `face.mjs` and `shelf.mjs` (the library in the sidebar, the room's library face and a playlist open on it) with `library-parts.mjs` (the covers, song row and menus they share), `taste.mjs`, `taste-list.mjs` and `pressing.mjs` (the taste page, the taste view and the pressed record), `settings.mjs` (the Settings sheet), `first-run.mjs`, `palette.mjs` (slash commands), `previews.mjs`, `record.mjs` (the turning record), `record-edge.mjs` (the composer on its curve), `ui.mjs` (icons, tooltips, the overlay scrollbar), and `renderer.mjs` for the rest.
   Every colour, size, corner and duration is a token in `tokens.css`; the sheets use only the tokens: `sheet.css` (Settings and the first run), `window.css` (base, cover light, bar), `panels.css` (sidebar, taste, player), `library.css`, and `style.css` (the conversation and composer), which imports `tokens.css` and then the others in that order.
   That order is the cascade order: where two rules of equal weight in different sheets set the same property, the later sheet wins.
   The window is printed, not glazed: flat paper, one ink, and no blur or soft shadow.

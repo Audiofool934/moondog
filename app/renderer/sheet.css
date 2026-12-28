@@ -72,8 +72,8 @@
 @media (min-width: 980px) {
   body:has(> .sheet:not([data-state="closing"]) .asking) .window.no-sidebar {
     & .bar, & .composer { opacity: 0; }
-    /* Half of the room between the two, and down by half of what the composer takes, to the middle of the window. */
-    & .record-frame { translate: calc(3.5% - 272px) 52px; }
+    /* Half of the room between the two, and down to the middle of the window from the middle of what the bar and the composer leave. */
+    & .record-frame { translate: calc(3.5% - 272px) 49px; }
   }
   body:has(.window.no-sidebar) .sheet:has(.asking) {
     /* What is left of the veil is the empty bar, which still moves the window. */

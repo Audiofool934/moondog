@@ -32,7 +32,7 @@
 .record.stand-in { position: absolute; inset: 0; margin: auto; }
 .record[hidden] + .stand-in { display: none; }
 @keyframes record-in { from { opacity: 0; transform: scale(0.97) rotate(-4deg); } to { opacity: 1; transform: none; } }
-.room.empty .stage { flex: 0 1 auto; padding-bottom: 36px; }
+.room.empty .stage { padding-bottom: 18px; }
 .room.empty .record-button { pointer-events: none; }
 .room:not(.empty) .stage { position: absolute; inset: 0; z-index: 2; display: block; padding: 0; pointer-events: none; }
 .room:not(.empty) .record-frame { position: absolute; left: 0; top: 0; width: var(--record, 240px); translate: none; transform-origin: 0 0; will-change: transform; }
@@ -63,7 +63,6 @@
 .scratch { position: fixed; left: 0; top: 0; z-index: 31; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
   font-size: var(--t-small); font-variant-numeric: tabular-nums; color: var(--text-2); opacity: 0; transition: opacity 600ms var(--soft); }
 .scratch.on { opacity: 1; transition-duration: 120ms; }
-.room.empty { justify-content: center; padding-bottom: 6vh; }
 .room.empty > .frame { display: none; }
 
 .turn { margin: 0 0 30px; }
@@ -207,12 +206,14 @@
 .turns button:has(+ button:hover)::after, .turns button:hover + button::after { width: 8px; height: 2px; border-radius: 1px; }
 
 /* ── The composer ─────────────────────────────────────────────────────────────────────────── */
-.composer { position: relative; flex: none; padding: 4px 44px 18px; }
-/* Images waiting for the next message sit just above the field, their left edge where its words begin.
+/* It stands on the edge of a giant record (record-edge.mjs), whose curve hangs --sag px lower at both ends. */
+.composer { position: relative; flex: none; padding: 2px 44px calc(27px + var(--sag, 0px)); }
+/* Images waiting for the next message stand in a row at the top of the same band, centred over the words and on their curve.
    Each takes off with a mark just outside its top right corner, shown while the pointer is on it. */
-.attachments { max-width: var(--column); margin: 0 auto 8px; padding: 8px 16px 0; display: flex; flex-wrap: wrap; gap: 14px; }
+.attachments { position: relative; z-index: 1; max-width: var(--column); margin: 26px auto 0; padding: 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.attachments:not([hidden]) + .field { margin-top: 0; }
 .attachments[hidden] { display: none; }
-.attachment { position: relative; width: 64px; height: 64px; border-radius: var(--r-3); background: var(--surface); box-shadow: var(--edge); }
+.attachment { position: relative; width: 60px; height: 60px; border-radius: var(--r-3); background: var(--surface); box-shadow: var(--edge); }
 .attachment img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .attachment-remove { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
   color: var(--canvas); background: var(--text); box-shadow: 0 0 0 2px var(--canvas); cursor: pointer; opacity: 0; transition: opacity var(--quick) var(--soft); }
@@ -234,16 +235,28 @@
 .queued-remove .icon { width: 12px; height: 12px; }
 .queued-message:hover .queued-remove, .queued-remove:focus-visible { opacity: 1; transition: none; }
 .queued-remove:hover { background: var(--hover); color: var(--text); }
-.field { position: relative; max-width: var(--column); margin: 0 auto; display: flex; align-items: flex-end; gap: 4px; padding: 8px 8px 8px 16px; cursor: text;
-  border-radius: var(--r-4); background: var(--surface); box-shadow: var(--edge); transition: box-shadow 160ms var(--soft); }
+.field { position: relative; max-width: var(--column); margin: 26px auto 0; display: flex; align-items: flex-end; gap: 6px; padding: 8px 8px 8px 16px; cursor: text; }
+/* The grooves lie behind the words and the buttons, over the 26px above the field and down to the window's edge. */
+.grooves { position: absolute; z-index: -1; pointer-events: none; }
 /* The library's + stands where the words begin, so the field's left edge gives it the room. */
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }
-.field:hover { box-shadow: 0 0 0 1px rgb(var(--ink-rgb) / 0.22); }
-.field:focus-within { box-shadow: var(--edge-strong); }
-.field textarea { flex: 1; min-width: 96px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font-size: var(--t-body); line-height: 1.55;
-  field-sizing: content; min-height: 28px; max-height: 40vh; padding: 3px 0 2px; overflow-y: auto; scrollbar-width: none; }
-.field textarea::placeholder { color: var(--text-3); }
+.field textarea { flex: 1; min-width: 96px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font-size: var(--t-body); line-height: 1.55; text-align: center;
+  field-sizing: content; min-height: 28px; max-height: min(30vh, 140px); padding: 3px 0 2px; overflow-y: auto; scrollbar-width: none; }
+/* The text area is there for the keys, the pointer and the screen reader; what is seen is its words along the curve. */
+.field [data-input] { opacity: 0; }
+.field > button { z-index: 2; }
+.words-ruler, .bent-words { position: absolute; pointer-events: none; font-family: var(--sans); font-size: var(--t-body); line-height: 1.55; }
+.words-ruler { visibility: hidden; padding: 3px 0 2px; text-align: center; white-space: pre-wrap; overflow-wrap: break-word; }
+.bent-words, .bent-words * { left: 0; top: 0; }
+.bent-words { z-index: 1; width: 0; height: 0; color: var(--text); }
+.bent-words.empty { color: var(--text-3); }
+.bent-words > *, .bent-words i { position: absolute; }
+.bent-words span { white-space: pre; }
+.bent-words .composing { text-decoration: underline 1px; text-underline-offset: 3px; }
+.bent-words u { opacity: 0.2; }
+.bent-words i { background: rgb(var(--ink-rgb)); }
+.bent-words b { border-radius: 1px; background: var(--text); }
 /* Where the music plays and which model answers, by their marks, beside the send button; the name
    is in the tooltip and the menu. One not chosen yet reads as the words that choose it. */
 .pick { height: 28px; min-width: 28px; max-width: 180px; padding: 0; border-radius: var(--r-2); display: inline-flex; align-items: center; justify-content: center; flex: 0 1 auto;
@@ -255,7 +268,7 @@
 .pick .icon { width: 23px; height: 23px; }
 /* Service and model logos are quiet marks in the words' grey, smaller than the send record beside
    them, so the record is the one solid thing at the end of the field; they come up to ink under the pointer. */
-.pick .icon.fill { width: 21px; height: 21px; color: var(--mark); transition: color var(--quick) var(--soft); }
+.pick .icon.fill { width: 17px; height: 17px; color: var(--mark); transition: color var(--quick) var(--soft); }
 .pick:enabled:is(:hover, :focus-visible) .icon.fill { color: var(--text); transition: none; }
 .pick[data-model] use[href="#i-kimi"],
 .pick[data-model] use[href="#i-deepseek"] { transform: translateX(1px); }
