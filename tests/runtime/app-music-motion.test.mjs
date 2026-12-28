@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createMotionSwitch } from "../../app/renderer/motion-switch.mjs";
-import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
+import { createMusicMotion } from "../../app/renderer/music-motion.mjs";
 import { createSwells } from "../../app/renderer/swells.mjs";
 
 // Frames run by hand, 16 ms apart, in place of the window's animation frames.
@@ -106,15 +106,6 @@ test("nothing draws until something asks to, and messages that are not sound are
   assert.equal(motion.drawn, false);
   motion.hear({ type: "state" });
   assert.equal(motion.values.level, 0);
-});
-
-test("the composer's lip lowers most where the pitch leans, stays flat at rest and never goes past its depth", () => {
-  const values = { level: 0.8, pitch: 0.5, focus: 1 };
-  const at = (x, change = {}) => lipLift(x, { ...values, ...change });
-  assert.ok(at(0.5) > at(0.2) && at(0.5) > at(0.8), "the crest sits where the pitch leans");
-  assert.ok(at(0.15, { pitch: 0 }) > at(0.5, { pitch: 0 }), "C leans to the left");
-  assert.equal(at(0.5, { level: 0 }), 0);
-  assert.ok(at(0.5, { level: 1 }) <= 8);
 });
 
 test("the land moves all along with the music, softly, by chance, and lies flat in silence", () => {

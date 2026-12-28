@@ -1,4 +1,3 @@
-import { mountWave } from "./composer-wave.mjs";
 // The window's page: conversations on the left, the conversation in the middle, and what is
 // playing on the right. The core process does the listening work; this page only draws it.
 import { languageTag, timeOfDay, windowLocale, windowStrings } from "../strings.mjs";
@@ -35,7 +34,7 @@ import { discButton } from "./disc.mjs";
 import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { createMotionSwitch } from "./motion-switch.mjs";
-import { moveComposerLip } from "./music-motion.mjs";
+import { drawScanLines } from "./scan-lines.mjs";
 import { thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
 import { createLightbox, readImage } from "./pictures.mjs";
@@ -1564,8 +1563,8 @@ function libraryItems() {
   return [...named.filter((each) => each.saved), ...named.filter((each) => !each.saved).sort(byName),
     ...folders.map((each) => ({ kind: "folder", id: each.id, name: each.name })).sort(byName)];
 }
-// With Settings › Appearance › Move with the music on, the lip under the composer moves with the song.
-if (window.__wave) mountWave($("form"), window.__wave); else moveComposerLip($("form"));
+// With Settings › Appearance › Move with the music on, the lines under the composer move with the song.
+drawScanLines($("form"));
 const mentions = createMentions({ input, anchor: $("form"), items: libraryItems, coverOf: (item) => coverUrl(item.cover) });
 // The + beside the words: the library as the sidebar lays it out, a folder opening onto what it holds.
 function libraryMenu(parent = null) {

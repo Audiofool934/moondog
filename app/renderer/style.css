@@ -205,7 +205,7 @@
 .turns button:has(+ button:hover)::after, .turns button:hover + button::after { width: 8px; height: 2px; border-radius: 1px; }
 
 /* ── The composer ─────────────────────────────────────────────────────────────────────────── */
-.composer { position: relative; flex: none; padding: 4px 44px 18px; }
+.composer { position: relative; flex: none; padding: 4px 44px 24px; }
 /* Images waiting for the next message sit just above the field, their left edge where its words begin.
    Each takes off with a mark just outside its top right corner, shown while the pointer is on it. */
 .attachments { max-width: var(--column); margin: 0 auto 8px; padding: 8px 16px 0; display: flex; flex-wrap: wrap; gap: 14px; }
@@ -234,16 +234,8 @@
 .queued-remove:hover { background: var(--hover); color: var(--text); }
 .field { position: relative; max-width: var(--column); margin: 0 auto; display: flex; align-items: flex-end; gap: 4px; padding: 8px 8px 8px 16px; cursor: text;
   border-radius: var(--r-4); background: var(--surface); box-shadow: var(--edge); transition: box-shadow 160ms var(--soft); }
-/* The cast follows the straight part of the field's lower edge and tapers toward both corners. */
-.field::after { content: ""; position: absolute; inset-inline: var(--r-4); top: 100%; height: calc(var(--ht-T) * 2.5); pointer-events: none;
-  background: var(--field-cast); background-size: var(--ht-size); background-repeat: repeat-x;
-  -webkit-mask-image: var(--field-fade); mask-image: var(--field-fade); }
-/* While the music moves it (music-motion.mjs), a canvas draws the lip on the same screen, deeper. */
-.field-motion { position: absolute; left: var(--r-4); top: 100%; width: calc(100% - 2 * var(--r-4)); height: calc(var(--ht-T) * 6); pointer-events: none; }
-.field.moving::after { visibility: hidden; }
-.field-wave { position: absolute; left: var(--r-4); top: calc(100% + 1px); width: calc(100% - 2 * var(--r-4)); height: 24px; pointer-events: none; }
-.field.waved::after { display: none; }
-.composer:has(.waved) { padding-bottom: 26px; }
+/* The tube's lines under the straight part of the field's lower edge (scan-lines.mjs). */
+.field-lines { position: absolute; left: var(--r-4); top: calc(100% + 1px); width: calc(100% - 2 * var(--r-4)); height: 22px; pointer-events: none; }
 /* The library's + stands where the words begin, so the field's left edge gives it the room. */
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }
