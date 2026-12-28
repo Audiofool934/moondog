@@ -18,6 +18,8 @@ export const RADIUS = 2600;
 const OVER = 3, UNDER = 7, PITCH = 6, UNDER_PITCH = 7.5, RIM = 20, MARGIN = 7, UNDER_MARGIN = 5;
 // The px the drawing reaches over the band. style.css keeps 26 of them clear.
 const REACH = 40;
+// The px over which it fades out beside a panel.
+const FADE = 96;
 // The share of the cover's colour in the lines, and the strength of a line and of the light round it, by day and by night.
 const TRACE = 0.3, INK = { light: 0.5, dark: 0.5 }, GLOW = { light: 0.2, dark: 0.3 };
 // The words keep the middle of the record while that leaves them this many px.
@@ -241,6 +243,15 @@ export function recordEdge({ composer, field, input, tray, room }) {
     on.arc(cx, cy, top + RIM, 0, Math.PI * 2);
     on.fillStyle = `rgb(${ink.join(" ")} / ${dark ? 0.035 : 0.025})`;
     on.fill();
+    // Beside an open sidebar or player the record fades out. At the window's own edge it runs on past it.
+    on.globalCompositeOperation = "destination-in";
+    const fade = on.createLinearGradient(0, 0, width, 0), share = Math.min(0.5, FADE / width);
+    fade.addColorStop(0, hall.left > 1 ? "#0000" : "#000");
+    fade.addColorStop(share, "#000");
+    fade.addColorStop(1 - share, "#000");
+    fade.addColorStop(1, hall.right < innerWidth - 1 ? "#0000" : "#000");
+    on.fillStyle = fade;
+    on.fillRect(0, 0, width, height);
   }
 
   // ── When to draw ──
