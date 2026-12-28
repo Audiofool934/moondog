@@ -68,6 +68,7 @@ export function recordEdge({ composer, field, input, tray, room }) {
   let pointer = null;
   let held = false;
   let caretAt = null;
+  let [laid, moved] = ["", false];
 
   // ── The words ──
   const put = (node, { x, y, width, height }) => {
@@ -93,6 +94,14 @@ export function recordEdge({ composer, field, input, tray, room }) {
       return { x: rect.left + left, y: rect.top + top + (rect.height - line) / 2, width: rect.width, height: line };
     };
     const shown = ({ y }) => y + line * 0.6 > first && y + line * 0.4 < last;
+    // Words laid out anew, as when a panel opens beside them, keep the caret in view; the text area leaves its scroll as it was.
+    if (moved && value && document.activeElement === input) {
+      const { y } = box(Math.min(input.selectionEnd, text.length), Math.min(input.selectionEnd, text.length) + 1), was = input.scrollTop;
+      moved = false;
+      if (y < first) input.scrollTop += y - first; else if (y + line > last) input.scrollTop += y + line - last;
+      if (input.scrollTop !== was) { write(); return; }
+    }
+    moved = false;
     // Of a long message only what is in view is measured: the first sign in view is found by halves.
     let start = 0;
     if (input.scrollTop > 0) {
@@ -257,8 +266,8 @@ export function recordEdge({ composer, field, input, tray, room }) {
   // ── When to draw ──
   let frame = 0;
   let placed = false;
-  const soon = (moved = false) => {
-    placed ||= moved;
+  const soon = (all = false) => {
+    placed ||= all;
     frame ||= requestAnimationFrame(() => {
       frame = 0;
       if (placed) {
@@ -266,6 +275,9 @@ export function recordEdge({ composer, field, input, tray, room }) {
         curve = arc(field.offsetWidth);
         composer.style.setProperty("--sag", `${curve.sag.toFixed(2)}px`);
         centre();
+        const size = `${input.clientWidth} ${input.clientHeight}`;
+        moved ||= size !== laid;
+        laid = size;
         placeAround();
         engrave();
       }
