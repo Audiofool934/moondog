@@ -167,7 +167,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
 - Settings (`⌘,`, or the button at the top right beside the player's) has Language, Appearance, Model, Playback, Import, Memory and About.
   Appearance sets the theme (System, Light or Dark) and the app icon.
   On a Mac with macOS 14.2 or later, Appearance also has Move with the music, off by default.
-  Turned on, the lines under the composer move with the song playing (`scan-lines.mjs`): lines of the record's picture tube, lightly drawn and fainter downward and toward both ends, reach further down in slow swells, each listening to a note of its own. Only how far they reach changes, never how strong they are, and there is a limit to how fast.
+  Turned on, the lines under the composer move with the song playing (`scan-lines.mjs`): lines of the record's picture tube, along its lower edge and round its corners, lightly drawn and fainter downward and toward both ends, reach further down in slow swells, each listening to a note of its own. Only how far they reach changes, never how strong they are, and there is a limit to how fast.
   The helper (`native/listen.swift`) hears only the processes music plays from: MusicKit's player service, the Music app, Spotify, the window itself and `mpv` for NetEase.
   macOS asks once whether Moondog may record system audio; the sound stays in the helper, which sends the window only a few numbers about thirty times a second, and only while the window shows.
   With reduced motion on, the lines stay still.

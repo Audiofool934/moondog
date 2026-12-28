@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createReach, ROWS, strength } from "../../app/renderer/scan-lines.mjs";
+import { createReach, lowerEdge, ROWS, strength } from "../../app/renderer/scan-lines.mjs";
 
 const chance = (seed) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 const heard = (loud, seconds) => ({ loud: [loud, loud, loud], depths: [new Float32Array(12).fill(loud * 0.6)], sway: seconds * 0.75 });
@@ -45,4 +45,17 @@ test("the lines reach further down with the music, slowly, by chance, and lie at
   const { reach } = play(0.8, chance(7), 5);
   reach.settle();
   assert.deepEqual([...reach.at(PLACES)], rest);
+});
+
+test("the lines lie along the composer's lower edge and round its corners, evenly, whatever its corner", () => {
+  for (const [radius, bend] of [[12, 1], [16, 1.5]]) {
+    const edge = lowerEdge(640, radius, bend), power = 2 ** bend;
+    assert.deepEqual([edge[0].x, edge[0].y, edge.at(-1).x, edge.at(-1).y], [0, 0, 640, 0]);
+    edge.forEach(({ x, y, out }, at) => {
+      if (at) assert.ok(Math.hypot(x - edge[at - 1].x, y - edge[at - 1].y) < 1.2, "no gap where a corner meets the straight edge");
+      if (x < radius) assert.ok(Math.abs((1 - x / radius) ** power + (y / radius) ** power - 1) < 1e-6, "it is on the corner");
+      assert.ok(Math.abs(Math.hypot(...out) - 1) < 1e-9 && out[1] > -1e-9, "out is away from the composer");
+    });
+    assert.equal(edge[Math.floor(edge.length / 2)].out[1], 1, "under the middle, out is down");
+  }
 });
