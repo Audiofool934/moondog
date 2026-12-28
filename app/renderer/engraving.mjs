@@ -8,7 +8,8 @@
 //   The grains What the needle rubs off, riding away on the grooves behind it (needle-grains.mjs).
 //   The glass  All of it is seen as on an old picture tube: drawn first as a plain picture, then shown through a second
 //              shader in fine beam lines, a little out of true, with light spreading round it. The glass stands still.
-//   The neck   It has no cut edge: bars come loose there and fall across the grooves (waterfall.mjs).
+//   The neck   It has no cut edge: it comes apart along the tube's lines, and pieces of them come loose, fall
+//              across the grooves and crumble into grains (waterfall.mjs).
 //   The light  Always the same. Nothing on the record grows brighter or darker while it plays: not with the music, not
 //              with the song's place, not on a timer. It only turns, slowly.
 //   The arm    Long, slim and straight, its headshell set at an angle, with the key visual's own parts (tonearm.mjs).
@@ -36,23 +37,24 @@ const unit = ([x, y]) => [(x - RECORD.cx) / RECORD.rim, (y - RECORD.cy) / RECORD
 const PIVOT = unit(ARM_PIVOT);
 const STYLUS = unit(ARM_STYLUS);
 const MIDDLE = [(PIVOT[0] + STYLUS[0]) / 2, (PIVOT[1] + STYLUS[1]) / 2];
-// A bar of the falling neck with the gaps round it, in the plate's units, and how much of it the bar fills.
+// A row and a column of the falling neck, in the plate's units.
 const BAR = Object.freeze([18.2, 8.3]);
-const FILLS = Object.freeze([0.8, 0.56]);
-// The neck's columns, `wide` apart, each with its lower edge and the way from there to the rim.
-const neckColumns = (wide) => {
-  const edge = (x) => {
-    const at = Math.max(1, PLATE.neck.findIndex(([to]) => to >= x)), [from, to] = [PLATE.neck[at - 1], PLATE.neck[at]];
-    return from[1] + (to[1] - from[1]) * (x - from[0]) / (to[0] - from[0]);
-  };
-  const [left, right] = [PLATE.neck[0][0], PLATE.neck.at(-1)[0]];
-  return Array.from({ length: Math.ceil(right / wide) }, (_, column) => (column + 0.5) * wide).filter((x) => x > left && x < right).map((x) => {
-    const low = edge(x);
-    return { x, low, room: RECORD.cy + Math.sqrt((RECORD.rim - 4) ** 2 - (x - RECORD.cx) ** 2) - low };
-  });
+// The neck's left and right, its lower edge at x, and that edge at even steps for the shader.
+const [LEFT, RIGHT] = [PLATE.neck[0][0], PLATE.neck.at(-1)[0]];
+const neckLow = (x) => {
+  const at = Math.max(1, PLATE.neck.findIndex(([to]) => to >= x)), [from, to] = [PLATE.neck[at - 1], PLATE.neck[at]];
+  return from[1] + (to[1] - from[1]) * (x - from[0]) / (to[0] - from[0]);
 };
+const LOW = Array.from({ length: 24 }, (_, at) => neckLow(LEFT + (RIGHT - LEFT) * at / 23));
+// How far up the neck it comes apart.
+const TORN = 56;
+// The neck's columns, `wide` apart, each with its lower edge and the way from there to the rim.
+const neckColumns = (wide) => Array.from({ length: Math.ceil(RIGHT / wide) }, (_, column) => (column + 0.5) * wide).filter((x) => x > LEFT && x < RIGHT).map((x) => {
+  const low = neckLow(x);
+  return { x, low, room: RECORD.cy + Math.sqrt((RECORD.rim - 4) ** 2 - (x - RECORD.cx) ** 2) - low };
+});
 // All records in the window share one waterfall, so it goes on where it was when one takes over from another. It falls
-// in rows of BAR, whatever the size of the record; a small one, whose bars are coarser, shows only some of its columns.
+// in rows of BAR, whatever the size of the record; a small one shows only some of its columns.
 const NECK = neckColumns(BAR[0]);
 let waterfall = null;
 // Where the light falls on the vinyl, another place each time the window opens.
@@ -112,7 +114,9 @@ const WEAR = 0.6;
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform float side, turn, pitch, dark, depth, open, luck, wear;
-uniform vec2 tile;    // a bar of the neck with its gaps, in the plate's units
+uniform vec2 tile;    // how far apart the dog's lines lie, by rows of two, in the plate's units
+uniform float beam;   // a line of the tube's beam, in the plate's units
+const float LOW[${LOW.length}] = float[](${LOW.map((y) => y.toFixed(1)).join(", ")});   // the neck's edge, from its left to its right
 uniform vec3 near;    // the pointer in unit coordinates, and how strongly the arm answers it
 uniform vec2 swing;   // the arm's turn, as cosine and sine
 uniform sampler2D plate, arm;
@@ -126,6 +130,7 @@ const float INNER = ${(RECORD.inner / RECORD.rim).toFixed(4)};
 const float NEEDLE = ${NEEDLE.toFixed(4)};
 
 float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3. - 2. * f);
@@ -214,6 +219,16 @@ void main() {
     float slit = covered(abs(fract(plot.y / rows) - .5) * rows, tile.y * .24, RIM * pixel) * smoothstep(-.04, .04, noise(vec2(plot.x / 42., floor(plot.y / rows) * 3.7)) - mix(.72, .56, wear));
     float gone = smoothstep(-.02, .02, lost - mix(.8, .68, wear));
     dog = shape.r * (1. - gone) * (1. - slit * (1. - shape.b));
+    // Toward its edge the neck comes apart line by line, as a picture does where the signal fails.
+    float place = (plot.x - ${LEFT.toFixed(1)}) / ${(RIGHT - LEFT).toFixed(1)} * 23.;
+    if (place > 0. && place < 23.) {
+      int i = int(place);
+      float up = mix(LOW[i], LOW[i + 1], fract(place)) - plot.y, row = floor(plot.y / beam);
+      if (up < ${TORN}.) {
+        float torn = noise(vec2(plot.x / 21. + hash(row + luck) * 40., row * 7.3 + luck)) * .75 + noise(vec2(plot.x / 5., row * 3.1)) * .25;
+        dog *= smoothstep(-.05, .05, torn - mix(.95, .02, pow(clamp(up / ${TORN}., 0., 1.), .7)));
+      }
+    }
   }
 
   float lit = near.z * (.55 + .45 * exp(-dot(p - near.xy, p - near.xy) / .012));
@@ -268,7 +283,7 @@ function lineBegins(rows, scale) {
   return Float32Array.from({ length: rows }, (_, at) => (drift((at + 0.5) / 52, 0) * 3.4 + drift((at + 0.5) / 10, 512) * 0.9) * scale);
 }
 
-// The loose bars, one rectangle each: its middle and half its size in the plate's units, and how strong it is.
+// What is loose at the neck and the needle, one rectangle each: its middle and half its size in the plate's units, and how strong it is.
 const LOOSE = [`#version 300 es
 uniform float side;
 uniform float clear;   // how far round it the grooves are cleared, in the plate's units; 0 for the bar itself
@@ -330,7 +345,13 @@ function mask(side, scale, x, y, draw) {
   draw(context, pass);
   return canvas;
 }
-function dogMask(side, tile, ends) {
+// How far down the grooves are quiet at x, smoothly from one column to the next.
+function fallsAt(ends, x) {
+  const next = Math.max(1, ends.findIndex(({ x: at }) => at >= x)), [a, b] = [ends[next - 1], ends[next]];
+  const k = Math.min(1, Math.max(0, (x - a.x) / (b.x - a.x)));
+  return a.falls + (b.falls - a.falls) * k * k * (3 - 2 * k);
+}
+function dogMask(side, ends) {
   const scale = side * PLACE.radius / RECORD.rim;
   const { cup, gap, halo } = PLATE;
   return mask(side, scale, side * PLACE.x - RECORD.cx * scale, side * PLACE.y - RECORD.cy * scale, (context, pass) => {
@@ -351,32 +372,26 @@ function dogMask(side, tile, ends) {
     circle(cup.r + halo); context.fill();
     pass("#00f");
     circle(cup.r + gap / 2); context.fill();
-    // The neck's edge, cut anew: each column of bars ends whole, at its own height, and the grooves run up to it.
-    const head = new Path2D(PLATE.head);
-    for (const { x, end, falls } of ends) {
-      const kept = [];
-      for (let y = end - tile[1] / 2; y > end - 100; y -= tile[1]) if (context.isPointInPath(head, side * PLACE.x + (x - RECORD.cx) * scale, side * PLACE.y + (y - RECORD.cy) * scale)) kept.push(y);
-      pass("#000", "source-over");
-      context.fillRect(x - tile[0] / 2, end - Math.floor(100 / tile[1]) * tile[1], tile[0], 220);
-      // Under it the grooves are quiet, each column a different way down, so the falling bars stand clear of them.
-      const quiet = context.createLinearGradient(0, end, 0, end + falls);
+    // Under the neck the grooves are quiet, further down in one place than in another, so what falls stands clear of them.
+    for (let x = LEFT; x < RIGHT + 36; x += 3) {
+      const low = neckLow(Math.min(x, RIGHT)), falls = fallsAt(ends, x), quiet = context.createLinearGradient(0, low, 0, low + falls);
       quiet.addColorStop(0, "#0f0");
-      quiet.addColorStop(0.35, "#0c0");
+      quiet.addColorStop(0.35, "#0b0");
       quiet.addColorStop(1, "#000");
-      context.fillStyle = quiet;
-      context.fillRect(x - tile[0] / 2, end, tile[0], falls);
-      pass("#ff0", "source-over");
-      for (const y of kept) context.fillRect(x - tile[0] / 2, y - tile[1] / 2, tile[0], tile[1]);
+      pass(quiet, "lighter");
+      // The grooves come back softly beside the neck.
+      context.globalAlpha = Math.min(1, (RIGHT + 36 - x) / 72);
+      context.fillRect(x, low, 3, falls);
     }
   });
 }
-// Where each column of the neck ends, on the bars' own rows, how far down the grooves give way to it, and which
-// column of the waterfall it shows.
+// The columns of the neck a record this size shows, how far down the grooves give way under each, and which column of
+// the waterfall it is.
 function neckEnds(tile) {
   waterfall ??= createWaterfall({ room: NECK.map(({ room }) => room / BAR[1]) });
   return neckColumns(tile[0]).map(({ x, low }) => {
     const column = NECK.reduce((best, { x: at }, index) => (Math.abs(at - x) < Math.abs(NECK[best].x - x) ? index : best), 0);
-    return { column, x, falls: waterfall.falls[column] * BAR[1], end: Math.floor((low - waterfall.ends[column] * BAR[1]) / tile[1]) * tile[1] };
+    return { column, x, low, falls: waterfall.falls[column] * BAR[1] };
   });
 }
 function armMask(side) {
@@ -408,7 +423,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
   let full = 0;
   let pixels = 0;
   let scale = 1;
-  // The neck's bars and the grooves' pitch, chosen for the laid-out size and kept while the record shrinks.
+  // The dog's rows and the grooves' pitch, chosen for the laid-out size and kept while the record shrinks.
   let tile = [...BAR];
   let ends = [];
   let pitch = RECORD.pitch / RECORD.rim;
@@ -474,13 +489,13 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     });
   }
   function press() {
-    // Whole rows of pixels, so every bar is as sharp as the next; too fine for the screen, the bars are twice the size.
+    // Whole rows of pixels, so every row is as sharp as the next; too fine for the screen, they are twice the size.
     const radius = full * PLACE.radius;
     const plate = radius / RECORD.rim;
     const coarse = plate * BAR[1] < 4.6 ? 2 : 1;
     tile = [BAR[0] * coarse, Math.max(3, Math.round(BAR[1] * coarse * plate)) / plate];
     ends = neckEnds(tile);
-    [dogMask(full, tile, ends), armMask(Math.ceil(2 * full * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
+    [dogMask(full, ends), armMask(Math.ceil(2 * full * PLACE.radius * ARM_BOX.side))].forEach((art, index) => {
       gl.activeTexture(gl.TEXTURE0 + index);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, art);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -598,6 +613,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.uniform1f(places.open, 1 - (1 - opening) ** 2);
     gl.uniform1f(places.wear, wear);
     gl.uniform2f(places.tile, tile[0], tile[1]);
+    gl.uniform1f(places.beam, 3 * RECORD.rim / (size * PLACE.radius));
     gl.uniform3f(places.near, near.x, near.y, near.p);
     gl.uniform2f(places.swing, Math.cos(swing), Math.sin(swing));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -618,13 +634,25 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     return opening < 1 || !done;
   }
 
-  // The loose bars, over the record: first each clears the grooves round it, as the dog does, then its ink.
+  // The pieces falling from the neck, over the record: first each clears the grooves round it, as the dog does, then its ink.
   function pour(opening) {
-    const boxes = [], bars = Map.groupBy(waterfall.bars(), ({ column }) => column);
-    for (const { column, x, end } of ends) for (const { fallen, strong, wide } of bars.get(column) ?? []) {
-      boxes.push(x, end + fallen * BAR[1] + 0.5 * tile[1], tile[0] * FILLS[0] / 2 * wide, tile[1] * FILLS[1] / 2, strong * opening);
+    const boxes = [], pieces = Map.groupBy(waterfall.pieces(), ({ column }) => column);
+    // As thin as the tube's lines, but no speck on a large record, and in fewer, longer bits on a small one.
+    const px = RECORD.rim / (size * PLACE.radius), thin = Math.max(1.7, Math.min(px, 4)), count = px > 3 ? 3 : 5;
+    for (const { column, x, low } of ends) for (const { fallen, strong, way, aside, from, long, bits } of pieces.get(column) ?? []) {
+      // It leaves the neck as a piece of a line, and crumbles on its way down.
+      const crumbled = Math.min(1, way * 1.7);
+      const wide = BAR[0] * long * (1 - 0.45 * way) / count, middle = x + aside * BAR[0], y = low - from * 26 + fallen * BAR[1];
+      bits.slice(0, count).forEach(([a, b, big], at) => {
+        const across = middle + (at - (count - 1) / 2) * wide * (1 + crumbled * 0.6) + a * crumbled * 7, down = y + b * crumbled * 9;
+        // None gets past the rim.
+        const inside = Math.min(1, Math.max(0, (RECORD.rim - 6 - Math.hypot(across - RECORD.cx, down - RECORD.cy)) / 26));
+        if (!inside) return;
+        const half = (1.05 + 0.35 * big) * thin * (1 - 0.35 * way);
+        boxes.push(across, down, Math.max(half * 1.1, wide * (1 - crumbled) / 2), half, strong * inside * opening * (1 - crumbled * (at % 2) * 0.35));
+      });
     }
-    const falling = boxes.length / 5, dot = Math.min(GRAIN_PX, Math.max(1.9, size / 200)) * RECORD.rim / (size * PLACE.radius);
+    const falling = boxes.length / 5, dot = Math.min(GRAIN_PX, Math.max(1.9, size / 200)) * px;
     if (worn) for (const { behind, off, size: big, long, strong } of grains.list()) {
       const at = NEEDLE + behind * TAU, r = (PLAYED + off) * RECORD.rim, half = dot * big / 2;
       boxes.push(RECORD.cx + r * Math.cos(at), RECORD.cy + r * Math.sin(at), half * long, half, strong * worn);
@@ -636,7 +664,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boxes), gl.DYNAMIC_DRAW);
     gl.uniform1f(loose.side, pixels);
     gl.enable(gl.BLEND);
-    // The grooves give way to the bars, and stay whole under the grains.
+    // The grooves give way to the pieces, and stay whole under the grains.
     for (const [clear, from, count] of [[3, gl.ZERO, falling], [0, gl.ONE, boxes.length / 5]]) {
       gl.uniform1f(loose.clear, clear);
       gl.blendFunc(from, gl.ONE_MINUS_SRC_ALPHA);
