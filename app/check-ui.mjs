@@ -15,6 +15,9 @@ if (harness.state === "player") {
   };
   const waitForPicks = () => waitUntil(() => picks().length === 2, "The player did not show the current picks");
   await waitForPicks();
+  // The print behind the picture has the sleeve's corners, or they show dark behind the picture's own.
+  const corner = (element) => getComputedStyle(element).borderRadius;
+  assert(corner($("art-record")) !== "0px" && corner($("art-record")) === corner($("art")), "The print behind the picture shows in the sleeve's corners");
   const track = $("track");
   await waitUntil(() => track.getBoundingClientRect().width > 0, "Missing progress line");
   const box = track.getBoundingClientRect();

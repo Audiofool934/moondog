@@ -47,7 +47,7 @@
   transition: background-color var(--quick) var(--soft); }
 .row:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .row[aria-current="true"] { background: var(--current); }
-.row .open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px; text-align: start;
+.row .open { flex: 1; min-width: 0; height: 100%; border-radius: var(--r-2); outline-offset: -2px; display: flex; align-items: center; gap: 8px; padding: 0 10px; text-align: start;
   font-size: var(--t-ui); color: var(--text-2); }
 /* The ⋯ button floats over the end of the title, which fades under it, so a title uses the whole row. */
 .row:hover .name, .row:focus-within .name, .row.answering .name { -webkit-mask-image: linear-gradient(to left, transparent 30px, #000 46px); }
@@ -83,7 +83,7 @@
 .folder-head { display: flex; align-items: center; border-radius: var(--r-2); transition: background-color var(--quick) var(--soft); }
 .folder-head:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .row:has(.open:active), .folder-head:has(.folder-toggle:active) { background: var(--press); transition: none; }
-.folder-toggle { flex: 1; min-width: 0; height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; text-align: start;
+.folder-toggle { flex: 1; min-width: 0; height: var(--row); border-radius: var(--r-2); outline-offset: -2px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; text-align: start;
   font-size: var(--t-ui); color: var(--text-2); }
 .folder-toggle:hover { color: var(--text); }
 .folder-toggle .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -104,7 +104,7 @@
 .row.selected .open { color: var(--text); }
 .selecting .row[aria-current="true"]:not(.selected):not(:hover) { background: none; }
 /* Dragging several rows shows the one under the pointer, on the window's surface, with how many go. */
-.row.drag-ghost { position: fixed; top: -200px; left: 0; background: var(--raised); }
+.row.drag-ghost { position: fixed; top: -200px; left: 0; background: var(--raised); box-shadow: var(--edge); }
 .drag-ghost .count { flex: none; margin-inline-end: 10px; font-size: var(--t-caption); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .sidebar > .connect-line { width: auto; align-self: flex-start; margin: 0 10px 12px 12px; }
 
@@ -178,7 +178,7 @@
 .taste-row { border-radius: var(--r-2); transition: background-color var(--quick) var(--soft); }
 .taste-row:is(:hover, :has(:focus-visible), .open) { background: var(--hover); transition: none; }
 .taste-row:has(.taste-open:active) { background: var(--press); }
-.taste-open { width: 100%; min-height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 12px; border-radius: var(--r-2); text-align: start; }
+.taste-open { width: 100%; min-height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 12px; border-radius: var(--r-2); outline-offset: -2px; text-align: start; }
 .taste-words { flex: 1; min-width: 0; display: grid; }
 .taste-words strong, .taste-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .taste-words strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
@@ -203,7 +203,9 @@
 .taste-side .taste-filter { height: 24px; padding: 0 7px; flex: none; }
 .taste-side .taste-count { display: none; }
 .taste-side .taste-list { margin: 0; max-width: none; }
-.taste-search { width: 100%; margin: 2px 0 6px; padding: 5px 8px; border: 0; border-radius: var(--r-2); background: var(--hover); color: var(--text); font: inherit; }
+.taste-search { width: 100%; margin: 2px 0 6px; padding: 5px 10px; border: 0; border-radius: var(--r-2); outline: 0; background: var(--surface); box-shadow: var(--edge); color: var(--text); font: inherit;
+  transition: box-shadow var(--quick) var(--soft); }
+.taste-search:focus { box-shadow: var(--edge-strong); }
 .taste-search::placeholder { color: var(--text-3); }
 .taste-pages { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px; color: var(--text-3); font-size: var(--t-caption); }
 .taste-page { min-width: 30px; min-height: 28px; color: var(--text-2); font-size: var(--t-ui); }
@@ -286,10 +288,12 @@
 .inspector { position: relative; display: flex; flex-direction: column; padding-top: var(--bar); }
 .inspector > .frame { flex: 1; }
 .inspector-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; padding: 8px 24px 28px;
-  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 24px), transparent); }
+  /* The fade ends above the sleeve, so its top edge is as sharp as the others. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 7px, #000 calc(100% - 24px), transparent); }
 /* The sleeve lies on the sheet: a hairline about it and the screen's dotted lip under it. The picture is never screened. */
 .art { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r-1); overflow: visible; background: var(--hover); box-shadow: var(--sleeve); }
-.art-record { position: absolute; inset: 0; display: grid; place-items: center; }
+/* Its print has the sleeve's corners too, or it would show in the four corners behind a picture. */
+.art-record { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; }
 .art-record .icon { position: relative; width: 17%; height: 17%; color: var(--text-3); }
 .art:is(.unplayed, :has(.blank-record)) .art-record { display: none; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -363,8 +367,9 @@
 .transport .tool:disabled { opacity: 0.35; }
 
 .where { display: flex; align-items: center; gap: 2px; margin: 14px -8px 0; min-width: 0; }
-.device { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); color: var(--text-2); }
-.device:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.device { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); color: var(--text-2);
+  transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
+.device:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
 .device .icon { width: 14px; height: 14px; }
 .device span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .where .repeat, .where .external { width: 26px; height: 26px; display: grid; place-items: center; flex: none; border-radius: var(--r-2); color: var(--mark); }
