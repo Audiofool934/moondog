@@ -59,7 +59,9 @@ export function createWaterfall({ room, random = Math.random }) {
       for (const piece of column.falling) {
         piece.age += seconds * quick;
         const pace = Math.min(FASTEST, beat * piece.step * piece.own) * soft((piece.age - FORMS * 0.7) / GATHERS);
-        piece.fallen = Math.max(piece.fallen, Math.min(ahead - APART, piece.fallen + pace * seconds));
+        const next = Math.max(piece.fallen, Math.min(ahead - APART, piece.fallen + pace * seconds));
+        piece.pace = seconds ? (next - piece.fallen) / seconds : 0;
+        piece.fallen = next;
         ahead = piece.fallen;
       }
       while (column.falling[0]?.fallen >= column.falling[0]?.reach) column.falling.shift();
@@ -72,13 +74,13 @@ export function createWaterfall({ room, random = Math.random }) {
     falls: columns.map(({ rows }) => rows * between(0.55, 1)),
     step,
     /**
-     * Each loose piece: its column, how many rows it has fallen and what share of its way that is, and how strong it is, 0
+     * Each loose piece: its column, how many rows it has fallen, how many it falls a second, and what share of its way that is, and how strong it is, 0
      * to 1. Then its look: how far beside the column and up the neck it began, its length in columns, and for each bit
      * how far that strays across and down, and its size.
      */
-    pieces: () => columns.flatMap(({ falling }, column) => falling.map(({ age, fallen, reach, look }) => {
+    pieces: () => columns.flatMap(({ falling }, column) => falling.map(({ age, fallen, reach, pace = 0, look }) => {
       const way = Math.min(1, fallen / reach);
-      return { column, fallen, way, strong: soft(age / FORMS) * (1 - 0.35 * way) * soft((1 - way) / 0.25), ...look };
+      return { column, fallen, pace, way, strong: soft(age / FORMS) * (1 - 0.35 * way) * soft((1 - way) / 0.25), ...look };
     })),
   };
 }

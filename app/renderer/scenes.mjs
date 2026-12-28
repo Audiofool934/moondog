@@ -634,6 +634,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     gl.uniform1f(places.css, canvas.width / canvas.clientWidth);
     gl.uniform1f(places.dark, colour.dark ? 1 : 0);
     gl.uniform1f(places.wear, wear);
+    gl.uniform1f(places.ruled, scene === "water" ? 1 : 0);
     over();
   }
 
