@@ -36,7 +36,6 @@ import { wearTheme } from "./theme.mjs";
 import { createMotionSwitch } from "./motion-switch.mjs";
 import { createVisuals } from "./visuals.mjs";
 import { createVisualThumbs } from "./visual-thumbs.mjs";
-import { drawScanLines } from "./scan-lines.mjs";
 import { thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
 import { createLightbox, readImage } from "./pictures.mjs";
@@ -1573,8 +1572,6 @@ function libraryItems() {
   return [...named.filter((each) => each.saved), ...named.filter((each) => !each.saved).sort(byName),
     ...folders.map((each) => ({ kind: "folder", id: each.id, name: each.name })).sort(byName)];
 }
-// With Settings › Appearance › Move with the music on, the lines under the composer move with the song.
-drawScanLines($("form"));
 const mentions = createMentions({ input, anchor: $("form"), items: libraryItems, coverOf: (item) => coverUrl(item.cover) });
 // The + beside the words: the library as the sidebar lays it out, a folder opening onto what it holds.
 function libraryMenu(parent = null) {
