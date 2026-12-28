@@ -16,7 +16,7 @@ test("pieces of the neck fall no faster than the cap, keep apart, and are gone b
       const pieces = falls.pieces();
       for (const piece of pieces) {
         const last = before.filter(({ column, fallen }) => column === piece.column && fallen <= piece.fallen).at(0);
-        if (last && piece.fallen > 0) assert.ok(piece.fallen - last.fallen <= 4 / 30 + 1e-9, `${piece.fallen - last.fallen} rows in a frame at ${tempo}`);
+        if (last && piece.fallen > 0) assert.ok(piece.fallen - last.fallen <= 12 / 30 + 1e-9, `${piece.fallen - last.fallen} rows in a frame at ${tempo}`);
         assert.ok(piece.strong >= 0 && piece.strong <= 1 && piece.way >= 0 && piece.way <= 1);
       }
       for (let at = 1; at < pieces.length; at += 1)
@@ -25,6 +25,21 @@ test("pieces of the neck fall no faster than the cap, keep apart, and are gone b
     }
     assert.ok(before.length > 0, "it never runs dry");
   }
+});
+
+test("the neck falls faster to a quick song than to a slow one, and to a loud one than to a quiet one", () => {
+  const rows = (tempo, loud) => {
+    const falls = createWaterfall({ room: ROOM, random: lots(11) });
+    let sum = 0, count = 0;
+    for (let i = 0; i < 1800; i += 1) {
+      const before = new Map(falls.pieces().map((piece) => [piece.bits, piece.fallen]));
+      falls.step(1 / 30, tempo, loud);
+      for (const { bits, fallen } of falls.pieces()) if (before.has(bits)) { sum += fallen - before.get(bits); count += 1; }
+    }
+    return sum / count;
+  };
+  assert.ok(rows(150, 0.6) > rows(76, 0.6) * 1.3);
+  assert.ok(rows(100, 0.8) > rows(100, 0.3) * 1.3);
 });
 
 test("each start of the waterfall is another one, and it stands still when it isn't stepped", () => {
