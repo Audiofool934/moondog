@@ -548,7 +548,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     speed = reduced.matches ? 0 : ease(speed, turning ? 1 : 0, turning ? SPIN_UP_MS : SPIN_DOWN_MS, 0.01);
     const was = angle;
     if (speed) { moving = true; if (now >= heldUntil) angle = (angle + lapse / TURN_MS * TAU * speed * pace(lapse / 1000)) % (TAU * 8); }
-    if (speed) waterfall?.step(lapse / 1000 * speed, sound.values?.tempo, sound.values && !sound.values.quiet ? sound.values.loud[1] : undefined);
+    if (speed) waterfall?.step(lapse / 1000 * speed, sound.values?.drive, sound.values && !sound.values.quiet ? sound.values.loud[1] : undefined);
     // The grains lie on the record and go round with it. Each time the needle comes down it begins afresh.
     if (!worn) grains.clear();
     if (speed && down && !swinging) grains.step(lapse / 1000 * speed, Math.abs(angle - was) % TAU / TAU);

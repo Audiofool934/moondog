@@ -8,15 +8,15 @@ const lots = (seed) => () => { seed = (seed * 48271) % 2147483647; return seed /
 const ROOM = Array(12).fill(14);
 
 test("pieces of the neck fall no faster than the cap, keep apart, and are gone before their column ends", () => {
-  for (const tempo of [0, 60, 174, 400]) {
+  for (const drive of [0, 1, 5, 40]) {
     const falls = createWaterfall({ room: ROOM, random: lots(7) });
     let before = falls.pieces();
     for (let i = 0; i < 1200; i += 1) {
-      falls.step(1 / 30, tempo);
+      falls.step(1 / 30, drive);
       const pieces = falls.pieces();
       for (const piece of pieces) {
         const last = before.filter(({ column, fallen }) => column === piece.column && fallen <= piece.fallen).at(0);
-        if (last && piece.fallen > 0) assert.ok(piece.fallen - last.fallen <= 12 / 30 + 1e-9, `${piece.fallen - last.fallen} rows in a frame at ${tempo}`);
+        if (last && piece.fallen > 0) assert.ok(piece.fallen - last.fallen <= 12 / 30 + 1e-9, `${piece.fallen - last.fallen} rows in a frame at ${drive}`);
         assert.ok(piece.strong >= 0 && piece.strong <= 1 && piece.way >= 0 && piece.way <= 1);
       }
       for (let at = 1; at < pieces.length; at += 1)
@@ -27,25 +27,25 @@ test("pieces of the neck fall no faster than the cap, keep apart, and are gone b
   }
 });
 
-test("the neck falls faster to a quick song than to a slow one, and to a loud one than to a quiet one", () => {
-  const rows = (tempo, loud) => {
+test("the neck falls faster to a song that strikes often than to a sparse one, and to a loud one than to a quiet one", () => {
+  const rows = (drive, loud) => {
     const falls = createWaterfall({ room: ROOM, random: lots(11) });
     let sum = 0, count = 0;
     for (let i = 0; i < 1800; i += 1) {
       const before = new Map(falls.pieces().map((piece) => [piece.bits, piece.fallen]));
-      falls.step(1 / 30, tempo, loud);
+      falls.step(1 / 30, drive, loud);
       for (const { bits, fallen } of falls.pieces()) if (before.has(bits)) { sum += fallen - before.get(bits); count += 1; }
     }
     return sum / count;
   };
-  assert.ok(rows(150, 0.6) > rows(76, 0.6) * 1.3);
-  assert.ok(rows(100, 0.8) > rows(100, 0.3) * 1.3);
+  assert.ok(rows(5, 0.6) > rows(1, 0.6) * 2);
+  assert.ok(rows(3, 0.8) > rows(3, 0.3) * 1.3);
 });
 
 test("each piece tells how fast it falls, for the way it is drawn along", () => {
   const falls = createWaterfall({ room: ROOM, random: lots(5) });
   const before = new Map(falls.pieces().map((piece) => [piece.bits, piece.fallen]));
-  falls.step(1 / 30, 160, 0.8);
+  falls.step(1 / 30, 5, 0.8);
   const kept = falls.pieces().filter(({ bits }) => before.has(bits));
   assert.ok(kept.some(({ pace }) => pace > 3));
   for (const { bits, fallen, pace } of kept) assert.ok(Math.abs(fallen - before.get(bits) - pace / 30) < 1e-6);

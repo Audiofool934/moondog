@@ -3,17 +3,17 @@
 // the body above never move.
 //
 // Nothing in it repeats. When a piece comes loose, its length, how it crumbles, how fast and how far it falls are drawn
-// by lot, anew each time the window opens. The music only sets the pace: a piece falls two to four rows a beat, give or
-// take, more slowly where the song is quiet and faster where it is loud, and never faster than FASTEST.
+// by lot, anew each time the window opens. The music sets the pace: faster where it strikes often and hard and where
+// it is loud, slowly where it is sparse and quiet, and never faster than FASTEST.
 
 // Rows a second.
 const FASTEST = 12;
-// Rows a beat, one of them for each piece.
+// How many rows a piece falls for each step of the pace, one of them for each piece.
 const STEPS = [2, 2, 3, 4];
 // How much the loudness of the music changes the pace, and the seconds it takes to follow.
 const KEEN = 1.6, FOLLOWS = 0.6;
-// The pace with no song to hear, in beats a minute.
-const UNHEARD = 84;
+// Steps a second with no song to hear, which is also the pace of a song with this much drive (music-motion.mjs), and of the sparsest.
+const UNHEARD = 1.4, EVEN = 2.2, SLOWEST = 0.5;
 // How many rows further some columns fall than their room; the drawing fades what comes near the rim.
 const FURTHER = 6;
 // Seconds, on average, before a column that is free lets go of its next piece, and how many of them fall past the usual reach.
@@ -29,7 +29,7 @@ const soft = (at) => { const k = Math.min(1, Math.max(0, at)); return k * k * (3
 
 /**
  * `room` is how many rows each column has under the neck's edge before the rim, and `falls[column]` how many of them the
- * grooves give way to it. step() takes the song's tempo in beats a minute and how loud it is, 0 to 1, both left out when
+ * grooves give way to it. step() takes how hard the music strikes in a second and how loud it is, 0 to 1, both left out when
  * no song is heard.
  */
 export function createWaterfall({ room, random = Math.random }) {
@@ -40,9 +40,9 @@ export function createWaterfall({ room, random = Math.random }) {
 
   let swell = 1;
 
-  function step(seconds, tempo, loud = 0.5) {
+  function step(seconds, drive = EVEN, loud = 0.5) {
     swell += (1 + KEEN * (Math.min(1, loud) - 0.5) - swell) * (1 - Math.exp(-seconds / FOLLOWS));
-    const beat = (tempo || UNHEARD) / 60 * swell;
+    const beat = Math.max(SLOWEST, UNHEARD * (drive / EVEN) ** 0.8) * swell;
     // At a quick pace a piece also comes loose sooner, so the fall is as dense.
     const quick = Math.min(2, Math.max(1, beat * 1.25));
     for (const column of columns) {
