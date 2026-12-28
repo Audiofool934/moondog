@@ -6,7 +6,7 @@ import { createFirstRun } from "./first-run.mjs";
 import { createPalette } from "./palette.mjs";
 import { createPreviews } from "./previews.mjs";
 import { createPhotoDrafts } from "./photo-drafts.mjs";
-import { coverPalette, grooveColours, moodColours } from "./mood.mjs";
+import { coverPalette, coverTones, grooveColours, moodColours } from "./mood.mjs";
 import { scratchMark } from "./mark.mjs";
 import { logoSvg } from "../../src/surfaces/brand/logo.mjs";
 import { mountRecord } from "./record.mjs";
@@ -21,6 +21,7 @@ import { hasLibraryDraftHeader, libraryDraftLocation, libraryDraftText } from ".
 import { createLibrary } from "./library.mjs";
 import { addedReceipt, addTargets, collectionName, confirmPlaylistRefresh, coverUrl, drawCover, folderRead, importPlaylistFile, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "./library-parts.mjs";
 import { createMentions } from "./mentions.mjs";
+import { recordEdge } from "./record-edge.mjs";
 import { createShelf } from "./shelf.mjs";
 import { createFace } from "./face.mjs";
 import { createRecordPicks } from "./record-picks.mjs";
@@ -1544,6 +1545,8 @@ $("form").addEventListener("pointerdown", (event) => {
   event.preventDefault();
   input.focus();
 });
+// Its words follow the edge of a giant record, whose grooves take the playing cover's light.
+const edge = recordEdge({ composer: $("composer"), field: $("form"), input, tray: $("attachments"), room });
 // The menu greys out what would do nothing: transport without a song (or with only the record On Air
 // is cutting), Stop Response without a reply, On Air where it can't start; and it checks On Air while on.
 function syncMenu() {
@@ -1956,6 +1959,7 @@ function renderMood(now) {
   const source = now?.image ?? null;
   if (source === moodSource) return;
   moodSource = source;
+  void coverTones(source).then((tones) => { if (moodSource === source) edge.cover(tones); });
   void coverPalette(source).then((palette) => {
     if (moodSource !== source) return;
     moodPalette = palette;

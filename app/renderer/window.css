@@ -79,9 +79,7 @@ img { -webkit-user-drag: none; }
 
 /* ── The room's light ─────────────────────────────────────────────────────────────────────── */
 /* The cover playing is the one colour plate. Its strongest colours are printed over the whole window as
-   three smooth fields, twice: once flat and faint, and once more only where the screen's dots stand, so
-   the light has the screen's tooth and the colour stays clear. Album colour strength is the size of
-   those dots. The light is still; only its colours change, over a few seconds, when the song changes.
+   three smooth fields, flat and faint. The light is still; only its colours change, over a few seconds, when the song changes.
    Each field eases out past its own ellipse, so the light ends nowhere in an edge. It stays far too faint
    to compete with the words. */
 @property --mood-1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
@@ -96,16 +94,9 @@ img { -webkit-user-drag: none; }
       color-mix(in srgb, var(--mood-2) 7%, transparent) 95%, color-mix(in srgb, var(--mood-2) 2%, transparent) 107.5%, transparent 120%),
     radial-gradient(52% 58% at 44% 36%, var(--mood-3), color-mix(in srgb, var(--mood-3) 45%, transparent) 42%, color-mix(in srgb, var(--mood-3) 23%, transparent) 70%, color-mix(in srgb, var(--mood-3) 14%, transparent) 82.5%,
       color-mix(in srgb, var(--mood-3) 7%, transparent) 95%, color-mix(in srgb, var(--mood-3) 2%, transparent) 107.5%, transparent 120%);
-  --mood-r: calc(var(--ht-T) * (0.13 + 0.11 * var(--cover-light, 1)));
-  --mood-dot: radial-gradient(circle, #000 calc(var(--mood-r) - var(--ht-e)), transparent calc(var(--mood-r) + var(--ht-e)));
   transition: --mood-1 2.4s var(--soft), --mood-2 3.2s var(--soft), --mood-3 4s var(--soft); }
-.mood::before, .mood::after { content: ""; position: absolute; inset: 0; background: var(--mood-fields); }
-/* The flat share of the light. */
+.mood::before { content: ""; position: absolute; inset: 0; background: var(--mood-fields); }
 .mood::before { opacity: calc(0.35 + 0.2 * var(--cover-light, 1)); }
-/* The share the screen holds: the same colour, only on the dots. */
-.mood::after {
-  -webkit-mask: var(--mood-dot) var(--ht-at-a) / var(--ht-size), var(--mood-dot) var(--ht-at-b) / var(--ht-size);
-  mask: var(--mood-dot) var(--ht-at-a) / var(--ht-size), var(--mood-dot) var(--ht-at-b) / var(--ht-size); }
 .window.immersed .mood::before { opacity: calc(0.55 + 0.2 * var(--cover-light, 1)); }
 /* The cover itself is never spread behind the window. */
 .ambient { display: none; }

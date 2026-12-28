@@ -1,7 +1,6 @@
 /* A playlist in the room, in the conversation's place. */
 .room.shelving > .frame { display: none; }
 .room.shelving > .stage { position: absolute; visibility: hidden; pointer-events: none; }
-.room.shelving.empty { justify-content: flex-start; padding-bottom: 0; }
 .shelf { position: relative; flex: 1; min-height: 0; }
 .shelf, .face { --shelf: 920px; }
 .shelf-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px; container-type: inline-size;
