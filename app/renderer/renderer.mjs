@@ -34,6 +34,8 @@ import { discButton } from "./disc.mjs";
 import { blankRecord, icon, make, marquee, name, scrollbar, set, setIcon, tooltips, travel } from "./ui.mjs";
 import { wearTheme } from "./theme.mjs";
 import { createMotionSwitch } from "./motion-switch.mjs";
+import { createVisuals } from "./visuals.mjs";
+import { createVisualThumbs } from "./visual-thumbs.mjs";
 import { moveComposerLip } from "./music-motion.mjs";
 import { thumb } from "./sleeves.mjs";
 import { createPickers } from "./pickers.mjs";
@@ -122,8 +124,12 @@ window.addEventListener("pagehide", () => {
 // Two grooves round a full label, as the player's record button has, at the size of the field's other marks.
 const sendDisc = discButton($("send"), { size: 30, glyph: "send", label: 0.3 });
 const playerDisc = discButton($("toggle"), { size: 46, glyph: "pause", fill: true });
+const visuals = createVisuals({ store, chosen: store.get("moondog.room.scene") });
+const visualThumbs = createVisualThumbs({ colours: (visual) => fullWindow.coloursOf(visual), album: () => { const now = nowPlaying(); return now?.album || now?.title || "Moondog"; }, onDrawn: () => settings.render() });
 const settings = createSettings({ state, send, t: tr,
-  appleMusic: { status: () => previews.fullStatus(), check: (command) => previews.check(command) }, onHide: () => firstRun.update(), onMotion: (on) => motionSwitch.set(on) });
+  visuals: { list: visuals, picture: (visual) => visualThumbs.of(visual), leave: () => visualThumbs.leave(), view: () => fullWindow.view, title: (visual) => fullWindow.title(visual),
+    choose: (id) => fullWindow.choose(id), adjust: (id) => fullWindow.adjust(id) },
+  appleMusic: { status: () => previews.fullStatus(), check: (command) => previews.check(command) }, onHide: () => { if (fullWindow.on) $("immersive").focus({ preventScroll: true }); firstRun.update(); }, onMotion: (on) => { motionSwitch.set(on); fullWindow.moved(); } });
 // The one-time first run asks for a music service, then a model, in the Settings sheet (first-run.mjs).
 const firstRun = createFirstRun({ settings, send, read: () => ({ run: state.firstRun, modelReady: state.model?.state === "configured" }),
   onOwnMusic: () => flip("library") });
@@ -1342,11 +1348,15 @@ function stopHanding() {
 // The record or a scene alone in the window, and the mini player (full-window.mjs).
 const songKey = (now) => `${now.title}|${now.artists.join(", ")}`;
 // The land of the song playing, kept while the window hears it, for the poster the full window prints (song-land.mjs).
+visuals.onChange(() => { if (record && "wear" in record) record.wear = visuals.get("record").wear; });
 const songLand = createSongLand({ onEnough: () => fullWindow.turn(), song() {
   const now = nowPlaying();
   return now?.playing && !now.preview && now.durationMs ? { key: songKey(now), at: Math.min(1, now.progressMs / now.durationMs) } : null;
 } });
-const fullWindow = createFullWindow({ $, t: tr, store, room: {
+const fullWindow = createFullWindow({ $, t: tr, store, visuals, room: {
+  dark: () => dark.matches,
+  motion: () => motionSwitch.state,
+  onVisuals: () => settings.show("visuals"),
   record: () => record,
   recordAway: () => recordButton.classList.contains("away"),
   album: () => { const now = nowPlaying(); return now?.album || now?.title || ""; },
@@ -1381,7 +1391,7 @@ function renderEmpty(empty) {
   layout.classList.toggle("talking", !empty);
   if (!record) {
     // Half the frames of the full window: the record above the words turns for hours, and its rim moves little in each.
-    record = mountEngraving($("record"), { fps: 30 }) ?? mountRecord($("record"));
+    record = mountEngraving($("record"), { fps: 30, wear: visuals.get("record").wear }) ?? mountRecord($("record"));
     record.open?.();
     record.tint(grooveColours(moodPalette, dark.matches), true);
     record.needle(Boolean(nowPlaying()?.playing), true);
@@ -1802,6 +1812,7 @@ const COMMANDS = [
   { name: "language", label: "language", run: () => settings.show("general") },
   // The window's look belongs to the Mac app, so the project page's window has no command for it.
   ...(window.moondogApp?.setAppearance ? [{ name: "appearance", label: "section.appearance", run: () => settings.show("appearance") }] : []),
+  { name: "visuals", label: "section.visuals", run: () => settings.show("visuals") },
   { name: "service", label: "musicService", run: () => settings.show("playback") },
   { name: "device", label: "devices", run: () => pickers.pickDevice(null) },
   { name: "import", label: "importHistory", run: () => settings.show("library") },

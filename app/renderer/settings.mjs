@@ -12,10 +12,10 @@ import { isMac, platform, shortcuts } from "./platform.mjs";
 import { motion } from "./music-motion.mjs";
 import { chooseMusicFolder, folderRead } from "./library-parts.mjs";
 
-const SECTIONS = ["general", "appearance", "model", "playback", "library", "memory", "about"];
+const SECTIONS = ["general", "appearance", "visuals", "model", "playback", "library", "memory", "about"];
 // The thinking levels offered for every model that thinks; the core gives each model the nearest it has.
 export const EFFORTS = Object.freeze(["off", "low", "medium", "high", "xhigh", "max"]);
-const ICONS = { general: "globe", appearance: "appearance", model: "model", playback: "speaker", library: "import", memory: "memory", about: "info" };
+const ICONS = { general: "globe", appearance: "appearance", visuals: "hills", model: "model", playback: "speaker", library: "import", memory: "memory", about: "info" };
 // Spotify names device types in English; the icon says the kind, so no word is needed.
 const DEVICE_ICONS = { computer: "laptop", smartphone: "phone", tablet: "phone", tv: "tv" };
 // The chosen app icon's ring on the icon's 1024 canvas: at the 64 px the sheet draws it, a 1.5 px line
@@ -108,7 +108,7 @@ function link(text, href) {
   return node;
 }
 
-export function createSettings({ state, send, t, appleMusic = null, onHide = null, onMotion = null }) {
+export function createSettings({ state, send, t, appleMusic = null, visuals = null, onHide = null, onMotion = null }) {
   const say = (key, params) => t()(key, params);
   const sheet = make("div", "sheet");
   sheet.hidden = true;
@@ -137,7 +137,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
   // replaces the row under the pointer.
   const tabs = new Map();
   // The window's look belongs to the Mac app, so a window without it, such as the project page's, leaves it out.
-  const sections = SECTIONS.filter((id) => id !== "appearance" || window.moondogApp?.setAppearance);
+  const sections = SECTIONS.filter((id) => (id !== "appearance" || window.moondogApp?.setAppearance) && (id !== "visuals" || visuals));
   for (const id of sections) {
     const tab = make("button", "sheet-tab");
     tab.type = "button";
@@ -234,6 +234,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     sheet.dataset.state = "closing";
     // The first run's shape stays until the sheet has faded, so it never turns into Settings on the way out.
     closing = setTimeout(() => { sheet.hidden = true; delete sheet.dataset.state; card.classList.remove("asking"); }, 120);
+    visuals?.leave();
     document.querySelector("[data-input]")?.focus();
     onHide?.();
   }
@@ -541,6 +542,40 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     }
     return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), group(say("coverLight"), covers), motionGroup(choose),
       isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+  }
+
+  // Visuals: everything the full window can show. A picture is a button that puts it there; its tick keeps it in the
+  // window's corner. Adjusting happens in the full window, over the picture itself.
+  function visualsPage() {
+    const grid = make("div", "visuals");
+    for (const visual of visuals.list.all()) {
+      const words = visuals.title(visual), chosen = visuals.view() === visual.id, ticked = visuals.list.ticked(visual.id);
+      const tile = make("div", "visual");
+      const pick = button("", "visual-pick", () => { visuals.choose(visual.id); render(); }, `visual:${visual.id}`);
+      pick.setAttribute("aria-label", words);
+      pick.setAttribute("aria-pressed", String(chosen));
+      const picture = visuals.picture(visual);
+      if (picture) { const image = make("img"); image.alt = ""; image.src = picture; pick.append(image); }
+      else if (picture === "") pick.append(icon(visual.kind));
+      const row = make("div", "visual-row");
+      const adjust = button("", "tool", () => { hide(); visuals.adjust(visual.id); }, `visual-adjust:${visual.id}`);
+      adjust.append(icon("adjust"));
+      name(adjust, say("visualAdjust"));
+      adjust.setAttribute("aria-label", `${say("visualAdjust")}: ${words}`);
+      const tick = button("", "visual-tick", () => {
+        const refused = visuals.list.tick(visual.id);
+        data.error = refused ? { section: "visuals", key: refused === "full" ? "visualsFull" : "visualsLast" } : null;
+        render();
+      }, `visual-tick:${visual.id}`);
+      tick.setAttribute("role", "checkbox");
+      tick.setAttribute("aria-checked", String(ticked));
+      tick.setAttribute("aria-label", say("visualInCorner", { name: words }));
+      if (ticked) tick.append(icon("check"));
+      row.append(make("span", "visual-name", words), adjust, tick);
+      tile.append(pick, row);
+      grid.append(tile);
+    }
+    return [sectionError(), group(say("section.visuals"), note(say("visualsNote")), grid)].filter(Boolean);
   }
 
   // Moving with the music: off until the listener turns it on, since it asks macOS to let Moondog hear
@@ -1754,7 +1789,7 @@ export function createSettings({ state, send, t, appleMusic = null, onHide = nul
     data.focus = null;
     const fresh = make("div", `sheet-section${entering ? " entering" : ""}`);
     fresh.dataset.section = section;
-    const views = { general, appearance, model, playback, library, memory, about };
+    const views = { general, appearance, visuals: visualsPage, model, playback, library, memory, about };
     fresh.append(...views[section]());
     // The core often repeats itself. An unchanged section keeps its nodes, so the row under the
     // pointer and the field being typed in are never replaced. Passing states, such as the refresh

@@ -712,6 +712,9 @@ const STATES = {
   folded() { STATES.long(); setTimeout(() => document.querySelector("[data-record-button]").click(), 150); },
   "record-hover"() { STATES.long(); return { hover: "[data-record-frame]" }; },
   record() { STATES.long(); setTimeout(() => document.querySelector("[data-expand]").click(), 150); },
+  // Every visual in Settings, and the full window's panel on the hills.
+  "settings-visuals"() { STATES.reply(); slash("visuals"); },
+  "visual-adjust"() { STATES.record(); setTimeout(() => { document.querySelector('[data-scene-button="hills"]').click(); document.querySelector("[data-adjust]").click(); }, 300); },
   "record-pinned"() { STATES.record(); setTimeout(() => document.querySelector("[data-pin]").click(), 300); },
   profile() { ready({ transcript: conversation([["Import my Spotify history", PROFILE]]) }); player({ index: 1 }); },
   sources() { ready({ transcript: conversation([["How was Pink Moon recorded?", SOURCES]]) }); player({ index: 1 }); },

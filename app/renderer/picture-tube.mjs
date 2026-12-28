@@ -19,7 +19,8 @@ export const FLAWS = `#version 300 es
 precision highp float;
 uniform float css, wear, luck;
 out vec4 paint;
-float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+// For whole numbers. It doesn't come round again for thousands of them, or the dust would stand in an even grid.
+float hash(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3. - 2. * f);

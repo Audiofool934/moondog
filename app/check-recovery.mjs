@@ -100,9 +100,10 @@ try {
   await evaluate(`addEventListener("webglcontextlost", () => { window.losses = (window.losses ?? 0) + 1; }, true)`);
 
   const views = [["record", "home", null], ["immersive-record", "record", "[data-expand]"],
-    ...["hills", "stars", "signal", "sleeve", "water"].map((scene) => ["scene", scene, `[data-scene-button="${scene}"]`])];
-  for (const [canvas, name, open] of views) {
-    if (open) await evaluate(`document.querySelector(${JSON.stringify(open)}).click()`);
+    // Each scene is chosen in Settings, as not all of them stand in the full window's corner.
+    ...["hills", "stars", "signal", "sleeve", "water"].map((scene) => ["scene", scene, "[data-all-visuals]", `.sheet [data-key="visual:${scene}"]`, ".sheet-close"])];
+  for (const [canvas, name, ...steps] of views) {
+    for (const step of steps.filter(Boolean)) await evaluate(`document.querySelector(${JSON.stringify(step)}).click()`);
     const before = await until(async () => { const state = await stateOf(canvas); return state.drawn && state; }, `${name} to be drawn`, 15_000);
     // Twice each: one loss alone was always recovered from.
     for (let time = 1; time <= 2; time += 1) {
