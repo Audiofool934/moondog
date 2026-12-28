@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createMotionSwitch } from "../../app/renderer/motion-switch.mjs";
-import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
+import { createMusicMotion } from "../../app/renderer/music-motion.mjs";
 import { createSwells } from "../../app/renderer/swells.mjs";
 
 // Frames run by hand, 16 ms apart, in place of the window's animation frames.
@@ -55,7 +55,7 @@ test("no drawing can follow a beat, and a fast song moves the window no more tha
     const steps = [], chroma = [];
     let before = null;
     motion.draw((values) => {
-      assert.deepEqual(Object.keys(values).sort(), ["chroma", "depths", "focus", "level", "loud", "pitch", "quiet", "sway", "tempo"], "no beat or attack to follow");
+      assert.deepEqual(Object.keys(values).sort(), ["chroma", "depths", "drive", "focus", "level", "loud", "pitch", "quiet", "sway", "tempo"], "no beat or single attack to follow");
       if (before) { steps.push(Math.abs(values.level - before.level)); chroma.push(Math.abs(values.chroma[4] - before.chroma[4])); }
       before = { level: values.level, chroma: [...values.chroma] };
     });
@@ -106,15 +106,6 @@ test("nothing draws until something asks to, and messages that are not sound are
   assert.equal(motion.drawn, false);
   motion.hear({ type: "state" });
   assert.equal(motion.values.level, 0);
-});
-
-test("the composer's lip lowers most where the pitch leans, stays flat at rest and never goes past its depth", () => {
-  const values = { level: 0.8, pitch: 0.5, focus: 1 };
-  const at = (x, change = {}) => lipLift(x, { ...values, ...change });
-  assert.ok(at(0.5) > at(0.2) && at(0.5) > at(0.8), "the crest sits where the pitch leans");
-  assert.ok(at(0.15, { pitch: 0 }) > at(0.5, { pitch: 0 }), "C leans to the left");
-  assert.equal(at(0.5, { level: 0 }), 0);
-  assert.ok(at(0.5, { level: 1 }) <= 8);
 });
 
 test("the land moves all along with the music, softly, by chance, and lies flat in silence", () => {
@@ -184,4 +175,21 @@ test("the record's switch turns moving with the music on, and says so when nothi
   assert.equal(loud.attributes["aria-pressed"], "false");
   context.mock.timers.tick(15_000);
   assert.deepEqual(loud.notices, [], "turned off again, it says nothing");
+});
+
+test("the drive follows how often and how hard the music strikes, within seconds and without a jump", () => {
+  const clock = frames(), motion = createMusicMotion({}, everyFrame), seen = [];
+  motion.draw(({ drive }) => seen.push(drive));
+  const play = (seconds, each, pulse) => {
+    for (let i = 0; i < seconds * 1000 / 16; i += 1) {
+      const strike = Math.floor(i * 0.016 * each) !== Math.floor((i - 1) * 0.016 * each);
+      motion.hear(sound({ pulse: strike ? pulse : 0 }));
+      clock.run(1);
+    }
+    return seen.at(-1);
+  };
+  const dense = play(6, 5, 1), soft = play(6, 5, 0.4), sparse = play(6, 1, 1);
+  assert.ok(Math.abs(dense - 5) < 0.6 && Math.abs(soft - 2) < 0.4 && Math.abs(sparse - 1) < 0.5, `${dense} ${soft} ${sparse}`);
+  assert.ok(play(3, 5, 1) > 4, "three seconds are enough");
+  assert.ok(seen.every((x, i) => !i || Math.abs(x - seen[i - 1]) < 0.12), "no strike shows as a jump");
 });

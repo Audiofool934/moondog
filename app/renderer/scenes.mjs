@@ -13,6 +13,8 @@
 //           inked line by line as the song goes.
 //   Water   Still water with the moon in it, swaying a little. The moon goes over once in a song.
 //
+// Each is drawn as a picture first, and then shown on the record's old picture tube (picture-tube.mjs).
+//
 // What is near moves slowly, and as slowly for a fast song as for a slow one. What is far off answers the music sooner, the
 // farthest soonest, so the eye has a calm place to rest: the last ridges in Hills, the back of the ground in Stars and
 // Signal and the outer rings there, the far side of a sleeve and of the water. Only what belongs to a picture moves in it. It swells and sinks with the notes and never
@@ -23,6 +25,7 @@ import { keepContext } from "./keep-context.mjs";
 import { createSwells } from "./swells.mjs";
 import { moonPhase } from "./moon.mjs";
 import { motion } from "./music-motion.mjs";
+import { FLAWS, GLOW, lineBegins, TUBE } from "./picture-tube.mjs";
 import { wander } from "./wander.mjs";
 
 export const SCENES = Object.freeze(["hills", "stars", "signal", "sleeve", "water"]);
@@ -50,6 +53,8 @@ const DRIFT_MS = 2400;
 // Out of sight this long, a scene gives its bitmap back, which at a large window's size is many megabytes.
 const KEPT_MS = 4000;
 const OPEN_MS = 1100;
+// How worn the tube's picture is, from 0, whole and sharp, to 1, as on the record.
+const WEAR = 0.6;
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -60,7 +65,7 @@ uniform float dark, song, open, clock, phase, luck;
 uniform highp sampler2D ridges;
 float covered(float away, float half_) { return clamp(half_ - away + .5, 0., 1.); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
-float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+float hash(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3. - 2. * f);
@@ -413,7 +418,7 @@ void main() {
   paint = vec4(colour * a, a);
 }`;
 
-const SHADERS = { sky: [FLAT, SKY], land: [LAND, LINE], night: [FLAT, NIGHT], air: [FLAT, AIR], sleeve: [FLAT, SLEEVE], water: [FLAT, WATER] };
+const SHADERS = { sky: [FLAT, SKY], land: [LAND, LINE], night: [FLAT, NIGHT], air: [FLAT, AIR], sleeve: [FLAT, SLEEVE], water: [FLAT, WATER], tube: [FLAT, TUBE], flaws: [FLAT, FLAWS], glow: [FLAT, GLOW] };
 const PROGRAMS = { hills: ["sky", "land"], stars: ["night"], signal: ["air"], sleeve: ["sleeve"], water: ["water"] };
 
 function program(gl, vertex, fragment) {
@@ -447,9 +452,9 @@ export function quietLand(x, row) {
 /**
  * Draws a scene over the whole of `canvas`, with the controls the record has where they mean something here: turn, along,
  * tint, open and stop; show(name) changes the scene. Returns null where WebGL 2 isn't there.
- * Where it goes away later, `lost` says so, and `onGone` is called if it stays away.
+ * Where it goes away later, `lost` says so, and `onGone` is called if it stays away. `detail` under 1 cuts it finer, for a small picture.
  */
-export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer = 1, onGone } = {}) {
+export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer = 1, wear = WEAR, detail = 1, onGone } = {}) {
   // With no WebGL, or none that can draw the scene, there is only the record.
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
@@ -459,7 +464,10 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   const raisedBy = new Float32Array(ROWS * COLUMNS);
   const across = Array.from({ length: COLUMNS }, (_, at) => (at / (COLUMNS - 1) * 2 - 1) * REACH);
   let programs = null;
+  let tube = null;
   let colour = null;
+  // How far apart its lines stand, 1 as designed.
+  let lines = 1;
   let raf = 0;
   let last = 0;
   let settle = 0;
@@ -538,7 +546,14 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   const ready = (each) => (programs[each] ??= program(gl, ...SHADERS[each]));
   function build() {
     programs = {};
-    for (const each of PROGRAMS[scene]) ready(each);
+    for (const each of [...PROGRAMS[scene], "tube", "flaws", "glow"]) ready(each);
+    tube = { frame: gl.createFramebuffer(), picture: gl.createTexture(), flaws: gl.createTexture(), glow: gl.createTexture(), set: "" };
+    [tube.picture, gl.createTexture(), tube.flaws, tube.glow].forEach((texture, index) => {
+      gl.activeTexture(gl.TEXTURE2 + index);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, index ? gl.LINEAR : gl.LINEAR_MIPMAP_NEAREST], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+    });
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -554,7 +569,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   }
 
   function held(colours) {
-    const strength = colours ? Math.min(1, colour.coverLight) : 0;
+    const strength = colours ? (rings.whole ? 1 : Math.min(1, colour.coverLight)) : 0;
     return Array.from({ length: 3 }, (_, index) => colour.ink.map((value, channel) => (colours ? value + (colours[index][channel] - value) * strength : value)));
   }
   function blend(now) {
@@ -563,15 +578,78 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     return { colours: rings.from ? to.map((each, index) => each.map((value, channel) => rings.from[index][channel] + (value - rings.from[index][channel]) * eased)) : to, done: k >= 1 || !rings.from };
   }
 
+  // The picture as the tube shows it: its size, and the beam's lines, are made anew when the window's change.
+  function fit() {
+    const set = `${canvas.width} ${canvas.height} ${canvas.clientHeight} ${wear}`;
+    if (tube.set === set) return;
+    tube.set = set;
+    const css = canvas.width / canvas.clientWidth, rows = canvas.clientHeight * 2;
+    tube.reach = [0.4 + 0.7 * wear, 4.2, 11].flatMap((px) => [px * css * 0.62, Math.max(0, Math.floor(Math.log2(px * css) + 0.3))]);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, canvas.width, canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, 1, rows, 0, gl.RED, gl.FLOAT, lineBegins(rows, css * wear));
+    gl.activeTexture(gl.TEXTURE5);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, Math.ceil(canvas.width / 4), Math.ceil(canvas.height / 4), 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, canvas.width, canvas.height, 0, gl.RG, gl.UNSIGNED_BYTE, null);
+    gl.activeTexture(gl.TEXTURE0);
+    const { made, places } = ready("flaws");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tube.frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tube.flaws, 0);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(made);
+    for (const [name, value] of Object.entries({ css, wear, luck })) gl.uniform1f(places[name], value);
+    over();
+  }
+  // One pass over the whole window that leaves nothing of what was there.
+  function over() {
+    gl.enableVertexAttribArray(0);
+    gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND);
+  }
+  function throughTube() {
+    gl.activeTexture(gl.TEXTURE2);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.activeTexture(gl.TEXTURE0);
+    const glow = ready("glow");
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tube.glow, 0);
+    gl.viewport(0, 0, Math.ceil(canvas.width / 4), Math.ceil(canvas.height / 4));
+    gl.useProgram(glow.made);
+    gl.uniform1i(glow.places.picture, 2);
+    gl.uniform2f(glow.places.size, canvas.width, canvas.height);
+    gl.uniform2fv(glow.places.reach, tube.reach.slice(2));
+    over();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    const { made, places } = ready("tube");
+    gl.useProgram(made);
+    gl.uniform1i(places.picture, 2);
+    gl.uniform1i(places.begins, 3);
+    gl.uniform1i(places.flaws, 4);
+    gl.uniform1i(places.glow, 5);
+    gl.uniform2f(places.size, canvas.width, canvas.height);
+    gl.uniform2fv(places.reach, tube.reach.slice(0, 2));
+    gl.uniform1f(places.css, canvas.width / canvas.clientWidth);
+    gl.uniform1f(places.dark, colour.dark ? 1 : 0);
+    gl.uniform1f(places.wear, wear);
+    gl.uniform1f(places.ruled, scene === "water" ? 1 : 0);
+    over();
+  }
+
   function draw(now) {
-    if (gl.isContextLost() || !colour) return false;
+    if (gl.isContextLost() || !colour || !canvas.clientWidth) return false;
+    fit();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tube.frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tube.picture, 0);
     const opening = reduced.matches ? 1 : Math.min(1, (now - opened) / OPEN_MS);
     const { colours, done } = blend(now);
     const share = (list) => list.map((value) => value / 255);
     const use = ({ made, places }) => {
       gl.useProgram(made);
       gl.uniform2f(places.size, canvas.width, canvas.height);
-      gl.uniform1f(places.unit, canvas.width / canvas.clientWidth);
+      gl.uniform1f(places.unit, canvas.width / canvas.clientWidth * detail * lines);
       gl.uniform3fv(places.ink, share(colour.ink));
       gl.uniform3fv(places.rings, colours.flatMap(share));
       gl.uniform1f(places.dark, colour.dark ? 1 : 0);
@@ -618,11 +696,14 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
       gl.disableVertexAttribArray(0);
       const places = use(ready("land"));
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLUMNS, ROWS + FAR, 0, gl.RED, gl.FLOAT, heights);
+      // Where lines stand well apart, every other one of the land's is left out, always the same ones.
+      const every = lines > 1.5 ? 2 : 1;
       // From the back to the front, each line first clearing what it hides.
       for (let back = ROWS - 1; back >= 0; back -= 1) {
         const row = born - back;
+        if (row % every) continue;
         gl.uniform1i(places.slot, slotOf(row));
-        gl.uniform1i(places.next, back ? slotOf(row + 1) : -1);
+        gl.uniform1i(places.next, back >= every ? slotOf(row + every) : -1);
         gl.uniform1f(places.age, place - row + 1);
         gl.uniform1f(places.hides, 1);
         gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
@@ -632,6 +713,7 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 512);
       }
     }
+    throughTube();
     return opening < 1 || !done;
   }
 
@@ -667,7 +749,19 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
   const paint = () => { if (!raf && !stopped) raf = requestAnimationFrame(step); };
   const wake = () => { if (!document.hidden) paint(); };
 
-  function release() { if (!stopped && !canvas.clientWidth) canvas.width = canvas.height = 1; }
+  // The tube's pictures go with the bitmap.
+  function release() {
+    if (stopped || canvas.clientWidth) return;
+    canvas.width = canvas.height = 1;
+    if (context.lost) return;
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE4, gl.TEXTURE5]) {
+      gl.activeTexture(unit);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    tube.set = "";
+  }
   function resize() {
     clearTimeout(kept);
     if (stopped) return;
@@ -698,8 +792,9 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
 
   return {
     turn(on) { turning = Boolean(on); wake(); },
-    along(fraction) {
+    along(fraction, instant = false) {
       const next = Math.min(1, Math.max(0, Number(fraction) || 0));
+      if (instant) drawnAlong = next;
       if (next === along) return;
       along = next;
       wake();
@@ -707,6 +802,15 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
     get lost() { return context.lost; },
     /** How far the distance moves with the music: 1 as designed, 0 not at all. */
     set answer(next) { answer = Math.min(1.5, Math.max(0, Number(next) || 0)); wake(); },
+    /** How the picture is drawn (visuals.mjs): the `wear` of its tube, its `lines` apart, 1 as designed, and its `answer`. */
+    cut(next) {
+      answer = Math.min(1.5, Math.max(0, Number(next.answer) || 0));
+      wear = Math.min(1, Math.max(0, Number(next.wear) || 0));
+      lines = Math.min(2, Math.max(0.5, Number(next.lines) || 1));
+      wake();
+    },
+    /** Ends the opening at once. */
+    settled() { opened = -Infinity; },
     show(name) { if (SCENES.includes(name)) scene = name; wake(); },
     /** What the Sleeve scene shows: { picture, upright, numbers }, as an album's title chooses them. */
     sleeve(next) {
@@ -725,11 +829,12 @@ export function mountScenes(canvas, { scene = SCENES[0], sound = motion, answer 
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
-    tint(colours, instant = false) {
+    // `whole` for a colour the listener chose for the scene itself, which the album colour's strength doesn't weaken.
+    tint(colours, instant = false, { whole = false } = {}) {
       const next = colours?.length ? colours.slice(0, 3) : null;
-      if (JSON.stringify(next) === JSON.stringify(rings.to)) return;
+      if (JSON.stringify(next) === JSON.stringify(rings.to) && whole === Boolean(rings.whole)) return;
       const now = performance.now();
-      rings = { from: instant || !colour ? null : blend(now).colours, to: next, start: now };
+      rings = { from: instant || !colour ? null : blend(now).colours, to: next, start: now, whole };
       wake();
     },
     stop() {

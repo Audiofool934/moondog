@@ -15,6 +15,9 @@ if (harness.state === "player") {
   };
   const waitForPicks = () => waitUntil(() => picks().length === 2, "The player did not show the current picks");
   await waitForPicks();
+  // The print behind the picture has the sleeve's corners, or they show dark behind the picture's own.
+  const corner = (element) => getComputedStyle(element).borderRadius;
+  assert(corner($("art-record")) !== "0px" && corner($("art-record")) === corner($("art")), "The print behind the picture shows in the sleeve's corners");
   const track = $("track");
   await waitUntil(() => track.getBoundingClientRect().width > 0, "Missing progress line");
   const box = track.getBoundingClientRect();
@@ -643,12 +646,43 @@ if (scenePicked() !== "record") {
   assert(document.querySelectorAll(".leaving").length === 1, "The picture that leaves should go dot by dot");
   document.querySelector('[data-scene-button="stars"]').click();
   assert(scenePicked() === "stars" && localStorage.getItem("moondog.room.scene") === "stars", "A scene's button should show it and keep the choice");
-  for (const next of ["signal", "sleeve", "water", "record"]) {
+  for (const next of ["water", "record"]) {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     assert(scenePicked() === next, `The right arrow should bring ${next} next`);
   }
   assert($("scene").hidden && !$("immersive-record").hidden, "The scenes should come round to the record again");
   assert(document.querySelectorAll(".leaving").length === 1, "Only the last picture to leave should still be going");
+  // The panel adjusts what is on show, keeps the arrows to itself, and goes before the window does.
+  document.querySelector('[data-scene-button="hills"]').click();
+  const panel = $("visual-panel");
+  document.querySelector("[data-adjust]").click();
+  assert(!panel.hidden && panel.contains(document.activeElement), "Adjust should open the panel and take the focus");
+  panel.querySelector('[data-key="wear:0"]').focus();
+  document.activeElement.click();
+  assert(panel.querySelector('[data-key="wear:0"]').getAttribute("aria-checked") === "true", "A choice should show as chosen at once");
+  assert(document.activeElement.dataset.key === "wear:0", "A choice should keep the focus");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  assert(document.activeElement.dataset.key === "wear:1" && scenePicked() === "hills", "The arrows should move along the row, not to another scene");
+  panel.querySelector('[data-key="keep"]').click();
+  assert(scenePicked() === "own-1" && document.querySelectorAll("[data-scene-button]").length === 5, "A kept copy should be on show and in the corner");
+  document.querySelector('[data-scene-button="hills"]').click();
+  assert(panel.querySelector('[data-key="wear:2"]').getAttribute("aria-checked") === "true", "Moondog's own scene should have its design back");
+  document.querySelector('[data-scene-button="own-1"]').click();
+  panel.querySelector('[data-key="delete"]').click();
+  assert(scenePicked() === "hills" && !document.querySelector('[data-scene-button="own-1"]'), "Deleting a copy should bring its scene back");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert(panel.hidden && !$("immersive").hidden, "Esc should put the panel away before it leaves the full window");
+  // Settings lists every visual; a tick puts one in the corner.
+  document.querySelector("[data-all-visuals]").click();
+  await wait(100);
+  assert(document.querySelectorAll(".sheet .visual").length === 6, "Settings should list every visual");
+  document.querySelector('.sheet [data-key="visual-tick:signal"]').click();
+  assert(document.querySelector('[data-scene-button="signal"]'), "A ticked visual should stand in the corner");
+  document.querySelector('.sheet [data-key="visual-tick:signal"]').click();
+  document.querySelector('.sheet [data-key="visual:record"]').click();
+  document.querySelector(".sheet-close").click();
+  await wait(200);
+  assert(scenePicked() === "record" && !$("immersive").hidden && document.activeElement === $("immersive"), "Settings should close back to the full window, on what was picked");
 }
 const pin = $("pin");
 const appearance = () => [pin.querySelector("use").getAttribute("href"), getComputedStyle(pin.querySelector("svg")).transform].join("|");

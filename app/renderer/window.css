@@ -7,7 +7,9 @@ button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: default; -webkit-app-region: no-drag; }
 a { color: inherit; }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: 1px; border-radius: var(--r-1); }
+/* The ring follows the corner of what it is round; what has none of its own gets a small one. */
+:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: 1px; }
+:where(:focus-visible) { border-radius: var(--r-1); }
 [hidden] { display: none !important; }
 svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
 svg.icon.fill { fill: currentColor; stroke: none; }
@@ -32,14 +34,28 @@ img { -webkit-user-drag: none; }
 .button:hover { background: var(--press); transition: none; }
 .button:active { transform: scale(0.98); }
 .button.primary { background: var(--solid); color: var(--on-solid); }
-.button.primary:hover { background: var(--text); }
+.button.primary:hover { background: var(--solid-held); }
 .button.quiet { background: none; color: var(--text-2); }
 .button.quiet:hover { background: var(--hover); color: var(--text); }
 .button.small { height: 24px; padding: 0 9px; font-size: var(--t-small); }
 .button:disabled { opacity: 0.45; pointer-events: none; }
-.link-button { height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); font-weight: 500; color: var(--text-2); }
-.link-button:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.link-button { height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); font-weight: 500; color: var(--text-2);
+  transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
+.link-button:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
 .link-button:enabled:active { background: var(--press); }
+
+/* A tone that stays is closed by its hairline. One that only answers the pointer is not. */
+:where(.button:not(.primary, .quiet), .pick.needed, .flip .tool[aria-pressed="true"], .library-switch .tool[aria-pressed="true"], .album-order[aria-pressed="true"], .view-tab[aria-selected="true"],
+  .row:is([aria-current="true"], .selected), .shelf-row.selected, .palette-item.on, .taste-filter[aria-pressed="true"],
+  .taste-side .taste-row[aria-current="true"]:not(.open), .taste-side .taste-row.open .taste-open, .pressing-presets button[aria-pressed="true"], .pressing-notes .toggle[aria-pressed="true"],
+  .sheet-tab.on, .segments, .chip, .auth, pre) { box-shadow: var(--tone-edge); }
+/* While rows are chosen the open one has no tone, so it has no edge either. */
+:where(.selecting .row[aria-current="true"]:not(.selected)) { box-shadow: none; }
+
+/* The larger sheets of paper take the window's own curve (tokens.css). */
+@supports (corner-shape: superellipse(1.5)) {
+  :where(.sheet-card, .sheet-nav, .palette, .palette-item, .field, .you p, .you .edit, .you-image, .you-images img, .attachment, .attachment-open, .attachment img, .lightbox img, .auth) { corner-shape: superellipse(1.5); }
+}
 
 /* One quiet, theme-matched tooltip for the window, after the pointer settles. */
 .tip { position: fixed; z-index: 60; display: flex; align-items: baseline; gap: 8px; max-width: 320px; padding: 4px 8px 5px;
@@ -170,7 +186,7 @@ img { -webkit-user-drag: none; }
 .update .done { transition: stroke-dasharray 300ms var(--soft); }
 .update .icon { width: 14px; height: 14px; }
 .update.solid { width: 22px; height: 22px; margin-inline: 3px; border-radius: 50%; background: var(--solid); color: var(--on-solid); }
-.update.solid:hover { background: var(--text); color: var(--on-solid); }
+.update.solid:hover { background: var(--solid-held); color: var(--on-solid); }
 .update.solid .ring { display: none; }
 /* Restarting dims the disc; a download in progress keeps its ring at full contrast. */
 .update.solid[aria-disabled="true"] { opacity: 0.55; }

@@ -56,16 +56,12 @@
   --hover: var(--dot-1) var(--ht-at-a) / var(--ht-size), var(--dot-1) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.013);
   --press: var(--dot-2) var(--ht-at-a) / var(--ht-size), var(--dot-2) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.025);
   --current: var(--dot-3) var(--ht-at-a) / var(--ht-size), var(--dot-3) var(--ht-at-b) / var(--ht-size), rgb(var(--ink-rgb) / 0.034);
+  /* The hairline that closes a tone which stays: without it the shape ends in dots cut in half. */
+  --tone-edge: inset 0 0 0 0.5px rgb(var(--ink-rgb) / 0.13);
   /* Tone 4, the cast: the dotted lip under the few things that lie over the sheet. It is drawn on the
      host's ::after, just under the box, and the fade thins it downward and at both ends. */
   --cast: var(--dot-4) var(--ht-at-a) / var(--ht-size), var(--dot-4) var(--ht-at-b) / var(--ht-size);
   --cast-fade: linear-gradient(to bottom, #000, transparent), linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
-  /* Under the long composer edge the dots shrink one tone per row. The second pair
-     starts one tile lower so the four rows stay on the same 45 degree screen. */
-  --field-cast: var(--dot-4) var(--ht-at-a), var(--dot-3) var(--ht-at-b),
-    var(--dot-2) var(--ht-h) calc(var(--ht-h) + var(--ht-T)),
-    var(--dot-1) calc(var(--ht-h) + var(--ht-T) / 2) calc(var(--ht-h) + var(--ht-T) * 1.5);
-  --field-fade: radial-gradient(ellipse 50% 100% at top, #000 24%, rgb(0 0 0 / 0.84) 50%, transparent);
 
   /* A rule is one row, or one column, of the screen's dots. */
   --rule: radial-gradient(circle, rgb(var(--ink-rgb) / 0.38) calc(var(--ht-r2) - var(--ht-e)), transparent calc(var(--ht-r2) + var(--ht-e))) var(--ht-h) 50% / var(--ht-T) 100% repeat-x;
@@ -74,6 +70,7 @@
   --groove: radial-gradient(circle, rgb(var(--ink-rgb) / 0.42) 0.6px, transparent 0.9px) 0 50% / 4px 100% repeat-x;
 
   --solid: rgb(var(--ink-rgb) / 0.93);
+  --solid-held: color-mix(in srgb, rgb(var(--ink-rgb)) 80%, var(--canvas));
   --on-solid: var(--canvas);
   /* The scrollbar only has to be there: a faint hairline that darkens a little when held. */
   --thumb: rgb(var(--ink-rgb) / 0.12);
@@ -108,7 +105,9 @@
   --t-title: 16px;
   --t-question: 22px;
 
-  /* Corners: the sleeve is nearly square and the record is round. */
+  /* Corners: the sleeve is nearly square and the record is round. --r-1 is for a sleeve and for what sits inside
+     a control, --r-2 for a control or a row, --r-3 for a small sheet, --r-4 for a large one and the composer.
+     A shape set in from another's corner takes that corner less the gap, so the two curves run side by side. */
   --r-1: 4px;
   --r-2: 6px;
   --r-3: 9px;
@@ -131,6 +130,10 @@
 
   color-scheme: light;
 }
+
+/* The two larger corners bend as a Mac window's do, easing out of the straight side. That curve hugs its corner,
+   so it takes a larger radius to look as round. */
+@supports (corner-shape: superellipse(1.5)) { :root { --r-3: 12px; --r-4: 16px; } }
 
 /* At one device pixel to one the tile is four pixels, until halftone.mjs sets the device's own. */
 @media (max-resolution: 1.4dppx) { :root { --ht-T: 4px; --ht-h: 0.5px; --ht-e: 0.3px; } }
