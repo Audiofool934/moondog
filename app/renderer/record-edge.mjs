@@ -13,13 +13,13 @@ import { lineBegins } from "./picture-tube.mjs";
 
 /** The giant record's radius to the top of the composer, in CSS px. */
 export const RADIUS = 2600;
-// Grooves over the band and under it, the px from one to the next, how far over them the rim's thin line runs, and the
+// Grooves over the band and under it, the px from one to the next over it and under it, how far over them the rim's thin line runs, and the
 // smooth px beside the words.
-const OVER = 3, UNDER = 9, PITCH = 6, RIM = 20, MARGIN = 7, UNDER_MARGIN = 5;
+const OVER = 3, UNDER = 7, PITCH = 6, UNDER_PITCH = 7.5, RIM = 20, MARGIN = 7, UNDER_MARGIN = 5;
 // The px the drawing reaches over the band. style.css keeps 26 of them clear.
 const REACH = 40;
 // The share of the cover's colour in the lines, and the strength of a line and of the light round it, by day and by night.
-const TRACE = 0.3, INK = { light: 0.68, dark: 0.74 }, GLOW = { light: 0.3, dark: 0.55 };
+const TRACE = 0.3, INK = { light: 0.5, dark: 0.5 }, GLOW = { light: 0.2, dark: 0.3 };
 // The words keep the middle of the record while that leaves them this many px.
 const LEAST = 160;
 
@@ -215,7 +215,7 @@ export function recordEdge({ composer, field, input, tray, room }) {
     };
     groove(top + RIM, 0, INK[scheme] * 0.5, 0.35, 0.45, true);
     for (let row = 0; row < OVER; row += 1) groove(top + row * PITCH, row + 1, INK[scheme] * (1 - row * 0.16), 0.75, 1.35);
-    for (let row = 0; row < UNDER; row += 1) groove(RADIUS - field.offsetHeight - UNDER_MARGIN - row * PITCH, OVER + row + 1, INK[scheme] * (1 - row * 0.05), 0.75, 1.35);
+    for (let row = 0; row < UNDER; row += 1) groove(RADIUS - field.offsetHeight - UNDER_MARGIN - row * UNDER_PITCH, OVER + row + 1, INK[scheme] * (0.85 - row * 0.09), 0.65, 1.1);
 
     // The beam: lines 3px apart, no two of which begin quite at the same place.
     const on = grooves.getContext("2d"), begins = lineBegins(h, ratio * 0.45), beam = Math.max(3, Math.floor(3 * ratio + 0.5));

@@ -207,7 +207,7 @@
 
 /* ── The composer ─────────────────────────────────────────────────────────────────────────── */
 /* It stands on the edge of a giant record (record-edge.mjs), whose curve hangs --sag px lower at both ends. */
-.composer { position: relative; flex: none; padding: 2px 44px calc(27px + var(--sag, 0px)); }
+.composer { position: relative; flex: none; padding: 2px 44px calc(18px + var(--sag, 0px)); }
 /* Images waiting for the next message stand in a row at the top of the same band, centred over the words and on their curve.
    Each takes off with a mark just outside its top right corner, shown while the pointer is on it. */
 .attachments { position: relative; z-index: 1; max-width: var(--column); margin: 26px auto 0; padding: 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
