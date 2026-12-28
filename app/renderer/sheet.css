@@ -9,7 +9,7 @@
   animation: sheet-fade 140ms var(--soft) backwards; }
 .sheet::before { content: ""; position: absolute; inset: 0; background: var(--scrim); }
 .sheet-card { position: relative; width: min(760px, calc(100vw - 48px)); height: min(560px, calc(100vh - 80px));
-  display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: visible; border-radius: var(--r-3);
+  display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: visible; border-radius: var(--r-4);
   background: var(--raised); box-shadow: var(--edge);
   animation: sheet-in 180ms var(--out) both; }
 /* The cast: it lies wholly under the card and thins downward and at both ends. */
@@ -29,7 +29,7 @@
 
 /* The places: one quiet row each, the open one filled. */
 .sheet-nav { display: flex; flex-direction: column; gap: 1px; min-height: 0; padding: 12px 10px; overflow-y: auto; scrollbar-width: none;
-  border-radius: var(--r-3) 0 0 var(--r-3); background: rgb(var(--ink-rgb) / 0.03); }
+  border-radius: var(--r-4) 0 0 var(--r-4); background: rgb(var(--ink-rgb) / 0.03); }
 .sheet-tab { flex: none; height: var(--row); display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-2); text-align: start;
   font-size: var(--t-ui); color: var(--text-2); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .sheet-tab:hover { background: var(--hover); color: var(--text); transition: none; }
@@ -167,7 +167,7 @@
 /* A value to paste elsewhere, with its copy button. */
 .sheet .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 2px 0 10px; border-radius: var(--r-2); background: var(--hover); }
 .sheet .chip code { min-width: 0; font: 12px var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; }
-.sheet .chip .tool { width: 26px; height: 26px; }
+.sheet .chip .tool { width: 26px; height: 26px; border-radius: var(--r-1); }
 .sheet .chip .tool .icon { width: 14px; height: 14px; }
 .sheet .chip.code { height: 40px; padding-inline-start: 14px; }
 .sheet .chip.code code { font-size: 17px; font-weight: 600; letter-spacing: 0.12em; }
@@ -186,7 +186,9 @@
 /* Themes: each tile is the theme's own print, a line of its ink and a patch of its screen on its ground; a ring
    marks the chosen one. */
 .sheet .theme-choices { display: flex; flex-wrap: wrap; gap: 7px; }
-.sheet .theme-choice { position: relative; width: 40px; height: 30px; border-radius: 8px; background: var(--theme-ground);
+/* Where one row is too short for the ten, they stand in two of five, so none is left alone. */
+@media (max-width: 799px) { .sheet .theme-choices { display: grid; grid-template-columns: repeat(5, 40px); } }
+.sheet .theme-choice { position: relative; width: 40px; height: 30px; border-radius: var(--r-2); background: var(--theme-ground);
   box-shadow: inset 0 0 0 0.5px rgb(var(--ink-rgb) / 0.22); transition: transform var(--quick) var(--soft); }
 .sheet .theme-choice.both { background: linear-gradient(115deg, #F7F6F2 50%, #141413 50%); --theme-ink: #8A8780; }
 .sheet .theme-choice:active { transform: scale(0.97); }
@@ -194,10 +196,10 @@
   --theme-dot: radial-gradient(circle, color-mix(in srgb, var(--theme-ink) 55%, transparent) calc(var(--ht-r4) - var(--ht-e)), transparent calc(var(--ht-r4) + var(--ht-e))); }
 .sheet .theme-lines::after { content: ""; position: absolute; left: 0; top: 6px; width: 24px; height: 9px;
   background: var(--theme-dot) var(--ht-at-a) / var(--ht-size), var(--theme-dot) var(--ht-at-b) / var(--ht-size); }
-.sheet .theme-choice::after { content: ""; position: absolute; inset: -3px; border-radius: 11px; box-shadow: 0 0 0 1.5px transparent; transition: box-shadow var(--quick) var(--soft); }
+.sheet .theme-choice::after { content: ""; position: absolute; inset: -3px; border-radius: calc(var(--r-2) + 3px); box-shadow: 0 0 0 1.5px transparent; transition: box-shadow var(--quick) var(--soft); }
 .sheet .theme-choice:hover::after { box-shadow: 0 0 0 1.5px var(--line-2); transition: none; }
 .sheet .theme-choice[aria-checked="true"]::after { box-shadow: 0 0 0 1.5px var(--text); }
-.sheet .theme-choice:focus-visible { border-radius: 8px; outline-offset: 3px; }
+.sheet .theme-choice:focus-visible { border-radius: var(--r-2); outline-offset: 3px; }
 .sheet .theme-wells { display: flex; gap: 18px; margin-top: 12px; }
 .sheet .theme-well { display: inline-flex; align-items: center; gap: 8px; font-size: var(--t-small); color: var(--text-2); }
 /* The well's ring lies round the colour, not in it: the swatch is painted over anything inside the well. */

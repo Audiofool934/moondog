@@ -23,6 +23,7 @@ import { everyOther, forget } from "./frames.mjs";
 import { motion } from "./music-motion.mjs";
 import { mountRecord } from "./record.mjs";
 import { needleGrains } from "./needle-grains.mjs";
+import { lineBegins } from "./picture-tube.mjs";
 import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
 import { wander } from "./wander.mjs";
 import { createWaterfall } from "./waterfall.mjs";
@@ -129,7 +130,7 @@ const vec3 CRATERS[${PLATE.craters.length}] = vec3[](${PLATE.craters.map(({ cx, 
 const float INNER = ${(RECORD.inner / RECORD.rim).toFixed(4)};
 const float NEEDLE = ${NEEDLE.toFixed(4)};
 
-float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+float hash(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -215,9 +216,9 @@ void main() {
   float dog = 0.;
   if (shape.r > .001) {
     vec2 plot = p * RIM + 512.;
-    float rows = tile.y * 2., lost = noise(plot / 15.) * .5 + noise(plot / 6.) * .5;
+    float rows = tile.y * 2., lost = noise(plot / 15. + 83.) * .5 + noise(plot / 6. + 83.) * .5;   // 83: where the worn spots leave the earcup and the face clear
     float slit = covered(abs(fract(plot.y / rows) - .5) * rows, tile.y * .24, RIM * pixel) * smoothstep(-.04, .04, noise(vec2(plot.x / 42., floor(plot.y / rows) * 3.7)) - mix(.72, .56, wear));
-    float gone = smoothstep(-.02, .02, lost - mix(.8, .68, wear));
+    float gone = smoothstep(-.02, .02, lost - mix(.83, .707, wear));
     dog = shape.r * (1. - gone) * (1. - slit * (1. - shape.b));
     // Toward its edge the neck comes apart line by line, as a picture does where the signal fails.
     float place = (plot.x - ${LEFT.toFixed(1)}) / ${(RIGHT - LEFT).toFixed(1)} * 23.;
@@ -271,17 +272,6 @@ void main() {
   vec3 tint = r > .78 ? mix(rings[1], rings[0], smoothstep(.78, .98, r)) : mix(rings[2], rings[1], smoothstep(.52, .78, r));
   paint = vec4(mix(ink, tint, ${TRACE}) * lines + ink * solid, lines + solid);
 }`;
-
-// How far aside each line of the beam begins, at two places to a pixel of the window: a slow drift and a finer one, by
-// chance, the same for every record in the window.
-const CHANCES = Float32Array.from({ length: 1024 }, () => Math.random() - 0.5);
-function lineBegins(rows, scale) {
-  const drift = (at, from) => {
-    const whole = Math.floor(at), k = at - whole, [a, b] = [CHANCES[(whole + from) % 1024], CHANCES[(whole + from + 1) % 1024]];
-    return a + (b - a) * k * k * (3 - 2 * k);
-  };
-  return Float32Array.from({ length: rows }, (_, at) => (drift((at + 0.5) / 52, 0) * 3.4 + drift((at + 0.5) / 10, 512) * 0.9) * scale);
-}
 
 // What is loose at the neck and the needle, one rectangle each: its middle and half its size in the plate's units, and how strong it is.
 const LOOSE = [`#version 300 es

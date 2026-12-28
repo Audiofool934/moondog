@@ -45,7 +45,7 @@
 .shelf-actions { display: flex; align-items: center; gap: 6px; margin-top: 16px; }
 .shelf-play { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--solid); color: var(--on-solid);
   transition: transform var(--quick) var(--soft), background-color var(--quick) var(--soft); }
-.shelf-play:hover { background: var(--text); transform: scale(1.04); transition: none; }
+.shelf-play:hover { background: var(--solid-held); transform: scale(1.04); transition: none; }
 .shelf-play:active { transform: scale(0.97); }
 .shelf-play:disabled { opacity: 0.35; transform: none; pointer-events: none; }
 .shelf-play.disc:hover { transform: none; }
@@ -58,7 +58,7 @@
 .shelf-row.selected { background: var(--current); }
 .shelf-row:has(.shelf-open:active) { background: var(--press); }
 .shelf-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--index, 22px) 36px minmax(0, 1fr); align-items: center; gap: 12px;
-  padding: 6px 38px 6px 6px; text-align: start; border-radius: var(--r-2); }
+  padding: 6px 38px 6px 6px; text-align: start; border-radius: var(--r-2); outline-offset: -2px; }
 /* The row's lead: its number, a play mark under the pointer, and three dots for the song the player holds. */
 .shelf-index { display: grid; place-items: center end; height: 22px; font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .shelf-index > * { grid-area: 1 / 1; }
@@ -113,12 +113,12 @@
 .face { position: relative; flex: 1; min-height: 0; }
 .playlist-browser { display: flex; flex-direction: column; height: 100%; padding-top: var(--bar); --pad: clamp(24px, 3vw, 44px); container-type: inline-size; }
 .playlist-browser .face-add { margin-left: auto; }
-.face-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: 6px var(--pad) 28px;
+.face-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: 10px var(--pad) 28px;
   mask-image: linear-gradient(transparent, black 5px, black calc(100% - 24px), transparent); }
 .face-find { position: relative; display: flex; align-items: center; flex: 0 1 340px; min-width: 0; }
 .face-search-mark { position: absolute; z-index: 1; left: 12px; width: 14px; height: 14px; color: var(--text-3); pointer-events: none; transition: color var(--quick) var(--soft); }
 .face-find:is(:hover, :focus-within) .face-search-mark { color: var(--text-2); }
-.face-search { width: 100%; height: 34px; padding: 0 14px 0 34px; border: 0; outline: 0; border-radius: 17px; font: inherit; font-size: var(--t-ui);
+.face-search { width: 100%; height: 34px; padding: 0 14px 0 34px; border: 0; outline: 0; border-radius: 99px; font: inherit; font-size: var(--t-ui);
   color: var(--text); background: var(--surface); box-shadow: var(--edge); transition: box-shadow var(--quick) var(--soft); }
 .face-search::placeholder { color: var(--text-3); }
 .face-search:focus { box-shadow: var(--edge-strong); }
