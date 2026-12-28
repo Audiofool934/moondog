@@ -1,3 +1,4 @@
+import { mountWave } from "./composer-wave.mjs";
 // The window's page: conversations on the left, the conversation in the middle, and what is
 // playing on the right. The core process does the listening work; this page only draws it.
 import { languageTag, timeOfDay, windowLocale, windowStrings } from "../strings.mjs";
@@ -1564,7 +1565,7 @@ function libraryItems() {
     ...folders.map((each) => ({ kind: "folder", id: each.id, name: each.name })).sort(byName)];
 }
 // With Settings › Appearance › Move with the music on, the lip under the composer moves with the song.
-moveComposerLip($("form"));
+if (window.__wave) mountWave($("form"), window.__wave); else moveComposerLip($("form"));
 const mentions = createMentions({ input, anchor: $("form"), items: libraryItems, coverOf: (item) => coverUrl(item.cover) });
 // The + beside the words: the library as the sidebar lays it out, a folder opening onto what it holds.
 function libraryMenu(parent = null) {

@@ -241,6 +241,9 @@
 /* While the music moves it (music-motion.mjs), a canvas draws the lip on the same screen, deeper. */
 .field-motion { position: absolute; left: var(--r-4); top: 100%; width: calc(100% - 2 * var(--r-4)); height: calc(var(--ht-T) * 6); pointer-events: none; }
 .field.moving::after { visibility: hidden; }
+.field-wave { position: absolute; left: var(--r-4); top: calc(100% + 1px); width: calc(100% - 2 * var(--r-4)); height: 24px; pointer-events: none; }
+.field.waved::after { display: none; }
+.composer:has(.waved) { padding-bottom: 26px; }
 /* The library's + stands where the words begin, so the field's left edge gives it the room. */
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }
