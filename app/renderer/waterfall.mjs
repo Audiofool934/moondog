@@ -3,30 +3,34 @@
 // the body above never move.
 //
 // Nothing in it repeats. When a piece comes loose, its length, how it crumbles, how fast and how far it falls are drawn
-// by lot, anew each time the window opens. The song's tempo only sets the pace: a piece falls half a row, one row or two
-// rows a beat, give or take, and never faster than FASTEST, so a quick song doesn't rush it.
+// by lot, anew each time the window opens. The music only sets the pace: a piece falls two to four rows a beat, give or
+// take, more slowly where the song is quiet and faster where it is loud, and never faster than FASTEST.
 
 // Rows a second.
-const FASTEST = 4;
-const STEPS = [0.5, 1, 1, 2];
+const FASTEST = 12;
+// Rows a beat, one of them for each piece.
+const STEPS = [2, 2, 3, 4];
+// How much the loudness of the music changes the pace, and the seconds it takes to follow.
+const KEEN = 1.6, FOLLOWS = 0.6;
 // The pace with no song to hear, in beats a minute.
 const UNHEARD = 84;
 // How many rows further some columns fall than their room; the drawing fades what comes near the rim.
 const FURTHER = 6;
 // Seconds, on average, before a column that is free lets go of its next piece, and how many of them fall past the usual reach.
-const GAP = 0.5, SPILL = 0.8;
+const GAP = 0.3, SPILL = 0.8;
 // Seconds a piece takes to appear, and then to come up to its pace.
-const FORMS = 1.1, GATHERS = 1.6;
+const FORMS = 0.7, GATHERS = 1.1;
 // How many bits a piece crumbles into.
 const BITS = 5;
 // Rows a piece keeps from the one before it in its column.
-const APART = 2.2;
+const APART = 1.3;
 
 const soft = (at) => { const k = Math.min(1, Math.max(0, at)); return k * k * (3 - 2 * k); };
 
 /**
  * `room` is how many rows each column has under the neck's edge before the rim, and `falls[column]` how many of them the
- * grooves give way to it.
+ * grooves give way to it. step() takes the song's tempo in beats a minute and how loud it is, 0 to 1, both left out when
+ * no song is heard.
  */
 export function createWaterfall({ room, random = Math.random }) {
   const between = (low, high) => low + (high - low) * random();
@@ -34,10 +38,15 @@ export function createWaterfall({ room, random = Math.random }) {
   // Some columns run more than others.
   const columns = room.map((rows) => ({ rows: rows + random() ** 1.6 * FURTHER, busy: between(0.55, 1.6), wait: lot(GAP), falling: [] }));
 
-  function step(seconds, tempo) {
-    const beat = (tempo || UNHEARD) / 60;
+  let swell = 1;
+
+  function step(seconds, tempo, loud = 0.5) {
+    swell += (1 + KEEN * (Math.min(1, loud) - 0.5) - swell) * (1 - Math.exp(-seconds / FOLLOWS));
+    const beat = (tempo || UNHEARD) / 60 * swell;
+    // At a quick pace a piece also comes loose sooner, so the fall is as dense.
+    const quick = Math.min(2, Math.max(1, beat * 1.25));
     for (const column of columns) {
-      column.wait -= seconds * column.busy;
+      column.wait -= seconds * column.busy * beat * swell * 3;
       if (column.wait <= 0 && !(column.falling.at(-1)?.fallen < APART + 0.4)) {
         column.falling.push({
           age: 0, fallen: 0, step: STEPS[Math.floor(random() * STEPS.length)], own: between(0.75, 1.25),
@@ -48,7 +57,7 @@ export function createWaterfall({ room, random = Math.random }) {
       }
       let ahead = Infinity;
       for (const piece of column.falling) {
-        piece.age += seconds;
+        piece.age += seconds * quick;
         const pace = Math.min(FASTEST, beat * piece.step * piece.own) * soft((piece.age - FORMS * 0.7) / GATHERS);
         piece.fallen = Math.max(piece.fallen, Math.min(ahead - APART, piece.fallen + pace * seconds));
         ahead = piece.fallen;
