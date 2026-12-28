@@ -23,6 +23,7 @@ import { everyOther, forget } from "./frames.mjs";
 import { motion } from "./music-motion.mjs";
 import { mountRecord } from "./record.mjs";
 import { needleGrains } from "./needle-grains.mjs";
+import { lineBegins } from "./picture-tube.mjs";
 import { drawTonearm, PIVOT as ARM_PIVOT, STYLUS as ARM_STYLUS } from "./tonearm.mjs";
 import { wander } from "./wander.mjs";
 import { createWaterfall } from "./waterfall.mjs";
@@ -271,17 +272,6 @@ void main() {
   vec3 tint = r > .78 ? mix(rings[1], rings[0], smoothstep(.78, .98, r)) : mix(rings[2], rings[1], smoothstep(.52, .78, r));
   paint = vec4(mix(ink, tint, ${TRACE}) * lines + ink * solid, lines + solid);
 }`;
-
-// How far aside each line of the beam begins, at two places to a pixel of the window: a slow drift and a finer one, by
-// chance, the same for every record in the window.
-const CHANCES = Float32Array.from({ length: 1024 }, () => Math.random() - 0.5);
-function lineBegins(rows, scale) {
-  const drift = (at, from) => {
-    const whole = Math.floor(at), k = at - whole, [a, b] = [CHANCES[(whole + from) % 1024], CHANCES[(whole + from + 1) % 1024]];
-    return a + (b - a) * k * k * (3 - 2 * k);
-  };
-  return Float32Array.from({ length: rows }, (_, at) => (drift((at + 0.5) / 52, 0) * 3.4 + drift((at + 0.5) / 10, 512) * 0.9) * scale);
-}
 
 // What is loose at the neck and the needle, one rectangle each: its middle and half its size in the plate's units, and how strong it is.
 const LOOSE = [`#version 300 es
