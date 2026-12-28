@@ -4,8 +4,8 @@
   --ink-rgb: 27 26 23;
   --canvas: #f7f6f2;
   --text: rgb(var(--ink-rgb) / 0.93);
-  --text-2: rgb(var(--ink-rgb) / 0.66);
-  --text-3: rgb(var(--ink-rgb) / 0.46);
+  --text-2: rgb(var(--ink-rgb) / 0.72);
+  --text-3: rgb(var(--ink-rgb) / 0.6);
   --line: rgb(var(--ink-rgb) / 0.1);
   --hover: rgb(var(--ink-rgb) / 0.05);
   --current: rgb(var(--ink-rgb) / 0.09);
@@ -26,8 +26,8 @@
     --ink-rgb: 237 234 227;
     --canvas: #141413;
     --text: rgb(var(--ink-rgb) / 0.92);
-    --text-2: rgb(var(--ink-rgb) / 0.62);
-    --text-3: rgb(var(--ink-rgb) / 0.42);
+    --text-2: rgb(var(--ink-rgb) / 0.68);
+    --text-3: rgb(var(--ink-rgb) / 0.52);
     --line: rgb(var(--ink-rgb) / 0.1);
     --well: rgb(var(--ink-rgb) / 0.055);
     --window: 0 0 0 0.5px rgb(var(--ink-rgb) / 0.14), 0 2px 6px rgb(0 0 0 / 0.3), 0 28px 70px -24px rgb(0 0 0 / 0.75);
@@ -120,7 +120,7 @@ main, .liner { width: var(--page); margin-inline: auto; }
 .under { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin-top: 14px; }
 /* The cover: the window waits on its record, and the visitor's click puts the needle down, with sound. */
 .cover { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 12px;
-  padding: 0 16px clamp(56px, 17%, 150px); cursor: pointer; transition: opacity 500ms ease; }
+  padding: 0 16px clamp(56px, 11%, 112px); cursor: pointer; transition: opacity 500ms ease; }
 .cover.leaving { opacity: 0; pointer-events: none; }
 .needle { display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 22px 0 18px; border: 0; border-radius: 999px; background: var(--solid);
   color: var(--on-solid); font: 500 15px var(--sans); cursor: pointer; box-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.45); transition: transform 160ms ease; }
@@ -128,14 +128,13 @@ main, .liner { width: var(--page); margin-inline: auto; }
 .needle:active { transform: scale(0.98); }
 .needle svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .needle .body { fill: currentColor; stroke: none; }
+.cover-name { margin: 0 0 6px; font-size: clamp(20px, 2.2vw, 24px); line-height: 1.25; text-align: center; }
 .cover-line { margin: 0; color: var(--text-3); font: 13px/1.5 var(--sans); text-align: center; }
 .cover-line .quiet { padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; text-decoration: underline;
   text-decoration-color: var(--text-3); text-underline-offset: 0.2em; cursor: pointer; }
 .cover-line .quiet:hover { color: var(--text); }
-/* When the scene began without sound, the switch says once that it's there. */
-.sound.hint { animation: hint 1.6s ease-in-out 2; }
-@keyframes hint { 50% { background: var(--current); color: var(--text); box-shadow: 0 0 0 4px var(--well); } }
-@media (prefers-reduced-motion: reduce) { .sound.hint { animation: none; } }
+/* When the scene began without sound, the switch stands out a little until it is used. It comes up once, and never blinks. */
+.sound.hint { background: var(--current); color: var(--text); transition: background-color 1.6s ease, color 1.6s ease; }
 
 .note { max-width: 100ch; margin: 0; color: var(--text-3); font: 14px/1.55 var(--sans); }
 /* The scene's music, off until the visitor turns it on. */
@@ -168,6 +167,24 @@ main, .liner { width: var(--page); margin-inline: auto; }
 .print canvas { display: block; width: 100%; aspect-ratio: 1000 / 1414; box-shadow: var(--window); }
 .print figcaption { margin-top: 12px; color: var(--text-3); font: 14px/1.5 var(--sans); text-wrap: pretty; }
 @media (max-width: 899px) { .print { margin: 14px 0 22px; } }
+.part-body.wide { max-width: none; }
+.part-body.wide > p { max-width: var(--measure); }
+.prints { display: grid; grid-template-columns: repeat(2, minmax(0, 340px)); gap: 32px; }
+.prints .print { margin: 12px 0 0; }
+@media (max-width: 520px) { .prints { grid-template-columns: 1fr; } }
+
+/* One of the full window's scenes at a time, from one edge of the screen to the other, and their names under it. */
+.scenes { width: 100vw; margin: clamp(20px, 3vw, 40px) calc(50% - 50vw) 0; overflow: hidden; }
+.scenes canvas { display: block; width: 100%; height: clamp(400px, 46vw, 640px); transition: opacity 600ms ease;
+  -webkit-mask: linear-gradient(transparent, #000 14%, #000 80%, transparent); mask: linear-gradient(transparent, #000 14%, #000 80%, transparent); }
+.scenes canvas.changing { opacity: 0; }
+.scene-names { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px clamp(6px, 2vw, 20px); padding: 0 var(--gutter); }
+.scene-names button { min-height: 40px; padding: 0 10px; border: 0; background: none; color: var(--text-3); font: 18px var(--serif); cursor: pointer;
+  text-decoration: underline transparent 1px; text-underline-offset: 0.35em; transition: color 300ms ease, text-decoration-color 300ms ease; }
+.scene-names button:hover { color: var(--text); }
+.scene-names button[aria-pressed="true"] { color: var(--text); text-decoration-color: currentColor; }
+.scenes .sound { display: flex; margin: 14px auto 0; }
+.scene-line { margin: 6px 0 0; padding: 0 var(--gutter); color: var(--text-3); font: 14px/1.5 var(--sans); text-align: center; }
 
 /* The page ends on the hills from the app's full window, from one edge of the screen to the other. */
 .land { display: block; width: 100%; height: clamp(320px, 52vw, 680px); margin-top: clamp(80px, 12vw, 160px);
@@ -185,15 +202,15 @@ main, .liner { width: var(--page); margin-inline: auto; }
 .request blockquote { margin: 0; font-size: 24px; font-style: italic; line-height: 1.3; }
 .request figcaption { margin-top: 6px; color: var(--text-3); font: 14px/1.5 var(--sans); }
 
-.ledger { margin: 20px 0 0; padding: 0; list-style: none; }
-.ledger li { position: relative; margin: 0 0 12px; padding-left: 24px; }
-.ledger li::before { content: ""; position: absolute; left: 2px; top: 0.6em; width: 9px; height: 9px; border: 1px solid var(--text-2); border-radius: 50%; }
+@media (min-width: 521px) { .ledger { gap: 14px 20px; } }
 
 .get .actions { margin: 20px 0 8px; }
 .commands { position: relative; margin: 16px 0 18px; }
 .commands pre { margin: 0; padding: 16px 18px; border-radius: 10px; background: var(--well); font-size: 14px; line-height: 1.7; overflow-x: auto; }
 .copy { position: absolute; top: 10px; right: 10px; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--well);
   color: var(--text-2); font: 13px var(--sans); cursor: pointer; }
+/* On a phone the button has a line of its own, clear of the command. */
+@media (max-width: 520px) { .commands pre { padding-top: 46px; font-size: 12.5px; } }
 .copy:hover { color: var(--text); }
 .copy[data-state="done"] { color: var(--text); }
 
