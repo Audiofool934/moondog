@@ -31,6 +31,14 @@ const REST_MS = 1800;
 const DEPTHS_MS = [1500, 620, 210];
 // The distance also sways, once in two, four or more beats: never oftener than this many times a second.
 const FASTEST_SWAY = 0.75;
+// A tempo is easily heard at half or twice what it is. Music mostly strikes about twice a beat, so of the tempo, its half
+// and its double, the one that fits how often the music strikes is taken, and kept until another fits clearly better.
+const STRIKES_MS = 5000, SLOWEST = 50, FASTEST = 190, KEPT = 0.2;
+export function fitTempo(tempo, strikes, now = 0) {
+  if (!(tempo > 0) || !(strikes > 0)) return tempo;
+  const misfit = (to) => Math.abs(Math.log2(to / (strikes / 2))) - (now && Math.abs(Math.log2(to / now)) < 0.25 ? KEPT : 0);
+  return [tempo, tempo / 2, tempo * 2].filter((to) => to === tempo || (to >= SLOWEST && to <= FASTEST)).reduce((best, to) => misfit(to) < misfit(best) ? to : best);
+}
 
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
@@ -39,6 +47,8 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
   const halfway = DEPTHS_MS.map(() => new Float32Array(13));
   const sways = wander(0.7, 1.3, 9);
   let struck = 0;
+  // Attacks since the last step, how many a minute they make, and how much of STRIKES_MS has been heard.
+  let strikes = 0, often = 0, heard = 0;
   let frame = 0;
   let last = 0;
 
@@ -48,10 +58,12 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
       values.quiet = true;
       target.level = 0;
       target.chroma.fill(0);
+      strikes = often = heard = 0;
     } else {
       values.quiet = false;
       target.level = clamp(message.level);
       if (message.tempo > 0) target.tempo = message.tempo;
+      if (message.pulse > 0) strikes += 1;
       struck = Math.min(1, struck + clamp(message.pulse) * 0.7);
       if (Array.isArray(message.chroma) && message.chroma.length === 12) message.chroma.forEach((x, i) => { target.chroma[i] = clamp(x); });
     }
@@ -63,7 +75,14 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     last = now;
     const share = 1 - Math.exp(-dt / (values.quiet ? REST_MS : EASE_MS));
     values.level += (target.level - values.level) * share;
-    values.tempo = values.tempo ? values.tempo + (target.tempo - values.tempo) * share : target.tempo;
+    const lately = 1 - Math.exp(-dt / STRIKES_MS);
+    if (!values.quiet) {
+      often += (strikes / dt * 60_000 - often) * lately;
+      heard += (1 - heard) * lately;
+      strikes = 0;
+    }
+    const tempo = heard > 0.5 ? fitTempo(target.tempo, often / heard, values.tempo) : target.tempo;
+    values.tempo = values.tempo ? values.tempo + (tempo - values.tempo) * share : tempo;
     struck *= Math.exp(-dt / 380);
     DEPTHS_MS.forEach((ms, depth) => {
       const pull = 1 - Math.exp(-dt / ms);

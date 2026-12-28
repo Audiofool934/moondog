@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createMotionSwitch } from "../../app/renderer/motion-switch.mjs";
-import { createMusicMotion, lipLift } from "../../app/renderer/music-motion.mjs";
+import { createMusicMotion, fitTempo, lipLift } from "../../app/renderer/music-motion.mjs";
 import { createSwells } from "../../app/renderer/swells.mjs";
 
 // Frames run by hand, 16 ms apart, in place of the window's animation frames.
@@ -184,4 +184,28 @@ test("the record's switch turns moving with the music on, and says so when nothi
   assert.equal(loud.attributes["aria-pressed"], "false");
   context.mock.timers.tick(15_000);
   assert.deepEqual(loud.notices, [], "turned off again, it says nothing");
+});
+
+test("a tempo heard at half or twice its speed is put right by how often the music strikes", () => {
+  assert.equal(fitTempo(84, 260), 168);
+  assert.equal(fitTempo(131, 135), 65.5);
+  assert.equal(fitTempo(128, 259), 128);
+  assert.equal(fitTempo(122, 328), 122, "never faster than music goes");
+  assert.equal(fitTempo(100, 0), 100);
+  assert.equal(fitTempo(0, 200), 0);
+  // As good a fit either way: it stays with what it has.
+  const between = 2 * 100 * Math.SQRT2;
+  assert.equal(fitTempo(100, between, 100), 100);
+  assert.equal(fitTempo(100, between, 200), 100, "past the fastest");
+  assert.equal(fitTempo(80, 2 * 80 * Math.SQRT2, 160), 160);
+  assert.equal(fitTempo(160, 2 * 80 * Math.SQRT2, 80), 80);
+
+  const clock = frames(), motion = createMusicMotion({}, everyFrame);
+  motion.draw(() => {});
+  for (let i = 0; i < 3000; i += 1) {
+    const strike = Math.floor(i * 0.016 * 5.6) !== Math.floor((i - 1) * 0.016 * 5.6);
+    motion.hear(sound({ pulse: strike ? 0.6 : 0, tempo: 84 }));
+    clock.run(1);
+  }
+  assert.ok(Math.abs(motion.values.tempo - 168) < 4, `${motion.values.tempo}`);
 });

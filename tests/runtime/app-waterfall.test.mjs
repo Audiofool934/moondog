@@ -42,6 +42,15 @@ test("the neck falls faster to a quick song than to a slow one, and to a loud on
   assert.ok(rows(100, 0.8) > rows(100, 0.3) * 1.3);
 });
 
+test("each piece tells how fast it falls, for the way it is drawn along", () => {
+  const falls = createWaterfall({ room: ROOM, random: lots(5) });
+  const before = new Map(falls.pieces().map((piece) => [piece.bits, piece.fallen]));
+  falls.step(1 / 30, 160, 0.8);
+  const kept = falls.pieces().filter(({ bits }) => before.has(bits));
+  assert.ok(kept.some(({ pace }) => pace > 3));
+  for (const { bits, fallen, pace } of kept) assert.ok(Math.abs(fallen - before.get(bits) - pace / 30) < 1e-6);
+});
+
 test("each start of the waterfall is another one, and it stands still when it isn't stepped", () => {
   const one = createWaterfall({ room: ROOM }), two = createWaterfall({ room: ROOM });
   assert.notDeepEqual(one.pieces(), two.pieces());

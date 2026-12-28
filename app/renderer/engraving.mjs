@@ -101,6 +101,8 @@ const NEAR_MS = 90;
 // Where the needle stands on the record: its angle, and how far out. A grain is about this many of the window's pixels, fewer on a small record.
 const NEEDLE = Math.atan2(STYLUS[1], STYLUS[0]), PLAYED = Math.hypot(...STYLUS);
 const GRAIN_PX = 3;
+// The seconds a piece falling from the neck is drawn along its way for.
+const TRAIL = 1 / 60;
 
 const VERTEX = `#version 300 es
 layout(location = 0) in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
@@ -629,7 +631,9 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
     const boxes = [], pieces = Map.groupBy(waterfall.pieces(), ({ column }) => column);
     // As thin as the tube's lines, but no speck on a large record, and in fewer, longer bits on a small one.
     const px = RECORD.rim / (size * PLACE.radius), thin = Math.max(1.7, Math.min(px, 4)), count = px > 3 ? 3 : 5;
-    for (const { column, x, low } of ends) for (const { fallen, strong, way, aside, from, long, bits } of pieces.get(column) ?? []) {
+    for (const { column, x, low } of ends) for (const { fallen, pace, strong, way, aside, from, long, bits } of pieces.get(column) ?? []) {
+      // Drawn as long as the way it falls while it is seen, a quick piece glides and doesn't jump.
+      const trail = pace * BAR[1] * TRAIL;
       // It leaves the neck as a piece of a line, and crumbles on its way down.
       const crumbled = Math.min(1, way * 1.7);
       const wide = BAR[0] * long * (1 - 0.45 * way) / count, middle = x + aside * BAR[0], y = low - from * 26 + fallen * BAR[1];
@@ -639,7 +643,7 @@ export function mountEngraving(canvas, { fps = 60, sound = motion, across = null
         const inside = Math.min(1, Math.max(0, (RECORD.rim - 6 - Math.hypot(across - RECORD.cx, down - RECORD.cy)) / 26));
         if (!inside) return;
         const half = (1.05 + 0.35 * big) * thin * (1 - 0.35 * way);
-        boxes.push(across, down, Math.max(half * 1.1, wide * (1 - crumbled) / 2), half, strong * inside * opening * (1 - crumbled * (at % 2) * 0.35));
+        boxes.push(across, down, Math.max(half * 1.1, wide * (1 - crumbled) / 2), half + trail, strong * inside * opening * (1 - crumbled * (at % 2) * 0.35) * Math.sqrt(half / (half + trail)));
       });
     }
     const falling = boxes.length / 5, dot = Math.min(GRAIN_PX, Math.max(1.9, size / 200)) * px;
