@@ -27,11 +27,11 @@ test("the corner holds at least one and at most six, shows what is on, and is ke
 
 test("an adjusted scene is kept as the listener's own, and Moondog's gets its design back", () => {
   const store = storeOf(), visuals = createVisuals({ store });
-  visuals.adjust("hills", { grain: 2, lines: 1.6 });
+  visuals.adjust("hills", { wear: 1, lines: 1.6 });
   assert.equal(visuals.changed("hills"), true);
   const mine = visuals.copy("hills", "My Hills"), again = visuals.copy("hills", "My Hills");
   assert.equal(visuals.changed("hills"), false);
-  assert.deepEqual([visuals.get(mine).grain, visuals.get(mine).lines, visuals.get("hills").grain], [2, 1.6, 0]);
+  assert.deepEqual([visuals.get(mine).wear, visuals.get(mine).lines, visuals.get("hills").wear], [1, 1.6, 0.6]);
   assert.equal(visuals.get(again).name, "My Hills 2");
   visuals.rename(mine, "  Night train ");
   visuals.rename(mine, " ");
@@ -42,11 +42,11 @@ test("an adjusted scene is kept as the listener's own, and Moondog's gets its de
 });
 
 test("only the steps on offer are taken, from a change and from what was kept", () => {
-  const store = storeOf({ "moondog.visuals": JSON.stringify({ corner: ["hills", "hills", "gone", 4], adjusted: { hills: { grain: 40, answer: 9, colour: "strobe", own: "red" }, record: { wear: 7, grain: 2 } },
+  const store = storeOf({ "moondog.visuals": JSON.stringify({ corner: ["hills", "hills", "gone", 4], adjusted: { hills: { wear: 40, answer: 9, colour: "strobe", own: "red" }, record: { wear: 7, lines: 1.6 } },
     own: [{ id: "own-1", kind: "stars", name: "Mine", lines: 50 }, { id: "own-1", kind: "stars", name: "Twice" }, { id: "own-2", kind: "record", name: "Dog" }, null] }) });
   const visuals = createVisuals({ store });
-  visuals.adjust("hills", { answer: 1.5, wear: 1 });
-  assert.deepEqual(visuals.get("hills"), { wear: 0.6, grain: 0, lines: 1, answer: 1, colour: "album", own: "#C97B4A", id: "hills", kind: "hills", mine: false });
+  visuals.adjust("hills", { answer: 1.5, wear: 0.7 });
+  assert.deepEqual(visuals.get("hills"), { wear: 0.6, lines: 1, answer: 1, colour: "album", own: "#C97B4A", id: "hills", kind: "hills", mine: false });
   assert.equal(visuals.get("record").wear, 0.6);
   assert.deepEqual(visuals.all().filter(({ mine }) => mine).map(({ name, lines }) => [name, lines]), [["Mine", 1]]);
   assert.deepEqual(ids(visuals, "hills"), ["hills"]);

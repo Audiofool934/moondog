@@ -150,7 +150,6 @@ export function createFullWindow({ $, t, store, visuals, room, native = globalTh
     leaving.setAttribute("aria-hidden", "true");
     leaving.width = from.width;
     leaving.height = from.height;
-    leaving.style.imageRendering = from.style.imageRendering;
     const box = from.getBoundingClientRect();
     Object.assign(leaving.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
     art.printOn(leaving.getContext("2d"));

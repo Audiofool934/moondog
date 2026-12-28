@@ -68,7 +68,6 @@ export function createVisualThumbs({ colours, album, onDrawn }) {
       art.cut(visual);
       art.show(visual.kind);
       const pen = print.getContext("2d");
-      pen.imageSmoothingEnabled = !visual.grain;
       art.settled();
       art.printOn(pen);
     }

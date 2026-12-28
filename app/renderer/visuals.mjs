@@ -13,9 +13,9 @@ const KINDS = ["record", "hills", "stars", "signal", "sleeve", "water"];
 const FIRST = ["record", "hills", "stars", "water"];
 
 /** What each can be adjusted by, and the steps of each, as Settings and the full window's panel offer them. */
-export const STEPS = Object.freeze({ wear: [0, 0.3, 0.6, 1], grain: [0, 1, 2, 3], lines: [0.8, 1, 1.6], answer: [0, 0.5, 1], colour: ["album", "ink", "own"] });
-const AS_DESIGNED = Object.freeze({ wear: 0.6, grain: 0, lines: 1, answer: 1, colour: "album", own: "#C97B4A" });
-export const adjustable = (kind) => (kind === "record" ? ["wear"] : ["grain", "lines", "answer", "colour"]);
+export const STEPS = Object.freeze({ wear: [0, 0.3, 0.6, 1], lines: [0.8, 1, 1.6], answer: [0, 0.5, 1], colour: ["album", "ink", "own"] });
+const AS_DESIGNED = Object.freeze({ wear: 0.6, lines: 1, answer: 1, colour: "album", own: "#C97B4A" });
+export const adjustable = (kind) => (kind === "record" ? ["wear"] : ["wear", "lines", "answer", "colour"]);
 
 const HEX = /^#[0-9a-f]{6}$/iu;
 // Only what is on offer is taken, so a value from elsewhere or an older window can't do anything a step doesn't.
