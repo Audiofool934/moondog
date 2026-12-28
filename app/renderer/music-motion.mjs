@@ -10,9 +10,10 @@
 //           slow and the farthest quick, though none of them snaps to a beat
 //   loud    how loud it is at each of those depths, a little more as something is struck
 //   sway    how often the distance has swayed: about a whole number of beats each time, never quite evenly
-//   tempo   beats a minute, 0 until one is heard, for the pace of what falls or drifts
+//   tempo   beats a minute, 0 until one is heard; often half or twice the real one
+//   drive   how hard it strikes, a second's strikes added up, for the pace of what falls
 //
-// The messages carry the beat and each attack, but no drawing gets them: a fast song must move the window as
+// The messages carry the beat and each attack, but no drawing gets them as they come: a fast song must move the window as
 // calmly as a slow one, and fine lines that flicker with a beat make people dizzy. The quickest depth lets an
 // attack through only as a swell that takes about half a second.
 //
@@ -31,14 +32,19 @@ const REST_MS = 1800;
 const DEPTHS_MS = [1500, 620, 210];
 // The distance also sways, once in two, four or more beats: never oftener than this many times a second.
 const FASTEST_SWAY = 0.75;
+// How hard the music strikes, all its strikes in a second added up: about 1 where it is sparse, 3 in most songs, 5 where
+// it is dense. It is eased twice over, so it follows the music in a second or two and no single strike shows.
+const DRIVE_MS = 700, RESTING_DRIVE = 2.2;
 
 export function createMusicMotion(app = globalThis.window?.moondogApp, { again = everyOther } = {}) {
   const drawings = new Set();
   const target = { level: 0, tempo: 0, chroma: new Array(12).fill(0) };
-  const values = { level: 0, pitch: 0, focus: 0, tempo: 0, chroma: new Array(12).fill(0), depths: DEPTHS_MS.map(() => new Float32Array(12)), loud: new Float32Array(DEPTHS_MS.length), sway: 0, quiet: true };
+  const values = { level: 0, pitch: 0, focus: 0, tempo: 0, drive: RESTING_DRIVE, chroma: new Array(12).fill(0), depths: DEPTHS_MS.map(() => new Float32Array(12)), loud: new Float32Array(DEPTHS_MS.length), sway: 0, quiet: true };
   const halfway = DEPTHS_MS.map(() => new Float32Array(13));
   const sways = wander(0.7, 1.3, 9);
   let struck = 0;
+  // The strikes since the last step, and the drive eased once.
+  let strikes = 0, driving = RESTING_DRIVE;
   let frame = 0;
   let last = 0;
 
@@ -48,10 +54,12 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
       values.quiet = true;
       target.level = 0;
       target.chroma.fill(0);
+      strikes = 0;
     } else {
       values.quiet = false;
       target.level = clamp(message.level);
       if (message.tempo > 0) target.tempo = message.tempo;
+      strikes = Math.min(1, strikes + clamp(message.pulse));
       struck = Math.min(1, struck + clamp(message.pulse) * 0.7);
       if (Array.isArray(message.chroma) && message.chroma.length === 12) message.chroma.forEach((x, i) => { target.chroma[i] = clamp(x); });
     }
@@ -64,6 +72,10 @@ export function createMusicMotion(app = globalThis.window?.moondogApp, { again =
     const share = 1 - Math.exp(-dt / (values.quiet ? REST_MS : EASE_MS));
     values.level += (target.level - values.level) * share;
     values.tempo = values.tempo ? values.tempo + (target.tempo - values.tempo) * share : target.tempo;
+    const soon = 1 - Math.exp(-dt / DRIVE_MS);
+    driving += ((values.quiet ? RESTING_DRIVE : strikes / dt * 1000) - driving) * soon;
+    values.drive += (driving - values.drive) * soon;
+    strikes = 0;
     struck *= Math.exp(-dt / 380);
     DEPTHS_MS.forEach((ms, depth) => {
       const pull = 1 - Math.exp(-dt / ms);

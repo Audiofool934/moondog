@@ -19,7 +19,8 @@ export const FLAWS = `#version 300 es
 precision highp float;
 uniform float css, wear, luck;
 out vec4 paint;
-float hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+// For whole numbers. It doesn't come round again for thousands of them, or the dust would stand in an even grid.
+float hash(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3. - 2. * f);
@@ -64,6 +65,7 @@ uniform sampler2D flaws;          // what never came through, and dust; they sta
 uniform sampler2D glow;           // the light spread round what is drawn, from GLOW
 uniform vec2 size, reach;         // reach: how far apart the picture is read, in pixels, and from which copy
 uniform float css, dark, wear;
+uniform float ruled;              // 1 where the picture is itself in level lines: the beam would make dark rings with them, so it only draws what is solid
 out vec4 paint;
 vec4 soft(vec2 p, vec2 reach) {
   vec2 a = reach.x * vec2(.92, .38), b = vec2(-a.y, a.x);
@@ -78,7 +80,7 @@ void main() {
   vec2 flaw = texture(flaws, q / size).rg;
   float full = smoothstep(.45, .85, round.a);          // a solid part of the picture, not lines
   float pitch = max(3., floor(3. * css + .5));
-  float beam = 1. + mix(.22, .42, full) * mix(.4, 1., wear) * cos((p.y + .5) / pitch * 6.28319);
+  float beam = 1. + mix(.22 * (1. - ruled), .42, full) * mix(.4, 1., wear) * cos((p.y + .5) / pitch * 6.28319);
   float a = min(1., sharp.a * mix(1., 1.4, wear) * flaw.r * min(beam, 1.3));
   a = min(1., a + round.a * mix(.3, .54, dark) * mix(.4, 1., wear) * (1. - a));
   vec3 colour = (sharp.rgb * 2. + round.rgb * 1.2) / max(sharp.a * 2. + round.a * 1.2, 1e-4);
