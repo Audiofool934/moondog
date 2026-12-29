@@ -39,6 +39,8 @@ struct EngravedRecord: View {
   var palette: [Tone]? = nil
   /// Out of sight behind another record: it isn't drawn.
   var hidden = false
+  /// Called once, when its first picture is drawn: until then there is nothing to see.
+  var drawn: (@MainActor () -> Void)? = nil
 
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,7 +53,7 @@ struct EngravedRecord: View {
           let place = RecordFigure.shared.place
           let side = proxy.size.width / (2 * place[2])
           RecordCanvas(playing: playing && !reduceMotion, armDown: armDown, still: reduceMotion, dark: scheme == .dark,
-                       rings: palette.map { CoverPalette.grooves($0, dark: scheme == .dark) }, hidden: hidden)
+                       rings: palette.map { CoverPalette.grooves($0, dark: scheme == .dark) }, hidden: hidden, drawn: drawn)
             .frame(width: side, height: side)
             .position(x: proxy.size.width / 2 + (0.5 - place[0]) * side, y: proxy.size.height / 2 + (0.5 - place[1]) * side)
         }
@@ -136,6 +138,7 @@ private struct RecordCanvas: UIViewRepresentable {
   var playing, armDown, still, dark: Bool
   var rings: [SIMD3<Float>]?
   var hidden: Bool
+  var drawn: (@MainActor () -> Void)?
 
   func makeCoordinator() -> RecordRenderer { RecordRenderer() }
 
@@ -149,6 +152,7 @@ private struct RecordCanvas: UIViewRepresentable {
     view.isUserInteractionEnabled = false
     view.isAccessibilityElement = false
     view.delegate = context.coordinator
+    context.coordinator.drawn = drawn
     return view
   }
 
@@ -218,6 +222,7 @@ private final class RecordRenderer: NSObject, MTKViewDelegate {
   private static let chances = (0..<1024).map { _ in Double.random(in: -0.5...0.5) }
 
   var hidden = false
+  var drawn: (@MainActor () -> Void)?
   private var dark = false
   private var ink = SIMD3<Float>()
   private var rings: [SIMD3<Float>]?
@@ -304,6 +309,10 @@ private final class RecordRenderer: NSObject, MTKViewDelegate {
     showing.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     showing.endEncoding()
     buffer.present(drawable)
+    if let drawn {
+      self.drawn = nil
+      buffer.addCompletedHandler { _ in Task { @MainActor in drawn() } }
+    }
     buffer.commit()
     // With nothing on its way, the drawing rests.
     if !moving { view.isPaused = true }

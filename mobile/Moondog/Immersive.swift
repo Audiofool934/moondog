@@ -12,6 +12,8 @@ struct ImmersiveLayer: View {
   /// Where the record sits in the room, on screen.
   var from: CGRect
   var close: () -> Void
+  /// Called once the record is drawn, and can grow.
+  var ready: @MainActor () -> Void
   @Environment(Room.self) private var room
 
   var body: some View {
@@ -31,7 +33,7 @@ struct ImmersiveLayer: View {
           .onTapGesture(perform: close)
 
         // A tap, not a button, so a swipe that starts on the record carries it rather than pausing it.
-        EngravedRecord(playing: state.playing, armDown: state.playing || room.cued, palette: lit)
+        EngravedRecord(playing: state.playing, armDown: state.playing || room.cued, palette: lit, drawn: ready)
           .frame(width: disc)
           .contentShape(.circle)
           .onTapGesture { if room.online || state.current != nil { room.record() } }

@@ -12,6 +12,10 @@ struct RoomView: View {
   @State private var nowPlaying = false
   /// The record alone: whether it is open, and how far, from 0 in the room to 1 filling the screen.
   @State private var immersed = false
+  /// The record alone is drawn, so the one it grows out of has stepped aside.
+  @State private var risen = false
+  /// On its way home, when it takes no more touches: a second one would cut the way short.
+  @State private var closing = false
   @State private var openness: CGFloat = 0
   /// Where the record sits on screen, for the record alone to grow out of and return to.
   @State private var recordFrame = CGRect.zero
@@ -47,9 +51,8 @@ struct RoomView: View {
         .allowsHitTesting(!immersed)
         .accessibilityHidden(immersed)
       if immersed {
-        ImmersiveLayer(openness: $openness, from: recordFrame, close: closeRecord)
-          // Only once it is there, so it has a place to grow from.
-          .onAppear { withAnimation(.spring(duration: 0.55, bounce: 0.16)) { openness = 1 } }
+        ImmersiveLayer(openness: $openness, from: recordFrame, close: closeRecord, ready: raiseRecord)
+          .allowsHitTesting(!closing)
       }
     }
     .statusBarHidden(immersed)
@@ -78,8 +81,22 @@ struct RoomView: View {
     immersed = true
   }
 
+  /// Only once it is drawn: its first picture takes a moment, and it would miss the start of its way.
+  private func raiseRecord() {
+    guard immersed else { return }
+    risen = true
+    withAnimation(.spring(duration: 0.55, bounce: 0.16)) { openness = 1 }
+  }
+
   private func closeRecord() {
-    withAnimation(.spring(duration: 0.5, bounce: 0.12)) { openness = 0 } completion: { immersed = false }
+    guard risen else { return immersed = false }
+    guard !closing else { return }
+    closing = true
+    withAnimation(.spring(duration: 0.5, bounce: 0.12)) { openness = 0 } completion: {
+      immersed = false
+      risen = false
+      closing = false
+    }
   }
 
   private var conversation: some View {
@@ -257,11 +274,13 @@ struct RoomView: View {
     .matchedGeometryEffect(id: "record", in: space)
     // The record alone grows out of this one, which steps aside meanwhile.
     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+      // The large one still tells its place while it leaves for the small one, and the other way round.
+      guard quiet == empty else { return }
       // The disc's own place: the small version's frame holds its arm too.
       let box = LogoFigure.box, unit = frame.width / box.width
       recordFrame = quiet ? frame : CGRect(x: frame.minX + (-1 - box.minX) * unit, y: frame.minY + (-1 - box.minY) * unit, width: 2 * unit, height: 2 * unit)
     }
-    .opacity(immersed ? 0 : 1)
+    .opacity(risen ? 0 : 1)
     .disabled(!room.online && room.player.state.current == nil)
     .sensoryFeedback(.impact(weight: .light), trigger: armDown)
     .accessibilityLabel(Text(room.player.state.current == nil ? "Play something" : room.player.state.playing ? "Pause" : "Play"))
