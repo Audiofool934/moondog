@@ -427,7 +427,9 @@ struct BentField: UIViewRepresentable {
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: BentTextView, context: Context) -> CGSize? {
     guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-    let line = (uiView.font ?? .preferredFont(forTextStyle: .body)).lineHeight
+    let font = uiView.font ?? .preferredFont(forTextStyle: .body)
+    // Lines stand a leading apart, so without it the fifth would already scroll.
+    let line = font.lineHeight + max(0, font.leading)
     let own = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
     let most = (line * 5 + uiView.textContainerInset.top + uiView.textContainerInset.bottom).rounded(.up)
     uiView.isScrollEnabled = own > most
