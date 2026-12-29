@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-// Writes Moondog's logo files from src/surfaces/brand/logo.mjs: the logo and its small version as
-// SVG, the Mac app icons, and the project page's icon and link preview. Headless Chrome draws the
+// Writes Moondog's logo files from logo.mjs and app-icon.mjs in src/surfaces/brand: the logo and its small version as
+// SVG, the app icons, and the project page's icon and link preview. Headless Chrome draws the
 // PNGs, as it draws the README's screenshots; set MOONDOG_CAPTURE_BROWSER to use another Chrome.
 //
 //   node scripts/generate-logo.mjs
@@ -13,7 +13,8 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { appIconSvg, logoSvg } from "../src/surfaces/brand/logo.mjs";
+import { appIconSvg } from "../src/surfaces/brand/app-icon.mjs";
+import { logoSvg } from "../src/surfaces/brand/logo.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const brand = path.join(root, "assets", "brand");

@@ -1,10 +1,10 @@
 // Moondog's logo, drawn from numbers. Every shape is measured from the selected 2026-09-02 picture
 // (assets/brand/moondog-lunar-record): the dog's outline, the headphones, the record's grooves and
 // craters, and the tonearm. The picture's paper and its bar mosaic stay with that key visual; the
-// logo is one ink on nothing, so it sits on any background.
+// logo is one ink on nothing, so it sits on any background. The app icon (app-icon.mjs) draws the same dog.
 //
 // Coordinates are the picture's 1024 px square with the record's centre moved to (512, 512).
-// scripts/generate-logo.mjs writes the files in assets/brand, the app icons and the site's images
+// scripts/generate-logo.mjs writes the files in assets/brand and the site's images
 // from this module; the window's title-bar mark and the terminal's record draw the same dog.
 
 const f = (n) => Number(n.toFixed(2));
@@ -182,32 +182,6 @@ export function logoSvg({ small = false, ink = "currentColor", standalone = fals
     + (small ? "" : CRATERS.map((c) => crater(c, ink, line)).join(""))
     + `<g mask="url(#${id}-cut)" fill="${ink}">${dog}</g>`
     + `<g fill="${ink}"${small ? "" : ` mask="url(#${id}-arm)"`}>${armParts.map((d) => `<path d="${d}"/>`).join("")}${liftEnd}</g></svg>`;
-}
-
-/**
- * The app icon's tile on its 1024 canvas: a superellipse, the shape of a macOS icon, `half` from the
- * center to each side. Larger halves draw the same shape round the tile, as a ring that follows it.
- */
-export function iconShape(half = 412) {
-  const corner = Array.from({ length: 160 }, (_, index) => {
-    const angle = (index / 160) * 2 * Math.PI, cos = Math.cos(angle), sin = Math.sin(angle);
-    return [512 + half * Math.sign(cos) * Math.abs(cos) ** 0.4, 512 + half * Math.sign(sin) * Math.abs(sin) ** 0.4];
-  });
-  return `M${corner.map(pt).join("L")}Z`;
-}
-
-/**
- * The Mac app icon: the full logo on a rounded square of Apple's 824 px grid, its tonearm reaching in
- * from beyond the tile's corner. Light is the app's own icon; dark is the one the listener can choose.
- */
-export function appIconSvg({ dark = false, id = "moondog-icon" } = {}) {
-  const [tile, ink] = dark ? ["#151515", "#f2f2f2"] : ["#ffffff", "#141414"];
-  const shape = iconShape();
-  const art = logoSvg({ ink, id, reach: 340, line: 1.8 }).replace(/^<svg[^>]*>/u, "").replace(/<\/svg>$/u, "");
-  // The soft shadow under the tile that Mac icons draw in their own margin.
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><clipPath id="${id}-tile"><path d="${shape}"/></clipPath>`
-    + `<filter id="${id}-shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity="0.28"/></filter></defs>`
-    + `<path d="${shape}" fill="${tile}" filter="url(#${id}-shadow)"/><g clip-path="url(#${id}-tile)"><g transform="translate(512 512) scale(0.74) translate(-512 -512)">${art}</g></g></svg>`;
 }
 
 /**
