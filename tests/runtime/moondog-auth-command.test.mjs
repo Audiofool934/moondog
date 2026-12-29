@@ -400,6 +400,8 @@ test("ask reports the missing OpenAI sign-in precisely", async (context) => {
       MOONDOG_CONFIG_HOME: root,
       MOONDOG_PROVIDER: providerId,
       MOONDOG_MODEL: "gpt-5.6-terra",
+      // A question starts a server, which outlives this test. On a Mac it would be the installed app's.
+      MOONDOG_SERVER: "off",
     },
   });
 

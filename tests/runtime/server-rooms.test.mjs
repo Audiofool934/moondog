@@ -9,6 +9,10 @@ import { openLocalMemoryStore } from "../../src/memory/local-memory-store.mjs";
 import { saveEndpoint } from "../../src/runtime/pi/custom-endpoints.mjs";
 import { desktop, launcher, posix, profile, terminal, until } from "../fixtures/server-rooms.mjs";
 
+// A command run as its own process would have the Mac app start its server, when one is installed. That leaves
+// a job behind in launchd, so the command takes itself to be on Linux, as the fixture's servers do.
+const withoutMacApp = 'data:text/javascript,Object.defineProperty(process,"platform",{value:"linux"})';
+
 test("eight clients that start together share one server", posix, async (t) => {
   const found = await profile(t);
   await Promise.all(Array.from({ length: 8 }, () => found.client().command({ options: { command: "status", rest: [] }, environment: {} }, { start: true })));
@@ -130,7 +134,7 @@ test("an open Moondog of another version and the server refuse each other, and a
   await assert.rejects(found.client().command(status, { start: true }), { code: "memory_in_use" });
   assert.ok(Date.now() - since < 9_000, "a Moondog without a server is not waited for");
   // A question is then answered without a server.
-  const asking = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", launcher, "ask", "Which records?"], { env: found.environment, stdio: ["ignore", "pipe", "inherit"] });
+  const asking = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--import", withoutMacApp, launcher, "ask", "Which records?"], { env: found.environment, stdio: ["ignore", "pipe", "inherit"] });
   let answer = "";
   asking.stdout.on("data", (chunk) => { answer += chunk; });
   const asked = await until(() => found.model.open.at(-1), "the question arrives");
