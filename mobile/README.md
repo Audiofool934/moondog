@@ -49,7 +49,7 @@ To build under another team, change the team and bundle IDs in both targets' Sig
 The record is the desktop window's engraved one (`app/renderer/engraving.mjs`), drawn in Metal: the same plate, the same old picture tube over it, blocks that come loose from the dog's lower neck edge and fall, and grains the needle lifts. The dog itself never moves.
 The composer is the desktop's too (`app/renderer/record-edge.mjs`): the edge of a giant record, bent more so the curve shows on a narrower screen, with the words following it.
 After a change to `app/renderer/engraving.mjs`, run `npm run record` here to write `Moondog/record-plate.png`, `Moondog/record-arm.png` and `Moondog/record-figure.json`; it draws them in a headless Chrome.
-After a change to `src/surfaces/brand/logo.mjs`, run `npm run logo` here to write `Moondog/logo-figure.json`, and `node scripts/generate-logo.mjs` from the root for the app icon and the Live Activity's mark.
+After a change to `logo.mjs` or `app-icon.mjs` in `src/surfaces/brand`, run `npm run logo` here to write `Moondog/logo-figure.json`, and `node scripts/generate-logo.mjs` from the root for the app icon and the Live Activity's mark.
 The model makers' marks are the desktop window's own symbols in `app/renderer/index.html` (Simple Icons, CC0; Lobe Icons, MIT); after a change there, `npm run marks` writes them to `Moondog/Assets.xcassets`.
 
 ## Try it in Simulator
