@@ -93,7 +93,8 @@ struct Waterfall {
 /// What the needle rubs off the record: fine grains that lie down on the grooves behind it and ride away as it turns.
 struct NeedleGrains {
   struct Grain {
-    var age = 0.0, behind, reach, slips, from, to, size, long, ink: Double
+    var age = 0.0
+    var behind, reach, slips, from, to, size, long, ink: Double
     var off: Double { from + (to - from) * (1 - exp(-age / 2.6)) }
     private var left: Double { min(1, (1 - behind / reach) / 0.35) }
     var shown: (size: Double, strong: Double) { (size * (0.6 + 0.4 * left), ink * left * soft(age / 0.45)) }

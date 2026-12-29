@@ -264,7 +264,7 @@ private final class RecordRenderer: NSObject, MTKViewDelegate {
     }
     guard let picture = picture(pixels, press.device), let begins = begins(Int(size.rounded()) * 2, scale: Double(pixels) / size, press.device) else { return }
 
-    var values = print(pixels: Double(pixels), size: size, platter)
+    let values = print(pixels: Double(pixels), size: size, platter)
     let (pieces, falling) = loose(size: size, platter)
 
     let first = MTLRenderPassDescriptor()

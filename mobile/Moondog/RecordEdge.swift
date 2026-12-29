@@ -54,6 +54,7 @@ struct EdgeGrooves: UIViewRepresentable {
     view.isOpaque = false
     view.backgroundColor = .clear
     view.isUserInteractionEnabled = false
+    // From the top, whatever its height. The layer's own gravity is upside down here, so it is left to this.
     view.contentMode = .top
     return view
   }
@@ -89,7 +90,6 @@ final class GroovesView: UIView {
     let size = CGSize(width: bounds.width, height: bounds.height)
     drawn = (edge, size)
     layer.contentsScale = traitCollection.displayScale
-    layer.contentsGravity = .top
     layer.masksToBounds = true
     layer.contents = Self.picture(edge, size: size, scale: traitCollection.displayScale)
   }
@@ -181,6 +181,8 @@ final class GroovesView: UIView {
         if half < 0.08 { close() } else { piece.append((turn, half)) }
       }
       close()
+      // Out of sight, as under several lines of words: an empty path would clip nothing, and its ink would fill the view.
+      guard !path.isEmpty else { return }
       context.saveGState()
       context.addPath(path)
       context.clip()
@@ -200,7 +202,8 @@ final class GroovesView: UIView {
 // MARK: The words
 
 /// Lays its letters along the curve. Everything else about the text, where lines break and what is selected, stays flat.
-private final class BentLayoutManager: NSLayoutManager {
+// Its superclass belongs to no actor, so neither can this.
+private nonisolated final class BentLayoutManager: NSLayoutManager {
   /// Where a point of the text lies on the curve, and how it is turned there.
   var bend: ((CGPoint) -> (point: CGPoint, turn: CGFloat))?
 
@@ -222,12 +225,12 @@ private final class BentLayoutManager: NSLayoutManager {
       super.drawGlyphs(forGlyphRange: glyphs, at: origin)
       return
     }
-    enumerateLineFragments(forGlyphRange: glyphs) { [self] _, _, container, line, _ in
+    enumerateLineFragments(forGlyphRange: glyphs) { _, _, container, line, _ in
       let shown = NSIntersectionRange(line, glyphs)
       guard shown.length > 0 else { return }
-      for piece in Self.pieces(of: text, in: characterRange(forGlyphRange: shown, actualGlyphRange: nil)) {
-        let own = glyphRange(forCharacterRange: piece, actualCharacterRange: nil)
-        let box = boundingRect(forGlyphRange: own, in: container)
+      for piece in Self.pieces(of: text, in: self.characterRange(forGlyphRange: shown, actualGlyphRange: nil)) {
+        let own = self.glyphRange(forCharacterRange: piece, actualCharacterRange: nil)
+        let box = self.boundingRect(forGlyphRange: own, in: container)
         let flat = CGPoint(x: box.midX + origin.x, y: box.midY + origin.y)
         let place = bend(flat)
         context.saveGState()
@@ -270,7 +273,8 @@ final class BentTextView: UITextView {
     layout.addTextContainer(container)
     storage.addLayoutManager(layout)
     super.init(frame: .zero, textContainer: container)
-    layout.bend = { [weak self] in self?.bend($0) ?? ($0, 0) }
+    // A text view draws its letters on the main thread.
+    layout.bend = { [weak self] point in MainActor.assumeIsolated { self?.bend(point) ?? (point, 0) } }
     backgroundColor = .clear
     isOpaque = false
     clipsToBounds = false
