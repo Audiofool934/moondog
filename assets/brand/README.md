@@ -13,15 +13,23 @@ The desktop app's record is that key visual in motion, so it draws the mosaic to
 - [`moondog-logo.svg`](moondog-logo.svg) is the full logo, for sizes above 64 px.
 - [`moondog-logo-small.svg`](moondog-logo-small.svg) is the small version, for 64 px and below.
   It keeps the vinyl with the rim, two heavy grooves, and a heavy tonearm, and its gaps stay open at 16 px.
-- [`moondog-app-icon.png`](moondog-app-icon.png) is the Mac app's icon: the full logo on a white tile.
-- [`moondog-app-icon-dark.png`](moondog-app-icon-dark.png) is the dark tile, which the listener can choose in the app's Appearance settings.
-
 Both SVG files follow the reader's light or dark setting.
 The window's title-bar mark and the terminal's record draw the same dog through `logoFigure()`.
 
+## App icon
+
+Chosen by the project owner on 2026-12-29, for the desktop app and the iPhone app alike.
+It is drawn by code in [`src/surfaces/brand/app-icon.mjs`](../../src/surfaces/brand/app-icon.mjs): the record as the app plays it, with broken grooves, a crescent moon in the earcup and a neck that comes apart.
+The dog is the logo's own, eased by a unit or two so its outline is smooth at an icon's size.
+
+- [`moondog-app-icon.png`](moondog-app-icon.png) is the desktop app's icon, in ink on warm paper.
+- [`moondog-app-icon-dark.png`](moondog-app-icon-dark.png) is the dark tile, which the listener can choose in the app's Appearance settings on the Mac.
+
+For iOS, `appIconSvg({ bleed: true })` fills the whole square, and the system rounds the corners.
+
 ## Changing the logo
 
-Change the numbers in `logo.mjs`, never the files it writes, and then run this command:
+Change the numbers in `logo.mjs` or `app-icon.mjs`, never the files it writes, and then run this command:
 
 ```sh
 node scripts/generate-logo.mjs

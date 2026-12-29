@@ -1,7 +1,7 @@
 // Settings: one sheet over the window, the places on the left and the open one on the right. Every
 // change goes to the core, which saves it where the terminal reads it. A choice shows at once and
 // the core's next status confirms it, so nothing waits on a rebuild to look chosen.
-import { appIconSvg, iconShape } from "../../src/surfaces/brand/logo.mjs";
+import { appIconSvg, iconShape } from "../../src/surfaces/brand/app-icon.mjs";
 import { COVER_LIGHT, CUSTOM_START, THEMES } from "../themes.mjs";
 import { wearTheme } from "./theme.mjs";
 import { languageTag, timeOfDay } from "../strings.mjs";
