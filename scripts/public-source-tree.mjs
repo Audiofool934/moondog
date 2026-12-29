@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import {
@@ -30,7 +30,7 @@ function normalizedReleasePath(relativePath) {
   return normalized;
 }
 
-export function parseNullSeparatedReleasePaths(buffer) {
+function parseNullSeparatedReleasePaths(buffer) {
   const paths = buffer
     .toString("utf8")
     .split("\0")
@@ -107,4 +107,19 @@ export async function createReleaseTreeManifest({ sourceRoot, paths }) {
     sha256: treeDigest.digest("hex"),
     files,
   };
+}
+
+/** Runs a command with its output shown here, and fails when it does. */
+export function run(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      stdio: "inherit",
+      ...options,
+    });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${command} exited with ${code ?? signal}`));
+    });
+  });
 }

@@ -3,19 +3,26 @@
 // as text and activity, and Spotify's player state arrives whenever it may have changed.
 // Several conversations can answer at once, each in its own slot; settings, sign-in,
 // devices and imports go through the same services the terminal uses.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import path from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { LOCALES, normalizeLocale, screenTranslator } from "../src/i18n/index.mjs";
-import { formatImportReceipt, formatLocalResult } from "../src/surfaces/cli/format-output.mjs";
+import { formatImportReceipt, formatLocalResult, problemReportText } from "../src/surfaces/cli/format-output.mjs";
 import { HistoryImportView } from "../src/surfaces/cli/history-import-view.mjs";
 import { formatReadingChoiceChanges } from "../src/surfaces/cli/listener-profile-command.mjs";
+import { listenerDay } from "../src/surfaces/import-source-history.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../src/surfaces/cli/taste-profile-model.mjs";
 import { setAppleMusicStorefront } from "../src/integrations/apple-music/storefront.mjs";
+import { within } from "../src/core/host.mjs";
 import { createPlayFollower } from "../src/core/play-follower.mjs";
 import { createKeepRecordings, rememberKeepSong } from "./keep-recordings.mjs";
 import { profileSeedForDraft } from "../src/core/profile-discovery-draft.mjs";
 import { hasLibraryDraftHeader, libraryDraftLocation } from "../src/core/library-draft.mjs";
+import { mirrorsSource } from "../src/core/library-names.mjs";
 import { shortConversationTitle } from "../src/memory/local-memory-store.mjs";
+import { createListenerRuntime } from "../src/runtime/listener-runtime.mjs";
 import { runtimeBehindSelection } from "../src/runtime/pi/runtime-selection.mjs";
+import { noteProblem } from "../src/core/recent-problems.mjs";
 
 // Every Spotify read counts against the listener's app quota, and a used-up quota blocks player reads
 // for hours. The window's clock runs on its own between reads, so a showing window reads just after
@@ -44,8 +51,6 @@ const MAX_SLOTS = 4;
 // How much of a reopened conversation the window draws, and how many conversations its list holds.
 const TRANSCRIPT_ENTRIES = 200;
 const SESSION_LIMIT = 5_000;
-// At most this many messages wait in one conversation, as in the terminal.
-const QUEUE_LIMIT = 30;
 
 const coverOf = (item) => (typeof item?.image === "string" ? item.image : null);
 // Spotify pads the queue of a one-song play with that same song, and lists a repeated song once per
@@ -55,6 +60,10 @@ export function upNext(queue, current) {
   return queue.filter((item, index) => !uri(item) || (uri(item) !== uri(current) && uri(item) !== uri(queue[index - 1])));
 }
 
+// Up next shows this many songs, and `further` says how many wait after them where the whole queue is known. Spotify lists
+// 20 at most, filled up with songs of its own choosing, and the Music app a part of its playlist, so theirs is left out.
+const UP_NEXT_SHOWN = 8;
+const further = (total) => (total > UP_NEXT_SHOWN ? { further: total - UP_NEXT_SHOWN } : {});
 const upNextAhead = (queue, current) => {
   const shown = new Set(upNext(queue, current));
   return queue.flatMap((entry, at) => (shown.has(entry) ? [{ entry, ahead: at + 1 }] : []));
@@ -78,38 +87,28 @@ const errorText = (error) => String(error?.message ?? error ?? "").slice(0, 400)
 // latest, and how many tracks it made.
 const onAirOf = (view) => (view ? { phase: view.phase, startedAt: view.started_at, endsAt: view.ends_at, tracks: view.tracks_made } : null);
 
-export function runWindowRoom(services, { port, hostPort = null, send, quit = null, focus = null }) {
+export function runWindowRoom(services, { port, hostPort = null, send, quit = null, interrupt = null, focus = null, resume = null }) {
   const { application: base, rebuildRuntime, saveRuntimeSelection, toolTrace = null, openConversation, modelSettings, saveLanguage, savePlaybackService,
-    prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation } = services;
-  // Slot 0 is the core's own application and agent. The core closes every conversation after the room ends.
-  const slots = [{ application: base, runtime: services.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: null }];
+    prepareImport, prepareRecentImport, refreshImportedData, lastfm, runSpotify, watchModelSettings, firstRun, generation, replies = null } = services;
+  // The conversations, their agents and the messages waiting behind a reply. Slot 0 is the core's own
+  // application and agent. The core closes every conversation after the room ends.
+  const runtime = createListenerRuntime({ application: base, agent: services.runtime, openConversation, rebuildAgent: rebuildRuntime, maxSessions: MAX_SLOTS, replies,
+    selectionOf: (session) => picks.get(session) ?? null, gate: () => saving, beforeStart });
+  const { slots, sessionOf, slotFor, settle } = runtime;
   let current = slots[0];
   let visible = true;
   let pollTimer = null;
   let polling = null;
   let closed = false;
 
-  const sessionOf = (slot) => slot.application.ensureMemorySession?.()?.session_id ?? null;
-  const slotFor = (sessionId) => slots.find((slot) => sessionOf(slot) === sessionId) ?? null;
   const busy = () => slots.some((slot) => slot.turn);
-  // Messages sent while a conversation answers wait here, by conversation, and go one at a time as each
-  // reply ends, as the terminal's queue does. They last as long as the room.
-  const messageQueues = new Map();
-  // A queued message behind another process's reply keeps its agent bound to that conversation.
-  const remoteWaiters = new Map();
-  const openingSlots = new Map();
-  const canReuse = (slot) => !slot.turn && !slot.waiting && !remoteWaiters.has(sessionOf(slot));
-  const reusableSlot = () => canReuse(current) ? current : slots.find(canReuse);
   // Only stable session IDs cross the bridge for an unsent photo. A deletion
   // in another client can then release the corresponding window-local draft.
   const photoSessions = new Set();
-  const queuedOf = (session) => messageQueues.get(session) ?? [];
-  const setQueued = (session, items) => {
-    if (items.length) messageQueues.set(session, items);
-    else { messageQueues.delete(session); remoteWaiters.delete(session); }
-  };
-  // The window gets each waiting message's words and its images' names; the room keeps the images.
-  const queuedShown = (session) => queuedOf(session).map(({ id, text, images }) => ({ id, text, images: images.map((image) => String(image?.name ?? "")) }));
+  // The window gets each waiting message's words and its images' names; the runtime keeps the images. The
+  // window knows a message by the key it sent it with.
+  const queuedShown = (session) => runtime.snapshot({ sessionId: session }).waiting
+    .map(({ commandId, text, images, imagesLost }) => ({ id: commandId, text, images, ...(imagesLost ? { imagesLost } : {}) }));
   const sendQueued = (session) => send({ type: "queued", session, items: queuedShown(session) });
   const sessions = () => (base.listSavedSessions?.({ limit: SESSION_LIMIT }) ?? []).map((session) => ({
     id: session.session_id, title: String(session.title ?? "").replace(/\s+/gu, " ").trim(),
@@ -127,12 +126,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // The saved list and folders the window last got, so a look that finds nothing new sends nothing.
   let shown = null;
   let draftListTimer = null;
+  // Also those another client of this process answers.
+  const runningSessions = () => [...new Set([...slots.filter((slot) => slot.turn).map(sessionOf), ...replies?.sessions() ?? []])];
   const sendSessions = () => {
     const saved = sessions();
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     send({ type: "sessions", sessions: listed(saved), folders: folderList, current: sessionOf(current),
-      running: slots.filter((slot) => slot.turn).map(sessionOf) });
+      running: runningSessions() });
   };
   // The last save of a draft wins, from the window or the terminal. The window numbers its saves, and
   // a draft sent to it carries the last number the room had, so a draft saved elsewhere cannot replace
@@ -191,21 +192,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       // A writer that exits abruptly leaves its last partial reply in SQLite.
       if (changed || remote) showReplyElsewhere();
-      for (const [id, slot] of remoteWaiters) {
-        if (base.memoryStore?.sessionExists?.(id) === false || sessionOf(slot) !== id) {
-          setQueued(id, []);
-          sendQueued(id);
-        } else if (!slot.application.replyElsewhere?.()) {
-          remoteWaiters.delete(id);
-          drain(slot);
-        }
-      }
+      runtime.checkElsewhere((id) => base.memoryStore?.sessionExists?.(id) !== false);
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
   const scheduleSessions = () => {
     clearTimeout(sessionsTimer);
-    if (closed || (!visible && !remoteWaiters.size)) return;
-    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote || remoteWaiters.size ? LOOK_MS.answering : LOOK_MS.idle);
+    if (closed || (!visible && !runtime.blocked.size)) return;
+    sessionsTimer = setTimeout(() => { lookForChanges(); scheduleSessions(); }, remote || runtime.blocked.size ? LOOK_MS.answering : LOOK_MS.idle);
   };
   // Moves the window to the conversation the terminal or another window opened. A slot that holds it shows
   // it; otherwise an idle slot takes it over. With every slot answering, the next look tries again.
@@ -214,14 +207,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (!id || id === sessionOf(current)) return;
     let slot = slotFor(id);
     if (!slot) {
-      slot = reusableSlot();
-      if (!slot && remoteWaiters.size && !openingSlots.has(id)) void allocateSlot(id)?.catch(() => {});
-      if (!slot?.application.followActiveConversation?.()) return;
+      slot = runtime.freeSlot(current);
+      // A new one is opened when the idle ones are kept: for a waiting message, or for something to approve.
+      if (!slot && (runtime.blocked.size || slots.some((candidate) => !candidate.turn)) && !runtime.opening.has(id)) void runtime.allocate(id)?.catch(() => {});
+      if (!slot) return;
+      runtime.leave(slot);
+      if (!slot.application.followActiveConversation?.()) return;
       slot.runtime.restoreSession?.();
       void settle(slot).then(() => { if (slot === current) sendStatus(); }, () => {});
     }
     current = slot;
     remote = null;
+    runtime.restore(slot);
     sendSession(slot);
     sendSessions();
     sendStatus();
@@ -232,17 +229,39 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (slot.turn) return;
     const session = sessionOf(slot);
     const reply = slot.application.replyElsewhere?.() ?? null;
+    // One in this process is followed as it happens, ahead of what is saved.
+    const near = reply && replies?.get(reply.entry_id)?.live;
     if (reply && remote?.session === session && remote.live.id === reply.entry_id) {
-      if (reply.assistant_text !== remote.live.text) {
+      if (!near && reply.assistant_text !== remote.live.text) {
         remote.live.text = reply.assistant_text;
         send({ type: "text", session, id: reply.entry_id, replace: reply.assistant_text });
       }
       return;
     }
     const ended = remote !== null;
-    remote = reply ? { session, live: { id: reply.entry_id, user: reply.user_text, text: reply.assistant_text, activity: [] } } : null;
+    remote = reply ? { session, live: { id: reply.entry_id, user: reply.user_text, text: near?.text ?? reply.assistant_text, activity: structuredClone(near?.activity ?? []) } } : null;
     if (reply || ended || JSON.stringify([session, transcript(slot)]) !== drawn) sendSession(slot);
   }
+
+  // Another client of this process: its reply shows here word by word, and what waited for it goes once it ends.
+  const unfollowReplies = replies?.subscribe(({ type, sessionId: session, runId: id, owner, append, replace, ...step }) => {
+    if (closed || owner === slots) return;
+    if (type === "run.started" || type === "run.ended") {
+      lookForChanges();
+      return sendSessions();
+    }
+    if (session !== sessionOf(current)) return;
+    // The first word finds it; that look already draws the word.
+    if (remote?.live.id !== id) return showReplyElsewhere();
+    if (type === "run.text") {
+      remote.live.text = replace ?? remote.live.text + append;
+      send({ type: "text", session, id, ...(replace === undefined ? { delta: append } : { replace }) });
+    } else if (type === "run.activity") {
+      const known = remote.live.activity.find((entry) => entry.call === step.call);
+      if (known) known.state = step.state; else remote.live.activity.push({ ...step });
+      send({ type: "activity", session, id, ...step });
+    }
+  });
 
   // A running turn is kept live in its slot; the saved entry for it is still "running", so the
   // transcript leaves it out and the window draws the live version instead. A reply running in the
@@ -318,6 +337,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       source: found.source ?? null, model: found.model ?? null, managed: found.managed === true, setup: setupShown } : null;
   }
   const sendStatus = () => {
+    // What a room started can end after it closed, and in the server an error then would end every room.
+    if (closed) return;
     send({ type: "status", ...status() });
     // Until the first run is over, any change of model or music service may end it.
     if (firstRun && firstRunState?.needed !== false) void refreshFirstRun();
@@ -367,8 +388,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       (!picks.has(sessionOf(slot)) && runtimeBehindSelection(slot.runtime.publicStatus?.(), selection))));
     for (const slot of behind) {
       const wanted = picks.get(sessionOf(slot)) ?? null;
-      if (slot.turn) slot.stale = { selection: wanted };
-      else await rebuild(slot, wanted);
+      await runtime.select(slot, wanted);
     }
     if (behind.length) sendStatus();
     if (behind.length || changed !== "settings") await sendModels();
@@ -406,6 +426,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   const spotifyPicks = createPlayFollower({ record: (play) => base.noteSuggestionOutcome?.({ service: "spotify", ...play,
     providerTrackId: play.song.id, title: play.song.title, artists: play.song.artists, ended_at: play.ended_at }) });
   const keepRecordings = createKeepRecordings();
+  // While a mixed playlist waits for a service to find its next song, that song is shown and not the service's last one.
+  function readStarting() {
+    const song = base.startingSong?.();
+    return song ? { type: "player", spotify: base.spotifyReady?.() === true ? "ready" : "unavailable",
+      now: { ...song, link: null, durationMs: null, ...(base.playbackService === "netease" ? { service: "netease" } : {}), keepRef: null, canQueue: false, playing: false, progressMs: 0,
+        device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() }, next: [] } : null;
+  }
   async function readNetease() {
     const spotify = base.spotifyReady?.() === true ? "ready" : "unavailable";
     if (base.neteaseReady?.() !== true) return { type: "player", spotify, now: null, next: [] };
@@ -418,7 +445,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       now: now.song ? { ...track(now.song), service: "netease", keepRef: rememberKeepSong(keepRecordings, now.song, "netease_id", recording),
         canQueue: Boolean(now.song.id), playing: now.state === "playing", progressMs: now.position_ms,
         device: null, deviceType: "computer", repeat: "off", shuffle: false, disallows: [], observedAt: Date.now() } : null,
-      next: now.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })) };
+      next: now.next.slice(0, UP_NEXT_SHOWN).map((song, at) => ({ ...track(song), ahead: at + 1 })), ...further(now.next.length) };
   }
   // While Spotify has asked Moondog to wait, the window reads nothing from it and says until when.
   let spotifyLimitedUntil = 0;
@@ -433,6 +460,10 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let playingNow = false;
   // The chosen service's player: Spotify's active device, or NetEase.
   async function readChosen() {
+    // A read that was on its way when the wait began still names the last song.
+    return readStarting() ?? await readService().then((read) => readStarting() ?? read);
+  }
+  async function readService() {
     if (base.playbackService === "netease") return readNetease();
     const service = base.spotifyConnection?.service;
     if (base.spotifyReady?.() !== true || !service) return { type: "player", spotify: "unavailable", now: null, next: [] };
@@ -451,7 +482,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     playingNow = player?.is_playing === true && Boolean(item);
     // Spotify on another device, such as a phone, plays nothing on this Mac.
     heard("spotify", playingNow && base.spotifyOnThisMac?.(player.device) === true, startedAt);
-    if (item && (queueStale || item.uri !== queueRead.uri || Date.now() - queueRead.at >= QUEUE_READ_MS)) {
+    if (item && (queueStale || item.uri !== queueRead.uri || !within(queueRead.at, QUEUE_READ_MS))) {
       queueStale = false;
       queueRead = { uri: item.uri, at: Date.now(), queue: await service.queue?.().catch(() => null) };
     }
@@ -469,7 +500,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         // What Spotify won't do right now, such as skip on a free account, so the window can say so before a press fails.
         disallows: player.disallowed_actions ?? [], observedAt: Date.now() } : null,
       // Each with how many skips reach it, counting the repeats of the playing song that the list leaves out.
-      next: upNextAhead(queue?.queue ?? [], item).slice(0, 8).map(({ entry, ahead }) => ({ ...trackOf(entry), ahead })) };
+      next: upNextAhead(queue?.queue ?? [], item).slice(0, UP_NEXT_SHOWN).map(({ entry, ahead }) => ({ ...trackOf(entry), ahead })) };
   }
   // The Music app on this Mac, which the listener plays themselves. A new song reads its cover and,
   // without shuffle, the songs after it in its playlist.
@@ -504,7 +535,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     return {
       now: { ...song, keepRef: rememberKeepSong(keepRecordings, song, "music_app_persistent_id", persistentId), service: "apple_music", playing: now.state === "playing", progressMs: now.position_ms,
         device: "Apple Music", deviceType: "computer", repeat: now.repeat, shuffle: now.shuffle, disallows: [], observedAt: Date.now() },
-      next: musicAppSong.next.slice(0, 8).map((song, at) => ({ ...track(song), ahead: at + 1 })),
+      next: musicAppSong.next.slice(0, UP_NEXT_SHOWN).map((song, at) => ({ ...track(song), ahead: at + 1 })),
     };
   }
   // What the window shows: a song that plays wins over a paused one; between the two players, the
@@ -514,7 +545,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let chosenLast = null;
   let chosenReadAt = 0;
   let shownSource = null;
-  let hold = { source: null, until: 0 };
+  let hold = { source: null, at: 0 };
   async function readPlayer({ chosen = true } = {}) {
     const music = await readMusicApp();
     let own = chosenLast;
@@ -528,7 +559,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     const musicFirst = base.playbackService === "apple_music";
     const rank = (now, first) => (now?.playing ? 0 : now ? 2 : 4) + (first ? 0 : 1);
-    const holding = Date.now() < hold.until;
+    const holding = within(hold.at, CONTROL_HOLD_MS);
     const showMusic = Boolean(music) && (holding && hold.source === "apple_music" ? true
       : holding && hold.source === "chosen" && own?.now ? false
         : rank(music.now, musicFirst) < rank(own?.now, !musicFirst));
@@ -551,6 +582,17 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     }
     last = { playing, at: now, progressMs: player?.progress_ms ?? null, durationMs: item?.duration_ms ?? null };
   }
+  // A playlist that goes between Moondog's player and a service: what the other one plays afterwards belongs to Up
+  // next too. A service at the end of its part lists songs of its own choosing, which will not play.
+  function withSongsAfter(read) {
+    const after = base.songsAfter?.();
+    if (!after) return read;
+    const own = !after.local && read.now?.service !== "apple_music";
+    const next = own ? (read.next ?? []).slice(0, after.left) : read.next;
+    const past = after.songs.length - UP_NEXT_SHOWN;
+    // Its part is `left` songs long, so what waits past the ones shown is known for any service.
+    return { ...read, ...(own ? { next, further: after.left - next.length } : {}), after: after.songs.slice(0, UP_NEXT_SHOWN), ...(past > 0 ? { afterFurther: past } : {}) };
+  }
   // One read at a time; a request while one runs reads again right after it.
   let again = false;
   // A refresh after something that can change up next (a tool, a control) reads the queue too.
@@ -558,7 +600,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (closed) return;
     if (queue) queueStale = true;
     if (polling) { again = true; return polling; }
-    polling = readPlayer({ chosen: chosen || queue }).then(send, (error) => send({ type: "player", spotify: "error", message: errorText(error), now: null, next: [] }))
+    polling = readPlayer({ chosen: chosen || queue }).then((read) => send(withSongsAfter(read)), (error) => send({ type: "player", spotify: "error", message: errorText(error), now: null, next: [] }))
       .finally(() => {
         polling = null;
         // Each read sets the next one, so a skip, a pause or a new song moves the time of that read.
@@ -574,10 +616,12 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const now = Date.now();
     const netease = base.playbackService === "netease";
     const songLeftMs = playingNow && last?.durationMs ? last.durationMs - (last.progressMs ?? 0) - (now - last.at) : Infinity;
-    const chosenDue = netease ? chosenReadAt + (visible ? NETEASE_POLL_MS : PLAYER_POLL_MS.hidden)
+    // A clock that was set back leaves the last read still to come.
+    const readAt = Math.min(chosenReadAt, now);
+    const chosenDue = netease ? readAt + (visible ? NETEASE_POLL_MS : PLAYER_POLL_MS.hidden)
       : spotifyLimitedUntil > now ? spotifyLimitedUntil + 1000
-        : !visible ? chosenReadAt + PLAYER_POLL_MS.hidden
-          : Math.max(now + 1_000, Math.min(chosenReadAt + PLAYER_POLL_MS.showing, now + songLeftMs + SONG_END_SLACK_MS));
+        : !visible ? readAt + PLAYER_POLL_MS.hidden
+          : Math.max(now + 1_000, Math.min(readAt + PLAYER_POLL_MS.showing, now + songLeftMs + SONG_END_SLACK_MS));
     // While the Music app runs, it is read more often than Spotify; it is local and costs no quota.
     const musicDue = musicAppRunning ? now + (visible ? MUSIC_APP_POLL_MS : PLAYER_POLL_MS.hidden) : Infinity;
     pollTimer = setTimeout(() => void refreshPlayer({ chosen: Date.now() >= chosenDue - 500 }), Math.max(0, Math.min(chosenDue, musicDue) - now));
@@ -600,14 +644,20 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     // Only NetEase's player, which Moondog runs, stops; Spotify and the Music app pause instead.
     if (action === "stop" && !netease) return;
     toolTrace?.record({ source: "window", tool: "player_control", state: "start", args: { action, via: via ?? "button" } });
-    hold = { source: shownSource, until: Date.now() + CONTROL_HOLD_MS };
+    hold = { source: shownSource, at: Date.now() };
+    let handed = false;
     const act = async () => {
+      // Pressed as a mixed playlist left the service, or while it is asked for the next song: the list goes on by itself.
+      if (!musicApp && ["next", "previous", "seek", "jump", "resume"].includes(action) && base.passingPlayers?.()) { handed = true; return; }
+      // The list is on a file in another window or terminal. Going back or ahead in the service's own songs would play over it.
+      if (!musicApp && (action === "previous" || action === "jump") && base.ownFilePlays?.()) { handed = true; return; }
       if (action === "resume" && (musicApp || netease)) await base.quietOtherPlayers?.(musicApp ? "music_app" : "netease");
       // A seek is a click on the song's progress; the rest are the transport buttons and the menu.
       if (action === "seek") await service.seek({ positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
       else if (action === "remove") service.remove({ ahead });
       else if (action === "jump" && netease) await service.jump({ ahead });
       else if (action === "jump") for (let skip = 0; skip < ahead; skip += 1) await service.next({});
+      else if (action === "next" && !musicApp && await base.skipToNextRun?.()) handed = true;
       else if (action === "resume" && !musicApp && !netease) await service.resume({}, { onPlaybackStarted: base.spotifyPlaybackStarted });
       else await service[action]({});
     };
@@ -615,6 +665,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     controlLine = done.catch(() => {});
     try {
       await done;
+      if (!musicApp && !handed) base.followPlayer?.(action, { positionMs: Math.max(0, Math.round(Number(positionMs) || 0)) });
     } catch (error) {
       if (noteLimit(error)) { send(limited()); schedulePlayer(); return; }
       send({ type: "player-error", action, message: errorText(error) });
@@ -709,206 +760,129 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   }
 
   // Conversations
-  async function slotForOpening(id) {
-    // A slot holding a message that waits for an import or a rebuild is not free. Reusing it would
-    // send that message in the conversation opened meanwhile.
-    if (id && openingSlots.has(id)) return openingSlots.get(id);
-    const reusable = reusableSlot();
-    if (reusable) {
-      if (id) {
-        reusable.application.resumeSession(id);
-        reusable.runtime.restoreSession?.();
-      } else {
-        reusable.application.startNewSession?.("user_new");
-        reusable.runtime.reset?.();
-      }
-      await settle(reusable);
-      return reusable;
-    }
-    return allocateSlot(id);
-  }
-  function allocateSlot(id) {
-    if (typeof openConversation !== "function" || slots.length + openingSlots.size >= MAX_SLOTS) return null;
-    const key = id ?? Symbol();
-    const opening = (async () => {
-      const opened = await openConversation(id ? { sessionId: id } : { reason: "user_new" });
-      if (closed) { opened.close?.(); return null; }
-      const slot = { application: opened.application, runtime: opened.runtime, selection: null, turn: null, live: null, stale: null, rebuilding: null, waiting: false, close: opened.close };
-      slots.push(slot);
-      await settle(slot);
-      return slot;
-    })().finally(() => openingSlots.delete(key));
-    openingSlots.set(key, opening);
-    return opening;
-  }
   async function openSession(id) {
     if (id && sessionOf(current) === id) return sendSession(current);
     const existing = id ? slotFor(id) : null;
     // The terminal follows the conversation the window shows, even one still answering in its slot.
     existing?.application.claimActiveConversation?.();
-    const slot = existing ?? await slotForOpening(id);
+    const slot = existing ?? await runtime.open(id, current);
     if (!slot) return send({ type: "notice", code: "too_many_running" });
     current = slot;
     if (remote?.session !== sessionOf(slot)) remote = null;
+    runtime.restore(slot);
     sendSession(slot);
     sendSessions();
     sendStatus();
   }
 
-  // A message joins its conversation's queue. Past the limit the window gets it back for its composer.
-  function enqueue(session, item, { first = false } = {}) {
-    const waiting = queuedOf(session);
-    if (!first && waiting.length >= QUEUE_LIMIT) {
-      send({ type: "notice", code: "message_busy", text: item.text, session,
-        ...(item.images.length ? { key: item.id } : {}),
-        ...(item.profileSeed ? { key: item.id, profileSeed: item.profileSeed } : {}), ...(item.libraryRef ? { key: item.id, libraryRef: item.libraryRef } : {}) });
-      return false;
-    }
-    setQueued(session, first ? [item, ...waiting] : [...waiting, item]);
-    sendQueued(session);
+  // A message the window gets back for its composer, because it can't wait or be sent here, or the room is closing.
+  const giveBack = (session, { commandId, text, images, extras: { profileSeed, libraryRef } }) => send({ type: "notice", code: "message_busy", text, session,
+    ...(images.length ? { key: commandId } : {}), ...(profileSeed ? { key: commandId, profileSeed } : {}), ...(libraryRef ? { key: commandId, libraryRef } : {}) });
+  // A message about a Library location goes only while that location exists. origin is the draft it came from.
+  function originGone(slot, { commandId, context }, { waited = false } = {}) {
+    if (!context?.origin || slot.application.libraryLocationAvailable(context.origin.libraryLocation.ref)) return false;
+    if (waited) slot.application.conversationPending(context.origin, { expectedDraft: "", expectedLibraryRef: null });
+    send({ type: "library-draft-unavailable", key: commandId, session: sessionOf(slot), gone: true, pending: composerOf(slot) });
     return true;
   }
-  // The next waiting message of a conversation starts once nothing answers in it.
-  function drain(slot) {
-    if (closed || slot.turn || slot.waiting || slot.application.replyElsewhere?.()) return;
-    const session = sessionOf(slot);
-    const [next, ...rest] = queuedOf(session);
-    if (!next) return;
-    setQueued(session, rest);
-    sendQueued(session);
-    void prompt(next.text, next.images, { slot, key: next.id, waited: true, libraryRef: next.libraryRef, albumCandidates: next.albumCandidates, previousAlbums: next.previousAlbums, profileSeed: next.profileSeed, origin: next.origin });
+  // The message is already accepted here, so a draft that can't be cleared must not make it look refused.
+  const takeDraft = (slot, { context }) => {
+    if (!context?.origin) return;
+    try { slot.application.conversationPending({ draft: "" }, { expectedDraft: context.origin.draft, expectedLibraryRef: context.origin.libraryLocation.ref }); }
+    catch { /* The words stay as a draft too. */ }
+  };
+  function beforeStart(slot, input, { waited }) {
+    if (originGone(slot, input, { waited })) return false;
+    if (!waited) takeDraft(slot, input);
+    return true;
   }
 
   // Images come as {data, mimeType, name}; the agent checks them and routes them to a model that sees.
-  // `key` is the window's name for the message, its id if it has to wait; `waited` says it comes from the queue.
-  async function prompt(text, images = [], { slot = current, key = null, waited = false, libraryRef = null, albumCandidates, previousAlbums, profileSeed = null, origin = null } = {}) {
+  // `key` is the window's name for the message, its id if it has to wait.
+  async function prompt(text, images = [], { slot = current, key = null, libraryRef = null, albumCandidates, previousAlbums, profileSeed = null, origin = null } = {}) {
     if (typeof text !== "string" || (!text.trim() && !images.length)) return;
     const session = sessionOf(slot);
     const location = typeof libraryRef === "string" && libraryRef.length <= 2048 && text.startsWith("@") ? { libraryRef } : {};
     const picks = location.libraryRef && Array.isArray(albumCandidates) && albumCandidates.length
       ? { albumCandidates: albumCandidates.slice(0, 20), previousAlbums: Array.isArray(previousAlbums) ? previousAlbums.slice(0, 60) : [] } : {};
-    const item = { id: key ?? randomUUID(), text, images, ...location, ...picks, ...(profileSeed ? { profileSeed } : {}), ...(origin ? { origin } : {}) };
-    const takeDraft = () => { if (origin && !waited) slot.application.conversationPending({ draft: "" },
-      { expectedDraft: origin.draft, expectedLibraryRef: origin.libraryLocation.ref }); };
-    function originGone() {
-      if (!origin || slot.application.libraryLocationAvailable(origin.libraryLocation.ref)) return false;
-      if (waited) slot.application.conversationPending(origin, { expectedDraft: "", expectedLibraryRef: null });
-      send({ type: "library-draft-unavailable", key: item.id, session, gone: true, pending: composerOf(slot) });
-      return true;
-    }
-    // One reply at a time in a conversation. A message sent while it answers, here or in the terminal,
-    // or while an earlier message waits to start, waits its turn in the queue.
-    if (slot.turn || slot.waiting || remoteWaiters.has(session) || slot.application.replyElsewhere?.()) {
-      if (!originGone() && enqueue(session, item)) {
-        if (!slot.turn && !slot.waiting) {
-          remoteWaiters.set(session, slot);
-          scheduleSessions();
-        }
-        takeDraft();
-      }
-      return;
-    }
-    // A new agent being built, or an import replacing the profile under every agent, finishes first.
-    // The slot stays reserved for this conversation until the message starts.
-    if (saving || slot.rebuilding) {
-      slot.waiting = true;
-      if (saving) send({ type: "notice", code: "waiting_for_import" });
-      while (slot.rebuilding || saving) await (slot.rebuilding ?? saving).catch(() => {});
-      if (closed || sessionOf(slot) !== session || slot.turn) {
-        slot.waiting = false;
-        // A message that already waited in the queue goes back to its front; the window no longer holds it.
-        if (!closed && waited) enqueue(session, item, { first: true });
-        else if (!closed) send({ type: "notice", code: "message_busy", text, session, ...(images.length ? { key: item.id } : {}),
-          ...(profileSeed ? { key: item.id, profileSeed } : {}), ...(item.libraryRef ? { key: item.id, ...location } : {}) });
-        return;
-      }
-    }
-    slot.waiting = false;
-    if (originGone()) return;
-    takeDraft();
-    const id = randomUUID();
-    const settled = Promise.withResolvers();
-    let failed = false;
-    slot.turn = { id, settled: settled.promise };
-    // Once a tool has started, asking again could do the same thing twice.
-    const ran = (error) => error?.toolsExecuted === true || slot.live?.activity.length > 0 ? { toolsExecuted: true } : {};
-    slot.live = { id, user: text, text: "", activity: [], ...location };
-    // Conversations have their own applications. A background answer keeps its picks with
-    // that reply, without moving the wall in the conversation the listener is looking at.
-    const unsubscribePointed = slot.application.onRecordsPointed?.((ids) => {
-      if (closed || slot.live?.id !== id) return false;
-      slot.live.records = ids;
-      if (slot !== current) return false;
-      send({ type: "library-point", session, id, ids });
-      return true;
-    });
-    send({ type: "turn", session, id, state: "start", text, ...(images.length ? { key: item.id } : {}),
-      ...(item.libraryRef ? { key: item.id, ...location } : {}), ...(waited ? { queued: item.id } : {}) });
-    sendSessions();
-    const unsubscribe = slot.runtime.agent?.subscribe?.((event) => {
-      if (event.type === "tool_execution_start") {
-        const call = { call: event.toolCallId, tool: event.toolName, args: event.args ?? {}, state: "running" };
-        slot.live?.activity.push(call);
-        send({ type: "activity", session, id, ...call });
-      }
-      if (event.type === "tool_execution_end") {
-        const state = event.isError ? "failed" : "done";
-        const call = slot.live?.activity.find((entry) => entry.call === event.toolCallId);
-        if (call) call.state = state;
-        send({ type: "activity", session, id, call: event.toolCallId, tool: event.toolName, state });
-        if (PLAYER_TOOLS.test(event.toolName)) void refreshPlayer({ queue: true });
-      }
-    }) ?? (() => {});
+    const input = { commandId: key ?? randomUUID(), text, images, extras: { ...location, ...picks, ...(profileSeed ? { profileSeed } : {}) },
+      context: origin ? { origin } : null };
+    let sent;
     try {
-      const result = await slot.runtime.prompt(text, {
-        ...location, ...picks,
-        ...(profileSeed ? { profileSeed } : {}),
-        ...(images.length ? { images } : {}),
-        // The conversation keeps the words with each image's stand-in or description, so the saved
-        // turn matches this live one by that text.
-        onImagesReady: ({ text: kept }) => { if (slot.live) slot.live.user = kept; },
-        onTextDelta: (delta) => { if (slot.live) slot.live.text += delta; send({ type: "text", session, id, delta }); },
-        onTextReplace: (replacement) => { if (slot.live) slot.live.text = replacement; send({ type: "text", session, id, replace: replacement }); },
-        onModelRetry: ({ attempt, maxRetries }) => send({ type: "retry", session, id, attempt, maxRetries }),
-        // The model names a new conversation after its first reply. This process saved the name, so the
-        // look for another process's changes would not notice it.
-        onConversationNamed: () => { if (!closed) sendSessions(); },
-      });
-      const entry = latestEntry(slot);
-      if (entry && slot.live?.records?.length && result.status !== "aborted") {
-        recordsByEntry.set(entry, slot.live.records);
-        if (recordsByEntry.size > MAX_SLOTS * TRANSCRIPT_ENTRIES) recordsByEntry.delete(recordsByEntry.keys().next().value);
-      }
-      // Music started and the model then failed: the text names the music, and the reason goes beside it.
-      const { refusal = null, connectionFailed = false } = result;
-      failed = Boolean(refusal || connectionFailed);
-      send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry, ...ran(),
-        ...(refusal ? { code: refusal.code, message: refusal.message } : {}), ...(connectionFailed ? { connection: true } : {}),
-        receipts: (result.spotify_write_receipts ?? []).map((receipt) => ({ action: receipt.action, state: receipt.state,
-          targets: receipt.targets ?? [], device: receipt.device?.name ?? null })) });
+      // A message sent while one answers here, in the terminal, or while an earlier one waits to start, waits its turn.
+      if (runtime.mustWait(slot) && originGone(slot, input)) return;
+      sent = runtime.submit({ sessionId: session, ...input });
     } catch (error) {
-      failed = true;
-      send({ type: "turn", session, id, state: "error", message: errorText(error), code: typeof error?.code === "string" ? error.code : null,
-        connection: error?.code === "model_connection_failed", ...ran(error), entry: latestEntry(slot) });
-    } finally {
-      unsubscribePointed?.();
-      unsubscribe();
-      slot.turn = null;
-      slot.live = null;
+      if (error?.code !== "queue_full" && error?.code !== "session_not_open") throw error;
+      return giveBack(session, input);
+    }
+    if (sent.state === "queued") {
+      if (runtime.blocked.has(session)) scheduleSessions();
+      takeDraft(slot, input);
+    }
+    await sent.done;
+  }
+  // What the runtime reports, as the window's messages.
+  const pointed = new Map();
+  const turnKeys = ({ commandId, images, extras }, waited) => ({ ...(images.length ? { key: commandId } : {}),
+    ...(extras.libraryRef ? { key: commandId, libraryRef: extras.libraryRef } : {}), ...(waited ? { queued: commandId } : {}) });
+  // Once a tool has started, asking again could do the same thing twice.
+  const ran = (error, live) => error?.toolsExecuted === true || live.activity.length > 0 ? { toolsExecuted: true } : {};
+  const reports = {
+    "inputs.changed": ({ session }) => sendQueued(session),
+    "run.gated": () => { if (saving) send({ type: "notice", code: "waiting_for_import" }); },
+    "input.returned": ({ session, input }) => giveBack(session, input),
+    "run.started": ({ session, runId: id, input, slot, waited }) => {
+      // Conversations have their own applications. A background answer keeps its picks with
+      // that reply, without moving the wall in the conversation the listener is looking at.
+      pointed.set(id, slot.application.onRecordsPointed?.((ids) => {
+        if (closed || slot.live?.id !== id) return false;
+        slot.live.records = ids;
+        if (slot !== current) return false;
+        send({ type: "library-point", session, id, ids });
+        return true;
+      }));
+      send({ type: "turn", session, id, state: "start", text: input.text, ...turnKeys(input, waited) });
+      sendSessions();
+    },
+    "run.activity": ({ session, runId: id, call, tool, args, state }) => {
+      send({ type: "activity", session, id, call, tool, ...(args ? { args } : {}), state });
+      if (state !== "running" && PLAYER_TOOLS.test(tool)) void refreshPlayer({ queue: true });
+    },
+    "run.text": ({ session, runId: id, append, replace }) => send({ type: "text", session, id, ...(replace === undefined ? { delta: append } : { replace }) }),
+    "run.retry": ({ session, runId: id, attempt, maxRetries }) => send({ type: "retry", session, id, attempt, maxRetries }),
+    // The model names a new conversation after its first reply. This process saved the name, so the
+    // look for another process's changes would not notice it.
+    "session.named": () => { if (!closed) sendSessions(); },
+    "run.ended": ({ session, runId: id, slot, live, result, error }) => {
+      const entry = latestEntry(slot);
+      if (error) {
+        send({ type: "turn", session, id, state: "error", message: errorText(error), code: typeof error?.code === "string" ? error.code : null,
+          connection: error?.code === "model_connection_failed", ...ran(error, live), entry });
+      } else {
+        if (entry && live.records?.length && result.status !== "aborted") {
+          recordsByEntry.set(entry, live.records);
+          if (recordsByEntry.size > MAX_SLOTS * TRANSCRIPT_ENTRIES) recordsByEntry.delete(recordsByEntry.keys().next().value);
+        }
+        // Music started and the model then failed: the text names the music, and the reason goes beside it.
+        const { refusal = null, connectionFailed = false } = result;
+        send({ type: "turn", session, id, state: "end", status: result.status, text: result.text ?? "", entry, ...ran(null, live),
+          ...(refusal ? { code: refusal.code, message: refusal.message } : {}), ...(connectionFailed ? { connection: true } : {}),
+          receipts: (result.spotify_write_receipts ?? []).map((receipt) => ({ action: receipt.action, state: receipt.state,
+            targets: receipt.targets ?? [], device: receipt.device?.name ?? null })) });
+      }
+      pointed.get(id)?.();
+      pointed.delete(id);
       // The window already drew this reply from the turn's own messages.
       if (slot === current) { try { drawn = JSON.stringify([session, transcript(slot)]); } catch { /* The next look redraws. */ } }
-      settled.resolve();
-      // A model or service change made while this turn ran applies now.
-      if (slot.stale) await rebuild(slot, slot.stale.selection ?? null).catch(() => {});
+    },
+    "run.settled": ({ slot }) => {
       if (slot === current) sendStatus();
       sendSessions();
       void refreshPlayer();
-      // A reply that ended, or that the listener stopped, lets the next waiting message go. After one that
-      // failed the rest keep waiting, so a model out of reach does not fail them one by one; they go on
-      // after the next reply that ends.
-      if (!failed) drain(slot);
-    }
-  }
+    },
+  };
+  runtime.subscribe({}, ({ type, sessionId: session, ...event }) => reports[type]?.({ session, ...event }));
 
   // Models. The default, saved in settings.json, is what the terminal uses and every new conversation
   // starts with. A model chosen in the window's menu is that conversation's alone, kept by its id here
@@ -922,48 +896,13 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let defaults = null;
   const sameSelection = (left, right) => (left?.provider ?? null) === (right?.provider ?? null) && (left?.model ?? null) === (right?.model ?? null) &&
     (left?.effort ?? null) === (right?.effort ?? null);
-  // A slot that holds another conversation than the one it was built for gets that one's model.
-  async function settle(slot) {
-    const wanted = picks.get(sessionOf(slot)) ?? null;
-    if (slot.turn || sameSelection(slot.selection, wanted)) return;
-    await rebuild(slot, wanted);
-  }
-
-  // A rebuilt agent keeps the conversation so far. A null selection builds the default.
-  async function rebuild(slot, selection) {
-    const earlier = slot.rebuilding;
-    let finish = () => {};
-    const work = new Promise((resolve) => { finish = resolve; });
-    // Set before any await, so a prompt in this turn waits for this rebuild and not an older one.
-    slot.rebuilding = work;
-    try {
-      if (earlier) await earlier.catch(() => {});
-      // A newer choice queued behind this one does the swap. This one must not finish last and replace it.
-      if (slot.rebuilding !== work) return;
-      slot.stale = null;
-      const previous = slot.runtime;
-      const next = slot === slots[0] ? await rebuildRuntime(selection ?? undefined) : await rebuildRuntime(selection ?? undefined, slot.application);
-      if (slot.rebuilding !== work) {
-        try { next.reset?.(); } catch { /* The newer rebuild owns the slot. */ }
-        return;
-      }
-      next.restoreSession?.();
-      slot.runtime = next;
-      slot.selection = selection ?? null;
-      try { previous.reset?.(); } catch { /* A finished agent has nothing left to clear. */ }
-    } finally {
-      finish();
-      if (slot.rebuilding === work) slot.rebuilding = null;
-    }
-  }
   // Every agent again, after a sign-in, an import or a new default: each with its conversation's model.
   // One that answers is rebuilt when its reply ends.
   async function rebuildAll() {
     if (typeof rebuildRuntime !== "function") return;
     for (const slot of slots) {
       const wanted = picks.get(sessionOf(slot)) ?? null;
-      if (slot.turn) slot.stale = { selection: wanted };
-      else await rebuild(slot, wanted);
+      await runtime.select(slot, wanted);
     }
     sendStatus();
   }
@@ -972,8 +911,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const session = sessionOf(slot);
     const own = defaults && sameSelection(selection, defaults) ? null : selection;
     keep(session, own);
-    if (slot.turn) slot.stale = { selection: own };
-    else await rebuild(slot, own);
+    await runtime.select(slot, own);
     sendStatus();
   }
   // A new default is saved first, so a reply that ends meanwhile, the terminal and a new conversation
@@ -1036,7 +974,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       if (holder === current) shown = true;
     }
-    for (const id of ids) if (!slotFor(id)) { keep(id, null); messageQueues.delete(id); }
+    for (const id of ids) if (!slotFor(id)) { keep(id, null); runtime.forget(id); }
     if (refusal) send({ type: "notice", ...refusal });
     if (deleted.length) send({ type: "sessions-deleted", ids: deleted });
     if (shown) sendSession(current);
@@ -1278,7 +1216,8 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   async function edit(entryId, text, libraryRef) {
     const slot = current;
     if (!entryId || !text.trim()) return;
-    if (slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
+    // A closing room sends nothing more, so the message must not leave the conversation either.
+    if (closed || slot.turn || slot.waiting || slot.application.replyElsewhere?.()) {
       send({ type: "notice", code: "rewind_busy" });
       return sendSession(slot);
     }
@@ -1312,6 +1251,9 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     sendStatus();
     send({ type: "branched", session: sessionOf(slot) });
   }
+  function problemReport() {
+    send({ type: "problem-report", text: problemReportText(base.problemReport(current.runtime.publicStatus?.() ?? null)) });
+  }
   function memories() {
     const summary = base.memorySummary?.({ limit: 100 });
     send({ type: "memories", state: summary?.state ?? "unavailable", memories: (summary?.memories ?? []).map((memory) => ({
@@ -1322,6 +1264,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   // view model, so the two say the same thing in the same words. The saved reading comes beside it. The window
   // asks again each time the page opens and after anything that can change it: a reply, an import, a choice.
   let tasteSequence = 0;
+  let tasteShown = false;
   let buildState = { state: "idle" };
   let activeBuild = null;
   let playlistTasteImport = null;
@@ -1377,12 +1320,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     const show = (page) => {
       if (closed || sequence !== tasteSequence) return false;
       send({ type: "taste", ...page, build: buildState });
+      tasteShown ||= page.state === "ready";
       return true;
     };
     const tr = screenTranslator(base.locale);
     const empty = [tr("Nothing to look at yet."), tr("Import your history or library and it will show up here.")];
     const importSourceHistory = await base.importSourceHistory?.();
     if (base.profileServicesReady?.() !== true) return show({ state: "empty", lines: empty, importSourceHistory });
+    // A long history takes a while to read. Until a first full page, the saved reading is shown meanwhile.
+    if (!tasteShown && await base.listeningReadSoon?.() === false) {
+      show({ state: "reading", lines: [], reading: await savedReading(tr, { unchecked: true }), importSourceHistory });
+    }
+    await base.readListeningAhead?.();
     // The overview's saved-reading line names terminal commands, so the page draws the reading itself.
     const { listener_model: _saved, ...profile } = (await readTasteReviewProfile(base)) ?? {};
     const model = buildTasteProfileModel(profile, tr);
@@ -1392,7 +1341,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         ({ key, label, subtitle, kind, stance: stance ?? null, chosen: Boolean(correctionId), correctionId, details: detailLines, evidence, target })),
       canChoose: base.tasteChoicesReady?.() === true,
       // The record: the listener's own plays a day at a time, and each year's song, as /taste picks it.
-      history: base.listeningDays?.() ?? null,
+      history: await base.listeningDays?.() ?? null,
       recent: base.recentAttention?.()?.stored_plays ?? null,
       songs: (profile.listening_behavior?.time_capsule_tracks ?? []).filter((track) => Number.isSafeInteger(track?.capsule_year))
         .map((track) => ({ year: track.capsule_year, title: track.label ?? "", artist: track.artist_credit ?? "" })),
@@ -1400,18 +1349,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       ask: tr("Find me 3 songs to go to from here, and tell me why each one.") });
   }
   // The reading a connected model wrote with /profile build: its summary and the findings /profile saved shows.
-  async function savedReading(tr) {
+  async function savedReading(tr, input = { includeBuildStatus: true }) {
     if (base.profileBuildReady?.() !== true) return null;
-    const value = await base.getListenerProfile?.({ includeBuildStatus: true });
+    const value = await base.getListenerProfile?.(input);
     const resumeBuildId = value?.resumable_build?.build_id;
     const failure = value?.resumable_build?.failure ?? value?.last_build_failure;
-    const lastFailure = failure?.at ? { failedOn: failure.at.slice(0, 10), failureReason: failure.message } : {};
+    const lastFailure = failure?.at ? { failedOn: listenerDay(failure.at), failureReason: failure.message } : {};
     if (!value || value.state === "missing") return { state: "missing", ...lastFailure };
     const findings = [...new Map([...(value.highlights ?? []), ...(value.listener_assertions ?? [])]
       .map((claim) => [claim.claim_id, claim])).values()].sort((a, b) => a.finding_number - b.finding_number);
     return { state: value.state === "stale" && value.newer_listening_only ? "current_through" : value.state,
-      version: value.sequence ?? null, builtAt: String(value.built_at ?? "").slice(0, 10) || null, summary: value.summary ?? "",
-      listeningThrough: value.coverage?.coverage?.latest_played_at?.slice(0, 10), ...lastFailure,
+      version: value.sequence ?? null, builtAt: listenerDay(value.built_at), summary: value.summary ?? "",
+      listeningThrough: listenerDay(value.coverage?.coverage?.latest_played_at), ...lastFailure,
       choiceChanges: formatReadingChoiceChanges(value, tr),
       ...(resumeBuildId ? { resumeBuildId } : {}),
       findings: findings.map((claim) => ({ number: claim.finding_number, statement: claim.statement, kind: claim.kind, scope: claim.scope ?? "" })) };
@@ -1425,7 +1374,6 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     if (stance === "retract" && data.correctionId) base.retractTasteReviewChoice(data.correctionId);
     else base.recordTasteChoice({ entityType: target.entityType, label: String(target.label ?? ""),
       ...(target.entityType === "track" ? { artistCredit: String(target.artistCredit ?? "") } : {}), stance });
-    send({ type: "taste-saved", key: data.key ?? null, stance });
     await taste();
   }
   // Why an artist or track is in the profile, and what that evidence can't say, as the terminal's "Why it's here".
@@ -1450,19 +1398,31 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
   let collectionShown = null;
   let playlistOpen = null;
   let playlistShown = null;
+  let playlistRead = 0;
   let albumView = null;
   let albumLookup = null;
   let libraryTimer = null;
   let libraryPlay = null;
+  // Tells one state of a playlist from another. A very long one is gone through in parts, so nothing waits for it.
+  async function markOf(playlist) {
+    const { entries = [], ...rest } = playlist ?? {};
+    const hash = createHash("sha256").update(JSON.stringify(playlist && rest));
+    for (let at = 0; at < entries.length; at += 2_000) {
+      if (at) await nextTurn();
+      hash.update(JSON.stringify(entries.slice(at, at + 2_000)));
+    }
+    return hash.digest("hex");
+  }
   async function sendPlaylist(force = false) {
     const id = playlistOpen;
     if (!library || !id) return;
+    const read = ++playlistRead;
     const playlist = await base.libraryPlaylist(id);
-    // Another playlist opened while this one was read; its own read answers for it.
-    if (id !== playlistOpen) return;
-    const text = JSON.stringify(playlist);
-    if (!force && text === playlistShown) return;
-    playlistShown = text;
+    const mark = await markOf(playlist);
+    // Another playlist opened, or this one was read again meanwhile; that read answers for it.
+    if (closed || id !== playlistOpen || read !== playlistRead) return;
+    if (!force && mark === playlistShown) return;
+    playlistShown = mark;
     albumLookup?.abort();
     albumView = null;
     send({ type: "library-playlist", id, playlist });
@@ -1483,19 +1443,33 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryShown = text;
       send({ type: "library", ...view });
     }
-    // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
-    const collection = base.libraryCollection?.() ?? null;
-    const collected = JSON.stringify(collection);
-    if (collection && (force || collected !== collectionShown)) {
-      collectionShown = collected;
-      send({ type: "library-collection", ...collection });
-    }
-    await sendPlaylist(force);
+    // A large library takes a moment to read through, and the open playlist needn't wait for that.
+    try { await sendPlaylist(force); } finally { await sendCollection(force); }
+  }
+  // The face's albums, artists and made tracks, read across every playlist; a found cover changes them too.
+  async function sendCollection(force) {
+    const collection = await base.libraryCollection?.() ?? null;
+    if (closed) return;
+    // An unchanged library gives the same collection, and a change to a name or an order leaves its text alone.
+    const same = collection === collectionShown || Boolean(collectionShown) && JSON.stringify(collection) === JSON.stringify(collectionShown);
+    if (collection && (force || !same)) send({ type: "library-collection", ...collection });
+    collectionShown = collection;
   }
   const librarySoon = () => {
     clearTimeout(libraryTimer);
     libraryTimer = setTimeout(() => { void sendLibrary().catch(() => {}); }, 40);
   };
+  let handedTimer = null;
+  const unsubscribeSongsAfter = base.onSongsAfter?.(() => {
+    if (closed) return;
+    void refreshPlayer({ queue: true });
+    // Spotify takes a moment to report the song it was just handed.
+    clearTimeout(handedTimer);
+    handedTimer = setTimeout(() => void refreshPlayer({ queue: true }), 900);
+  }) ?? null;
+  const unsubscribeLost = base.neteasePlayer?.onSongLost?.((song) => {
+    if (!closed) send({ type: "song-lost", title: song.title });
+  }) ?? null;
   const unsubscribeLibrary = library?.subscribe?.(librarySoon) ?? null;
   let librarySeen = null;
   function lookForLibrary() {
@@ -1507,6 +1481,26 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (!first) librarySoon();
     } catch { /* A busy or closing store; the next look tries again. */ }
   }
+  // The listener's folders of music and how far reading them has come. A scan reports often, so the window hears a few times a second.
+  const localMusic = base.localMusic ?? null;
+  let foldersTimer = null;
+  // A drive that comes or goes changes which songs of the open playlist are here, not the library itself.
+  let foldersHere = null;
+  const sendMusicFolders = () => {
+    if (!localMusic || closed) return;
+    const status = localMusic.status();
+    send({ type: "music-folders", ...status });
+    const here = status.folders.filter((folder) => folder.available).map((folder) => folder.id).join();
+    if (foldersHere !== null && here !== foldersHere) void sendPlaylist().catch(() => {});
+    foldersHere = here;
+  };
+  const unsubscribeFolders = localMusic?.subscribe(() => {
+    foldersTimer ??= setTimeout(() => { foldersTimer = null; sendMusicFolders(); }, 250);
+  }) ?? null;
+  // Finding those songs by their sound: off, downloading its model, or how many songs it has listened to.
+  const soundAnalysis = base.soundAnalysis ?? null;
+  const sendSound = () => { if (soundAnalysis && !closed) send({ type: "sound-analysis", sound: soundAnalysis.status() }); };
+  const unsubscribeSound = soundAnalysis?.subscribe(sendSound) ?? null;
   const libraryNotice = (error, action) => send({ type: "notice",
     code: action === "library-refresh" && error?.code === "playlist_preview_gone" ? "playlist_refresh_stale" : error?.code ?? "library_failed",
     message: errorText(error) });
@@ -1535,17 +1529,56 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       if (!data.id) send({ type: "library-made", id: saved.id });
     },
     // The open playlist's next read finds it gone and closes it in the window.
-    "library-playlist-delete": (data) => { library.deletePlaylist(String(data.id ?? "")); },
+    "library-playlist-delete": async (data) => {
+      const id = String(data.id ?? "");
+      // The collection of local music is read from its folders, so it goes when they do.
+      if (id === localMusic?.libraryId && localMusic.folders().length) await localMusic.removeAll();
+      else library.deletePlaylist(id);
+    },
+    "music-folders": () => sendMusicFolders(),
+    "music-folder-add": async (data) => {
+      if (!localMusic) throw Object.assign(new Error("Local music isn't available."), { code: "library_not_ready" });
+      // The listener may have left Settings, where a folder slow to open is shown as waiting.
+      let told = false;
+      const stop = localMusic.subscribe(({ waiting }) => {
+        if (waiting && !told) { told = true; send({ type: "music-folder-waiting", name: path.basename(waiting) }); }
+      });
+      const { folder } = await localMusic.addFolder(String(data.path ?? "")).finally(stop);
+      send({ type: "music-folder-added", name: path.basename(folder.path) });
+    },
+    "music-folder-remove": async (data) => { await localMusic?.removeFolder(String(data.id ?? "")); },
+    // A refusal is told in the row that asked; a download that fails later says so in its status.
+    "sound-on": async () => {
+      try { await soundAnalysis?.turnOn(); } catch (error) { send({ type: "notice", code: "sound-analysis", error: String(error?.code ?? ""), message: errorText(error) }); }
+    },
+    "sound-cancel": async () => { await soundAnalysis?.cancel(); },
+    "sound-off": async () => {
+      try { await soundAnalysis?.turnOff(); } catch (error) { send({ type: "notice", code: "sound-analysis", error: String(error?.code ?? ""), message: errorText(error) }); }
+    },
+    "music-loudness": (data) => localMusic?.setEvenLoudness(data.even === true),
+    "playlist-file-import": async (data) => {
+      const imported = await base.importPlaylistFile({ file: String(data.path ?? ""), ...(data.folderId ? { folderId: String(data.folderId) } : {}) });
+      if (!closed) send({ type: "library-imported", ...imported });
+    },
     "library-entries-remove": (data) => library.removeEntries(String(data.playlistId ?? ""), idsOf(data)),
     "library-entries-move": (data) => library.moveEntries(String(data.playlistId ?? ""), idsOf(data), data.beforeId ? String(data.beforeId) : null),
     // Entries dragged from one playlist onto another are copied there, as songs are in a music app.
-    "library-entries-copy": (data) => {
+    "library-entries-copy": async (data) => {
       const from = String(data.fromPlaylistId ?? "");
-      const source = albumView?.id === from ? albumView : library.playlist(from);
+      const source = albumView?.id === from ? albumView : library.playlist(from) ?? await base.libraryPlaylist(from);
       const wanted = new Set(idsOf(data));
       const entries = (source?.entries ?? []).filter((entry) => wanted.has(entry.id)).map((entry) => (entry.kind === "made"
         ? { kind: "made", id: entry.made_id, title: entry.title } : { ...entry, refs: entry.refs }));
-      if (entries.length) library.addEntries(String(data.playlistId ?? ""), entries, { addedBy: "listener" });
+      if (!entries.length) return;
+      const name = typeof data.playlistName === "string" ? data.playlistName.trim() : "";
+      if (name) {
+        send({ type: "library-made", id: library.savePlaylist({ name, entries }).id, unnamed: true });
+        return;
+      }
+      const playlistId = String(data.playlistId ?? "");
+      if (mirrorsSource(playlistId)) return;
+      const { added, already } = library.addEntries(playlistId, entries, { addedBy: "listener", repeats: data.again === true });
+      send({ type: "library-copied", added, already, request: { fromPlaylistId: from, ids: [...wanted], playlistId } });
     },
     // The listener's own save: the song or made track playing now, into Saved or a playlist.
     "library-save": async (data) => {
@@ -1557,7 +1590,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
           ...(entry?.kind === "made" ? { madeTrackId: entry.id } : {}),
           ...(data.playlistId ? { playlistId: String(data.playlistId) } : {}),
           ...(typeof data.playlistName === "string" && data.playlistName.trim() ? { playlistName: data.playlistName } : {})
-        }, { by: "listener", ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
+        }, { by: "listener", repeats: data.again === true, ...(entry?.kind === "song" ? { observedSong: entry } : {}) });
         send({ type: "library-saved", playlist: saved.playlist, added: saved.added, already: saved.already,
           ...(entry ? { selection: data.selection } : {}) });
       } catch (error) { libraryNotice(error); }
@@ -1677,14 +1710,18 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     unqueue: (data) => {
       const session = sessionOf(current);
       if (data.session && data.session !== session) return;
-      const waiting = queuedOf(session);
-      const taken = waiting.find((item) => item.id === String(data.id ?? ""));
-      if (taken) setQueued(session, waiting.filter((item) => item !== taken));
-      sendQueued(session);
-      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.id, text: taken.text,
-        ...(taken.profileSeed ? { profileSeed: taken.profileSeed } : {}), ...(taken.libraryRef ? { libraryRef: taken.libraryRef } : {}) });
+      const waiting = runtime.waitingOf(session).find((item) => item.commandId === String(data.id ?? ""));
+      const taken = waiting && runtime.withdraw(waiting);
+      if (!taken) sendQueued(session);
+      if (taken && data.back === true) send({ type: "unqueued", session, id: taken.commandId, text: taken.text,
+        ...(taken.missingImages.length ? { imagesLost: true } : {}),
+        ...(taken.extras.profileSeed ? { profileSeed: taken.extras.profileSeed } : {}), ...(taken.extras.libraryRef ? { libraryRef: taken.extras.libraryRef } : {}) });
     },
-    cancel: () => { if (current.turn) current.runtime.abort?.(); },
+    // The window may have moved on to another conversation since the listener pressed Stop.
+    cancel: ({ session = sessionOf(current) }) => {
+      const turn = slots.find((slot) => sessionOf(slot) === session)?.turn;
+      if (turn) runtime.cancel({ runId: turn.id }); else if (remote?.session === session) replies?.cancel(remote.live.id);
+    },
     new: () => openSession(null),
     open: (data) => openSession(String(data.id ?? "")),
     edit: (data) => edit(String(data.entry ?? ""), String(data.text ?? ""), data.libraryRef),
@@ -1722,7 +1759,14 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       const model = String(data.model ?? "");
       if (!(await known(provider, model))) return send({ type: "notice", code: "model_unknown" });
       const effort = (picks.get(sessionOf(current)) ?? defaults)?.effort;
-      await pick({ provider, model, ...(effort ? { effort } : {}) });
+      const chosen = { provider, model, ...(effort ? { effort } : {}) };
+      // The first model ever picked is the default too, or every new conversation would ask again.
+      if (!defaults && (await modelSettings?.current?.().catch(() => undefined)) === null) {
+        await setDefault(chosen);
+        // This conversation may still hold a model picked for it alone.
+        if (!picks.has(sessionOf(current))) return;
+      }
+      await pick(chosen);
     },
     effort: async (data) => {
       const model = picks.get(sessionOf(current)) ?? defaults ?? current.runtime.publicStatus?.() ?? {};
@@ -1747,21 +1791,28 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     },
     "list-model": async (data) => {
       await modelSettings?.setListed?.(String(data.provider ?? ""), String(data.model ?? ""), data.listed === true);
+      const before = defaults;
       await sendList();
+      // The first model added became the default, so conversations without one get it.
+      if (!before && defaults) await rebuildAll();
     },
     "order-models": async (data) => {
       await modelSettings?.setOrder?.(Array.isArray(data.models) ? data.models.slice(0, 40) : []);
       await sendList();
     },
     "endpoint-save": async (data) => {
+      let endpoint;
       try {
-        const endpoint = await modelSettings?.saveEndpoint?.(data.endpoint ?? {});
+        endpoint = await modelSettings?.saveEndpoint?.(data.endpoint ?? {});
         send({ type: "endpoint", state: "saved", id: endpoint?.id ?? null });
       } catch (error) {
         return send({ type: "endpoint", state: "error", code: error?.code ?? null, message: errorText(error) });
       }
+      // With no default yet, the endpoint's first model became it.
+      if (endpoint?.defaultModel) defaults = { provider: endpoint.id, model: endpoint.defaultModel };
       // An edited endpoint may have a new address or key, so its conversations get new agents.
       await rebuildAll();
+      if (endpoint?.defaultModel) await refreshFirstRun();
       await sendModels();
       await sendList();
     },
@@ -1871,6 +1922,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     devices: () => devices(),
     transfer: (data) => transfer(data.ref),
     memories: () => memories(),
+    "problem-report": () => problemReport(),
     remember: (data) => { const text = String(data.text ?? "").trim(); if (text) base.rememberMemory?.({ text, kind: "fact" }); memories(); },
     forget: (data) => { base.forgetMemory?.(String(data.id ?? "")); memories(); },
     taste: () => taste(),
@@ -1974,6 +2026,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       libraryPlay?.abort();
       hostPort?.off("message", hostRequest);
       exportStop.abort();
+      unfollowReplies?.();
       unsubscribePlayback?.();
       unsubscribeLanguage?.();
       unsubscribeModelSwitch?.();
@@ -1983,11 +2036,20 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       unwatchFirstRun?.();
       unsubscribeStream?.();
       unsubscribeLibrary?.();
+      unsubscribeFolders?.();
+      unsubscribeSound?.();
+      unsubscribeSongsAfter?.();
+      unsubscribeLost?.();
+      clearTimeout(handedTimer);
+      clearTimeout(foldersTimer);
       clearTimeout(libraryTimer);
       clearTimeout(pollTimer);
       clearTimeout(sessionsTimer);
       clearTimeout(draftListTimer);
-      const settling = slots.filter((slot) => slot.turn).map((slot) => { slot.runtime.abort?.(); return slot.turn.settled; });
+      // A window that only leaves lets its replies end, and nobody waits for it.
+      const leaving = quit?.reason === "leave";
+      const settling = runtime.close({ mode: leaving && !interrupt?.aborted ? "drain" : "interrupt" });
+      interrupt?.addEventListener("abort", () => void runtime.close({ mode: "interrupt" }), { once: true });
       signIn?.controller.abort();
       if (writingImport) {
         const finishing = () => hostPort?.postMessage?.({ type: "finishing-import" });
@@ -1997,7 +2059,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
       }
       await closeImport();
       await Promise.all([endingBuild, playlistTasteImport]);
-      await Promise.race([Promise.allSettled(settling), new Promise((done) => setTimeout(done, 2000))]);
+      await (leaving ? settling : Promise.race([settling, new Promise((done) => setTimeout(done, 2000))]));
       await Promise.allSettled(exports);
       resolve({});
     })();
@@ -2006,7 +2068,7 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     else quit?.addEventListener("abort", () => void stop(), { once: true });
     let focusReadAt = -Infinity;
     focus?.addEventListener("focus", () => {
-      if (Date.now() - focusReadAt < FOCUS_READ_MS) return;
+      if (within(focusReadAt, FOCUS_READ_MS)) return;
       focusReadAt = Date.now();
       void refreshPlayer();
     });
@@ -2016,8 +2078,11 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
         if (data.type === "quit") return void await stop();
         await handlers[data.type]?.(data);
       } catch (error) {
-        const picture = data.type === "prompt" && data.images?.length && data.session && data.key;
-        send({ type: "notice", code: data.type, message: errorText(error), ...(picture ? { session: data.session, key: data.key, text: data.text } : {}) });
+        noteProblem(data.type, error);
+        // A message that could not be saved, as on a full disk, goes back to the composer whole.
+        const { session, key, text, images, libraryRef, profileSeed } = data;
+        send({ type: "notice", code: data.type, message: errorText(error), ...(data.type === "prompt" && session ? { session, text,
+          ...(key && (images?.length || libraryRef || profileSeed) ? { key } : {}), ...(libraryRef ? { libraryRef } : {}), ...(profileSeed ? { profileSeed } : {}) } : {}) });
       }
     });
     port.start();
@@ -2028,19 +2093,28 @@ export function runWindowRoom(services, { port, hostPort = null, send, quit = nu
     void modelSettings?.current?.().then((selection) => { defaults ??= selection ?? null; }, () => {});
     void modelSettings?.conversationModels?.().then((saved) => {
       for (const [session, selection] of Object.entries(saved ?? {})) if (!picks.has(session)) picks.set(session, selection);
-    }, () => {});
+      // A conversation opened before this, as after the server ended, was built on the default.
+      if (!picks.has(sessionOf(slots[0]))) return;
+      return settle(slots[0]).then(sendStatus);
+    }).catch(() => {});
     // Each launch opens a new conversation, as the terminal does; earlier ones wait in the sidebar.
-    base.startNewSession?.("app_start");
-    slots[0].runtime.reset?.();
+    // One whose server ended opens the conversation it had.
+    let resumed = false;
+    if (resume) try { base.resumeSession(resume); resumed = true; } catch { /* It was deleted, or never held a message. */ }
+    if (resumed) slots[0].runtime.restoreSession?.(); else { base.startNewSession?.("app_start"); slots[0].runtime.reset?.(); }
     const saved = sessions();
     const folderList = folders();
     shown = JSON.stringify([saved, folderList]);
     drawn = JSON.stringify([sessionOf(current), transcript(current)]);
     const session = sessionOf(current), pending = composerOf(current);
     observeComposer(session, pending);
-    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: session, pending, running: [], transcript: [] });
+    send({ type: "ready", ...status(), sessions: saved, folders: folderList, current: session, pending, running: runningSessions(), transcript: transcript(current) });
+    if (resumed || replies) lookForChanges();
+    if (resumed) sendSession(current);
     lookForLibrary();
     void sendLibrary(true).catch(() => {});
+    sendMusicFolders();
+    sendSound();
     void base.refreshLibraryCovers?.().catch(() => {});
     void refreshFirstRun();
     void refreshPlayer();

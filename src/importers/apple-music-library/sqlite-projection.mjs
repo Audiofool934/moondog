@@ -19,17 +19,17 @@ import { uuidV5 } from "../../core/uuid-v5.mjs";
 import { AppleMusicImportError } from "./parse-plist.mjs";
 import { listAppleMusicImportBatches } from "./read-batch.mjs";
 import { promoteAppleMusicImportBatches } from "./projection-records.mjs";
+import { rollBack } from "../../core/sqlite.mjs";
 import { isUuid } from "./stable-ids.mjs";
 
 export const APPLE_SQLITE_PROJECTION_VERSION = 1;
 export const APPLE_LIBRARY_SEARCH_HARD_LIMIT = 25;
-export const APPLE_LIBRARY_SEARCH_HARD_OFFSET = 10_000;
+const APPLE_LIBRARY_SEARCH_HARD_OFFSET = 10_000;
 export const APPLE_PROFILE_SUMMARY_HARD_LIMIT = 50;
 export function defaultAppleMusicProjectionPathFor(environment = process.env) {
   return path.join(resolveMoondogStateDirectory(environment), "apple-music-library", "projection.sqlite");
 }
 
-export const defaultAppleMusicProjectionPath = defaultAppleMusicProjectionPathFor();
 
 const projectionSchema = `
   PRAGMA foreign_keys = ON;
@@ -168,10 +168,6 @@ async function databaseConstructor() {
 
 function fail(code, message, options) {
   throw new AppleMusicImportError(code, message, options);
-}
-
-function compareText(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isPathInside(parent, candidate) {
@@ -640,7 +636,7 @@ export async function rebuildAppleMusicSqliteProjection({
       }
     } catch (cause) {
       try {
-        database.exec("ROLLBACK");
+        rollBack(database);
       } catch {
         // The original failure remains authoritative.
       }

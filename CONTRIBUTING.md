@@ -18,6 +18,8 @@ There is no separate contributor agreement.
 npm ci --ignore-scripts
 npm start          # the listening room
 npm run demo       # the zero-auth product loop
+npm run lint       # names nothing defines or imports; `npm test` runs it first
+npm run verify:rules  # what CI checks besides the tests, in under a minute
 npm run verify     # the complete public gate
 ```
 

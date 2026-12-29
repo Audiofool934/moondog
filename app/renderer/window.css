@@ -7,7 +7,9 @@ button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: default; -webkit-app-region: no-drag; }
 a { color: inherit; }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: 1px; border-radius: var(--r-1); }
+/* The ring follows the corner of what it is round; what has none of its own gets a small one. */
+:focus-visible { outline: 2px solid rgb(var(--ink-rgb) / 0.5); outline-offset: 1px; }
+:where(:focus-visible) { border-radius: var(--r-1); }
 [hidden] { display: none !important; }
 svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
 svg.icon.fill { fill: currentColor; stroke: none; }
@@ -32,14 +34,28 @@ img { -webkit-user-drag: none; }
 .button:hover { background: var(--press); transition: none; }
 .button:active { transform: scale(0.98); }
 .button.primary { background: var(--solid); color: var(--on-solid); }
-.button.primary:hover { background: var(--text); }
+.button.primary:hover { background: var(--solid-held); }
 .button.quiet { background: none; color: var(--text-2); }
 .button.quiet:hover { background: var(--hover); color: var(--text); }
 .button.small { height: 24px; padding: 0 9px; font-size: var(--t-small); }
 .button:disabled { opacity: 0.45; pointer-events: none; }
-.link-button { height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); font-weight: 500; color: var(--text-2); }
-.link-button:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.link-button { height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); font-weight: 500; color: var(--text-2);
+  transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
+.link-button:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
 .link-button:enabled:active { background: var(--press); }
+
+/* A tone that stays is closed by its hairline. One that only answers the pointer is not. */
+:where(.button:not(.primary, .quiet), .pick.needed, .flip .tool[aria-pressed="true"], .library-switch .tool[aria-pressed="true"], .album-order[aria-pressed="true"], .view-tab[aria-selected="true"],
+  .row:is([aria-current="true"], .selected), .shelf-row.selected, .palette-item.on, .taste-filter[aria-pressed="true"],
+  .taste-side .taste-row[aria-current="true"]:not(.open), .taste-side .taste-row.open .taste-open, .pressing-presets button[aria-pressed="true"], .pressing-notes .toggle[aria-pressed="true"],
+  .sheet-tab.on, .segments, .chip, .auth, pre) { box-shadow: var(--tone-edge); }
+/* While rows are chosen the open one has no tone, so it has no edge either. */
+:where(.selecting .row[aria-current="true"]:not(.selected)) { box-shadow: none; }
+
+/* The larger sheets of paper take the window's own curve (tokens.css). */
+@supports (corner-shape: superellipse(1.5)) {
+  :where(.sheet-card, .sheet-nav, .palette, .palette-item, .field, .you p, .you .edit, .you-image, .you-images img, .attachment, .attachment-open, .attachment img, .lightbox img, .auth) { corner-shape: superellipse(1.5); }
+}
 
 /* One quiet, theme-matched tooltip for the window, after the pointer settles. */
 .tip { position: fixed; z-index: 60; display: flex; align-items: baseline; gap: 8px; max-width: 320px; padding: 4px 8px 5px;
@@ -63,9 +79,7 @@ img { -webkit-user-drag: none; }
 
 /* ── The room's light ─────────────────────────────────────────────────────────────────────── */
 /* The cover playing is the one colour plate. Its strongest colours are printed over the whole window as
-   three smooth fields, twice: once flat and faint, and once more only where the screen's dots stand, so
-   the light has the screen's tooth and the colour stays clear. Album colour strength is the size of
-   those dots. The light is still; only its colours change, over a few seconds, when the song changes.
+   three smooth fields, flat and faint. The light is still; only its colours change, over a few seconds, when the song changes.
    Each field eases out past its own ellipse, so the light ends nowhere in an edge. It stays far too faint
    to compete with the words. */
 @property --mood-1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
@@ -80,16 +94,9 @@ img { -webkit-user-drag: none; }
       color-mix(in srgb, var(--mood-2) 7%, transparent) 95%, color-mix(in srgb, var(--mood-2) 2%, transparent) 107.5%, transparent 120%),
     radial-gradient(52% 58% at 44% 36%, var(--mood-3), color-mix(in srgb, var(--mood-3) 45%, transparent) 42%, color-mix(in srgb, var(--mood-3) 23%, transparent) 70%, color-mix(in srgb, var(--mood-3) 14%, transparent) 82.5%,
       color-mix(in srgb, var(--mood-3) 7%, transparent) 95%, color-mix(in srgb, var(--mood-3) 2%, transparent) 107.5%, transparent 120%);
-  --mood-r: calc(var(--ht-T) * (0.13 + 0.11 * var(--cover-light, 1)));
-  --mood-dot: radial-gradient(circle, #000 calc(var(--mood-r) - var(--ht-e)), transparent calc(var(--mood-r) + var(--ht-e)));
   transition: --mood-1 2.4s var(--soft), --mood-2 3.2s var(--soft), --mood-3 4s var(--soft); }
-.mood::before, .mood::after { content: ""; position: absolute; inset: 0; background: var(--mood-fields); }
-/* The flat share of the light. */
+.mood::before { content: ""; position: absolute; inset: 0; background: var(--mood-fields); }
 .mood::before { opacity: calc(0.35 + 0.2 * var(--cover-light, 1)); }
-/* The share the screen holds: the same colour, only on the dots. */
-.mood::after {
-  -webkit-mask: var(--mood-dot) var(--ht-at-a) / var(--ht-size), var(--mood-dot) var(--ht-at-b) / var(--ht-size);
-  mask: var(--mood-dot) var(--ht-at-a) / var(--ht-size), var(--mood-dot) var(--ht-at-b) / var(--ht-size); }
 .window.immersed .mood::before { opacity: calc(0.55 + 0.2 * var(--cover-light, 1)); }
 /* The cover itself is never spread behind the window. */
 .ambient { display: none; }
@@ -141,13 +148,13 @@ img { -webkit-user-drag: none; }
   color: var(--text-2); font-size: var(--t-small); transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
 .mini-song:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
 .mini-song:active { background: var(--press); }
-.mini-song img { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
-.mini-song img:not([src]) { visibility: hidden; }
-.mini-song span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-song img, .mini-record { width: 20px; height: 20px; border-radius: var(--r-sleeve); object-fit: cover; flex: none; box-shadow: var(--edge); }
+.mini-song img:not([src]), .mini-song img[src] + .mini-record { display: none; }
+.mini-record { background: var(--hover); overflow: hidden; }
+.mini-song [data-mini-song] { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Too little room for a few letters: the cover stands alone, and the words stay the button's name and tooltip. */
-.mini-song.cover-only:has(img[src]) { gap: 0; padding-inline: 4px; }
-.mini-song.cover-only:has(img[src]) span { width: 0; }
-.mini-song.cover-only img:not([src]) { display: none; }
+.mini-song.cover-only { gap: 0; padding-inline: 4px; }
+.mini-song.cover-only [data-mini-song] { width: 0; }
 .mini .tool { color: var(--text-2); }
 .mini .tool .icon { width: 14px; height: 14px; }
 /* On Air, Moondog's own channel, stands evenly spaced with the window's own controls after it, so the
@@ -170,7 +177,7 @@ img { -webkit-user-drag: none; }
 .update .done { transition: stroke-dasharray 300ms var(--soft); }
 .update .icon { width: 14px; height: 14px; }
 .update.solid { width: 22px; height: 22px; margin-inline: 3px; border-radius: 50%; background: var(--solid); color: var(--on-solid); }
-.update.solid:hover { background: var(--text); color: var(--on-solid); }
+.update.solid:hover { background: var(--solid-held); color: var(--on-solid); }
 .update.solid .ring { display: none; }
 /* Restarting dims the disc; a download in progress keeps its ring at full contrast. */
 .update.solid[aria-disabled="true"] { opacity: 0.55; }

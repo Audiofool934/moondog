@@ -1,3 +1,4 @@
+import { signalWithin } from "../core/host.mjs";
 import { musicHash, musicText, prepareMusicBundle } from "../profile/music-import-bundle.mjs";
 
 const qqHosts = ["y.qq.com", "c.y.qq.com", "i.y.qq.com", "m.y.qq.com"];
@@ -14,7 +15,7 @@ function allowedUrl(value) {
   return url;
 }
 
-export function playlistLink(input) {
+function playlistLink(input) {
   const links = String(input).match(/https?:\/\/[^\s<>"“”]+/gu) ?? [];
   if (links.length !== 1) throw new Error("Paste one playlist share link at a time.");
   return allowedUrl(links[0]);
@@ -36,7 +37,7 @@ function playlistIdentity(url) {
 
 async function responseFor(url, fetchImpl, referer, signal) {
   try {
-    return await fetchImpl(url, { redirect: "manual", signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
+    return await fetchImpl(url, { redirect: "manual", signal: signalWithin(15_000, signal),
       headers: { "User-Agent": "Mozilla/5.0 (compatible; Moondog music metadata import)", ...(referer ? { Referer: referer } : {}) } });
   } catch {
     signal?.throwIfAborted();

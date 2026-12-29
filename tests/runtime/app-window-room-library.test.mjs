@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,9 +10,11 @@ import { createWindowPreviewPlayer } from "../../app/preview-player.mjs";
 import { createPreviews } from "../../app/renderer/previews.mjs";
 import { openLibraryStore } from "../../src/core/library-store.mjs";
 import { MoondogApplication } from "../../src/core/moondog-application.mjs";
+import { createLocalMusic } from "../../src/integrations/local-music/local-music.mjs";
 import { retainedTrackFile } from "../../src/integrations/stable-audio/local-generator.mjs";
 import { choosePlaylistExport, playlistExportResult } from "../../app/platform.mjs";
-import { confirmPlaylistRefresh, libraryActions, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { addedReceipt, addTargets, collectionName, confirmPlaylistRefresh, libraryActions, localName, playlistImportQuestion, playlistImportReceipt, playlistPlaybackNotice } from "../../app/renderer/library-parts.mjs";
+import { dropHint, droppedPaths } from "../../app/renderer/drops.mjs";
 import { windowStrings } from "../../app/strings.mjs";
 import { countedPlaylistPage, id as applePlaylistId, longCatalogTracks, url as applePlaylistUrl } from "../fixtures/apple-playlist-page.mjs";
 
@@ -173,6 +175,178 @@ test("the window appends the selected Library row and reads the changed queue im
   assert.equal(messages.findLast((message) => message.type === "library-queued").state, "queued");
   const player = messages.findLast((message) => message.type === "player");
   assert.deepEqual([player.now.title, player.now.playing, player.now.progressMs, ...player.next.map((track) => track.title)], ["Current", false, 32000, "Selected"]);
+});
+
+test("Up next shows what another player takes over, and not what Spotify would go on to by itself", async (t) => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const messages = [];
+  const item = { uri: "spotify:track:current", name: "Current", artists: ["Band"] };
+  let part = { local: false, left: 1, songs: [{ title: "From a file", artists: ["Mara Vale"] }] };
+  const calls = [];
+  let starting = null;
+  let passing = false;
+  let ownFile = false;
+  const service = { currentPlayer: async () => ({ state: "available", item, device: { id: "desk" }, is_playing: true, progress_ms: 0 }),
+    queue: async () => ({ queue: [{ uri: "spotify:track:last", name: "Last here", artists: ["Band"] }, { uri: "spotify:track:auto", name: "Suggested", artists: ["Other"] }] }),
+    async next() { calls.push("service"); } };
+  const app = { ...application(store), spotifyReady: () => true, spotifyConnection: { service },
+    songsAfter: () => part,
+    onSongsAfter: () => () => {}, async skipToNextRun() { calls.push("relay"); return true; }, followPlayer: () => calls.push("followed"),
+    startingSong: () => starting, passingPlayers: () => passing, ownFilePlays: () => ownFile };
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: app, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; store.close(); });
+  await settle();
+  const player = messages.findLast((message) => message.type === "player");
+  assert.deepEqual([player.next.map((track) => track.title), player.after.map((track) => track.title)], [["Last here"], ["From a file"]]);
+  assert.deepEqual([player.further, player.afterFurther], [0, undefined]);
+  // With more songs than it shows, it says how many wait on each player.
+  part = { local: false, left: 30, songs: Array.from({ length: 11 }, (_, at) => ({ title: `File ${at}`, artists: [] })) };
+  listener({ data: { type: "control", action: "next" } });
+  await settle();
+  assert.deepEqual(calls, ["relay"]);
+  const later = messages.findLast((message) => message.type === "player");
+  assert.deepEqual([later.next.length, later.further, later.after.length, later.afterFurther], [2, 28, 8, 3]);
+  // While the service looks for the list's next song, that one is shown, and not the last one it played.
+  starting = { title: "Coming up", artists: ["Mara Vale"], album: null, image: null };
+  listener({ data: { type: "control", action: "next" } });
+  await settle();
+  const waiting = messages.findLast((message) => message.type === "player").now;
+  assert.deepEqual([waiting.title, waiting.playing, waiting.progressMs], ["Coming up", false, 0]);
+  passing = true;
+  const before = calls.length;
+  for (const action of ["next", "previous", "resume"]) listener({ data: { type: "control", action } });
+  await settle();
+  assert.equal(calls.length, before, "a press as the list changes players reaches none of them");
+  passing = false;
+  ownFile = true;
+  listener({ data: { type: "control", action: "previous" } });
+  listener({ data: { type: "control", action: "jump", ahead: 1 } });
+  await settle();
+  assert.equal(calls.length, before, "nor does going back or ahead on the service while a file plays elsewhere");
+});
+
+test("the window adds a folder of music, hears it read, and deleting the collection forgets the folder", { timeout: 15_000 }, async t => {
+  // Without this package no song is ever read; a checkout from before it was added needs npm install.
+  await import("music-metadata");
+  const root = await mkdtemp(path.join(tmpdir(), "moondog-window-folder-"));
+  const music = path.join(root, "Music");
+  await mkdir(music);
+  // A silent wave too short to say much; its name gives the song.
+  await writeFile(path.join(music, "01 - Mara Vale - Midnight Lines.wav"), Buffer.from("524946462600000057415645666d74201000000001000100401f0000401f00000100080064617461020000008080", "hex"));
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const localMusic = await createLocalMusic({ libraryStore: store, environment: { MOONDOG_STATE_HOME: path.join(root, "state"), PATH: "" } });
+  const messages = [];
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: { ...application(store), localMusic, async libraryPlaylist(id) {
+    const playlist = store.playlist(id);
+    for (const entry of playlist?.entries ?? []) entry.on_device = localMusic.has(entry.refs.local_id);
+    return playlist;
+  } }, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(async () => { quit.abort(); await room; await localMusic.close(); store.close(); await rm(root, { recursive: true, force: true }); });
+  const latest = (type) => messages.findLast((message) => message.type === type);
+  const until = async (ready) => { while (!ready()) await new Promise((resolve) => { setTimeout(resolve, 20); }); };
+  await settle();
+  assert.deepEqual(latest("music-folders").folders, []);
+
+  listener({ data: { type: "music-folder-add", path: path.join(root, "Nowhere") } });
+  await until(() => latest("notice"));
+  assert.equal(latest("notice").code, "local_music_folder_missing");
+
+  listener({ data: { type: "music-folder-add", path: music } });
+  await until(() => latest("music-folders").folders[0]?.songs === 1 && !latest("music-folders").scanning && latest("library").playlists.some((each) => each.id === "library:local"));
+  assert.equal(latest("music-folder-added").name, "Music");
+
+  // The drive goes and comes back while its songs are on screen.
+  const here = () => latest("library-playlist")?.playlist?.entries[0]?.on_device;
+  listener({ data: { type: "library-open", id: "library:local" } });
+  await until(() => here() === true);
+  await rename(music, `${music} unplugged`);
+  await localMusic.scan();
+  await until(() => here() === false);
+  await rename(`${music} unplugged`, music);
+  await localMusic.scan();
+  await until(() => here() === true);
+
+  listener({ data: { type: "library-playlist-delete", id: "library:local" } });
+  await until(() => !latest("music-folders").folders.length && !latest("library").playlists.some((each) => each.id === "library:local"));
+  assert.deepEqual(await readdir(music), ["01 - Mara Vale - Midnight Lines.wav"], "the listener's file stays");
+});
+
+test("the window follows the sound model, turns it on and off, and says why it couldn't", { timeout: 5000 }, async t => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const asked = [];
+  let changed;
+  let status = { state: "off", download: { received: 0, total: 431 }, songs: { total: 2, heard: 0, failed: 0, undecoded: 0 }, listening: false, error: null };
+  const soundAnalysis = { status: () => status, subscribe(listener) { changed = listener; return () => { changed = null; }; },
+    turnOn: async () => { asked.push("on"); status = { ...status, state: "downloading" }; changed(); }, cancel: async () => { asked.push("cancel"); },
+    turnOff: async () => { throw Object.assign(new Error("busy"), { code: "setup_busy" }); } };
+  const messages = [];
+  let listener;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: { ...application(store), soundAnalysis }, runtime, modelSettings: { async models() { return { models: [] }; } },
+    openConversation: async () => { throw new Error("unused"); } }, {
+    port: { on(_type, fn) { listener = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget(),
+  });
+  t.after(() => store.close());
+  await settle();
+  const latest = (type) => messages.findLast((message) => message.type === type);
+  assert.equal(latest("sound-analysis").sound.state, "off");
+  listener({ data: { type: "sound-on" } });
+  await settle();
+  assert.equal(latest("sound-analysis").sound.state, "downloading");
+  listener({ data: { type: "sound-cancel" } });
+  listener({ data: { type: "sound-off" } });
+  await settle();
+  assert.deepEqual(asked, ["on", "cancel"]);
+  assert.deepEqual([latest("notice").code, latest("notice").error], ["sound-analysis", "setup_busy"]);
+  quit.abort();
+  await room;
+  assert.equal(changed, null, "a closed window stops listening");
+});
+
+test("dropped folders all join the library, and what is held over the window says what will happen", () => {
+  const folder = (name) => [{ name, type: "" }, { type: "", webkitGetAsEntry: () => ({ isDirectory: true }) }];
+  const plain = (name, type) => [{ name, type }, { type, webkitGetAsEntry: () => ({ isDirectory: false }) }];
+  const drop = (...rows) => droppedPaths({ files: rows.map(([file]) => file), items: rows.map(([, item]) => item) }, (file) => `/${file.name}`);
+  assert.deepEqual(drop(folder("A"), folder("B")), { folders: ["/A", "/B"], playlists: [], file: null, songs: false });
+  assert.deepEqual(drop(plain("history.json", "application/json"), folder("A")), { folders: ["/A"], playlists: [], file: "/history.json", songs: false });
+  assert.deepEqual(drop(plain("song.flac", "audio/flac")), { folders: [], playlists: [], file: "/song.flac", songs: true });
+  assert.deepEqual(drop(plain("Night.M3U8", "audio/x-mpegurl"), plain("Mix.pls", "")), { folders: [], playlists: ["/Night.M3U8", "/Mix.pls"], file: null, songs: false });
+  assert.equal(dropHint([{ type: "" }, { type: "" }]), "dropToAddMusic");
+  assert.equal(dropHint([{ type: "application/zip" }]), "dropToImport");
+  assert.equal(dropHint([{ type: "image/png" }]), "dropToAttach");
+  assert.equal(dropHint([]), "dropToImport");
+});
+
+test("Local music is named in the window's language until the listener names it", () => {
+  const given = { id: "library:local", name: "Local music" };
+  const shown = localName(given, windowStrings("zh"));
+  assert.equal(shown.name, "本地音乐");
+  assert.equal(localName(shown, windowStrings("fr")).name, "Musique locale", "a new language renames it again");
+  assert.equal(localName({ ...given, name: "My records" }, windowStrings("zh")).name, "My records");
+  assert.equal(localName({ id: "other", name: "Local music" }, windowStrings("zh")).name, "Local music");
+});
+
+test("the new menu adds a folder of music where the desktop can choose one", async () => {
+  const sent = [];
+  const make = (native) => libraryActions({ state: {}, send: (message) => sent.push(message), t: () => windowStrings("en"), native,
+    menu: async (items) => items.find((item) => item.id === "music-folder")?.id ?? "playlist" });
+  assert.equal(await make({ chooseFolder: async () => "/music" }).newMenu({}), null);
+  await tick();
+  assert.deepEqual(sent, [{ type: "music-folder-add", path: "/music" }]);
+  assert.equal(await make({ chooseFolder: async () => null }).newMenu({}), null);
+  await tick();
+  assert.equal(sent.length, 1, "a cancelled choice adds nothing");
+  assert.equal(await make({}).newMenu({}), "playlist");
 });
 
 test("Saved and the listener's playlists offer file export offline in the sidebar and open sleeve", async () => {
@@ -550,7 +724,7 @@ test("only a native folder choice exports files and returns the actual directory
   assert.equal(result.type, "library-export-files-result");
   assert.equal(result.error, undefined);
   assert.equal(path.dirname(result.directory), directory);
-  assert.deepEqual([result.entries, result.catalogLinked, result.madeCopied, result.missingAudio, result.unlinkedSongs], [1, 0, 0, 0, 1]);
+  assert.deepEqual([result.entries, result.catalogLinked, result.audioCopied, result.missingAudio, result.unlinkedSongs], [1, 0, 0, 0, 1]);
   const files = await readdir(result.directory);
   assert.ok(files.some(file => file.endsWith(".m3u8")));
   assert.match(await readFile(path.join(result.directory, files.find(file => file.endsWith(".json"))), "utf8"), /Loose song/u);
@@ -808,6 +982,14 @@ test("Keep saves the selected recording after playback advances, using only obse
   const generated = last("preview").tracks[0].keepRef;
   await post({ type: "library-save", selection: catalog, playlistId: playlist.id });
   assert.deepEqual(store.playlist(playlist.id).entries[0].refs, { apple_music_id: ids[0] });
+  await post({ type: "library-save", selection: catalog, playlistId: playlist.id });
+  assert.deepEqual([last("library-saved").added, last("library-saved").already, store.playlist(playlist.id).entries.length], [0, 1, 1]);
+  await post({ type: "library-save", selection: catalog, playlistId: playlist.id, again: true });
+  assert.equal(store.playlist(playlist.id).entries.length, 2);
+  store.removeEntries(playlist.id, store.playlist(playlist.id).entries[1].id);
+  store.saveSourceLibrary("local", [{ title: "Mine", artist_credit: "Jon Oak", refs: { local_id: made.id } }], { name: "Local music" });
+  await post({ type: "library-save", selection: catalog, playlistId: "library:local" });
+  assert.deepEqual([last("notice").code, store.playlist("library:local").entries.length], ["library_mirrors_source", 1]);
   await post({ type: "library-save", selection: generated });
   assert.equal(store.playlist("saved").entries[0].made_id, made.id);
   retained = false;
@@ -816,6 +998,58 @@ test("Keep saves the selected recording after playback advances, using only obse
   assert.equal(store.playlist(playlist.id).entries.length, 1);
   await post({ type: "library-save" });
   assert.equal(last("notice").code, "library_recording_gone");
+});
+
+test("a song is added to a playlist with an answer, once unless asked again, whether it is a file or a service's", async (t) => {
+  const store = await openLibraryStore({ databasePath: ":memory:" });
+  const file = "0b7c6f1e-2a3d-4c5e-8f90-1a2b3c4d5e6f";
+  store.saveSourceLibrary("local", [{ title: "Pocket rain", artist_credit: "Mara Vale", refs: { local_id: file } }], { name: "Local music" });
+  store.addEntries("saved", [{ title: "First Light", artist_credit: "Luna Vale", refs: { spotify_uri: "spotify:track:one" } }]);
+  const target = store.savePlaylist({ name: "Evening" });
+  const messages = [];
+  let receive;
+  const quit = new AbortController();
+  const room = runWindowRoom({ application: application(store), runtime }, {
+    port: { on(_type, fn) { receive = fn; }, start() {} }, send: (message) => messages.push(message), quit: quit.signal, focus: new EventTarget() });
+  t.after(async () => { quit.abort(); await room; store.close(); });
+  await tick();
+  const last = (type) => messages.findLast((message) => message.type === type);
+  const send = (data) => receive({ data });
+  const count = () => store.playlist(target.id).entries.length;
+  const asked = [], notices = [];
+  const words = windowStrings("en");
+  const original = globalThis.window;
+  let accept = false;
+  globalThis.window = { moondogApp: { confirm: async (question) => { asked.push(question); return accept; } } };
+  t.after(() => { globalThis.window = original; });
+  const receipt = (data) => addedReceipt({ ...data, name: "Evening" }, { t: words, notice: (text) => notices.push(text), again: () => send({ type: "library-entries-copy", ...data.request, again: true }) });
+
+  let expected = 0;
+  for (const from of ["library:local", "saved"]) {
+    const [entry] = store.playlist(from).entries;
+    let offered;
+    const actions = libraryActions({ state: { library: store.view() }, t: () => words, send, menu: async (items) => { offered = items.find((item) => item.id === "add").submenu; return `to:${target.id}`; } });
+    const add = async () => { await actions.entryMenu(entry, null, { from, now: null }); await tick(); await receipt(last("library-copied")); await tick(); };
+    await add();
+    assert.deepEqual(offered.filter((item) => item.id).map((item) => item.label), ["New playlist", "Evening"], "a list that mirrors a folder is not offered");
+    assert.deepEqual([count(), notices.at(-1)], [expected += 1, "Saved to Evening."]);
+    accept = false;
+    await add();
+    assert.deepEqual([count(), asked.at(-1).message, asked.at(-1).confirm], [expected, "Already in Evening.", "Add again"]);
+    accept = true;
+    await add();
+    assert.equal(count(), expected += 1);
+  }
+  send({ type: "library-entries-copy", fromPlaylistId: "saved", ids: [store.playlist("saved").entries[0].id], playlistId: "library:local" });
+  await tick();
+  assert.equal(store.playlist("library:local").entries.length, 1);
+  send({ type: "library-entries-copy", fromPlaylistId: "library:local", ids: [store.playlist("library:local").entries[0].id], playlistName: "New playlist" });
+  await tick();
+  const made = last("library-made");
+  assert.deepEqual([made.unnamed, store.playlist(made.id).name, store.playlist(made.id).entries.map((entry) => entry.title)], [true, "New playlist", ["Pocket rain"]]);
+  assert.deepEqual(addTargets([], words).map((item) => item.label), ["New playlist"], "with no playlist yet there is still one to make");
+  await receipt({ added: 2, already: 1 });
+  assert.equal(notices.at(-1), "Added 2 to Evening. Already there: 1.");
 });
 
 test("the window gets the library, edits it, and hears the terminal's changes", async () => {
@@ -952,7 +1186,7 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
     const close = async () => { quit.abort(); await done; memoryStore.close(); };
     t.after(close);
     await settle();
-    return { ask: data => read({ data }), last: type => messages.findLast(message => message.type === type), close };
+    return { ask: data => read({ data }), last: type => messages.findLast(message => message.type === type), app, close };
   };
   const draft = "@After Hours\nWhat connects these tracks?";
   const location = { ref: b.id, label: "After Hours" };
@@ -968,6 +1202,16 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   await second.ask({ type: "open", id: session });
   assert.deepEqual(second.last("session").pending, { draft, libraryLocation: location });
   const send = () => second.ask({ type: "prompt", session, text: draft, libraryRef: b.id, libraryDraft: true });
+  const pending = second.app.conversationPending;
+  second.app.conversationPending = function (patch, ...rest) {
+    if (patch?.draft === "") throw new Error("There is no space left.");
+    return pending.call(this, patch, ...rest);
+  };
+  await send();
+  assert.equal(calls.length, 1, "an accepted message is asked, though its draft can't be cleared");
+  assert.equal(second.last("notice"), undefined, "and its words don't come back to be sent twice");
+  delete second.app.conversationPending;
+  calls.length = 0;
   await send();
   assert.match(calls[0], /Quartz Parade/u);
   assert.doesNotMatch(calls[0], /Lantern Arithmetic/u);
@@ -996,4 +1240,11 @@ test("a reopened Library draft keeps the picked copy and refuses to substitute a
   const raw = new DatabaseSync(databasePath);
   try { raw.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(draft, session); } finally { raw.close(); }
   assert.deepEqual(other.conversationPending(session), { draft, queued: ["A terminal request"] });
+});
+
+test("a long title is cut where it names what sounds like it", () => {
+  const t = windowStrings("en");
+  const name = (title) => collectionName({ name: title, collection: "similar" }, t);
+  assert.equal(name("Low"), "Sounds like Low");
+  assert.equal(name("a".repeat(80)), `Sounds like ${"a".repeat(47)}…`);
 });

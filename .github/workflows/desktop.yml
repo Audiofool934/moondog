@@ -1,7 +1,20 @@
 name: Desktop builds
 
 on:
+  # What the app carries or is built with.
   pull_request:
+    paths:
+      - "app/**"
+      - "src/**"
+      - "scripts/**"
+      - "contracts/**"
+      - "assets/**"
+      - "licenses/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tests/runtime/app-*.test.mjs"
+      - "tests/runtime/desktop-core-platform.test.mjs"
+      - ".github/workflows/desktop.yml"
   # A v* tag builds Windows and Linux in Publish release (release.yml), so tags are not built here too.
   push:
     branches: [main]
@@ -29,6 +42,9 @@ jobs:
             platform: linux
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request's merge commit and its base, to see what changed.
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 24.x
@@ -36,7 +52,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             app/package-lock.json
-      - run: npm install --global npm@11.16.0
       # The npm package lists macOS and Linux only, because its terminal launcher is a shell script.
       # The Windows desktop carries the same core, so its install skips that platform check.
       - run: npm ci --ignore-scripts --no-audit --no-fund ${{ runner.os == 'Windows' && '--force' || '' }}
@@ -44,14 +59,38 @@ jobs:
         working-directory: app
       - name: Check desktop platform boundaries
         run: node --test tests/runtime/app-packaging.test.mjs tests/runtime/app-updates.test.mjs tests/runtime/app-platform.test.mjs tests/runtime/desktop-core-platform.test.mjs
+      # Building and running the Windows installer takes over a minute, and only packaging changes can break it.
+      # Other pull requests run the unpacked app on Windows; main and releases always run the installer.
+      - name: Choose what to build
+        id: build
+        shell: bash
+        run: |
+          installer=true
+          if [ "$RUNNER_OS" = Windows ] && [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet HEAD^1 HEAD -- .github/workflows/desktop.yml app/package.json app/package-lock.json 'app/pack*' 'app/*release*' 'app/*update*' app/build.mjs; then
+            installer=false
+          fi
+          echo "installer=$installer" >> "$GITHUB_OUTPUT"
+      - name: Build the unpacked app
+        if: steps.build.outputs.installer == 'false'
+        run: npm run pack:dir
+        working-directory: app
+      - name: Exercise the unpacked app
+        if: steps.build.outputs.installer == 'false'
+        shell: bash
+        working-directory: app
+        run: |
+          npm run smoke
+          npm run recovery
       - name: Build native desktop installer
+        if: steps.build.outputs.installer == 'true'
         run: npm run pack
         working-directory: app
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       # The smoke check runs what a listener gets: the app the installer puts in place, and the AppImage itself.
       - name: Install and exercise the Windows installer
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.build.outputs.installer == 'true'
         shell: pwsh
         working-directory: app
         run: |
@@ -61,6 +100,8 @@ jobs:
           if (-not $installed) { throw 'The installer did not install Moondog.exe.' }
           $env:MOONDOG_SMOKE_EXECUTABLE = $installed.FullName
           npm run smoke
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run recovery
       - name: Exercise the Linux AppImage
         if: runner.os == 'Linux'
         working-directory: app
@@ -69,6 +110,7 @@ jobs:
           chmod +x "$appimage"
           # Runners have no FUSE; the AppImage runtime can extract itself and run instead.
           MOONDOG_SMOKE_EXECUTABLE="$appimage" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a npm run smoke
+          MOONDOG_SMOKE_EXECUTABLE="$appimage" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a npm run recovery
       - name: Save desktop smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -77,6 +119,7 @@ jobs:
           path: app/release/smoke/
           if-no-files-found: ignore
       - name: Save installer and update metadata
+        if: steps.build.outputs.installer == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: moondog-${{ matrix.platform }}-x64

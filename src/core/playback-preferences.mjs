@@ -1,12 +1,12 @@
-import { unwatchFile, watchFile } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveMoondogAuthFile } from "../runtime/pi/persistent-credential-store.mjs";
+import { watchSharedFile, writePrivateJson } from "./state-directory.mjs";
 
 // The music service that plays songs. Apple Music plays whole songs or 30-second previews;
 // NetEase Cloud Music plays through its own ncm-cli, for listeners in mainland China.
-export const PLAYBACK_SERVICES = Object.freeze(["spotify", "apple_music", "netease"]);
+const PLAYBACK_SERVICES = Object.freeze(["spotify", "apple_music", "netease"]);
 export const DEFAULT_PLAYBACK_SERVICE = "spotify";
 
 export function normalizePlaybackService(value) {
@@ -70,9 +70,7 @@ export async function readPlaybackPreference(environment = process.env) {
 export async function writePlaybackPreference(service, environment = process.env) {
   const value = normalizePlaybackService(service);
   if (!value) throw new Error(`Unsupported music service: ${service}`);
-  const file = resolvePlaybackPreferenceFile(environment);
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, `${JSON.stringify({ version: 1, service: value }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(resolvePlaybackPreferenceFile(environment), { version: 1, service: value });
   return value;
 }
 
@@ -86,9 +84,7 @@ export function watchPlaybackPreference(selection, { environment = process.env, 
     selection.set(saved);
     onChange?.(saved);
   };
-  const listener = () => { void follow().catch(() => {}); };
-  watchFile(file, { interval, persistent: false }, listener);
-  return () => unwatchFile(file, listener);
+  return watchSharedFile(file, { interval, onChange: () => { void follow().catch(() => {}); } });
 }
 
 /** The saved choice, or Spotify. */

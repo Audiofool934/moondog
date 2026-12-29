@@ -146,6 +146,25 @@ test("a library playlist plays up to fifty entries, songs and made tracks in one
   await until(async () => (await readdir(players.temporaryRoot)).every((name) => name === "made.wav"), "the player left preview files behind");
 });
 
+test("a song kept inside a longer file plays only its own part, and the file and its copy stay", async (t) => {
+  const players = await silentPlayers(t, ["afplay"]);
+  const environment = { ...players.environment, MOONDOG_STATE_HOME: path.join(players.temporaryRoot, "state") };
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  // Twenty letters, one for each 50 ms of eight-bit sound.
+  const file = path.join(players.temporaryRoot, "album.wav");
+  const header = Buffer.from("RIFF....WAVEfmt \x10\0\0\0\x01\0\x01\0\x14\0\0\0\x14\0\0\0\x01\0\x08\0data\x14\0\0\0", "latin1");
+  await writeFile(file, Buffer.concat([header, Buffer.from("abcdefghijklmnopqrst")]));
+  const part = (id, start_ms, end_ms) => ({ local: true, id, title: id, artist_credit: "Mara Vale", file,
+    part: { track_id: id, path: file, modified_ms: 1, start_ms, end_ms, codec: "PCM", lossless: 1, bits: 8, sample_rate: 20 } });
+  player.playList([part("one", 0, 400), part("two", 400, null)]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.deepEqual((await players.played()).map(({ bytes }) => /[a-t]+$/u.exec(bytes)?.[0]), ["abcdefgh", "ijklmnopqrst"]);
+  assert.ok((await readFile(file)).length > 40);
+  assert.equal((await readdir(path.join(environment.MOONDOG_STATE_HOME, "local-music", "converted"))).length, 2);
+});
+
 test("a new queue replaces the one playing; skip, stop, and close end the sound at once", async (t) => {
   const players = await silentPlayers(t, ["ffplay"], { seconds: 30 });
   const apple = fakeApple();
@@ -297,4 +316,16 @@ test("appending previews keeps the terminal player process and plays existing an
   assert.deepEqual((await players.played()).map(play => play.bytes), ["audio of one", "audio of two", "audio of three", "audio of four"]);
   player.stop();
   assert.equal(player.enqueuePreviews([song("five")]), null);
+});
+
+test("the terminal's player is told to turn a loud file down, and is told nothing for the rest", async (t) => {
+  const players = await silentPlayers(t, ["afplay"]);
+  await writeFile(path.join(players.bin, "afplay"), `#!/bin/sh\nprintf '1|%s|%s\\n' "$#" "$1 $2" >> "${path.join(players.bin, "..", "played.log")}"\n`);
+  const player = await createTerminalPreviewPlayer({ platform: "darwin", environment: players.environment, temporaryRoot: players.temporaryRoot });
+  t.after(() => player.close());
+  const events = record(player);
+  const file = (title, loudness) => ({ title, artist_credit: "Mara Vale", local: true, id: title, file: `/music/${title}.flac`, loudness });
+  player.playList([file("one", { on: true, song: -6, album: null, of: null, disc: 1, track: 1 }), file("two", null)]);
+  await until(() => events.at(-1)?.type === "stopped");
+  assert.deepEqual((await players.played()).map(({ args, bytes }) => [args, bytes.trim()]), [[3, "-v 0.501"], [1, "/music/two.flac"]]);
 });

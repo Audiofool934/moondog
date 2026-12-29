@@ -13,22 +13,28 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { resolveMoondogStateDirectory } from "./state-directory.mjs";
 import { albumFamily, namedLibraryRecording } from "./library-names.mjs";
+import { rollBack } from "./sqlite.mjs";
 import { parsePlaylistLink } from "../integrations/playlist-links.mjs";
 
-export const LIBRARY_SCHEMA_VERSION = 1;
+const LIBRARY_SCHEMA_VERSION = 1;
 export const SAVED_PLAYLIST_ID = "saved";
 export const MAX_DEPTH = 4;
 export const MAX_ENTRIES = 2000;
 // A whole library read from a service is one collection of its own, far larger than a playlist someone made.
-export const MAX_SOURCE_LIBRARY = 50_000;
+const MAX_SOURCE_LIBRARY = 50_000;
+// The listener's own files are all theirs to keep, so their limit is only a guard.
+const MAX_LOCAL_LIBRARY = 250_000;
+// How long one part of a long read or write may take.
+const PART_MS = 15;
 export const sourceLibraryId = (provider) => `library:${provider}`;
-const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file"]);
+const ORIGINS = new Set(["listener", "moondog", "spotify", "apple_music", "netease", "qq_music", "file", "local"]);
 // "source" marks the songs a playlist link brought in, at import or refresh; a later refresh may remove those only.
 const ADDERS = new Set(["listener", "moondog", "source"]);
 
-export const resolveLibraryPath = (environment = process.env) => path.join(resolveMoondogStateDirectory(environment), "library.sqlite");
+const resolveLibraryPath = (environment = process.env) => path.join(resolveMoondogStateDirectory(environment), "library.sqlite");
 
 const schema = `
   CREATE TABLE IF NOT EXISTS library_folders (
@@ -72,16 +78,7 @@ const schema = `
     exported_at TEXT NOT NULL,
     PRIMARY KEY (playlist_id, provider)
   ) STRICT;
-  CREATE TABLE IF NOT EXISTS library_map (
-    map_id INTEGER PRIMARY KEY CHECK (map_id = 1),
-    map_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  ) STRICT;
-  CREATE TABLE IF NOT EXISTS library_room (
-    room_id INTEGER PRIMARY KEY CHECK (room_id = 1),
-    room_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  ) STRICT;
+  -- A library made by 0.4.0-beta.13 or earlier also holds library_map and library_room. Nothing reads them, and they stay as they are.
   CREATE INDEX IF NOT EXISTS library_entries_by_playlist ON library_entries(playlist_id, position);
   CREATE INDEX IF NOT EXISTS library_entries_by_made ON library_entries(made_id) WHERE made_id IS NOT NULL;
 `;
@@ -89,12 +86,17 @@ const schema = `
 const libraryError = (code, message) => Object.assign(new Error(message), { code });
 
 // The collections the room's library face opens beside the playlists; none is stored, each is read from the entries.
-export const MADE_COLLECTION_ID = "made";
+const MADE_COLLECTION_ID = "made";
 const SEARCH_LIMIT = 200;
 export const isCollectionId = (id) => {
   const text = String(id ?? "");
   return text === MADE_COLLECTION_ID || /^(album|artist|search):/u.test(text);
 };
+// Long reads are written as steps, which a caller takes all at once or a few at a time.
+function finish(steps) {
+  for (;;) { const { done, value } = steps.next(); if (done) return value; }
+}
+
 // A credit without its guests, and the names it can stand for, shortest first: a comma can join two artists or
 // belong to one artist's own name ("Tyler, The Creator"). Past a comma, "&" can join a guest too. next is the one
 // name each goes on to.
@@ -115,14 +117,17 @@ const NAME_GOES_ON = /,(?:the .+|[js]r\.?)$/u;
 // An album and an artist go by the first artist a song credits; a duet stays under its first singer. Where that
 // artist's name ends comes from the library's other songs: at a shorter credit another song has on its own, or where
 // the credits go on to different guests. A credit that has an album to itself, or that nothing explains, stays whole.
-function artistNamer(entries) {
+function* artistNaming(entries) {
   const credits = new Set();
   const nexts = new Map();
   const albums = new Map();
   for (const entry of entries) {
+    yield;
     if (entry.kind !== "song") continue;
     const billed = billedArtist(entry.artist_credit);
     const key = creditKey(billed);
+    // The files' own tags can say where the first artist's name ends.
+    if (entry.refs?.lead_artist) credits.add(creditKey(entry.refs.lead_artist));
     credits.add(key);
     for (const { name, comma, next } of creditNames(billed)) {
       const prefix = creditKey(name);
@@ -158,13 +163,16 @@ function artistNamer(entries) {
   };
 }
 
+const artistNamer = (entries) => finish(artistNaming(entries));
+
 // An album can credit a different artist on every song, as a soundtrack or a collection does. Songs that share an
 // album's name and its cover are one album: it goes by the artist most of its songs credit, or by "Various Artists"
 // when no one credits half of them. Without a cover, a song's album goes by the song's own artist.
-function albumNamer(entries, leadArtist = artistNamer(entries)) {
+function* albumNaming(entries, leadArtist) {
   const groups = new Map();
   const groupOf = (entry) => (entry.album && entry.refs?.artwork_url ? `${fold(entry.album)}|${entry.refs.artwork_url}` : null);
   for (const entry of entries) {
+    yield;
     const group = groupOf(entry);
     if (entry.kind !== "song" || !group) continue;
     const artist = leadArtist(entry.artist_credit);
@@ -182,7 +190,7 @@ function albumNamer(entries, leadArtist = artistNamer(entries)) {
   }
   return (entry) => {
     if (entry.kind !== "song" || !entry.album) return null;
-    const artist = named.get(groupOf(entry)) ?? leadArtist(entry.artist_credit);
+    const artist = entry.refs?.album_artist ?? named.get(groupOf(entry)) ?? leadArtist(entry.artist_credit);
     return { id: `album:${fold(entry.album)}|${fold(artist)}`, artist };
   };
 }
@@ -198,17 +206,20 @@ const cleanId = (value, label) => cleanText(value, 128, label);
 const madeIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 // The ids a service gave a song, kept so the next play skips the search. Only short plain strings are kept.
+// A song from the listener's files keeps the album's artist and its own first artist when its tags name them.
 // A cached Spotify recording keeps its own title and credit, so a later Avoid is checked against it.
-const SOURCE_REF = { spotify: "spotify_uri", apple_music: "apple_music_id", netease: "netease_id", qq_music: "qq_music_id" };
+const SOURCE_REF = { spotify: "spotify_uri", apple_music: "apple_music_id", netease: "netease_id", qq_music: "qq_music_id", local: "local_id" };
 // The Music app's persistent ID identifies a local track. It cannot resolve a public Apple Music song.
 const providerRefs = [...Object.values(SOURCE_REF), "music_app_persistent_id"];
-const REF_KEYS = [...providerRefs, "spotify_title", "spotify_credit"];
+const REF_KEYS = [...providerRefs, "spotify_title", "spotify_credit", "album_artist", "lead_artist"];
+const localCover = /^moondog-media:\/\/local\/cover\/[0-9a-f]{40}\.(?:jpg|png|webp)$/u;
 function cleanRefs(refs) {
   const kept = {};
   if (!refs || typeof refs !== "object") return kept;
-  // A cover from the services' own image hosts, which the window already shows.
+  // A cover from the services' own image hosts, which the window already shows, or one found in the listener's files.
   try {
     const url = new URL(String(refs.artwork_url ?? ""));
+    if (localCover.test(url.href)) kept.artwork_url = url.href;
     if (url.protocol === "https:" && /(^|\.)(mzstatic\.com|scdn\.co|music\.126\.net)$/u.test(url.hostname) && url.href.length <= 500) kept.artwork_url = url.href;
   } catch { /* No cover. */ }
   for (const key of REF_KEYS) {
@@ -219,7 +230,7 @@ function cleanRefs(refs) {
 }
 
 /** One entry to add, as it is kept. A song has a title and an artist; a made track has its id and title. */
-export function normalizeLibraryEntry(entry) {
+function normalizeLibraryEntry(entry) {
   if (!entry || typeof entry !== "object") throw libraryError("library_invalid", "An entry must be an object.");
   const kind = entry.kind === "made" ? "made" : "song";
   if (kind === "made") {
@@ -239,7 +250,20 @@ export function normalizeLibraryEntry(entry) {
   };
 }
 
-const fold = (value) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const foldText = (text) => (/^[\0-\x7f]*$/u.test(text) ? text.toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim()
+  : text.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, " ").trim());
+// A library names the same artists and albums over and over, so the last names folded are kept.
+const FOLDED_LIMIT = 20_000;
+const folded = new Map();
+function fold(value) {
+  const text = String(value ?? "");
+  let name = folded.get(text);
+  if (name === undefined) {
+    if (folded.size >= FOLDED_LIMIT) folded.clear();
+    folded.set(text, name = foldText(text));
+  }
+  return name;
+}
 const nameKey = text => fold(text) || String(text ?? "").normalize("NFKC").trim();
 const songNameKey = entry => JSON.stringify([nameKey(entry.title), nameKey(entry.artist_credit)]);
 function recordingIds(entry) {
@@ -248,7 +272,7 @@ function recordingIds(entry) {
   for (const key of providerRefs) if (entry.refs?.[key]) ids.push(`${key}:${entry.refs[key]}`);
   return ids;
 }
-export const entryIdentity = entry => recordingIds(entry)[0] ?? `song:${nameKey(entry.title)}|${nameKey(entry.artist_credit)}`;
+const entryIdentity = entry => recordingIds(entry)[0] ?? `song:${nameKey(entry.title)}|${nameKey(entry.artist_credit)}`;
 function compatibleRecordings(a, b) {
   if (a.isrc && b.isrc && a.isrc !== b.isrc) return false;
   return providerRefs.every(key => !a.refs[key] || !b.refs[key] || a.refs[key] === b.refs[key]);
@@ -425,13 +449,15 @@ function fromLink(song, playlist, marked) {
 // Snapshot only the rows a refresh can change. Renames, folder moves and exports survive a confirmation.
 const refreshBasis = (playlist) => JSON.stringify([playlist.origin, playlist.source, playlist.entries]);
 
-export class LibraryStore {
+class LibraryStore {
   #database;
   #clock;
   #closed = false;
   #listeners = new Set();
   #refreshPlans = new WeakMap();
-  #currentIds = null;
+  #held = null;
+  #reading = null;
+  #ahead = null;
 
   constructor(database, { clock = () => new Date() } = {}) {
     this.#database = database;
@@ -441,17 +467,18 @@ export class LibraryStore {
 
   #now() { return new Date(this.#clock()).toISOString(); }
   #open() { if (this.#closed) throw libraryError("library_closed", "The library is closed."); }
+  // This connection's own writes leave its data version alone, so its surfaces hear of them here.
+  #announce() { for (const listener of this.#listeners) { try { listener(); } catch { /* A surface's redraw can't undo the write. */ } } }
   #transaction(work, notify = true) {
     this.#open();
     this.#database.exec("BEGIN IMMEDIATE");
     try {
       const result = work();
       this.#database.exec("COMMIT");
-      // This connection's own writes leave its data version alone, so its surfaces hear of them here.
-      if (notify) for (const listener of this.#listeners) { try { listener(); } catch { /* A surface's redraw can't undo the write. */ } }
+      if (notify) this.#announce();
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -537,13 +564,54 @@ export class LibraryStore {
     return { folders, playlists };
   }
 
+  hasPlaylist(id) {
+    this.#open();
+    return Boolean(this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(String(id ?? "")));
+  }
+
+  /** Where a playlist came from, or null. */
+  playlistSource(id) {
+    this.#open();
+    const row = this.#database.prepare("SELECT source_json FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
+    return row?.source_json ? JSON.parse(row.source_json) : null;
+  }
+
   /** One playlist with its entries in order, or null. An album, artist, made or search id reads a collection. */
   playlist(id) {
     this.#open();
-    if (isCollectionId(id)) return this.#gathered(String(id));
-    const row =this.#database.prepare("SELECT * FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
+    return isCollectionId(id) ? this.#gathered(String(id)) : finish(this.#playlistSteps(id));
+  }
+
+  /** The same, read in short parts, so that one of tens of thousands of songs holds nothing up. Null once the library closes. */
+  async readPlaylist(id) {
+    if (isCollectionId(id)) {
+      await this.readAhead();
+      return this.#closed ? null : this.playlist(id);
+    }
+    // A write starts it over; where writes keep coming, it is read at once.
+    for (let starts = 0; starts < 5; starts += 1) {
+      const version = this.#version();
+      const steps = this.#playlistSteps(id);
+      while (this.#version() === version) {
+        for (const until = performance.now() + PART_MS; performance.now() < until;) {
+          const { done, value } = steps.next();
+          if (done) return value;
+        }
+        await nextTurn();
+        if (this.#closed) return null;
+      }
+    }
+    return this.playlist(id);
+  }
+
+  *#playlistSteps(id) {
+    const row = this.#database.prepare("SELECT * FROM library_playlists WHERE playlist_id = ?").get(String(id ?? ""));
     if (!row) return null;
-    const entries = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? ORDER BY position, added_at").all(row.playlist_id).map(entryOf);
+    const entries = [];
+    for (const rows of this.#pagesOf(row.playlist_id)) {
+      for (const each of rows) entries.push(entryOf(each));
+      yield;
+    }
     const exports = this.#database.prepare("SELECT provider, remote_id, url, count, signature, exported_at FROM library_exports WHERE playlist_id = ? ORDER BY provider")
       .all(row.playlist_id).map((copy) => ({ provider: copy.provider, id: copy.remote_id, url: copy.url ?? null, count: copy.count,
         signature: copy.signature ?? null, exportedAt: copy.exported_at }));
@@ -553,19 +621,153 @@ export class LibraryStore {
       ...(row.playlist_id === SAVED_PLAYLIST_ID ? { saved: true } : {}), ...(exports.length ? { exports } : {}), entries };
   }
 
+  /** The entries with these ids, in the order asked for, wherever they are kept. One no longer kept is left out. */
+  entries(ids) {
+    this.#open();
+    const read = this.#database.prepare("SELECT * FROM library_entries WHERE entry_id = ?");
+    return ids.map((id) => read.get(String(id))).filter(Boolean).map(entryOf);
+  }
+
+  /** A page of every song and made track the library holds, each once: Saved first, then the playlists in their order. */
+  async songs(offset, limit) {
+    await this.readAhead();
+    if (this.#closed) return { entries: [], total: 0 };
+    const { entries } = this.#holdings();
+    return { entries: entries.slice(offset, offset + limit).map(({ playlist_ids, ...entry }) => ({ ...entry, refs: { ...entry.refs } })), total: entries.length };
+  }
+
+  /** The songs of a playlist that are these files of the listener's own (refs.local_id), without reading the rest of it. */
+  entriesOfFiles(playlistId, localIds) {
+    this.#open();
+    return this.#database.prepare(`SELECT * FROM library_entries WHERE playlist_id = ? AND kind = 'song'
+      AND json_extract(refs_json, '$.local_id') IN (SELECT value FROM json_each(?))`).all(playlistId, JSON.stringify(localIds)).map(entryOf);
+  }
+
+  // What the library holds, read again only when it changed here or in another window: a long one takes
+  // a while to read, and the wall, an album, a search and a conversation each ask for it.
+  #holdings() {
+    this.#open();
+    const version = this.#version();
+    if (this.#held?.version !== version) this.#hold(version, finish(this.#readingOf(version)));
+    return this.#held;
+  }
+  #version() { return `${this.dataVersion()}|${this.#database.prepare("SELECT total_changes() AS changes").get().changes}`; }
+  #hold(version, held) {
+    this.#held = { version, ...held };
+    this.#reading = null;
+  }
+  // The read of this version that is under way, or a new one. A write starts it over.
+  #readingOf(version) {
+    if (this.#reading?.version !== version) this.#reading = { version, steps: this.#read() };
+    return this.#reading.steps;
+  }
+
+  /**
+   * Reads the library's albums and artists in short parts, so that a large library holds nothing up. What asks for
+   * them afterwards finds them read, until the next write.
+   */
+  readAhead() {
+    return this.#ahead ??= this.#readInParts().finally(() => { this.#ahead = null; });
+  }
+  async #readInParts() {
+    let version = null;
+    for (let starts = 0; !this.#closed;) {
+      const now = this.#version();
+      if (this.#held?.version === now) return;
+      // Something that keeps writing would start it over forever, so then it is read at once.
+      if (now !== version && (starts += 1) > 20) { this.#holdings(); return; }
+      version = now;
+      const steps = this.#readingOf(version);
+      for (const until = performance.now() + PART_MS; performance.now() < until;) {
+        const { done, value } = steps.next();
+        if (done) { this.#hold(version, value); return; }
+      }
+      await nextTurn();
+    }
+  }
+
+  // Every song and made track, the albums and artists they come from (each with its songs), and the collection.
+  *#read() {
+    const entries = yield* this.#everything();
+    const leadArtist = yield* artistNaming(entries);
+    const albumOf = yield* albumNaming(entries, leadArtist);
+    const albumSongs = new Map();
+    const artistSongs = new Map();
+    // The songs of every edition of an album, and the ids an album or an artist could have gone by, with the one it goes by now.
+    const editions = new Map();
+    const families = new Map();
+    const formerIds = new Map();
+    const albums = [];
+    const artists = [];
+    // The first song names an album or an artist, and the first cover is its cover. A caller shares these, so they are frozen.
+    const sleeve = (id, songs, name) => {
+      const artwork = songs.find((entry) => entry.refs?.artwork_url)?.refs.artwork_url;
+      return Object.freeze({ id, ...name, count: songs.length, cover: artwork ? Object.freeze({ artwork_url: artwork }) : null });
+    };
+    const file = (songs, id, entry) => { const held = songs.get(id); if (held) held.push(entry); else songs.set(id, [entry]); };
+    const keepFormer = (id, now) => { if (!formerIds.has(id)) formerIds.set(id, now); };
+    for (const entry of entries) {
+      yield;
+      if (entry.kind !== "song") continue;
+      const artist = leadArtist(entry.artist_credit);
+      const artistId = `artist:${fold(artist)}`;
+      if (artist) file(artistSongs, artistId, entry);
+      const album = albumOf(entry);
+      if (album) {
+        file(albumSongs, album.id, entry);
+        const named = `${album.id}|${entry.album}`;
+        if (!families.has(named)) families.set(named, albumFamily({ ...album, name: entry.album }));
+        file(editions, families.get(named), entry);
+      }
+      const billed = billedArtist(entry.artist_credit);
+      for (const name of [...creditNames(billed).map((each) => each.name), billed]) {
+        keepFormer(`artist:${fold(name)}`, artistId);
+        if (album) keepFormer(`album:${fold(entry.album)}|${fold(name)}`, album.id);
+      }
+    }
+    for (const [id, songs] of albumSongs) { yield; albums.push(sleeve(id, songs, { name: songs[0].album, artist: albumOf(songs[0]).artist })); }
+    for (const [id, songs] of artistSongs) { yield; artists.push(sleeve(id, songs, { name: leadArtist(songs[0].artist_credit) })); }
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    yield;
+    albums.sort(byName);
+    yield;
+    artists.sort(byName);
+    const made = entries.filter((entry) => entry.kind === "made");
+    const collection = Object.freeze({
+      songs: entries.length - made.length,
+      albums: Object.freeze(albums),
+      artists: Object.freeze(artists),
+      made: Object.freeze({ id: MADE_COLLECTION_ID, count: made.length, cover: made.length ? Object.freeze({ made_id: made.at(-1).made_id }) : null }),
+    });
+    return { entries, leadArtist, albumOf, albumSongs, artistSongs, editions, formerIds, collection, words: null };
+  }
+
+  // A playlist's rows in order, a page at a time.
+  *#pagesOf(playlistId) {
+    const page = this.#database.prepare(`SELECT * FROM library_entries WHERE playlist_id = ? AND (position, added_at, entry_id) > (?, ?, ?)
+      ORDER BY position, added_at, entry_id LIMIT 200`);
+    for (let last = { position: Number.MIN_SAFE_INTEGER, added_at: "", entry_id: "" }; last;) {
+      const rows = page.all(playlistId, last.position, last.added_at, last.entry_id);
+      if (rows.length) yield rows;
+      last = rows.length === 200 ? rows.at(-1) : null;
+    }
+  }
+
   // Every song and made track in the library once, read across all its playlists: Saved first, then the playlists in
   // their order, so a song kept in several places is the one Saved holds. Each entry keeps the playlist it came from.
-  #everything(sources = false) {
-    this.#open();
-    const rows = this.#database.prepare(`SELECT e.*, p.position AS playlist_position FROM library_entries e
-      JOIN library_playlists p ON p.playlist_id = e.playlist_id ORDER BY p.position, p.playlist_id, e.position, e.added_at`).all();
+  *#everything() {
     const seen = new LibraryRecordings();
     const entries = [];
-    for (const row of rows) {
-      const entry = { ...entryOf(row), playlist_id: row.playlist_id };
-      const kept = row.playlist_id === SAVED_PLAYLIST_ID ? seen.register(entry) : seen.keep(entry);
-      if (kept === entry) entries.push(entry);
-      if (sources && !(kept.playlist_ids ??= []).includes(row.playlist_id)) kept.playlist_ids.push(row.playlist_id);
+    for (const { playlist_id: playlistId } of this.#database.prepare("SELECT playlist_id FROM library_playlists ORDER BY position, playlist_id").all()) {
+      for (const rows of this.#pagesOf(playlistId)) {
+        for (const row of rows) {
+          yield;
+          const entry = { ...entryOf(row), playlist_id: playlistId };
+          const kept = playlistId === SAVED_PLAYLIST_ID ? seen.register(entry) : seen.keep(entry);
+          if (kept === entry) entries.push(entry);
+          if (!(kept.playlist_ids ??= []).includes(playlistId)) kept.playlist_ids.push(playlistId);
+        }
+      }
     }
     return entries;
   }
@@ -573,131 +775,34 @@ export class LibraryStore {
   /**
    * The library by what it holds rather than how it is filed: the albums and artists its songs come from, and the
    * tracks Moondog made, for the room's library face. Each opens as a playlist of its own (`playlist(id)`), read only.
+   * The same library gives the same frozen object. sampleAlbums adds a few real titles to the albums it names.
    */
   collection({ sampleAlbums } = {}) {
-    const entries = this.#everything();
-    const albums = new Map();
-    const artists = new Map();
-    const made = entries.filter((entry) => entry.kind === "made");
-    const coverOf = (entry) => (entry.refs?.artwork_url ? { artwork_url: entry.refs.artwork_url } : null);
-    const leadArtist = artistNamer(entries);
-    const albumOf = albumNamer(entries, leadArtist);
-    for (const entry of entries) {
-      if (entry.kind !== "song") continue;
-      const artist = leadArtist(entry.artist_credit);
-      if (artist) {
-        const key = `artist:${fold(artist)}`;
-        const known = artists.get(key) ?? { id: key, name: artist, count: 0, cover: null };
-        known.count += 1;
-        known.cover ??= coverOf(entry);
-        artists.set(key, known);
-      }
-      const album = albumOf(entry);
-      if (album) {
-        const key = album.id;
-        const known = albums.get(key) ?? { id: key, name: entry.album, artist: album.artist, count: 0, cover: null };
-        known.count += 1;
-        known.cover ??= coverOf(entry);
-        // Give the host a few real titles in the same pass, using the exact grouping the wall opens.
-        if (sampleAlbums?.has(key) && known.count <= 3) (known.saved_songs ??= []).push(entry.title);
-        albums.set(key, known);
-      }
-    }
-    const byName = (a, b) => a.name.localeCompare(b.name);
-    return {
-      songs: entries.length - made.length,
-      albums: [...albums.values()].sort(byName),
-      artists: [...artists.values()].sort(byName),
-      made: { id: MADE_COLLECTION_ID, count: made.length, cover: made.length ? { made_id: made.at(-1).made_id } : null },
-    };
-  }
-
-  /**
-   * What the music map is drawn from: every artist with its songs and albums, most held first, and for each artist
-   * the artists it shares playlists with (Map(id -> Map(id -> shared playlists))). Saved is not a playlist here:
-   * everything the listener keeps is in it, so it says nothing about what belongs together.
-   */
-  mapArtists() {
-    const { artists, albums } = this.collection();
-    const albumsOf = new Map();
-    for (const album of albums) { const key = `artist:${fold(album.artist)}`; albumsOf.set(key, (albumsOf.get(key) ?? 0) + 1); }
-    const rows = this.#database.prepare("SELECT playlist_id, artist_credit FROM library_entries WHERE kind = 'song' AND playlist_id != ?").all(SAVED_PLAYLIST_ID);
-    const leadArtist = artistNamer(this.#everything());
-    const filed = new Map();
-    for (const row of rows) {
-      const artist = leadArtist(row.artist_credit);
-      if (!artist) continue;
-      if (!filed.has(row.playlist_id)) filed.set(row.playlist_id, new Set());
-      filed.get(row.playlist_id).add(`artist:${fold(artist)}`);
-    }
-    const together = new Map();
-    for (const held of filed.values()) {
-      // A playlist of everything says as little as Saved does.
-      if (held.size < 2 || held.size > 60) continue;
-      for (const a of held) for (const b of held) {
-        if (a === b) continue;
-        if (!together.has(a)) together.set(a, new Map());
-        together.get(a).set(b, (together.get(a).get(b) ?? 0) + 1);
-      }
-    }
-    return {
-      artists: artists.map((artist) => ({ id: artist.id, name: artist.name, songs: artist.count, albums: albumsOf.get(artist.id) ?? 0 }))
-        .sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name)),
-      together,
-    };
-  }
-
-  /** The listening room's scene as it was last kept, or null. */
-  room() {
-    this.#open();
-    const row = this.#database.prepare("SELECT room_json FROM library_room WHERE room_id = 1").get();
-    return row ? row.room_json : null;
-  }
-
-  /** Keeps the listening room's scene, or with null goes back to the room Moondog opens with. It tells every surface. */
-  saveRoom(room) {
-    return this.#transaction(() => {
-      if (!room) { this.#database.prepare("DELETE FROM library_room WHERE room_id = 1").run(); return; }
-      this.#database.prepare(`INSERT INTO library_room(room_id, room_json, updated_at) VALUES (1, ?, ?)
-        ON CONFLICT(room_id) DO UPDATE SET room_json = excluded.room_json, updated_at = excluded.updated_at`).run(JSON.stringify(room), this.#now());
-    });
-  }
-
-  /** The music map as it was last kept, or null. */
-  map() {
-    this.#open();
-    const row = this.#database.prepare("SELECT map_json FROM library_map WHERE map_id = 1").get();
-    return row ? row.map_json : null;
-  }
-
-  /** Keeps the music map. It tells no surface: the map changes only when the caller made it change. */
-  saveMap(map) {
-    return this.#transaction(() => {
-      this.#database.prepare(`INSERT INTO library_map(map_id, map_json, updated_at) VALUES (1, ?, ?)
-        ON CONFLICT(map_id) DO UPDATE SET map_json = excluded.map_json, updated_at = excluded.updated_at`).run(JSON.stringify(map), this.#now());
-    }, false);
+    const { collection, albumSongs } = this.#holdings();
+    if (!sampleAlbums) return collection;
+    return { ...collection, albums: collection.albums.map((album) => (sampleAlbums.has(album.id)
+      ? { ...album, saved_songs: albumSongs.get(album.id).slice(0, 3).map((entry) => entry.title) } : album)) };
   }
 
   // A collection the face opens: an album, an artist, the made tracks, or a search, shaped as a playlist without a
   // place of its own. Its entries keep their real ids, so playing, keeping and copying them work as from a playlist.
   #gathered(id) {
-    const entries = this.#everything(id.startsWith("album:"));
-    const songs = (wanted) => entries.filter((entry) => entry.kind === "song" && wanted(entry));
+    const held = this.#holdings();
+    const { entries, leadArtist, albumOf, albumSongs, artistSongs, editions } = held;
+    // Callers get entries of their own. Only an album says which playlists its songs are in.
+    const own = ({ playlist_ids, ...entry }) => ({ ...entry, refs: { ...entry.refs } });
+    const ownOfAlbum = (entry) => ({ ...own(entry), playlist_ids: [...entry.playlist_ids] });
     if (id === MADE_COLLECTION_ID) {
-      return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse() };
+      return { id, name: "Made by Moondog", collection: "made", entries: entries.filter((entry) => entry.kind === "made").reverse().map(own) };
     }
     if (id.startsWith("album:")) {
-      const albumOf = albumNamer(entries);
-      const found = songs((entry) => albumOf(entry)?.id === id);
+      const found = (albumSongs.get(id) ?? []).map(ownOfAlbum);
       if (!found.length) return this.#renamed(id);
       const album = { id, name: found[0].album, artist: albumOf(found[0]).artist, collection: "album", entries: found };
       // A title-only save can refer to a song on a named edition. Share provenance only
       // for unambiguous matches, without changing either recording or its playlist.
       const family = albumFamily(album);
-      const siblings = songs(entry => {
-        const release = albumOf(entry);
-        return release && release.id !== id && albumFamily({ ...release, name: entry.album }) === family;
-      });
+      const siblings = editions.get(family).filter((entry) => albumOf(entry).id !== id);
       // A catalog track may only have been kept on a sibling edition. Keep the
       // recording id as evidence for the open album, never add it to its saved rows.
       if (siblings.length) album.relatedSources = Object.fromEntries(siblings.filter(entry => entry.refs.apple_music_id)
@@ -711,20 +816,17 @@ export class LibraryStore {
       return album;
     }
     if (id.startsWith("artist:")) {
-      const leadArtist = artistNamer(entries);
-      const found = songs((entry) => `artist:${fold(leadArtist(entry.artist_credit))}` === id);
+      const found = artistSongs.get(id) ?? [];
       if (!found.length) return this.#renamed(id);
       // Album by album, then the loose songs, each in the order it was kept.
       const ordered = [...found].sort((a, b) => (a.album ? 0 : 1) - (b.album ? 0 : 1) || String(a.album ?? "").localeCompare(String(b.album ?? "")));
-      return { id, name: leadArtist(found[0].artist_credit), collection: "artist", entries: ordered };
+      return { id, name: leadArtist(found[0].artist_credit), collection: "artist", entries: ordered.map(own) };
     }
     if (id.startsWith("search:")) {
       const words = fold(id.slice(7)).split(" ").filter(Boolean);
       if (!words.length) return null;
-      const found = entries.filter((entry) => {
-        const text = fold(`${entry.title} ${entry.artist_credit} ${entry.album ?? ""}`);
-        return words.every((word) => text.includes(word));
-      }).slice(0, SEARCH_LIMIT);
+      held.words ??= entries.map((entry) => foldText(`${entry.title} ${entry.artist_credit} ${entry.album ?? ""}`));
+      const found = entries.filter((_entry, index) => words.every((word) => held.words[index].includes(word))).slice(0, SEARCH_LIMIT).map(own);
       return { id, name: id.slice(7), collection: "search", entries: found };
     }
     return null;
@@ -736,39 +838,10 @@ export class LibraryStore {
     return now ? { ...this.#gathered(now), id } : null;
   }
 
-  // Every id the library's albums and artists go by or could have gone by, with the one they go by now. A
-  // conversation asks for many of them each time it is shown, so they are read again only when the library changed.
-  #collectionIds() {
-    this.#open();
-    const { changes } = this.#database.prepare("SELECT total_changes() AS changes").get();
-    const version = `${this.dataVersion()}|${changes}`;
-    if (this.#currentIds?.version === version) return this.#currentIds.ids;
-    const entries = this.#everything().filter((entry) => entry.kind === "song");
-    const leadArtist = artistNamer(entries);
-    const albumOf = albumNamer(entries, leadArtist);
-    const artistId = (name) => `artist:${fold(name)}`;
-    const ids = new Map();
-    const former = new Map();
-    const keepFormer = (id, now) => { if (!former.has(id)) former.set(id, now); };
-    for (const entry of entries) {
-      const album = albumOf(entry)?.id;
-      const artist = artistId(leadArtist(entry.artist_credit));
-      ids.set(artist, artist);
-      if (album) ids.set(album, album);
-      const billed = billedArtist(entry.artist_credit);
-      for (const name of [...creditNames(billed).map((each) => each.name), billed]) {
-        keepFormer(artistId(name), artist);
-        if (album) keepFormer(`album:${fold(entry.album)}|${fold(name)}`, album);
-      }
-    }
-    for (const [id, now] of former) if (!ids.has(id)) ids.set(id, now);
-    this.#currentIds = { version, ids };
-    return ids;
-  }
-
   /** The id an album or an artist goes by now, for an id kept while its credit was read another way; null when it is gone. */
   currentCollectionId(id) {
-    return this.#collectionIds().get(id) ?? null;
+    const { albumSongs, artistSongs, formerIds } = this.#holdings();
+    return albumSongs.has(id) || artistSongs.has(id) ? id : formerIds.get(id) ?? null;
   }
 
   /** Playlists whose names hold the words, best first, for the agent and the terminal. */
@@ -877,13 +950,58 @@ export class LibraryStore {
    * the collection to what the service holds now: a song still there keeps its entry, a new one is added, one
    * that left is removed. A song the listener put in the collection themselves stays.
    */
-  saveSourceLibrary(provider, songs, { name, complete = true } = {}) {
+  saveSourceLibrary(provider, songs, options) {
+    const { incoming, ...result } = this.#transaction(() => {
+      const work = this.#sourceLibrary(provider, songs, options);
+      for (;;) { const { done, value } = work.next(); if (done) return value; }
+    });
+    const leadArtist = artistNamer(incoming);
+    const albums = new Set(incoming.filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
+    return { ...result, albums: albums.size };
+  }
+
+  /**
+   * The same, for a library large enough that one write would hold every window up: it is written in short parts,
+   * with a wait between them, and the library's surfaces hear of it at the end. When something else writes to the
+   * library meanwhile, the rest is written at once, from what is there then.
+   */
+  async fillSourceLibrary(provider, songs, options, wait) {
+    const work = this.#sourceLibrary(provider, songs, options);
+    const playlist = this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?");
+    let version = null;
+    for (;;) {
+      const part = this.#transaction(() => {
+        if (version !== null && (this.dataVersion() !== version || !playlist.get(sourceLibraryId(provider)))) return null;
+        version = this.dataVersion();
+        return work.next();
+      }, false);
+      if (!part) { this.saveSourceLibrary(provider, songs, options); return; }
+      if (part.done) break;
+      await wait();
+    }
+    this.#announce();
+  }
+
+  // Yields every few milliseconds, where what is written so far can stand on its own.
+  *#sourceLibrary(provider, songs, { name, complete = true, partMs = PART_MS } = {}) {
     if (!Object.hasOwn(SOURCE_REF, provider)) throw libraryError("library_invalid", "That service has no library to keep.");
     if (!Array.isArray(songs)) throw libraryError("library_invalid", "The source must supply a list of songs.");
+    let since = performance.now();
+    const due = () => performance.now() - since > partMs;
+    const playlistId = sourceLibraryId(provider);
+    const at = this.#now();
+    const source = JSON.stringify({ provider, kind: "library", read_at: at });
+    if (this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(playlistId)) {
+      this.#database.prepare("UPDATE library_playlists SET source_json = ? WHERE playlist_id = ?").run(source, playlistId);
+    } else {
+      this.#database.prepare(`INSERT INTO library_playlists(playlist_id, folder_id, name, origin, source_json, position, created_at, updated_at)
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`).run(playlistId, cleanText(name, 120, "Playlist name"), provider, source, 1e9, at, at);
+      this.#place({ id: playlistId, kind: "playlist" }, null, null);
+    }
     const keyOf = (entry) => JSON.stringify([entry.refs?.[SOURCE_REF[provider]] ?? "", nameKey(entry.title), nameKey(entry.artist_credit), nameKey(entry.album ?? "")]);
     const incoming = new Map();
     let unreadable = 0;
-    for (const song of songs.slice(0, MAX_SOURCE_LIBRARY)) {
+    for (const song of songs.slice(0, provider === "local" ? MAX_LOCAL_LIBRARY : MAX_SOURCE_LIBRARY)) {
       try {
         const entry = normalizeLibraryEntry({ ...song, kind: "song" });
         const key = keyOf(entry);
@@ -892,59 +1010,79 @@ export class LibraryStore {
         if (error.code !== "library_invalid") throw error;
         unreadable += 1;
       }
+      if (due()) { yield; since = performance.now(); }
     }
-    return this.#transaction(() => {
-      const playlistId = sourceLibraryId(provider);
-      const at = this.#now();
-      const source = JSON.stringify({ provider, kind: "library", read_at: at });
-      if (this.#database.prepare("SELECT 1 FROM library_playlists WHERE playlist_id = ?").get(playlistId)) {
-        this.#database.prepare("UPDATE library_playlists SET source_json = ? WHERE playlist_id = ?").run(source, playlistId);
-      } else {
-        this.#database.prepare(`INSERT INTO library_playlists(playlist_id, folder_id, name, origin, source_json, position, created_at, updated_at)
-          VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`).run(playlistId, cleanText(name, 120, "Playlist name"), provider, source, 1e9, at, at);
-        this.#place({ id: playlistId, kind: "playlist" }, null, null);
-      }
-      const rows = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? ORDER BY position").all(playlistId);
-      const held = new Map();
-      const own = [];
-      for (const row of rows) {
-        if (row.added_by !== "source") { own.push(row.entry_id); continue; }
+    const held = new Map();
+    const own = [];
+    const rows = [];
+    const page = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id = ? AND (position, entry_id) > (?, ?) ORDER BY position, entry_id LIMIT 500");
+    for (let last = { position: -1, entry_id: "" }; last;) {
+      const some = page.all(playlistId, last.position, last.entry_id);
+      for (const row of some) {
+        rows.push(row);
+        if (row.added_by !== "source") { own.push(row); continue; }
         const key = keyOf(entryOf(row));
         if (!held.has(key)) held.set(key, row);
       }
-      const keptIds = new Set();
-      const update = this.#database.prepare("UPDATE library_entries SET album = ?, refs_json = ? WHERE entry_id = ?");
-      const insert = this.#database.prepare(`INSERT INTO library_entries(entry_id, playlist_id, position, kind, title, artist_credit, album, isrc, made_id, refs_json, added_by, added_at)
-        VALUES (?, ?, ?, 'song', ?, ?, ?, ?, NULL, ?, 'source', ?)`);
-      const order = [];
-      let added = 0;
-      for (const [key, entry] of incoming) {
-        const row = held.get(key);
-        if (row) {
-          const refs = JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...entry.refs });
-          if (refs !== row.refs_json) update.run(entry.album, refs, row.entry_id);
-          keptIds.add(row.entry_id);
-          order.push(row.entry_id);
-        } else {
-          const entryId = randomUUID();
-          insert.run(entryId, playlistId, 1e9, entry.title, entry.artist_credit, entry.album, entry.isrc, JSON.stringify(entry.refs), at);
-          order.push(entryId);
-          added += 1;
+      last = some.at(-1);
+      if (due()) { yield; since = performance.now(); }
+    }
+    const kept = new Set();
+    const update = this.#database.prepare("UPDATE library_entries SET title = ?, artist_credit = ?, album = ?, isrc = ?, refs_json = ? WHERE entry_id = ?");
+    const move = this.#database.prepare("UPDATE library_entries SET position = ? WHERE entry_id = ?");
+    const insert = this.#database.prepare(`INSERT INTO library_entries(entry_id, playlist_id, position, kind, title, artist_credit, album, isrc, made_id, refs_json, added_by, added_at)
+      VALUES (?, ?, ?, 'song', ?, ?, ?, ?, NULL, ?, 'source', ?)`);
+    let position = 0;
+    const place = (row) => { if (row.position !== position) move.run(position, row.entry_id); position += 1; };
+    let added = 0;
+    for (const [key, entry] of incoming) {
+      const row = held.get(key);
+      if (row) {
+        const refs = JSON.stringify({ ...JSON.parse(row.refs_json || "{}"), ...entry.refs });
+        // The key leaves out capitals, accents and punctuation, so the names can still differ.
+        const isrc = entry.isrc ?? row.isrc;
+        if (refs !== row.refs_json || row.title !== entry.title || row.artist_credit !== entry.artist_credit || row.album !== entry.album || row.isrc !== isrc) {
+          update.run(entry.title, entry.artist_credit, entry.album, isrc, refs, row.entry_id);
         }
+        kept.add(row.entry_id);
+        place(row);
+      } else {
+        insert.run(randomUUID(), playlistId, position, entry.title, entry.artist_credit, entry.album, entry.isrc, JSON.stringify(entry.refs), at);
+        position += 1;
+        added += 1;
       }
-      // A reading that did not reach the end says nothing about the songs it did not reach; they stay.
-      let removed = 0;
-      const remove = this.#database.prepare("DELETE FROM library_entries WHERE entry_id = ?");
-      for (const row of rows) {
-        if (row.added_by !== "source" || keptIds.has(row.entry_id)) continue;
-        if (complete) { remove.run(row.entry_id); removed += 1; } else order.push(row.entry_id);
-      }
-      this.#renumberEntries([...order, ...own]);
-      this.#touch(playlistId);
-      const leadArtist = artistNamer([...incoming.values()]);
-      const albums = new Set([...incoming.values()].filter((entry) => entry.album).map((entry) => `${fold(entry.album)}|${fold(leadArtist(entry.artist_credit))}`));
-      return { playlist_id: playlistId, songs: incoming.size, albums: albums.size, added, removed, kept: keptIds.size, unreadable, complete: complete === true };
-    });
+      if (due()) { yield; since = performance.now(); }
+    }
+    // A reading that did not reach the end says nothing about the songs it did not reach; they stay.
+    let removed = 0;
+    const remove = this.#database.prepare("DELETE FROM library_entries WHERE entry_id = ?");
+    for (const row of rows) {
+      if (row.added_by !== "source" || kept.has(row.entry_id)) continue;
+      if (complete) { remove.run(row.entry_id); removed += 1; } else place(row);
+      if (due()) { yield; since = performance.now(); }
+    }
+    for (const row of own) place(row);
+    this.#touch(playlistId);
+    if (provider === "local") this.#renameFiles(playlistId, incoming.values());
+    return { incoming: [...incoming.values()], playlist_id: playlistId, songs: incoming.size, added, removed, kept: kept.size, unreadable, complete: complete === true };
+  }
+
+  // The listener's own files are named by their tags, so a file that was tagged anew has its new names in every
+  // playlist it is in. A song that a service named keeps the service's.
+  #renameFiles(playlistId, songs) {
+    const copies = this.#database.prepare("SELECT * FROM library_entries WHERE playlist_id != ? AND kind = 'song' AND refs_json LIKE '%\"local_id\"%'").all(playlistId);
+    if (!copies.length) return;
+    const files = new Map();
+    for (const song of songs) files.set(song.refs.local_id, song);
+    const rename = this.#database.prepare("UPDATE library_entries SET title = ?, artist_credit = ?, album = ?, isrc = ?, refs_json = ? WHERE entry_id = ?");
+    for (const row of copies) {
+      const held = JSON.parse(row.refs_json);
+      const file = files.get(held.local_id);
+      if (!file || Object.entries(SOURCE_REF).some(([service, ref]) => service !== "local" && held[ref])) continue;
+      const refs = JSON.stringify(file.refs);
+      if (row.title === file.title && row.artist_credit === file.artist_credit && row.album === file.album && row.isrc === file.isrc && row.refs_json === refs) continue;
+      rename.run(file.title, file.artist_credit, file.album, file.isrc, refs, row.entry_id);
+    }
   }
 
   deletePlaylist(id) {
@@ -959,10 +1097,11 @@ export class LibraryStore {
     });
   }
 
-  #add(playlistId, entries, { addedBy = "listener", beforeId = null } = {}) {
+  #add(playlistId, entries, { addedBy = "listener", beforeId = null, repeats = true } = {}) {
     const list = (Array.isArray(entries) ? entries : [entries]).map(normalizeLibraryEntry);
     // Saved holds each song once; a playlist may hold one twice, as a set can.
-    const once = playlistId === SAVED_PLAYLIST_ID;
+    const saved = playlistId === SAVED_PLAYLIST_ID;
+    const once = saved || !repeats;
     const rows = this.#database.prepare(`SELECT ${once ? "*" : "entry_id"} FROM library_entries WHERE playlist_id = ? ORDER BY position`).all(playlistId);
     const known = new LibraryRecordings();
     if (once) for (const row of rows) known.register(entryOf(row));
@@ -972,7 +1111,7 @@ export class LibraryStore {
       const kept = once ? known.keep(entry) : entry;
       if (kept !== entry) {
         already++;
-        if (kept.id && entry.kind === "song") this.#database.prepare("UPDATE library_entries SET refs_json = ?, album = ?, isrc = ? WHERE entry_id = ?")
+        if (saved && kept.id && entry.kind === "song") this.#database.prepare("UPDATE library_entries SET refs_json = ?, album = ?, isrc = ? WHERE entry_id = ?")
           .run(JSON.stringify(kept.refs), kept.album ?? null, kept.isrc ?? null, kept.id);
         continue;
       }
@@ -991,7 +1130,7 @@ export class LibraryStore {
     // Saved shows the newest first; a playlist adds at the end, or before the entry it was dropped on.
     const order = rows.map((row) => row.entry_id);
     const before = beforeId ? order.indexOf(beforeId) : -1;
-    if (playlistId === SAVED_PLAYLIST_ID && !beforeId) order.unshift(...ids);
+    if (saved && !beforeId) order.unshift(...ids);
     else order.splice(before < 0 ? order.length : before, 0, ...ids);
     this.#renumberEntries(order);
     this.#touch(playlistId);
@@ -1002,12 +1141,12 @@ export class LibraryStore {
     order.forEach((entryId, index) => update.run(index, entryId));
   }
 
-  /** Adds songs or made tracks to a playlist (Saved when none is named). */
-  addEntries(playlistId = SAVED_PLAYLIST_ID, entries, { addedBy = "listener", beforeId = null } = {}) {
+  /** Adds songs or made tracks to a playlist (Saved when none is named). Without repeats, one it already has is left out. */
+  addEntries(playlistId = SAVED_PLAYLIST_ID, entries, { addedBy = "listener", beforeId = null, repeats = true } = {}) {
     return this.#transaction(() => {
       const id = cleanId(playlistId ?? SAVED_PLAYLIST_ID, "Playlist");
       this.#requirePlaylist(id);
-      return { playlist_id: id, ...this.#add(id, entries, { addedBy, beforeId }) };
+      return { playlist_id: id, ...this.#add(id, entries, { addedBy, beforeId, repeats }) };
     });
   }
 

@@ -10,6 +10,9 @@ import { projectSpotifyRecentActivity } from "../../src/integrations/spotify/rec
 import { openEphemeralListeningHistoryStore } from "../../src/profile/listening-history-store.mjs";
 import { buildTasteProfileModel, readTasteReviewProfile } from "../../src/surfaces/cli/taste-profile-model.mjs";
 
+// The dates below are read where UTC is the listener's own time.
+process.env.TZ = "UTC";
+
 const subjectId = "11111111-1111-4111-8111-111111111111";
 const evidence = (number) => `20000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 
@@ -49,6 +52,17 @@ test("a short timed session shows a localized upper bound on rounded listening h
   assert.equal(buildTasteProfileModel(measured).summaryLines[0], "1 play · <0.1 h · 1 track");
   assert.match(buildTasteProfileModel(measured, screenTranslator("pt")).summaryLines[0], /<0,1 h/u);
   assert.equal(buildTasteProfileModel({ coverage }).summaryLines[0], "1 play · 0 h · 1 track");
+});
+
+test("the days on the Taste page are the listener's own, as on its record", (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  process.env.TZ = "America/Los_Angeles";
+  const lines = (earliest, latest) => buildTasteProfileModel({ coverage: { effective_listening_events: 1 },
+    listening_source: { providers: ["local"], listening_range: { earliest, latest } } }).summaryLines.join("\n");
+  assert.match(lines("2026-12-27T01:10:00.000Z", "2026-12-27T09:00:00.000Z"), /2026-12-26 to 2026-12-27/u);
+  // A date without a time is that day everywhere.
+  assert.match(lines("2026-12-26", "2026-12-27"), /2026-12-26 to 2026-12-27/u);
 });
 
 test("taste review merges structured identities and retains every evidence source", () => {

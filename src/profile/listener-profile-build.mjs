@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { avoidKey } from "../core/listener-avoids.mjs";
 import { rankingTimeCoverage, recordedShare } from "./recorded-measures.mjs";
 
-export const LISTENER_PROFILE_ANALYSIS_VERSION = "listener-profile/2";
+const LISTENER_PROFILE_ANALYSIS_VERSION = "listener-profile/2";
 // Bump this whenever the same stored data can give a different input digest or dossier. An older
 // Moondog leaves a reading with a higher synthesis number to the version that wrote it.
 export const LISTENER_PROFILE_SYNTHESIS_VERSION = "listener-synthesis/6";
@@ -92,7 +92,7 @@ function sectionSemantics(section, time, rows) {
   return common;
 }
 
-export function stableJson(value) {
+function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.keys(value).sort()
     .filter(key => value[key] !== undefined).map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
@@ -364,7 +364,7 @@ function validateClaim(input, raw) {
 }
 
 /** Direct choices come from the listener's own records, never from the model. */
-export function listenerAssertionClaims(input) {
+function listenerAssertionClaims(input) {
   return [...input.evidence.values()].filter(entry => LISTENER_SECTIONS.has(entry.section)).map(({ reference_id, section, data }) => {
     const stance = section === "listener_avoids" ? "avoid" : "like";
     const direct = Boolean(data.correction_id);
@@ -461,7 +461,12 @@ function onlyLaterListening(revision, input) {
     input.historyDigests?.[previous.latest_played_at] === revision.history_through_digest);
 }
 
-export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId, includeBuildStatus = false } = {}) {
+const highlightsOf = revision => revision.highlight_claim_ids.map(id => {
+  const index = revision.claims.findIndex(claim => claim.claim_id === id);
+  return { ...revision.claims[index], finding_number: index + 1 };
+});
+
+export function readListenerProfile({ input, getInput, store, getChoices }, { offset = 0, limit = 12, claimId, revisionId, includeBuildStatus = false, unchecked = false } = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new TypeError("Saved profile page is invalid");
   }
@@ -475,11 +480,18 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
     return { state: "missing", total_claims: 0, claims: [], next_offset: null, ...(choices ? { listener_choices: choices } : {}),
       ...(failure ? { last_build_failure: failure } : {}) };
   }
+  const analysisHolds = revision.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION &&
+    CHECKED_PROFILE_STATES.has(revision.verification?.state);
+  if (unchecked) {
+    // Comparing the reading with a long history takes a while. The listener's choices are read apart from it.
+    const choices = getChoices?.();
+    return { state: analysisHolds ? "unchecked" : "stale", revision_id: revision.revision_id, sequence: revision.sequence, built_at: revision.built_at,
+      verification: revision.verification, summary: revision.summary, coverage: revision.coverage,
+      highlights: highlightsOf(revision), ...(choices ? { listener_choices: choices } : {}) };
+  }
   // Most new listeners have no saved reading. Do not scan their source archive
   // merely to tell an ordinary conversation that the reading is missing.
   input ??= getInput(revision.history_through_digest ? revision.coverage?.coverage?.latest_played_at : null);
-  const analysisHolds = revision.synthesis_version === LISTENER_PROFILE_SYNTHESIS_VERSION &&
-    CHECKED_PROFILE_STATES.has(revision.verification?.state);
   const state = analysisHolds && revision.input_digest === input.input_digest ? "current" : "stale";
   const result = {
     state,
@@ -493,10 +505,7 @@ export function readListenerProfile({ input, getInput, store, getChoices }, { of
     total_claims: revision.claims.length,
     claims: revision.claims.slice(offset, offset + limit), offset,
     next_offset: offset + limit < revision.claims.length ? offset + limit : null,
-    highlights: revision.highlight_claim_ids.map(id => {
-      const index = revision.claims.findIndex(claim => claim.claim_id === id);
-      return { ...revision.claims[index], finding_number: index + 1 };
-    }),
+    highlights: highlightsOf(revision),
     listener_assertions: revision.claims.flatMap((claim, index) => claim.kind === "listener_assertion"
       ? [{ ...claim, finding_number: index + 1 }] : []),
     ...listenerChoices(input.evidence ?? new Map(), new Map(Object.entries(revision.evidence ?? {}))),
@@ -526,17 +535,19 @@ export function compactListenerProfile(value) {
   const behind = value.state === "stale" && value.newer_listening_only === true;
   // A stale reading still shows what it said, marked as the previous one, under the current choices.
   const previous = value.state === "stale" && !behind && typeof value.summary === "string";
+  const unchecked = value.state === "unchecked";
   const since = value.choices_since_reading;
   return {
     state: behind ? "current_through" : value.state, revision_id: value.revision_id, sequence: value.sequence, built_at: value.built_at,
-    ...(value.state === "current" || behind || previous ? {
+    ...(value.state === "current" || behind || previous || unchecked ? {
       ...(behind ? { note: "Built from listening up to coverage.last_played_at. Plays stored since then are not in this reading; listening coverage shows them. Listener choices and analysis are unchanged." } : {}),
+      ...(unchecked ? { note: "Built from listening up to coverage.last_played_at. The history is still being read, so whether this reading is current is not known yet. Where it differs from listener_choices, the listener's choices win." } : {}),
       ...(previous ? { previous_reading: true,
         note: "This is a previous reading. Its listening history, collection evidence, listener choices or analysis has changed. Use current evidence for recommendations. Where it differs from listener_choices, the listener's choices win. The saved summary and findings are historical." } : {}),
       summary: value.summary,
       claims: value.highlights,
       // A previous reading's own choices may be out of date; listener_choices holds the current ones.
-      ...(previous ? {} : { listener_assertions: value.listener_assertions }),
+      ...(previous || unchecked ? {} : { listener_assertions: value.listener_assertions }),
       coverage: { listening_events: coverage.effective_listening_events ?? null,
         first_played_at: coverage.earliest_played_at ?? null, last_played_at: coverage.latest_played_at ?? null,
         library_tracks: coverage.apple_library_tracks ?? null },

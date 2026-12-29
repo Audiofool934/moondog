@@ -1,6 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { watchForWake } from "../../core/host.mjs";
 import { isMoondogProvider, moondogRefusal } from "./moondog-model.mjs";
+import { noteProblem } from "../../core/recent-problems.mjs";
 
 const maximumRetries = 2;
 const retryableCodes = new Set([
@@ -23,10 +25,20 @@ const connectionMessagePattern = /^(?:fetch failed|failed to fetch|network (?:er
 const credentialMessagePattern = /(?:access|refresh|id)[_ -]?token|api[_ -]?key|authentication|unauthorized|forbidden|quota|billing/iu;
 const credentialBearingErrorPattern = /(?:access|refresh|id)[_ -]?token|api[_ -]?key|authorization\s*[:=]\s*bearer|oauth\s+(?:auth|refresh|token)|credential\s+store/iu;
 
+const unauthorizedPattern = /^\s*(?:HTTP\s*)?401\b/iu;
+// These can name the key too, but the key itself was accepted.
+const acceptedKeyPattern = /^\s*(?:HTTP\s*)?(?:402|429|5\d\d)\b|quota|billing|rate[ _-]?limit/iu;
+
+/** Whether the provider refused the saved sign-in or key itself, so asking again cannot help. */
+export function isModelSignInRefusal(value) {
+  return typeof value === "string" && (unauthorizedPattern.test(value) ||
+    (credentialBearingErrorPattern.test(value) && !acceptedKeyPattern.test(value)));
+}
+
 export function safeProviderErrorMessage(value, provider) {
   const message = typeof value === "string" && value.trim()
     ? value.trim() : "The model provider request failed.";
-  if (credentialBearingErrorPattern.test(message)) {
+  if (unauthorizedPattern.test(message) || credentialBearingErrorPattern.test(message)) {
     return `${provider === "openai" ? "OpenAI" : provider} authentication failed. Run moondog auth login ${provider}${provider === "openai" ? " --chatgpt, or with an API key," : ""} and try again.`;
   }
   return message;
@@ -111,7 +123,59 @@ async function retryDelay(milliseconds, signal) {
   await delay(milliseconds, undefined, { signal });
 }
 
-/** Recover rejected model HTTP fetches, and overloaded answers, before a stream exists. */
+// A connection can die while the computer sleeps, and nothing says so after it wakes: the reply would stay silent
+// for minutes. One that says nothing for this long after a wake is given up like any other lost connection.
+const WAKE_SILENCE_MS = 20_000;
+// What arrives right after a wake may have been received before the sleep, so it doesn't prove the connection.
+const WAKE_LEFTOVERS_MS = 2_000;
+
+function wakeGuard(signal, { watch, silenceMs }) {
+  const lost = new AbortController();
+  let late = null;
+  let wokeAt = 0;
+  const arm = () => {
+    clearTimeout(late);
+    late = setTimeout(() => lost.abort(Object.assign(new Error("The connection was lost while the computer slept."), { code: "ECONNRESET" })), silenceMs);
+  };
+  const stopWatching = watch(() => { wokeAt = performance.now(); arm(); });
+  const end = () => { clearTimeout(late); stopWatching(); signal?.removeEventListener("abort", end); };
+  // Whoever stops a reply may leave its body unread, without a word to it.
+  signal?.addEventListener("abort", end);
+  return {
+    signal: signal ? AbortSignal.any([signal, lost.signal]) : lost.signal,
+    end,
+    /**
+     * The same response, once its first bytes are here: one that breaks before them rejects, so it can be asked again.
+     * broken(cause) gives the error for one that breaks later.
+     */
+    async follow(response, broken) {
+      if (!response.ok || !(response.body instanceof ReadableStream)) { end(); return response; }
+      const reader = response.body.getReader();
+      const read = async () => {
+        const part = await reader.read();
+        if (part.done) end();
+        else if (late && performance.now() - wokeAt < WAKE_LEFTOVERS_MS) arm();
+        else { clearTimeout(late); late = null; }
+        return part;
+      };
+      let first = await read();
+      const body = new ReadableStream({
+        async pull(controller) {
+          try {
+            const { done, value } = first ?? await read();
+            first = null;
+            if (done) controller.close(); else controller.enqueue(value);
+          } catch (error) { end(); controller.error(broken(error)); }
+        },
+        cancel(reason) { end(); return reader.cancel(reason); },
+      }, { highWaterMark: 0 });
+      const followed = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+      return Object.defineProperty(followed, "url", { value: response.url });
+    },
+  };
+}
+
+/** Recover rejected model HTTP fetches, and overloaded answers, before anything of the answer arrived. */
 export function createModelFetch({
   provider,
   fetchImpl = globalThis.fetch,
@@ -119,6 +183,8 @@ export function createModelFetch({
   onRetry,
   onFailure,
   onRefusal,
+  watch = watchForWake,
+  wakeSilenceMs = WAKE_SILENCE_MS,
 } = {}) {
   return async (input, init) => {
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -126,10 +192,19 @@ export function createModelFetch({
     // Connection failures and overloaded answers each have their own small budget.
     let overloadAttempts = 0;
     let attempt = 0;
+    const lostConnection = (cause) => {
+      const error = createModelConnectionError({ provider, cause });
+      noteProblem("model", connectionFailure(cause)?.code ?? error);
+      onFailure?.(error);
+      return error;
+    };
+    // What arrived can't be taken back, so an answer that breaks off ends there, as a lost connection.
+    const broken = (cause) => (signal?.aborted || !connectionFailure(cause) ? cause : lostConnection(cause));
     for (;;) {
       signal?.throwIfAborted();
+      const guard = wakeGuard(signal, { watch, silenceMs: wakeSilenceMs });
       try {
-        const response = await fetchImpl(input, init);
+        const response = await guard.follow(await fetchImpl(input, { ...init, signal: guard.signal }), broken);
         // A provider that is overloaded answers before it produces anything, so the same request
         // is sent again after a short wait. Other status codes and body errors stay Pi's.
         const retryAfter = overloadRetryDelay(response, overloadAttempts);
@@ -140,6 +215,7 @@ export function createModelFetch({
           await wait(retryAfter, signal);
           continue;
         }
+        if (response.status >= 400) noteProblem("model", `HTTP_${response.status}`);
         // Moondog's gateway says why it refused, such as a used-up daily allowance. Pi still gets
         // the response; the reason travels beside it so each surface can say it in its own words.
         if (onRefusal && isMoondogProvider(provider)) {
@@ -148,6 +224,7 @@ export function createModelFetch({
         }
         return response;
       } catch (cause) {
+        guard.end();
         if (signal?.aborted || cause?.name === "AbortError") throw cause;
         const failure = connectionFailure(cause);
         if (!failure) throw cause;
@@ -157,9 +234,7 @@ export function createModelFetch({
           attempt += 1;
           continue;
         }
-        const error = createModelConnectionError({ provider, cause });
-        onFailure?.(error);
-        throw error;
+        throw lostConnection(cause);
       }
     }
   };

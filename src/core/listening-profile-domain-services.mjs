@@ -421,11 +421,12 @@ function publicHistoryTrack(track) {
   return result;
 }
 
-export class ListeningProfileDomainServices {
+class ListeningProfileDomainServices {
   #store;
   #subjectId;
   #candidateSets = new Map();
-  #profileBuildInput;
+  // A fork reads the same evidence, so the build input is made once for all of them.
+  #profileBuild = { version: null, input: null };
   #avoids = {};
   #status = {};
   #ownsStore = true;
@@ -455,6 +456,7 @@ export class ListeningProfileDomainServices {
       subjectId: this.#subjectId,
     });
     fork.#ownsStore = false;
+    fork.#profileBuild = this.#profileBuild;
     return fork;
   }
 
@@ -507,12 +509,21 @@ export class ListeningProfileDomainServices {
     return readImportSourceHistory({ ...options, listeningHistoryStore: this.#store, subjectId: this.#subjectId });
   }
 
+  // What profileStatus() calls the state, without counting every play.
+  profileState() {
+    return this.#store.subjectDataState({ subjectId: this.#subjectId });
+  }
+
+  async readAhead(options) {
+    return await this.#store.readAhead?.({ ...options, subjectId: this.#subjectId }) ?? null;
+  }
+
   recentAttention() {
     return this.#store.recentAttention?.({ subjectId: this.#subjectId }) ?? null;
   }
 
-  listeningDays() {
-    return this.#store.listeningDays?.({ subjectId: this.#subjectId }) ?? null;
+  async listeningDays() {
+    return await this.#store.readListeningDays?.({ subjectId: this.#subjectId }) ?? null;
   }
 
   // Moondog's suggestions ledger and the declared mix (src/profile/moondog-suggestions.mjs).
@@ -720,14 +731,15 @@ export class ListeningProfileDomainServices {
 
   getProfileBuildContext(readingThrough = null) {
     const version = listeningVersion(this.#store);
-    if (this.#profileBuildInput?.version !== version || (readingThrough && !this.#profileBuildInput.input.historyDigests[readingThrough])) {
-      this.#profileBuildInput = { version, input: createListenerProfileInput({
+    if (!this.#profileBuild.input || this.#profileBuild.version !== version ||
+      (readingThrough && !this.#profileBuild.input.historyDigests[readingThrough])) {
+      Object.assign(this.#profileBuild, { version, input: createListenerProfileInput({
         subjectId: this.#subjectId,
         evidenceRevision: this.#store.profileEvidenceRevision({ subjectId: this.#subjectId }),
         listening: this.#store.profileCatalog({ subjectId: this.#subjectId, readingThrough }),
-      }) };
+      }) });
     }
-    return { store: this.getListenerProfileStore(), input: this.#profileBuildInput.input };
+    return { store: this.getListenerProfileStore(), input: this.#profileBuild.input };
   }
 
   async getRediscoveryCandidates(argumentsValue) {

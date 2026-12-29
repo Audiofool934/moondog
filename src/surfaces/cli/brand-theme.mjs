@@ -12,7 +12,8 @@ const palettes = {
     background: "#f4f4f4",
     foreground: "#141414",
     muted: "#585858",
-    faint: "#8a8a8a",
+    faint: "#6c6c6c",
+    line: "#8a8a8a",
     accent: "#000000",
     red: "#d33028",
     orange: "#b25119",
@@ -25,7 +26,8 @@ const palettes = {
     background: "#0c0c0c",
     foreground: "#e4e4e4",
     muted: "#9e9e9e",
-    faint: "#666666",
+    faint: "#7e7e7e",
+    line: "#666666",
     accent: "#ffffff",
     red: "#d93e37",
     orange: "#e27231",
@@ -161,6 +163,7 @@ export function createMoondogTheme({ mode = "auto", environment = process.env } 
     foreground: light ? 30 : 37,
     muted: light ? 30 : 37,
     faint: 90,
+    line: 90,
     accent: light ? 30 : 97,
     red: 31,
     orange: 33,
@@ -175,6 +178,8 @@ export function createMoondogTheme({ mode = "auto", environment = process.env } 
     if (terminal) {
       // The terminal keeps its own palette, including its own reading of each prism color.
       if (name === "accent") return bold;
+      // Its one ink printed lighter, so keys and rules stay behind the words.
+      if (name === "faint" || name === "line") return decoration(2, 22);
       if (Object.hasOwn(fallback, name) && prismOrder.includes(name)) return style(fallback[name], 39);
       return plain;
     }
@@ -185,9 +190,12 @@ export function createMoondogTheme({ mode = "auto", environment = process.env } 
   const text = foreground("foreground");
   const muted = foreground("muted");
   const faint = foreground("faint");
+  const line = foreground("line");
   const accent = foreground("accent");
   const success = foreground("success");
-  const warning = foreground("warning");
+  // Sixteen colors have no orange, and their yellow can't be read on white, so there a caution is bold ink.
+  // A terminal that keeps its own colors may be white without saying so.
+  const warning = depth && (terminal || (light && depth === 4)) ? bold : foreground("warning");
   const error = foreground("error");
   const prism = Object.freeze(prismOrder.map(foreground));
   let background = plain;
@@ -211,18 +219,20 @@ export function createMoondogTheme({ mode = "auto", environment = process.env } 
     scrollInfo: muted,
     noMatch: muted,
   };
-  const editorTheme = { borderColor: faint, selectList: selectListTheme };
+  const editorTheme = { borderColor: line, selectList: selectListTheme };
   const markdownTheme = {
-    heading: (value) => bold(text(value)),
+    // Pi prints a third-level heading's "###" as it was written.
+    heading: (value) => /^#{3,6} $/u.test(stripVTControlCharacters(value)) ? "" : bold(text(value)),
     link: (value) => underline(text(value)),
     linkUrl: muted,
     code: text,
     codeBlock: text,
-    codeBlockBorder: faint,
+    // A short rule above and below quoted text, in place of its backticks.
+    codeBlockBorder: () => line("─".repeat(12)),
     quote: muted,
-    quoteBorder: faint,
-    hr: faint,
-    listBullet: muted,
+    quoteBorder: line,
+    hr: line,
+    listBullet: (value) => muted(value === "- " ? "· " : value),
     bold,
     italic,
     strikethrough,
@@ -235,6 +245,7 @@ export function createMoondogTheme({ mode = "auto", environment = process.env } 
     text,
     muted,
     faint,
+    line,
     accent,
     success,
     warning,

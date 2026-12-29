@@ -8,25 +8,25 @@
 
 // The models a listener can choose, with the flags sa3_mlx.py takes and the weights text to music
 // loads. The codec encoder is only for --init-audio, so it is never downloaded.
-export const STABLE_AUDIO_MODELS = Object.freeze({
+const STABLE_AUDIO_MODELS = Object.freeze({
   medium: Object.freeze({ dit: "medium", decoder: "same-l", receipt: "sa3-medium-ARC", weights: Object.freeze(["dit_medium_f16.npz", "same_l_decoder_f32.npz"]) }),
   "small-music": Object.freeze({ dit: "sm-music", decoder: "same-s", receipt: "sa3-sm-music-ARC", weights: Object.freeze(["dit_sm-music_f16.npz", "same_s_decoder_f32.npz"]) }),
 });
 export const DEFAULT_STABLE_AUDIO_MODEL = "medium";
 // The text encoder every model needs.
-export const SHARED_WEIGHTS = Object.freeze(["t5gemma_f16.npz"]);
+const SHARED_WEIGHTS = Object.freeze(["t5gemma_f16.npz"]);
 export const isStableAudioModel = (value) => typeof value === "string" && Object.hasOwn(STABLE_AUDIO_MODELS, value);
 
 // The same two models in the CPU build, with the flags sa3_tflite.py takes and the weights under its
 // models/tflite folder, at Stability's own defaults: int8 (w8a8) models and the small SAME-S decoder,
 // which decodes Medium too and is about seven times faster than SAME-L on a CPU. The small models stop
 // at two minutes.
-export const STABLE_AUDIO_TFLITE_MODELS = Object.freeze({
+const STABLE_AUDIO_TFLITE_MODELS = Object.freeze({
   medium: Object.freeze({ dit: "medium", decoder: "same-s", precision: "w8a8", receipt: "sa3-medium-ARC", maxSeconds: 380, weights: Object.freeze(["sa3-m/dit_w8a8.tflite"]) }),
   "small-music": Object.freeze({ dit: "sm-music", decoder: "same-s", precision: "w8a8", receipt: "sa3-sm-music-ARC", maxSeconds: 120, weights: Object.freeze(["sa3-sm-music/dit_w8a8.tflite"]) }),
 });
 // The text encoder and the decoder both models use.
-export const TFLITE_SHARED_WEIGHTS = Object.freeze(["t5gemma/encoder_fp16.tflite", "same-s/dec_w8a8.tflite"]);
+const TFLITE_SHARED_WEIGHTS = Object.freeze(["t5gemma/encoder_fp16.tflite", "same-s/dec_w8a8.tflite"]);
 
 /**
  * The runtime that makes music on this machine: "mlx" on a Mac with Apple silicon, "tflite" on the CPU of

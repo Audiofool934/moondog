@@ -499,3 +499,38 @@ test("a late full-song outcome belongs to its original request and exact occurre
     app.endPrompt();
   });
 });
+
+test("Next in an Apple Music song's first moments, or pressed twice, moves on by as many songs", async (t) => {
+  const own = { local: true, id: "8b2d3c4e-5f60-4a71-9b82-1c2d3e4f5a6b", title: "From a file", artist_credit: "Mara Vale" };
+  const early = await desktop(t);
+  early.host.playList([song("71"), song("72"), own]);
+  assert.deepEqual(early.loads.map((load) => load.ids), [["71", "72"]]);
+  early.view.next();
+  assert.deepEqual(early.loads.map((load) => load.ids), [["71", "72"], ["72"]], "before the helper said anything");
+  early.native(0, 0, "playing", { run: early.loads[0] });
+  assert.equal(early.view.state().playing, false, "a late word of the first song is not the second's");
+  early.view.next();
+  assert.deepEqual([early.view.state().title, early.view.state().file], ["From a file", true]);
+  early.host.stop();
+
+  early.host.playList([song("81"), song("82"), own]);
+  early.native(0, 1_000);
+  const before = early.nativeCommands.length;
+  early.view.next();
+  early.view.next();
+  assert.deepEqual(early.nativeCommands.slice(before), ["next", "stop"]);
+  assert.equal(early.view.state().title, "From a file", "the second press leaves the run that has no more songs");
+  early.host.stop();
+
+  early.host.playList([song("91"), song("92"), song("93"), own]);
+  early.native(0, 1_000);
+  early.view.next();
+  early.native(1, 0);
+  early.view.next();
+  early.native(2, 0);
+  assert.equal(early.view.state().full, true, "with the helper's word in between, each press is one song");
+  early.view.previous();
+  early.native(1, 0);
+  early.view.next();
+  assert.equal(early.view.state().full, true);
+});

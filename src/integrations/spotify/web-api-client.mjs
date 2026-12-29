@@ -1,8 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 
-export const SPOTIFY_WEB_API_BASE_URL = "https://api.spotify.com/v1";
+import { isPlainObject } from "../../core/values.mjs";
 
-export const SPOTIFY_WEB_API_LIMITS = Object.freeze({
+const SPOTIFY_WEB_API_BASE_URL = "https://api.spotify.com/v1";
+
+const SPOTIFY_WEB_API_LIMITS = Object.freeze({
   responseBytesMax: 2_000_000,
   textLengthMax: 256,
   devicesMax: 20,
@@ -65,12 +67,6 @@ export class SpotifyWebApiError extends Error {
 
 function fail(code, message, options) {
   throw new SpotifyWebApiError(code, message, options);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function safeText(value, maximum = SPOTIFY_WEB_API_LIMITS.textLengthMax) {
@@ -192,6 +188,9 @@ function normalizePlayableItem(raw) {
   const durationMs = safeInteger(raw.duration_ms, 0, 86_400_000);
 
   if (uri) item.uri = uri;
+  // The song that was asked for, when Spotify plays another copy of it in this market.
+  const linkedUri = safeText(raw.linked_from?.uri);
+  if (linkedUri) item.linked_uri = linkedUri;
   if (name) item.name = name;
   if (artists.length > 0) item.artists = artists;
   if (album) item.album = album;
@@ -655,6 +654,8 @@ export function createSpotifyWebApiClient({
       try {
         return normalizedToken(await operation());
       } catch (error) {
+        // Stop during the token lookup is the request's own cancellation, not a failed sign-in.
+        if (signal?.aborted) error = signal.reason;
         // Token lookup occurs before dispatch, or after a definite 401. Its
         // failure cannot turn the protected write into an unknown effect.
         if (!read && error && typeof error === "object") error.outcomeUnknown = false;

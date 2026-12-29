@@ -6,9 +6,6 @@
 /** The record family's shared numbers. */
 export const SCREEN = Object.freeze({ angle: 45, pitch: 2, dot: 0.32, ink: Object.freeze([0, 0.22, 0.5, 0.93]), rim: 0.8, groove: 0.36 });
 
-/** The cast's reach under a box and its fade at each end, in CSS px, as tokens.css draws it. */
-const CAST = Object.freeze({ height: 8, ends: 14, radius: 0.283, light: 0.28, dark: 0.22 });
-
 const deviceDensity = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
 const media = (query) => (typeof matchMedia === "function" ? matchMedia(query) : null);
 
@@ -115,43 +112,3 @@ export function snap(at, pitch, density) {
 }
 
 export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/**
- * A printed cast on a 2D canvas: lattice dots under the segment (x, y, width), thinning over 8 CSS px.
- * x, y and width are in CSS px, and the context draws in CSS px (its transform holds the density). The dots stand on
- * the window's lattice from the canvas's own corner, so they meet device pixels as the sheets' casts do.
- */
-export function castUnder(context, x, y, width, { ink, dark }, density) {
-  const { css, half } = tile(density);
-  const radius = css * CAST.radius;
-  const strength = dark ? CAST.dark : CAST.light;
-  const ends = Math.min(CAST.ends, width / 2);
-  context.save();
-  context.fillStyle = `rgb(${ink[0]} ${ink[1]} ${ink[2]})`;
-  // Two dots to a tile: one at its middle, one half a tile across and down.
-  for (const shift of [0, css / 2]) {
-    const first = (edge) => Math.ceil((edge - half - shift) / css) * css + half + shift;
-    for (let cy = first(y); cy < y + CAST.height; cy += css) {
-      const down = 1 - (cy - y) / CAST.height;
-      for (let cx = first(x); cx < x + width; cx += css) {
-        const along = ends > 0 ? Math.min(1, (cx - x) / ends, (x + width - cx) / ends) : 1;
-        const alpha = strength * down * along;
-        if (alpha <= 0.004) continue;
-        context.globalAlpha = alpha;
-        context.beginPath();
-        context.arc(cx, cy, radius, 0, Math.PI * 2);
-        context.fill();
-      }
-    }
-  }
-  context.restore();
-}
-
-/** GLSL: float htHeld(vec2 p, float pitch, float tone, float flat); the share of ink the screen holds at p (CSS px, origin already taken off). */
-export const GLSL_SCREEN = `
-  float htHeld(vec2 p, float pitch, float tone, float flat_) {
-    mat2 turn = mat2(0.7071, -0.7071, 0.7071, 0.7071);
-    vec2 middle = (transpose(turn) * (floor(turn * (p / pitch)) + 0.5)) * pitch;
-    float radius = pitch * 0.88 * sqrt(tone);
-    return mix(smoothstep(radius + 0.3, radius - 0.3, distance(p, middle)), 1., flat_);
-  }`;

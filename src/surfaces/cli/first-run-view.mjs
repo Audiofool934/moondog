@@ -1,6 +1,9 @@
-import { getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { getCellDimensions, getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { toneRecord } from "./brand-components.mjs";
 import { sanitizeTerminalText } from "./format-output.mjs";
+import { paintLine } from "./paint-line.mjs";
+import { renderLunarRecordLayers } from "./terminal-art.mjs";
 import { screenTranslator } from "../../i18n/index.mjs";
 
 // NetEase plays through its own command line tool and mpv, set up from a terminal as the window shows it.
@@ -36,22 +39,17 @@ function clean(value) {
   return sanitizeTerminalText(String(value ?? "")).replace(/\s+/gu, " ").trim();
 }
 
-function paint(value, width, theme) {
-  const clipped = truncateToWidth(value, width, "");
-  const line = clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-  return theme.plain ? line.replace(/\u001b\[[\d;:]*m/g, "") : theme.background(theme.text(line));
-}
-
 /**
  * The one-time first run: where music plays, then the model. It draws the step it is given and
  * reports the listener's choice; the room saves it and runs Pi's own model picker and sign-in.
  */
 export class FirstRunView {
-  constructor({ getTheme, getRows, onAction, getText = () => screenTranslator("en") }) {
+  constructor({ getTheme, getRows, onAction, showsRecord = () => false, getText = () => screenTranslator("en") }) {
     this.getTheme = getTheme;
     this.getRows = getRows;
     this.getText = getText;
     this.onAction = onAction;
+    this.showsRecord = showsRecord;
     this.state = { step: "service", steps: 2, services: [], model: {} };
     this.selected = 0;
     this.focused = false;
@@ -87,11 +85,39 @@ export class FirstRunView {
     }
   }
 
+  /** The record at rest, drawn once for each size and theme. */
+  record(columns, rows, theme) {
+    const { widthPx, heightPx } = getCellDimensions();
+    const key = `${columns}:${rows}:${heightPx / widthPx}`;
+    if (this.drawn?.key !== key || this.drawn.theme !== theme) {
+      const layers = renderLunarRecordLayers({ columns, rows, style: "braille", phase: 0, cellAspect: heightPx / widthPx });
+      this.drawn = { key, theme, lines: toneRecord(layers, theme) };
+    }
+    return this.drawn.lines;
+  }
+
   render(width) {
     const columns = Math.max(1, Math.floor(width));
     const rows = Number(this.getRows());
     const height = Number.isFinite(rows) ? Math.max(0, Math.floor(rows)) : 0;
     if (!height) return [];
+    const theme = this.getTheme();
+    // A wide window has room for the record beside the questions, as on the home screen.
+    if (columns < 112 || height < 24 || !this.showsRecord()) return this.page(columns, height);
+    const artRows = Math.min(28, height - 2);
+    const artColumns = Math.min(columns - 72, artRows * 2 + 4);
+    const copyColumns = Math.min(68, columns - artColumns - 4);
+    const art = this.record(artColumns, artRows, theme);
+    const copy = this.page(copyColumns, artRows, { centered: true });
+    const left = " ".repeat(Math.floor((columns - artColumns - copyColumns - 3) / 2));
+    const top = Math.floor((height - artRows) / 2);
+    return Array.from({ length: height }, (_, row) => {
+      const line = art[row - top] ?? "";
+      return paintLine(copy[row - top] === undefined ? "" : left + line + " ".repeat(Math.max(0, artColumns - visibleWidth(line)) + 3) + copy[row - top], columns, theme);
+    });
+  }
+
+  page(columns, height, { centered = false } = {}) {
     const theme = this.getTheme();
     const tr = this.getText();
     const inset = columns >= 8 ? 1 : 0;
@@ -133,6 +159,7 @@ export class FirstRunView {
     const above = [parts(true, true, true), parts(false, true, true), parts(false, false, true), parts(false, false, false)]
       .find((candidate) => candidate.length <= space) ?? (space > 0 ? parts(false, false, false).slice(-space) : []);
     const lines = [...above, ...items];
-    return Array.from({ length: height }, (_, row) => paint(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
+    if (centered) lines.unshift(...Array(Math.max(0, Math.floor((height - lines.length) / 2))).fill(""));
+    return Array.from({ length: height }, (_, row) => paintLine(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
   }
 }

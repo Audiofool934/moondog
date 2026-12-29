@@ -141,15 +141,6 @@ test("profile correction CLI changes the next Tasteprint and remains retractable
     environment,
   )).stdout);
   assert.equal(liked.superseded_correction_id, avoided.correction_id);
-  const history = JSON.parse((await runMoondog(
-    ["profile", "corrections", "--all", "--json"],
-    environment,
-  )).stdout);
-  assert.deepEqual(
-    history.corrections.map((item) => item.state),
-    ["active", "superseded"],
-  );
-
   const secondTaste = JSON.parse((await runMoondog(
     ["taste", "--json"],
     environment,
@@ -162,10 +153,8 @@ test("profile correction CLI changes the next Tasteprint and remains retractable
     environment,
   )).stdout);
   assert.equal(retracted.state, "retracted");
-  const active = JSON.parse((await runMoondog(
-    ["profile", "corrections", "--json"],
-    environment,
-  )).stdout);
-  assert.equal(active.active, 0);
-  assert.deepEqual(active.corrections, []);
+  const reopened = await openListeningHistoryStore({ environment });
+  const kept = reopened.listListenerCorrections({ subjectId });
+  reopened.close();
+  assert.deepEqual(kept, []);
 });

@@ -7,6 +7,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { within } from "../../core/host.mjs";
+
 // The first read waits while macOS asks the listener; later ones answer in well under a second.
 const READ_TIMEOUT_MS = 15_000;
 // A playlist longer than this is read as a window around the playing song.
@@ -180,7 +182,7 @@ export function createMusicAppPlayer({ platform = process.platform, environment 
 
   async function ask(action, argument) {
     if (!available) return null;
-    if (refusedAt !== null && now() - refusedAt < REFUSED_RETRY_MS) throw failure("music_app_not_allowed", "Moondog is not allowed to control the Music app. Turn it on in System Settings, Privacy & Security, Automation.");
+    if (refusedAt !== null && within(refusedAt, REFUSED_RETRY_MS, now())) throw failure("music_app_not_allowed", "Moondog is not allowed to control the Music app. Turn it on in System Settings, Privacy & Security, Automation.");
     try {
       const answer = JSON.parse(await run(["-l", "JavaScript", "-e", SCRIPT, action, ...(argument === undefined ? [] : [String(argument)])]));
       refusedAt = null;

@@ -5,22 +5,23 @@ import path from "node:path";
 import { TextDecoder } from "node:util";
 
 import { isUuid, uuidV5 } from "../../core/uuid-v5.mjs";
+import { clippedText, hashParts, isPlainObject, lexicalCompare } from "../../core/values.mjs";
 
 export const LISTENBRAINZ_HISTORY_SOURCE = "listenbrainz.listen_history";
-export const LISTENBRAINZ_HISTORY_FORMAT = "listenbrainz_listen_json_v1";
+const LISTENBRAINZ_HISTORY_FORMAT = "listenbrainz_listen_json_v1";
 export const LISTENBRAINZ_HISTORY_SCOPE = "saved_listen_json_selection";
-export const LISTENBRAINZ_MUSICBRAINZ_TRACK_NAMESPACE =
+const LISTENBRAINZ_MUSICBRAINZ_TRACK_NAMESPACE =
   "355c0040-e3f4-47df-b33b-7f573ddb5134";
-export const LISTENBRAINZ_MSID_TRACK_NAMESPACE =
+const LISTENBRAINZ_MSID_TRACK_NAMESPACE =
   "d8168717-9ed6-43e7-90ed-3288f28ab9db";
-export const LISTENBRAINZ_LABEL_TRACK_NAMESPACE =
+const LISTENBRAINZ_LABEL_TRACK_NAMESPACE =
   "355d7588-b2c9-4b6e-86c6-d7858918a9a3";
-export const LISTENBRAINZ_EVENT_NAMESPACE =
+const LISTENBRAINZ_EVENT_NAMESPACE =
   "22d72263-f00c-4bca-bdc3-b5a14631b738";
-export const LISTENBRAINZ_BATCH_NAMESPACE =
+const LISTENBRAINZ_BATCH_NAMESPACE =
   "88e59cf7-fdaa-4a70-b6a1-f7ac469cc99d";
 
-export const LISTENBRAINZ_HISTORY_LIMITS = Object.freeze({
+const LISTENBRAINZ_HISTORY_LIMITS = Object.freeze({
   maximumFileBytes: 256 * 1024 * 1024,
   maximumRecords: 500_000,
   maximumDurationMs: 24 * 24 * 60 * 60 * 1_000,
@@ -34,7 +35,7 @@ const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 const UNUSABLE_LISTEN = "listenbrainz_listen_unusable";
 
-export class ListenBrainzHistoryError extends Error {
+class ListenBrainzHistoryError extends Error {
   constructor(message, code = "listenbrainz_history_invalid") {
     super(message);
     this.name = "ListenBrainzHistoryError";
@@ -48,16 +49,6 @@ function fail(message, code) {
 
 function unusable(message) {
   fail(message, UNUSABLE_LISTEN);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function lexicalCompare(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function normalizedTimestamp(value, label) {
@@ -85,16 +76,6 @@ function cleanText(value, maximum, label, index) {
 
 function normalizedIdentityText(value) {
   return value.normalize("NFKC").toLocaleLowerCase("und");
-}
-
-function hashParts(...parts) {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(String(part)).update("\0");
-  return hash.digest("hex");
-}
-
-function clippedText(value, maximum = 512) {
-  return Array.from(value).slice(0, maximum).join("");
 }
 
 function listenedAtTimestamp(value, capturedMilliseconds, index) {
@@ -180,7 +161,7 @@ function extractedListens(document) {
 function normalizedRows(records, capturedAt, { allowServerMappings }) {
   if (!Array.isArray(records)) fail("ListenBrainz listen records are invalid.");
   if (records.length > LISTENBRAINZ_HISTORY_LIMITS.maximumRecords) {
-    fail("ListenBrainz JSON contains too many records.");
+    fail("This history has more than 500,000 plays, the most Moondog can read from one file.", "history_import_too_long");
   }
   const capturedMilliseconds = Date.parse(capturedAt);
   const readRow = (record, index) => {

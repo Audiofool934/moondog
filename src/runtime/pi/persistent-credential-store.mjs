@@ -575,7 +575,7 @@ export class PersistentCredentialStore {
   async acquireLock(options = {}) {
     assertNotAborted(options.signal);
     await this.ensureDirectory({ create: true });
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    const deadline = performance.now() + LOCK_TIMEOUT_MS;
 
     while (true) {
       assertNotAborted(options.signal);
@@ -631,7 +631,7 @@ export class PersistentCredentialStore {
       }
 
       if (await this.recoverStaleLock()) continue;
-      if (Date.now() >= deadline) {
+      if (performance.now() >= deadline) {
         throw safeError(
           "credential_store_locked",
           "Moondog credential storage is busy in another process.",

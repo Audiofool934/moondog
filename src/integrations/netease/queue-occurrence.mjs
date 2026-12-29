@@ -69,6 +69,15 @@ export class NeteaseQueueOccurrence {
     this.observe(now);
   }
 
+  /** The same play begins anew, because the player could not keep it. */
+  again() {
+    if (this.#finished) return;
+    this.seek();
+    this.#heardBeforeSegment = 0;
+    this.#continuous = true;
+    this.#started = false;
+  }
+
   seek() {
     this.#heardBeforeSegment = this.#heardMs;
     this.#segmentMoved = 0;

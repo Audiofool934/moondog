@@ -2,7 +2,7 @@ import { readFile as readFileFromDisk } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { lightestReasoning, replyText } from "./one-question.mjs";
 
 // Images the listener attaches to a message, after Hermes Agent's image routing
 // (agent/image_routing.py, image_input_mode "auto"):
@@ -60,10 +60,10 @@ export function normalizeImages(images) {
 }
 
 // Local image paths in a terminal message, as Hermes Agent's gateway finds them: an absolute or ~/
-// path ending in an image extension, quoted when it has spaces, or with the "\ " a Finder drag writes.
+// path, or a Windows one with its drive, ending in an image extension, quoted when it has spaces, or with the "\ " a Finder drag writes.
 const EXTENSION_TYPES = Object.freeze({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" });
-const QUOTED_PATH = /(["'])((?:~\/|\/)[^"'\n]+?\.(?:png|jpe?g|webp|gif))\1/giu;
-const BARE_PATH = /(?<![\w./:])((?:~\/|\/)(?:\\ |[^\s"'])+?\.(?:png|jpe?g|webp|gif))(?=[\s,.;:!?)]*(?:\s|$))/giu;
+const QUOTED_PATH = /(["'])((?:~\/|\/|[a-z]:[\\/])[^"'\n]+?\.(?:png|jpe?g|webp|gif))\1/giu;
+const BARE_PATH = /(?<![\w./:])((?:~\/|\/|[a-z]:[\\/])(?:\\ |[^\s"'])+?\.(?:png|jpe?g|webp|gif))(?=[\s,.;:!?)]*(?:\s|$))/giu;
 
 /** The image files a message names, read from disk; paths that aren't readable images are left as words. */
 export async function imagesFromText(text, { readFile = readFileFromDisk, home = os.homedir() } = {}) {
@@ -105,17 +105,16 @@ export async function chooseImageRoute({ models, model, visionChoice }) {
 }
 
 async function describe({ models, vision, image, text, signal }) {
-  const lightest = clampThinkingLevel(vision, "off");
   const message = await models.completeSimple(vision, {
     systemPrompt: VISION_PROMPT,
     messages: [{ role: "user", timestamp: Date.now(), content: [
       { type: "text", text: text ? `The listener's message, for context: ${text.slice(0, 1_000)}` : "The listener sent this image without words." },
       { type: "image", data: image.data, mimeType: image.mimeType },
     ] }],
-  }, { maxTokens: 900, maxRetries: 1, signal, ...(lightest !== "off" ? { reasoning: lightest } : {}) });
+  }, { maxTokens: 900, maxRetries: 1, signal, ...lightestReasoning(vision) });
   if (!message || message.stopReason === "aborted") throw failure("vision_cancelled", "Stopped describing the image.");
   if (message.stopReason === "error") throw failure("vision_failed", `${modelLabel(vision)} couldn't describe the image. Try again in a moment.`);
-  return message.content.filter((block) => block.type === "text").map((block) => block.text).join("").replace(/\s+/gu, " ").trim();
+  return replyText(message).replace(/\s+/gu, " ").trim();
 }
 
 const clip = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1).trimEnd()}…` : value);

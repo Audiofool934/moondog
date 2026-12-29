@@ -427,7 +427,7 @@ test("recalling a discovery request after connection failure retains the visible
   await fixture.waitBody("Midnight Lines");
   await fixture.chooseAction("Find more like this", "Request ready · edit");
   terminal.send("\r");
-  await fixture.waitBody("Connection interrupted.");
+  await fixture.waitBody("Couldn't reach the model.");
   terminal.send("\x1b[A");
   await fixture.waitBody('Track: "Midnight Lines"');
   terminal.send("\r");

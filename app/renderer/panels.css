@@ -47,7 +47,7 @@
   transition: background-color var(--quick) var(--soft); }
 .row:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .row[aria-current="true"] { background: var(--current); }
-.row .open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px; text-align: start;
+.row .open { flex: 1; min-width: 0; height: 100%; border-radius: var(--r-2); outline-offset: -2px; display: flex; align-items: center; gap: 8px; padding: 0 10px; text-align: start;
   font-size: var(--t-ui); color: var(--text-2); }
 /* The ⋯ button floats over the end of the title, which fades under it, so a title uses the whole row. */
 .row:hover .name, .row:focus-within .name, .row.answering .name { -webkit-mask-image: linear-gradient(to left, transparent 30px, #000 46px); }
@@ -83,7 +83,7 @@
 .folder-head { display: flex; align-items: center; border-radius: var(--r-2); transition: background-color var(--quick) var(--soft); }
 .folder-head:is(:hover, :has(:focus-visible)) { background: var(--hover); transition: none; }
 .row:has(.open:active), .folder-head:has(.folder-toggle:active) { background: var(--press); transition: none; }
-.folder-toggle { flex: 1; min-width: 0; height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; text-align: start;
+.folder-toggle { flex: 1; min-width: 0; height: var(--row); border-radius: var(--r-2); outline-offset: -2px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; text-align: start;
   font-size: var(--t-ui); color: var(--text-2); }
 .folder-toggle:hover { color: var(--text); }
 .folder-toggle .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -104,7 +104,7 @@
 .row.selected .open { color: var(--text); }
 .selecting .row[aria-current="true"]:not(.selected):not(:hover) { background: none; }
 /* Dragging several rows shows the one under the pointer, on the window's surface, with how many go. */
-.row.drag-ghost { position: fixed; top: -200px; left: 0; background: var(--raised); }
+.row.drag-ghost { position: fixed; top: -200px; left: 0; background: var(--raised); box-shadow: var(--edge); }
 .drag-ghost .count { flex: none; margin-inline-end: 10px; font-size: var(--t-caption); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .sidebar > .connect-line { width: auto; align-self: flex-start; margin: 0 10px 12px 12px; }
 
@@ -130,7 +130,7 @@
    and the artists and tracks it rests on. Spacing groups it; nothing has a ground or a line of its own. */
 .taste { position: relative; flex: 1; min-height: 0; }
 /* The page fades under the title bar as the conversation does, so its words never run under the bar's controls. */
-.taste-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px;
+.taste-scroll { height: 100%; overflow-y: auto; scroll-padding-block: calc(var(--bar) + 14px) 24px; scrollbar-width: none; overscroll-behavior: contain; padding: calc(var(--bar) + 26px) 44px 28px;
   mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--bar) - 14px), #000 calc(var(--bar) + 14px), #000 calc(100% - 24px), transparent); }
 /* One left edge for the whole page: the column is as wide as the record and its notes, and the words in it
    keep a reading width. */
@@ -159,6 +159,12 @@
 .taste-findings p { margin: 0; text-wrap: pretty; }
 .taste-findings span { display: block; margin-top: 2px; font-size: var(--t-small); color: var(--text-3); }
 .taste-note { margin: 0; font-size: var(--t-small); line-height: 1.5; color: var(--text-3); }
+.taste-empty { display: grid; justify-items: center; text-align: center; margin: 6vh auto 0; }
+.taste-empty .blank-record { width: min(260px, 60%, 100vh - 380px); margin-bottom: 26px; }
+/* Shown only when reading takes long enough to notice. */
+.taste-waiting { animation: page-in 400ms 250ms var(--soft) backwards; }
+.taste-waiting + .taste-reading { margin-top: 40px; }
+.taste-empty .button { margin-top: 18px; }
 .taste-empty p { margin: 0 0 4px; font-size: var(--t-ui); color: var(--text-3); }
 .taste-filters { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; margin-inline-start: -8px; }
 .taste-filter { height: 26px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-2); font-size: var(--t-small);
@@ -172,7 +178,7 @@
 .taste-row { border-radius: var(--r-2); transition: background-color var(--quick) var(--soft); }
 .taste-row:is(:hover, :has(:focus-visible), .open) { background: var(--hover); transition: none; }
 .taste-row:has(.taste-open:active) { background: var(--press); }
-.taste-open { width: 100%; min-height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 12px; border-radius: var(--r-2); text-align: start; }
+.taste-open { width: 100%; min-height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 12px; border-radius: var(--r-2); outline-offset: -2px; text-align: start; }
 .taste-words { flex: 1; min-width: 0; display: grid; }
 .taste-words strong, .taste-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .taste-words strong { font-size: var(--t-ui); font-weight: 500; color: var(--text); }
@@ -197,7 +203,9 @@
 .taste-side .taste-filter { height: 24px; padding: 0 7px; flex: none; }
 .taste-side .taste-count { display: none; }
 .taste-side .taste-list { margin: 0; max-width: none; }
-.taste-search { width: 100%; margin: 2px 0 6px; padding: 5px 8px; border: 0; border-radius: var(--r-2); background: var(--hover); color: var(--text); font: inherit; }
+.taste-search { width: 100%; margin: 2px 0 6px; padding: 5px 10px; border: 0; border-radius: var(--r-2); outline: 0; background: var(--surface); box-shadow: var(--edge); color: var(--text); font: inherit;
+  transition: box-shadow var(--quick) var(--soft); }
+.taste-search:focus { box-shadow: var(--edge-strong); }
 .taste-search::placeholder { color: var(--text-3); }
 .taste-pages { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px; color: var(--text-3); font-size: var(--t-caption); }
 .taste-page { min-width: 30px; min-height: 28px; color: var(--text-2); font-size: var(--t-ui); }
@@ -280,9 +288,14 @@
 .inspector { position: relative; display: flex; flex-direction: column; padding-top: var(--bar); }
 .inspector > .frame { flex: 1; }
 .inspector-scroll { height: 100%; overflow-y: auto; scrollbar-width: none; padding: 8px 24px 28px;
-  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 24px), transparent); }
+  /* The fade ends above the sleeve, so its top edge is as sharp as the others. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 7px, #000 calc(100% - 24px), transparent); }
 /* The sleeve lies on the sheet: a hairline about it and the screen's dotted lip under it. The picture is never screened. */
 .art { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r-1); overflow: visible; background: var(--hover); box-shadow: var(--sleeve); }
+/* Its print has the sleeve's corners too, or it would show in the four corners behind a picture. */
+.art-record { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; }
+.art-record .icon { position: relative; width: 17%; height: 17%; color: var(--text-3); }
+.art:is(.unplayed, :has(.blank-record)) .art-record { display: none; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .art img, .art .blank { border-radius: inherit; }
 .art:not(.unplayed)::after { content: ""; position: absolute; left: 10px; right: 10px; top: calc(100% + 1px); height: 8px; pointer-events: none;
@@ -296,6 +309,13 @@
 .art.unplayed { background: var(--hover); box-shadow: none; }
 .art .blank { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 24px; text-align: center; text-wrap: balance;
   font-size: var(--t-small); color: var(--text-3); }
+/* A record with nothing on it yet, and one being cut: the groove appears in ink from the rim in, as the lathe would cut it. */
+.blank-record { display: block; width: 100%; height: auto; fill: none; stroke: rgb(var(--ink-rgb) / 0.3); stroke-width: 0.7; }
+.blank-record .spindle { fill: rgb(var(--ink-rgb) / 0.6); stroke: none; }
+.blank-record .cut { stroke: rgb(var(--ink-rgb) / 0.85); stroke-width: 1.3; stroke-dasharray: 1 1; stroke-dashoffset: 0.4; }
+.art .blank-record { position: absolute; inset: 9%; width: 82%; }
+@media (prefers-reduced-motion: no-preference) { .blank-record .cut { animation: cut 48s linear infinite; } }
+@keyframes cut { from { stroke-dashoffset: 1; opacity: 1; } 96% { stroke-dashoffset: 0; opacity: 1; } to { stroke-dashoffset: 0; opacity: 0; } }
 .song:has(h2:empty) { display: none; }
 .song { position: relative; margin-top: 18px; min-width: 0; }
 /* The heart keeps the song in Saved; it sits at the title's end and the title shortens before it. */
@@ -347,8 +367,9 @@
 .transport .tool:disabled { opacity: 0.35; }
 
 .where { display: flex; align-items: center; gap: 2px; margin: 14px -8px 0; min-width: 0; }
-.device { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); color: var(--text-2); }
-.device:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+.device { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; padding: 0 8px; border-radius: var(--r-2); font-size: var(--t-small); color: var(--text-2);
+  transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft); }
+.device:enabled:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); transition: none; }
 .device .icon { width: 14px; height: 14px; }
 .device span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .where .repeat, .where .external { width: 26px; height: 26px; display: grid; place-items: center; flex: none; border-radius: var(--r-2); color: var(--mark); }
@@ -386,6 +407,8 @@
 .next li.proposal img, .next li.proposal .thumb { opacity: 0.5; filter: grayscale(0.6); box-shadow: none; }
 .next li.proposal:is(:hover, :focus-visible) strong { color: var(--text); }
 .next li.proposal:is(:hover, :focus-visible) :is(img, .thumb) { opacity: 1; filter: none; }
-/* The record On Air is cutting: a blank sleeve in the second tone and its words, quieter than a record that exists. */
+.next li.further span { grid-column: 2; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* The record On Air is cutting: a bare record in the second tone and its words, quieter than a record that exists. */
 .next li.making strong { font-weight: 400; color: var(--text-3); }
-.next li.making .thumb { background: var(--press); box-shadow: none; }
+.next li.making .thumb { display: grid; place-items: center; background: var(--press); box-shadow: none; }
+.next li.making .icon { width: 26px; height: 26px; color: var(--text-3); }

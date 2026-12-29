@@ -189,7 +189,6 @@ test("the taste page shows the real profile, saves a choice and its undoing, and
   assert.deepEqual(page.recent.top_artists.map(artist => artist.name), ["Mira Lune"]);
 
   await ask({ type: "taste-choice", key: band.key, target: band.target, stance: "like" });
-  assert.equal(last("taste-saved").stance, "like");
   const liked = last("taste").subjects.find((subject) => subject.key === band.key);
   assert.deepEqual([liked.stance, liked.chosen], ["like", true]);
 
@@ -302,6 +301,28 @@ test("the reopened Taste page reports the saved listening cutoff and the cause o
   await ask({ type: "taste" });
   assert.deepEqual(last("taste").reading, { state: "missing", failedOn: "2026-12-01", failureReason: "The model stopped during its check." });
   assert.equal(last("taste").build.state, "idle");
+});
+
+test("the first Taste page shows the saved reading while a long history is still read", async t => {
+  const { application, ask, messages } = await openTasteRoom(t);
+  const saved = { state: "unchecked", sequence: 3, built_at: "2026-10-14T10:00:00.000Z", summary: "Mostly late, slow guitar bands.",
+    highlights: [], coverage: { coverage: { latest_played_at: "2026-10-13T22:00:00.000Z" } } };
+  application.getListenerProfile = async (input) => ({ ...saved, state: input?.unchecked ? "unchecked" : "current" });
+  let finish;
+  const read = new Promise((resolve) => { finish = resolve; });
+  application.readListeningAhead = () => read;
+  const first = ask({ type: "taste" });
+  await new Promise((resolve) => { setTimeout(resolve, 400); });
+  const pages = () => messages.filter((message) => message.type === "taste");
+  assert.deepEqual(pages().map((page) => [page.state, page.reading.state, page.reading.summary]), [["reading", "unchecked", saved.summary]]);
+  finish(true);
+  await first;
+  assert.equal(pages().at(-1).state, "ready");
+  assert.equal(pages().at(-1).reading.state, "current");
+  // Once a full page was shown, a later read keeps it on screen.
+  application.listeningReadSoon = async () => false;
+  await ask({ type: "taste" });
+  assert.deepEqual(pages().map((page) => page.state), ["reading", "ready", "ready"]);
 });
 
 test("a fresh Taste window can continue the selected draft beside a current reading", async t => {

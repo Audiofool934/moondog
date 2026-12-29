@@ -6,14 +6,13 @@ import {
   getCapabilities,
   getKeybindings,
   hyperlink,
-  truncateToWidth,
-  visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 
 import { FreshCompletionEditor } from "./brand-components.mjs";
 import { sanitizeTerminalText } from "./format-output.mjs";
 import { IMPORT_GUIDE_URLS } from "./import-guides.mjs";
+import { fitLine, paintLine } from "./paint-line.mjs";
 import { SPOTIFY_LIBRARY_SCOPES } from "../../integrations/spotify/library-snapshot.mjs";
 import { intlLocale, screenTranslator } from "../../i18n/index.mjs";
 import { importHistoryStrings } from "../../i18n/import-history.mjs";
@@ -22,17 +21,6 @@ import { utcDay } from "../import-source-history.mjs";
 function clean(value) {
   return sanitizeTerminalText(stripVTControlCharacters(String(value ?? "")))
     .replace(/\s+/gu, " ").trim();
-}
-
-function fit(value, width) {
-  const clipped = truncateToWidth(value, width, "");
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-}
-
-function paint(value, width, theme) {
-  const line = fit(value, width);
-  // Keep Pi's zero-width hardware cursor marker in NO_COLOR terminals.
-  return theme.plain ? line.replace(/\u001b\[[\d;:]*m/g, "") : theme.background(theme.text(line));
 }
 
 function safeEditorLine(value) {
@@ -117,7 +105,7 @@ function previewImpact(preview, locale) {
 
 /** Acquisition guidance and file review; all effects belong to the host. */
 export class HistoryImportView {
-  constructor({ tui, getTheme, getRows, profileReady = false, onAction, getText = () => screenTranslator("en"), getLocale = () => getText().locale }) {
+  constructor({ tui, getTheme, getRows, profileReady = false, onAction, cwd = process.cwd(), getText = () => screenTranslator("en"), getLocale = () => getText().locale }) {
     this.getTheme = getTheme;
     this.getText = getText;
     this.getLocale = getLocale;
@@ -137,9 +125,9 @@ export class HistoryImportView {
         .map((key) => [key, (text) => this.getTheme().selectListTheme[key](text)]),
     );
     this.editor = new FreshCompletionEditor(tui, {
-      borderColor: (text) => this.getTheme().faint(text), selectList,
+      borderColor: (text) => this.getTheme().line(text), selectList,
     }, { paddingX: 1, autocompleteMaxVisible: 3 });
-    const completion = new CombinedAutocompleteProvider([], process.cwd(), null);
+    const completion = new CombinedAutocompleteProvider([], cwd, null);
     // This editor contains one path, so absolute paths are not slash commands.
     // A temporary quote also lets Pi complete a literal path containing spaces.
     const quotedInput = (lines, line, column) => {
@@ -169,19 +157,19 @@ export class HistoryImportView {
       this.emit("inspect", { path: this.getPath() });
     };
     this.clientEditor = new Editor(tui, {
-      borderColor: (text) => this.getTheme().faint(text), selectList,
+      borderColor: (text) => this.getTheme().line(text), selectList,
     }, { paddingX: 1 });
     this.clientEditor.onSubmit = (text) => {
       this.clientEditor.setText(text);
       this.emit("configureSpotify", { clientId: text.trim() });
     };
     // Last.fm takes a username to read and, once, an API key to read it with.
-    this.lastfmUserEditor = new Editor(tui, { borderColor: (text) => this.getTheme().faint(text), selectList }, { paddingX: 1 });
+    this.lastfmUserEditor = new Editor(tui, { borderColor: (text) => this.getTheme().line(text), selectList }, { paddingX: 1 });
     this.lastfmUserEditor.onSubmit = (text) => {
       this.lastfmUserEditor.setText(text);
       this.emit("inspectLastfm", { username: text.trim() });
     };
-    this.lastfmKeyEditor = new Editor(tui, { borderColor: (text) => this.getTheme().faint(text), selectList }, { paddingX: 1 });
+    this.lastfmKeyEditor = new Editor(tui, { borderColor: (text) => this.getTheme().line(text), selectList }, { paddingX: 1 });
     this.lastfmKeyEditor.onSubmit = (text) => {
       this.lastfmKeyEditor.setText(text);
       this.emit("configureLastfm", { apiKey: text.trim() });
@@ -686,22 +674,24 @@ export class HistoryImportView {
         ...(message ? wrapTextWithAnsi(message, inner).map(theme.accent) : []),
         ...page.paragraphs.flatMap((text) => wrapTextWithAnsi(clean(text), inner).map(theme.muted)),
       ];
-      const capacity = Math.max(0, height - header.length - page.actions.length - 1 - (spacious ? 1 : 0));
+      // On a screen of 20 rows or more, the footer names these keys.
+      const keys = height < 16;
+      const capacity = Math.max(0, height - header.length - page.actions.length - (keys ? 1 : 0) - (spacious ? 1 : 0));
       this.contentPageSize = Math.max(1, capacity);
       this.contentMaxOffset = Math.max(0, paragraphs.length - capacity);
       this.contentOffset = Math.min(this.contentOffset, this.contentMaxOffset);
       this.selected = Math.min(this.selected, page.actions.length - 1);
       const actions = page.actions.map(({ label }, index) => {
         const selected = index === this.selected;
-        const text = fit((selected ? "◉ " : "  ") + label, inner);
+        const text = fitLine((selected ? "◉ " : "  ") + label, inner);
         return selected ? theme.selected(text) : theme.text(text);
       });
       const hint = this.contentMaxOffset > 0
         ? inner >= 36 ? tr("↑↓ ↵ choose · PgUp/Dn read · Esc back") : tr("↑↓ ↵ · PgUp/Dn read · Esc")
         : inner >= 34 ? tr("↑↓ choose · Enter select · Esc back") : tr("↑↓ choose · ↵ select · Esc");
       lines = [...header, ...paragraphs.slice(this.contentOffset, this.contentOffset + capacity),
-        ...(spacious ? [""] : []), ...actions, theme.faint(hint)];
+        ...(spacious ? [""] : []), ...actions, ...(keys ? [theme.faint(hint)] : [])];
     }
-    return Array.from({ length: height }, (_, row) => paint(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
+    return Array.from({ length: height }, (_, row) => paintLine(" ".repeat(inset) + (lines[row] ?? ""), columns, theme));
   }
 }

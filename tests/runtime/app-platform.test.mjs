@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { accelerators, keyLabel, needsLoginShell, windowChrome } from "../../app/platform.mjs";
+import { accelerators, keyLabel, lightsAt, needsLoginShell, smallestWindow, windowChrome, zoomOf, zoomStep } from "../../app/platform.mjs";
 
 test("Windows and Linux keep native controls and do not launch a POSIX login shell", () => {
   for (const platform of ["win32", "linux"]) {
@@ -14,6 +14,20 @@ test("Windows and Linux keep native controls and do not launch a POSIX login she
   assert.equal(windowChrome("darwin").titleBarStyle, "hiddenInset");
   assert.equal(needsLoginShell("darwin", true), true);
   assert.equal(needsLoginShell("darwin", false), false);
+});
+
+test("the page zooms in steps, and the window keeps room for it", () => {
+  assert.deepEqual([zoomStep(1, 1), zoomStep(1, -1), zoomStep(1.5, 1), zoomStep(0.9, -1)], [1.1, 0.9, 1.5, 0.9]);
+  // A saved zoom that is none of the steps, or that an older window never wrote, is the page's own size.
+  assert.deepEqual([zoomOf(1.25), zoomOf(7), zoomOf(undefined)], [1.25, 1, 1]);
+  const least = { width: 760, height: 520 };
+  assert.deepEqual(smallestWindow(least, 1.5), { width: 1140, height: 780 });
+  assert.deepEqual(smallestWindow(least, 0.9), least);
+  assert.deepEqual(smallestWindow(least, 1.5, { width: 1024, height: 700 }), { width: 1024, height: 700 });
+  assert.deepEqual(lightsAt(1), { x: 18, y: 15 });
+  assert.deepEqual(windowChrome("darwin", 1.5).trafficLightPosition, { x: 27, y: 26 });
+  assert.deepEqual(["darwin", "win32"].map((platform) => ["zoomIn", "zoomOut", "zoomNone"].map((name) => keyLabel(accelerators(platform)[name], platform))),
+    [["⌘+", "⌘−", "⌘0"], ["Ctrl++", "Ctrl+−", "Ctrl+0"]]);
 });
 
 test("Settings lists every key the menu has", async () => {

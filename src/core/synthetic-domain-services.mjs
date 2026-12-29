@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { isPlainObject } from "./values.mjs";
+
 export const SYNTHETIC_DOMAIN_LIMITS = Object.freeze({
   searchDefault: 8,
   searchMax: 12,
@@ -16,7 +18,7 @@ export const SYNTHETIC_DOMAIN_LIMITS = Object.freeze({
   longTextLengthMax: 500,
 });
 
-export const LIBRARY_SEARCH_FILTER_VALUES = Object.freeze({
+const LIBRARY_SEARCH_FILTER_VALUES = Object.freeze({
   familiarity: Object.freeze(["low", "medium", "high", "unknown"]),
   preferenceSignals: Object.freeze(["loved", "favorited", "rated"]),
 });
@@ -75,14 +77,6 @@ export class DomainServiceError extends Error {
 
 function fail(code, message) {
   throw new DomainServiceError(code, message);
-}
-
-function isPlainObject(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return false;
-  }
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function cleanText(value, maxLength) {
@@ -903,7 +897,7 @@ function createDefaultFixture(subjectId) {
   };
 }
 
-export class SyntheticDomainServices {
+class SyntheticDomainServices {
   #subjectId;
   #tracks;
   #tracksById;

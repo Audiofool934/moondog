@@ -53,7 +53,7 @@ function wav(pcm, sampleRate) {
 }
 
 /** Renders on the calling thread. Returns { frames, sample_rate, clipped }. */
-export async function renderScoreHere(score, file) {
+async function renderScoreHere(score, file) {
   const { renderArrangedPcm, scoreFromJSON } = await import("./vendor/dawn-sdk.mjs");
   const audio = renderArrangedPcm(scoreFromJSON(score), { sampleRate: SAMPLE_RATE });
   const pcm = trimmed(audio.pcm, audio.sampleRate);

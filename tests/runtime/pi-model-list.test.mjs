@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,7 +10,7 @@ import { createPiModels } from "../../src/runtime/pi/model-catalog.mjs";
 import { createModelSettings } from "../../src/runtime/pi/model-settings.mjs";
 import { PersistentCredentialStore } from "../../src/runtime/pi/persistent-credential-store.mjs";
 import { PublicPiModelCatalog } from "../../src/runtime/pi/public-model-catalog.mjs";
-import { clampEffort, writePiRuntimeSelection } from "../../src/runtime/pi/runtime-settings.mjs";
+import { clampEffort, readPiRuntimeSelection, writePiRuntimeSelection } from "../../src/runtime/pi/runtime-settings.mjs";
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "moondog-model-list-"));
@@ -49,6 +49,14 @@ test("the menu takes the order it is given, keeps models the order leaves out, a
   await settings.setListed("openai", "gpt-5", true);
   await settings.setOrder([{ provider: "openai", model: "gpt-5" }, { provider: "Anthropic", model: "claude-sonnet-5-5" }, { provider: "xai", model: "grok-9" }]);
   assert.deepEqual((await settings.list()).models.map(entry => entry.model), ["gpt-5", "claude-sonnet-5-5", "claude-opus-5-5"]);
+});
+
+test("models added at once, in one window or two, all stay in the menu", async t => {
+  const { environment, settings } = await fixture(t);
+  await writePiRuntimeSelection({ provider: "anthropic", model: "claude-opus-5-5" }, environment);
+  const other = createModelSettings({ environment });
+  await Promise.all([settings.setListed("openai", "gpt-5", true), other.setListed("anthropic", "claude-sonnet-5-5", true), settings.setListed("xai", "grok-9", true)]);
+  assert.deepEqual((await settings.list()).models.map(entry => entry.model).sort(), ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-5", "grok-9"]);
 });
 
 test("an endpoint keeps its key private, never sends it to a new address, and joins the catalog", async t => {
@@ -122,6 +130,35 @@ test("an endpoint's address is normalized and checked, and its models can be dis
     { discover: async () => ["local-a"] });
   assert.deepEqual(saved.endpoint.models, ["local-a"]);
   assert.equal(saved.typedModels, false);
+});
+
+test("the first model a listener adds becomes the default, and never replaces one", async t => {
+  const { environment, settings } = await fixture(t);
+  const add = (name, models) => settings.saveEndpoint({ name, format: "openai", baseUrl: `https://${name.toLowerCase()}.example/v1`, key: "k", models });
+  const first = await add("First", "house-model, other-model");
+  assert.equal(first.defaultModel, "house-model");
+  assert.deepEqual(await readPiRuntimeSelection(environment), { provider: "endpoint-first", model: "house-model" });
+  // A second endpoint, a model added to the menu and an edited endpoint all leave it.
+  assert.equal("defaultModel" in await add("Second", "second-model"), false);
+  await settings.setListed("anthropic", "claude-opus-5-5", true);
+  assert.equal((await readPiRuntimeSelection(environment)).model, "house-model");
+  // So does one whose endpoint is gone: the listener chose it.
+  await settings.removeEndpoint(first.id);
+  assert.equal("defaultModel" in await add("Third", "third-model"), false);
+  assert.equal((await readPiRuntimeSelection(environment)).provider, "endpoint-first");
+});
+
+test("with no default, a model added to the menu becomes it once it can answer, and unreadable settings stay", async t => {
+  const { root, environment, settings } = await fixture(t);
+  await settings.setListed("google", "gemini-3-pro", true);
+  assert.equal(await readPiRuntimeSelection(environment), undefined, "no key for it is saved");
+  await settings.setListed("anthropic", "claude-opus-5-5", true);
+  assert.deepEqual(await readPiRuntimeSelection(environment), { provider: "anthropic", model: "claude-opus-5-5" });
+
+  const file = path.join(root, "settings.json");
+  await writeFile(file, "{ broken", { mode: 0o600 });
+  await settings.saveEndpoint({ name: "Gateway", format: "openai", baseUrl: "https://gateway.example/v1", key: "k", models: "house-model" }).catch(() => {});
+  assert.equal(await readFile(file, "utf8"), "{ broken");
 });
 
 test("a discovered local serving window follows only its model and address", async t => {

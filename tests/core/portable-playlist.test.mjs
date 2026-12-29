@@ -56,7 +56,7 @@ test("a moved SQLite Library export preserves its order, credits, repeated occur
   } });
   assert.deepEqual(lookups, [madeId, missingId]);
   const { directory, ...counts } = result;
-  assert.deepEqual(counts, { entries: 8, catalogLinked: 3, madeCopied: 2, missingAudio: 2, unlinkedSongs: 1 });
+  assert.deepEqual(counts, { entries: 8, catalogLinked: 3, audioCopied: 2, missingAudio: 2, unlinkedSongs: 1 });
   assert.equal(path.dirname(directory), root);
   assert.match(path.basename(directory), /Night 水面/u);
   const moved = path.join(root, "relocated");

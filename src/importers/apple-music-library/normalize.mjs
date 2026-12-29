@@ -22,6 +22,7 @@ import {
   isUuid,
   uuidV5,
 } from "./stable-ids.mjs";
+import { isPlainObject } from "../../core/values.mjs";
 
 const snapshotSchema = JSON.parse(
   await readFile(new URL("./track-snapshot.schema.json", import.meta.url), "utf8"),
@@ -43,12 +44,6 @@ async function validators() {
 
 function fail(code, message) {
   throw new AppleMusicImportError(code, message);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function sourceKeyOrder([left], [right]) {
@@ -282,37 +277,6 @@ function safeCoverage(parsed, filterMedia) {
   }
 
   return coverage;
-}
-
-export function summarizeAppleMusicLibrary(parsed) {
-  const excluded = Object.values(parsed.root.Tracks).filter(track => isPlainObject(track) && explicitlyNonMusic(track)).length;
-  return {
-    ok: true,
-    mode: "inspect",
-    writes_performed: false,
-    source_format: "apple_music_library_xml_plist",
-    source_bytes: parsed.sourceBytes,
-    captured_at: parsed.capturedAt,
-    counts: {
-      tracks: parsed.trackCount,
-      playlists: parsed.playlistCount,
-      playlist_item_references: parsed.playlistItemCount,
-      provisional_track_candidates: parsed.trackCount - excluded,
-      aggregate_track_snapshots: parsed.trackCount - excluded,
-      ...(excluded ? { non_music_items_excluded: excluded } : {}),
-      core_listening_events: 0,
-      core_taste_events: 0,
-    },
-    coverage: safeCoverage(parsed, true),
-    semantics: {
-      source_is_library_snapshot: true,
-      source_is_complete_listening_history: false,
-      track_refs_are_batch_candidates: true,
-      cross_batch_identity_uses_hashed_external_refs: true,
-      aggregate_counts_expanded_into_events: false,
-      explicit_states_projected_into_taste_events: false,
-    },
-  };
 }
 
 function warningCounts(warnings) {

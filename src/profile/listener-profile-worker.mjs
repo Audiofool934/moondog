@@ -20,7 +20,7 @@ const HOUR_MS = 3_600_000;
 // A reading that only new plays have overtaken is rebuilt after a week or 300 plays.
 // Changed choices or analysis rebuild it at once. Any build attempt, the listener's
 // or this one, holds off the next background attempt for half a day.
-export const PROFILE_REFRESH = { listeningAgeMs: 7 * 24 * HOUR_MS, newPlays: 300, attemptGapMs: 12 * HOUR_MS };
+const PROFILE_REFRESH = { listeningAgeMs: 7 * 24 * HOUR_MS, newPlays: 300, attemptGapMs: 12 * HOUR_MS };
 
 const synthesisNumber = (version) => Number(/^listener-synthesis\/(\d+)$/u.exec(version ?? "")?.[1] ?? Number.NaN);
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import test from "node:test";
-import { createCodexWebResearch, publicWebUrl, runCodexProcess } from "../../src/integrations/web/codex-web.mjs";
+import { createCodexWebResearch, runCodexProcess } from "../../src/integrations/web/codex-web.mjs";
+import { publicWebUrl } from "../../src/integrations/web/web-result.mjs";
 import { runWebCommand } from "../../src/surfaces/cli/web-command.mjs";
 
 const answer = {

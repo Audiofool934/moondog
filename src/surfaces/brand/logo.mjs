@@ -235,3 +235,18 @@ export function logoFigure({ reach = 190 } = {}) {
     tonearm: heavyArm(reach).map((corners) => corners.map((corner) => unit(toArm(...corner)))),
   };
 }
+
+/**
+ * The full logo's parts for a surface that draws them itself and moves them, such as the window's full-window
+ * record: paths and numbers in the logo's own 1024 px square, with the record's place and its grooves' pitch.
+ * `neck` is the neck's lower edge as points from left to right, `gap` parts the head, the band and the earcup, and `halo` is the margin the grooves keep from them.
+ */
+export function logoPlate() {
+  const gap = 11;
+  const { head, band, bandGap } = figure(gap);
+  return {
+    record: RECORD, cup: CUP, craters: CRATERS, gap, halo: 6,
+    head: toPath(head), band: toPath(band), bandGap: toPath(bandGap),
+    neck: HEAD.slice(HEAD.findIndex(([x, y]) => x === 527.5 && y === 838.8)).slice(0, 9).reverse(),
+  };
+}

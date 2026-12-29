@@ -156,7 +156,7 @@ const QUOTED = [/"([^"]+)"/gu, /“([^“”]+)”/gu, /„([^„“”]+)[“�
   /《([^《》]+)》/gu, /(?<![\p{L}\p{N}])'(?=(.+?)'(?![\p{L}\p{N}]))/gu, /‘(.+?)’(?![\p{L}\p{N}])/gu];
 
 /** Whether text quotes this song's title, version suffixes aside. */
-export function textQuotesTitle(text, title) {
+function textQuotesTitle(text, title) {
   const wanted = foldedWords(normalizedTrackTitle(title));
   return Boolean(wanted) && QUOTED.some((pattern) => Array.from(String(text ?? "").matchAll(pattern))
     .some(([, quoted]) => foldedWords(normalizedTrackTitle(quoted)) === wanted));

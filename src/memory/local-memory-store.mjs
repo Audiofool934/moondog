@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { rollBack } from "../core/sqlite.mjs";
 import { restoreListeningMoment } from "../core/listening-moment.mjs";
 
 export const MOONDOG_MEMORY_SCHEMA_VERSION = 3;
@@ -11,6 +12,12 @@ export function unfinishedConversationReply(partial) {
   const notice = "This turn did not finish. External actions may have occurred. Check their state before repeating them.";
   return [partial, notice].filter(Boolean).join("\n\n");
 }
+
+// How long a finished message still answers a retry of the same command.
+const SESSION_INPUT_RETRY_MS = 24 * 60 * 60 * 1000;
+
+// Who writes in a store its process owns: larger than any process ID, and never one an earlier owner left behind.
+const writerId = () => 2 ** 40 + Math.floor(Math.random() * 2 ** 40);
 
 function writerIsAlive(pid) {
   try { process.kill(pid, 0); return true; }
@@ -42,7 +49,7 @@ export function resolveMoondogMemoryPath(environment = process.env) {
   return path.join(homedir(), ".local", "state", "moondog", "memory.sqlite");
 }
 
-export const defaultMoondogMemoryPath = resolveMoondogMemoryPath();
+const defaultMoondogMemoryPath = resolveMoondogMemoryPath();
 
 const memoryKinds = new Set(["fact", "preference", "constraint", "goal"]);
 const memoryHorizons = new Set(["recent", "persistent"]);
@@ -119,6 +126,8 @@ const schema = `
     created_at TEXT NOT NULL,
     UNIQUE (session_id, position)
   ) STRICT;
+  -- What the list of conversations needs of each message, so that it doesn't read past every reply's text.
+  CREATE INDEX IF NOT EXISTS conversation_entries_listed ON conversation_entries(session_id, created_at, (assistant_text != ''));
 
   CREATE TABLE IF NOT EXISTS conversation_branches (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
@@ -128,6 +137,7 @@ const schema = `
     draft TEXT NOT NULL DEFAULT '',
     queued_json TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS conversation_branches_root ON conversation_branches(root_session_id);
 
   CREATE TABLE IF NOT EXISTS conversation_library_refs (
     entry_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation_entries(entry_id) ON DELETE CASCADE,
@@ -184,6 +194,22 @@ const schema = `
     session_id TEXT NOT NULL,
     pid INTEGER NOT NULL
   ) STRICT;
+
+  -- Messages Moondog accepted, under the ID their reply will have. One that has not begun is kept with the
+  -- process holding it, so a message left by a process that ended waits here instead of being lost.
+  CREATE TABLE IF NOT EXISTS session_inputs (
+    run_id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES conversation_branches(session_id) ON DELETE CASCADE,
+    command_id TEXT NOT NULL UNIQUE,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'command')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'held', 'starting', 'started', 'withdrawn')),
+    text TEXT NOT NULL,
+    extras_json TEXT NOT NULL DEFAULT '{}',
+    pid INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS session_inputs_waiting ON session_inputs(session_id, state, position);
 
   CREATE TABLE IF NOT EXISTS memory_claims (
     memory_id TEXT PRIMARY KEY NOT NULL,
@@ -779,20 +805,68 @@ function relevanceScore(memory, terms) {
   );
 }
 
-export class LocalMemoryStore {
+class LocalMemoryStore {
   #database;
   #clock;
   #closed = false;
   #processId;
+  #writerIsAlive;
+  // What the views of one owned database share: who is open, and whose writes came last. Null without views.
+  #shared = null;
+  // Where a store nobody shares keeps its last list of conversations; views keep theirs in #shared.
+  #alone = {};
+  #ownChanges = 0;
+  #owner = false;
 
-  constructor(database, { clock = () => new Date(), processId = process.pid } = {}) {
+  constructor(database, { clock = () => new Date(), processId = process.pid, shared = null } = {}) {
     this.#database = database;
     this.#clock = clock;
     this.#processId = processId;
+    this.#shared = shared;
+    shared?.writers.add(processId);
+    // No other process can be writing while this one owns the file, whatever a reused process ID says.
+    this.#writerIsAlive = shared ? (id) => shared.writers.has(id) : writerIsAlive;
   }
 
   #assertOpen() {
-    if (this.#closed) throw new Error("Memory store is closed");
+    if (this.#closed || this.#shared?.open === false) throw new Error("Memory store is closed");
+    if (this.#shared && this.#shared.last !== this) this.#countChanges();
+  }
+
+  #totalChanges() {
+    return this.#database.prepare("SELECT total_changes() AS n").get().n;
+  }
+
+  // Every method runs to its end before another view's can begin, so what changed since the last count is
+  // the last view's own.
+  #countChanges() {
+    const shared = this.#shared;
+    const total = this.#totalChanges();
+    const made = total - shared.counted;
+    shared.counted = total;
+    shared.changes += made;
+    shared.last.#ownChanges += made;
+    shared.last = this;
+  }
+
+  /** Lets this store be shared through view(). Its connection holds the file, so no other process writes to it. */
+  own() {
+    this.#processId = writerId();
+    this.#owner = true;
+    this.#shared = { open: true, writers: new Set([this.#processId]), changes: 0, counted: this.#totalChanges(), last: this };
+    this.#writerIsAlive = (id) => this.#shared.writers.has(id);
+    return this;
+  }
+
+  /**
+   * The same store for one client among several in the process that owns it. To each other, views are what
+   * separate processes are: one's running reply is "elsewhere" for the rest, and only the others' writes
+   * move its dataVersion(). Closing a view leaves the store open.
+   */
+  view() {
+    this.#assertOpen();
+    if (!this.#shared) throw new Error("Only a store that owns its file has views");
+    return new LocalMemoryStore(this.#database, { clock: this.#clock, processId: writerId(), shared: this.#shared });
   }
 
   // The reply another running Moondog process is writing in this conversation, if any.
@@ -800,7 +874,7 @@ export class LocalMemoryStore {
     const row = this.#database.prepare(`SELECT e.entry_id, e.user_text, e.assistant_text, w.pid
       FROM conversation_entries e JOIN conversation_writers w ON w.entry_id = e.entry_id
       WHERE e.session_id = ? AND e.outcome = 'running' AND w.pid != ?`).all(sessionId, this.#processId)
-      .find((candidate) => writerIsAlive(candidate.pid));
+      .find((candidate) => this.#writerIsAlive(candidate.pid));
     return row ? { entry_id: row.entry_id, user_text: row.user_text, assistant_text: row.assistant_text } : null;
   }
 
@@ -1295,6 +1369,14 @@ export class LocalMemoryStore {
     const bounded = Number.isFinite(requestedLimit)
       ? Math.max(1, Math.min(Math.trunc(requestedLimit), 5_000))
       : 200;
+    // Every window asks again after each change, so the answer is kept until something is written.
+    const holder = this.#shared ?? this.#alone;
+    const key = JSON.stringify([route, bounded, this.#database.prepare("PRAGMA data_version").get().data_version, this.#totalChanges()]);
+    if (holder.listed?.key !== key) holder.listed = { key, rows: this.#readSessions(route, bounded) };
+    return holder.listed.rows.map(row => ({ ...row }));
+  }
+
+  #readSessions(route, bounded) {
     return this.#database.prepare(`
       SELECT s.session_id, s.started_at,
         MAX(s.started_at, COALESCE((SELECT MAX(created_at) FROM conversation_entries WHERE session_id = s.session_id),
@@ -1305,7 +1387,8 @@ export class LocalMemoryStore {
         l.title AS label_title,
         COALESCE((SELECT user_text FROM conversation_entries WHERE session_id = s.session_id ORDER BY position LIMIT 1),
           (SELECT content FROM turns WHERE session_id = s.session_id AND role = 'user' ORDER BY position LIMIT 1),
-          picked.title || ' · ' || picked.artist, NULLIF(b.draft, ''), json_extract(b.queued_json, '$[0]'), '') AS first_text,
+          picked.title || ' · ' || picked.artist, NULLIF(b.draft, ''), json_extract(b.queued_json, '$[0]'),
+            (SELECT text FROM session_inputs WHERE session_id = s.session_id AND state IN ('queued', 'held') ORDER BY position LIMIT 1), '') AS first_text,
         l.title IS NOT NULL AS custom_title, l.pinned_at, l.folder_id,
         b.parent_session_id,
         CASE WHEN b.parent_session_id IS NOT NULL AND l.title IS NULL THEN
@@ -1322,7 +1405,8 @@ export class LocalMemoryStore {
         LEFT JOIN conversation_labels l ON l.session_id = s.session_id
       WHERE s.route_key = ? AND (
         EXISTS (SELECT 1 FROM conversation_entries WHERE session_id = s.session_id) OR
-        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '' OR json_array_length(b.queued_json) > 0)
+        EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id) OR b.draft != '' OR json_array_length(b.queued_json) > 0 OR
+          EXISTS (SELECT 1 FROM session_inputs WHERE session_id = s.session_id AND state IN ('queued', 'held')))
       ORDER BY l.pinned_at IS NULL, updated_at DESC, s.started_at DESC, s.rowid DESC LIMIT ?
     `).all(route, bounded).map(row => {
       // An unnamed conversation shows its first message, cut short.
@@ -1398,7 +1482,7 @@ export class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return { session_id: id, ...next };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   listConversationFolders() {
@@ -1427,7 +1511,7 @@ export class LocalMemoryStore {
       const row = this.#database.prepare("SELECT folder_id, name, position, created_at FROM conversation_folders WHERE folder_id = ?").get(id);
       this.#database.exec("COMMIT");
       return { ...row };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Deleting a folder keeps its conversations; they return to the unfiled list.
@@ -1441,7 +1525,7 @@ export class LocalMemoryStore {
       const deleted = this.#database.prepare("DELETE FROM conversation_folders WHERE folder_id = ?").run(id).changes === 1;
       this.#database.exec("COMMIT");
       return { deleted, folder_id: id, unfiled };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   #archiveSkillsWithoutRemainingEvidence(episodePredicate, values, timestamp) {
@@ -1504,7 +1588,7 @@ export class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return { deleted: true, session_id: id, reparented };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   resumeSession(sessionId, { routeKey = "local:main" } = {}) {
@@ -1545,7 +1629,7 @@ export class LocalMemoryStore {
         started_at: session.started_at,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1578,7 +1662,7 @@ export class LocalMemoryStore {
         started_at: timestamp,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1680,7 +1764,7 @@ export class LocalMemoryStore {
         memory_results: memoryResults,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1698,7 +1782,7 @@ export class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return results;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -1731,7 +1815,7 @@ export class LocalMemoryStore {
       const writers = this.#database.prepare(`SELECT e.entry_id, e.assistant_text, w.pid FROM conversation_writers w
         JOIN conversation_entries e USING (entry_id) WHERE w.session_id = ? AND w.pid != ? AND e.outcome = 'running'`).all(sessionId, this.#processId);
       for (const { entry_id, assistant_text, pid } of writers) {
-        if (writerIsAlive(pid)) continue;
+        if (this.#writerIsAlive(pid)) continue;
         this.#database.prepare("UPDATE conversation_entries SET outcome = 'interrupted', assistant_text = ? WHERE entry_id = ?")
           .run(unfinishedConversationReply(assistant_text), entry_id);
         this.#database.prepare("DELETE FROM conversation_writers WHERE entry_id = ?").run(entry_id);
@@ -1752,7 +1836,77 @@ export class LocalMemoryStore {
     }
   }
 
-  beginConversationEntry(sessionId, user, libraryRef = null, listenerText = user) {
+  // Accepts a message once per command ID. The same command again returns the first acceptance.
+  acceptSessionInput({ runId, sessionId, commandId, text, kind = "message", extras = {} }) {
+    this.#assertOpen();
+    // Images can go without words.
+    if (typeof text !== "string" || (!text.trim() && !extras.imageNames?.length) || text.length > 8_000) throw new TypeError("Conversation input is invalid");
+    const extrasJson = JSON.stringify(extras);
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const now = this.#clock();
+      // Finished rows only answer a retry, and nothing retries after a day.
+      this.#database.prepare("DELETE FROM session_inputs WHERE state IN ('started', 'withdrawn') AND created_at <= ?")
+        .run(new Date(now.getTime() - SESSION_INPUT_RETRY_MS).toISOString());
+      const earlier = this.#database.prepare("SELECT * FROM session_inputs WHERE command_id = ?").get(commandId);
+      if (earlier && (earlier.session_id !== sessionId || earlier.text !== text || earlier.kind !== kind || earlier.extras_json !== extrasJson)) {
+        throw Object.assign(new Error("This command ID was already used for another message."), { code: "command_reused" });
+      }
+      if (!earlier) {
+        this.#ensureConversation(sessionId);
+        this.#insertSessionInput({ runId, sessionId, commandId, text, kind, extrasJson, state: "queued" });
+      }
+      this.#database.exec("COMMIT");
+      return earlier ? { runId: earlier.run_id, state: earlier.state, duplicate: true } : { runId, state: "queued", duplicate: false };
+    } catch (error) { rollBack(this.#database); throw error; }
+  }
+
+  #insertSessionInput({ runId, sessionId, commandId, text, kind, extrasJson = "{}", state }) {
+    this.#database.prepare(`INSERT INTO session_inputs(run_id, session_id, command_id, position, kind, state, text, extras_json, pid, created_at)
+      VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM session_inputs WHERE session_id = ?), ?, ?, ?, ?, ?, ?)`)
+      .run(runId, sessionId, commandId, sessionId, kind, state, text, extrasJson, this.#processId, isoTimestamp(this.#clock));
+  }
+
+  // The messages waiting in a conversation that this process may send, oldest first. Those left by a process
+  // that ended become this one's, held. Another live process keeps its own. The desktop has no slash commands,
+  // so with commands: false they stay for the terminal, as do messages an older terminal saved with the draft.
+  takeOverSessionInputs(sessionId, { commands = true } = {}) {
+    this.#assertOpen();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      this.#ensureConversation(sessionId);
+      const kinds = commands ? ["message", "command"] : ["message"];
+      const left = this.#database.prepare(`SELECT run_id, pid FROM session_inputs WHERE session_id = ? AND pid != ?
+        AND state IN ('queued', 'held', 'starting') AND kind IN (${kinds.map(() => "?").join(", ")})`).all(sessionId, this.#processId, ...kinds);
+      const adopt = this.#database.prepare("UPDATE session_inputs SET pid = ?, state = 'held' WHERE run_id = ?");
+      for (const { run_id, pid } of left) if (!this.#writerIsAlive(pid)) adopt.run(this.#processId, run_id);
+      if (commands) {
+        const saved = this.#database.prepare("SELECT queued_json FROM conversation_branches WHERE session_id = ?").get(sessionId).queued_json;
+        for (const text of JSON.parse(saved)) {
+          if (!text) continue;
+          this.#insertSessionInput({ runId: randomUUID(), sessionId, commandId: randomUUID(), text, kind: text.startsWith("/") ? "command" : "message", state: "held" });
+        }
+        if (saved !== "[]") this.#database.prepare("UPDATE conversation_branches SET queued_json = '[]' WHERE session_id = ?").run(sessionId);
+      }
+      const rows = this.#database.prepare(`SELECT run_id, command_id, kind, state, text, extras_json FROM session_inputs WHERE session_id = ? AND pid = ?
+        AND state IN ('queued', 'held') AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY position`).all(sessionId, this.#processId, ...kinds);
+      this.#database.exec("COMMIT");
+      return rows.map((row) => ({ runId: row.run_id, commandId: row.command_id, kind: row.kind, held: row.state === "held", text: row.text, extras: JSON.parse(row.extras_json) }));
+    } catch (error) { rollBack(this.#database); throw error; }
+  }
+
+  // Moves this process's message on: "starting" before its agent runs, "queued" when it goes back to the
+  // queue, "withdrawn" when it will not be sent. False when it already began or is another process's.
+  moveSessionInput(runId, state) {
+    this.#assertOpen();
+    const from = { starting: ["queued", "held"], queued: ["starting"], withdrawn: ["queued", "held", "starting"] }[state];
+    if (!from) throw new TypeError("Conversation input state is invalid");
+    return this.#database.prepare(`UPDATE session_inputs SET state = ? WHERE run_id = ? AND pid = ? AND state IN (${from.map(() => "?").join(", ")})`)
+      .run(state, runId, this.#processId, ...from).changes === 1;
+  }
+
+  // With a runId, the accepted message and its entry change together and share that ID.
+  beginConversationEntry(sessionId, user, libraryRef = null, listenerText = user, runId = null) {
     this.#assertOpen();
     if (typeof user !== 'string' || !user.trim() || user.length > 8_000) throw new TypeError("Conversation input is invalid");
     const text = user;
@@ -1763,7 +1917,11 @@ export class LocalMemoryStore {
         throw Object.assign(new Error("Moondog is answering in this conversation in another window or terminal."), { code: "conversation_busy" });
       }
       const position = this.#database.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS n FROM conversation_entries WHERE session_id = ?").get(sessionId).n;
-      const entryId = randomUUID();
+      if (runId && this.#database.prepare("UPDATE session_inputs SET state = 'started' WHERE run_id = ? AND session_id = ? AND pid = ? AND state = 'starting'")
+        .run(runId, sessionId, this.#processId).changes !== 1) {
+        throw Object.assign(new Error("This message was already sent or taken back."), { code: "input_not_waiting" });
+      }
+      const entryId = runId ?? randomUUID();
       this.#database.prepare(`INSERT INTO conversation_entries(entry_id, session_id, position, user_text, outcome, created_at)
         VALUES (?, ?, ?, ?, 'running', ?)`).run(entryId, sessionId, position, text, isoTimestamp(this.#clock));
       if (libraryRef) this.#database.prepare("INSERT INTO conversation_library_refs(entry_id, ref) VALUES (?, ?)").run(entryId, libraryRef);
@@ -1774,7 +1932,7 @@ export class LocalMemoryStore {
         .run(sessionId, listenerText, sessionId, libraryRef ?? null);
       this.#database.exec("COMMIT");
       return entryId;
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   #saveListeningMoment(sessionId, entryId, status, snapshot, now) {
@@ -1810,7 +1968,7 @@ export class LocalMemoryStore {
       if (snapshot) this.#saveListeningMoment(sessionId, entryId, status, snapshot, now);
       else if (status === "completed") this.#database.prepare("DELETE FROM conversation_listening_moments WHERE entry_id = ?").run(entryId);
       this.#database.exec("COMMIT");
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   readListeningMoment(sessionId, now = this.#clock()) {
@@ -1846,7 +2004,7 @@ export class LocalMemoryStore {
     this.#assertOpen();
     this.#database.exec("BEGIN IMMEDIATE");
     try { this.#ensureConversation(sessionId); this.#database.exec("COMMIT"); }
-    catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    catch (error) { rollBack(this.#database); throw error; }
     const bounded = Math.max(1, Math.min(Math.trunc(Number(limit)) || 200, 500));
     return this.#database.prepare(`SELECT entry_id, user_text, assistant_text, outcome, transient, created_at, ref
       FROM conversation_entries LEFT JOIN conversation_library_refs USING (entry_id)
@@ -1882,11 +2040,12 @@ export class LocalMemoryStore {
       const row = this.#database.prepare(`SELECT b.draft, b.queued_json, t.subject_id, t.title, t.artist, l.ref, l.label
         FROM conversation_branches b LEFT JOIN conversation_draft_tracks t USING(session_id)
         LEFT JOIN conversation_draft_library l USING(session_id) WHERE b.session_id = ?`).get(sessionId);
+      const waiting = this.#database.prepare("SELECT text FROM session_inputs WHERE session_id = ? AND state IN ('queued', 'held') ORDER BY position").all(sessionId);
       this.#database.exec("COMMIT");
-      return { draft: row.draft, queued: JSON.parse(row.queued_json),
+      return { draft: row.draft, queued: [...waiting.map(({ text }) => text), ...JSON.parse(row.queued_json)],
         ...(row.ref ? { libraryLocation: { ref: row.ref, label: row.label } } : {}),
         ...(row.subject_id ? { profileSeed: { subjectId: row.subject_id, entityType: "track", label: row.title, artistCredit: row.artist } } : {}) };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Edit, in place: the selected message and everything after it leave the conversation, and the
@@ -1926,7 +2085,7 @@ export class LocalMemoryStore {
       this.#database.prepare("UPDATE conversation_branches SET draft = ? WHERE session_id = ?").run(selected.user_text, sessionId);
       this.#database.exec("COMMIT");
       return { session_id: sessionId, draft: selected.user_text };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   // Branch: a new conversation that goes on from a reply, with a copy of everything up to it. The
@@ -1969,7 +2128,7 @@ export class LocalMemoryStore {
       }
       this.#database.exec("COMMIT");
       return { session_id: nextId, route_key: route, started_at: createdAt, parent_session_id: sessionId };
-    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+    } catch (error) { rollBack(this.#database); throw error; }
   }
 
   prepareRemember({
@@ -2052,7 +2211,7 @@ export class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2070,7 +2229,7 @@ export class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return result;
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2084,7 +2243,7 @@ export class LocalMemoryStore {
       this.#database.exec("COMMIT");
       return publicEpisode(row);
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2213,7 +2372,7 @@ export class LocalMemoryStore {
         })),
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2366,7 +2525,7 @@ export class LocalMemoryStore {
         learned_skills: learnedSkills,
       };
     } catch (error) {
-      this.#database.exec("ROLLBACK");
+      rollBack(this.#database);
       throw error;
     }
   }
@@ -2633,15 +2792,21 @@ export class LocalMemoryStore {
   }
 
   // SQLite's count of commits made by other connections, such as another Moondog window or terminal.
-  // It changes when they write; this connection's own writes leave it alone.
+  // It changes when they write; this connection's own writes leave it alone. A view counts the other views'.
   dataVersion() {
     this.#assertOpen();
+    if (this.#shared) return this.#shared.changes - this.#ownChanges;
     return this.#database.prepare("PRAGMA data_version").get().data_version;
   }
 
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    if (this.#shared) {
+      this.#shared.writers.delete(this.#processId);
+      if (!this.#owner) return;
+      this.#shared.open = false;
+    }
     this.#database.close();
   }
 }
@@ -2650,6 +2815,8 @@ export async function openLocalMemoryStore({
   databasePath = defaultMoondogMemoryPath,
   clock,
   processId,
+  // Owns the file until it closes or its process ends: every other connection is refused, whatever its version.
+  exclusive = false,
 } = {}) {
   const parent = path.dirname(path.resolve(databasePath));
   await mkdir(parent, { recursive: true, mode: 0o700 });
@@ -2658,8 +2825,12 @@ export async function openLocalMemoryStore({
   const DatabaseSync = await databaseConstructor();
   const database = new DatabaseSync(path.resolve(databasePath));
   try {
-    database.exec("PRAGMA busy_timeout = 5000");
+    // An owner that is refused hears so at once.
+    database.exec(`PRAGMA busy_timeout = ${exclusive ? 0 : 5000}`);
+    if (exclusive) database.exec("PRAGMA locking_mode = EXCLUSIVE");
     database.exec("PRAGMA journal_mode = WAL");
+    // Exclusive mode keeps the first write lock, so take one now.
+    if (exclusive) database.exec("BEGIN IMMEDIATE; COMMIT");
     database.exec("PRAGMA foreign_keys = ON");
     database.exec("PRAGMA trusted_schema = OFF");
     const currentVersion = database.prepare("PRAGMA user_version").get()
@@ -2674,9 +2845,14 @@ export async function openLocalMemoryStore({
     if (process.platform !== "win32") {
       await chmod(path.resolve(databasePath), 0o600);
     }
-    return new LocalMemoryStore(database, { clock, processId });
+    const store = new LocalMemoryStore(database, { clock, processId });
+    return exclusive ? store.own() : store;
   } catch (error) {
     database.close();
+    // SQLITE_BUSY and SQLITE_LOCKED, with any extended code.
+    if ([5, 6].includes(error?.errcode & 0xff)) {
+      throw Object.assign(new Error("Another Moondog is using this state directory."), { code: "memory_in_use" });
+    }
     throw error;
   }
 }

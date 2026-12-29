@@ -2,6 +2,12 @@
 
 This folder builds Moondog's project page at <https://moondog.audiofool.ai>.
 It opens on Moondog's own window, the desktop app's renderer, playing a short scene with a made-up listener and made-up songs, with music made by Stable Audio 3.
+The posters, the full window's scenes and the hills at the foot are drawn in the page by the app's own `poster.mjs` and `scenes.mjs` (`art.mjs`).
+The song's poster is the land of the scene's second song: `node song-land-data.mjs` reads the notes from its sound file into `land.json`, and needs ffmpeg. Run it again if that song changes.
+The names under the scenes choose which one shows. Each scene is made as it comes near the screen, and moves only while it is on it.
+With the sound on, the scene's second song plays while they are on screen, and they move with it: `hearing.mjs` reads from the page's own sound what the Mac's helper (`app/native/listen.swift`) reads in the app, and gives it to the app's `music-motion.mjs`.
+Nothing on the page blinks or pulses.
+The picture a shared link shows, `static/moondog-og.png`, is the app's record (`engraving.mjs`) beside the page's first line, at 1200 by 630.
 The window fills the first screen; what Moondog is, and the download, come right under it.
 The page loads only its own files, and Cloudflare's Web Analytics, which Cloudflare adds to the pages it serves; its content security policy allows nothing else.
 
@@ -19,8 +25,9 @@ npm run dev
 Then open <http://localhost:8737>.
 `npm run build` writes the page to `dist/`.
 The build asks GitHub for each desktop platform's download, chosen in `download.mjs`.
-The Mac download is the newest stable release.
-Windows and Linux use their newest stable release, or their newest beta until they have one; the page calls a beta a test build.
+Each button gives the platform's newest version. While that is a beta, the page says so, and a line under the button links the last stable release.
+A stable release newer than the beta takes the button back at the next build.
+The terminal's install line follows npm's `beta` and `latest` in the same way.
 A platform appears only after its installer or AppImage has been uploaded.
 If there is no Mac download, or with `node build.mjs --offline`, the Mac link goes to the release list.
 The intro's button follows the visitor's system (`page.mjs`): Windows gets its download, and Linux the terminal install until it has an AppImage.
@@ -36,9 +43,10 @@ As in the app, the click asks for "Play something for right now", and the needle
 Then a request for a late train home is typed and answered, and the record takes the whole window.
 The needle lifts, the music stops, and the pointer goes back to where it came in and clicks there, beside the record; the record glides back to a new conversation, where the scene began, so the scene plays again in place, with no reload.
 The pointer fades in wherever it shows and fades out wherever it hides.
-Without a click, the scene begins silently after ten seconds on screen, the scene's pointer clicks the arm, and the Sound switch shows itself once.
+Without a click, the scene begins silently after ten seconds on screen, the scene's pointer clicks the arm, and the Sound switch stands out until it is used.
 The window is the real one: `app/renderer` and `app/window-room.mjs` run unchanged, so a change to the app's window shows here too.
 
+- `window/offscreen.mjs` holds the window's frames while none of it is on screen, so the record isn't drawn for nobody.
 - `window/host.mjs` stands in for the app's preload and core process, and starts the scene.
 - `window/scene.mjs` holds what happens: each exchange's steps, reply and songs, and the drawn covers.
   The listener is the demo history's (`src/demo/fictional-spotify-history.mjs`); the new artists are made up too.
@@ -136,4 +144,4 @@ Build `server/Dockerfile` from the repository root to run it.
 On `main`, the build first copies each chosen download that the mirror lacks into the `moondog` R2 bucket (`node build.mjs --mirror`).
 It uses the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets; the token needs only Workers R2 Storage: Edit.
 Without them, or if a copy fails, that download links to GitHub.
-After the page is published, `node mirror.mjs --prune` deletes every file in the bucket that the live page does not link, so the mirror holds only the offered version of each platform; GitHub keeps every version.
+After the page is published, `node mirror.mjs --prune` deletes every file in the bucket that the live page does not link, so the mirror holds only what the page offers: each platform's newest version, and its last stable one while that is a beta; GitHub keeps every version.

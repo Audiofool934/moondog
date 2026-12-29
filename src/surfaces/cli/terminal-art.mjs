@@ -75,14 +75,16 @@ const largeAscii = [
   "             '==-._________________.-=='",
 ];
 
-function insidePolygon(x, y, points) {
-  let inside = false;
+// Where the outline crosses the height y, from left to right. A point is inside when an odd number of
+// crossings lie to its right.
+function crossingsAt(y, points) {
+  const crossings = [];
   for (let index = 0, previous = points.length - 1; index < points.length; previous = index++) {
     const [ax, ay] = points[index];
     const [bx, by] = points[previous];
-    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+    if ((ay > y) !== (by > y)) crossings.push((bx - ax) * (y - ay) / (by - ay) + ax);
   }
-  return inside;
+  return crossings.sort((left, right) => left - right);
 }
 
 function drawing(columns, rows, cellAspect) {
@@ -132,13 +134,22 @@ function drawing(columns, rows, cellAspect) {
     }
   }
 
-  function polygon(points, ink, hatch = false) {
+  function polygon(points, ink, mosaic = false) {
     const xs = points.map(([x]) => x);
     const ys = points.map(([, y]) => y);
+    // The scan goes row by row, so the outline is walked once a row and not once a dot.
+    let row = null;
+    let crossings = [];
+    let passed = 0;
+    const inside = (x, y, dy) => {
+      if (dy !== row) { row = dy; crossings = crossingsAt(y, points); passed = 0; }
+      while (passed < crossings.length && crossings[passed] <= x) passed += 1;
+      return (crossings.length - passed) % 2 === 1;
+    };
     scan(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys),
-      (x, y, dx, dy) => insidePolygon(x, y, points)
-        // The hatch runs diagonally, two dots on and two off, like an engraving's.
-        && (!hatch || (dx + dy) % 4 < 2), ink);
+      (x, y, dx, dy) => inside(x, y, dy)
+        // The dog is the key visual's mosaic: bars three dots high and five wide, a dot apart.
+        && (!mosaic || (dy % 4 < 3 && dx % 6 < 5)), ink);
   }
 
   const paintLayer = (value) => { layer = value; };

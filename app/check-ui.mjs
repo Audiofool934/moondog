@@ -1,5 +1,5 @@
 // Page-side interaction checks for the fictional-data harness, not shipped with the app.
-// MOONDOG_HARNESS_STATES=long,player,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error,reply,taste-view,taste@760x600 MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
+// MOONDOG_HARNESS_STATES=long,player,first-run,first-run-model-only,first-run-netease,first-run-fresh,on-air-available,on-air-tip,on-air-starting,on-air-playing,on-air-waiting,queued,generation-setup-agreement,generation-setup-both,generation-setup-error,reply,taste-view,dropped,taste@760x600 MOONDOG_HARNESS_EVAL=check-ui.mjs npm run harness
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const $ = (name) => document.querySelector(`[data-${name}]`);
@@ -15,6 +15,9 @@ if (harness.state === "player") {
   };
   const waitForPicks = () => waitUntil(() => picks().length === 2, "The player did not show the current picks");
   await waitForPicks();
+  // The print behind the picture has the sleeve's corners, or they show dark behind the picture's own.
+  const corner = (element) => getComputedStyle(element).borderRadius;
+  assert(corner($("art-record")) !== "0px" && corner($("art-record")) === corner($("art")), "The print behind the picture shows in the sleeve's corners");
   const track = $("track");
   await waitUntil(() => track.getBoundingClientRect().width > 0, "Missing progress line");
   const box = track.getBoundingClientRect();
@@ -241,6 +244,35 @@ if (harness.state?.startsWith("on-air")) {
   }
 }
 
+// A window left open past midnight files its conversations under the right day once it is looked at again.
+if (harness.state === "reply") {
+  const words = () => $("sessions").textContent;
+  const drawn = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await drawn();
+  const before = words();
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [RealDate.now() + 86_400_000])); }
+  };
+  window.dispatchEvent(new Event("focus"));
+  await drawn();
+  const after = words();
+  globalThis.Date = RealDate;
+  window.dispatchEvent(new Event("focus"));
+  await drawn();
+  assert(before !== after && words() === before, "The conversations move to their new day when the window is looked at after midnight");
+}
+
+// A reply whose connection broke keeps its words and says why, and the message behind it says that it waits.
+if (harness.state === "dropped") {
+  await wait(2500);
+  const text = document.querySelector(".turn.reply:last-of-type .text").textContent;
+  assert(text.startsWith("Two candidates so far.") && text.endsWith("The connection to the model dropped."), "The words already read stay, with the reason after them");
+  assert([...document.querySelectorAll(".turn .actions .button")].some((button) => button.textContent === "Try again"), "The question can be asked again");
+  assert($("queued-messages").textContent.startsWith("Paused. These go after the next reply."), "The waiting message says why it waits");
+  return { dropped: "checked" };
+}
+
 // Messages sent while a reply runs: they wait above the composer in order, Enter adds one without
 // stopping the reply, Up or a click takes one back to be changed, the mark drops one, and the next goes
 // when the reply ends. MOONDOG_HARNESS_STATES=queued
@@ -290,6 +322,17 @@ if (harness.state === "queued") {
   $("send").click();
   await wait(100);
   assert(sent("cancel").length === 1, "The send button stops the running reply");
+
+  // One whose images were lost when Moondog closed says so, and again when it is taken back.
+  const lost = { id: "lost", text: "What do you make of the sleeve on this one, and the lettering down its spine?", images: ["sleeve.png"], imagesLost: true };
+  harness.send({ type: "queued", session: null, items: [lost, { id: "kept", text: "Then something slower", images: [] }] });
+  await wait(50);
+  const marks = [...list.querySelectorAll(".queued-lost")];
+  assert(marks.length === 1 && list.firstElementChild.contains(marks[0]) && list.firstElementChild.offsetHeight === 26 &&
+    marks[0].scrollWidth <= marks[0].clientWidth, "Only the message without its images says so, on the same line");
+  harness.send({ type: "unqueued", session: null, id: lost.id, text: lost.text, imagesLost: true });
+  await wait(50);
+  assert(input.value === lost.text && !$("notice").hidden, "Taking it back says that its images need attaching again");
   return { queued: "checked" };
 }
 
@@ -471,12 +514,16 @@ if (harness.state === "reply") {
   await wait(60);
   assert(reply().textContent.includes("too large for Moondog's model") && reply().querySelector(".actions"), "A request too large is not explained");
   const again = async (text) => { type(input, text); key(input, "Enter"); await wait(60); };
+  await again("Is my key still good?");
+  harness.send({ type: "turn", state: "error", id: "r4", code: "model_sign_in_refused" });
+  await wait(60);
+  assert(reply().textContent.includes("enter a new key in Settings › Models"), "A refused key is not explained");
   await again("Play Pink Moon");
-  harness.send({ type: "turn", state: "end", status: "aborted", text: "", id: "r4", toolsExecuted: true });
+  harness.send({ type: "turn", state: "end", status: "aborted", text: "", id: "r5", toolsExecuted: true });
   await wait(60);
   assert(reply().textContent.includes("Part of your request may already be done") && !reply().querySelector(".actions"), "A stopped reply that already did something offers to do it again");
   // Music that started before the reply broke is named, with the reason beside it.
-  for (const [id, reason, said] of [["r5", { code: "moondog_daily_allowance_used" }, "allowance"], ["r6", { connection: true }, "reach"]]) {
+  for (const [id, reason, said] of [["r6", { code: "moondog_daily_allowance_used" }, "allowance"], ["r7", { connection: true }, "reach"]]) {
     await again("Play Pink Moon");
     harness.send({ type: "turn", state: "end", status: "interrupted", text: "The reply was interrupted.\n\n- Pink Moon - Nick Drake", id, toolsExecuted: true, ...reason });
     await wait(60);
@@ -589,6 +636,54 @@ for (const name of ["record-button", "expand", "pin", "immersive"]) {
 $("expand").click();
 await wait(650);
 assert(getComputedStyle($("immersive")).transform === "none", "The full-window layer must not retain a transform after its entrance");
+// The arrow keys and the corner's buttons change what the full window shows, and the choice is kept.
+const scenePicked = () => [...document.querySelectorAll("[data-scene-button]")].filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.dataset.sceneButton).join();
+assert(scenePicked() === "record" && $("scene").hidden, "The full window should open on the record");
+document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+await wait(100);
+if (scenePicked() !== "record") {
+  assert(scenePicked() === "hills" && !$("scene").hidden && $("immersive-record").hidden, "The right arrow should bring the hills in the record's place");
+  assert(document.querySelectorAll(".leaving").length === 1, "The picture that leaves should go dot by dot");
+  document.querySelector('[data-scene-button="stars"]').click();
+  assert(scenePicked() === "stars" && localStorage.getItem("moondog.room.scene") === "stars", "A scene's button should show it and keep the choice");
+  for (const next of ["water", "record"]) {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    assert(scenePicked() === next, `The right arrow should bring ${next} next`);
+  }
+  assert($("scene").hidden && !$("immersive-record").hidden, "The scenes should come round to the record again");
+  assert(document.querySelectorAll(".leaving").length === 1, "Only the last picture to leave should still be going");
+  // The panel adjusts what is on show, keeps the arrows to itself, and goes before the window does.
+  document.querySelector('[data-scene-button="hills"]').click();
+  const panel = $("visual-panel");
+  document.querySelector("[data-adjust]").click();
+  assert(!panel.hidden && panel.contains(document.activeElement), "Adjust should open the panel and take the focus");
+  panel.querySelector('[data-key="wear:0"]').focus();
+  document.activeElement.click();
+  assert(panel.querySelector('[data-key="wear:0"]').getAttribute("aria-checked") === "true", "A choice should show as chosen at once");
+  assert(document.activeElement.dataset.key === "wear:0", "A choice should keep the focus");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  assert(document.activeElement.dataset.key === "wear:1" && scenePicked() === "hills", "The arrows should move along the row, not to another scene");
+  panel.querySelector('[data-key="keep"]').click();
+  assert(scenePicked() === "own-1" && document.querySelectorAll("[data-scene-button]").length === 5, "A kept copy should be on show and in the corner");
+  document.querySelector('[data-scene-button="hills"]').click();
+  assert(panel.querySelector('[data-key="wear:2"]').getAttribute("aria-checked") === "true", "Moondog's own scene should have its design back");
+  document.querySelector('[data-scene-button="own-1"]').click();
+  panel.querySelector('[data-key="delete"]').click();
+  assert(scenePicked() === "hills" && !document.querySelector('[data-scene-button="own-1"]'), "Deleting a copy should bring its scene back");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert(panel.hidden && !$("immersive").hidden, "Esc should put the panel away before it leaves the full window");
+  // Settings lists every visual; a tick puts one in the corner.
+  document.querySelector("[data-all-visuals]").click();
+  await wait(100);
+  assert(document.querySelectorAll(".sheet .visual").length === 6, "Settings should list every visual");
+  document.querySelector('.sheet [data-key="visual-tick:signal"]').click();
+  assert(document.querySelector('[data-scene-button="signal"]'), "A ticked visual should stand in the corner");
+  document.querySelector('.sheet [data-key="visual-tick:signal"]').click();
+  document.querySelector('.sheet [data-key="visual:record"]').click();
+  document.querySelector(".sheet-close").click();
+  await wait(200);
+  assert(scenePicked() === "record" && !$("immersive").hidden && document.activeElement === $("immersive"), "Settings should close back to the full window, on what was picked");
+}
 const pin = $("pin");
 const appearance = () => [pin.querySelector("use").getAttribute("href"), getComputedStyle(pin.querySelector("svg")).transform].join("|");
 const unpinned = appearance();
