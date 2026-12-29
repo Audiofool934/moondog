@@ -25,10 +25,13 @@ struct RoomView: View {
   @State private var composerWidth: CGFloat = 0
   @State private var band: CGFloat = 0
   @State private var composing = false
+  @State private var scroll = ScrollPosition(edge: .bottom)
+  /// How many messages were sent from here; each brings the conversation back to its end.
+  @State private var sent = 0
   @Environment(\.colorScheme) private var scheme
 
   /// The record's width in the bar over a conversation.
-  private static let small: CGFloat = 64
+  private static let small: CGFloat = 46
 
   var body: some View {
     ZStack {
@@ -114,7 +117,7 @@ struct RoomView: View {
     // Words pass under the bars, so their glass has something to bend; the soft edge keeps the controls readable.
     .scrollEdgeEffectStyle(.soft, for: .top)
     // The top bar is mostly open space, so there the words also dim as they rise, and are gone by the status bar.
-    // Below they end at the rim of the record the composer stands on.
+    // Below they end at the rim of the record the composer stands on, or over the song, whose name they'd show behind.
     .mask {
       GeometryReader { proxy in
         let top = max(0, topEdge - proxy.frame(in: .global).minY)
@@ -136,6 +139,8 @@ struct RoomView: View {
     .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in
       viewport = size
     }
+    .scrollPosition($scroll)
+    .onChange(of: sent) { withAnimation(.smooth(duration: 0.4)) { scroll.scrollTo(edge: .bottom) } }
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(.bottom, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
@@ -149,9 +154,9 @@ struct RoomView: View {
         }
         // The rim and the grooves over the words.
         Color.clear.frame(height: 26)
-          .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rim = $0 }
         composer
       }
+      .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rim = $0 }
       .animation(.smooth(duration: 0.45), value: room.player.state.current == nil)
     }
     .safeAreaBar(edge: .top, spacing: 0) {
@@ -203,16 +208,16 @@ struct RoomView: View {
         BarButton(symbol: "arrow.up.left.and.arrow.down.right", label: "The record alone") { openRecord() }
           .glassEffectID("alone", in: glass)
       } }
-      // A disc of glass under the small record keeps the words that pass behind it out of its dots.
+      // A disc of glass under the small record keeps the words that pass behind it out of its lines.
       if !empty {
         record(width: Self.small)
-          .padding(5)
+          .padding(8)
           .glassEffect(.regular.interactive(), in: .circle)
       }
     }
     .foregroundStyle(Color.text)
     .padding(.horizontal, 16)
-    .padding(.top, empty ? 0 : EngravedRecord.reach(Self.small))
+    .padding(.top, empty ? 0 : 4)
     .padding(.bottom, 6)
   }
 
@@ -236,14 +241,25 @@ struct RoomView: View {
       composing = false
       room.record()
     } label: {
-      EngravedRecord(playing: room.player.state.playing, armDown: armDown, palette: lit, hidden: immersed)
-        .frame(width: width)
-        .contentShape(.circle)
+      Group {
+        // This small, the engraving's lines run together, so the logo's own small version stands in.
+        if quiet {
+          EngravedRecord(playing: room.player.state.playing, armDown: armDown, palette: lit, hidden: immersed)
+        } else {
+          RecordMark(playing: room.player.state.playing && !immersed, armDown: armDown)
+        }
+      }
+      .frame(width: width)
+      .contentShape(.circle)
     }
     .buttonStyle(.plain)
     .matchedGeometryEffect(id: "record", in: space)
     // The record alone grows out of this one, which steps aside meanwhile.
-    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { recordFrame = $0 }
+    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+      // The disc's own place: the small version's frame holds its arm too.
+      let box = LogoFigure.box, unit = frame.width / box.width
+      recordFrame = quiet ? frame : CGRect(x: frame.minX + (-1 - box.minX) * unit, y: frame.minY + (-1 - box.minY) * unit, width: 2 * unit, height: 2 * unit)
+    }
     .opacity(immersed ? 0 : 1)
     .disabled(!room.online && room.player.state.current == nil)
     .sensoryFeedback(.impact(weight: .light), trigger: armDown)
@@ -340,6 +356,7 @@ struct RoomView: View {
   private func send() {
     if room.prompt(draft) {
       draft = ""
+      sent += 1
       // The reply is what to read next, not the keyboard.
       composing = false
     }

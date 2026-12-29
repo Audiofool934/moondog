@@ -53,22 +53,32 @@ private struct Units {
 }
 
 /// Moondog's mark, drawn from the logo's own numbers: the dog with headphones on the rim of a record.
-/// While music plays the arm rests on the record and two glints travel its grooves; when the music
-/// stops the arm lifts and the glints go, and the record rests as the logo.
+/// While music plays the arm rests on the record and two glints ride its grooves, slowly and never at an even
+/// pace; when the music stops the arm lifts and the glints go, and the record rests as the logo.
 struct RecordMark: View {
   var playing: Bool
   var armDown: Bool
   var ink: Color = .text
 
-  private static let turn: TimeInterval = 8  // 64 frames of 125 ms, as on the desktop
+  /// How far round the glints are: about forty seconds to a turn, as the large record takes, and wandering as it does.
+  private final class Ride {
+    private var angle = Double.random(in: 0..<(2 * .pi)), pace = Wander(0.65, 1.4, every: 9), last: Date?
+    func angle(at date: Date) -> Double {
+      let lapse = min(0.2, max(0, date.timeIntervalSince(last ?? date)))
+      last = date
+      angle = (angle + lapse / 40 * pace(lapse) * 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
+      return angle
+    }
+  }
   // Each glint: the groove it rides, where it starts, and its length, in radians.
   private static let glints: [(Int, Double, Double)] = [(1, -0.91, 0.24), (2, 2.44, 0.2)]
   private let figure = LogoFigure.shared
   @State private var since = Date.now
+  @State private var ride = Ride()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    TimelineView(.animation(paused: !playing || reduceMotion)) { timeline in
+    TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing || reduceMotion)) { timeline in
       Canvas { context, size in draw(in: &context, size: size, at: timeline.date) }
     }
     .overlay {
@@ -100,7 +110,7 @@ struct RecordMark: View {
       }
       guard playing else { return }
       let fade = reduceMotion ? 1 : min(1, date.timeIntervalSince(since) / 0.6)
-      let angle = reduceMotion ? 0 : date.timeIntervalSince(since) / Self.turn * 2 * .pi
+      let angle = reduceMotion ? 0 : ride.angle(at: date)
       layer.opacity = fade
       for (index, from, length) in Self.glints {
         let groove = figure.grooves[index]

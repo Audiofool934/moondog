@@ -206,6 +206,8 @@ final class GroovesView: UIView {
 private nonisolated final class BentLayoutManager: NSLayoutManager {
   /// Where a point of the text lies on the curve, and how it is turned there.
   var bend: ((CGPoint) -> (point: CGPoint, turn: CGFloat))?
+  /// How much of a letter shows there: those scrolled off the band fade before they reach the grooves.
+  var shown: ((CGPoint) -> CGFloat)?
 
   // Letters that join or stack across signs keep whole words: bent one by one they would come apart.
   private static let joined = try! NSRegularExpression(pattern: "[\\p{Arabic}\\p{Syriac}\\p{Devanagari}\\p{Bengali}\\p{Gurmukhi}\\p{Gujarati}\\p{Tamil}\\p{Telugu}\\p{Kannada}\\p{Malayalam}\\p{Sinhala}\\p{Thai}\\p{Lao}\\p{Khmer}\\p{Myanmar}\\p{Tibetan}\\p{Mongolian}]")
@@ -232,8 +234,11 @@ private nonisolated final class BentLayoutManager: NSLayoutManager {
         let own = self.glyphRange(forCharacterRange: piece, actualCharacterRange: nil)
         let box = self.boundingRect(forGlyphRange: own, in: container)
         let flat = CGPoint(x: box.midX + origin.x, y: box.midY + origin.y)
+        let strength = self.shown?(flat) ?? 1
+        guard strength > 0 else { continue }
         let place = bend(flat)
         context.saveGState()
+        context.setAlpha(strength)
         context.translateBy(x: place.point.x, y: place.point.y)
         context.rotate(by: place.turn)
         context.translateBy(x: -flat.x, y: -flat.y)
@@ -275,6 +280,7 @@ final class BentTextView: UITextView {
     super.init(frame: .zero, textContainer: container)
     // A text view draws its letters on the main thread.
     layout.bend = { [weak self] point in MainActor.assumeIsolated { self?.bend(point) ?? (point, 0) } }
+    layout.shown = { [weak self] point in MainActor.assumeIsolated { self?.shown(point) ?? 1 } }
     backgroundColor = .clear
     isOpaque = false
     clipsToBounds = false
@@ -302,6 +308,25 @@ final class BentTextView: UITextView {
     guard arc.width > 0 else { return (point, 0) }
     let place = arc.bend(inComposer(point))
     return (inText(place.point), place.turn)
+  }
+  /// The lines the band has room for, from the first one's top to the last one's bottom, in the text's own flat places.
+  private var band: ClosedRange<CGFloat> {
+    let top = contentOffset.y + textContainerInset.top
+    return top...max(top, contentOffset.y + bounds.height - textContainerInset.bottom)
+  }
+  private func shown(_ point: CGPoint) -> CGFloat {
+    guard isScrollEnabled else { return 1 }
+    let half = (font?.lineHeight ?? 20) / 2, inside = min(point.y - band.lowerBound, band.upperBound - point.y)
+    return min(1, max(0, (inside + half * 0.8) / (half * 1.6)))
+  }
+  /// Scrolls so the caret's line lies on the band. The text view's own scrolling stops at its edge, among the grooves.
+  func keepCaretOnBand() {
+    guard isScrollEnabled, let end = selectedTextRange?.end else { return }
+    let caret = super.caretRect(for: end)
+    guard caret.minY.isFinite, caret.height.isFinite else { return }
+    let line = min(caret.height, band.upperBound - band.lowerBound)
+    if caret.minY < band.lowerBound - 0.5 { contentOffset.y -= band.lowerBound - caret.minY }
+    else if caret.minY + line > band.upperBound + 0.5 { contentOffset.y += caret.minY + line - band.upperBound }
   }
   private func flatten(_ point: CGPoint) -> CGPoint { arc.width > 0 ? inText(arc.flatten(inComposer(point))) : point }
   private func moved(_ box: CGRect) -> CGRect {
@@ -414,6 +439,10 @@ struct BentField: UIViewRepresentable {
     init(_ field: BentField) { self.field = field }
 
     func textViewDidChange(_ view: UITextView) { field.text = view.text }
+    func textViewDidChangeSelection(_ view: UITextView) {
+      // After the text view has done its own scrolling, and grown if it has to.
+      Task { @MainActor in (view as? BentTextView)?.keepCaretOnBand() }
+    }
     func textViewDidBeginEditing(_ view: UITextView) { if !field.focused { field.focused = true } }
     func textViewDidEndEditing(_ view: UITextView) { if field.focused { field.focused = false } }
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
