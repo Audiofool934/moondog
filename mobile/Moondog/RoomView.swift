@@ -31,7 +31,7 @@ struct RoomView: View {
   @Environment(\.colorScheme) private var scheme
 
   /// The record's width in the bar over a conversation.
-  private static let small: CGFloat = 46
+  private static let small: CGFloat = 42
 
   var body: some View {
     ZStack {
@@ -48,6 +48,8 @@ struct RoomView: View {
         .accessibilityHidden(immersed)
       if immersed {
         ImmersiveLayer(openness: $openness, from: recordFrame, close: closeRecord)
+          // Only once it is there, so it has a place to grow from.
+          .onAppear { withAnimation(.spring(duration: 0.55, bounce: 0.16)) { openness = 1 } }
       }
     }
     .statusBarHidden(immersed)
@@ -74,7 +76,6 @@ struct RoomView: View {
   private func openRecord() {
     composing = false
     immersed = true
-    withAnimation(.spring(duration: 0.55, bounce: 0.16)) { openness = 1 }
   }
 
   private func closeRecord() {
@@ -211,7 +212,7 @@ struct RoomView: View {
       // A disc of glass under the small record keeps the words that pass behind it out of its lines.
       if !empty {
         record(width: Self.small)
-          .padding(8)
+          .padding(10)
           .glassEffect(.regular.interactive(), in: .circle)
       }
     }
