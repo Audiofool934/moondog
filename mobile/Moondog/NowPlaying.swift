@@ -23,9 +23,11 @@ struct Sleeve: View {
       } else {
         // No cover yet, as in Simulator: the record stands in for the sleeve.
         Color.wash.overlay {
-          RecordMark(playing: false, armDown: false, ink: .text3)
+          RecordMark(playing: false, armDown: false)
             .padding(size * 0.22)
-            .opacity(0.5)
+            // Faded as one picture: the dog's parts overlap, and faded one by one they'd show it.
+            .compositingGroup()
+            .opacity(0.16)
         }
       }
     }

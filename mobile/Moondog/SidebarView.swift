@@ -114,12 +114,8 @@ struct SidebarView: View {
         .accessibilityLabel(Text("New in the library"))
         .disabled(!room.online || room.importing)
     case .taste:
-      // Taste makes nothing, as on the desktop; the + stays in its place, so the row doesn't move.
-      label
-        .foregroundStyle(Color.text3)
-        .glassEffect(.regular, in: .circle)
-        .opacity(0.5)
-        .accessibilityHidden(true)
+      // Taste makes nothing, as on the desktop. Its place stays empty, so the row doesn't move.
+      Color.clear.frame(width: 44, height: 44)
     }
   }
 

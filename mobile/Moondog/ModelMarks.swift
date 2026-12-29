@@ -30,11 +30,12 @@ enum ModelMarks {
   }
 
   /// Moondog's logo drawn once as a template image.
-  @MainActor private static let logo: Image = {
+  @MainActor private static let logo = drawLogo()
+  @MainActor private static func drawLogo() -> Image {
     let renderer = ImageRenderer(content: RecordMark(playing: false, armDown: false, ink: .black).frame(width: 24, height: 24))
     renderer.scale = 3
     return renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysTemplate)) } ?? Image(systemName: "record.circle")
-  }()
+  }
 }
 
 /// A model's mark at the size of an icon, in the ink around it.

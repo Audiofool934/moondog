@@ -13,6 +13,24 @@
     },
     "%lld songs": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld song"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld songs"
+                }
+              }
+            }
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -337,6 +355,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "找找律动"
+          }
+        }
+      }
+    },
+    "Forget this Mac?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要忘记这台 Mac 吗？"
+          }
+        }
+      }
+    },
+    "This iPhone will need the pairing code to come back. Your conversations and music stay on the Mac.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 iPhone 要重新扫配对码才能再连上。对话和音乐都还在 Mac 上。"
           }
         }
       }

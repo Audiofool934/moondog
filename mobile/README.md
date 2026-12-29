@@ -46,8 +46,10 @@ Playing whole songs needs the MusicKit service on that App ID in the Apple Devel
 The Live Activity extension uses `ai.audiofool.moondog.activity`.
 To build under another team, change the team and bundle IDs in both targets' Signing settings, and turn on MusicKit for your own App ID.
 
-The record is the terminal's lunar record in dots, the same frames the desktop window draws; drawn small, it uses a coarser grid of the same record so its dots stay dots.
-After a change to `src/surfaces/cli/terminal-art.mjs` or `src/surfaces/brand/logo.mjs`, run `npm run logo` here to write `Moondog/record-dots.json`, `Moondog/record-dots-small.json` and `Moondog/logo-figure.json`, and `node scripts/generate-logo.mjs` from the root for the app icon and the Live Activity's mark.
+The record is the desktop window's engraved one (`app/renderer/engraving.mjs`), drawn in Metal: the same plate, the same old picture tube over it, blocks that come loose from the dog's lower neck edge and fall, and grains the needle lifts. The dog itself never moves.
+The composer is the desktop's too (`app/renderer/record-edge.mjs`): the edge of a giant record, bent more so the curve shows on a narrower screen, with the words following it.
+After a change to `app/renderer/engraving.mjs`, run `npm run record` here to write `Moondog/record-plate.png`, `Moondog/record-arm.png` and `Moondog/record-figure.json`; it draws them in a headless Chrome.
+After a change to `src/surfaces/brand/logo.mjs`, run `npm run logo` here to write `Moondog/logo-figure.json`, and `node scripts/generate-logo.mjs` from the root for the app icon and the Live Activity's mark.
 The model makers' marks are the desktop window's own symbols in `app/renderer/index.html` (Simple Icons, CC0; Lobe Icons, MIT); after a change there, `npm run marks` writes them to `Moondog/Assets.xcassets`.
 
 ## Try it in Simulator
@@ -69,7 +71,7 @@ Ask for something, or tap the record and Moondog picks.
 Once there are words, the record moves into the bar, small and still turning; it plays and pauses there too.
 A tap on the conversation, or sending a message, puts the keyboard away.
 Tap the song above the composer to see where it is and what comes next; tap a song in Up next to play it, or press it to take it out, and the bookmark keeps the song playing in Saved.
-The controls are Liquid Glass and the words are not: the conversation passes under the bars, and the song and the composer are one piece of glass that parts when a song arrives.
+The controls are Liquid Glass and the words are not: the conversation passes under the top bar and the song, and ends at the rim of the record the composer stands on.
 A sheet at half height is glass over the room; pulled to full height, it takes the room's paper and the cover's light.
 The list button at the top left opens the sidebar, as on the desktop: Settings on the left, Chats, Library and Taste in the system's segmented control, whose glass follows a drag, and on the right the + of whichever shows.
 In Chats the + makes a folder; in Library it makes a playlist or a folder, or imports a playlist from a link, asking first whether it should shape your taste; Taste makes nothing.
@@ -77,7 +79,7 @@ Chats lists every conversation on the Mac, pinned first and then by folder; swip
 The pencil beside the list button starts a new conversation.
 The library plays a playlist from the top, shuffled, or from any song in it.
 Taste lists the artists and tracks your profile rests on, as the desktop's taste view does; open one to see why it's there, like it, keep it out, or find more like a track.
-The mark beside the send button is this conversation's model, by its maker's mark as on the desktop; tap it for the models set up on the Mac and their thinking levels.
+The mark at the left of the composer is this conversation's model, by its maker's mark as on the desktop; tap it for the models set up on the Mac and their thinking levels.
 When the Mac can make music, the radio button goes on air as the desktop's does, by asking Moondog; while it is on, the On Air mark stops it.
 As on the desktop, the playing cover's colours tint the record's grooves and light the room faintly.
 The button at the top right opens the record alone: it grows out of its place to fill the screen over the cover's light, and keeps the screen on.

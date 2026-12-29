@@ -7,6 +7,7 @@ struct SettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @State private var pairAgain = false
+  @State private var forgetting = false
   @State private var detent = PresentationDetent.medium
 
   var body: some View {
@@ -20,10 +21,17 @@ struct SettingsView: View {
                 Label("Pair again", systemImage: "qrcode.viewfinder")
               }
               Button(role: .destructive) {
-                room.forget()
-                dismiss()
+                forgetting = true
               } label: {
                 Label("Forget this Mac", systemImage: "xmark.circle")
+              }
+              .confirmationDialog("Forget this Mac?", isPresented: $forgetting, titleVisibility: .visible) {
+                Button("Forget this Mac", role: .destructive) {
+                  room.forget()
+                  dismiss()
+                }
+              } message: {
+                Text("This iPhone will need the pairing code to come back. Your conversations and music stay on the Mac.")
               }
             }
             .buttonStyle(.glass)

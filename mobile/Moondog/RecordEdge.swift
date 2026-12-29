@@ -307,7 +307,7 @@ final class BentTextView: UITextView {
 
   // The placeholder's letters, laid out as the words would be.
   private var hint: [(text: NSAttributedString, x: CGFloat, width: CGFloat)] {
-    let style: [NSAttributedString.Key: Any] = [.font: font ?? .preferredFont(forTextStyle: .body), .foregroundColor: UIColor(Color.text3)]
+    let style: [NSAttributedString.Key: Any] = [.font: font ?? .preferredFont(forTextStyle: .body), .foregroundColor: UIColor(Color.text2)]
     let whole = placeholder as NSString
     let pieces = BentLayoutManager.pieces(of: whole, in: NSRange(location: 0, length: whole.length)).map { NSAttributedString(string: whole.substring(with: $0), attributes: style) }
     let widths = pieces.map { $0.size().width }
