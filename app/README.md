@@ -132,7 +132,7 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   Your words stand centred on the smooth band between its grooves and follow its curve, with the caret, the selection and an input method's underline; the buttons beside them do too. In a narrow window the same curve is nearly flat.
   The words centre on the record, with the + and the music service on their left and the model and the send button on their right.
   The grooves are the main record's, on the same old picture tube, with a trace of the playing cover's colours; they are wider where the cover is light. Nothing in them moves.
-  A real text area lies unseen under the words, so the keys, input methods, the pointer and screen readers work as in any other. The system's red line under a misspelt word is not drawn. Past six lines the words scroll.
+  A real text area lies unseen under the words, so the keys, input methods, the pointer and screen readers work as in any other. The system's red line under a misspelt word is not drawn. Past six lines, or five in the smallest window, the words scroll, and the caret stays in view when a panel opens beside them.
 - Typing `@` lists Saved, the playlists and the folders, filtered as you type; the + at the composer's left offers the same as a menu.
   The name stays in your words, and Moondog reads what it holds as it stands now, for each reply in that conversation, and can rename a playlist, take songs out or reorder it when you ask.
   In a sent message, a playlist's name opens it.

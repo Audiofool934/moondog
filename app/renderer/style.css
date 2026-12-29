@@ -22,9 +22,9 @@
 
 /* Before anything is said, the record stands alone over the composer. In a conversation it stays
    above the words, shrinks as you scroll into history, and folds away into the title bar at a click; renderer.mjs places it. */
-.stage { flex: 1; display: grid; place-items: center; min-height: 0; padding: var(--bar) 44px 8px; }
+.stage { flex: 1; container-type: size; display: grid; place-items: center; min-height: 0; padding: var(--bar) 44px 8px; }
 /* The drawing includes the tonearm, so it moves right by the arm's reach to center the disc itself. */
-.record-frame { position: relative; width: min(46vh, 380px, 70vw); aspect-ratio: 1; translate: 3.5% 0; }
+.record-frame { position: relative; width: min(46vh, 380px, 70vw, max(120px, 100cqh)); aspect-ratio: 1; translate: 3.5% 0; }
 .record-button { display: block; width: 100%; height: 100%; color: var(--text); border-radius: 50%; }
 .record-button:focus-visible { outline-offset: 6px; border-radius: 50%; }
 .record { display: block; width: 100%; height: 100%; animation: record-in 700ms var(--out) both; }
@@ -207,13 +207,15 @@
 
 /* ── The composer ─────────────────────────────────────────────────────────────────────────── */
 /* It stands on the edge of a giant record (record-edge.mjs), whose curve hangs --sag px lower at both ends. */
-.composer { position: relative; flex: none; padding: 2px 44px calc(18px + var(--sag, 0px)); }
+.composer { position: relative; flex: none; padding: 2px clamp(14px, 10% - 28px, 44px) calc(18px + var(--sag, 0px)); }
 /* Images waiting for the next message stand in a row at the top of the same band, centred over the words and on their curve.
    Each takes off with a mark just outside its top right corner, shown while the pointer is on it. */
 .attachments { position: relative; z-index: 1; max-width: var(--column); margin: 26px auto 0; padding: 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .attachments:not([hidden]) + .field { margin-top: 0; }
 .attachments[hidden] { display: none; }
 .attachment { position: relative; width: 60px; height: 60px; border-radius: var(--r-3); background: var(--surface); box-shadow: var(--edge); }
+/* A short window keeps more of itself for the conversation. */
+@media (max-height: 640px) { .attachment { width: 48px; height: 48px; } }
 .attachment img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .attachment-remove { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
   color: var(--canvas); background: var(--text); box-shadow: 0 0 0 2px var(--canvas); cursor: pointer; opacity: 0; transition: opacity var(--quick) var(--soft); }
@@ -242,7 +244,7 @@
 .field:has(.library-add:not([hidden])) { padding-inline-start: 8px; }
 .library-add { margin-inline-end: 4px; }
 .field textarea { flex: 1; min-width: 96px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font-size: var(--t-body); line-height: 1.55; text-align: center;
-  field-sizing: content; min-height: 28px; max-height: min(30vh, 140px); padding: 3px 0 2px; overflow-y: auto; scrollbar-width: none; }
+  field-sizing: content; min-height: 28px; max-height: min(22vh, 140px); padding: 3px 0 2px; overflow-y: auto; scrollbar-width: none; }
 /* The text area is there for the keys, the pointer and the screen reader; what is seen is its words along the curve. */
 .field [data-input] { opacity: 0; }
 .field > button { z-index: 2; }

@@ -68,6 +68,7 @@ export function recordEdge({ composer, field, input, tray, room }) {
   let pointer = null;
   let held = false;
   let caretAt = null;
+  let [laid, seen] = ["", true];
 
   // ── The words ──
   const put = (node, { x, y, width, height }) => {
@@ -93,6 +94,15 @@ export function recordEdge({ composer, field, input, tray, room }) {
       return { x: rect.left + left, y: rect.top + top + (rect.height - line) / 2, width: rect.width, height: line };
     };
     const shown = ({ y }) => y + line * 0.6 > first && y + line * 0.4 < last;
+    // Words laid out anew, as when a panel opens beside them, keep the caret in view if it was, focused or not; the text
+    // area leaves its scroll as it was.
+    const size = `${input.clientWidth} ${input.clientHeight}`, moved = size !== laid;
+    laid = size;
+    if (moved && value && seen) {
+      const at = Math.min(input.selectionEnd, text.length), { y } = box(at, at + 1), was = input.scrollTop;
+      if (y < first) input.scrollTop += y - first; else if (y + line > last) input.scrollTop += y + line - last;
+      if (input.scrollTop !== was) { write(); return; }
+    }
     // Of a long message only what is in view is measured: the first sign in view is found by halves.
     let start = 0;
     if (input.scrollTop > 0) {
@@ -124,6 +134,7 @@ export function recordEdge({ composer, field, input, tray, room }) {
     }
     caret ??= value ? box(Math.min(a, text.length), Math.min(a, text.length) + 1) : box(0, 0);
     caretAt = { x: caret.x, y: caret.y + line / 2 };
+    seen = !value || shown(caret);
     const bar = focused && a === b && shown(caret) ? [put(node("b"), { x: caret.x - 1.25, y: caret.y + 2, width: 1.5, height: line - 4 })] : [];
     drawn.classList.toggle("empty", !value);
     drawn.replaceChildren(chosen, ...signsShown, ...bar);
@@ -257,8 +268,8 @@ export function recordEdge({ composer, field, input, tray, room }) {
   // ── When to draw ──
   let frame = 0;
   let placed = false;
-  const soon = (moved = false) => {
-    placed ||= moved;
+  const soon = (all = false) => {
+    placed ||= all;
     frame ||= requestAnimationFrame(() => {
       frame = 0;
       if (placed) {

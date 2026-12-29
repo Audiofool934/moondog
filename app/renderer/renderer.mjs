@@ -1101,6 +1101,8 @@ function placeTitle() {
   name.classList.toggle("tight", room < 60);
   switcher.classList.toggle("cramped", squeezed);
 }
+// The bar's middle can still be moving when a panel's slide should be over, on a busy machine.
+new ResizeObserver(() => placeSoon()).observe($("flip").parentElement);
 // Folded, the record rises into the middle of the bar at this size and fades out there; nothing of it stays in
 // the bar. It fades over the last stretch of the travel, so it is gone before it reaches the switch.
 const FOLDED_SIZE = 24;
@@ -1668,7 +1670,7 @@ function renderComposer() {
   pickers.render();
   syncMenu();
 }
-// The composer grows with its words up to 40% of the window (field-sizing in style.css), then scrolls.
+// The composer grows with its words up to about six lines, fewer in a short window (field-sizing in style.css), then scrolls.
 function clearComposer(sentLibraryDraft = false) {
   input.value = "";
   if (sentLibraryDraft) { savedDraft = ""; draftSeed = null; restoreDraftPlace(null); }
