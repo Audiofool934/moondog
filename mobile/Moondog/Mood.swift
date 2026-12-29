@@ -54,9 +54,9 @@ enum CoverPalette {
 
   /// The grooves' colours, rim inward: each hue at one steady lightness for the theme, so the rings read
   /// as the cover's colour and never outweigh the dog, which stays in ink.
-  static func grooves(_ palette: [Tone], dark: Bool) -> [Color] {
+  static func grooves(_ palette: [Tone], dark: Bool) -> [SIMD3<Float>] {
     palette.map { tone in
-      color(tone.h, min(tone.s, 0.72) * (dark ? 0.8 : 0.9), (dark ? 0.64 : 0.46) + (tone.l - 0.5) * 0.12)
+      channels(tone.h, min(tone.s, 0.72) * (dark ? 0.8 : 0.9), (dark ? 0.64 : 0.46) + (tone.l - 0.5) * 0.12)
     }
   }
 
@@ -82,12 +82,17 @@ enum CoverPalette {
   }
 
   private static func color(_ h: Double, _ s: Double, _ l: Double) -> Color {
+    let rgb = channels(h, s, l)
+    return Color(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z))
+  }
+
+  private static func channels(_ h: Double, _ s: Double, _ l: Double) -> SIMD3<Float> {
     let a = s * min(l, 1 - l)
-    func channel(_ n: Double) -> Double {
+    func channel(_ n: Double) -> Float {
       let k = (n + h / 30).truncatingRemainder(dividingBy: 12)
-      return l - a * max(-1, min(k - 3, 9 - k, 1))
+      return Float(l - a * max(-1, min(k - 3, 9 - k, 1)))
     }
-    return Color(red: channel(0), green: channel(8), blue: channel(4))
+    return SIMD3(channel(0), channel(8), channel(4))
   }
 }
 

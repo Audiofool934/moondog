@@ -18,9 +18,9 @@ struct SetupView: View {
     GeometryReader { proxy in
       VStack(spacing: 0) {
         Spacer(minLength: 24)
-        DotRecord(playing: false, armDown: false)
+        EngravedRecord(playing: false, armDown: false)
           .frame(width: min(proxy.size.width * 0.56, 240))
-          .padding(.top, DotRecord.reach(min(proxy.size.width * 0.56, 240)))
+          .padding(.top, EngravedRecord.reach(min(proxy.size.width * 0.56, 240)))
           .accessibilityHidden(true)
         VStack(spacing: 10) {
           Text("Moondog lives on your Mac")

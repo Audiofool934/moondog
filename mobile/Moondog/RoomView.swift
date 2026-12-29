@@ -20,7 +20,11 @@ struct RoomView: View {
   @State private var topEdge: CGFloat = 0
   @Namespace private var space
   @Namespace private var glass
-  @FocusState private var composing: Bool
+  /// Where the giant record's rim runs, which the words end above, and how wide the composer is.
+  @State private var rim: CGFloat = 0
+  @State private var composerWidth: CGFloat = 0
+  @State private var band: CGFloat = 0
+  @State private var composing = false
   @Environment(\.colorScheme) private var scheme
 
   /// The record's width in the bar over a conversation.
@@ -108,11 +112,13 @@ struct RoomView: View {
       .onTapGesture { composing = false }
     }
     // Words pass under the bars, so their glass has something to bend; the soft edge keeps the controls readable.
-    .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+    .scrollEdgeEffectStyle(.soft, for: .top)
     // The top bar is mostly open space, so there the words also dim as they rise, and are gone by the status bar.
+    // Below they end at the rim of the record the composer stands on.
     .mask {
       GeometryReader { proxy in
         let top = max(0, topEdge - proxy.frame(in: .global).minY)
+        let under = max(0, proxy.frame(in: .global).maxY - rim)
         VStack(spacing: 0) {
           LinearGradient(stops: [
             .init(color: .clear, location: 0.3),
@@ -121,6 +127,8 @@ struct RoomView: View {
           ], startPoint: .top, endPoint: .bottom)
           .frame(height: top + 12)
           Color.black
+          LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 26)
+          Color.clear.frame(height: under)
         }
       }
       .ignoresSafeArea()
@@ -131,21 +139,19 @@ struct RoomView: View {
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(.bottom, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
-    .safeAreaBar(edge: .bottom, spacing: 0) {
-      // One piece of glass that parts in two when a song arrives, and closes again when it goes.
-      GlassEffectContainer(spacing: 8) {
-        VStack(spacing: 8) {
-          if room.player.state.current != nil {
-            NowPlayingBar { nowPlaying = true }
-              .glassEffectID("song", in: glass)
-              .matchedTransitionSource(id: "song", in: space)
-          }
-          composer
-            .glassEffectID("composer", in: glass)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      VStack(spacing: 0) {
+        if room.player.state.current != nil {
+          NowPlayingBar { nowPlaying = true }
+            .matchedTransitionSource(id: "song", in: space)
+            .padding(.horizontal, 12)
+            .transition(.opacity.combined(with: .offset(y: 24)))
         }
+        // The rim and the grooves over the words.
+        Color.clear.frame(height: 26)
+          .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rim = $0 }
+        composer
       }
-      .padding(.horizontal, 12)
-      .padding(.bottom, 6)
       .animation(.smooth(duration: 0.45), value: room.player.state.current == nil)
     }
     .safeAreaBar(edge: .top, spacing: 0) {
@@ -206,7 +212,7 @@ struct RoomView: View {
     }
     .foregroundStyle(Color.text)
     .padding(.horizontal, 16)
-    .padding(.top, empty ? 0 : DotRecord.reach(Self.small))
+    .padding(.top, empty ? 0 : EngravedRecord.reach(Self.small))
     .padding(.bottom, 6)
   }
 
@@ -225,12 +231,12 @@ struct RoomView: View {
   /// The record, wherever it is: a tap plays or pauses what is loaded, or with nothing loaded asks Moondog to pick.
   private func record(width: CGFloat) -> some View {
     let quiet = width > Self.small
-    let reach = DotRecord.reach(width)
+    let reach = EngravedRecord.reach(width)
     return Button {
       composing = false
       room.record()
     } label: {
-      DotRecord(playing: room.player.state.playing, armDown: armDown, grooves: lit.map { CoverPalette.grooves($0, dark: scheme == .dark) })
+      EngravedRecord(playing: room.player.state.playing, armDown: armDown, palette: lit, hidden: immersed)
         .frame(width: width)
         .contentShape(.circle)
     }
@@ -292,38 +298,44 @@ struct RoomView: View {
     .transition(.opacity)
   }
 
+  /// The edge of a giant record: the words stand on the band between its grooves and follow its curve, with the
+  /// model's mark on one side and the send button on the other, as far from the middle.
   private var composer: some View {
-    HStack(alignment: .bottom, spacing: 4) {
-      TextField("Ask Moondog", text: $draft, axis: .vertical)
-        .lineLimit(1...6)
-        .focused($composing)
-        .font(.body)
-        .foregroundStyle(Color.text)
-        .padding(.leading, 18)
-        .padding(.vertical, 13)
-        .submitLabel(.send)
-        .onSubmit(send)
+    let arc = EdgeArc(width: composerWidth), side: CGFloat = 44, inset: CGFloat = 14, start = inset + side + 8
+    return HStack(alignment: .bottom, spacing: 0) {
       ModelMenu()
-        .padding(.bottom, 5)
-      Group {
-        if room.turn != nil {
-          Button(action: room.cancel) {
-            Image(systemName: "stop.fill").font(.system(size: 13))
-          }
-          .accessibilityLabel(Text("Stop"))
-        } else {
-          Button(action: send) {
-            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
-          }
-          .accessibilityLabel(Text("Send"))
-          .disabled(!room.online || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
+        .frame(width: side, height: side)
+        .onEdge(arc, x: inset + side / 2)
+      BentField(text: $draft, focused: $composing, placeholder: String(localized: "Ask Moondog"), arc: arc, start: start, send: send)
+        .padding(.horizontal, 8)
+        // The room the outer words hang into isn't the band's.
+        .padding(.bottom, -arc.drop(at: start))
+      Button { if room.turn != nil { room.cancel() } else { send() } } label: {
+        DiscArt(symbol: room.turn != nil ? "stop.fill" : "arrow.up", enabled: canSend || room.turn != nil)
+          .frame(width: 38, height: 38)
+          .frame(width: side, height: side)
+          .contentShape(.circle)
       }
-      .buttonStyle(SendButtonStyle())
-      .padding(5)
+      .buttonStyle(PressedStyle())
+      .disabled(room.turn == nil && !canSend)
+      .accessibilityLabel(Text(room.turn != nil ? "Stop" : "Send"))
+      .onEdge(arc, x: composerWidth - inset - side / 2)
     }
-    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+    .padding(.horizontal, inset)
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+      composerWidth = size.width
+      band = size.height
+    }
+    .padding(.bottom, arc.sag + 6)
+    .background(alignment: .top) {
+      EdgeGrooves(arc: arc, band: band, tint: lit.map { CoverPalette.grooves($0, dark: scheme == .dark) }, dark: scheme == .dark)
+        .padding(.top, -EdgeGrooves.reach)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .accessibilityHidden(true)
+    }
   }
+
+  private var canSend: Bool { room.online && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
   private func send() {
     if room.prompt(draft) {
@@ -350,16 +362,9 @@ private struct BarButton: View {
   }
 }
 
-private struct SendButtonStyle: ButtonStyle {
-  @Environment(\.isEnabled) private var enabled
+private struct PressedStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .foregroundStyle(Color.paper)
-      .frame(width: 36, height: 36)
-      .background(Circle().fill(enabled ? Color.text : Color.text3.opacity(0.5)))
-      .opacity(configuration.isPressed ? 0.7 : 1)
-      .frame(width: 44, height: 44)
-      .contentShape(.circle)
+    configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
   }
 }
 
@@ -439,7 +444,7 @@ private struct ModelMenu: View {
         ModelMark(provider: room.model.provider ?? "", model: room.model.model ?? "")
           .frame(width: 19, height: 19)
           .foregroundStyle(Color.text2)
-          .frame(width: 40, height: 44)
+          .frame(width: 44, height: 44)
           .contentShape(.rect)
       }
       .accessibilityLabel(Text("Model"))

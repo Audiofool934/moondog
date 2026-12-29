@@ -13,7 +13,6 @@ struct ImmersiveLayer: View {
   var from: CGRect
   var close: () -> Void
   @Environment(Room.self) private var room
-  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     let state = room.player.state
@@ -32,8 +31,7 @@ struct ImmersiveLayer: View {
           .onTapGesture(perform: close)
 
         // A tap, not a button, so a swipe that starts on the record carries it rather than pausing it.
-        DotRecord(playing: state.playing, armDown: state.playing || room.cued,
-                  grooves: lit.map { CoverPalette.grooves($0, dark: scheme == .dark) })
+        EngravedRecord(playing: state.playing, armDown: state.playing || room.cued, palette: lit)
           .frame(width: disc)
           .contentShape(.circle)
           .onTapGesture { if room.online || state.current != nil { room.record() } }

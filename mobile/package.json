@@ -8,6 +8,7 @@
     "pair": "node host/start.mjs --qr --copy",
     "demo": "node host/demo-host.mjs",
     "logo": "node scripts/write-logo.mjs",
+    "record": "node scripts/write-record.mjs",
     "test": "node --test host/phone-port.test.mjs host/server.test.mjs",
     "marks": "node scripts/write-marks.mjs"
   },
