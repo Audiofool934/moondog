@@ -38,45 +38,58 @@ struct Sleeve: View {
   }
 }
 
-/// The song and its two most used controls, in reach above the composer.
+/// The song and its two most used controls, on a band of the composer's record, just outside the words'.
 struct NowPlayingBar: View {
   @Environment(Room.self) private var room
+  @Environment(\.dynamicTypeSize) private var textSize
+  var arc: EdgeArc
+  /// Where the song in full opens from: its cover.
+  var space: Namespace.ID
   var open: () -> Void
-  // The cover sits the same distance from the bar's top, bottom and left edges.
-  private static let inset: CGFloat = 8
-  private static let radius: CGFloat = 24
+  private static let cover: CGFloat = 40
+  // The cover stands over the model's mark, and the last button over the send button.
+  private static let inset: CGFloat = 14, side: CGFloat = 44, gap: CGFloat = 8
+
+  /// The band's height, with room for larger text.
+  static var height: CGFloat { max(48, BentLines.height + 8) }
 
   var body: some View {
+    let _ = textSize
     let state = room.player.state
-    HStack(spacing: 12) {
+    let height = Self.height, start = Self.inset + Self.side + Self.gap, last = arc.width - Self.inset - Self.side / 2
+    let hang = arc.drop(at: Self.inset)
+    HStack(alignment: .top, spacing: 0) {
       Button(action: open) {
-        HStack(spacing: 12) {
-          Sleeve(artwork: room.player.artwork, cover: room.player.coverURL, size: 44, corner: Self.radius - Self.inset)
-          VStack(alignment: .leading, spacing: 1) {
-            Text(state.current?.title ?? "")
-              .font(.subheadline.weight(.medium))
-              .foregroundStyle(Color.text)
-            Text(state.current?.artist ?? "")
-              .font(.footnote)
-              .foregroundStyle(Color.text2)
-          }
-          .lineLimit(1)
-          Spacer(minLength: 0)
+        HStack(alignment: .top, spacing: Self.gap) {
+          // Round, as the label of the record it lies on.
+          Sleeve(artwork: room.player.artwork, cover: room.player.coverURL, size: Self.cover, corner: Self.cover / 2)
+            .matchedTransitionSource(id: "song", in: space) { $0.clipShape(.rect(cornerRadius: Self.cover / 2)) }
+            .frame(width: Self.side, height: height)
+            .onEdge(arc, x: Self.inset + Self.side / 2)
+          BentLines(title: state.current?.title ?? "", artist: state.current?.artist ?? "", arc: arc, start: start)
+            // The words nearer the ends hang lower than the middle ones.
+            .frame(height: BentLines.height + hang)
+            .padding(.top, (height - BentLines.height) / 2)
         }
+        .frame(height: height + hang, alignment: .top)
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .accessibilityLabel(Text(verbatim: [state.current?.title, state.current?.artist].compactMap { $0 }.joined(separator: ", ")))
       .accessibilityHint(Text("Shows the song and what comes next"))
+      .padding(.trailing, Self.gap)
       PlayerButton(symbol: state.playing ? "pause.fill" : "play.fill", label: state.playing ? "Pause" : "Play") {
         room.control(state.playing ? "pause" : "resume")
       }
+      .frame(width: Self.side, height: height)
+      .onEdge(arc, x: last - Self.side)
       PlayerButton(symbol: "forward.fill", label: "Next song") { room.control("next") }
         .disabled(state.upNext.isEmpty)
+        .frame(width: Self.side, height: height)
+        .onEdge(arc, x: last)
     }
-    .padding(.leading, Self.inset)
-    .padding(.trailing, 4)
-    .padding(.vertical, Self.inset)
-    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.radius))
+    .padding(.horizontal, Self.inset)
+    .frame(height: height, alignment: .top)
   }
 }
 

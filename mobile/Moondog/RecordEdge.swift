@@ -7,8 +7,10 @@ import UIKit
 /// The curve, for a composer this wide. `bend` is where a point of the flat composer lies on it, and `flatten` the way back.
 struct EdgeArc: Equatable {
   var width: CGFloat
+  /// How far outside the composer's band this one lies, on the same record.
+  var out: CGFloat = 0
   /// The desktop's record is 2600 points to the band; a phone is narrower, so its record is smaller and bends as much.
-  var radius: CGFloat { max(900, width * 2.3) }
+  var radius: CGFloat { max(900, width * 2.3) + out }
   /// How far the band's ends hang below its middle.
   var sag: CGFloat { drop(at: 0) }
 
@@ -39,15 +41,23 @@ extension View {
 /// The record's grooves over and under the band, seen on the same old picture tube as the record above: pieces of them
 /// are missing, a beam draws them in fine lines a little out of true, and light spreads round them.
 struct EdgeGrooves: UIViewRepresentable {
-  /// How far the drawing reaches over the band.
+  /// How far the drawing reaches over the outermost band.
   static let reach: CGFloat = 32
+  /// From the composer's band to the song's, with the grooves between them.
+  static let between: CGFloat = 19
 
   var arc: EdgeArc
   /// The band's own height, for the words.
   var band: CGFloat
+  /// The height of the song's band outside it, and whether a song is on it.
+  var song: CGFloat
+  var playing: Bool
   /// The playing cover's colours, of which the lines take a trace.
   var tint: [SIMD3<Float>]?
   var dark: Bool
+
+  /// From the drawing's top to the composer's band. The same with a song and without, so the grooves there stay put.
+  static func over(song: CGFloat) -> CGFloat { reach + between + song }
 
   func makeUIView(context: Context) -> GroovesView {
     let view = GroovesView()
@@ -60,7 +70,7 @@ struct EdgeGrooves: UIViewRepresentable {
   }
 
   func updateUIView(_ view: GroovesView, context: Context) {
-    view.edge = GroovesView.Edge(arc: arc, band: band, tint: tint, dark: dark)
+    view.edge = GroovesView.Edge(arc: arc, band: band, top: Self.over(song: song), song: playing ? song : nil, tint: tint, dark: dark)
   }
 }
 
@@ -68,8 +78,14 @@ final class GroovesView: UIView {
   struct Edge: Equatable {
     var arc: EdgeArc
     var band: CGFloat
+    /// Where the composer's band begins in the drawing.
+    var top: CGFloat
+    /// The song's band, while there is a song.
+    var song: CGFloat?
     var tint: [SIMD3<Float>]?
     var dark: Bool
+    /// How far the rim has moved out for the song.
+    var lift: CGFloat { song.map { $0 + EdgeGrooves.between } ?? 0 }
   }
   var edge: Edge? { didSet { if edge != oldValue { setNeedsLayout() } } }
 
@@ -84,10 +100,17 @@ final class GroovesView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    guard let edge, edge.arc.width > 0, bounds.height > EdgeGrooves.reach else { return }
+    guard let edge, edge.arc.width > 0, bounds.height > edge.top else { return }
     // A taller view, as when the keyboard slides away, only needs drawing again if it shows more of the record.
     if let drawn, drawn.edge == edge, drawn.size.width == bounds.width, drawn.size.height >= bounds.height { return }
     let size = CGSize(width: bounds.width, height: bounds.height)
+    if let drawn, (drawn.edge.song == nil) != (edge.song == nil) {
+      // The song's band comes and goes softly, as the song does.
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = 0.45
+      layer.add(fade, forKey: "song")
+    }
     drawn = (edge, size)
     layer.contentsScale = traitCollection.displayScale
     layer.masksToBounds = true
@@ -125,9 +148,9 @@ final class GroovesView: UIView {
     return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
       let context = renderer.cgContext
       // The vinyl itself, as a thin film from the rim down.
-      let r = edge.arc.radius + margin + rim
+      let r = edge.arc.radius + edge.lift + margin + rim
       context.setFillColor(UIColor(red: CGFloat(ink.x), green: CGFloat(ink.y), blue: CGFloat(ink.z), alpha: edge.dark ? 0.035 : 0.025).cgColor)
-      context.fillEllipse(in: CGRect(x: edge.arc.width / 2 - r, y: EdgeGrooves.reach + edge.arc.radius - r, width: r * 2, height: r * 2))
+      context.fillEllipse(in: CGRect(x: edge.arc.width / 2 - r, y: edge.top + edge.arc.radius - r, width: r * 2, height: r * 2))
       // The light spreads in a halo close by and a wash beyond: the picture made small and drawn large again.
       context.interpolationQuality = .high
       let glow: CGFloat = edge.dark ? 0.3 : 0.2
@@ -147,7 +170,7 @@ final class GroovesView: UIView {
   }
 
   private static func grooves(_ edge: Edge, size: CGSize, ink: SIMD3<Float>, in context: CGContext) {
-    let centre = CGPoint(x: edge.arc.width / 2, y: EdgeGrooves.reach + edge.arc.radius)
+    let centre = CGPoint(x: edge.arc.width / 2, y: edge.top + edge.arc.radius)
     let colours = (0...2).map { index -> UIColor in
       var own = ink
       if let tint = edge.tint, tint.count == 3 {
@@ -193,7 +216,10 @@ final class GroovesView: UIView {
       context.restoreGState()
     }
     let top = edge.arc.radius + margin, ink: CGFloat = 0.5
-    groove(top + rim, 0, ink * 0.6, 0.35, 0.45, whole: true)
+    groove(top + edge.lift + rim, 0, ink * 0.6, 0.35, 0.45, whole: true)
+    if edge.song != nil {
+      for row in 0..<over { groove(top + edge.lift + CGFloat(row) * pitch, over + under + row + 1, ink * (1 - CGFloat(row) * 0.16), 0.6, 1.15) }
+    }
     for row in 0..<over { groove(top + CGFloat(row) * pitch, row + 1, ink * (1 - CGFloat(row) * 0.16), 0.6, 1.15) }
     for row in 0..<under { groove(edge.arc.radius - edge.band - underMargin - CGFloat(row) * underPitch, over + row + 1, ink * max(0.12, 0.85 - CGFloat(row) * 0.09), 0.55, 0.95) }
   }
@@ -453,6 +479,93 @@ struct BentField: UIViewRepresentable {
       field.send()
       return false
     }
+  }
+}
+
+/// The song's name and its artist, one line each on the curve. Longer than the band has room for, they end in an ellipsis.
+struct BentLines: UIViewRepresentable {
+  var title: String
+  var artist: String
+  var arc: EdgeArc
+  /// Where the words begin on the band.
+  var start: CGFloat
+
+  static var fonts: (title: UIFont, artist: UIFont) {
+    let title = UIFont.preferredFont(forTextStyle: .subheadline)
+    return (.systemFont(ofSize: title.pointSize, weight: .medium), .preferredFont(forTextStyle: .footnote))
+  }
+  /// The height of the two lines.
+  static var height: CGFloat { (fonts.title.lineHeight + fonts.artist.lineHeight + 1).rounded(.up) }
+
+  func makeUIView(context: Context) -> BentLinesView { BentLinesView() }
+  func updateUIView(_ view: BentLinesView, context: Context) {
+    // Named here, so a change of text size draws them again.
+    _ = context.environment.dynamicTypeSize
+    view.show(title: title, artist: artist, arc: arc, start: start)
+  }
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: BentLinesView, context: Context) -> CGSize? {
+    guard let width = proposal.width, width.isFinite else { return nil }
+    return CGSize(width: width, height: proposal.height ?? Self.height)
+  }
+}
+
+final class BentLinesView: UIView {
+  private let storage = NSTextStorage(), layout = BentLayoutManager(), container = NSTextContainer(size: .zero)
+  private var words = (title: "", artist: "")
+  private var arc = EdgeArc(width: 0)
+  private var start: CGFloat = 0
+
+  init() {
+    super.init(frame: .zero)
+    container.lineFragmentPadding = 0
+    layout.addTextContainer(container)
+    storage.addLayoutManager(layout)
+    layout.bend = { [weak self] point in MainActor.assumeIsolated { self?.bend(point) ?? (point, 0) } }
+    isOpaque = false
+    backgroundColor = .clear
+    contentMode = .redraw
+    isUserInteractionEnabled = false
+  }
+  required init?(coder: NSCoder) { fatalError("Made in code only.") }
+
+  func show(title: String, artist: String, arc: EdgeArc, start: CGFloat) {
+    words = (title, artist)
+    (self.arc, self.start) = (arc, start)
+    setNeedsDisplay()
+  }
+
+  private func bend(_ point: CGPoint) -> (point: CGPoint, turn: CGFloat) {
+    let place = arc.bend(CGPoint(x: point.x + start, y: point.y))
+    return (CGPoint(x: place.point.x - start, y: place.point.y), place.turn)
+  }
+
+  private static func line(_ words: String, _ font: UIFont, _ colour: Color, width: CGFloat) -> NSAttributedString {
+    let style = NSMutableParagraphStyle()
+    // From the cover on, whatever the words' own direction.
+    style.alignment = .left
+    let look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(colour), .paragraphStyle: style]
+    func made(_ text: String) -> NSAttributedString { NSAttributedString(string: text, attributes: look) }
+    let flat = words.components(separatedBy: .newlines).joined(separator: " ")
+    if made(flat).size().width <= width { return made(flat) }
+    // The most letters that fit with the ellipsis.
+    let letters = Array(flat)
+    var fits = 0, over = letters.count
+    while over - fits > 1 {
+      let middle = (fits + over) / 2
+      if made(String(letters[..<middle]) + "…").size().width <= width { fits = middle } else { over = middle }
+    }
+    return made(String(letters[..<fits]).trimmingCharacters(in: .whitespaces) + "…")
+  }
+
+  override func draw(_ rect: CGRect) {
+    guard arc.width > 0, bounds.width > 0 else { return }
+    let fonts = BentLines.fonts
+    let lines = NSMutableAttributedString(attributedString: Self.line(words.title, fonts.title, .text, width: bounds.width - 1))
+    lines.append(NSAttributedString(string: "\n", attributes: [.font: fonts.title]))
+    lines.append(Self.line(words.artist, fonts.artist, .text2, width: bounds.width - 1))
+    container.size = CGSize(width: bounds.width, height: .greatestFiniteMagnitude)
+    storage.setAttributedString(lines)
+    layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: container), at: .zero)
   }
 }
 

@@ -71,7 +71,7 @@ struct RoomView: View {
       room.returned = nil
     }
     .sheet(isPresented: $nowPlaying) {
-      // The song opens out of its bar and goes back into it.
+      // The song opens out of its cover and goes back into it.
       NowPlayingView().navigationTransition(.zoom(sourceID: "song", in: space))
     }
   }
@@ -135,7 +135,7 @@ struct RoomView: View {
     // Words pass under the bars, so their glass has something to bend; the soft edge keeps the controls readable.
     .scrollEdgeEffectStyle(.soft, for: .top)
     // The top bar is mostly open space, so there the words also dim as they rise, and are gone by the status bar.
-    // Below they end at the rim of the record the composer stands on, or over the song, whose name they'd show behind.
+    // Below they end at the rim of the record the song and the composer stand on.
     .mask {
       GeometryReader { proxy in
         let top = max(0, topEdge - proxy.frame(in: .global).minY)
@@ -164,14 +164,14 @@ struct RoomView: View {
     .scrollDismissesKeyboard(.interactively)
     .safeAreaInset(edge: .bottom, spacing: 0) {
       VStack(spacing: 0) {
-        if room.player.state.current != nil {
-          NowPlayingBar { nowPlaying = true }
-            .matchedTransitionSource(id: "song", in: space)
-            .padding(.horizontal, 12)
-            .transition(.opacity.combined(with: .offset(y: 24)))
-        }
-        // The rim and the grooves over the words.
+        // The rim and the grooves under it.
         Color.clear.frame(height: 26)
+        if room.player.state.current != nil {
+          // On the same record as the words, a band further out.
+          NowPlayingBar(arc: EdgeArc(width: composerWidth, out: EdgeGrooves.between + NowPlayingBar.height), space: space) { nowPlaying = true }
+            .padding(.bottom, EdgeGrooves.between)
+            .transition(.opacity)
+        }
         composer
       }
       .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rim = $0 }
@@ -364,8 +364,8 @@ struct RoomView: View {
     }
     .padding(.bottom, arc.sag + 6)
     .background(alignment: .top) {
-      EdgeGrooves(arc: arc, band: band, tint: lit.map { CoverPalette.grooves($0, dark: scheme == .dark) }, dark: scheme == .dark)
-        .padding(.top, -EdgeGrooves.reach)
+      EdgeGrooves(arc: arc, band: band, song: NowPlayingBar.height, playing: room.player.state.current != nil, tint: lit.map { CoverPalette.grooves($0, dark: scheme == .dark) }, dark: scheme == .dark)
+        .padding(.top, -EdgeGrooves.over(song: NowPlayingBar.height))
         .ignoresSafeArea(.container, edges: .bottom)
         .accessibilityHidden(true)
     }
