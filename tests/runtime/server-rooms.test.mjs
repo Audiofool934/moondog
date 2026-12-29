@@ -50,6 +50,47 @@ test("a terminal and the desktop show one reply as it grows, and either can stop
   assert.deepEqual((await once(window.core, "exit"))[0], 0);
 });
 
+test("the iPhone and the desktop share one server, and each keeps its own music service", posix, async (t) => {
+  const found = await profile(t);
+  const window = desktop(found);
+  await window.saw(({ type }) => type === "ready");
+  const phone = desktop(found, { kind: "phone" });
+  const ready = await phone.saw(({ type }) => type === "ready");
+  assert.equal((await found.status()).rooms, 2);
+  const service = (page) => page.page().seen.findLast(({ playbackService }) => playbackService)?.playbackService;
+  assert.equal(ready.playbackService, "apple_music");
+  assert.equal(service(window), "spotify");
+  // A choice made on the computer is the computer's.
+  for (const chosen of ["apple_music", "spotify"]) {
+    window.page().send({ type: "music-service", service: chosen });
+    await until(() => service(window) === chosen);
+  }
+  assert.equal(service(phone), "apple_music");
+  // A request from the phone is answered as one from the phone, and the desktop's isn't.
+  phone.page().send({ type: "prompt", text: "Something quiet" });
+  const first = await until(() => found.model.open[0]);
+  first.say("On your phone.");
+  await until(() => phone.text() === "On your phone.");
+  assert.match(first.body, /Moondog iPhone app/u);
+  // The desktop opens the same conversation and sees the reply grow.
+  const { id } = await until(() => window.page().seen.findLast(({ type }) => type === "sessions")?.sessions?.[0]);
+  window.page().send({ type: "open", id });
+  await window.saw(({ type, current }) => type === "session" && current === id);
+  first.say(" Now.");
+  await until(() => window.text().endsWith("On your phone. Now."));
+  first.end();
+  window.page().send({ type: "new" });
+  window.page().send({ type: "prompt", text: "Something loud" });
+  const second = await until(() => found.model.open[1]);
+  assert.doesNotMatch(second.body, /Moondog iPhone app/u);
+  second.end();
+  // The desktop quits, and the phone goes on.
+  window.core.postMessage({ type: "quit" });
+  await once(window.core, "exit");
+  phone.page().send({ type: "prompt", text: "And another" });
+  (await until(() => found.model.open[2])).end();
+});
+
 test("a reply outlives the window and the terminal that asked for it", posix, async (t) => {
   const found = await profile(t);
   const one = terminal(found);

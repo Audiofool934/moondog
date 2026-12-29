@@ -114,3 +114,17 @@ test('with the phone away the player is answered at once, and songs wait only wi
   assert.deepEqual(again.sent.filter((m) => m.type.startsWith('preview')).map((m) => [m.type, m.tracks.map((t) => t.title), m.replay]),
     [['preview', ['Song 3'], true], ['preview-enqueue', ['Song 4', 'Song 5'], true]]);
 });
+
+test('a room that starts over has the phone connect again, and shows it nothing of the old one', () => {
+  const port = createPhonePort();
+  port.postMessage({ type: 'ready', current: 'old' });
+  port.postMessage({ type: 'on-air', view: {} });
+  const before = phone();
+  port.attach(before);
+  port.renew();
+  assert.equal(before.readyState, 3);
+  port.postMessage({ type: 'ready', current: 'new' });
+  const after = phone();
+  port.attach(after);
+  assert.deepEqual(after.sent.map((m) => [m.type, m.current]), [['ready', 'new']]);
+});

@@ -2,7 +2,8 @@
 
 A native SwiftUI app that plays Apple Music on the iPhone and talks to Moondog on your Mac over Tailscale.
 The phone is one more window on Moondog's core there, as the desktop app is.
-The host runs the `moondog` command with the phone as its window, through the desktop window's own room (`app/window-room.mjs`) and player (`app/preview-player.mjs`).
+The host opens a room for the phone in the server that the desktop app and the terminal share, through the desktop window's own room (`app/window-room.mjs`) and player (`app/preview-player.mjs`), so all of them can be open at once.
+A Moondog on the Mac from before the iPhone app can't take the phone. The host then runs the `moondog` command itself, and the desktop app and terminals have to be closed first.
 So the conversations, the models, the library and On Air are the Mac's, shared with the desktop app and the terminal.
 A conversation opened or started on the phone is the one the desktop shows too.
 When a request comes from the phone, Apple Music plays on the phone, and the phone tells the Mac what actually plays.

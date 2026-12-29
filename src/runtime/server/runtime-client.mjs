@@ -80,7 +80,7 @@ export async function connectToServer(paths, { onRoom = () => {}, onLost = () =>
 }
 
 /**
- * client: "terminal" or "desktop". version: this client's own. onOlderServer({ version, running }): asked
+ * client: "terminal", "desktop" or "phone". version: this client's own. onOlderServer({ version, running }): asked
  * when a server that has to make way still answers; "stop" ends its replies, anything else waits for them.
  * onWaiting(why): what this client waits for: "ending", a server that ends after its replies, or "silent", one
  * that has not answered yet.
@@ -110,6 +110,7 @@ export function createRuntimeClient({ environment = process.env, client = "termi
     await outlast(link);
     throw coded("server_replaced", "The older Moondog server has stopped.");
   }
+  const withoutPhones = ({ version: theirs }) => coded("phones_unsupported", `Moondog ${theirs} on this computer can't share with the iPhone yet. Update it, or close it while you use the iPhone.`);
   async function greet(handlers) {
     const link = await connectToServer(paths, handlers);
     try {
@@ -123,10 +124,13 @@ export function createRuntimeClient({ environment = process.env, client = "termi
         if (!(error.protocol < SERVER_PROTOCOL)) {
           throw coded("client_outdated", `Moondog ${error.version} is already running, and this is Moondog ${version}. Update this one with moondog update, or close the other.`);
         }
+        if (client === "phone") throw withoutPhones(error);
         await replace(link, error);
       } finally { clearTimeout(quiet); }
       // The window and the server it draws are one version: what passes between them is not a protocol.
       if (client === "desktop" && (!server.windows || server.version !== version)) await replace(link, server);
+      // The phone's app has a version of its own, so any server that knows phones will do. It never makes another way for itself.
+      if (client === "phone" && !server.phones) throw withoutPhones(server);
       links.add(link);
       return link;
     } catch (error) {

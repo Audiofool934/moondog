@@ -1,7 +1,8 @@
-// The Mac side of Moondog for iPhone. It runs Moondog's core, the `moondog` command, as the desktop
-// app does (app/core-process.mjs), with the paired phone as its window: the same conversations,
-// models, library and On Air, through the window's own room (app/window-room.mjs) and player
-// (app/preview-player.mjs), over a private WebSocket on this Mac's Tailscale address.
+// The Mac side of Moondog for iPhone. It opens a room for the paired phone in the server that the desktop app and
+// the terminal share, as the desktop's window does (app/server-core.mjs): the same conversations, models, library
+// and On Air, through the window's own room (app/window-room.mjs) and player (app/preview-player.mjs), over a
+// private WebSocket on this Mac's Tailscale address. Where no server can take the phone, it runs the `moondog`
+// command itself, and then no other Moondog can be open.
 import { networkInterfaces } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -12,9 +13,12 @@ import { qrLines } from './qr.mjs';
 import { createPhonePort } from './phone-port.mjs';
 import { listen } from './server.mjs';
 import { createWindowPreviewPlayer } from '../../app/preview-player.mjs';
+import { openServerCore } from '../../app/server-core.mjs';
 import { runWindowRoom } from '../../app/window-room.mjs';
 import { resolveMoondogAuthFile } from '../../src/runtime/pi/persistent-credential-store.mjs';
 import { resolveMoondogStateDirectory } from '../../src/core/state-directory.mjs';
+import { PHONE_HOST } from '../../src/runtime/server/phone-client.mjs';
+import { runsWithoutServer, usesServer } from '../../src/runtime/server/protocol.mjs';
 
 const folder = dirname(resolveMoondogAuthFile());
 await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -71,25 +75,61 @@ const server = await listen({ host, port: 47831, token, room: port, generated: j
 console.log(
   `Moondog for iPhone is listening on ${host}:47831. Run npm run --silent host -- --show-key to view the pairing key.`,
 );
-// Ctrl-C lets running replies stop and be saved before the core closes, as quitting the desktop app does.
 const quit = new AbortController();
 process.once('SIGINT', () => quit.abort());
 process.once('SIGTERM', () => quit.abort());
 
-globalThis[Symbol.for('moondog.host')] = {
-  runRoom: (services) => runWindowRoom(services, { port, send: (message) => port.postMessage(message), quit: quit.signal }),
-  musicPreviewPlayer: createWindowPreviewPlayer(port),
-  // Songs play on the phone through Apple Music, whatever this Mac plays on.
-  playbackService: 'apple_music',
-  agentNotes: [
-    'The listener is on the Moondog iPhone app. Apple Music plays whole songs on the phone, not on this Mac, and the tracks you make play there too.',
-  ],
-  closed: async () => {
-    await server.close();
-    process.exit(process.exitCode ?? 0);
-  },
-};
+// The phone's room in the shared server. Resolves with why it ended: nothing, or the error.
+async function share() {
+  const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  const listeners = [];
+  const letGo = () => listeners.splice(0).forEach((listener) => port.removeListener('message', listener));
+  const core = openServerCore({
+    version, kind: 'phone', environment: process.env,
+    connectPage: async ({ again }) => {
+      if (again) port.renew();
+      return {
+        on(event, listener) {
+          listeners.push(listener);
+          port.on(event, listener);
+        },
+        start() {},
+        postMessage: (message) => port.postMessage(message),
+        close: letGo,
+      };
+    },
+  });
+  // A reply under way goes on in the server, as when the desktop's window closes.
+  quit.signal.addEventListener('abort', () => core.postMessage({ type: 'quit' }), { once: true });
+  return new Promise((resolve) => core.once('exit', (_code, error) => {
+    letGo();
+    resolve(error ?? null);
+  }));
+}
 
-// The core is the `moondog` command with no arguments.
-process.argv.splice(2);
-await import('../../scripts/moondog.mjs');
+// The core in this process, the `moondog` command with no arguments.
+async function runAlone() {
+  globalThis[Symbol.for('moondog.host')] = {
+    ...PHONE_HOST,
+    // Ctrl-C lets running replies stop and be saved before the core closes.
+    runRoom: (services) => runWindowRoom(services, { port, send: (message) => port.postMessage(message), quit: quit.signal }),
+    musicPreviewPlayer: createWindowPreviewPlayer(port),
+    closed: async () => {
+      await server.close();
+      process.exit(process.exitCode ?? 0);
+    },
+  };
+  process.argv.splice(2);
+  await import('../../scripts/moondog.mjs');
+}
+
+const problem = usesServer() ? await share() : null;
+if (!quit.signal.aborted && (!usesServer() || problem?.code === 'phones_unsupported' || runsWithoutServer(problem))) {
+  if (problem) console.log(`${problem.message} Trying without it.`);
+  port.renew();
+  await runAlone();
+} else {
+  if (problem) console.error(`moondog: ${problem.message}`);
+  await server.close();
+  process.exit(problem ? 1 : 0);
+}

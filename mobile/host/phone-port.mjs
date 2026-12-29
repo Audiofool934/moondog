@@ -115,6 +115,12 @@ export function createPhonePort({ note = () => {} } = {}) {
       });
     },
     connected: () => socket !== null,
+    // The room starts over, in another server. What the old one said no longer holds, so the phone connects again
+    // and draws the new one; the song it plays goes on.
+    renew() {
+      kept.clear();
+      socket?.terminate?.();
+    },
     close() {
       closed = true;
       listeners.clear();
