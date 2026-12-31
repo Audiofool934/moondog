@@ -282,7 +282,8 @@ struct RoomView: View {
       .contentShape(.circle)
     }
     .buttonStyle(.plain)
-    .matchedGeometryEffect(id: "record", in: space)
+    // Each keeps its own size and they share a centre, so the one fades into the other instead of beside it.
+    .matchedGeometryEffect(id: "record", in: space, properties: .position)
     // The record alone grows out of this one, which steps aside meanwhile.
     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
       // The large one still tells its place while it leaves for the small one, and the other way round.
