@@ -54,6 +54,7 @@ struct TasteView: View {
         Text("Nothing here yet. Open an artist or a track to like it or keep it out.")
           .font(.callout)
           .foregroundStyle(Color.text3)
+          .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       }
@@ -93,7 +94,7 @@ struct TasteView: View {
       }
       .font(.footnote.weight(chosen ? .semibold : .regular))
       .foregroundStyle(chosen ? Color.text : Color.text3)
-      .frame(minHeight: 36)
+      .frame(minHeight: 44)
       .contentShape(.rect)
     }
     .buttonStyle(.plain)

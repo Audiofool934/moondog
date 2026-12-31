@@ -50,7 +50,8 @@ struct SettingsView: View {
           }
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.top, 4)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .roomSheet()
@@ -104,7 +105,7 @@ struct SettingsView: View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Image(systemName: symbol)
         .foregroundStyle(Color.text2)
-        .frame(width: 22)
+        .frame(width: 22, alignment: .leading)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         title.foregroundStyle(Color.text)

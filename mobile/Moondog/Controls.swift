@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The app's own controls. Moondog is ink on paper and one record, so a control is a mark or a word in ink, and
 // what starts music or a reply is a record. Nothing stands on a plate of its own: no glass, no capsules.
@@ -44,13 +45,49 @@ struct InkLine: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 10) {
-        Image(systemName: symbol).frame(width: 22)
+        Image(systemName: symbol).frame(width: 22, alignment: .leading)
         Text(words)
       }
       .frame(minHeight: 44)
       .contentShape(.rect)
     }
     .buttonStyle(InkStyle())
+  }
+}
+
+extension View {
+  /// The way back from a page in a sheet: a bare mark at the text's margin in place of the system's glass one.
+  /// Hiding the system's button also turns off the swipe from the edge, so that is turned on again.
+  func inkBack(_ action: @escaping () -> Void) -> some View {
+    navigationBarBackButtonHidden()
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          InkMark(symbol: "chevron.left", label: "Back", action: action).offset(x: -7)
+        }
+        .sharedBackgroundVisibility(.hidden)
+      }
+      .background(SwipeBack())
+  }
+}
+
+private struct SwipeBack: UIViewControllerRepresentable {
+  func makeUIViewController(context: Context) -> Page { Page() }
+  func updateUIViewController(_ page: Page, context: Context) {}
+
+  final class Page: UIViewController {
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      navigationController?.interactivePopGestureRecognizer?.delegate = Edge.shared
+      navigationController?.interactivePopGestureRecognizer?.isEnabled = true
+    }
+  }
+
+  /// Shared, as the recognizer doesn't keep its delegate. With nothing to go back to, the swipe does nothing.
+  final class Edge: NSObject, UIGestureRecognizerDelegate {
+    static let shared = Edge()
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+      ((gesture.view?.next as? UINavigationController)?.viewControllers.count ?? 0) > 1
+    }
   }
 }
 

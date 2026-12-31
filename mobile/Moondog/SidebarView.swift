@@ -34,10 +34,11 @@ struct SidebarView: View {
           }
         }
         .frame(maxHeight: .infinity)
-        // The lists end softly under the headings.
+        // The lists end softly under the headings, and start just below where they fade.
+        .contentMargins(.top, 8, for: .scrollContent)
         .mask {
           VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
             Color.black.ignoresSafeArea()
           }
         }
@@ -92,7 +93,7 @@ struct SidebarView: View {
         .font(.heading)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
-        .foregroundStyle(pane == value ? Color.text : Color.text3.opacity(0.75))
+        .foregroundStyle(pane == value ? Color.text : Color.text3)
         .frame(minHeight: 44)
         .contentShape(.rect)
     }
@@ -169,11 +170,13 @@ struct SidebarView: View {
             Text("Empty. Press a conversation to move it here.")
               .font(.footnote)
               .foregroundStyle(Color.text3)
+              .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
               .listRowBackground(Color.clear)
               .listRowSeparator(.hidden)
           }
         } header: {
           Text(folder.name)
+            .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
             .font(.footnote)
             .foregroundStyle(Color.text3)
             .contextMenu {

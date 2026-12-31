@@ -151,6 +151,7 @@ struct NowPlayingView: View {
               saved = state.current
             }
             .disabled(!room.online || state.current?.keepRef == nil)
+            .accessibilityAddTraits(saved == state.current ? .isSelected : [])
             // Its edge in line with the sleeve's.
             .padding(.trailing, -14)
           }
@@ -209,13 +210,13 @@ struct NowPlayingView: View {
         Button { room.player.jump(to: position) } label: {
           HStack(spacing: 6) {
             if track.made { Image(systemName: "waveform").foregroundStyle(Color.text3) }
-            Text(track.title).foregroundStyle(Color.text)
+            Text(track.title).foregroundStyle(Color.text).layoutPriority(1)
             Text(track.artist).foregroundStyle(Color.text2)
             Spacer(minLength: 0)
           }
           .font(.subheadline)
           .lineLimit(1)
-          .padding(.vertical, 7)
+          .frame(minHeight: 44)
           .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -272,6 +273,8 @@ private struct GrooveProgress: View {
     Text(verbatim: words)
       .font(.caption.monospacedDigit())
       .foregroundStyle(Color.text3)
+      // They stand between the grooves and the buttons, which don't grow.
+      .dynamicTypeSize(...DynamicTypeSize.xLarge)
       .fixedSize()
       .place(on: arc, x: x, y: 26)
   }

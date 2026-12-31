@@ -185,7 +185,9 @@ struct RoomView: View {
           .padding(.top, 4)
       }
     }
-    .animation(.smooth(duration: 0.5), value: empty)
+    // It moves for a first message and for a new conversation. One that was already there, as when the app opens, is
+    // simply shown: the large record would cross its words.
+    .animation(empty || room.turn != nil ? .smooth(duration: 0.5) : nil, value: empty)
   }
 
   // MARK: Parts
@@ -334,8 +336,10 @@ struct RoomView: View {
   private var composer: some View {
     let arc = EdgeArc(width: composerWidth), side: CGFloat = 44, inset: CGFloat = 14, start = inset + side + 8
     return HStack(alignment: .bottom, spacing: 0) {
-      ModelMenu()
+      // Its place is kept until the models are known, so the words stay in the middle.
+      Color.clear
         .frame(width: side, height: side)
+        .overlay { ModelMenu() }
         .onEdge(arc, x: inset + side / 2)
       BentField(text: $draft, focused: $composing, placeholder: String(localized: "Ask Moondog"), arc: arc, start: start, send: send)
         .padding(.horizontal, 8)
@@ -399,7 +403,7 @@ struct MessageView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 72)
         .padding(.top, 32)
-        .padding(.bottom, 14)
+        .padding(.bottom, 18)
     case "assistant":
       Text(Self.markdown(message.text))
         .font(.reply)

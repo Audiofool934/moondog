@@ -18,6 +18,7 @@ struct LibraryView: View {
           Text(folder.name)
             .font(.footnote)
             .foregroundStyle(Color.text3)
+            .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
         }
       }
     }
@@ -121,13 +122,7 @@ private struct PlaylistView: View {
     .navigationTitle("")
     .navigationBarTitleDisplayMode(.inline)
     .toolbarVisibility(.visible, for: .navigationBar)
-    .navigationBarBackButtonHidden()
-    .toolbar {
-      ToolbarItem(placement: .topBarLeading) {
-        InkMark(symbol: "chevron.left", label: "Back") { dismiss() }
-      }
-      .sharedBackgroundVisibility(.hidden)
-    }
+    .inkBack { dismiss() }
     .roomSheet()
     .onAppear { room.openPlaylistOnMac(playlist.id) }
     .onDisappear { room.openPlaylistOnMac(nil) }

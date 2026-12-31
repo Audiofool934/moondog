@@ -57,6 +57,7 @@ struct SetupView: View {
       .frame(width: proxy.size.width, height: proxy.size.height)
     }
     .background(Color.paper.ignoresSafeArea())
+    .modifier(WayBack(shown: again) { dismiss() })
     .fullScreenCover(isPresented: $scanning) {
       ScanView { link in
         guard let pairing = Pairing(link: link) else { return false }
@@ -76,6 +77,14 @@ struct SetupView: View {
   private func connect(_ pairing: Pairing) {
     room.pair(pairing)
     if again { dismiss() }
+  }
+}
+
+private struct WayBack: ViewModifier {
+  var shown: Bool
+  var action: () -> Void
+  @ViewBuilder func body(content: Content) -> some View {
+    if shown { content.inkBack(action) } else { content }
   }
 }
 
@@ -159,6 +168,7 @@ private struct OtherWay: View {
   var connect: (Pairing) -> Void
   @Environment(Room.self) private var room
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var scheme
   @State private var host = ""
   @State private var key = ""
   @State private var problem: LocalizedStringKey?
@@ -181,7 +191,8 @@ private struct OtherWay: View {
           }
           .buttonBorderShape(.roundedRectangle(radius: 4))
           .controlSize(.large)
-          .tint(Color.text)
+          // The system prints its words in white, so in the dark the block is a darker grey than ink.
+          .tint(scheme == .dark ? Color(white: 0.27) : Color.text)
           .padding(.top, 14)
 
           Text("Or type them")
@@ -231,6 +242,9 @@ private struct OtherWay: View {
       .navigationTitle("Pair another way")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          Text("Pair another way").font(.heading).foregroundStyle(Color.text).accessibilityAddTraits(.isHeader)
+        }
         ToolbarItem(placement: .topBarTrailing) {
           InkMark(symbol: "xmark", label: "Close") { dismiss() }
         }
