@@ -192,6 +192,17 @@ struct RoomView: View {
     .safeAreaBar(edge: .top, spacing: 0) {
       bar.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { topEdge = $0 }
     }
+    // Over the bar and not in it: the bar's soft edge would reach down the screen with the record on its way.
+    .overlay(alignment: .top) {
+      // The record is its own button, as it is in a quiet room: a disc already, it needs none under it.
+      if !empty {
+        record(width: Self.small, quiet: false)
+          // Its frame holds the arm too, so the disc alone is what goes in the middle.
+          .offset(x: Self.small * LogoFigure.box.midX / LogoFigure.box.width)
+          .foregroundStyle(Color.text)
+          .padding(.top, 4)
+      }
+    }
     .animation(.smooth(duration: 0.5), value: empty)
   }
 
@@ -238,12 +249,8 @@ struct RoomView: View {
         BarButton(symbol: "arrow.up.left.and.arrow.down.right", label: "The record alone") { openRecord() }
           .glassEffectID("alone", in: glass)
       } }
-      // The record is its own button, as it is in a quiet room: a disc already, it needs none under it.
-      if !empty {
-        record(width: Self.small, quiet: false)
-          // Its frame holds the arm too, so the disc alone is what goes in the middle.
-          .offset(x: Self.small * LogoFigure.box.midX / LogoFigure.box.width)
-      }
+      // The small record's place, which it takes from over the bar.
+      if !empty { Color.clear.frame(width: Self.small, height: Self.small) }
     }
     .foregroundStyle(Color.text)
     .padding(.horizontal, 16)
