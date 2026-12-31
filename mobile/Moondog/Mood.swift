@@ -174,7 +174,7 @@ private struct RoomSheet: ViewModifier {
   }
 }
 
-/// Beside the row that is open or shown: a small record.
+/// Beside the row that is open or shown, and under the heading that is: a small record.
 struct RowRecord: View {
   var shown: Bool
   var body: some View {

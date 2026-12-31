@@ -94,6 +94,8 @@ struct SidebarView: View {
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .foregroundStyle(pane == value ? Color.text : Color.text3)
+        // The one that shows has the record that marks an open row, just under it.
+        .overlay(alignment: .bottom) { RowRecord(shown: pane == value).offset(y: 13) }
         .frame(minHeight: 44)
         .contentShape(.rect)
     }
