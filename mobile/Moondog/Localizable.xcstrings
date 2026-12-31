@@ -39,6 +39,26 @@
         }
       }
     },
+    "`npm run --silent host -- --show-key` shows the key on your Mac.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上运行 `npm run --silent host -- --show-key` 可以看到配对密钥。"
+          }
+        }
+      }
+    },
+    "`npm run pair` also copies the link; with the same Apple ID on both, it is ready to paste here.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`npm run pair` 也会拷贝配对链接；两台设备登录同一个 Apple ID 时，可以直接粘贴到这里。"
+          }
+        }
+      }
+    },
     "A playlist from Spotify, Apple Music, NetEase Cloud Music or QQ Music.": {
       "localizations": {
         "zh-Hans": {
@@ -149,6 +169,16 @@
         }
       }
     },
+    "Back": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        }
+      }
+    },
     "Back to the conversation": {
       "localizations": {
         "zh-Hans": {
@@ -205,6 +235,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
           }
         }
       }
@@ -359,32 +399,22 @@
         }
       }
     },
-    "Forget this Mac?": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要忘记这台 Mac 吗？"
-          }
-        }
-      }
-    },
-    "This iPhone will need the pairing code to come back. Your conversations and music stay on the Mac.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 要重新扫配对码才能再连上。对话和音乐都还在 Mac 上。"
-          }
-        }
-      }
-    },
     "Forget this Mac": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "忘记这台 Mac"
+          }
+        }
+      }
+    },
+    "Forget this Mac?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要忘记这台 Mac 吗？"
           }
         }
       }
@@ -1309,6 +1339,16 @@
         }
       }
     },
+    "This iPhone will need the pairing code to come back. Your conversations and music stay on the Mac.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 iPhone 要重新扫配对码才能再连上。对话和音乐都还在 Mac 上。"
+          }
+        }
+      }
+    },
     "Tracks": {
       "localizations": {
         "zh-Hans": {
@@ -1405,26 +1445,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你的 Mac 没有接受这个配对密钥。"
-          }
-        }
-      }
-    },
-    "`npm run --silent host -- --show-key` shows the key on your Mac.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Mac 上运行 `npm run --silent host -- --show-key` 可以看到配对密钥。"
-          }
-        }
-      }
-    },
-    "`npm run pair` also copies the link; with the same Apple ID on both, it is ready to paste here.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "`npm run pair` 也会拷贝配对链接；两台设备登录同一个 Apple ID 时，可以直接粘贴到这里。"
           }
         }
       }

@@ -30,8 +30,9 @@ extension Color {
   }
 }
 
-// Moondog's replies are the one place that reads like a page; everything else is steady UI text.
+// Moondog's replies and the headings read like a page; everything else is steady UI text.
 extension Font {
   static let reply = Font.system(.body, design: .serif)
   static let title = Font.system(.title, design: .serif)
+  static let heading = Font.system(.title3, design: .serif)
 }

@@ -113,91 +113,61 @@ struct PlayerButton: View {
   }
 }
 
-/// The song in full: the sleeve, where the song is, the controls, and what comes next.
+/// The song in full: the sleeve, and under it the edge of the record it came from. The outer groove is where the song
+/// is, and the controls stand on the band inside it. What comes next follows as a list.
 struct NowPlayingView: View {
   @Environment(Room.self) private var room
   @Environment(\.dismiss) private var dismiss
   /// The song last saved from here, so its button shows it is kept.
   @State private var saved: Track?
+  @State private var width: CGFloat = 0
+  private static let margin: CGFloat = 32
 
   var body: some View {
     let state = room.player.state
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        GeometryReader { proxy in
-          Sleeve(artwork: room.player.artwork, cover: room.player.coverURL, size: proxy.size.width)
+        VStack(alignment: .leading, spacing: 0) {
+          GeometryReader { proxy in
+            Sleeve(artwork: room.player.artwork, cover: room.player.coverURL, size: proxy.size.width, corner: 4)
+          }
+          .aspectRatio(1, contentMode: .fit)
+          .padding(.top, 36)
+          .padding(.bottom, 26)
+
+          HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(state.current?.title ?? "")
+                .font(.title)
+                .foregroundStyle(Color.text)
+              Text(state.current?.artist ?? "")
+                .font(.body)
+                .foregroundStyle(Color.text2)
+            }
+            Spacer(minLength: 12)
+            // The song shown, kept in Saved on the Mac, as the desktop's save button does.
+            InkMark(symbol: saved == state.current ? "bookmark.fill" : "bookmark", label: "Save to the library", size: 20) {
+              room.savePlaying()
+              saved = state.current
+            }
+            .disabled(!room.online || state.current?.keepRef == nil)
+            // Its edge in line with the sleeve's.
+            .padding(.trailing, -14)
+          }
         }
-        .aspectRatio(1, contentMode: .fit)
-        .padding(.top, 36)
-        .padding(.bottom, 28)
+        .padding(.horizontal, Self.margin)
 
-        HStack(alignment: .top) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(state.current?.title ?? "")
-              .font(.title)
-              .foregroundStyle(Color.text)
-            Text(state.current?.artist ?? "")
-              .font(.body)
-              .foregroundStyle(Color.text2)
-          }
-          Spacer(minLength: 12)
-          // The song shown, kept in Saved on the Mac, as the desktop's save button does.
-          PlayerButton(symbol: saved == state.current ? "bookmark.fill" : "bookmark", label: "Save to the library", size: 20) {
-            room.savePlaying()
-            saved = state.current
-          }
-          .disabled(!room.online || state.current?.keepRef == nil)
-          .glassEffect(.regular.interactive(), in: .circle)
-        }
-
-        Progress(player: room.player, playing: state.playing)
-          .padding(.top, 22)
-
-        GlassEffectContainer(spacing: 12) { HStack(spacing: 20) {
-          PlayerButton(symbol: "backward.fill", label: "Previous song", size: 24) { room.control("previous") }
-            .glassEffect(.regular.interactive(), in: .circle)
-          PlayerButton(symbol: state.playing ? "pause.fill" : "play.fill", label: state.playing ? "Pause" : "Play", size: 34) {
-            room.control(state.playing ? "pause" : "resume")
-          }
-          .glassEffect(.regular.interactive(), in: .circle)
-          PlayerButton(symbol: "forward.fill", label: "Next song", size: 24) { room.control("next") }
-            .disabled(state.upNext.isEmpty)
-            .glassEffect(.regular.interactive(), in: .circle)
-        } }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 20)
+        edge
+          .padding(.top, 24)
 
         if !state.upNext.isEmpty {
-          Text("Up next")
-            .font(.footnote)
-            .foregroundStyle(Color.text3)
-            .padding(.top, 28)
-            .padding(.bottom, 6)
-          ForEach(state.upNext, id: \.position) { position, track in
-            // A tap plays it now; a long press takes it out, as on the desktop.
-            Button { room.player.jump(to: position) } label: {
-              HStack(spacing: 6) {
-                if track.made { Image(systemName: "waveform").foregroundStyle(Color.text3) }
-                Text(track.title).foregroundStyle(Color.text)
-                Text(track.artist).foregroundStyle(Color.text2)
-                Spacer(minLength: 0)
-              }
-              .font(.subheadline)
-              .lineLimit(1)
-              .padding(.vertical, 7)
-              .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-              Button(role: .destructive) { room.player.remove(at: position) } label: {
-                Label("Take out of Up next", systemImage: "minus.circle")
-              }
-            }
-          }
+          next(state.upNext)
+            .padding(.horizontal, Self.margin)
+            .padding(.top, 20)
         }
       }
-      .padding(.horizontal, 32)
       .padding(.bottom, 32)
+      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
     .background {
       ZStack {
@@ -210,38 +180,111 @@ struct NowPlayingView: View {
     .presentationBackground(Color.paper)
     .onChange(of: state.current == nil) { _, gone in if gone { dismiss() } }
   }
+
+  private var edge: some View {
+    let state = room.player.state, arc = EdgeArc(width: width), middle = width / 2
+    return ZStack(alignment: .topLeading) {
+      GrooveProgress(player: room.player, arc: arc, margin: Self.margin)
+      PlayerButton(symbol: "backward.fill", label: "Previous song", size: 24) { room.control("previous") }
+        .place(on: arc, x: middle - 96, y: 66)
+      DiscButton(symbol: state.playing ? "pause.fill" : "play.fill", label: state.playing ? "Pause" : "Play", size: 76) {
+        room.control(state.playing ? "pause" : "resume")
+      }
+      .place(on: arc, x: middle, y: 66)
+      PlayerButton(symbol: "forward.fill", label: "Next song", size: 24) { room.control("next") }
+        .disabled(state.upNext.isEmpty)
+        .place(on: arc, x: middle + 96, y: 66)
+    }
+    .frame(height: 110)
+  }
+
+  private func next(_ songs: [(position: Int, track: Track)]) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text("Up next")
+        .font(.footnote)
+        .foregroundStyle(Color.text3)
+        .padding(.bottom, 6)
+      ForEach(songs, id: \.position) { position, track in
+        // A tap plays it now; a long press takes it out, as on the desktop.
+        Button { room.player.jump(to: position) } label: {
+          HStack(spacing: 6) {
+            if track.made { Image(systemName: "waveform").foregroundStyle(Color.text3) }
+            Text(track.title).foregroundStyle(Color.text)
+            Text(track.artist).foregroundStyle(Color.text2)
+            Spacer(minLength: 0)
+          }
+          .font(.subheadline)
+          .lineLimit(1)
+          .padding(.vertical, 7)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+          Button(role: .destructive) { room.player.remove(at: position) } label: {
+            Label("Take out of Up next", systemImage: "minus.circle")
+          }
+        }
+      }
+    }
+  }
 }
 
-/// Where the song is: a hairline that fills, with the time on either side.
-private struct Progress: View {
+private extension View {
+  /// Stands `y` points inside the record's edge, turned as the edge is there.
+  func place(on arc: EdgeArc, x: CGFloat, y: CGFloat) -> some View {
+    let place = arc.bend(CGPoint(x: x, y: y))
+    return rotationEffect(.radians(place.turn)).position(place.point)
+  }
+}
+
+/// Where the song is: the record's outer groove, inked as far as it has played, with the time at either end.
+private struct GrooveProgress: View {
   var player: Player
-  var playing: Bool
+  var arc: EdgeArc
+  var margin: CGFloat
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
       let (elapsed, duration) = player.position()
-      VStack(spacing: 6) {
-        GeometryReader { proxy in
-          ZStack(alignment: .leading) {
-            Capsule().fill(Color.wash)
-            Capsule().fill(Color.text2)
-              .frame(width: proxy.size.width * min(1, duration.map { elapsed / max($0, 1) } ?? 0))
+      let part = min(1, max(0, duration.map { elapsed / max($0, 1) } ?? 0))
+      ZStack(alignment: .topLeading) {
+        // A little taller than the groove, for the needle on its highest point.
+        Canvas { context, _ in
+          context.translateBy(x: 0, y: 6)
+          // The grooves run past the screen, as the record does; only the outer one tells the time.
+          for (depth, strength) in [(CGFloat(0), 0.26), (5, 0.16), (10, 0.09)] {
+            context.stroke(groove(from: -2, to: arc.width + 2, depth: depth), with: .color(.ink.opacity(strength)), lineWidth: 1)
           }
+          let at = margin + (arc.width - margin * 2) * part
+          context.stroke(groove(from: margin, to: at, depth: 0), with: .color(.ink.opacity(0.9)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+          let needle = arc.bend(CGPoint(x: at, y: 0)).point
+          context.fill(Path(ellipseIn: CGRect(x: needle.x - 4, y: needle.y - 4, width: 8, height: 8)), with: .color(.ink))
         }
-        .frame(height: 3)
-        HStack {
-          Text(Self.time(elapsed))
-          Spacer()
-          if let duration { Text("-" + Self.time(max(0, duration - elapsed))) }
-        }
-        .font(.caption.monospacedDigit())
-        .foregroundStyle(Color.text3)
+        .padding(.top, -6)
+        time(Self.time(elapsed), x: margin + 16)
+        if let duration { time("-" + Self.time(max(0, duration - elapsed)), x: arc.width - margin - 18) }
       }
     }
     .accessibilityElement(children: .combine)
   }
 
-  static func time(_ seconds: TimeInterval) -> String {
+  private func time(_ words: String, x: CGFloat) -> some View {
+    Text(verbatim: words)
+      .font(.caption.monospacedDigit())
+      .foregroundStyle(Color.text3)
+      .fixedSize()
+      .place(on: arc, x: x, y: 26)
+  }
+
+  private func groove(from: CGFloat, to: CGFloat, depth: CGFloat) -> Path {
+    Path { path in
+      guard arc.width > 0, to > from else { return }
+      let steps = max(2, Int((to - from) / 6))
+      path.addLines((0...steps).map { arc.bend(CGPoint(x: from + (to - from) * CGFloat($0) / CGFloat(steps), y: depth)).point })
+    }
+  }
+
+  private static func time(_ seconds: TimeInterval) -> String {
     Duration.seconds(seconds.rounded(.down)).formatted(.time(pattern: .minuteSecond))
   }
 }

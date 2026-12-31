@@ -47,31 +47,38 @@ struct LibraryView: View {
   }
 }
 
-/// One playlist: play it from the top or shuffled, or from any song in it.
+/// One playlist: its record plays it from the top; it can be shuffled, or played from any song in it.
 private struct PlaylistView: View {
   var playlist: Playlist
   @Environment(Room.self) private var room
+  @Environment(\.dismiss) private var dismiss
+
+  private var name: String { playlist.saved ? String(localized: "Saved") : playlist.name }
 
   var body: some View {
     let detail = room.openPlaylist?.id == playlist.id ? room.openPlaylist : nil
     List {
-      HStack(spacing: 10) {
-        Button { room.play(playlist: playlist.id) } label: {
-          Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 32)
+      HStack(alignment: .bottom, spacing: 16) {
+        Sleeve(cover: playlist.cover, size: 112, corner: 4)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(name)
+            .font(.heading)
+            .foregroundStyle(Color.text)
+            .lineLimit(2)
+          Text("\(playlist.count) songs")
+            .font(.footnote)
+            .foregroundStyle(Color.text3)
+          HStack(spacing: 8) {
+            DiscButton(symbol: "play.fill", label: "Play", size: 48) { room.play(playlist: playlist.id) }
+            InkMark(symbol: "shuffle", label: "Shuffle") { room.play(playlist: playlist.id, shuffle: true) }
+          }
+          .padding(.top, 8)
+          .disabled(playlist.count == 0 || !room.online)
         }
-        .buttonStyle(.glassProminent)
-        .tint(Color.text)
-        .foregroundStyle(Color.paper)
-        Button { room.play(playlist: playlist.id, shuffle: true) } label: {
-          Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 32)
-        }
-        .buttonStyle(.glass)
-        .foregroundStyle(Color.text)
       }
-      .disabled(playlist.count == 0 || !room.online)
+      .listRowInsets(EdgeInsets(top: 4, leading: 24, bottom: 18, trailing: 24))
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
-      .padding(.vertical, 6)
 
       if let detail {
         ForEach(detail.entries) { entry in
@@ -90,6 +97,7 @@ private struct PlaylistView: View {
             .contentShape(.rect)
           }
           .buttonStyle(.plain)
+          .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
         }
@@ -109,10 +117,18 @@ private struct PlaylistView: View {
           .foregroundStyle(Color.text3)
       }
     }
-    .navigationTitle(playlist.saved ? String(localized: "Saved") : playlist.name)
+    // Its name stands on the page, so the bar holds only the way back.
+    .navigationTitle("")
     .navigationBarTitleDisplayMode(.inline)
-    // The sidebar's own row of glass stands in for a bar; a playlist has one, with the way back.
     .toolbarVisibility(.visible, for: .navigationBar)
+    .navigationBarBackButtonHidden()
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        InkMark(symbol: "chevron.left", label: "Back") { dismiss() }
+      }
+      .sharedBackgroundVisibility(.hidden)
+    }
+    .roomSheet()
     .onAppear { room.openPlaylistOnMac(playlist.id) }
     .onDisappear { room.openPlaylistOnMac(nil) }
   }

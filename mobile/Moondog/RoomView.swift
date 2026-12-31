@@ -20,10 +20,9 @@ struct RoomView: View {
   /// Where the record sits on screen, for the record alone to grow out of and return to.
   @State private var recordFrame = CGRect.zero
   @State private var viewport = CGSize.zero
-  /// Where the top bar ends on screen, which the words dim toward.
+  /// Where the top bar ends on screen, and the words with it.
   @State private var topEdge: CGFloat = 0
   @Namespace private var space
-  @Namespace private var glass
   /// Where the giant record's rim runs, which the words end above, and how wide the composer is.
   @State private var rim: CGFloat = 0
   @State private var composerWidth: CGFloat = 0
@@ -132,37 +131,20 @@ struct RoomView: View {
       .contentShape(.rect)
       .onTapGesture { composing = false }
     }
-    // Words pass under the bars, so their glass has something to bend; the soft edge keeps the controls readable.
-    .scrollEdgeEffectStyle(.soft, for: .top)
-    // The top bar is mostly open space, so there the words also dim as they rise, and are gone by the status bar.
+    // The marks at the top stand on the paper itself, so the words end under them, as a page ends at its margin.
     // Below they end at the rim of the record the song and the composer stand on.
+    .scrollEdgeEffectHidden(true, for: .top)
     .mask {
       GeometryReader { proxy in
         let top = max(0, topEdge - proxy.frame(in: .global).minY)
         let under = max(0, proxy.frame(in: .global).maxY - rim)
         VStack(spacing: 0) {
-          LinearGradient(stops: [
-            .init(color: .clear, location: 0.3),
-            .init(color: .black.opacity(0.3), location: 0.72),
-            .init(color: .black, location: 1),
-          ], startPoint: .top, endPoint: .bottom)
-          .frame(height: top + 12)
+          Color.clear.frame(height: max(0, top - 10))
+          LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 26)
           Color.black
           LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 26)
           Color.clear.frame(height: under)
         }
-        .overlay {
-          // Nor do words show through the small record, which lies on the room itself.
-          if !empty {
-            let own = proxy.frame(in: .global), edge: CGFloat = 5
-            Circle()
-              .frame(width: recordFrame.width + edge * 2, height: recordFrame.height + edge * 2)
-              .blur(radius: edge / 2)
-              .position(x: recordFrame.midX - own.minX, y: recordFrame.midY - own.minY)
-              .blendMode(.destinationOut)
-          }
-        }
-        .compositingGroup()
       }
       .ignoresSafeArea()
     }
@@ -189,10 +171,10 @@ struct RoomView: View {
       .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rim = $0 }
       .animation(.smooth(duration: 0.45), value: room.player.state.current == nil)
     }
-    .safeAreaBar(edge: .top, spacing: 0) {
+    .safeAreaInset(edge: .top, spacing: 0) {
       bar.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { topEdge = $0 }
     }
-    // Over the bar and not in it: the bar's soft edge would reach down the screen with the record on its way.
+    // Over the bar, so the large record can grow small on its way there.
     .overlay(alignment: .top) {
       // The record is its own button, as it is in a quiet room: a disc already, it needs none under it.
       if !empty {
@@ -211,49 +193,43 @@ struct RoomView: View {
   // Conversations and a new one on the left, On Air and the record alone on the right, and over a
   // conversation the record between them.
   private var bar: some View {
-    ZStack {
-      GlassEffectContainer(spacing: 8) { HStack(spacing: 8) {
-        BarButton(symbol: "list.bullet", label: "Conversations") { conversations = true }
-          .glassEffectID("list", in: glass)
-        // A room with nothing said is already a new conversation.
-        if !empty {
-          BarButton(symbol: "square.and.pencil", label: "New conversation") {
-            composing = false
-            room.newConversation()
-          }
-          .disabled(!room.online || room.turn != nil)
-          .glassEffectID("new", in: glass)
+    HStack(spacing: 4) {
+      InkMark(symbol: "list.bullet", label: "Conversations") { conversations = true }
+      // A room with nothing said is already a new conversation.
+      if !empty {
+        InkMark(symbol: "square.and.pencil", label: "New conversation") {
+          composing = false
+          room.newConversation()
         }
-        Spacer()
-        if room.onAir != nil {
-          Button { offAir = true } label: {
-            HStack(spacing: 6) {
-              Circle().fill(Color.text).frame(width: 7, height: 7)
-              Text("On Air").font(.subheadline.weight(.semibold))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 44)
+        .disabled(!room.online || room.turn != nil)
+      }
+      Spacer()
+      if room.onAir != nil {
+        // The light over a studio's door.
+        Button { offAir = true } label: {
+          HStack(spacing: 6) {
+            Circle().fill(Color.text).frame(width: 7, height: 7)
+            Text("On Air").font(.subheadline.weight(.semibold))
           }
-          .buttonStyle(.plain)
-          .glassEffect(.regular.interactive(), in: .capsule)
-          .glassEffectID("air", in: glass)
-          .accessibilityHint(Text("Goes off air"))
-        } else if room.canMakeMusic && room.model.configured {
-          BarButton(symbol: "dot.radiowaves.left.and.right", label: "Go on air") {
-            composing = false
-            room.goOnAir()
-          }
-          .disabled(!room.online || room.turn != nil)
-          .glassEffectID("air", in: glass)
+          .padding(.horizontal, 8)
+          .frame(height: 44)
+          .contentShape(.rect)
         }
-        BarButton(symbol: "arrow.up.left.and.arrow.down.right", label: "The record alone") { openRecord() }
-          .glassEffectID("alone", in: glass)
-      } }
-      // The small record's place, which it takes from over the bar.
-      if !empty { Color.clear.frame(width: Self.small, height: Self.small) }
+        .buttonStyle(InkStyle())
+        .accessibilityHint(Text("Goes off air"))
+      } else if room.canMakeMusic && room.model.configured {
+        InkMark(symbol: "dot.radiowaves.left.and.right", label: "Go on air") {
+          composing = false
+          room.goOnAir()
+        }
+        .disabled(!room.online || room.turn != nil)
+      }
+      InkMark(symbol: "arrow.up.left.and.arrow.down.right", label: "The record alone") { openRecord() }
     }
-    .foregroundStyle(Color.text)
-    .padding(.horizontal, 16)
+    // Over a conversation the bar is as tall as the small record, which lies in its middle from over it.
+    .frame(minHeight: empty ? nil : Self.small)
+    // The marks' own edges, not the room for a finger, line up with the words.
+    .padding(.horizontal, 10)
     .padding(.top, empty ? 0 : 4)
     .padding(.bottom, 6)
   }
@@ -402,30 +378,14 @@ struct RoomView: View {
   }
 }
 
-private struct BarButton: View {
-  var symbol: String
-  var label: LocalizedStringKey
-  var action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Image(systemName: symbol)
-        .font(.system(size: 17))
-        .frame(width: 44, height: 44)
-    }
-    .accessibilityLabel(Text(label))
-    .glassEffect(.regular.interactive(), in: .circle)
-  }
-}
-
 private struct PressedStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
   }
 }
 
-/// One message: the listener's words on a wash of ink on the right, Moondog's as a page. Neither is glass:
-/// glass is for the controls that float over them.
+/// One message, set as a printed conversation is: the listener's words plain and to the right, Moondog's as a page.
+/// Side and typeface tell them apart, so neither needs a bubble.
 struct MessageView: View {
   var message: Message
 
@@ -433,15 +393,12 @@ struct MessageView: View {
     switch message.role {
     case "user":
       Text(message.text)
-        .font(.body)
+        .font(.body.weight(.medium))
         .foregroundStyle(Color.text)
         .textSelection(.enabled)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Color.wash, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 48)
-        .padding(.top, 28)
+        .padding(.leading, 72)
+        .padding(.top, 32)
         .padding(.bottom, 14)
     case "assistant":
       Text(Self.markdown(message.text))

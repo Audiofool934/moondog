@@ -16,15 +16,9 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 36) {
           section("Mac") {
             row(Text(verbatim: room.pairing?.host ?? ""), detail: link, symbol: room.online ? "checkmark.circle.fill" : "circle.dotted")
-            HStack(spacing: 10) {
-              Button { pairAgain = true } label: {
-                Label("Pair again", systemImage: "qrcode.viewfinder")
-              }
-              Button(role: .destructive) {
-                forgetting = true
-              } label: {
-                Label("Forget this Mac", systemImage: "xmark.circle")
-              }
+            VStack(alignment: .leading, spacing: 0) {
+              InkLine(words: "Pair again", symbol: "qrcode.viewfinder") { pairAgain = true }
+              InkLine(words: "Forget this Mac", symbol: "xmark") { forgetting = true }
               .confirmationDialog("Forget this Mac?", isPresented: $forgetting, titleVisibility: .visible) {
                 Button("Forget this Mac", role: .destructive) {
                   room.forget()
@@ -34,7 +28,6 @@ struct SettingsView: View {
                 Text("This iPhone will need the pairing code to come back. Your conversations and music stay on the Mac.")
               }
             }
-            .buttonStyle(.glass)
           }
           section("Apple Music") {
             row(Text(access), detail: nil, symbol: room.player.access == .ready && room.player.problem == nil ? "checkmark.circle.fill" : "music.note")
@@ -50,13 +43,9 @@ struct SettingsView: View {
               } label: {
                 Label("Allow Apple Music", systemImage: "music.note")
               }
-              .buttonStyle(.glassProminent)
-              .foregroundStyle(Color.paper)
+              .buttonStyle(PrintStyle())
             } else if room.player.access == .denied || room.player.access == .needsSubscription {
-              Button { openURL(URL(string: UIApplication.openSettingsURLString)!) } label: {
-                Label("Open Settings", systemImage: "gear")
-              }
-              .buttonStyle(.glass)
+              InkLine(words: "Open Settings", symbol: "gear") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
             }
           }
         }
@@ -64,16 +53,18 @@ struct SettingsView: View {
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .roomSheet(full: detent == .large)
+      .roomSheet()
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(role: .close) { dismiss() }
+          InkMark(symbol: "xmark", label: "Close") { dismiss() }
         }
+        .sharedBackgroundVisibility(.hidden)
       }
       .navigationDestination(isPresented: $pairAgain) { SetupView(again: true) }
     }
     .tint(Color.text)
     .presentationDetents([.medium, .large], selection: $detent)
+    .presentationBackground(Color.paper)
     .onChange(of: pairAgain) { _, again in if again { detent = .large } }
   }
 
@@ -100,8 +91,8 @@ struct SettingsView: View {
   private func section(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(title)
-        .font(.footnote)
-        .foregroundStyle(Color.text3)
+        .font(.heading)
+        .foregroundStyle(Color.text)
       content()
         .font(.body)
         .foregroundStyle(Color.text)
@@ -113,6 +104,7 @@ struct SettingsView: View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Image(systemName: symbol)
         .foregroundStyle(Color.text2)
+        .frame(width: 22)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         title.foregroundStyle(Color.text)

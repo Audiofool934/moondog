@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// The desktop's sidebar on a phone. Settings sits on the left, Chats, Library and Taste in the middle as
-/// the system's own segmented control, whose glass the listener can drag between them, and on the right
-/// the + of whichever shows, as on the desktop: a folder for the conversations, and for the library a
+/// the headings of a page, the one that shows in full ink, and on the right the + of whichever shows, as on the desktop: a folder for the conversations, and for the library a
 /// playlist, a folder, or a playlist from a link. Taste makes nothing. A new conversation stays outside,
 /// in the room's bar. Each shows the Mac's own, shared with the desktop app and the terminal.
 struct SidebarView: View {
@@ -25,16 +24,26 @@ struct SidebarView: View {
   var body: some View {
     @Bindable var room = room
     NavigationStack {
-      Group {
-        switch pane {
-        case .chats: chats
-        case .library: LibraryView()
-        case .taste: TasteView { dismiss() }
+      VStack(spacing: 0) {
+        header
+        Group {
+          switch pane {
+          case .chats: chats
+          case .library: LibraryView()
+          case .taste: TasteView { dismiss() }
+          }
+        }
+        .frame(maxHeight: .infinity)
+        // The lists end softly under the headings.
+        .mask {
+          VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+            Color.black.ignoresSafeArea()
+          }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-      .roomSheet(full: detent == .large)
-      .safeAreaBar(edge: .top, spacing: 0) { header }
+      .roomSheet()
       .toolbarVisibility(.hidden, for: .navigationBar)
       .sheet(isPresented: $settings) { SettingsView() }
       .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
@@ -55,51 +64,48 @@ struct SidebarView: View {
     .tint(Color.text)
     .presentationDetents([.medium, .large], selection: $detent)
     .presentationDragIndicator(.visible)
+    .presentationBackground(Color.paper)
   }
 
   // MARK: The top row
 
   private var header: some View {
-    GlassEffectContainer(spacing: 8) { HStack(spacing: 10) {
-      Button { settings = true } label: {
-        Image(systemName: "gearshape")
-          .font(.system(size: 17))
-          .frame(width: 44, height: 44)
+    HStack(spacing: 0) {
+      InkMark(symbol: "gearshape", label: "Settings") { settings = true }
+      Spacer(minLength: 8)
+      HStack(spacing: 22) {
+        heading("Chats", .chats)
+        heading("Library", .library)
+        heading("Taste", .taste)
       }
-      .buttonStyle(.plain)
-      .foregroundStyle(Color.text)
-      .glassEffect(.regular.interactive(), in: .circle)
-      .accessibilityLabel(Text("Settings"))
-
-      // The system's own control: its glass follows a tap, and a finger can drag it across.
-      Picker("Sidebar", selection: $pane) {
-        Text("Chats").tag(Pane.chats)
-        Text("Library").tag(Pane.library)
-        Text("Taste").tag(Pane.taste)
-      }
-      .pickerStyle(.segmented)
-      .controlSize(.large)
-
+      Spacer(minLength: 8)
       add
-    } }
-    .padding(.horizontal, 16)
+    }
+    .padding(.horizontal, 12)
     .padding(.top, 22)
-    .padding(.bottom, 10)
+    .padding(.bottom, 6)
+  }
+
+  private func heading(_ name: LocalizedStringKey, _ value: Pane) -> some View {
+    Button { pane = value } label: {
+      Text(name)
+        .font(.heading)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .foregroundStyle(pane == value ? Color.text : Color.text3.opacity(0.75))
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(pane == value ? .isSelected : [])
   }
 
   /// The + of the panel that shows.
   @ViewBuilder private var add: some View {
-    let label = Image(systemName: room.importing && pane == .library ? "ellipsis" : "plus")
-      .font(.system(size: 17, weight: .medium))
-      .symbolEffect(.pulse, isActive: room.importing && pane == .library)
-      .frame(width: 44, height: 44)
+    let busy = room.importing && pane == .library
     switch pane {
     case .chats:
-      Button { ask(.chatFolder) } label: { label }
-        .buttonStyle(.plain)
-        .foregroundStyle(Color.text)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(Text("New folder"))
+      InkMark(symbol: "plus", label: "New folder") { ask(.chatFolder) }
         .disabled(!room.online)
     case .library:
       Menu {
@@ -107,12 +113,12 @@ struct SidebarView: View {
         Button { ask(.libraryFolder) } label: { Label("New folder", systemImage: "folder.badge.plus") }
         Divider()
         Button { ask(.link) } label: { Label("Import a playlist…", systemImage: "link") }
-      } label: { label }
-        .buttonStyle(.plain)
-        .foregroundStyle(Color.text)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(Text("New in the library"))
-        .disabled(!room.online || room.importing)
+      } label: {
+        if busy { ScratchMark().frame(width: 44, height: 44) } else { InkMark.art("plus") }
+      }
+      .buttonStyle(InkStyle())
+      .accessibilityLabel(Text("New in the library"))
+      .disabled(!room.online || room.importing)
     case .taste:
       // Taste makes nothing, as on the desktop. Its place stays empty, so the row doesn't move.
       Color.clear.frame(width: 44, height: 44)
@@ -252,11 +258,13 @@ struct SidebarView: View {
         }
       }
       .padding(.vertical, 4)
+      .overlay(alignment: .leading) { RowRecord(shown: shown).offset(x: -17) }
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(shown ? .isSelected : [])
     .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
-    .listRowBackground(RowWash(shown: shown))
+    .listRowBackground(Color.clear)
     .listRowSeparator(.hidden)
     .swipeActions(edge: .trailing) {
       Button { deleting = conversation } label: { Label("Delete", systemImage: "trash") }

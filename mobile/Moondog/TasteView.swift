@@ -40,15 +40,15 @@ struct TasteView: View {
     let shown = subjects(taste, filter)
     return List {
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
+        HStack(spacing: 20) {
           ForEach(Filter.allCases, id: \.self) { value in
-            chip(value, count: subjects(taste, value).count)
+            word(value, count: subjects(taste, value).count)
           }
         }
       }
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
-      .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
+      .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 4, trailing: 24))
 
       if shown.isEmpty, filter == .choices {
         Text("Nothing here yet. Open an artist or a track to like it or keep it out.")
@@ -60,7 +60,7 @@ struct TasteView: View {
       ForEach(shown) { subject in
         row(subject, taste)
           .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
-          .listRowBackground(RowWash(shown: open == subject.id))
+          .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       }
     }
@@ -78,7 +78,7 @@ struct TasteView: View {
     }
   }
 
-  private func chip(_ value: Filter, count: Int) -> some View {
+  private func word(_ value: Filter, count: Int) -> some View {
     let chosen = filter == value
     let name: LocalizedStringKey = switch value {
     case .all: "All"
@@ -92,11 +92,9 @@ struct TasteView: View {
         Text(count, format: .number).foregroundStyle(Color.text3)
       }
       .font(.footnote.weight(chosen ? .semibold : .regular))
-      .foregroundStyle(Color.text)
-      .padding(.horizontal, 12)
-      .frame(height: 30)
-      .background(chosen ? Color.wash : Color.clear, in: .capsule)
-      .contentShape(.capsule)
+      .foregroundStyle(chosen ? Color.text : Color.text3)
+      .frame(minHeight: 36)
+      .contentShape(.rect)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -124,6 +122,7 @@ struct TasteView: View {
           }
         }
         .padding(.vertical, 4)
+        .overlay(alignment: .leading) { RowRecord(shown: unfolded).offset(x: -17) }
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
@@ -157,9 +156,8 @@ struct TasteView: View {
           Text("How sure: \(Int((confidence * 100).rounded()))%").foregroundStyle(Color.text3)
         }
       }
-      // The actions in one row, which scrolls when they run past the edge.
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+      // What can be done about it, a line each.
+      VStack(alignment: .leading, spacing: 0) {
         if subject.evidenceID != nil && why == nil {
           action("Why it's here", "questionmark.circle") { room.explain(subject) }
         }
@@ -173,11 +171,7 @@ struct TasteView: View {
             if room.findMore(like: subject) { asked() }
           }
         }
-        }
-        .padding(.vertical, 2)
       }
-      .scrollClipDisabled()
-      .padding(.top, 6)
     }
     .font(.subheadline)
     .foregroundStyle(Color.text)
@@ -186,14 +180,7 @@ struct TasteView: View {
   }
 
   private func action(_ label: LocalizedStringKey, _ symbol: String, _ run: @escaping () -> Void) -> some View {
-    Button(action: run) {
-      Label(label, systemImage: symbol)
-        .font(.footnote.weight(.medium))
-        .padding(.horizontal, 2)
-    }
-    .buttonStyle(.glass)
-    .controlSize(.small)
-    .foregroundStyle(Color.text)
-    .disabled(!room.online)
+    InkLine(words: label, symbol: symbol, action: run)
+      .disabled(!room.online)
   }
 }

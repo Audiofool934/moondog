@@ -489,7 +489,10 @@ struct BentLines: UIViewRepresentable {
   var arc: EdgeArc
   /// Where the words begin on the band.
   var start: CGFloat
+  /// One line that is a button's words, in the middle of the band.
+  var word = false
 
+  static var wordHeight: CGFloat { UIFont.preferredFont(forTextStyle: .body).lineHeight.rounded(.up) }
   static var fonts: (title: UIFont, artist: UIFont) {
     let title = UIFont.preferredFont(forTextStyle: .subheadline)
     return (.systemFont(ofSize: title.pointSize, weight: .medium), .preferredFont(forTextStyle: .footnote))
@@ -501,7 +504,7 @@ struct BentLines: UIViewRepresentable {
   func updateUIView(_ view: BentLinesView, context: Context) {
     // Named here, so a change of text size draws them again.
     _ = context.environment.dynamicTypeSize
-    view.show(title: title, artist: artist, arc: arc, start: start)
+    view.show(title: title, artist: artist, arc: arc, start: start, word: word)
   }
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: BentLinesView, context: Context) -> CGSize? {
     guard let width = proposal.width, width.isFinite else { return nil }
@@ -514,6 +517,7 @@ final class BentLinesView: UIView {
   private var words = (title: "", artist: "")
   private var arc = EdgeArc(width: 0)
   private var start: CGFloat = 0
+  private var word = false
 
   init() {
     super.init(frame: .zero)
@@ -528,9 +532,9 @@ final class BentLinesView: UIView {
   }
   required init?(coder: NSCoder) { fatalError("Made in code only.") }
 
-  func show(title: String, artist: String, arc: EdgeArc, start: CGFloat) {
+  func show(title: String, artist: String, arc: EdgeArc, start: CGFloat, word: Bool) {
     words = (title, artist)
-    (self.arc, self.start) = (arc, start)
+    (self.arc, self.start, self.word) = (arc, start, word)
     setNeedsDisplay()
   }
 
@@ -539,10 +543,10 @@ final class BentLinesView: UIView {
     return (CGPoint(x: place.point.x - start, y: place.point.y), place.turn)
   }
 
-  private static func line(_ words: String, _ font: UIFont, _ colour: Color, width: CGFloat) -> NSAttributedString {
+  private static func line(_ words: String, _ font: UIFont, _ colour: Color, width: CGFloat, centred: Bool = false) -> NSAttributedString {
     let style = NSMutableParagraphStyle()
     // From the cover on, whatever the words' own direction.
-    style.alignment = .left
+    style.alignment = centred ? .center : .left
     let look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(colour), .paragraphStyle: style]
     func made(_ text: String) -> NSAttributedString { NSAttributedString(string: text, attributes: look) }
     let flat = words.components(separatedBy: .newlines).joined(separator: " ")
@@ -560,9 +564,15 @@ final class BentLinesView: UIView {
   override func draw(_ rect: CGRect) {
     guard arc.width > 0, bounds.width > 0 else { return }
     let fonts = BentLines.fonts
-    let lines = NSMutableAttributedString(attributedString: Self.line(words.title, fonts.title, .text, width: bounds.width - 1))
-    lines.append(NSAttributedString(string: "\n", attributes: [.font: fonts.title]))
-    lines.append(Self.line(words.artist, fonts.artist, .text2, width: bounds.width - 1))
+    let lines = NSMutableAttributedString()
+    if word {
+      let font = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .medium)
+      lines.append(Self.line(words.title, font, .text, width: bounds.width - 1, centred: true))
+    } else {
+      lines.append(Self.line(words.title, fonts.title, .text, width: bounds.width - 1))
+      lines.append(NSAttributedString(string: "\n", attributes: [.font: fonts.title]))
+      lines.append(Self.line(words.artist, fonts.artist, .text2, width: bounds.width - 1))
+    }
     container.size = CGSize(width: bounds.width, height: .greatestFiniteMagnitude)
     storage.setAttributedString(lines)
     layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: container), at: .zero)
@@ -575,6 +585,7 @@ final class BentLinesView: UIView {
 struct DiscArt: View {
   var symbol: String
   var enabled = true
+  var glyph: CGFloat = 13
 
   var body: some View {
     Canvas { context, size in
@@ -594,7 +605,7 @@ struct DiscArt: View {
     }
     .overlay {
       Image(systemName: symbol)
-        .font(.system(size: 13, weight: .bold))
+        .font(.system(size: glyph, weight: .bold))
         .foregroundStyle(Color.paper)
         .contentTransition(.symbolEffect(.replace))
     }

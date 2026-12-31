@@ -17,62 +17,43 @@ struct SetupView: View {
   var body: some View {
     GeometryReader { proxy in
       VStack(spacing: 0) {
-        Spacer(minLength: 24)
-        EngravedRecord(playing: false, armDown: false)
-          .frame(width: min(proxy.size.width * 0.56, 240))
-          .padding(.top, EngravedRecord.reach(min(proxy.size.width * 0.56, 240)))
-          .accessibilityHidden(true)
-        VStack(spacing: 10) {
-          Text("Moondog lives on your Mac")
-            .font(.title)
-            .foregroundStyle(Color.text)
-          Text("Run this in Moondog's mobile folder there, then scan the code it shows.")
-            .font(.body)
-            .foregroundStyle(Color.text2)
-          Text(verbatim: "npm run pair")
-            .font(.callout.monospaced())
-            .foregroundStyle(Color.text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Color.wash, in: .capsule)
-            .textSelection(.enabled)
-            .padding(.top, 6)
-        }
-        .multilineTextAlignment(.center)
-        .padding(.top, 44)
-        Spacer(minLength: 24)
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
+          Spacer(minLength: 24)
+          EngravedRecord(playing: false, armDown: false)
+            .frame(width: min(proxy.size.width * 0.56, 240))
+            .padding(.top, EngravedRecord.reach(min(proxy.size.width * 0.56, 240)))
+            .accessibilityHidden(true)
+          VStack(spacing: 10) {
+            Text("Moondog lives on your Mac")
+              .font(.title)
+              .foregroundStyle(Color.text)
+            Text("Run this in Moondog's mobile folder there, then scan the code it shows.")
+              .font(.body)
+              .foregroundStyle(Color.text2)
+            Text(verbatim: "npm run pair")
+              .font(.callout.monospaced())
+              .foregroundStyle(Color.text)
+              .textSelection(.enabled)
+              .padding(.top, 10)
+          }
+          .multilineTextAlignment(.center)
+          .padding(.top, 44)
+          Spacer(minLength: 24)
           if canScan {
-            Button { scanning = true } label: {
-              Label("Scan the code", systemImage: "qrcode.viewfinder")
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(Color.text)
-            .foregroundStyle(Color.paper)
-            Button { otherWay = true } label: {
-              Label("Pair another way", systemImage: "link")
-                .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.glass)
-            .foregroundStyle(Color.text)
-          } else {
-            // Without a camera, as in Simulator, the link is the way in.
-            Button { otherWay = true } label: {
-              Label("Enter the pairing link", systemImage: "link")
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(Color.text)
-            .foregroundStyle(Color.paper)
+            Button("Pair another way") { otherWay = true }
+              .font(.callout)
+              .frame(minHeight: 44)
+              .buttonStyle(InkStyle())
+              .padding(.bottom, 8)
           }
         }
-        .controlSize(.large)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 32)
+        .frame(width: proxy.size.width)
+        // Without a camera, as in Simulator, the link is the way in.
+        EdgeButton(words: String(localized: canScan ? "Scan the code" : "Enter the pairing link"), symbol: canScan ? "qrcode.viewfinder" : "link", width: proxy.size.width) {
+          if canScan { scanning = true } else { otherWay = true }
+        }
       }
-      .padding(.horizontal, 32)
       .frame(width: proxy.size.width, height: proxy.size.height)
     }
     .background(Color.paper.ignoresSafeArea())
@@ -111,20 +92,26 @@ private struct ScanView: View {
         if !found(code) { wrong = true }
       }
       .ignoresSafeArea()
+      // Dark at both ends, so the words read over whatever the camera sees.
+      LinearGradient(stops: [
+        .init(color: .black.opacity(0.6), location: 0), .init(color: .clear, location: 0.2),
+        .init(color: .clear, location: 0.72), .init(color: .black.opacity(0.75), location: 1),
+      ], startPoint: .top, endPoint: .bottom)
+      .ignoresSafeArea()
+      .allowsHitTesting(false)
       VStack {
         HStack {
           Spacer()
-          Button(role: .close) { dismiss() }
-            .buttonStyle(.glass)
-            .controlSize(.large)
+          Button { dismiss() } label: { InkMark.art("xmark", size: 20) }
+            .foregroundStyle(.white)
+            .accessibilityLabel(Text("Close"))
         }
         Spacer()
         Text(wrong ? "That code isn't a Moondog pairing code." : "Point the camera at the code on your Mac.")
           .font(.callout)
           .foregroundStyle(.white)
-          .padding(.horizontal, 18)
-          .padding(.vertical, 12)
-          .glassEffect(.regular, in: .capsule)
+          .multilineTextAlignment(.center)
+          .padding(.bottom, 24)
           .animation(.easeInOut, value: wrong)
       }
       .padding(20)
@@ -192,7 +179,7 @@ private struct OtherWay: View {
             }
             connect(pairing)
           }
-          .buttonBorderShape(.capsule)
+          .buttonBorderShape(.roundedRectangle(radius: 4))
           .controlSize(.large)
           .tint(Color.text)
           .padding(.top, 14)
@@ -230,12 +217,9 @@ private struct OtherWay: View {
 
           Button(action: typed) {
             Label("Connect", systemImage: "link")
-              .frame(maxWidth: .infinity, minHeight: 36)
+              .frame(maxWidth: .infinity)
           }
-          .buttonStyle(.glassProminent)
-          .controlSize(.large)
-          .tint(Color.text)
-          .foregroundStyle(Color.paper)
+          .buttonStyle(PrintStyle())
           .padding(.top, 24)
           .disabled(host.isEmpty || key.isEmpty)
         }
@@ -248,8 +232,9 @@ private struct OtherWay: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(role: .close) { dismiss() }
+          InkMark(symbol: "xmark", label: "Close") { dismiss() }
         }
+        .sharedBackgroundVisibility(.hidden)
       }
     }
     .tint(Color.text)
@@ -274,8 +259,8 @@ private struct Plain: TextFieldStyle {
     configuration
       .font(.body)
       .foregroundStyle(Color.text)
-      .padding(.horizontal, 14)
       .frame(minHeight: 48)
-      .background(Color.wash, in: .rect(cornerRadius: 12))
+      // A line to write on.
+      .overlay(alignment: .bottom) { Rectangle().fill(Color.text3).frame(height: 1) }
   }
 }

@@ -72,9 +72,9 @@ Ask for something, or tap the record and Moondog picks.
 Once there are words, the record moves into the bar, small and still turning; it plays and pauses there too.
 A tap on the conversation, or sending a message, puts the keyboard away.
 Tap the song above the composer to see where it is and what comes next; tap a song in Up next to play it, or press it to take it out, and the bookmark keeps the song playing in Saved.
-The controls are Liquid Glass and the words are not: the conversation passes under the top bar and the song, and ends at the rim of the record the composer stands on.
-A sheet at half height is glass over the room; pulled to full height, it takes the room's paper and the cover's light.
-The list button at the top left opens the sidebar, as on the desktop: Settings on the left, Chats, Library and Taste in the system's segmented control, whose glass follows a drag, and on the right the + of whichever shows.
+The app is ink on paper and one record, not stock iOS: a control is a mark or a word in ink, with no glass, capsule or bubble under it (`Moondog/Controls.swift`), and what starts music or a reply is a record.
+The conversation ends under the marks at the top and at the rim of the record below, and a sheet is another page of the same paper.
+The list button at the top left opens the sidebar, as on the desktop: Settings on the left, Chats, Library and Taste as headings, and on the right the + of whichever shows.
 In Chats the + makes a folder; in Library it makes a playlist or a folder, or imports a playlist from a link, asking first whether it should shape your taste; Taste makes nothing.
 Chats lists every conversation on the Mac, pinned first and then by folder; swipe one to pin or delete it, or press it to rename it or move it to a folder. Press a folder's name to rename or delete it; its conversations stay.
 The pencil beside the list button starts a new conversation.
