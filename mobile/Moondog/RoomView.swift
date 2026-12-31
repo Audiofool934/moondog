@@ -35,7 +35,7 @@ struct RoomView: View {
   @Environment(\.colorScheme) private var scheme
 
   /// The record's width in the bar over a conversation.
-  private static let small: CGFloat = 42
+  private static let small: CGFloat = 62
 
   var body: some View {
     ZStack {
@@ -102,7 +102,7 @@ struct RoomView: View {
   private var conversation: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        if empty { record(width: quietWidth) }
+        if empty { record(width: quietWidth, quiet: true) }
         status
         ForEach(Array(room.messages.enumerated()), id: \.offset) { _, message in
           MessageView(message: message)
@@ -151,6 +151,18 @@ struct RoomView: View {
           LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 26)
           Color.clear.frame(height: under)
         }
+        .overlay {
+          // Nor do words show through the small record, which lies on the room itself.
+          if !empty {
+            let own = proxy.frame(in: .global), edge: CGFloat = 5
+            Circle()
+              .frame(width: recordFrame.width + edge * 2, height: recordFrame.height + edge * 2)
+              .blur(radius: edge / 2)
+              .position(x: recordFrame.midX - own.minX, y: recordFrame.midY - own.minY)
+              .blendMode(.destinationOut)
+          }
+        }
+        .compositingGroup()
       }
       .ignoresSafeArea()
     }
@@ -226,11 +238,11 @@ struct RoomView: View {
         BarButton(symbol: "arrow.up.left.and.arrow.down.right", label: "The record alone") { openRecord() }
           .glassEffectID("alone", in: glass)
       } }
-      // A disc of glass under the small record keeps the words that pass behind it out of its lines.
+      // The record is its own button, as it is in a quiet room: a disc already, it needs none under it.
       if !empty {
-        record(width: Self.small)
-          .padding(10)
-          .glassEffect(.regular.interactive(), in: .circle)
+        record(width: Self.small, quiet: false)
+          // Its frame holds the arm too, so the disc alone is what goes in the middle.
+          .offset(x: Self.small * LogoFigure.box.midX / LogoFigure.box.width)
       }
     }
     .foregroundStyle(Color.text)
@@ -252,8 +264,7 @@ struct RoomView: View {
   }
 
   /// The record, wherever it is: a tap plays or pauses what is loaded, or with nothing loaded asks Moondog to pick.
-  private func record(width: CGFloat) -> some View {
-    let quiet = width > Self.small
+  private func record(width: CGFloat, quiet: Bool) -> some View {
     let reach = EngravedRecord.reach(width)
     return Button {
       composing = false
