@@ -12,11 +12,11 @@ const RESTART_WINDOW_MS = 60_000;
 // The time an update takes to replace the app. Terminals wait this long for the new one's server.
 const UPDATE_MS = 45_000;
 
-// The window's client. whileWaiting(tell): who hears why the server is slow.
-function windowClient({ createClient = createRuntimeClient, ...options }) {
+// The window's client, or the iPhone's (kind "phone", mobile/host/start.mjs). whileWaiting(tell): who hears why the server is slow.
+function windowClient({ createClient = createRuntimeClient, kind = "desktop", ...options }) {
   let why = null;
   let tell = null;
-  const client = createClient({ ...options, client: "desktop", onWaiting: (reason) => { why = reason; tell?.(reason); } });
+  const client = createClient({ ...options, client: kind, onWaiting: (reason) => { why = reason; tell?.(reason); } });
   return Object.assign(client, { whileWaiting(next) { tell = next; if (!next) why = null; else if (why) next(why); } });
 }
 
@@ -32,7 +32,7 @@ export function prepareServer(options) {
  * and resolves with this side of it; it loads the page again for every server after the first, because the
  * page's state belongs to the room it was drawn from. client: from prepareServer, to use the server it started.
  */
-export function openServerCore({ version, environment, connectPage, createClient, client = windowClient({ environment, version, createClient }) }) {
+export function openServerCore({ version, environment, connectPage, createClient, kind = "desktop", client = windowClient({ environment, version, createClient, kind }) }) {
   const core = new EventEmitter();
   let room = null;
   let ended = false;
@@ -57,7 +57,7 @@ export function openServerCore({ version, environment, connectPage, createClient
       port.start();
       // The page is there already, and says why it stays empty.
       client.whileWaiting((why) => port.postMessage({ type: "notice", code: `server_${why}` }));
-      mine = await client.openRoom({ kind: "desktop", environment: clientEnvironment(environment), resume }, {
+      mine = await client.openRoom({ kind, environment: clientEnvironment(environment), resume }, {
         startAfter,
         onLost: () => resolve({}),
         onMessage: (message) => {

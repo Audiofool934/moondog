@@ -300,6 +300,11 @@ const catalog = [
     agent_tool: { name: "moondog_listening_now", label: N_("See what you're listening to") },
   },
   {
+    id: "player.control", version: "1", state: "enabled", effect: "write_local",
+    description: "Control the listening room's own player and read its resulting state.",
+    agent_tool: { name: "moondog_player_control", label: N_("Control playback") },
+  },
+  {
     id: "music_app.control",
     version: "1",
     state: "enabled",
@@ -809,8 +814,12 @@ function withRuntimeAvailability(
   tasteChoicesReady,
   localGenerationReady,
   scoreGenerationReady,
+  playerControlsReady,
   soundSearchReady,
 ) {
+  if (capability.id === "player.control" && !playerControlsReady) {
+    return { ...capability, state: "blocked", blocked_by: "no_player_controls" };
+  }
   if (capability.requires_sound_search && !soundSearchReady) {
     return { ...capability, state: "blocked", blocked_by: "sound_search_not_ready" };
   }
@@ -958,6 +967,7 @@ export function listCapabilities({
   tasteChoicesReady = false,
   localGenerationReady = false,
   scoreGenerationReady = false,
+  playerControlsReady = false,
   soundSearchReady = false,
 } = {}) {
   return structuredClone(
@@ -983,6 +993,7 @@ export function listCapabilities({
         tasteChoicesReady,
         localGenerationReady,
         scoreGenerationReady,
+        playerControlsReady,
         soundSearchReady,
       ),
     ),

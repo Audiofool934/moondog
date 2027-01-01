@@ -393,6 +393,17 @@ function armMask(side) {
   });
 }
 
+/** The record's parts at one size, for the iPhone app, which draws the same record with Metal (mobile/scripts/write-record.mjs). */
+export const recordParts = (side) => ({
+  plate: dogMask(side, neckEnds(BAR)), arm: armMask(side),
+  figure: {
+    place: [PLACE.x, PLACE.y, PLACE.radius], rim: RECORD.rim, middle: [RECORD.cx, RECORD.cy], inner: RECORD.inner / RECORD.rim, pitch: RECORD.pitch / RECORD.rim,
+    pivot: PIVOT, stylus: STYLUS, armBox: [ARM_BOX.x, ARM_BOX.y, ARM_BOX.side], lifted: LIFTED, bar: BAR,
+    craters: PLATE.craters.map(({ cx, cy, r }) => [...unit([cx, cy]), r / RECORD.rim]),
+    neck: { left: LEFT, right: RIGHT, torn: TORN, low: LOW, columns: NECK.map(({ x, low, room }) => [x, low, room]) },
+  },
+});
+
 /**
  * Draws the engraved record into `canvas`, sized by its CSS box, with the controls mountRecord returns, and three of
  * its own: along(fraction) says how far into the song the needle is, open() cuts the record afresh as it

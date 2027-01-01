@@ -111,12 +111,13 @@ export function createRuntimeServer({ openRoom, runCommand, busy = () => false, 
     }
     if (state !== paths.state || config !== paths.config) throw coded("different_directories", "A Moondog server with another config directory is using this state directory.");
     if (makeWay()) throw coded("server_stopping", "The Moondog server is stopping.");
-    client.kind = kind === "desktop" ? "desktop" : "terminal";
+    client.kind = ["desktop", "phone"].includes(kind) ? kind : "terminal";
     client.greeted = true;
     clearTimeout(client.helloTimer);
     clients.add(client);
     clearTimeout(idleTimer);
-    return { protocol: SERVER_PROTOCOL, version, pid: process.pid, windows };
+    // A server from before the iPhone app says nothing of phones.
+    return { protocol: SERVER_PROTOCOL, version, pid: process.pid, windows, phones: windows };
   }
 
   async function handle(client, { id, method, params }) {

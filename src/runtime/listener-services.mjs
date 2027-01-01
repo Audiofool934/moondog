@@ -337,7 +337,10 @@ export async function createListenerServices({ room = false, server = false, hos
   // NetEase Cloud Music plays through ncm-cli in the terminal and the window alike. Its tools
   // appear once ncm-cli says it is signed in; only listeners who chose it wait for that check.
   const neteasePlayer = createNeteasePlayer();
-  const playbackService = await resolvePlaybackService();
+  // A host may play on a service of its own, as the iPhone plays Apple Music whatever this Mac chose; it
+  // then neither saves a choice nor follows one made elsewhere.
+  const ownPlayback = typeof host?.playbackService === "string" ? host.playbackService : null;
+  const playbackService = ownPlayback ?? await resolvePlaybackService();
   if (playbackService === "netease") await neteasePlayer.check();
   let closing = false;
   let playWrites = Promise.resolve();
@@ -353,33 +356,36 @@ export async function createListenerServices({ room = false, server = false, hos
     musicAppListening = createMusicAppListening({
       read: () => musicApp.nowPlaying(),
       record: keepPlay(projectMusicAppPlays),
-      // A listener who chose Apple Music has the room read the Music app from the start.
-      allowed: playbackService === "apple_music",
+      // A listener who chose Apple Music has the room read the Music app from the start. A host that plays
+      // elsewhere, as the iPhone does, says nothing of what this Mac may read.
+      allowed: !ownPlayback && playbackService === "apple_music",
     });
   }
   // Moondog makes music on this Mac with Stable Audio 3 once the listener turns it on, in a room
   // that can play what it makes: Moondog's own install, downloaded when they ask, or their folder.
   const generationSetup = previewPlayer || server ? createStableAudioSetup() : null;
   const playing = await openPlaying({ host, previewPlayer, libraryStore, localPlays, generationSetup, musicApp });
-  const playbackSelection = createPlaybackSelection({ service: playbackService, save: writePlaybackPreference });
+  const playbackSelection = createPlaybackSelection({ service: playbackService, save: ownPlayback ? async () => {} : writePlaybackPreference });
   // A reply language the listener asks for in words is saved like the picker's and reaches every surface.
   const languageSelection = createLanguageSelection({ save: (locale) => writeLanguagePreference(locale) });
   // The listener's model menu, shared by the window, the terminal and a model asked for in words.
   const modelSettings = createModelSettings({ environment: process.env });
   const modelSwitch = createModelSwitch({ list: () => modelSettings.list() });
   // The main application's own parts. Each client a server opens has its own of these.
-  const main = { application: null, memoryStore, webResearch, modelSettings, modelSwitch, playing, environment: process.env };
+  const main = { application: null, memoryStore, webResearch, modelSettings, modelSwitch, playing, host, playbackSelection, environment: process.env };
   // The main application and every conversation the window opens beside it are built from
   // this one list, so they cannot drift apart. Each passes in what may change after launch:
   // its domain services, the Spotify connection, the language and the music service.
   // Spotify's four-week top artists, as the listening upkeep last read them.
   const spotifyTopArtists = { read_at: null, artists: [] };
   const applicationOptions = ({ domainServices, domainServicesError, spotifyConnection, locale, playbackService }, client = main) => ({
-    domainServices, domainServicesError, spotifyConnection, locale, playbackService, playbackSelection, languageSelection, modelSwitch: client.modelSwitch,
+    domainServices, domainServicesError, spotifyConnection, locale, playbackService, playbackSelection: client.playbackSelection, languageSelection, modelSwitch: client.modelSwitch,
     webResearch: client.webResearch, memoryStore: client.memoryStore, musicCatalog, musicPreviewPlayer: client.playing.previewPlayer, neteasePlayer,
     localGenerator: client.playing.localGenerator, atmosphereStream: client.playing.atmosphereStream, musicSimilarity, artistIdentityResolver,
     appleCatalogPlaylistReader: readCatalogPlaylist,
     spotifyTopArtists, musicApp, libraryStore, localMusic, soundAnalysis, problemReport,
+    // What the host says of itself to the agent, such as where its music plays.
+    agentHostNotes: Array.isArray(client.host?.agentNotes) ? client.host.agentNotes : [],
     // A playlist that shapes the taste reloads the profile services at once, so the evidence counts in this session.
     playlistTaste: async (found) => { const receipt = await addPlaylistToTaste(found); replaceDomainServices(await loadDomainServices()); return receipt; },
   });
@@ -392,10 +398,12 @@ export async function createListenerServices({ room = false, server = false, hos
   const clients = new Set();
   // The terminal and the window share playback.json. Switching away in the other
   // client also stops this client's Apple lookups and songs. Made tracks keep playing.
-  const unwatchPlayback = watchPlaybackPreference(playbackSelection, {
+  const unwatchPlayback = ownPlayback ? () => {} : watchPlaybackPreference(playbackSelection, {
     onChange: (service) => {
       if (service === "apple_music") return;
       for (const client of [main, ...clients]) {
+        // One that plays on a service of its own plays on.
+        if (client.playbackSelection !== playbackSelection) continue;
         const { previewPlayer: player } = client.playing;
         client.application.cancelPendingMusicPreviews();
         if (player?.holdsCatalogSongs?.() !== false) player?.stop?.();
@@ -454,7 +462,7 @@ export async function createListenerServices({ room = false, server = false, hos
       domainServicesError: application.domainServicesError,
       spotifyConnection: application.spotifyConnection,
       locale: (client.application ?? application).locale,
-      playbackService: application.playbackService,
+      playbackService: client.playbackSelection.service,
     }, client),
     ownsServices: false,
   });
@@ -494,11 +502,13 @@ export async function createListenerServices({ room = false, server = false, hos
   /**
    * Adds one window or terminal to a server. environment holds only what that client sent, such as its
    * language or a provider key: it stays in memory, and applies to nobody else. previewPlayer plays in
-   * the client. close() ends its conversations and its player, and leaves the rest open.
+   * the client. host is what its player says of itself: one with a playbackService of its own neither follows
+   * nor changes the listener's choice. close() ends its conversations and its player, and leaves the rest open.
    */
   async function openClient({ host = null, previewPlayer: player = null, environment = process.env }) {
     const settings = createModelSettings({ environment });
-    const client = { application: null, environment, modelSettings: settings, modelSwitch: createModelSwitch({ list: () => settings.list() }),
+    const client = { application: null, environment, host, modelSettings: settings,
+      playbackSelection: typeof host?.playbackService === "string" ? createPlaybackSelection({ service: host.playbackService, save: async () => {} }) : playbackSelection, modelSwitch: createModelSwitch({ list: () => settings.list() }),
       memoryStore: memoryStore.view(), webResearch: await createWebResearch({ environment }),
       playing: await openPlaying({ host, previewPlayer: player, libraryStore, localPlays, generationSetup, musicApp }) };
     client.application = applicationFor(client);

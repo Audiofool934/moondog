@@ -43,7 +43,7 @@ async function modelServer(t) {
     if (!stream) return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Fictional title" }, finish_reason: "stop" }] }));
     response.writeHead(200, { "content-type": "text/event-stream" });
     const write = (choice) => response.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, ...choice }] })}\n\n`);
-    open.push({ prompt, authorization: request.headers.authorization, say: (content) => write({ delta: { role: "assistant", content } }),
+    open.push({ prompt, body, authorization: request.headers.authorization, say: (content) => write({ delta: { role: "assistant", content } }),
       end() { write({ finish_reason: "stop" }); response.end("data: [DONE]\n\n"); } });
   });
   await new Promise((resolve) => { server.listen(0, "127.0.0.1", resolve); });
@@ -109,11 +109,11 @@ export function terminal(found, options = {}) {
     },
     async ask(words) { view.type(words); await this.shows(words); view.enter(); } };
 }
-// The desktop's page, without the window around it.
-export function desktop(found) {
+// The desktop's page, without the window around it, or with kind "phone" what the iPhone's host passes on.
+export function desktop(found, { kind } = {}) {
   const pages = [];
-  const client = found.client({ make: prepareServer, version });
-  const core = openServerCore({ version, environment: found.environment, client,
+  const client = found.client({ make: prepareServer, version, kind });
+  const core = openServerCore({ version, environment: found.environment, client, kind,
     connectPage: async ({ again }) => {
       const { port1, port2 } = new MessageChannel();
       const page = { again, seen: [], send: (message) => port1.postMessage(message), close: () => port1.close() };

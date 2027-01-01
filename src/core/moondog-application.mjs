@@ -5902,6 +5902,7 @@ export class MoondogApplication {
       musicSimilarityReady: this.musicSimilarityReady(),
       ...this.webLookupOptions(),
       musicPreviewReady: this.musicPreviewReady(),
+      playerControlsReady: typeof this.musicPreviewPlayer?.control === "function",
       tasteChoicesReady: this.tasteChoicesReady(),
       localGenerationReady: this.localGenerationReady(),
       scoreGenerationReady: this.scoreGenerationReady(),

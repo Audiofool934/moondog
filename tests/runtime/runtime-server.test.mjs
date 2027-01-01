@@ -507,3 +507,14 @@ test("a client replaces an older server and leaves a newer one alone", posix, as
   assert.deepEqual(older.asked.find(([method]) => method === "server.stop")[1], { now: true, restart: 5_000 });
   assert.equal(started, 1);
 });
+
+test("a phone shares a server of any version that knows phones, and leaves one that doesn't alone", posix, async (t) => {
+  const { client, rooms } = await served(t);
+  const open = (phone) => phone.openRoom({ kind: "phone", environment: {} }, { onMessage() {} });
+  const room = await open(client({ client: "phone", version: "9.9.9" }));
+  assert.deepEqual([rooms.length, rooms[0].client], [1, "phone"]);
+  room.close();
+  const older = await served(t, { windows: false });
+  await assert.rejects(open(older.client({ client: "phone" })), { code: "phones_unsupported" });
+  assert.deepEqual(await askServer(older.paths, "server.status").then(({ stopping }) => stopping), false);
+});

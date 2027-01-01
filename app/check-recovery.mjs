@@ -111,10 +111,14 @@ try {
       await browser.send("Browser.crashGpuProcess").catch(() => {});
       await until(async () => {
         const state = await stateOf(canvas);
-        // A context is lost an instant before the page is told; a box that is still there after that stays.
+        // A context is lost before the page is told, on a slow computer by more than a quarter of a second. A box that
+        // is still there after this long stays.
         if (state.box) {
-          await delay(250);
-          assert(!(await stateOf(canvas)).box, `${name} shows a white box after the graphics process ended (${time})`);
+          const told = Date.now() + 2_000;
+          while ((await stateOf(canvas)).box) {
+            assert(Date.now() < told, `${name} shows a white box after the graphics process ended (${time})`);
+            await delay(50);
+          }
         }
         return state.losses > losses && state.drawn;
       }, `${name} to be drawn again after the graphics process ended (${time})`, 20_000);

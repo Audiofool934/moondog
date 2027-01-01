@@ -150,7 +150,8 @@ This section describes the server as phase 3 left it.
 | [`protocol.mjs`](../src/runtime/server/protocol.mjs) | Where client and server meet, framing, and the variables a client may send |
 | [`client-environment.mjs`](../src/runtime/server/client-environment.mjs) | What a client's environment gives its own room |
 | [`runtime-server.mjs`](../src/runtime/server/runtime-server.mjs) | Carries messages between clients and their rooms, and decides when to leave |
-| [`room-host.mjs`](../src/runtime/server/room-host.mjs) | Runs a desktop window's or a terminal's room for a client |
+| [`room-host.mjs`](../src/runtime/server/room-host.mjs) | Runs a desktop window's, an iPhone's or a terminal's room for a client |
+| [`phone-client.mjs`](../src/runtime/server/phone-client.mjs) | What the iPhone's room says of itself: its songs play on the phone, through Apple Music |
 | [`runtime-client.mjs`](../src/runtime/server/runtime-client.mjs) | Connects, starts a server when there is none, and recovers from a lost connection |
 | [`start-server.mjs`](../src/runtime/server/start-server.mjs) | Starts the server as its own process, or through `launchd` with the Mac app |
 | [`serve-command.mjs`](../src/surfaces/cli/serve-command.mjs) | `moondog serve` |
@@ -214,6 +215,7 @@ The framing, `hello`, `server.status`, and `server.stop` stay the same in every 
 
 - **Newer client, older server:** the client asks the server to drain, waits, and starts its own. If a reply is running, it says so and offers to wait or stop it.
 - **Older client, newer server:** the client says which version is running and how to update.
+- **An iPhone's host, any server:** it uses the server that is there, whatever its version, and never replaces it. A server that doesn't answer `hello` with `phones: true` is too old for it.
 - **A server that is ending:** a client that arrives meanwhile says what it waits for. After a minute it has the replies stopped and saved, because one whose model never answers would keep Moondog closed.
 - **A server that does not answer** and uses no processor time for 15 seconds has stopped. The client ends that process, after checking that it is a Moondog server, and starts another. One that is busy, such as with saving a very large import, is waited for, up to 5 minutes. The terminal and the window both say what they wait for.
 

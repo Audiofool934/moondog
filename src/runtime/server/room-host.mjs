@@ -1,4 +1,4 @@
-// The rooms of one server: a desktop window or a terminal each, on the services they share. A room draws
+// The rooms of one server: a desktop window, an iPhone or a terminal each, on the services they share. A room draws
 // for its client and answers in its own conversations. When the client leaves, the reply under way goes on
 // without a player, and the room ends once it is saved.
 import { EventEmitter } from "node:events";
@@ -10,6 +10,7 @@ import { runSharedCommand } from "../../surfaces/cli/shared-commands.mjs";
 import { runMoondogTui } from "../../surfaces/cli/tui.mjs";
 import { createReplyDirectory } from "../reply-directory.mjs";
 import { environmentFor, readClientEnvironment } from "./client-environment.mjs";
+import { PHONE_HOST } from "./phone-client.mjs";
 import { coded } from "./protocol.mjs";
 
 /** A port whose other end is in the client. What arrives before the room listens waits for start(). */
@@ -98,7 +99,8 @@ export function createRoomHost({ services, lyrics, window = null }) {
     };
   }
 
-  async function openWindow({ environment: sent, resume }, post) {
+  async function openWindow({ kind, environment: sent, resume }, post) {
+    const phone = kind === "phone";
     let shown = null;
     // The page is told which conversation it shows, and the client keeps it for the next server.
     const send = (message) => {
@@ -117,14 +119,14 @@ export function createRoomHost({ services, lyrics, window = null }) {
     if (sent.MOONDOG_SYSTEM_REGION) process.env.MOONDOG_SYSTEM_REGION = sent.MOONDOG_SYSTEM_REGION;
     const { runRoom, createPlayer } = await window();
     const previewPlayer = createPlayer(port);
-    const client = await services.openClient({ environment: environmentFor(sent), previewPlayer, host: { musicPreviewPlayer: previewPlayer } });
+    const client = await services.openClient({ environment: environmentFor(sent), previewPlayer, host: { ...(phone ? PHONE_HOST : {}), musicPreviewPlayer: previewPlayer } });
     let restart = null;
     const exit = (error) => send({ host: { type: "exit", ...(restart === null ? {} : { restart }), ...(error ? { error: error.message } : {}) } });
     const ended = (async () => {
       try {
         const runtime = await client.createAgent();
         await runRoom({ ...createRoomServices({ services: client, runtime, lyrics, host: {} }), replies },
-          { port, hostPort, send: (message) => port.postMessage(message), quit: quit.signal, interrupt: interrupt.signal, focus, resume });
+          { port, hostPort: phone ? null : hostPort, send: (message) => port.postMessage(message), quit: quit.signal, interrupt: interrupt.signal, focus, resume });
         exit();
       } catch (error) { exit(error); throw error; }
       finally { await client.close(); }
