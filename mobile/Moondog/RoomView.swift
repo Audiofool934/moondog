@@ -406,7 +406,7 @@ struct MessageView: View {
         .padding(.bottom, 18)
     case "assistant":
       Text(Self.markdown(message.text))
-        .font(.reply)
+        .page(.reply)
         .lineSpacing(6)
         .foregroundStyle(Color.text)
         .textSelection(.enabled)

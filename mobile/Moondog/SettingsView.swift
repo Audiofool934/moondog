@@ -92,7 +92,7 @@ struct SettingsView: View {
   private func section(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(title)
-        .font(.heading)
+        .page(.heading)
         .foregroundStyle(Color.text)
       content()
         .font(.body)

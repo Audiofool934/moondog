@@ -63,7 +63,7 @@ private struct PlaylistView: View {
         Sleeve(cover: playlist.cover, size: 112, corner: 4)
         VStack(alignment: .leading, spacing: 2) {
           Text(name)
-            .font(.heading)
+            .page(.heading)
             .foregroundStyle(Color.text)
             .lineLimit(2)
           Text("\(playlist.count) songs")

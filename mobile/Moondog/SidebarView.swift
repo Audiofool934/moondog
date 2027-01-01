@@ -90,7 +90,7 @@ struct SidebarView: View {
   private func heading(_ name: LocalizedStringKey, _ value: Pane) -> some View {
     Button { pane = value } label: {
       Text(name)
-        .font(.heading)
+        .page(.heading)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .foregroundStyle(pane == value ? Color.text : Color.text3)

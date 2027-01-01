@@ -25,7 +25,7 @@ struct SetupView: View {
             .accessibilityHidden(true)
           VStack(spacing: 10) {
             Text("Moondog lives on your Mac")
-              .font(.title)
+              .page(.title)
               .foregroundStyle(Color.text)
             Text("Run this in Moondog's mobile folder there, then scan the code it shows.")
               .font(.body)
@@ -243,7 +243,7 @@ private struct OtherWay: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .principal) {
-          Text("Pair another way").font(.heading).foregroundStyle(Color.text).accessibilityAddTraits(.isHeader)
+          Text("Pair another way").page(.heading).foregroundStyle(Color.text).accessibilityAddTraits(.isHeader)
         }
         ToolbarItem(placement: .topBarTrailing) {
           InkMark(symbol: "xmark", label: "Close") { dismiss() }

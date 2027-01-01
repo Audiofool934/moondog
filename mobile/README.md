@@ -52,6 +52,7 @@ The composer is the desktop's too (`app/renderer/record-edge.mjs`): the edge of 
 After a change to `app/renderer/engraving.mjs`, run `npm run record` here to write `Moondog/record-plate.png`, `Moondog/record-arm.png` and `Moondog/record-figure.json`; it draws them in a headless Chrome.
 After a change to `logo.mjs` or `app-icon.mjs` in `src/surfaces/brand`, run `npm run logo` here to write `Moondog/logo-figure.json`, and `node scripts/generate-logo.mjs` from the root for the app icon and the Live Activity's mark.
 The model makers' marks are the desktop window's own symbols in `app/renderer/index.html` (Simple Icons, CC0; Lobe Icons, MIT); after a change there, `npm run marks` writes them to `Moondog/Assets.xcassets`.
+Replies and headings are set in a serif: the system's for Latin letters, and for Chinese a Song face the app carries, because iOS has none. It is Noto Serif SC (SIL Open Font License, `Moondog/MoondogSong-OFL.txt`) in one weight, trimmed to 9,186 common characters by `scripts/trim-song.py`; rarer ones fall back to the system's sans.
 
 ## Try it in Simulator
 

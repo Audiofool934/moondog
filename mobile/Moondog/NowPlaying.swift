@@ -138,7 +138,7 @@ struct NowPlayingView: View {
           HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
               Text(state.current?.title ?? "")
-                .font(.title)
+                .page(.title)
                 .foregroundStyle(Color.text)
               Text(state.current?.artist ?? "")
                 .font(.body)
