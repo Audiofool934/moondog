@@ -422,7 +422,25 @@ struct MessageView: View {
 
   static func markdown(_ text: String) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    guard let parsed = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+    // Chinese has no slanted letters: asked for them, the system leaves the page's Song face for its sans.
+    var shown = parsed
+    for (intent, range) in parsed.runs[\.inlinePresentationIntent] {
+      guard let intent, intent.contains(.emphasized) else { continue }
+      for at in parsed.characters[range].indices where parsed.characters[at].isChinese {
+        shown[at..<parsed.characters.index(after: at)].inlinePresentationIntent = intent.subtracting(.emphasized)
+      }
+    }
+    return shown
+  }
+}
+
+private extension Character {
+  /// A Chinese character or its punctuation.
+  var isChinese: Bool {
+    guard let code = unicodeScalars.first?.value else { return false }
+    return (0x2E80...0x9FFF).contains(code) || (0xF900...0xFAFF).contains(code) || (0xFF00...0xFFEF).contains(code)
+      || (0x20000...0x3FFFF).contains(code)
   }
 }
 

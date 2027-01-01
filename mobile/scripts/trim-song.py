@@ -1,6 +1,7 @@
 """Trims Noto Serif SC to the Chinese serif the iPhone app carries.
 
 pip install fonttools, then: python trim-song.py 'NotoSerifSC[wght].ttf' Moondog/MoondogSong-Regular.ttf
+Then: python halve-song.py Moondog/MoondogSong-Regular.ttf
 The source is github.com/google/fonts, ofl/notoserifsc, under the SIL Open Font License (Moondog/MoondogSong-OFL.txt).
 It keeps GB 2312 and the common half of Big5, so song names in traditional characters are whole too. Rarer
 characters fall back to the system's own. Latin letters are left out: the system's serif has them.

@@ -4,7 +4,8 @@ import UIKit
 // Moondog's replies and the headings read like a page; everything else is steady UI text.
 extension View {
   /// The page's serif: the system's own for Latin letters, and a Song face for Chinese, as on the desktop
-  /// (app/renderer/tokens.css). iOS has no Chinese serif, so the app carries one, trimmed by scripts/trim-song.py.
+  /// (app/renderer/tokens.css). iOS has no Chinese serif, so the app carries one, trimmed by scripts/trim-song.py;
+  /// bold Chinese is the system's bold sans, as in print.
   func page(_ style: UIFont.TextStyle) -> some View { modifier(PageFont(style: style)) }
 }
 
