@@ -1814,6 +1814,7 @@ const COMMANDS = [
   { name: "language", label: "language", run: () => settings.show("general") },
   // The window's look belongs to the Mac app, so the project page's window has no command for it.
   ...(window.moondogApp?.setAppearance ? [{ name: "appearance", label: "section.appearance", run: () => settings.show("appearance") }] : []),
+  ...(isMac && window.moondogApp?.phone ? [{ name: "iphone", label: "section.phone", run: () => settings.show("phone") }] : []),
   { name: "visuals", label: "section.visuals", run: () => settings.show("visuals") },
   { name: "service", label: "musicService", run: () => settings.show("playback") },
   { name: "device", label: "devices", run: () => pickers.pickDevice(null) },

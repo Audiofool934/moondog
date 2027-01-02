@@ -175,6 +175,14 @@
 /* Thinking: a segmented control. The track is a tone and the chosen segment is the one clean place on it. */
 :is(.sheet, .visual-panel) .segments { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--r-2); background: var(--press); }
 .sheet .segments + .note { margin-top: 8px; }
+
+/* The iPhone's pairing code beside what to do with it. */
+.sheet .phone-about { margin-top: 8px; & .link { font-size: var(--t-small); } }
+.sheet .phone-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; & .link { font-size: var(--t-small); } }
+.sheet .note + .phone-actions:not(.stack > *) { margin-top: 12px; }
+.sheet .phone-pair { display: flex; align-items: flex-start; gap: 20px; }
+.sheet .phone-code { flex: none; width: 184px; height: 184px; border-radius: var(--r-2); overflow: hidden; background: #fff; box-shadow: var(--edge);
+  & svg { display: block; width: 100%; height: 100%; fill: #000; } }
 :is(.sheet, .visual-panel) .segment { height: 24px; padding: 0 10px; border-radius: var(--r-1); font-size: var(--t-small); font-weight: 500; color: var(--text-2);
   transition: background-color var(--quick) var(--soft), color var(--quick) var(--soft), box-shadow var(--quick) var(--soft); }
 :is(.sheet, .visual-panel) .segment:enabled:not([aria-checked="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--surface) 66%, transparent); color: var(--text); transition: none; }

@@ -2,16 +2,27 @@
 
 A native SwiftUI app that plays Apple Music on the iPhone and talks to Moondog on your Mac over Tailscale.
 The phone is one more window on Moondog's core there, as the desktop app is.
-The host opens a room for the phone in the server that the desktop app and the terminal share, through the desktop window's own room (`app/window-room.mjs`) and player (`app/preview-player.mjs`), so all of them can be open at once.
-A Moondog on the Mac from before the iPhone app can't take the phone. The host then runs the `moondog` command itself, and the desktop app and terminals have to be closed first.
+The Mac opens a room for the phone in the server that the desktop app and the terminal share, through the desktop window's own room (`app/window-room.mjs`) and player (`app/preview-player.mjs`), so all of them can be open at once.
 So the conversations, the models, the library and On Air are the Mac's, shared with the desktop app and the terminal.
 A conversation opened or started on the phone is the one the desktop shows too.
 When a request comes from the phone, Apple Music plays on the phone, and the phone tells the Mac what actually plays.
 The phone keeps the pairing in Keychain.
 
-## Start the Mac host
+## Pair with the Mac
 
-Install the root dependencies and the host's one dependency from this checkout.
+In the Mac app, open Settings › iPhone and turn it on.
+Scan the code it shows in the iPhone app, or with the iPhone's Camera, which opens Moondog and pairs it.
+Copy pairing link copies the same as a link, which Universal Clipboard makes ready to paste when both devices use the same Apple ID.
+Once the phone connects, the code is put away; Show pairing code brings it back.
+New code replaces it, for a code someone else has seen: the old one stops working at once, and your own iPhone scans the new one.
+The choice is kept, so the Mac app takes the phone each time it opens, also with its window closed.
+When Tailscale is off, it says so and tries again by itself.
+Both devices need to be on the same tailnet, and the phone needs access to port `47831` on the Mac, which listens on its Tailscale address only.
+
+### From Terminal
+
+Without the Mac app, a checkout does the same.
+Install the root dependencies and the host's one dependency.
 
 ```sh
 npm ci
@@ -20,20 +31,18 @@ npm ci
 npm run pair
 ```
 
-`npm run pair` shows a pairing code in the terminal and starts the host.
-Scan the code in the app, or with the iPhone's Camera, which opens Moondog and pairs it.
-It also copies the pairing link, which Universal Clipboard makes ready to paste when both devices use the same Apple ID.
+`npm run pair` shows the pairing code in the terminal, copies the link and starts the host.
+The key is the Mac app's, so a phone paired with one reaches the other. Only one of them can serve the phone at a time.
 macOS draws the code itself, so the host needs no package for it.
 Once paired, `npm run host` starts the host without the code.
 To type the key by hand, `npm run --silent host -- --show-key` prints it.
+A Moondog on the Mac from before the iPhone app can't take the phone. The host then runs the `moondog` command itself, and the desktop app and terminals have to be closed first.
 
 Keep the host running while you use the phone.
-It reads the same settings, profile, library and memory as the desktop app, and the phone always plays on Apple Music, whatever the Mac plays on.
-It prints a line for each queue it sends, and each step of starting songs on the phone, with the phone's own error when one comes back.
+Either way, the Mac reads the same settings, profile, library and memory as the desktop app, and the phone always plays on Apple Music, whatever the Mac plays on.
+The Terminal host prints a line for each queue it sends, and each step of starting songs on the phone, with the phone's own error when one comes back.
 Music sent while the phone is away waits for it, for up to ten minutes.
-Tracks Moondog makes on the Mac, as On Air does, reach the paired phone from the host, by id and with the pairing key.
-It asks Tailscale for this Mac's IPv4 address and listens on port `47831` on that address only.
-Both devices need to be on the same tailnet, and the phone needs access to that port.
+Tracks Moondog makes on the Mac, as On Air does, reach the paired phone from the Mac, by id and with the pairing key.
 
 ## Build the app
 

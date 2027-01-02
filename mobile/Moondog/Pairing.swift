@@ -17,7 +17,7 @@ struct Pairing: Codable, Equatable {
     self.key = key
   }
 
-  /// The link `npm run host -- --copy` puts on the Mac's clipboard: moondog://pair?host=…&key=…
+  /// The link the Mac copies and draws as its code: moondog://pair?host=…&key=…
   init?(link: String) {
     guard let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
           parts.scheme == "moondog", parts.host == "pair",

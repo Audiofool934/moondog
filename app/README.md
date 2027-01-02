@@ -172,7 +172,9 @@ A model or music service chosen there lasts until the app quits, and sign-in and
   A model chosen there is that conversation's alone, and the conversation keeps it after a restart; a new conversation starts on the default, which Settings sets and the terminal uses.
   While the first run still asks for a service, the service reads "Choose a music service", as the model reads "Choose a model" until there is one.
 - Typing `/` lists commands by what they open (a mistyped one stays in the composer instead of going to Moondog): `/new`, `/model`, `/language`, `/appearance`, `/service`, `/device`, `/import`, `/taste` (or `/profile`), `/memory`, `/remember`, `/folder`, `/library`, `/playlist`, `/settings` and `/help`.
-- Settings (`⌘,`, or the button at the top right beside the player's) has Language, Appearance, Model, Playback, Import, Memory and About.
+- Settings (`⌘,`, or the button at the top right beside the player's) has Language, Appearance, Model, Playback, Import, Memory, iPhone on a Mac, and About.
+  iPhone, off at first, lets the [iPhone app](../mobile/README.md) connect and shows the code that pairs it (`phone.mjs`).
+  While it is on, the app listens on this Mac's Tailscale address and opens the phone's room in the shared server; it keeps doing so with the window closed, and stops when Moondog quits.
   Appearance sets the theme (System, Light or Dark) and the app icon.
   On a Mac with macOS 14.2 or later, Appearance also has Move with the music, off by default.
   Turned on, the fall at the dog's neck and the full window's scenes move with the song playing.

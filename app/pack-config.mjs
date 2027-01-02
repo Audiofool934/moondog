@@ -15,6 +15,9 @@ const MUSIC_FOLDER_USAGE = "Moondog reads the music folders you add. Your files 
 const musicFolderUsage = Object.fromEntries(["DownloadsFolder", "DocumentsFolder", "DesktopFolder", "RemovableVolumes", "NetworkVolumes"]
   .map((place) => [`NS${place}UsageDescription`, MUSIC_FOLDER_USAGE]));
 
+// What app/main.mjs loads of mobile/host; the rest is for Terminal and Simulator.
+const PHONE_HOST_FILES = ["phone-host.mjs", "address.mjs", "phone-port.mjs", "qr.mjs", "server.mjs"];
+
 // identity is electron-builder's form of the Developer ID (builderSigningIdentity), or null to leave the app unsigned.
 export function desktopConfig({ root, version, buildNumber, output, target, sign = false, identity = null, musicUsage, listenUsage, music = false }) {
   const icon = path.join(root, "assets/brand/moondog-app-icon.png");
@@ -24,7 +27,7 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
     extraMetadata: { version },
     buildVersion: buildNumber,
     directories: { output, buildResources: "build-resources" },
-    files: ["package.json", "main.mjs", "preload.cjs", "core-process.mjs", "server-core.mjs", "window-room.mjs", "preview-player.mjs", "keep-recordings.mjs", "strings.mjs", "themes.mjs", "updates.mjs", "shutdown.mjs",
+    files: ["package.json", "main.mjs", "preload.cjs", "core-process.mjs", "server-core.mjs", "window-room.mjs", "preview-player.mjs", "keep-recordings.mjs", "strings.mjs", "themes.mjs", "updates.mjs", "shutdown.mjs", "phone.mjs",
       "platform.mjs", "lifecycle.mjs", "dist/**/*", "!dist/**/*.map"],
     // GitHub prereleases use the same per-platform feed names as stable releases.
     publish: [{ provider: "github", owner: "Audiofool934", repo: "moondog", channel: "latest" }],
@@ -36,6 +39,8 @@ export function desktopConfig({ root, version, buildNumber, output, target, sign
       { from: "build/room", to: ".", filter: ["**/*"] },
       // Types, sources and source maps are most of what npm installs, and nothing the app runs reads them.
       { from: "build/room/node_modules", to: "node_modules", filter: ["**/*", "!**/*.map", "!**/*.{ts,mts,cts}", "!**/CHANGELOG.md"] },
+      // The Mac side of the iPhone app, beside Moondog's own package as in the checkout.
+      ...(target.platform === "darwin" ? [{ from: path.join(root, "mobile/host"), to: "mobile/host", filter: PHONE_HOST_FILES }] : []),
       { from: "build/release-provenance.json", to: "release-provenance.json" },
       { from: path.join(root, "assets/brand"), to: "brand", filter: ["moondog-app-icon.png", "moondog-app-icon-dark.png"] },
     ],

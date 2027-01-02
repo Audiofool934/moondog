@@ -44,6 +44,20 @@ Object.assign(window.moondogApp, {
   setUpdateChannel: async (beta) => { updateChannel.beta = beta; return { enabled: true, beta }; },
   checkUpdate: async () => updateChannel.finds,
 });
+// The iPhone's way in, as app/phone.mjs reports it. Its code is a made-up pattern that no camera reads.
+const fakeCode = Array.from({ length: 35 }, (_, y) => Array.from({ length: 35 }, (_, x) => {
+  for (const [left, top] of [[1, 1], [27, 1], [1, 27]]) {
+    const ring = Math.max(Math.abs(x - left - 3), Math.abs(y - top - 3));
+    if (ring <= 4) return ring === 3 || ring <= 1 ? "1" : "0";
+  }
+  return x && y && x < 34 && y < 34 && (x * 7 + y * 13 + x * y * 5) % 11 < 5 ? "1" : "0";
+}).join(""));
+const phone = { state: { on: false, paired: false, phase: "off", problem: null, link: null, code: null, connected: false }, listeners: [] };
+const setPhone = (next) => { phone.state = { ...phone.state, ...next }; phone.listeners.forEach((listener) => listener(phone.state)); return phone.state; };
+const phoneReady = { on: true, phase: "ready", link: "moondog://pair?host=100.100.0.1&key=fictional", code: fakeCode };
+Object.assign(window.moondogApp, { phone: async () => phone.state, onPhone: (listener) => phone.listeners.push(listener), retryPhone: async () => phone.state,
+  renewPhone: async () => setPhone({ ...phoneReady, paired: false, connected: false }),
+  setPhone: async (on) => setPhone(on ? phoneReady : { on: false, phase: "off", link: null, code: null, connected: false }) });
 // The window's look as the main process keeps it. The harness sets the theme itself, so a choice here only shows.
 let appearance = { theme: process.env.MOONDOG_HARNESS_THEME || "system", cover: process.env.MOONDOG_HARNESS_COVER || "normal", icon: "light" };
 Object.assign(window.moondogApp, { appearanceNow: appearance, appearance: async () => appearance,
@@ -984,6 +998,11 @@ const STATES = {
     STATES["settings-about"]();
     setTimeout(() => document.querySelector('.sheet [data-key="update-check"]')?.click(), 300);
   },
+  // Mac only: with MOONDOG_HARNESS_PLATFORM=darwin elsewhere.
+  "settings-iphone"() { STATES.reply(); slash("iphone"); },
+  "settings-iphone-code"() { setPhone(phoneReady); STATES["settings-iphone"](); },
+  "settings-iphone-connected"() { setPhone({ ...phoneReady, paired: true, connected: true }); STATES["settings-iphone"](); },
+  "settings-iphone-tailscale"() { setPhone({ on: true, phase: "problem", problem: "tailscale" }); STATES["settings-iphone"](); },
   "settings-appearance"() { STATES.reply(); slash("appearance"); },
   // The listener's own theme chosen: its two colour wells under the themes, and the window in those colours.
   "settings-appearance-custom"() {

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 // macOS draws the QR code itself (Core Image's CIQRCodeGenerator), so the host needs no package for it.
 // The text goes in on stdin, not the command line, where other processes could read it.
@@ -20,12 +20,19 @@ function run() {
   return rows.join('\\n');
 }`;
 
-/** The QR code for `text` as terminal lines: black on white whatever the terminal's colours, two modules to a character. */
-export function qrLines(text) {
-  const modules = execFileSync('osascript', ['-l', 'JavaScript', '-e', script], { input: text, encoding: 'utf8' })
-    .trim()
-    .split('\n')
-    .map((row) => [...row].map((cell) => cell === '1'));
+/** The QR code for `text`, a string of "1" (black) and "0" for each row. */
+export function qrModules(text) {
+  return new Promise((resolve, reject) => {
+    const drawing = execFile('osascript', ['-l', 'JavaScript', '-e', script], { encoding: 'utf8', timeout: 15_000 },
+      (error, stdout) => (error ? reject(error) : resolve(stdout.trim().split('\n'))));
+    drawing.stdin.on('error', () => {});
+    drawing.stdin.end(text);
+  });
+}
+
+/** The same code as terminal lines: black on white whatever the terminal's colours, two modules to a character. */
+export async function qrLines(text) {
+  const modules = (await qrModules(text)).map((row) => [...row].map((cell) => cell === '1'));
   // A quiet margin of two modules on every side, which scanners need.
   const width = modules[0].length + 4;
   const blank = Array(width).fill(false);

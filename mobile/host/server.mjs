@@ -82,7 +82,7 @@ export async function listen({ host, port, token, room, generated = null }) {
     server.once('error', (error) =>
       reject(
         error.code === 'EADDRINUSE'
-          ? new Error(`Another Moondog host is already listening on ${host}:${port}. Stop it (Ctrl-C in its terminal), then start this one again.`)
+          ? Object.assign(new Error(`The iPhone is already served on ${host}:${port}. Turn it off in the Moondog app (Settings › iPhone), or stop the other host (Ctrl-C in its terminal), then start this one again.`), { code: 'phone_port_in_use' })
           : error,
       ),
     );
@@ -94,7 +94,10 @@ export async function listen({ host, port, token, room, generated = null }) {
       for (const client of endpoint.clients) client.terminate();
       room.close();
       endpoint.close();
-      await new Promise((resolve) => server.close(resolve));
+      const closed = new Promise((resolve) => server.close(resolve));
+      // A song still on its way to the phone would keep the port, and a replaced key, in use until it ends.
+      server.closeAllConnections();
+      await closed;
     },
   };
 }

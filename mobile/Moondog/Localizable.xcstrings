@@ -39,22 +39,22 @@
         }
       }
     },
-    "`npm run --silent host -- --show-key` shows the key on your Mac.": {
+    "From a checkout, `npm run --silent host -- --show-key` in the mobile folder shows the key.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 Mac 上运行 `npm run --silent host -- --show-key` 可以看到配对密钥。"
+            "value": "用源码运行时，在 mobile 文件夹里运行 `npm run --silent host -- --show-key` 可以看到配对密钥。"
           }
         }
       }
     },
-    "`npm run pair` also copies the link; with the same Apple ID on both, it is ready to paste here.": {
+    "Settings › iPhone in Moondog on your Mac also copies the link; with the same Apple ID on both, it is ready to paste here.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "`npm run pair` 也会拷贝配对链接；两台设备登录同一个 Apple ID 时，可以直接粘贴到这里。"
+            "value": "Mac 上 Moondog 的“设置 › iPhone”也可以拷贝配对链接；两台设备登录同一个 Apple ID 时，可以直接粘贴到这里。"
           }
         }
       }
@@ -1159,12 +1159,12 @@
         }
       }
     },
-    "Run this in Moondog's mobile folder there, then scan the code it shows.": {
+    "In Moondog on your Mac, open Settings › iPhone and turn it on. Then scan the code it shows.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在那里的 Moondog mobile 文件夹里运行这条命令，然后扫描它显示的二维码。"
+            "value": "在 Mac 上的 Moondog 里打开“设置 › iPhone”并启用，然后扫描它显示的二维码。"
           }
         }
       }
