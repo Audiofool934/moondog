@@ -14,7 +14,8 @@ const KEPT = new Set([
 const MUSIC = new Set(['preview', 'preview-enqueue', 'preview-control']);
 const MUSIC_KEPT_MS = 10 * 60_000;
 
-export function createPhonePort({ note = () => {} } = {}) {
+// onConnected(connected): told each time a phone comes or goes.
+export function createPhonePort({ note = () => {}, onConnected = () => {} } = {}) {
   const listeners = new Set();
   const kept = new Map();
   // Music the phone missed: { at, messages } for the queue sent last, or null.
@@ -81,6 +82,7 @@ export function createPhonePort({ note = () => {} } = {}) {
       if (socket && socket !== client) socket.terminate?.();
       socket = client;
       note('connected');
+      onConnected(true);
       for (const message of kept.values()) write(message);
       // The room sends a conversation only when one opens, so what was kept may miss replies since; opening
       // the one shown again sends it as it stands, with any reply still being written.
@@ -110,6 +112,7 @@ export function createPhonePort({ note = () => {} } = {}) {
         if (socket !== client) return;
         socket = null;
         note('disconnected');
+        onConnected(false);
         // A phone that is gone shows nothing; the room stops reading players for it.
         deliver({ type: 'visible', visible: false });
       });

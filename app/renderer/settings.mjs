@@ -12,10 +12,10 @@ import { isMac, platform, shortcuts } from "./platform.mjs";
 import { motion } from "./music-motion.mjs";
 import { chooseMusicFolder, folderRead } from "./library-parts.mjs";
 
-const SECTIONS = ["general", "appearance", "visuals", "model", "playback", "library", "memory", "about"];
+const SECTIONS = ["general", "appearance", "visuals", "model", "playback", "library", "memory", "phone", "about"];
 // The thinking levels offered for every model that thinks; the core gives each model the nearest it has.
 export const EFFORTS = Object.freeze(["off", "low", "medium", "high", "xhigh", "max"]);
-const ICONS = { general: "globe", appearance: "appearance", visuals: "hills", model: "model", playback: "speaker", library: "import", memory: "memory", about: "info" };
+const ICONS = { general: "globe", appearance: "appearance", visuals: "hills", model: "model", playback: "speaker", library: "import", memory: "memory", phone: "phone", about: "info" };
 // Spotify names device types in English; the icon says the kind, so no word is needed.
 const DEVICE_ICONS = { computer: "laptop", smartphone: "phone", tablet: "phone", tv: "tv" };
 // The chosen app icon's ring on the icon's 1024 canvas: at the 64 px the sheet draws it, a 1.5 px line
@@ -48,6 +48,10 @@ const machineText = (key) => !isMac && MACHINE_TEXTS.has(key) ? `${key}Pc` : key
 // What Stability's own folder runs to get Medium: install.bat on Windows.
 const INSTALL_COMMAND = platform === "win32" ? ".\\install.bat --download medium" : "./install.sh --download medium";
 const LASTFM_KEY_PAGE = "https://www.last.fm/api/account/create";
+const TAILSCALE = "https://tailscale.com/download/mac";
+const PHONE_APP = "https://github.com/Audiofool934/moondog/blob/main/mobile/README.md";
+// Why the iPhone can't reach this Mac (app/phone.mjs).
+const PHONE_PROBLEMS = { tailscale: "phoneTailscale", busy: "phoneBusy", older: "phoneOlder" };
 const SITE = "https://moondog.audiofool.ai";
 // The core's error codes the listener can act on. Anything else reads as a plain failure; the raw
 // message goes to the console only.
@@ -137,7 +141,8 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
   // replaces the row under the pointer.
   const tabs = new Map();
   // The window's look belongs to the Mac app, so a window without it, such as the project page's, leaves it out.
-  const sections = SECTIONS.filter((id) => (id !== "appearance" || window.moondogApp?.setAppearance) && (id !== "visuals" || visuals));
+  const sections = SECTIONS.filter((id) => (id !== "appearance" || window.moondogApp?.setAppearance) && (id !== "visuals" || visuals)
+    && (id !== "phone" || (isMac && window.moondogApp?.phone)));
   for (const id of sections) {
     const tab = make("button", "sheet-tab");
     tab.type = "button";
@@ -212,6 +217,7 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
       data.generationCheck = null;
       data.agreeing = null;
       data.removing = null;
+      data.phoneCode = false;
       if (!data.endpoint?.busy) data.endpoint = null;
     }
     isOpen = true;
@@ -261,6 +267,7 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
     }
     if (section === "about" && !data.version) void window.moondogApp?.version?.().then((version) => { data.version = version; render(); });
     if (section === "about") void window.moondogApp?.updateChannel?.().then((channel) => { data.updates = channel; render(); }, () => {});
+    if (section === "phone") void window.moondogApp.phone().then(takePhone);
     if (section === "appearance") {
       void window.moondogApp?.appearance?.().then((value) => { data.appearance = value; render(); });
       void motion.available().then((value) => { data.hearsMusic = value === true; render(); });
@@ -542,6 +549,76 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
     }
     return [sectionError(), group(say("theme"), themes, data.appearance.theme === "custom" ? wells : null), group(say("coverLight"), covers), motionGroup(choose),
       isMac ? group(say("appIcon"), icons) : null].filter(Boolean);
+  }
+
+  // iPhone: whether this Mac takes the iPhone app, and the code that pairs it. Like the window's look, the app keeps
+  // it, not the core. A phone that connects puts the code away, and the button brings it back for another.
+  function takePhone(next) {
+    if (next.connected && !data.phone?.connected) data.phoneCode = false;
+    data.phone = next;
+    render();
+  }
+  window.moondogApp?.onPhone?.(takePhone);
+  function phonePage() {
+    const phone = data.phone;
+    if (!phone) return [waiting()];
+    const segments = make("div", "segments");
+    segments.setAttribute("role", "radiogroup");
+    segments.setAttribute("aria-label", say("phoneConnect"));
+    for (const on of [false, true]) {
+      const chosen = phone.on === on;
+      const segment = button(say(on ? "motion.on" : "motion.off"), "segment", () => {
+        if (chosen) return;
+        data.phoneCode = false;
+        void window.moondogApp.setPhone(on).then(takePhone);
+      }, `phone:${on ? "on" : "off"}`);
+      segment.setAttribute("role", "radio");
+      segment.setAttribute("aria-checked", String(chosen));
+      segment.tabIndex = chosen ? 0 : -1;
+      segments.append(segment);
+    }
+    const about = make("p", "phone-about");
+    about.append(link(say("phoneAbout"), PHONE_APP));
+    const parts = [group(say("phoneConnect"), segments, note(say("phoneNote")), about)];
+    if (phone.phase === "starting") parts.push(group(null, waiting()));
+    if (phone.phase === "problem") {
+      const row = make("div", "phone-actions");
+      row.append(button(say("tryAgain"), "button small", () => void window.moondogApp.retryPhone().then(takePhone), "phone-retry"));
+      if (phone.problem === "tailscale") row.append(link(say("phoneGetTailscale"), TAILSCALE));
+      parts.push(group(null, failure(PHONE_PROBLEMS[phone.problem] ?? "phoneFailed"), row));
+    }
+    if (phone.phase === "ready") {
+      const status = note(say(phone.connected ? "phoneConnected" : "phoneWaiting"));
+      status.setAttribute("role", "status");
+      if (phone.paired && !data.phoneCode) {
+        parts.push(group(null, status, button(say("phoneShowCode"), "button small phone-show", () => { data.phoneCode = true; render(); }, "phone-show")));
+      } else {
+        const pair = make("div", "phone-pair");
+        const code = phone.code && pairingCode(phone.code);
+        const words = make("div", "stack");
+        const copied = data.copied === "phone-link";
+        words.append(note(say(code ? "phoneScan" : "phoneLinkOnly")), note(say("phoneSecret")), button(say(copied ? "copied" : "phoneCopy"), "button small", async () => {
+          try { await navigator.clipboard.writeText(phone.link); } catch (error) { warn("copy", error?.message); return; }
+          data.copied = "phone-link";
+          clearTimeout(copiedTimer);
+          copiedTimer = setTimeout(() => { data.copied = null; render(); }, 1600);
+          render();
+        }, "phone-copy"), status);
+        pair.append(...[code, words].filter(Boolean));
+        parts.push(group(say("phonePair"), pair));
+      }
+    }
+    return parts;
+  }
+  // Black on white in every theme, with the quiet margin scanners need.
+  function pairingCode(rows) {
+    const margin = 3, side = rows.length + margin * 2;
+    const path = rows.flatMap((row, y) => [...row.matchAll(/1+/gu)].map(({ index, 0: run }) => `M${index + margin} ${y + margin}h${run.length}v1h-${run.length}z`)).join("");
+    const box = make("div", "phone-code");
+    box.setAttribute("role", "img");
+    box.setAttribute("aria-label", say("phonePair"));
+    box.innerHTML = `<svg viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><path d="${path}"/></svg>`;
+    return box;
   }
 
   // Visuals: everything the full window can show. A picture is a button that puts it there; its tick keeps it in the
@@ -1789,7 +1866,7 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
     data.focus = null;
     const fresh = make("div", `sheet-section${entering ? " entering" : ""}`);
     fresh.dataset.section = section;
-    const views = { general, appearance, visuals: visualsPage, model, playback, library, memory, about };
+    const views = { general, appearance, visuals: visualsPage, model, playback, library, memory, phone: phonePage, about };
     fresh.append(...views[section]());
     // The core often repeats itself. An unchanged section keeps its nodes, so the row under the
     // pointer and the field being typed in are never replaced. Passing states, such as the refresh

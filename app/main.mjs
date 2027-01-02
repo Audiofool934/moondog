@@ -19,8 +19,9 @@ import { coverLight, themeChoice, themeLook } from "./themes.mjs";
 import { createUpdates } from "./updates.mjs";
 import { accelerators, choosePlaylistExport, lightsAt, needsLoginShell, playlistExportResult, savePicture, smallestWindow, windowChrome, zoomOf, zoomStep } from "./platform.mjs";
 import { graphicsEnded, graphicsReport, installDownloadedUpdate, pageGone, restartOptions } from "./lifecycle.mjs";
+import { createPhone } from "./phone.mjs";
 import { createCoreShutdown } from "./shutdown.mjs";
-import { runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
+import { coded, runsWithoutServer, usesServer } from "../src/runtime/server/protocol.mjs";
 import { openServerCore, prepareServer, stopServerForUpdate } from "./server-core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -214,9 +215,11 @@ const updates = createUpdates({
   beforeInstall: async () => {
     quitting = true;
     try {
+      // The phone's room would start the server again while the app is being replaced.
+      await phone.stop();
       await shutdownCore();
       if (servesWindow) await stopServerForUpdate(process.env);
-    } catch (error) { quitting = false; throw error; }
+    } catch (error) { quitting = false; phone.start(); throw error; }
   },
   // macOS installs through Squirrel after the app quits. Windows and Linux install once the core has
   // stopped, and quit.
@@ -326,6 +329,19 @@ if (servesWindow && primary && (lastShellPath() || !needsLoginShell(process.plat
   locale = windowLocale(app.getPreferredSystemLanguages());
   serverClient = prepareServer({ version: appVersion(), environment: coreEnvironment(lastShellPath()) });
 }
+// The iPhone app's way in (phone.mjs), in the same server. Its host is read only once it is wanted.
+const phone = createPhone({
+  file: path.join(app.getPath("userData"), "iphone.json"),
+  onChange: (state) => window?.webContents.send("phone", state),
+  open: async ({ onConnected }) => {
+    if (!isMac || !servesWindow) throw coded("phone_unavailable", "This Moondog runs without the server an iPhone connects to.");
+    const { openPhoneHost } = await import("../mobile/host/phone-host.mjs");
+    return openPhoneHost({ version: appVersion(), environment: coreEnvironment(await loginShellPath ?? lastShellPath()), onConnected });
+  },
+});
+ipcMain.handle("phone", () => phone.state());
+ipcMain.handle("set-phone", (_event, on) => phone.set(on === true));
+ipcMain.handle("retry-phone", () => phone.retry());
 /** Gives the page a port to its room and returns the room's end. The page gets it once it is there, and what the room sent before then waits. */
 function connectPage(pageReady) {
   const { port1, port2 } = new MessageChannelMain();
@@ -498,6 +514,7 @@ function createWindow() {
     pageLoaded = true;
     window.webContents.setZoomFactor(zoom);
     pageReady.resolve();
+    phone.start();
     if (waitingInvite) { window.webContents.send("invite", waitingInvite); waitingInvite = null; }
   });
   window.webContents.on("render-process-gone", (_event, { reason }) => {

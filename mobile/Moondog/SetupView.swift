@@ -2,7 +2,7 @@ import SwiftUI
 import VisionKit
 
 /// The first thing the app shows: the record, one line about where Moondog lives, and one way to reach
-/// it. The Mac shows a code with `npm run pair`; scanning it, here or with the Camera, pairs the phone.
+/// it. The Mac's app shows a code under Settings › iPhone; scanning it, here or with the Camera, pairs the phone.
 /// Pasting the link or typing the address and key waits behind a second, quieter button.
 struct SetupView: View {
   @Environment(Room.self) private var room
@@ -27,14 +27,9 @@ struct SetupView: View {
             Text("Moondog lives on your Mac")
               .page(.title)
               .foregroundStyle(Color.text)
-            Text("Run this in Moondog's mobile folder there, then scan the code it shows.")
+            Text("In Moondog on your Mac, open Settings › iPhone and turn it on. Then scan the code it shows.")
               .font(.body)
               .foregroundStyle(Color.text2)
-            Text(verbatim: "npm run pair")
-              .font(.callout.monospaced())
-              .foregroundStyle(Color.text)
-              .textSelection(.enabled)
-              .padding(.top, 10)
           }
           .multilineTextAlignment(.center)
           .padding(.top, 44)
@@ -179,7 +174,7 @@ private struct OtherWay: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          Text("`npm run pair` also copies the link; with the same Apple ID on both, it is ready to paste here.")
+          Text("Settings › iPhone in Moondog on your Mac also copies the link; with the same Apple ID on both, it is ready to paste here.")
             .font(.subheadline)
             .foregroundStyle(Color.text2)
           PasteButton(payloadType: String.self) { values in
@@ -214,7 +209,7 @@ private struct OtherWay: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .textFieldStyle(Plain())
-          Text("`npm run --silent host -- --show-key` shows the key on your Mac.")
+          Text("From a checkout, `npm run --silent host -- --show-key` in the mobile folder shows the key.")
             .font(.footnote)
             .foregroundStyle(Color.text3)
             .padding(.top, 10)
