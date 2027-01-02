@@ -178,8 +178,8 @@
 
 /* The iPhone's pairing code beside what to do with it. */
 .sheet .phone-about { margin-top: 8px; & .link { font-size: var(--t-small); } }
-.sheet .phone-actions { display: flex; align-items: center; gap: 12px; & .link { font-size: var(--t-small); } }
-.sheet .phone-show { margin-top: 12px; }
+.sheet .phone-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; & .link { font-size: var(--t-small); } }
+.sheet .note + .phone-actions:not(.stack > *) { margin-top: 12px; }
 .sheet .phone-pair { display: flex; align-items: flex-start; gap: 20px; }
 .sheet .phone-code { flex: none; width: 184px; height: 184px; border-radius: var(--r-2); overflow: hidden; background: #fff; box-shadow: var(--edge);
   & svg { display: block; width: 100%; height: 100%; fill: #000; } }

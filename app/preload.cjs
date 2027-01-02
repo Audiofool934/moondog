@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld("moondogApp", {
   phone: () => ipcRenderer.invoke("phone"),
   setPhone: (on) => ipcRenderer.invoke("set-phone", on === true),
   retryPhone: () => ipcRenderer.invoke("retry-phone"),
+  renewPhone: () => ipcRenderer.invoke("renew-phone"),
   onPhone: (callback) => ipcRenderer.on("phone", (_event, state) => callback(state)),
   // Whole Apple Music songs through the app's MusicKit helper, where this Mac allows them.
   appleMusic: (command) => ipcRenderer.invoke("apple-music", command),

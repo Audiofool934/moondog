@@ -94,7 +94,10 @@ export async function listen({ host, port, token, room, generated = null }) {
       for (const client of endpoint.clients) client.terminate();
       room.close();
       endpoint.close();
-      await new Promise((resolve) => server.close(resolve));
+      const closed = new Promise((resolve) => server.close(resolve));
+      // A song still on its way to the phone would keep the port, and a replaced key, in use until it ends.
+      server.closeAllConnections();
+      await closed;
     },
   };
 }

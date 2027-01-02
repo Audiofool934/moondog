@@ -3,7 +3,7 @@
 // phone's room in the shared server.
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,13 +19,31 @@ import { coded } from '../../src/runtime/server/protocol.mjs';
 const run = promisify(execFile);
 export const PHONE_PORT = 47831;
 
-/** The key a phone pairs with, made the first time it is asked for. It is the same for the app and for Terminal. */
-export async function pairingKey(environment = process.env) {
+const newKey = () => randomBytes(24).toString('base64url');
+async function keyFile(environment) {
   const folder = dirname(resolveMoondogAuthFile(environment));
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  const file = join(folder, 'iphone-pairing-key');
+  return join(folder, 'iphone-pairing-key');
+}
+
+/** Puts a new key in the old one's place. A host that is open keeps the old one until it is opened again. */
+export async function renewPairingKey(environment = process.env) {
+  const file = await keyFile(environment);
+  const next = `${file}.${process.pid}.new`;
   try {
-    await writeFile(file, randomBytes(24).toString('base64url'), { flag: 'wx', mode: 0o600 });
+    await writeFile(next, newKey(), { mode: 0o600 });
+    await rename(next, file);
+  } catch (error) {
+    await rm(next, { force: true });
+    throw error;
+  }
+}
+
+/** The key a phone pairs with, made the first time it is asked for. It is the same for the app and for Terminal. */
+export async function pairingKey(environment = process.env) {
+  const file = await keyFile(environment);
+  try {
+    await writeFile(file, newKey(), { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }

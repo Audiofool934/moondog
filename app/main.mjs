@@ -338,10 +338,12 @@ const phone = createPhone({
     const { openPhoneHost } = await import("../mobile/host/phone-host.mjs");
     return openPhoneHost({ version: appVersion(), environment: coreEnvironment(await loginShellPath ?? lastShellPath()), onConnected });
   },
+  renewKey: async () => (await import("../mobile/host/phone-host.mjs")).renewPairingKey(coreEnvironment(null)),
 });
 ipcMain.handle("phone", () => phone.state());
 ipcMain.handle("set-phone", (_event, on) => phone.set(on === true));
 ipcMain.handle("retry-phone", () => phone.retry());
+ipcMain.handle("renew-phone", () => phone.renew());
 /** Gives the page a port to its room and returns the room's end. The page gets it once it is there, and what the room sent before then waits. */
 function connectPage(pageReady) {
   const { port1, port2 } = new MessageChannelMain();

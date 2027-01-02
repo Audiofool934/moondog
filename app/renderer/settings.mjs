@@ -579,11 +579,10 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
     }
     const about = make("p", "phone-about");
     about.append(link(say("phoneAbout"), PHONE_APP));
-    const parts = [group(say("phoneConnect"), segments, note(say("phoneNote")), about)];
+    const parts = [sectionError(), group(say("phoneConnect"), segments, note(say("phoneNote")), about)].filter(Boolean);
     if (phone.phase === "starting") parts.push(group(null, waiting()));
     if (phone.phase === "problem") {
-      const row = make("div", "phone-actions");
-      row.append(button(say("tryAgain"), "button small", () => void window.moondogApp.retryPhone().then(takePhone), "phone-retry"));
+      const row = phoneActions(button(say("tryAgain"), "button small", () => void window.moondogApp.retryPhone().then(takePhone), "phone-retry"));
       if (phone.problem === "tailscale") row.append(link(say("phoneGetTailscale"), TAILSCALE));
       parts.push(group(null, failure(PHONE_PROBLEMS[phone.problem] ?? "phoneFailed"), row));
     }
@@ -591,25 +590,37 @@ export function createSettings({ state, send, t, appleMusic = null, visuals = nu
       const status = note(say(phone.connected ? "phoneConnected" : "phoneWaiting"));
       status.setAttribute("role", "status");
       if (phone.paired && !data.phoneCode) {
-        parts.push(group(null, status, button(say("phoneShowCode"), "button small phone-show", () => { data.phoneCode = true; render(); }, "phone-show")));
+        parts.push(group(null, status, phoneActions(button(say("phoneShowCode"), "button small", () => { data.phoneCode = true; render(); }, "phone-show"), renewCode())));
       } else {
         const pair = make("div", "phone-pair");
         const code = phone.code && pairingCode(phone.code);
         const words = make("div", "stack");
         const copied = data.copied === "phone-link";
-        words.append(note(say(code ? "phoneScan" : "phoneLinkOnly")), note(say("phoneSecret")), button(say(copied ? "copied" : "phoneCopy"), "button small", async () => {
+        words.append(note(say(code ? "phoneScan" : "phoneLinkOnly")), note(say("phoneSecret")), phoneActions(button(say(copied ? "copied" : "phoneCopy"), "button small", async () => {
           try { await navigator.clipboard.writeText(phone.link); } catch (error) { warn("copy", error?.message); return; }
           data.copied = "phone-link";
           clearTimeout(copiedTimer);
           copiedTimer = setTimeout(() => { data.copied = null; render(); }, 1600);
           render();
-        }, "phone-copy"), status);
+        }, "phone-copy"), renewCode()), status);
         pair.append(...[code, words].filter(Boolean));
         parts.push(group(say("phonePair"), pair));
       }
     }
     return parts;
   }
+  // For a code someone else has seen. A phone paired with it has to pair again, so it asks first.
+  const renewCode = () => button(say("phoneRenew"), "button quiet small", async () => {
+    const confirmed = await window.moondogApp.confirm({ message: say("phoneRenewQuestion"), detail: say("phoneRenewDetail"), confirm: say("phoneRenew"), cancel: say("cancel") });
+    if (!confirmed) return;
+    data.error = null;
+    try { takePhone(await window.moondogApp.renewPhone()); } catch (error) {
+      warn("iPhone", error?.message);
+      data.error = { section: "phone", key: "noticeFailed" };
+      render();
+    }
+  }, "phone-renew");
+  const phoneActions = (...actions) => { const row = make("div", "phone-actions"); row.append(...actions); return row; };
   // Black on white in every theme, with the quiet margin scanners need.
   function pairingCode(rows) {
     const margin = 3, side = rows.length + margin * 2;

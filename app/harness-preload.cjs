@@ -56,6 +56,7 @@ const phone = { state: { on: false, paired: false, phase: "off", problem: null, 
 const setPhone = (next) => { phone.state = { ...phone.state, ...next }; phone.listeners.forEach((listener) => listener(phone.state)); return phone.state; };
 const phoneReady = { on: true, phase: "ready", link: "moondog://pair?host=100.100.0.1&key=fictional", code: fakeCode };
 Object.assign(window.moondogApp, { phone: async () => phone.state, onPhone: (listener) => phone.listeners.push(listener), retryPhone: async () => phone.state,
+  renewPhone: async () => setPhone({ ...phoneReady, paired: false, connected: false }),
   setPhone: async (on) => setPhone(on ? phoneReady : { on: false, phase: "off", link: null, code: null, connected: false }) });
 // The window's look as the main process keeps it. The harness sets the theme itself, so a choice here only shows.
 let appearance = { theme: process.env.MOONDOG_HARNESS_THEME || "system", cover: process.env.MOONDOG_HARNESS_COVER || "normal", icon: "light" };

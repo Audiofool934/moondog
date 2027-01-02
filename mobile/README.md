@@ -14,6 +14,7 @@ In the Mac app, open Settings › iPhone and turn it on.
 Scan the code it shows in the iPhone app, or with the iPhone's Camera, which opens Moondog and pairs it.
 Copy pairing link copies the same as a link, which Universal Clipboard makes ready to paste when both devices use the same Apple ID.
 Once the phone connects, the code is put away; Show pairing code brings it back.
+New code replaces it, for a code someone else has seen: the old one stops working at once, and your own iPhone scans the new one.
 The choice is kept, so the Mac app takes the phone each time it opens, also with its window closed.
 When Tailscale is off, it says so and tries again by itself.
 Both devices need to be on the same tailnet, and the phone needs access to port `47831` on the Mac, which listens on its Tailscale address only.

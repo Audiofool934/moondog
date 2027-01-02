@@ -8,7 +8,7 @@ import WebSocket from "ws";
 
 import { desktopConfig, desktopTarget } from "../../app/pack-config.mjs";
 import { createPhone } from "../../app/phone.mjs";
-import { openPhoneHost, pairingKey } from "../../mobile/host/phone-host.mjs";
+import { openPhoneHost, pairingKey, renewPairingKey } from "../../mobile/host/phone-host.mjs";
 import { posix, profile, until } from "../fixtures/server-rooms.mjs";
 
 async function phoneWith(t, open, options = {}) {
@@ -87,6 +87,22 @@ test("what keeps the phone away is said, and tried again by itself", async (t) =
   await phone.stop();
 });
 
+test("a new code lets go of the phone that had the old one, and a key that can't be replaced changes nothing", async (t) => {
+  const { hosts, open } = fakeHosts();
+  let fails = true;
+  const { phone } = await phoneWith(t, open, { renewKey: async () => { if (fails) throw new Error("Disk full"); } });
+  phone.start();
+  phone.set(true);
+  await until(() => phone.state().phase === "ready");
+  hosts[0].onConnected(true);
+  await assert.rejects(phone.renew(), /Disk full/u);
+  assert.deepEqual([phone.state().connected, hosts[0].closed], [true, 0]);
+  fails = false;
+  const next = await phone.renew();
+  assert.deepEqual([next.phase, next.connected, next.paired, hosts.length, hosts[0].closed], ["ready", false, false, 2, 1]);
+  await phone.stop();
+});
+
 test("the app's host pairs a phone with the shared server, by its key alone", posix, async (t) => {
   const { environment } = await profile(t);
   Object.assign(environment, { MOONDOG_PHONE_HOST: "127.0.0.1" });
@@ -94,7 +110,6 @@ test("the app's host pairs a phone with the shared server, by its key alone", po
   const seen = [];
   const options = { version, environment, listenPort: 0, drawCode: async (link) => [link], onConnected: (connected) => seen.push(connected) };
   const host = await openPhoneHost(options);
-  t.after(() => host.close());
   const key = await pairingKey(environment);
   assert.equal(host.link, `moondog://pair?host=127.0.0.1&key=${key}`);
   assert.deepEqual(host.code, [host.link]);
@@ -111,7 +126,19 @@ test("the app's host pairs a phone with the shared server, by its key alone", po
   assert.deepEqual(seen, [true]);
   // A second host on the same address, such as the one in Terminal, is told apart from any other failure.
   await assert.rejects(openPhoneHost({ ...options, listenPort: host.address.port }), { code: "phone_port_in_use" });
-  phone.close();
+  // After a new key, closing ends the phone's connection and the old key is refused.
+  await renewPairingKey(environment);
+  const dropped = new Promise((resolve) => { phone.once("close", resolve); });
+  await host.close();
+  await dropped;
+  const again = await openPhoneHost(options);
+  t.after(() => again.close());
+  assert.notEqual(again.link, host.link);
+  const old = new WebSocket(`ws://127.0.0.1:${again.address.port}/room`, { headers: { authorization: `Bearer ${key}` } });
+  assert.match((await new Promise((resolve) => { old.once("error", resolve); })).message, /401/u);
+  const paired = new WebSocket(`ws://127.0.0.1:${again.address.port}/room`, { headers: { authorization: `Bearer ${await pairingKey(environment)}` } });
+  await until(() => seen.length === 2);
+  paired.close();
   await until(() => seen.at(-1) === false);
 });
 

@@ -11,9 +11,10 @@ const PROBLEMS = { tailscale_unavailable: "tailscale", phone_port_in_use: "busy"
 
 /**
  * file: where the choice is kept. open({ onConnected }): from phone-host.mjs; resolves once the phone can connect.
+ * renewKey(): replaces the pairing key.
  * onChange(state): { on, phase: "off" | "starting" | "ready" | "problem", problem, link, code, connected, paired }.
  */
-export function createPhone({ file, open, onChange = () => {}, retryMs = RETRY_MS }) {
+export function createPhone({ file, open, renewKey, onChange = () => {}, retryMs = RETRY_MS }) {
   let saved = { on: false, paired: false };
   try {
     const read = JSON.parse(readFileSync(file, "utf8"));
@@ -89,6 +90,19 @@ export function createPhone({ file, open, onChange = () => {}, retryMs = RETRY_M
       if (host && wanted()) showHost();
       else show({ phase: wanted() ? "starting" : "off" });
       void settle();
+      return state();
+    },
+    /** A new pairing code. The old one stops working at once, and a phone paired with it is let go. */
+    async renew() {
+      await renewKey();
+      save({ paired: false });
+      if (wanted()) show({ phase: "starting" });
+      work = work.then(async () => {
+        const last = host;
+        host = null;
+        await last?.close();
+      });
+      await settle();
       return state();
     },
     start() { awake = true; if (saved.on) this.retry(); },
